@@ -138,7 +138,9 @@ top level). Every step must be reachable from `start`; a loop body must end with
 | `end` | `outputs` (optional) | ends the run, setting declared outputs |
 
 - File paths: relative ones are in the member's data folder; an absolute path must be in a folder the team granted
-  (writing needs a writable grant).
+  (writing needs a writable grant). Links and junctions are not followed: a path (in the data folder, a granted folder
+  or `docs:/`, at either end of a move or copy, a free name, a tell's attachment) that goes through one fails its step:
+  `'docs:/j/x.jpg' goes through a link, which is not followed`.
 - `docs:/` paths are in the team's Documents folder (the one the person reads in Documents, and agents see as
   `YAWBLE_TEAM_DOCS`): `docs:/smoke/smokesessions.json` is `smoke\smokesessions.json` there. The team's workflow
   members can read and write it with every `file.*` step, at either end of a move or copy, and `file.list` can list
@@ -149,9 +151,10 @@ top level). Every step must be reachable from `start`; a loop body must end with
 - `file.move` and `file.copy` need a writable folder at both ends. A `to` that ends in `/` or names a folder that exists
   means the same name inside it (the folder is made when missing). When the target is there and `overwrite` is not
   `true`, the file takes the first free name: `IMG_0001 (1).jpg`, `IMG_0001 (2).jpg`... A move to another drive copies,
-  then deletes the source.
+  then deletes the source. A move that changes only the letter case (`a.JPG` to `a.jpg`) renames the file.
 - `file.list`: `pattern` is one or more names with `*` and `?`, split by `;` (`*.jpg;*.jpeg;*.heic;*.png`, any case;
-  default `*`); `recursive: true` takes the subfolders too. `size` is in bytes, `modifiedAt` a UTC datetime. A folder
+  default `*`); `recursive: true` takes the subfolders too. Links, junctions, hidden and system files are not listed,
+  and a recursive list does not go into a linked folder. `size` is in bytes, `modifiedAt` a UTC datetime. A folder
   that does not exist fails the step. Declare its variable as `list<any>` (or a schema with those fields).
 - A dry run changes no real file: writes, moves and copies go to the dry run's own copies, which later steps see, and
   the log says `would move <from> -> <to>` / `would copy <from> -> <to>` with the real paths.
@@ -222,7 +225,8 @@ A workflow never runs an agent. A `tell` step gives work to an agent member of a
   folder, `docs:/`), at most 20 files of 100 MB each; otherwise the step fails with the reason and tells nothing.
   The files are copied (the originals stay) into the told team's Documents, `attachments\<time>-<name>`, and the
   instruction ends with the copies' paths, so the agent can open them without access to the source folder. The log
-  says `attached <file> as <copy>`. HEIC/HEIF photos (`.heic`, `.heif`) are copied as they are, not converted to JPEG:
+  says `attached <file> as <copy>`. If one file cannot be copied, the copies already made are deleted and the step fails
+  with nothing sent; so are they when the tell itself is refused. HEIC/HEIF photos (`.heic`, `.heif`, `.hif`) are copied as they are, not converted to JPEG:
   the log and the instruction say so, and an agent's image tools may not open them. `workflow_check` reports an
   item that is not text, an empty path or a malformed `docs:` path; whether an absolute path is in a granted folder is
   known only when the step runs.

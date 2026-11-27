@@ -67,11 +67,23 @@ internal sealed class WorkflowFiles
         {
             throw new WorkflowStepException($"'{path}' is not a valid path: {e.Message}");
         }
-        if (Inside(full, _data, out var rel)) return (full, -1, rel);
-        if (_docs is not null && Inside(full, _docs, out rel)) return (full, DocsRoot, rel);
+        if (Inside(full, _data, out var rel)) return NoLinks(path, full, -1, rel);
+        if (_docs is not null && Inside(full, _docs, out rel)) return NoLinks(path, full, DocsRoot, rel);
         for (var i = 0; i < _grants.Count; i++)
-            if (Inside(full, _grants[i].Path, out rel)) return (full, i, rel);
+            if (Inside(full, _grants[i].Path, out rel)) return NoLinks(path, full, i, rel);
         throw new WorkflowStepException($"'{path}' is outside the member's data folder and the team's folder grants");
+    }
+
+    /// <summary>
+    /// The located path, once no part of it below its root is a link or junction: one in a folder (Documents above all, which
+    /// agents write) could lead anywhere, so it is refused, never followed.
+    /// </summary>
+    private (string Full, int Root, string Relative) NoLinks(string path, string full, int root, string rel)
+    {
+        var rootPath = root == -1 ? _data : root == DocsRoot ? _docs! : _grants[root].Path;
+        if (Ops.PathLinks.FirstLink(rootPath, rel) is not null)
+            throw new WorkflowStepException($"'{path}' goes through a link, which is not followed");
+        return (full, root, rel);
     }
 
     private (string Full, int Root, string Relative) LocateDocs(string path)
@@ -86,7 +98,7 @@ internal sealed class WorkflowFiles
             throw new WorkflowStepException($"'{path}' is not a valid path: {e.Message}");
         }
         if (!Inside(full, _docs, out var rel)) throw new WorkflowStepException($"'{path}' leaves the team's Documents folder");
-        return (full, DocsRoot, rel);
+        return NoLinks(path, full, DocsRoot, rel);
     }
 
     /// <summary>The file to read: in a dry run, the copy the dry run wrote when there is one.</summary>
@@ -172,14 +184,13 @@ internal sealed class WorkflowFiles
         if (!realDir && !dryDir)
             throw new WorkflowStepException(File.Exists(full) ? $"'{path}' is a file, not a folder" : $"the folder '{path}' does not exist");
 
-        var options = new EnumerationOptions { RecurseSubdirectories = recursive, IgnoreInaccessible = true };
         bool Matches(string name) => patterns.Any(p => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(p, name, ignoreCase: true));
         var found = new Dictionary<string, FileInfo>(PathComparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         if (realDir)
-            foreach (var f in new DirectoryInfo(full).EnumerateFiles("*", options))
+            foreach (var f in Files(full, recursive))
                 if (Matches(f.Name) && (_dry is null || !Inside(f.FullName, _dry, out _))) found[f.FullName] = f;
         if (dryDir)
-            foreach (var f in new DirectoryInfo(dryFolder!).EnumerateFiles("*", options))
+            foreach (var f in Files(dryFolder!, recursive))
             {
                 var inner = Path.GetRelativePath(dryFolder!, f.FullName);
                 // The dry run keeps granted folders' copies under granted-N in its root: they are not the data folder's files.
@@ -190,6 +201,23 @@ internal sealed class WorkflowFiles
             }
         return found.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => (p.Key, p.Value)).ToList();
     }
+
+    /// <summary>
+    /// The files in a folder (its subfolders too when recursive). Links and junctions are neither listed nor entered (one could lead
+    /// out of the folder, or loop); hidden and system files are not listed either.
+    /// </summary>
+    private static IEnumerable<FileInfo> Files(string folder, bool recursive) =>
+        new System.IO.Enumeration.FileSystemEnumerable<FileInfo>(folder, (ref System.IO.Enumeration.FileSystemEntry e) => (FileInfo)e.ToFileSystemInfo(),
+            new EnumerationOptions
+            {
+                RecurseSubdirectories = recursive,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System,
+            })
+        {
+            ShouldIncludePredicate = (ref System.IO.Enumeration.FileSystemEntry e) => !e.IsDirectory && !Ops.PathLinks.IsLink(ref e),
+            ShouldRecursePredicate = (ref System.IO.Enumeration.FileSystemEntry e) => !Ops.PathLinks.IsLink(ref e),
+        };
 
     private void RequireWritable(string path, int root)
     {
