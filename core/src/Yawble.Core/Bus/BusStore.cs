@@ -17,10 +17,7 @@ public sealed partial class BusStore : IDisposable
     public BusStore(string connectionString, TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;
-        _connection = new SqliteConnection(connectionString);
-        _connection.Open();
-        // Per connection, so set here and not in a migration.
-        Exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
+        _connection = Storage.Db.Open(connectionString);
     }
 
     public void Dispose() => _connection.Dispose();
@@ -179,7 +176,7 @@ public sealed partial class BusStore : IDisposable
 
     public Message? Find(long seq) => Messages("WHERE seq = $s", ("$s", seq)).SingleOrDefault();
 
-    public IReadOnlyList<Message> Workflow(long correlation) => Messages("WHERE correlation_id = $c", ("$c", correlation));
+    public IReadOnlyList<Message> Deliverable(long correlation) => Messages("WHERE correlation_id = $c", ("$c", correlation));
 
     public IReadOnlyList<Message> AllMessages() => Messages("");
 
@@ -204,7 +201,7 @@ public sealed partial class BusStore : IDisposable
 
     /// <summary>The kinds of message that set a member's card status line (BusEngine's handback, blocked, report and declare).</summary>
     public static readonly IReadOnlyList<string> StatusLineTypes =
-        [MessageTypes.Handback, MessageTypes.Blocked, MessageTypes.Progress, MessageTypes.NeedsDecision, MessageTypes.WorkflowCompleted];
+        [MessageTypes.Handback, MessageTypes.Blocked, MessageTypes.Progress, MessageTypes.NeedsDecision, MessageTypes.DeliverableCompleted];
 
     /// <summary>
     /// A member's newest message of the <see cref="StatusLineTypes"/> since the member was made (so a member removed
@@ -248,18 +245,18 @@ public sealed partial class BusStore : IDisposable
         return Messages($"WHERE seq > $p AND seq <= $u AND type IN ({string.Join(",", names)})", [.. args]);
     }
 
-    /// <summary>Declared complete, closed by a person or expired: the workflow has ended (new activity reopens it).</summary>
-    public bool WorkflowEnded(long correlation) =>
+    /// <summary>Declared complete, closed by a person or expired: the deliverable has ended (new activity reopens it).</summary>
+    public bool DeliverableEnded(long correlation) =>
         Scalar<long>(
             """
             SELECT count(*) FROM messages e WHERE e.correlation_id = $c AND e.type IN ($done, $closed, $expired)
                AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.correlation_id = $c AND n.seq > e.seq AND n.type LIKE 'agent.instruction.%');
             """,
-            ("$c", correlation), ("$done", MessageTypes.WorkflowCompleted), ("$closed", MessageTypes.WorkflowClosed),
-            ("$expired", MessageTypes.WorkflowExpired)) > 0;
+            ("$c", correlation), ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed),
+            ("$expired", MessageTypes.DeliverableExpired)) > 0;
 
-    /// <summary>The workflows that touched a team, newest activity first: id, first and last time, message count.</summary>
-    public IReadOnlyList<(long Id, DateTimeOffset First, DateTimeOffset Last, int Count)> WorkflowsOf(string team, int limit)
+    /// <summary>The deliverables that touched a team, newest activity first: id, first and last time, message count.</summary>
+    public IReadOnlyList<(long Id, DateTimeOffset First, DateTimeOffset Last, int Count)> DeliverablesOf(string team, int limit)
     {
         using var cmd = Command(
             """
@@ -276,11 +273,11 @@ public sealed partial class BusStore : IDisposable
         return list;
     }
 
-    /// <summary>Wakes asked for in this workflow that have not fired.</summary>
+    /// <summary>Wakes asked for in this deliverable that have not fired.</summary>
     public int OpenWakes(long correlation) =>
         (int)Scalar<long>("SELECT count(*) FROM wakes w JOIN messages m ON m.seq = w.causation_seq WHERE w.fired_seq IS NULL AND m.correlation_id = $c;", ("$c", correlation));
 
-    /// <summary>Cancels the workflow's wakes that have not fired (fired_seq 0: cancelled, never fired).</summary>
+    /// <summary>Cancels the deliverable's wakes that have not fired (fired_seq 0: cancelled, never fired).</summary>
     public int CancelWakes(long correlation)
     {
         using var cmd = Command("UPDATE wakes SET fired_seq = 0 WHERE fired_seq IS NULL AND causation_seq IN (SELECT seq FROM messages WHERE correlation_id = $c);", ("$c", correlation));
@@ -291,9 +288,9 @@ public sealed partial class BusStore : IDisposable
     public IReadOnlyList<Message> RecentOfType(string type, int limit) =>
         Messages("WHERE seq IN (SELECT seq FROM messages WHERE type = $t ORDER BY seq DESC LIMIT $n)", ("$t", type), ("$n", limit));
 
-    public bool WorkflowDeclared(long correlation) =>
+    public bool DeliverableDeclared(long correlation) =>
         Scalar<long>("SELECT count(*) FROM messages WHERE correlation_id = $c AND type = $t;",
-            ("$c", correlation), ("$t", MessageTypes.WorkflowCompleted)) > 0;
+            ("$c", correlation), ("$t", MessageTypes.DeliverableCompleted)) > 0;
 
     private List<Message> Messages(string where, params (string, object?)[] args)
     {
@@ -395,13 +392,46 @@ public sealed partial class BusStore : IDisposable
         Exec("UPDATE runs SET state = $st, ended_at = $t, reason = $r WHERE id = $id AND state = 'running';",
             ("$st", state), ("$t", Now()), ("$r", reason), ("$id", runId));
 
-    public IReadOnlyList<RunRow> Runs(string? state = null)
+    private const string RunColumns =
+        "id, member_id, queue_id, causation_seq, correlation_id, items, state, queued_at, started_at, ended_at, reason, failure_class";
+
+    public IReadOnlyList<RunRow> Runs(string? state = null) =>
+        ReadRuns(state is null ? "ORDER BY id" : "WHERE state = $st ORDER BY id", ("$st", state));
+
+    /// <summary>These runs by id (the scheduler's live sandboxes): a primary-key lookup each, never the whole table.</summary>
+    public IReadOnlyList<RunRow> RunsById(IEnumerable<long> ids) =>
+        ReadRuns("WHERE id IN (SELECT value FROM json_each($ids)) ORDER BY id", ("$ids", "[" + string.Join(",", ids) + "]"));
+
+    /// <summary>
+    /// The newest run of each member of a team, by member id (a member that never ran has no entry). Reads one row
+    /// per member through ix_runs_member(member_id, id), however long the run history is.
+    /// </summary>
+    public IReadOnlyDictionary<long, RunRow> LastRuns(long teamId) =>
+        ReadRuns(
+            """
+            WHERE id IN (SELECT max(id) FROM runs
+                         WHERE member_id IN (SELECT id FROM members WHERE team_id = $t) GROUP BY member_id)
+            """, ("$t", teamId)).ToDictionary(r => r.MemberId);
+
+    /// <summary>A run's wait for a slot: who ran, when it joined the queue and when it started.</summary>
+    public sealed record RunWait(long Id, long MemberId, string QueuedAt, string StartedAt);
+
+    /// <summary>
+    /// The runs made after run <paramref name="afterId"/>, oldest first. A run's member, queue time and start time are
+    /// written once, at admission, so a reader that keeps totals needs only the rows it has not seen.
+    /// </summary>
+    public IReadOnlyList<RunWait> RunWaitsAfter(long afterId)
     {
-        using var cmd = Command(
-            $"""
-             SELECT id, member_id, queue_id, causation_seq, correlation_id, items, state, queued_at, started_at, ended_at, reason, failure_class
-             FROM runs {(state is null ? "" : "WHERE state = $st")} ORDER BY id;
-             """, ("$st", state));
+        using var cmd = Command("SELECT id, member_id, queued_at, started_at FROM runs WHERE id > $a ORDER BY id;", ("$a", afterId));
+        using var r = cmd.ExecuteReader();
+        var list = new List<RunWait>();
+        while (r.Read()) list.Add(new RunWait(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3)));
+        return list;
+    }
+
+    private List<RunRow> ReadRuns(string tail, params (string Name, object? Value)[] args)
+    {
+        using var cmd = Command($"SELECT {RunColumns} FROM runs {tail};", args);
         using var r = cmd.ExecuteReader();
         var list = new List<RunRow>();
         while (r.Read())
@@ -439,9 +469,13 @@ public sealed partial class BusStore : IDisposable
     /// <summary>How many statements this store has run (tests count a read's queries: the no-N+1 check).</summary>
     public long Queries { get; private set; }
 
+    /// <summary>Called with the text of each statement this store runs (tests read the plans of a read's statements).</summary>
+    internal Action<string>? Statement { get; set; }
+
     private SqliteCommand Command(string sql, params (string Name, object? Value)[] args)
     {
         Queries++;
+        Statement?.Invoke(sql);
         var cmd = _connection.CreateCommand();
         cmd.Transaction = _tx;
         cmd.CommandText = sql;

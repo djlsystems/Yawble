@@ -1,7 +1,7 @@
 // Settings > Concierge and Settings > Teams in headless Chrome against the
 // phone-remote fake core (remote.html, tests/e2e/phone), with the defaults RPCs faked here (concierge.defaults/setDefaults,
 // teams.defaults/setDefaults/generateNames: the core's shapes). Generate is answered by this fake: no agent runs.
-//  - 1280x800 and 375x812: both tabs, screenshots.
+//  - 1280x800 and 375x812: both tabs.
 //  - Concierge: "First available on this computer" when nothing is saved; picking an agent sends concierge.setDefaults.
 //  - Teams: saved Manager / rows / names / count / country; Generate is busy and disabled while it runs, REPLACES the box
 //    and saves nothing; Save sends {manager, members, memberNamesText, country} and lists the rejected lines; a failed
@@ -10,17 +10,16 @@
 //  - New Team dialog: starts from teams.defaults (ticked rows in the list, others as "+ <name>").
 //
 //   npx playwright test settings-concierge-teams-defaults --workers=1      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-// Screenshots go to $YAWBLE_TEAM_DOCS/settings-defaults (else test-results/settings-defaults).
 import { expect, test, type Browser, type Page } from './phone/fixtures';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { answers, createFakeCore, type Access } from './phone/fake-core';
 import { ORIGIN, buildRenderer, builtDir } from './phone/server';
+import { settled } from './settle';
 
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
 test.setTimeout(120_000);
 
-const SHOTS = path.join(process.env.YAWBLE_TEAM_DOCS || path.resolve(__dirname, '..', '..', 'test-results'), 'settings-defaults');
 
 const COUNTRIES = [
   { code: 'en-US', label: 'United States (US English)' }, { code: 'de-DE', label: 'Germany (German)' }, { code: 'ja-JP', label: 'Japan (Japanese)' },
@@ -67,7 +66,7 @@ function defaultsState(opts: { generate?: 'ok' | 'fail' } = {}) {
   return state;
 }
 
-test.beforeAll(async () => { test.setTimeout(600_000); mkdirSync(SHOTS, { recursive: true }); await buildRenderer(); });
+test.beforeAll(async () => { test.setTimeout(600_000); await buildRenderer(); });
 
 async function open(browser: Browser, size: { width: number; height: number }, access: Access = 'full', opts: { generate?: 'ok' | 'fail'; slowGenerate?: boolean } = {}) {
   const state = defaultsState(opts);
@@ -75,6 +74,7 @@ async function open(browser: Browser, size: { width: number; height: number }, a
   core.setAsks(false);
   core.setAccess(access);
   const sent: { method: string; params: any }[] = [];
+  const answered: string[] = []; // the methods the fake has answered, in order
   let hold: Promise<void> | null = null;
   let release = () => {};
   if (opts.slowGenerate) hold = new Promise((r) => { release = r; });
@@ -93,30 +93,45 @@ async function open(browser: Browser, size: { width: number; height: number }, a
       if (msg.method === 'teams.generateNames' && hold) await hold;
       const out = core.answer(String(m));
       if (out) ws.send(out);
+      answered.push(msg.method);
     });
   });
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${ORIGIN}/remote.html`);
-  await expect(page.locator('[data-test=sidebar]')).toBeAttached({ timeout: 30_000 });
-  await page.waitForTimeout(400);
-  return { page, ctx, errors, sent, state, release: () => release(), core };
+  await startedUp(page, answered);
+  return { page, ctx, errors, sent, answered, state, release: () => release(), core };
 }
+
+/** The window's start-up reads are answered (the agents, the custom agents, the saved Concierge default) and the page is at rest. */
+async function startedUp(page: Page, answered: string[]) {
+  await expect(page.locator('[data-test=sidebar]')).toBeAttached({ timeout: 30_000 });
+  await expect.poll(() => ['agents.detect', 'agentProfiles.list', 'concierge.defaults'].filter((m) => !answered.includes(m)), { message: 'the start-up reads answered' }).toEqual([]);
+  await settled(page);
+}
+
+/** A reload, then the start-up reads answered again. */
+async function reload(page: Page, answered: string[]) {
+  answered.length = 0;
+  await page.reload();
+  await startedUp(page, answered);
+}
+
+/** What a tab shows once it is open. */
+const TAB_SHOWS = { 'open-concierge': '[data-test=concierge-default-agent]', 'open-teams': '[data-test=default-manager-name]' } as const;
 
 async function openTab(page: Page, tab: 'open-concierge' | 'open-teams') {
   const back = page.locator('[data-test=settings] [data-test=settings-back]');
   if (await back.isVisible().catch(() => false)) await back.click(); // a phone shows one section at a time
-  if (await page.locator('[data-test=settings]').isVisible().catch(() => false)) {
-    await page.locator(`[data-test=settings] [data-test=${tab}]`).first().click();
-    await page.waitForTimeout(400);
-    return;
+  if (!(await page.locator('[data-test=settings]').isVisible().catch(() => false))) {
+    // Settings is the gear at the top right (the desktop window, the remote view and the phone top bar).
+    await page.getByTestId('settings-gear').click();
+    await expect(page.locator('[data-test=settings]')).toBeVisible();
   }
-  // Settings is the gear at the top right (the desktop window, the remote view and the phone top bar).
-  await page.getByTestId('settings-gear').click();
-  await expect(page.locator('[data-test=settings]')).toBeVisible();
   await page.locator(`[data-test=settings] [data-test=${tab}]`).first().click();
-  await page.waitForTimeout(400);
+  await expect(page.locator(TAB_SHOWS[tab])).toBeVisible();
+  await settled(page);
 }
 
 const DESKTOP = { width: 1280, height: 800 };
@@ -130,7 +145,6 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
     await expect(select).toBeVisible();
     await expect(select).toHaveValue('');
     await expect(select.locator('option').first()).toHaveText('First available on this computer');
-    await page.screenshot({ path: path.join(SHOTS, `settings-defaults-concierge-${label}.png`), fullPage: true });
     await select.selectOption('codex');
     await expect(page.locator('[data-test=concierge-defaults-saved]')).toBeVisible();
     expect(sent.filter((s) => s.method === 'concierge.setDefaults').at(-1)!.params).toEqual({ defaultAgent: 'codex' });
@@ -151,7 +165,6 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
     await expect(page.locator('[data-test=member-names]')).toHaveValue('Priya\nTomas\nWren\nAda\nHana');
     await expect(page.locator('[data-test=member-names-count]')).toHaveText('5 names, 2 used by a member');
     await expect(page.locator('[data-test=names-country]')).toHaveValue('en-US');
-    await page.screenshot({ path: path.join(SHOTS, `settings-defaults-teams-${label}.png`), fullPage: true });
 
     // Generate: busy and disabled while it runs; then it replaces the box and nothing is saved.
     await page.locator('[data-test=names-country]').selectOption('de-DE');
@@ -164,7 +177,6 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
     expect(sent.filter((s) => s.method === 'teams.generateNames').map((s) => s.params)).toEqual([{ country: 'de-DE' }]);
     expect(sent.some((s) => s.method === 'teams.setDefaults')).toBe(false);
     expect(state.memberNames).toEqual(['Priya', 'Tomas', 'Wren', 'Ada', 'Hana']);
-    await page.screenshot({ path: path.join(SHOTS, `settings-defaults-teams-generated-${label}.png`), fullPage: true });
 
     // Save: one bad line is reported, the rest saved.
     await page.locator('[data-test=member-names]').fill('Lukas\nMia\nMary Ann\n\n mia \nJosé');
@@ -177,7 +189,6 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
     await expect(page.locator('[data-test=member-names-rejected-line]')).toHaveCount(2);
     await expect(page.locator('[data-test=member-names]')).toHaveValue('Lukas\nMia');
     await page.locator('[data-test=member-names-rejected]').scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(SHOTS, `settings-defaults-teams-saved-rejected-${label}.png`), fullPage: true });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
@@ -191,7 +202,6 @@ test('a failed Generate shows its error line and leaves the box alone', async ({
   await page.locator('[data-test=names-generate]').click();
   await expect(page.locator('[data-test=names-generate-error]')).toContainText('fake failure');
   await expect(page.locator('[data-test=member-names]')).toHaveValue('Priya\nTomas\nWren\nAda\nHana');
-  await page.screenshot({ path: path.join(SHOTS, 'settings-defaults-teams-generate-failed-desktop-1280.png'), fullPage: true });
   expect(errors).toEqual([]);
   await ctx.close();
 });
@@ -201,7 +211,6 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
     const { page, ctx, errors, sent } = await open(browser, size, 'read');
     await openTab(page, 'open-concierge');
     await expect(page.locator('[data-test=concierge-default-agent]')).toBeDisabled();
-    await page.screenshot({ path: path.join(SHOTS, `settings-defaults-concierge-visitor-${label}.png`), fullPage: true });
     await openTab(page, 'open-teams');
     await expect(page.locator('[data-test=member-names]')).toHaveValue('Priya\nTomas\nWren\nAda\nHana');
     await expect(page.locator('[data-test=default-manager-name]')).toBeDisabled();
@@ -214,9 +223,10 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
     }
     await page.locator('[data-test=names-generate]').click({ force: true }).catch(() => {});
     await page.locator('[data-test=team-defaults-save]').click({ force: true }).catch(() => {});
-    await page.waitForTimeout(300);
+    // Nothing is sent: a read the page makes after the clicks goes over the same socket behind anything they would have
+    // sent, so once it is answered, such a send would be in `sent` too.
+    await page.evaluate(() => (window as any).yawble.call('teams.defaults').catch(() => null));
     expect(sent.filter((s) => ['teams.generateNames', 'teams.setDefaults', 'concierge.setDefaults'].includes(s.method))).toEqual([]);
-    await page.screenshot({ path: path.join(SHOTS, `settings-defaults-teams-visitor-${label}.png`), fullPage: true });
     expect(errors).toEqual([]);
     await ctx.close();
   });
@@ -224,7 +234,7 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
 
 // The window's New chat starts on the saved Concierge default when it is ready.
 // Agents here: claude and grok signed in, codex installed but signed out, gemini not installed.
-test.describe('F1: a new chat starts on the saved Concierge default', () => {
+test.describe('a new chat starts on the saved Concierge default', () => {
   const detect = answers['agents.detect'];
   test.afterEach(() => { answers['agents.detect'] = detect; });
   const agents = () => [
@@ -234,9 +244,12 @@ test.describe('F1: a new chat starts on the saved Concierge default', () => {
     { cliId: 'gemini', found: false, version: null, path: null, signIn: { status: 'unknown', detail: null } },
   ];
 
-  async function newChat(page: Page) {
+  /** New chat, then the saved default read again (App.vue newChat) and the composer shown. */
+  async function newChat(page: Page, answered: string[]) {
+    const reads = answered.filter((m) => m === 'concierge.defaults').length;
     await page.locator('[data-test=sidebar] [data-test=new-chat]').first().click();
-    await page.waitForTimeout(400);
+    await expect.poll(() => answered.filter((m) => m === 'concierge.defaults').length, { message: 'the default read again' }).toBeGreaterThan(reads);
+    await expect(composerAgent(page)).toBeVisible();
   }
   const composerAgent = (page: Page) => page.locator('[data-test=composer-agent]').first();
   async function sendHello(page: Page, sent: { method: string; params: any }[]) {
@@ -249,31 +262,28 @@ test.describe('F1: a new chat starts on the saved Concierge default', () => {
 
   test('grok saved: New chat is on grok; changing the default applies to the next New chat; an existing chat keeps its agent', async ({ browser }) => {
     answers['agents.detect'] = agents;
-    const { page, ctx, errors, sent, state } = await open(browser, DESKTOP);
+    const { page, ctx, errors, sent, answered, state } = await open(browser, DESKTOP);
     state.defaultAgent = 'grok';
-    await page.reload();
-    await expect(page.locator('[data-test=sidebar]')).toBeAttached({ timeout: 30_000 });
-    await page.waitForTimeout(400);
-    await newChat(page);
+    await reload(page, answered);
+    await newChat(page, answered);
     await expect(composerAgent(page)).toHaveValue('grok');
-    await page.screenshot({ path: path.join(SHOTS, 'settings-defaults-f1-new-chat-on-grok-desktop-1280.png') });
     expect((await sendHello(page, sent)).cli).toBe('grok');
 
     // Change the default in Settings > Concierge, then New chat: no reload.
     await openTab(page, 'open-concierge');
     await page.locator('[data-test=concierge-default-agent]').selectOption('claude');
     await expect(page.locator('[data-test=concierge-defaults-saved]')).toBeVisible();
-    await newChat(page);
+    await newChat(page, answered);
     await expect(composerAgent(page)).toHaveValue('claude');
     await openTab(page, 'open-concierge');
     await page.locator('[data-test=concierge-default-agent]').selectOption('grok');
     await expect(page.locator('[data-test=concierge-defaults-saved]')).toBeVisible();
-    await newChat(page);
+    await newChat(page, answered);
     await expect(composerAgent(page)).toHaveValue('grok');
 
     // An existing chat (c2, on claude) keeps its agent.
     await page.locator('[data-test=sidebar] [data-test=chat-item]').filter({ hasText: 'A long chat title' }).first().click();
-    await page.waitForTimeout(500);
+    // The chat opens on its own agent (the composer was on grok before the click).
     await expect(composerAgent(page)).toHaveValue('claude');
     expect(errors).toEqual([]);
     await ctx.close();
@@ -282,12 +292,10 @@ test.describe('F1: a new chat starts on the saved Concierge default', () => {
   for (const [why, saved] of [['signed out', 'codex'], ['not installed', 'gemini']] as const) {
     test(`a saved default that is ${why} (${saved}) falls back to the first ready agent`, async ({ browser }) => {
       answers['agents.detect'] = agents;
-      const { page, ctx, errors, sent, state } = await open(browser, DESKTOP);
+      const { page, ctx, errors, sent, answered, state } = await open(browser, DESKTOP);
       state.defaultAgent = saved;
-      await page.reload();
-      await expect(page.locator('[data-test=sidebar]')).toBeAttached({ timeout: 30_000 });
-      await page.waitForTimeout(400);
-      await newChat(page);
+      await reload(page, answered);
+      await newChat(page, answered);
       await expect(composerAgent(page)).toHaveValue('claude');
       expect((await sendHello(page, sent)).cli).toBe('claude');
       expect(errors).toEqual([]);
@@ -306,7 +314,6 @@ test('the New Team dialog starts from teams.defaults: ticked rows in the list, t
   await page.locator('[data-test=member-offers] button').click();
   await expect(page.locator('[data-test=member-name-2]')).toHaveValue('Researcher Amara');
   await expect(page.locator('[data-test=member-offers]')).toHaveCount(0);
-  await page.screenshot({ path: path.join(SHOTS, 'settings-defaults-new-team-dialog-desktop-1280.png') });
   expect(sent.some((s) => s.method === 'teams.defaults')).toBe(true);
   expect(errors).toEqual([]);
   await ctx.close();

@@ -110,7 +110,7 @@ describe("MemberPane: the member's last run", () => {
 type State = TeamSnapshot['members'][number]['state'];
 const snap = (name: string, state: State) => ({ id: 1, name, role: 'member' as const, state, queued: 0, statusLine: null, cli: 'claude' });
 const row = (seq: number, kind: FeedRow['kind'], m: string, extra: Partial<FeedRow> = {}): FeedRow =>
-  ({ seq, kind, team: 'payments', member: m, from: m, text: null, workflow: 1, at: new Date().toISOString(), ...extra });
+  ({ seq, kind, team: 'payments', member: m, from: m, text: null, deliverable: 1, at: new Date().toISOString(), ...extra });
 
 describe('Monitor: a stopped run never needs you', () => {
   it('a stopped member raises no Needs you item; a failed one does', () => {
@@ -180,14 +180,14 @@ describe('Monitor: a stopped run never needs you', () => {
 // The board: the core sets a stopped run's card to status "stopped", in In Progress (or To Do), never Needs you.
 const boardCard = (over: Partial<BoardCard> = {}): BoardCard => ({
   id: 12, team: 'payments', teamId: 1, member: 'DeveloperMarlo', item: 'B097', title: 'Stop it', body: '', status: 'stopped', lane: 'in-progress',
-  placed: true, awaitingManager: false, workflow: 3, createdAt: '2026-11-18T19:00:00Z', updatedAt: '2026-11-18T19:00:00Z', trailCount: 2, ...over,
+  placed: true, awaitingManager: false, deliverable: 3, createdAt: '2026-11-18T19:00:00Z', updatedAt: '2026-11-18T19:00:00Z', trailCount: 2, ...over,
 });
 
 describe('Board: a stopped run line reads Stopped in a neutral colour', () => {
   it('status "stopped": Stopped in --state-stopped, with or without the member state', () => {
     expect(StatusLabel.stopped).toBe('Stopped');
     expect(StatusColor.stopped).toBe('var(--status-stopped)'); // styles.css: --status-stopped is var(--state-stopped)
-    for (const card of [boardCard(), boardCard({ memberState: { state: 'running' } }), boardCard({ lane: 'todo' })]) {
+    for (const card of [boardCard(), boardCard({ memberState: { state: 'running', attention: null } }), boardCard({ lane: 'todo' })]) {
       expect(cardStopped(card)).toBe(true);
       expect(cardStatusLook(card)).toEqual({ label: 'Stopped', color: 'var(--state-stopped)', stopped: true });
     }
@@ -200,7 +200,7 @@ describe('Board: a stopped run line reads Stopped in a neutral colour', () => {
     const done = boardCard({ id: 14, status: 'handback', lane: 'done', memberState: { state: 'idle', attention: 'stopped' } });
     expect(cardStatusLook(done).label).toBe('Handed back');
   });
-  it('a card recorded before the change ("failed" + the member stopped) still reads Stopped; a real failure stays red', () => {
+  it('a card recorded as "failed" whose member is stopped (an older core) reads Stopped; a real failure stays red', () => {
     const legacy = boardCard({ status: 'failed', lane: 'blocked', memberState: { state: 'idle', attention: 'stopped' } });
     expect(cardStatusLook(legacy)).toEqual({ label: 'Stopped', color: 'var(--state-stopped)', stopped: true });
     const byClass = boardCard({ status: 'failed', lane: 'blocked', memberState: { state: 'idle', attention: 'failed', lastRunFailureClass: 'stopped' } });

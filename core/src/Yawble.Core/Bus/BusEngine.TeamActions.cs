@@ -3,7 +3,7 @@ using Yawble.Core.Teams;
 namespace Yawble.Core.Bus;
 
 /// <summary>Whether a team is quiet enough to archive or delete, and if not, what is still working (in words).</summary>
-public sealed record TeamQuiet(bool Quiet, IReadOnlyList<string> Working, IReadOnlyList<long> OpenWorkflows);
+public sealed record TeamQuiet(bool Quiet, IReadOnlyList<string> Working, IReadOnlyList<long> OpenDeliverables);
 
 /// <summary>
 /// The person's team actions: pause and resume, archive and unarchive,
@@ -80,27 +80,62 @@ public sealed partial class BusEngine
     /// cards, and its folder in the app's data (the members' clones and workspaces, and the repository when the app made
     /// it). A repository folder the person picked is never touched. The message log keeps the history.
     /// </summary>
+    /// <remarks>
+    /// The team leaves the database inside the gate, in one transaction; its folder is removed after the gate is
+    /// released, so a large folder holds up nobody else. The order is the database first: a core that stops in between
+    /// leaves a folder without a team, never a team without its folder. Until the folder is gone a new team may not
+    /// take the name (its folder would be the one being removed).
+    /// </remarks>
     /// <returns>What could not be removed from disk (in use, say), in words; empty when everything went.</returns>
-    public Task<IReadOnlyList<string>> DeleteTeamAsync(string team, CancellationToken ct = default) =>
-        WithGate<IReadOnlyList<string>>(() =>
+    public async Task<IReadOnlyList<string>> DeleteTeamAsync(string team, CancellationToken ct = default)
+    {
+        var (name, folder) = await WithGate(() =>
         {
             var row = TeamRow(team);
             var quiet = Quiet(row.Id);
             if (!quiet.Quiet) throw new BusRefusal("not_quiet", NotQuiet(row.Name, quiet));
             foreach (var m in _store.TeamMembers(row.Id)) _statusLines.Remove(m.Id);
-            var folder = Repos?.TeamRoot(row.Name);
+            var root = Repos?.TeamRoot(row.Name);
             Integrations?.ForgetTeam(row.Id, row.Name);
             _store.InTransaction(() => _store.DeleteTeam(row.Id));
             Board?.ForgetTeam(row.Name);
-            var left = new List<string>();
-            if (folder is not null && Directory.Exists(folder))
-            {
-                try { DeleteTree(folder); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{folder}: {e.Message}"); }
-            }
-            Log($"team {row.Name}: deleted");
-            return left;
+            if (root is not null) _teamFoldersGoing.Add(row.Name);
+            return (row.Name, root);
         }, ct);
+        var left = new List<string>();
+        if (folder is not null)
+        {
+            // The team is gone from the database: its folder goes whatever becomes of the caller's token.
+            try
+            {
+                await Task.Run(() =>
+                {
+                    if (!Directory.Exists(folder)) return;
+                    try { RemoveFolder(folder); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{folder}: {e.Message}"); }
+                }, CancellationToken.None);
+            }
+            finally
+            {
+                await WithGate(() => { _teamFoldersGoing.Remove(name); }, CancellationToken.None);
+            }
+        }
+        Log($"team {name}: deleted");
+        return left;
+    }
+
+    /// <summary>The deleted teams whose folders are being removed now, by name. Under the gate.</summary>
+    private readonly HashSet<string> _teamFoldersGoing = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Removes a deleted team's folder (tests set a fake that waits).</summary>
+    internal Action<string> RemoveFolder { get; set; } = DeleteTree;
+
+    /// <summary>Under the gate: refuses a new team the name of one whose folder is still being removed.</summary>
+    private void RefuseWhileFolderGoes(string name)
+    {
+        if (_teamFoldersGoing.Contains(name))
+            throw new BusRefusal("busy", $"the deleted team '{name}' is still being removed from this computer. Try again in a moment.");
+    }
 
     /// <summary>Removes a folder whose git objects are read-only (Windows refuses to delete those as they are).</summary>
     private static void DeleteTree(string folder)
@@ -117,10 +152,19 @@ public sealed partial class BusEngine
         WithGate(() => TeamEnv.Parse(_store.TeamEnvJson(TeamId(team))), ct);
 
     /// <summary>Replaces the team's environment variables (whole). Refused, with every problem named, when any is invalid.</summary>
-    public Task<IReadOnlyDictionary<string, string>> SetTeamEnvAsync(string team, IReadOnlyList<KeyValuePair<string, string>> entries, CancellationToken ct = default) =>
+    /// <param name="hiddenValues">The caller saw the values hidden (a Cloud Link viewer): an entry that still holds
+    /// <see cref="TeamEnv.HiddenValue"/> keeps its stored value (<see cref="TeamEnv.KeepHidden"/>).</param>
+    public Task<IReadOnlyDictionary<string, string>> SetTeamEnvAsync(string team, IReadOnlyList<KeyValuePair<string, string>> entries, CancellationToken ct = default,
+        bool hiddenValues = false) =>
         WithGate(() =>
         {
             var id = TeamId(team);
+            if (hiddenValues)
+            {
+                var (kept, missing) = TeamEnv.KeepHidden(entries, TeamEnv.Parse(_store.TeamEnvJson(id)));
+                if (missing.Count != 0) throw new BusRefusal("bad_env", "nothing was saved: " + string.Join("; ", missing));
+                entries = kept;
+            }
             var problems = TeamEnv.Problems(entries);
             if (problems.Count != 0) throw new BusRefusal("bad_env", "nothing was saved: " + string.Join("; ", problems));
             _store.SetTeamEnv(id, TeamEnv.Serialize(entries));
@@ -190,7 +234,7 @@ public sealed partial class BusEngine
             if (what.Count > 0) working.Add($"{m.Name} {string.Join(" and ", what)}");
         }
         var team = _store.Teams().Single(t => t.Id == teamId).Name;
-        var open = _store.WorkflowsOf(team, -1).Select(w => w.Id).Where(w => !_store.WorkflowEnded(w)).ToArray();
+        var open = _store.DeliverablesOf(team, -1).Select(w => w.Id).Where(w => !_store.DeliverableEnded(w)).ToArray();
         return new TeamQuiet(working.Count == 0, working, open);
     }
 

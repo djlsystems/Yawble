@@ -1,16 +1,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { usePoll } from '../usePoll';
 import type { YawbleApi } from '../../../shared/api';
 import { MonitorModel, type ActivityRow, type FeedRow } from './model';
 import { readStep, type StepRow } from './steps';
 import { timeOf } from './timeline';
 
 /**
- * ONE TEAM'S ACTIVITY, for the team board: the same lines the Monitor's activity list shows (MonitorModel's activity,
- * from monitor.messages and monitor.steps), kept for this team only, and handed out per member: a member's lines are
- * the ones the Monitor shows when that member is picked (what it did, and what it was told).
- *
- * The feeds are the Monitor's, which carry every team: the newest messages at the start and what follows, and the
- * steps of the last StepMinutes; other teams' rows are dropped. Nothing is drawn, so nothing is played live.
+ * One team's activity, for the team board: the lines the Monitor's activity list shows (from monitor.messages and
+ * monitor.steps), kept for this team only and handed out per member. Nothing is drawn, so nothing is played live.
  */
 export const TeamActivityKeep = 400;
 export const StepMinutes = 240;
@@ -26,7 +23,6 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
   let stepsOff = false;
   let busy = false;
   let generation = 0;
-  let timer: ReturnType<typeof setInterval> | null = null;
 
   const mine = (name: string | null | undefined) => !!name && name.toLowerCase() === team().toLowerCase();
 
@@ -54,9 +50,10 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
     return got;
   }
 
-  async function tick(first = false): Promise<void> {
+  async function tick(first = false): Promise<boolean | void> {
     if (busy) return;
     busy = true;
+    let ok = true;
     const gen = generation;
     try {
       const rs = await messages(first);
@@ -72,11 +69,12 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
       }
       if (rs.length || ss.length || first) rows.value = [...model.activity];
     } catch {
-      // keeps what it shows; the next poll tries again
+      ok = false; // keeps what it shows; the next poll tries again, later while it keeps failing
     } finally {
       if (gen === generation) { loaded.value = true; now.value = Date.now(); }
       busy = false;
     }
+    return ok;
   }
 
   function reset(): void {
@@ -104,12 +102,10 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
   });
   const of = (member: string): ActivityRow[] => byMember.value.get(member.toLowerCase()) ?? [];
 
-  onMounted(() => {
-    void tick(true);
-    timer = setInterval(() => void tick(), pollMs() ?? 1500);
-  });
+  onMounted(() => { void tick(true); });
+  usePoll(() => tick(), () => pollMs() ?? 1500, { immediate: false });
   watch(team, reset);
-  onBeforeUnmount(() => { if (timer) clearInterval(timer); generation++; });
+  onBeforeUnmount(() => { generation++; });
 
   return { of, loaded, now };
 }

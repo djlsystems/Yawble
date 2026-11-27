@@ -11,7 +11,7 @@ import path from 'node:path';
 //
 // Credentials are the real credential service, here its 0600 file fallback in the test's own
 // data folder. The host panes run the CLIs the app detects (first on PATH), which here are STUB claude and grok
-// scripts in a temp folder put first on PATH: the stub `claude setup-token` prints a made-up token, the stub
+// workflows in a temp folder put first on PATH: the stub `claude setup-token` prints a made-up token, the stub
 // `grok login` writes a made-up session into GROK_HOME. Runs use the core's fake-pty runner
 // (YAWBLE_RUNNER=fake-pty). Every credential below is a made-up string; no real CLI or credential is used or read.
 const shellDir = path.resolve(__dirname, '..', '..');
@@ -303,7 +303,8 @@ test('first run: credentials, two teams, one agent\'s policy, a live terminal an
     await term.locator('[data-test=member-view-activity]').click();
 
     // ---- Reopen: the replay comes back (everything shown before, from the start of the run), then live again.
-    await main.waitForTimeout(1500);
+    // The pane is off its terminal (closed, so the reopen below attaches again from the start of the run).
+    await expect(term.locator('[data-test=member-terminal]')).toHaveCount(0);
     term = await terminalFor(app, main, 'Ben');
     const mirror2 = term.locator('[data-test=terminal-mirror]');
     await expect(mirror2).toContainText('$ grok -p (batch of 1');

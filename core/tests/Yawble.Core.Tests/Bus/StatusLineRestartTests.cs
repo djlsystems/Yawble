@@ -29,7 +29,7 @@ public class StatusLineRestartTests
             store.Append(new NewMessage(MessageTypes.Progress, Json(new { status = "early" }), "Alpha/Ben"));
             store.Append(new NewMessage(MessageTypes.Blocked, Json(new { reason = "no key", item = (int?)null, instruction = (string?)null }), "Alpha/Ben"));
             store.Append(new NewMessage(MessageTypes.Completed, Json(new { runId = 1 }), "Alpha/Ben")); // not a status kind
-            store.Append(new NewMessage(MessageTypes.WorkflowCompleted, Json(new { delivered = "all done", declaredBy = "Alpha/Manager", onBehalfOf = (string?)null }), "Alpha/Manager"));
+            store.Append(new NewMessage(MessageTypes.DeliverableCompleted, Json(new { delivered = "all done", declaredBy = "Alpha/Manager", onBehalfOf = (string?)null }), "Alpha/Manager"));
             store.Append(new NewMessage(MessageTypes.Handback, Json(new { delivered = "the fix" }), "Alpha/Cy"));
             store.Append(new NewMessage(MessageTypes.NeedsDecision, Json(new { question = "which db?" }), "Alpha/Di"));
             store.Append(new NewMessage(MessageTypes.Progress, Json(new { status = "other team" }), "Beta/Ed"));
@@ -51,7 +51,7 @@ public class StatusLineRestartTests
     public async Task AnOpenQuestionShowsTheSameLineAfterARestartAsOnTheLiveEngine()
     {
         // The live engine shows a member's open needs_decision as "Waiting on you: ..."; the engine seeded from
-        // the log after a restart must show the very same line (card and status), not the old "needs decision: ...".
+        // the log after a restart shows the very same line (card and status), not "needs decision: ...".
         using var db = new TempDb();
         long teamId;
         string? liveCard, liveStatus;

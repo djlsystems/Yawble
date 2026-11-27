@@ -67,7 +67,10 @@ describe("a member's pane", () => {
     const w = pane({ card: card({ state: 'running', statusLine: 'Split work' }) });
     const root = w.get('[data-test=agent-DeveloperMarlo]');
     expect(root.element.tagName).toBe('SECTION');
-    expect([...root.element.children].map((c) => c.getAttribute('data-test'))).toEqual(['agent-title', 'member-tabs', 'member-pane-body']);
+    // The running outline is decoration (aria-hidden), drawn over the frame's edge, not part of it.
+    const parts = [...root.element.children].filter((c) => c.getAttribute('aria-hidden') !== 'true');
+    expect(parts.map((c) => c.getAttribute('data-test'))).toEqual(['agent-title', 'member-tabs', 'member-pane-body']);
+    expect(root.find('[data-test=running-outline]').exists()).toBe(true);
     const title = w.get('[data-test=agent-title]');
     expect(title.find('[data-test=agent-name]').exists()).toBe(true);
     expect(title.get('[data-test=agent-face-state]').text()).toBe('Running');
@@ -301,7 +304,7 @@ describe("a member's pane as a narrow tile (320 x 300)", () => {
     const cell = document.createElement('div');
     cell.style.cssText = 'width: 320px; height: 300px; display: grid;';
     document.body.appendChild(cell);
-    const w = mount(MemberPane, { props: { card: card({ state: 'running', queuedInstructions: 3, statusLine: report, lastRunState: 'completed', ...over }, { role: 'a-rather-long-role-name' }) } as any, attachTo: cell, ...stubs });
+    const w = mount(MemberPane, { props: { card: card({ state: 'running', queuedInstructions: 3, statusLine: report, lastRunState: 'completed', ...over }, { role: 'a-rather-long-role-name' as any }) } as any, attachTo: cell, ...stubs });
     mounted.push(w);
     return w;
   };
@@ -370,9 +373,9 @@ describe("a member's pane: what waits, and no policy summary", () => {
     const w = pane({ card: card({ state: 'running', queuedInstructions: 2 }) });
     const more = w.get('[data-test=agent-title]').get('[data-test=agent-more-waiting]');
     expect(more.text()).toBe('· 2 more waiting');
-    expect(more.attributes('title')).toBe('2 instructions waiting; they run after this one (oldest workflow first)');
+    expect(more.attributes('title')).toBe('2 instructions waiting; they run after this one (oldest deliverable first)');
     const one = pane({ card: card({ state: 'running', queuedInstructions: 1 }) });
-    expect(one.get('[data-test=agent-more-waiting]').attributes('title')).toBe('1 instruction waiting; they run after this one (oldest workflow first)');
+    expect(one.get('[data-test=agent-more-waiting]').attributes('title')).toBe('1 instruction waiting; they run after this one (oldest deliverable first)');
     expect(pane({ card: card({ state: 'running', queuedInstructions: 0 }) }).find('[data-test=agent-more-waiting]').exists()).toBe(false);
     // A queued member already says its instructions in the state line.
     expect(pane({ card: card({ state: 'queued', queuePosition: 1, queueLength: 1, queuedInstructions: 2 }) })

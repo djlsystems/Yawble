@@ -13,8 +13,7 @@ public sealed class DoctorHostSystem(
 {
     public string QuickCheck()
     {
-        using var c = new SqliteConnection($"Data Source={Path.Combine(dataDir, "yawble.db")}");
-        c.Open();
+        using var c = Storage.Db.Open($"Data Source={Path.Combine(dataDir, "yawble.db")}");
         using var cmd = c.CreateCommand();
         cmd.CommandText = "PRAGMA quick_check;";
         return cmd.ExecuteScalar()?.ToString() ?? "no answer";
@@ -78,7 +77,7 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
         {
             var last = (await bus.RecentTeamMessagesAsync(t.Name, 1, ct).ConfigureAwait(false)).FirstOrDefault()?.OccurredAt;
             var created = Created(t.Id);
-            var workflows = await bus.WorkflowsAsync(t.Name, 200, ct, time: false).ConfigureAwait(false);
+            var deliverables = await bus.DeliverablesAsync(t.Name, 200, ct, time: false).ConfigureAwait(false);
             Teams.TeamBehind? behind = null;
             if (!t.Archived && bus.Repos is { } repos)
             {
@@ -86,7 +85,7 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
                 catch (Exception e) when (e is not OperationCanceledException) { } // a repository git cannot read is not this check's to report
             }
             result.Add(new DoctorTeam(t.Name, t.Paused, t.Archived, last ?? created,
-                workflows.Count(w => w.Undeclared), stuck.TryGetValue(t.Id, out var s) ? s : [],
+                deliverables.Count(w => w.Undeclared), stuck.TryGetValue(t.Id, out var s) ? s : [],
                 behind?.Behind ?? 0, behind?.Age, behind?.TeamBranch ?? "", behind?.BaseBranch ?? ""));
         }
         return result;
@@ -111,8 +110,7 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
 
     private DateTimeOffset Created(long teamId)
     {
-        using var c = new SqliteConnection(connectionString);
-        c.Open();
+        using var c = Storage.Db.Open(connectionString);
         using var cmd = c.CreateCommand();
         cmd.CommandText = "SELECT created_at FROM teams WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", teamId);
@@ -125,8 +123,7 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
         var limit = watchdog ?? TimeSpan.FromHours(3);
         var now = _clock.GetUtcNow();
         var rows = new Dictionary<long, List<StuckMember>>();
-        using var c = new SqliteConnection(connectionString);
-        c.Open();
+        using var c = Storage.Db.Open(connectionString);
         using var cmd = c.CreateCommand();
         cmd.CommandText = "SELECT m.team_id, m.name, r.started_at FROM runs r JOIN members m ON m.id = r.member_id WHERE r.state = 'running';";
         using var reader = cmd.ExecuteReader();

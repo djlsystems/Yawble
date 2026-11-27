@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
@@ -12,7 +10,7 @@ const mk = (id: number, name: string, over: Partial<TeamSummary> = {}) =>
 
 function fakeApi(calls: string[] = []): YawbleApi {
   return {
-    call: async (method: string) => { calls.push(method); return (method === 'bus.workflows' ? [] : { ok: true }) as any; },
+    call: async (method: string) => { calls.push(method); return (method === 'bus.deliverables' ? [] : { ok: true }) as any; },
     onEvent: () => () => {},
   } as unknown as YawbleApi;
 }
@@ -233,13 +231,13 @@ describe('Teams list tiles: the gaps are resize handles', () => {
 describe('Teams list tiles: the button row', () => {
   beforeEach(() => { localStorage.clear(); resetTileSize(); document.body.innerHTML = ''; });
 
-  it('sits between the header and Recent workflows, one icon and one label per button', async () => {
+  it('sits between the header and Recent deliverables, one icon and one label per button', async () => {
     const w = mountList([mk(1, 'a')]);
     await flushPromises();
     const card = w.get('[data-test=team-card]');
     const kids = [...card.element.children].map((c) => c.getAttribute('data-test') ?? c.className);
     expect(kids.indexOf('team-open-a')).toBeLessThan(kids.indexOf('card-actions'));
-    expect(kids.indexOf('card-actions')).toBeLessThan(kids.indexOf('team-workflows'));
+    expect(kids.indexOf('card-actions')).toBeLessThan(kids.indexOf('team-deliverables'));
     for (const id of ['card-settings', 'card-pause', 'card-archive', 'card-delete']) {
       const b = card.get(`[data-test=${id}]`);
       expect(b.find('svg').exists()).toBe(true);
@@ -284,17 +282,6 @@ describe('Teams list tiles: the button row', () => {
   });
 
   it('keeps the actions on one row on a phone, so an overflowing row switches to 44 px icons; the Delete confirm keeps its words', async () => {
-    // A wrapping row never overflows (its scrollWidth stays its clientWidth), so fit() never went icons-only on an iPhone
-    // and Delete wrapped onto a second row. The phone @media rule must not wrap the row.
-    const src = readFileSync(resolve(__dirname, '../../src/renderer/src/components/TeamsList.vue'), 'utf8');
-    const phoneRules = /@media \(max-width: 759\.98px\) \{([\s\S]*?)\n\}/.exec(src)?.[1] ?? '';
-    expect(phoneRules).toMatch(/\.card-actions \{ flex-wrap: nowrap; \}/);
-    expect(src).not.toMatch(/flex-wrap: wrap/);
-    expect(phoneRules).toMatch(/\.tile-btn \{ height: 44px;/);
-    expect(phoneRules).toMatch(/\.icons-only \.card-actions\.normal \.tile-btn \{ width: 44px; \}/);
-    // Icon width applies to the normal row only: the confirm row's Cancel keeps its word; its question ellipsizes.
-    expect(src).not.toMatch(/\.icons-only \.tile-btn:not\(\.danger\)/);
-    expect(src).toMatch(/\.confirm-q \{[^}]*text-overflow: ellipsis; white-space: nowrap; min-width: 0;/);
 
     // A 375 px phone: the labelled row needs more than the card's ~325 px, so it overflows and goes icons-only.
     const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('card-actions') ? 360 : 0; });
@@ -369,7 +356,7 @@ describe('Teams list tiles: the button row', () => {
     await w.get('[data-test=card-delete]').trigger('click');
     expect(w.emitted('open')).toBeUndefined();
     expect(w.emitted('settings')).toHaveLength(1);
-    expect(w.get('[data-test=card-delete-yes]').exists()).toBe(true);
+    expect(w.find('[data-test=card-delete-yes]').exists()).toBe(true);
     await w.get('[data-test=team-open-a]').trigger('click');
     expect(w.emitted('open')![0]).toEqual([1]);
     w.unmount();

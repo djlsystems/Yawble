@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, provide, reactive, ref, useId, watch } from 'vue';
 import { PaneHeaderKey } from '../terminalPane';
+import RunningOutline from './RunningOutline.vue';
 import { isStoppedRun, type AgentCard, type YawbleApi } from '../../../shared/api';
 import type { ActivityRow } from '../monitor/model';
 import { agentPillText, agentPillTitle } from '../memberModel';
@@ -19,17 +20,12 @@ import { outputHeight } from '../agentOutputHeight';
 import { errorText, resolveApi } from '../api';
 import { getMemberView, MemberViews, setMemberView, type MemberView } from '../memberPaneView';
 import { useNarrow } from '../narrowScreen';
-import { openWorkflowsPage } from '../workflows/page';
+import { openDeliverablesPage } from '../deliverables/page';
 
-// One member on the team page, in one frame: a title bar (face, name, role and CLI chips, state, "more waiting", and a
-// ☰ menu with every action), a row of tabs - Report (what the member last said), Activity, Terminal - with the run's
-// details beside them, and one view: the chosen tab's. The tab is per member and remembered (memberPaneView.ts); the
-// terminal is mounted only while its tab shows, so only a shown terminal polls. The view's height is shared by every
-// member (the gaps between members set it, TeamView).
-// The terminal here is never interactive: it shows the member's runs (and mirrors a session opened elsewhere) with no
-// input. Open interactive CLI opens the agent's own terminal window, where the session runs; the remote view has no
-// such window, so it has no Open interactive CLI.
-// A phone stacks it the same way; its terminal is the whole screen with one header row.
+// One member on the team page, in one frame: a title bar (face, name, chips, state, a ☰ menu with every action), the
+// tabs Report | Activity | Terminal with the run's details beside them, and the chosen tab's view. The tab is kept per
+// member (memberPaneView.ts); the terminal is mounted only while its tab shows, and is never interactive here (Open
+// interactive CLI opens the agent's own terminal window; the remote view has none).
 /** pending: Stop or Remove was clicked and the core has not answered yet (that menu item is held). */
 const props = withDefaults(defineProps<{
   card: AgentCard; pending?: 'stop' | 'remove' | null; api?: YawbleApi; pollMs?: number;
@@ -63,12 +59,12 @@ const stateLine = computed(() => {
 const lease = computed(() => leaseText(props.card));
 // Tells that arrived while the member runs wait behind this run (the core counts undelivered work for every state).
 const moreWaiting = computed(() => (props.card.state === 'running' && props.card.queuedInstructions > 0 ? props.card.queuedInstructions : 0));
-// The workflows this run works on: a "#N" link each, to that workflow on the Workflows page (read only, so a Visitor too).
-const runWorkflows = computed(() => (props.card.state === 'running'
-  ? (props.card.runWorkflows ?? []).filter((n) => Number.isInteger(n) && n > 0) : []));
-function openRunWorkflow(n: number) { openWorkflowsPage({ teamId: m.value.teamId, workflow: n }); }
+// The deliverables this run works on: a "#N" link each, to that deliverable on the Deliverables page (read only, so a Visitor too).
+const runDeliverables = computed(() => (props.card.state === 'running'
+  ? (props.card.runDeliverables ?? []).filter((n) => Number.isInteger(n) && n > 0) : []));
+function openRunDeliverable(n: number) { openDeliverablesPage({ teamId: m.value.teamId, deliverable: n }); }
 const moreWaitingTitle = computed(() =>
-  `${moreWaiting.value} instruction${moreWaiting.value === 1 ? '' : 's'} waiting; they run after this one (oldest workflow first)`);
+  `${moreWaiting.value} instruction${moreWaiting.value === 1 ? '' : 's'} waiting; they run after this one (oldest deliverable first)`);
 // While the member has an open decision its report is "Waiting on you" (memberReport), never an earlier
 // "Declared complete"; the chip and the Report link to the decision card on the team page.
 const report = computed(() => memberReport(props.card));
@@ -152,6 +148,8 @@ defineExpose({ el: () => root.value });
 
 <template>
   <section ref="root" class="pane" :class="[state, `is-${face}`, `view-${view}`, { phone }]" :data-test="`agent-${m.name}`" :aria-label="displayName(m.name)">
+    <!-- Running: a dotted outline whose dots move clockwise, just inside the edge (the team page clips the pane's sides). -->
+    <RunningOutline v-if="face === 'running'" :radius="11.5" />
     <div class="title" data-test="agent-title">
       <MemberAvatar class="avatar" :team="m.team" :member="m.name" :state="face" :size="26" :title="stateLabel" />
       <strong data-test="agent-name" :title="m.name">{{ displayName(m.name) }}</strong>
@@ -160,9 +158,9 @@ defineExpose({ el: () => root.value });
         <span class="chip" data-test="agent-role" :title="hireRoleOf(m) ? `${m.role}, hired as ${hireRoleOf(m)}` : undefined">{{ hireRoleOf(m) ?? m.role }}</span>
         <span class="chip" :class="`cli-${m.cli}`" data-test="agent-cli" :title="agentPillTitle(m.cli, card.agentModel)">{{ agentPillText(m.cli, card.agentModel) }}</span>
         <span class="label" data-test="agent-face-state">{{ stateLabel }}</span>
-        <span v-if="runWorkflows.length" class="runs" data-test="agent-run-workflows"><template v-for="(n, i) in runWorkflows" :key="n"><template v-if="i">, </template><a
-          href="#" class="run-link" data-test="agent-run-workflow" :data-id="n" :title="`Open workflow #${n} on the Workflows page`"
-          @click.prevent="openRunWorkflow(n)">#{{ n }}</a></template></span>
+        <span v-if="runDeliverables.length" class="runs" data-test="agent-run-deliverables"><template v-for="(n, i) in runDeliverables" :key="n"><template v-if="i">, </template><a
+          href="#" class="run-link" data-test="agent-run-deliverable" :data-id="n" :title="`Open deliverable #${n} on the Deliverables page`"
+          @click.prevent="openRunDeliverable(n)">#{{ n }}</a></template></span>
         <span v-if="moreWaiting" class="more" data-test="agent-more-waiting" :title="moreWaitingTitle">· {{ moreWaiting }} more waiting</span>
       </span>
       <span ref="menuWrap" class="menu-wrap">
@@ -235,7 +233,7 @@ defineExpose({ el: () => root.value });
 /* A tile in the team page's grid: the pane fills its cell (the grid sets the height) as a column - the
    title bar and the tabs at their own height, the view taking the rest and scrolling inside it - and never wider than
    the cell: what the title bar holds shrinks and ellipsizes. Outside a grid (no set height) it is as tall as its rows. */
-.pane { width: 100%; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; padding: 4px 10px 4px;
+.pane { position: relative; width: 100%; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 14px; padding: 4px 10px 4px;
   display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; }
 /* Two rows: the avatar, the name and the ☰ on the first; the pills (role, CLI, state, more waiting) under the name. */
 .title { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: 30px 20px; height: 54px;
@@ -299,14 +297,9 @@ defineExpose({ el: () => root.value });
 .small { font-size: 12px; }
 .muted { color: var(--muted); }
 .pane { --card-state: var(--state-idle); }
-.is-running { --card-state: var(--state-running); border-color: color-mix(in srgb, var(--state-running) 55%, var(--line)); border-left-color: var(--state-running);
-  animation: member-breathe 2.4s ease-in-out infinite; }
-/* A running member breathes, like a running team's card; idle and the other states stay still. */
-@keyframes member-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--state-running) 0%, transparent); }
-  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--state-running) 22%, transparent); }
-}
-@media (prefers-reduced-motion: reduce) { .is-running { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--state-running) 22%, transparent); } }
+/* A running member's border gives way to RunningOutline's moving dots, like a running team's card; the other states stay still. */
+/* The left border is 1px like the others, the padding taking up the 2px, so the dots sit evenly and nothing moves. */
+.is-running { --card-state: var(--state-running); border-color: transparent; border-left-width: 1px; padding-left: 12px; }
 .is-waiting { --card-state: var(--state-waiting); border-left-color: var(--state-waiting); }
 .is-decision { --card-state: var(--state-decision); border-left-color: var(--state-decision); }
 .is-blocked { --card-state: var(--state-blocked); border-left-color: var(--state-blocked); }
@@ -317,6 +310,7 @@ defineExpose({ el: () => root.value });
 @media (max-width: 759.98px) {
   /* Not a tile: a block as tall as its rows, the view at its own height (the page scrolls). */
   .pane { padding: 4px 8px 8px; display: block; height: auto; }
+  .pane.is-running { padding-left: 10px; }
   .pane > .body { overflow: visible; }
   .title { grid-template-rows: 44px 20px; height: 68px; }
   .menu-button { height: 44px; min-width: 44px; }
