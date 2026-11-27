@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { usePoll } from '../usePoll';
 import type { NetworkAsk, NetworkAskChoice, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import NetworkAskCard from './NetworkAskCard.vue';
@@ -8,12 +9,9 @@ import { usePhone } from '../phone';
 import { groupAsks } from '../networkAskGroups';
 
 /**
- * The waiting network asks in Needs you (network.asks, pending only): one card per team, member and registrable domain
- * (one member's crl3.digicert.com and ocsp.digicert.com are one item, answered together; networkAskGroups.ts). Refreshed on
- * network.asksChanged (an ask raised or answered, here or in another view) and on a slow poll (the count of a repeated
- * refusal changes without an event). `banner`: the window-wide strip above every view (App.vue); otherwise a plain list
- * (the Board's Needs You lane), filtered by the Board's team and member names. An older core without network.asks
- * shows nothing.
+ * The waiting network asks in Needs you (network.asks): one card per team, member and registrable domain
+ * (networkAskGroups.ts). Refreshed on network.asksChanged and on a slow poll. banner: the window-wide strip above every
+ * view; otherwise a plain list (the Board's Needs You lane), filtered by team and member.
  */
 const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string }>();
 const emit = defineEmits<{ count: [n: number] }>();
@@ -30,23 +28,25 @@ let again = false;
 async function load() {
   if (loading) { again = true; return; }
   loading = true;
+  let ok: boolean;
   try {
     do {
       again = false;
-      try { asks.value = await props.api.call<NetworkAsk[]>('network.asks', {}); }
-      catch { asks.value = []; } // an older core, or a remote view that may not read them: nothing to show
+      try { asks.value = await props.api.call<NetworkAsk[]>('network.asks', {}); ok = true; }
+      catch { asks.value = []; ok = false; } // an older core, or a remote view that may not read them: nothing to show
     } while (again);
   } finally { loading = false; }
+  return ok; // false slows the poll down
 }
 
-let timer: ReturnType<typeof setInterval> | null = null;
+const poll = usePoll(load, Math.max(props.pollMs ?? 5000, 5000), { autoStart: false, immediate: false });
 let off: (() => void) | null = null;
 onMounted(() => {
   void load();
   off = props.api.onEvent?.((e) => { if (e.event === 'network.asksChanged') void load(); }) ?? null;
-  timer = setInterval(load, Math.max(props.pollMs ?? 5000, 5000));
+  poll.start();
 });
-onBeforeUnmount(() => { off?.(); if (timer) clearInterval(timer); });
+onBeforeUnmount(() => { off?.(); });
 
 /**
  * Answer all (two or more items): one choice for every waiting item, each answered as its own card would answer it with

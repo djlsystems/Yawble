@@ -5,7 +5,7 @@ namespace Yawble.Core.Bus;
 public sealed record MemberRow(
     long Id, long TeamId, string Team, string Name, string Role, string Cli, string Instructions, string Model, string Credential, string? HireRole = null);
 
-public sealed record TeamRow(long Id, string Name, string? RepoPath, string CreatedAt, string? PausedAt = null, string? ArchivedAt = null, int? WorkflowExpiryDays = null)
+public sealed record TeamRow(long Id, string Name, string? RepoPath, string CreatedAt, string? PausedAt = null, string? ArchivedAt = null, int? DeliverableExpiryDays = null)
 {
     public bool Paused => PausedAt is not null;
     public bool Archived => ArchivedAt is not null;
@@ -16,7 +16,7 @@ public sealed partial class BusStore
 {
     public IReadOnlyList<TeamRow> Teams()
     {
-        using var cmd = Command("SELECT t.id, t.name, s.repo_path, t.created_at, t.paused_at, t.archived_at, s.workflow_expiry_days FROM teams t LEFT JOIN team_settings s ON s.team_id = t.id ORDER BY t.id;");
+        using var cmd = Command("SELECT t.id, t.name, s.repo_path, t.created_at, t.paused_at, t.archived_at, s.deliverable_expiry_days FROM teams t LEFT JOIN team_settings s ON s.team_id = t.id ORDER BY t.id;");
         using var r = cmd.ExecuteReader();
         var list = new List<TeamRow>();
         while (r.Read())
@@ -136,7 +136,7 @@ public sealed partial class BusStore
 
     /// <summary>
     /// needs_decision messages from a team's members that the person has not answered yet. A question is answered by a
-    /// reply to it, or by anything the person told that member later in the same workflow: an answer to one question
+    /// reply to it, or by anything the person told that member later in the same deliverable: an answer to one question
     /// also settles the same question asked again earlier (a second run asking twice), and so does a reply sent with
     /// Tell instead of Answer.
     /// </summary>
@@ -144,13 +144,30 @@ public sealed partial class BusStore
         Messages(
             """
             WHERE type = $type AND source LIKE $prefix ESCAPE '\'
-              AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = messages.seq AND a.source = $person)
-              AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.source = $person AND a.correlation_id = messages.correlation_id
-                              AND a.seq > messages.seq AND a.type = $instr || messages.source)
-            """,
+            """ + Unanswered,
             ("$type", MessageTypes.NeedsDecision), ("$prefix", team.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "/%"),
             ("$person", MessageTypes.PersonSource), ("$instr", MessageTypes.InstructionPrefix));
 
-    /// <summary>The most recent ended run of a member (its card shows the reason: completed, failed, stopped...).</summary>
-    public RunRow? LastRun(long memberId) => Runs().Where(r => r.MemberId == memberId).MaxBy(r => r.Id);
+    /// <summary>
+    /// Every team's open questions (<see cref="OpenDecisions(string)"/>'s rule) from one statement, by team name, oldest
+    /// first within a team. A reader that shows all teams asks once, not once per team.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<Message>> OpenDecisionsByTeam() =>
+        Messages("WHERE type = $type AND instr(source, '/') > 1" + Unanswered,
+                ("$type", MessageTypes.NeedsDecision), ("$person", MessageTypes.PersonSource), ("$instr", MessageTypes.InstructionPrefix))
+            .GroupBy(m => m.Source[..m.Source.IndexOf('/')], StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<Message>)[.. g], StringComparer.OrdinalIgnoreCase);
+
+    // Not answered: no reply to the question, and nothing the person told the asker later in the same deliverable.
+    private const string Unanswered =
+        """
+
+          AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = messages.seq AND a.source = $person)
+          AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.source = $person AND a.correlation_id = messages.correlation_id
+                          AND a.seq > messages.seq AND a.type = $instr || messages.source)
+        """;
+
+    /// <summary>A member's newest run (its card shows the reason: completed, failed, stopped...), found through ix_runs_member.</summary>
+    public RunRow? LastRun(long memberId) =>
+        ReadRuns("WHERE member_id = $m ORDER BY id DESC LIMIT 1", ("$m", memberId)).FirstOrDefault();
 }

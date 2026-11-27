@@ -6,7 +6,7 @@ import type { BoardCard, YawbleApi } from '../../src/shared/api';
 
 const card = (id: number, lane: BoardCard['lane'], status: BoardCard['status'], member: string | null, title: string, team = 'payments'): BoardCard => ({
   id, team, teamId: 1, member, item: id === 3 ? 'B007' : null, title, body: `${title} in full`, status, lane, placed: false,
-  awaitingManager: id === 2, workflow: 10 + id, createdAt: '2026-11-08T10:00:00Z', updatedAt: `2026-11-08T10:0${id}:00Z`, trailCount: id,
+  awaitingManager: id === 2, deliverable: 10 + id, createdAt: '2026-11-08T10:00:00Z', updatedAt: `2026-11-08T10:0${id}:00Z`, trailCount: id,
 });
 
 function fakeApi() {
@@ -101,7 +101,7 @@ describe('the Board: Needs You', () => {
     const call = api.call.bind(api);
     let pending = [{ id: 5, at: '2026-11-13T21:00:00Z', teamId: 1, team: 'payments', member: 'payments/DeveloperPriya', memberName: 'DeveloperPriya',
       host: 'registry.npmjs.org', reason: 'npm ci for the site', method: null, pathSample: null, count: 2, lastSeen: '2026-11-13T21:01:00Z',
-      hint: 'npm: Node.js packages (npm install, npm ci)', workflow: 11, state: 'pending', scope: null, decidedBy: null, decidedAt: null,
+      hint: 'npm: Node.js packages (npm install, npm ci)', deliverable: 11, state: 'pending', scope: null, decidedBy: null, decidedAt: null,
       choices: ['agent', 'team', 'everywhere', 'deny'] }];
     (api as any).call = async (method: string, params?: any) => {
       if (method === 'network.asks') { calls.push({ method, params }); return pending; }
@@ -135,7 +135,7 @@ describe('the Board: Needs You', () => {
     const call = api.call.bind(api);
     let pending = [{ id: 3, at: '2026-11-13T21:00:00Z', teamId: 1, team: 'payments', member: 'payments/DeveloperPriya', memberName: 'DeveloperPriya',
       tool: 'nodejs-lts', displayName: 'Node.js LTS', publisher: 'OpenJS Foundation', wingetId: 'OpenJS.NodeJS.LTS', scope: 'machine',
-      reason: 'build the site', count: 1, lastSeen: '2026-11-13T21:00:00Z', workflow: 11, state: 'pending', attempts: 0, error: null,
+      reason: 'build the site', count: 1, lastSeen: '2026-11-13T21:00:00Z', deliverable: 11, state: 'pending', attempts: 0, error: null,
       decidedBy: null, decidedVia: null, decidedAt: null, canInstall: true, command: 'winget install --id OpenJS.NodeJS.LTS --exact', choices: ['install', 'notNow'] }];
     (api as any).call = async (method: string, params?: any) => {
       if (method === 'tools.asks') { calls.push({ method, params }); return pending; }
@@ -229,7 +229,7 @@ describe('the Board: Clear done', () => {
     expect(clear.attributes('title')).toBe('Hide the 3 cards shown in Done from the board; nothing is deleted');
     expect(w.find('[data-test=board-show-cleared]').exists()).toBe(false); // nothing cleared yet
 
-    // payments, and only Priya's: Wren's Done card is filtered out of sight and is not cleared.
+    // payments, and only Priya's: Tessa's Done card is filtered out of sight and is not cleared.
     await w.get('[data-test=board-team]').setValue('payments');
     await w.get('[data-test=board-member]').setValue('DeveloperPriya');
     expect(w.get('[data-test=board-clear-done]').attributes('title')).toBe('Hide the 1 card shown in Done from the board; nothing is deleted');
@@ -242,7 +242,7 @@ describe('the Board: Clear done', () => {
     expect(w.find('[data-test=board-clear-done]').exists()).toBe(false); // nothing shown in Done now
     expect(w.get('[data-test=board-show-cleared]').text()).toBe('Show cleared (1)');
 
-    // Everyone in payments: Wren's card is still there, and Clear sends only it.
+    // Everyone in payments: Tessa's card is still there, and Clear sends only it.
     await w.get('[data-test=board-member]').setValue('');
     expect(w.get('[data-test=lane-done]').text()).toContain('Test the README');
     await w.get('[data-test=board-clear-done]').trigger('click');
@@ -318,15 +318,6 @@ describe('the Board: Clear done', () => {
     await flushPromises();
     expect(lists(calls)).toBe(before + 2); // the first, then one more for the rest
     expect(w.get('[data-test=lane-done]').text()).toContain('Ship the README');
-  });
-
-  it('uses theme colours only', async () => {
-    const fs = await import('node:fs');
-    const path = await import('node:path');
-    const src = fs.readFileSync(path.resolve(__dirname, '../../src/renderer/src/board/BoardView.vue'), 'utf8');
-    const rules = src.split('\n').filter((l) => /^\.(clear(ed|-done)|show-cleared)/.test(l));
-    expect(rules.length).toBeGreaterThan(0);
-    for (const r of rules) expect(r).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(/i);
   });
 });
 

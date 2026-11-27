@@ -1,15 +1,14 @@
 // The team Settings dialog on a phone, in a real browser (headless Chrome) against the FAKE core
 // of phone-remote.spec.ts (remote.html, canned answers). At 390x844 (an iPhone) it is laid out like the app's Settings on
-// a phone: it opens at the list of its eight sections (full-width rows, one line each, at least 44 px tall, a › chevron);
+// a phone: it opens at the list of its nine sections (full-width rows, one line each, at least 44 px tall, a › chevron);
 // a tap opens that section alone under a Back + title head; Back returns to the list. Nothing is wider than the screen.
-// The sheet's Close keeps its 44 px tap target. At 1280x800 the tab row is as before.
+// The sheet's Close keeps its 44 px tap target. At 1280x800 it is one row of tabs, one line each.
 //
 //   npx playwright test team-settings-phone      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
 import { expect, test, type Browser, type Page } from './phone/fixtures';
-import path from 'node:path';
-import { mkdirSync } from 'node:fs';
 import { answers } from './phone/fake-core';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
+import { settled } from './settle';
 
 // The Settings dialog's own calls (not in the shared fake): two environment variables (one long), no integrations.
 answers['teams.env'] = () => ({ API_BASE_URL: 'http://localhost:5173/api/v1/some/long/path/that/would/overflow', TEST_USER: 'tester@example.com' });
@@ -20,15 +19,14 @@ answers['integrations.apiList'] = () => [];
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
 test.setTimeout(90_000);
 
-const SHOTS = path.join(process.env.YAWBLE_TEAM_DOCS || path.resolve(__dirname, '..', '..', 'test-results'), process.env.C346_SHOTS || 'C346-screens');
 
-test.beforeAll(async () => { test.setTimeout(600_000); mkdirSync(SHOTS, { recursive: true }); await buildRenderer(); });
+test.beforeAll(async () => { test.setTimeout(600_000); await buildRenderer(); });
 
-const IDS = ['general', 'state', 'repos', 'env', 'network', 'integrations', 'reset', 'delete'];
-const LABELS = ['General', 'Pause and archive', 'Repositories', 'Environment', 'Network', 'Integrations', 'Reset', 'Delete'];
+const IDS = ['general', 'hiring', 'state', 'repos', 'env', 'network', 'integrations', 'reset', 'delete'];
+const LABELS = ['General', 'Hiring', 'Pause and archive', 'Repositories', 'Environment', 'Network', 'Integrations', 'Reset', 'Delete'];
 // Each section's own pane (a data-test inside it that only it has).
 const PANES: Record<string, string> = {
-  general: '[data-test=team-general]', state: '[data-test=team-approvals]', repos: '[data-test=repo-main]', env: '[data-test=env-add]',
+  general: '[data-test=team-general]', hiring: '[data-test=team-hiring]', state: '[data-test=team-approvals]', repos: '[data-test=repo-main]', env: '[data-test=env-add]',
   network: '[data-test=team-network]', integrations: '[data-test=team-integrations]', reset: '[data-test=team-reset]', delete: '[data-test=team-delete-pane]',
 };
 
@@ -51,7 +49,7 @@ async function openSettings(browser: Browser, w: number, h: number) {
   }
   await manage.click();
   await expect(page.locator('[data-test=manage-tabs]')).toBeVisible();
-  await page.waitForTimeout(300);
+  await settled(page);
   await expect(page.locator('[data-test=manage-error]')).toHaveCount(0);
   return { page, ctx, errors };
 }
@@ -90,7 +88,7 @@ test('phone 390x844: a list of sections; a tap opens one under Back; Back return
   expect(close && Math.round(close.width)).toBe(44);
   expect(close && Math.round(close.height)).toBe(44);
 
-  // The list: eight full-width rows in order, one line each, >= 44 px, a chevron; no pane under it.
+  // The list: nine full-width rows in order, one line each, >= 44 px, a chevron; no pane under it.
   const rows = await rowInfo(page);
   expect(rows.map((r) => r.id)).toEqual(IDS.map((t) => `manage-tab-${t}`));
   expect(rows.map((r) => r.text)).toEqual(LABELS);
@@ -103,7 +101,6 @@ test('phone 390x844: a list of sections; a tap opens one under Back; Back return
   for (let i = 1; i < rows.length; i++) expect.soft(rows[i]!.top, `${rows[i]!.id} under ${rows[i - 1]!.id}`).toBeGreaterThanOrEqual(rows[i - 1]!.top + rows[i - 1]!.h - 0.5);
   await expect(page.locator('[data-test=team-general]')).toHaveCount(0);
   expect((await overflow(page)).bad, 'list: nothing wider than the screen').toEqual([]);
-  await page.screenshot({ path: path.join(SHOTS, 'team-settings-390x844-list.png') });
 
   // Each section: tap, its pane alone under Back + title, nothing too wide, Back to the list.
   for (let i = 0; i < IDS.length; i++) {
@@ -115,10 +112,9 @@ test('phone 390x844: a list of sections; a tap opens one under Back; Back return
     await expect(page.locator(PANES[id]!).first()).toBeVisible();
     const back = await page.locator('[data-test=manage-back]').boundingBox();
     expect.soft(back && back.height, `${id}: Back is a 44 px tap target`).toBeGreaterThanOrEqual(44);
-    await page.waitForTimeout(150);
+    await settled(page);
     const o = await overflow(page);
     expect.soft(o.bad, `${id}: nothing wider than the screen`).toEqual([]);
-    if (['general', 'env', 'delete'].includes(id)) await page.screenshot({ path: path.join(SHOTS, `team-settings-390x844-${id}.png`) });
     await page.locator('[data-test=manage-back]').tap();
     await expect(root).toHaveAttribute('data-phone-screen', 'list');
     await expect(page.locator('[data-test=manage-tabs]')).toBeVisible();
@@ -135,7 +131,7 @@ test('phone 390x844: a list of sections; a tap opens one under Back; Back return
   const headTop = async () => (await page.locator('.section-head').boundingBox())!.y;
   const before = await headTop();
   await body.evaluate((b) => { b.scrollTop = b.scrollHeight; });
-  await page.waitForTimeout(100);
+  await settled(page);
   const scrolled = await body.evaluate((b) => b.scrollTop);
   if (scrolled > 20) expect(Math.abs((await headTop()) - before), 'the head stays put as the section scrolls').toBeLessThanOrEqual(13);
 
@@ -143,9 +139,8 @@ test('phone 390x844: a list of sections; a tap opens one under Back; Back return
   await ctx.close();
 });
 
-test('desktop 1280x800: the tab row is as before (one row, one line each, no list)', async ({ browser }) => {
+test('desktop 1280x800: the tabs are one row, one line each, no list', async ({ browser }) => {
   const { page, ctx, errors } = await openSettings(browser, 1280, 800);
-  await page.screenshot({ path: path.join(SHOTS, 'team-settings-1280x800.png') });
   await expect(page.locator('.manage')).not.toHaveAttribute('data-phone-screen', /.*/);
   await expect(page.locator('[data-test=manage-back]')).toHaveCount(0);
   await expect(page.locator('[data-test=team-general]')).toBeVisible();

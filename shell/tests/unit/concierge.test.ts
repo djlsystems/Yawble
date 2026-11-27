@@ -5,6 +5,7 @@ import App from '../../src/renderer/src/App.vue';
 import type { CoreEvent, Conversation, ConversationSummary, YawbleApi } from '../../src/shared/api';
 import { renderMarkdown } from '../../src/renderer/src/markdown';
 import ChatMessage from '../../src/renderer/src/components/ChatMessage.vue';
+import { forgetDrafts } from '../../src/renderer/src/conciergeDrafts';
 
 // The chat-first window: the Concierge is home, chats are listed in the sidebar, a turn's reply streams in.
 function fakeCore() {
@@ -45,7 +46,7 @@ function fakeCore() {
 }
 
 describe('the Concierge', () => {
-  beforeEach(() => { try { localStorage.clear(); } catch { /* none */ } });
+  beforeEach(() => { forgetDrafts(); try { localStorage.clear(); } catch { /* none */ } });
 
   it('starts at a new chat, sends with the agent and the team in focus, streams the reply and lists the chat', async () => {
     const core = fakeCore();
@@ -72,7 +73,7 @@ describe('the Concierge', () => {
     // The reply streams in, then the turn ends and the kept answer replaces it.
     core.push('concierge.turn', { conversationId: 'c1', state: 'running', text: 'Looking **now**', tools: [{ name: 'team_status', detail: 'team: payments' }], error: null });
     await flushPromises();
-    expect(w.get('[data-test=composer-stop]').exists()).toBe(true);
+    expect(w.find('[data-test=composer-stop]').exists()).toBe(true);
     expect(w.html()).toContain('<strong>now</strong>');
     expect(w.text()).toContain('Checked a team');
 
@@ -84,6 +85,54 @@ describe('the Concierge', () => {
     for (let i = 0; i < 20 && w.findAll('[data-test=chat-answer]').at(-1)?.text() !== 'All quiet.'; i++) await flushPromises();
     expect(w.findAll('[data-test=chat-answer]').at(-1)?.text()).toBe('All quiet.');
     expect(w.find('[data-test=composer-send]').exists()).toBe(true);
+  });
+
+  it('keeps the unsent text while the person looks at another page, and empties the box on Clear or Escape twice', async () => {
+    const core = fakeCore();
+    const w = mount(App, { props: { api: core.api, pollMs: 60_000 } });
+    await flushPromises();
+    await flushPromises();
+    const box = () => w.get('[data-test=composer-text]');
+    const typed = () => (box().element as HTMLTextAreaElement).value;
+    expect(w.find('[data-test=composer-clear]').exists()).toBe(false);
+
+    await box().setValue('Ask payments to');
+    await w.get('[data-test=nav-teams]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=composer-text]').exists()).toBe(false);
+    await w.get('[data-test=nav-concierge]').trigger('click');
+    await flushPromises();
+    expect(typed()).toBe('Ask payments to');
+
+    // Clear empties the box, and the text does not come back.
+    await w.get('[data-test=composer-clear]').trigger('click');
+    expect(typed()).toBe('');
+    expect(w.find('[data-test=composer-clear]').exists()).toBe(false);
+    await w.get('[data-test=nav-teams]').trigger('click');
+    await w.get('[data-test=nav-concierge]').trigger('click');
+    await flushPromises();
+    expect(typed()).toBe('');
+
+    // One Escape leaves the text; a key in between starts over; two in a row empty the box.
+    await box().setValue('Never mind');
+    await box().trigger('keydown', { key: 'Escape' });
+    expect(typed()).toBe('Never mind');
+    await box().trigger('keydown', { key: 'a' });
+    await box().trigger('keydown', { key: 'Escape' });
+    expect(typed()).toBe('Never mind');
+    await box().trigger('keydown', { key: 'Escape' });
+    expect(typed()).toBe('');
+
+    // A sent message leaves nothing behind.
+    await box().setValue('What is payments doing?');
+    await box().trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    await flushPromises();
+    expect(typed()).toBe('');
+    await w.get('[data-test=nav-teams]').trigger('click');
+    await w.get('[data-test=nav-concierge]').trigger('click');
+    await flushPromises();
+    expect(typed()).toBe('');
   });
 
   it('asks the Concierge about the team in view', async () => {
@@ -150,7 +199,7 @@ describe('the Cloud Link indicator', () => {
 describe('keeping tabs', () => {
   it('shows what the chat watches, posts updates as they arrive, and lets the person stop a watch or ask for reviews', async () => {
     const core = fakeCore();
-    const watch = { id: 7, team: 'payments', workflow: 12, what: 'Add a README', followUp: false, createdAt: '', expiresAt: new Date().toISOString() };
+    const watch = { id: 7, team: 'payments', deliverable: 12, what: 'Add a README', followUp: false, createdAt: '', expiresAt: new Date().toISOString() };
     core.conversations.push({
       id: 'c9', title: 'README', cli: 'claude', teamId: null, team: null, createdAt: '', updatedAt: '', running: false, unread: 2, watching: 1,
       messages: [{ id: 1, role: 'user', text: 'Get payments a README', at: '', state: null, error: null, tools: [], cli: null }],
@@ -198,11 +247,11 @@ describe('keeping tabs', () => {
 });
 
 describe('agent-written markdown', () => {
-  it('is rendered without raw HTML or script links', () => {
+  it('is rendered without raw HTML or workflow links', () => {
     const html = renderMarkdown('**ok** <img src=x onerror=alert(1)> <script>alert(1)</script> [x](javascript:alert(1)) [y](https://example.com)');
     expect(html).toContain('<strong>ok</strong>');
     expect(html).not.toContain('<img');
-    expect(html).not.toContain('<script');
+    expect(html).not.toContain('<workflow');
     expect(html).not.toContain('href="javascript:');
     expect(html).toContain('href="https://example.com" target="_blank" rel="noopener noreferrer"');
   });

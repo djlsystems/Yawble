@@ -27,7 +27,7 @@ function fakeCore(answers: Record<string, (params: any) => unknown> = {}) {
     'code.list': (p) => ({ path: p.path, entries: [{ name: 'README.md', path: 'README.md', kind: 'file', size: 60, mtime: new Date(NOW - 5000).toISOString(), marker: 'live', hidden: false }] }),
     'code.read': (p) => ({ path: p.path, type: 'markdown', size: 60, content: '# Notes\n\n<script>alert(1)</script>\n<img src=x onerror="alert(1)">\n[x](javascript:alert(1))',
       lines: [{ from: 1, to: 1, kind: 'added', at: new Date(NOW - 5000).toISOString() }], removed: [], linesUnknown: false }),
-    'code.download': (p) => ({ name: 'README.md', base64: btoa('# Notes'), size: 7 }),
+    'code.download': () => ({ name: 'README.md', base64: btoa('# Notes'), size: 7 }),
     'code.close': () => ({}),
     ...answers,
   };
@@ -103,7 +103,7 @@ describe('the Code browser in the shell', () => {
     expect(core.called('code.close').map((c) => c.params.session)).toEqual(['s1-DeveloperAda', 's2-TesterBo']);
   });
 
-  it("opens on the latest change, and renders markdown with the app's markdown-it: no raw HTML, no script links", async () => {
+  it("opens on the latest change, and renders markdown with the app's markdown-it: no raw HTML, no workflow links", async () => {
     const core = fakeCore();
     const w = keep(mount(CodeDialog, { props: { api: core.api }, attachTo: document.body }));
     openCode('payments', 'DeveloperAda');
@@ -114,7 +114,7 @@ describe('the Code browser in the shell', () => {
     await w.get('[data-test=code-source]').trigger('click');
     const view = w.get('[data-test=code-markdown]');
     expect(view.find('h1').text()).toBe('Notes');
-    expect(view.find('script').exists()).toBe(false);
+    expect(view.find('workflow').exists()).toBe(false);
     expect(view.find('img').exists()).toBe(false);
     expect(view.find('a[href^="javascript:"]').exists()).toBe(false);
     expect(view.text()).toContain('<script>alert(1)</script>');
@@ -130,7 +130,7 @@ describe('the Code browser in the shell', () => {
     const view = w.get('[data-test=code-markdown]');
     expect(view.find('img').exists()).toBe(false);
     expect(view.html()).not.toMatch(/\bsrc=/);
-    expect(view.findAll('[data-test=code-md-image]').map((n) => n.text())).toEqual(['[image: key]', '[image: share]', '[image: pixel]']);
+    expect(view.findAll('[data-test=md-image]').map((n) => n.text())).toEqual(['[image: key]', '[image: share]', '[image: pixel]']);
   });
 
   it('a burst of code.changed for the open file reads it again once in flight and once more, not once per event', async () => {

@@ -6,7 +6,8 @@ namespace Yawble.Core.Teams;
 /// <summary>
 /// A team's environment variables: names and values given to every run of the team's members. The app's
 /// own variables always win, and the names the app sets for a run (HOME, PATH, the sandbox's folders, the gateway and
-/// sign-in variables) cannot be given at all. Plain text, so for coordination, not confinement: never a production key.
+/// sign-in variables) cannot be given at all. Every agent on the team can read them, so they are for coordination,
+/// not confinement: never a production key. In the database the values are encrypted (<see cref="TeamEnvVault"/>).
 /// </summary>
 public static partial class TeamEnv
 {
@@ -42,6 +43,46 @@ public static partial class TeamEnv
             if (value.Length > MaxValueLength) problems.Add($"'{name}' is longer than {MaxValueLength} characters");
         }
         return problems;
+    }
+
+    /// <summary>
+    /// What a viewer through the Cloud Link gets in place of every value: the names are shown, the values stay on the
+    /// computer. Sent back unchanged on a save, it means "keep the value this variable has".
+    /// </summary>
+    public const string HiddenValue = "(set on the computer)";
+
+    /// <summary>
+    /// What anyone gets in place of a value this computer cannot read (its key is not in this computer's credential
+    /// store: the data came from another computer). Sent back unchanged on a save, it means "leave this variable as it
+    /// is"; a new value replaces it.
+    /// </summary>
+    public const string UnreadableValue = "(enter this value again)";
+
+    /// <summary>
+    /// The variables as a Cloud Link viewer sees them: every name, each value replaced by <see cref="HiddenValue"/>.
+    /// A value the computer cannot read stays marked <see cref="UnreadableValue"/>: it tells no secret, and the viewer
+    /// sees that it has to be entered again.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> Hidden(IReadOnlyDictionary<string, string> env) =>
+        env.ToDictionary(e => e.Key, e => e.Value == UnreadableValue ? UnreadableValue : HiddenValue, StringComparer.Ordinal);
+
+    /// <summary>
+    /// A Cloud Link viewer's save, with the values it never saw put back: an entry whose value is <see cref="HiddenValue"/>
+    /// keeps the stored value of the same name. One with no stored value under that name (a new or renamed variable) is a
+    /// problem: the hidden text is never saved as a value, and a hidden value is never copied to another name.
+    /// </summary>
+    public static (List<KeyValuePair<string, string>> Entries, List<string> Problems) KeepHidden(
+        IReadOnlyList<KeyValuePair<string, string>> entries, IReadOnlyDictionary<string, string> stored)
+    {
+        var kept = new List<KeyValuePair<string, string>>();
+        var problems = new List<string>();
+        foreach (var (name, value) in entries)
+        {
+            if (value != HiddenValue) kept.Add(new(name, value));
+            else if (stored.TryGetValue(name, out var real)) kept.Add(new(name, real));
+            else problems.Add($"'{name}' has no value yet: its value is hidden here, so give it a new one");
+        }
+        return (kept, problems);
     }
 
     public static IReadOnlyDictionary<string, string> Parse(string? json)

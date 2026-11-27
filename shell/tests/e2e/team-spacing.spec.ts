@@ -1,19 +1,19 @@
-// Team spacing and the workflow node labels (the WORKFLOWS panel gone, "#id title" labels), end to end in headless
+// Team spacing and the deliverable node labels (the DELIVERABLES panel gone, "#id title" labels), end to end in headless
 // Chrome against the phone-remote fake core (remote.html, tests/e2e/phone), as monitor.spec.ts.
 //
 // The walls: 2 or 3 teams (alpha, bravo, charlie), each with 4 members (Manager + 3), a wide code map (6 folders of 4
-// files from monitor.codeEvents) and 5 open workflows (one titled "Backlog item ..."). The wall is a canvas: an init
-// script records what the scene draws (arcs, paths, texts with their font, transform and alpha), as in monitor.spec.ts.
+// files from monitor.codeEvents) and 5 open deliverables (one titled "Backlog item ..."). The wall is a canvas: an init
+// workflow records what the scene draws (arcs, paths, texts with their font, transform and alpha), as in monitor.spec.ts.
 //
 // What is measured (world px = the scene's own units, the camera's transform taken out):
 //   hub distances      - between each pair of team hubs (the hub's label "team" is drawn 22.5 above its centre).
 //   cluster gap        - the least distance between any two drawn things of different teams (member bodies and names,
-//                        hubs, workflow squares and labels, map folders and files; map things belong to their nearest
+//                        hubs, deliverable squares and labels, map folders and files; map things belong to their nearest
 //                        hub, checked by count: each team must get exactly its own 6 folders + 24 files).
 //   empty middle       - the distance from the hubs' centroid to the nearest drawn thing.
 //
 //   npx playwright test team-spacing --workers=1      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-// Screenshots and results go to $YAWBLE_TEAM_DOCS/team-spacing and workflow-nodes.
+// The results go to $YAWBLE_TEAM_DOCS/team-spacing and deliverable-nodes (else test-results).
 import { expect, test, type Browser, type Page } from './phone/fixtures';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -25,14 +25,14 @@ test.setTimeout(180_000);
 
 const DOCS = process.env.YAWBLE_TEAM_DOCS || path.resolve(__dirname, '..', '..', 'test-results');
 const SPACING_DIR = path.join(DOCS, 'team-spacing');
-const NODES_DIR = path.join(DOCS, 'workflow-nodes');
+const NODES_DIR = path.join(DOCS, 'deliverable-nodes');
 test.beforeAll(async () => {
   test.setTimeout(600_000);
-  for (const d of [SPACING_DIR, NODES_DIR]) ensureDir(path.join(d, 'screens'));
+  for (const d of [SPACING_DIR, NODES_DIR]) ensureDir(d);
   await buildRenderer();
 });
 
-const INK = '#e2e8f0', INK_DIM = '#94a3b8', BLOCKED = '#fb923c', DONE = '#34d399';
+const INK = '#e2e8f0', INK_DIM = '#94a3b8', DONE = '#34d399';
 const FILE_COLORS = ['#7dd3fc', '#a3e635', '#2dd4bf'];
 const TEAMS = ['alpha', 'bravo', 'charlie'];
 const MEMBERS: Record<string, string[]> = {
@@ -41,14 +41,14 @@ const MEMBERS: Record<string, string[]> = {
   charlie: ['Manager', 'DeveloperCy', 'TesterCal', 'ReviewerCat'],
 };
 const FOLDERS = 6, FILES = 4;
-/** Each team's 5 open workflows: the first a backlog item with a long title. */
+/** Each team's 5 open deliverables: the first a backlog item with a long title. */
 function wfsOf(ti: number): { id: number; title: string }[] {
   const base = 3848 + ti * 20;
   return [
     { id: base, title: "Backlog item B081 Remote UI: xterm link detection on phones and tablets" },
     { id: base + 1, title: 'Card 12: partial refunds for the merchant dashboard' },
     { id: base + 2, title: 'Short one' },
-    { id: base + 3, title: 'Backlog item B090 Workflow node labels' },
+    { id: base + 3, title: 'Backlog item B090 Deliverable node labels' },
     { id: base + 4, title: 'Verify the release notes for the November drop' },
   ];
 }
@@ -56,9 +56,9 @@ const ALL_WFS = TEAMS.flatMap((_, i) => wfsOf(i));
 const titleOf = (id: number) => ALL_WFS.find((w) => w.id === id)!.title;
 
 /**
- * The rule cards 405 / 409 state, written out here to check what is drawn: "#id title", "Backlog item " dropped, 30 chars
+ * The label rule, written out here to check what is drawn: "#id title", "Backlog item " dropped, 30 chars
  * with "…"; only "#id" when the WINDOW is phone-wide (under 760: the window, not the canvas) and zoomed out under 0.6.
- * A crowded label may also fall back to "#id" or be left out (placeWorkflowLabels): see labelCheck.
+ * A crowded label may also fall back to "#id" or be left out (placeDeliverableLabels): see labelCheck.
  */
 function expectLabel(id: number, zoom: number, windowPx: number): string {
   if (windowPx < 760 && zoom < 0.6) return `#${id}`;
@@ -75,8 +75,8 @@ class Feed {
   rows: any[] = []; events: any[] = []; wfs = new Map<number, Wf[]>();
   private seq = 100; private eid = 1;
   iso(msAgo = 0) { return new Date(Date.now() - msAgo).toISOString(); }
-  row(kind: string, team: string, member: string | null, from: string, workflow: number, text: string | null = null, msAgo = 0) {
-    this.rows.push({ seq: ++this.seq, kind, team, member, from, text, workflow, at: this.iso(msAgo) });
+  row(kind: string, team: string, member: string | null, from: string, deliverable: number, text: string | null = null, msAgo = 0) {
+    this.rows.push({ seq: ++this.seq, kind, team, member, from, text, deliverable, at: this.iso(msAgo) });
   }
   wf(teamId: number, id: number, state: Wf['state'], busy: string[], title: string) {
     const list = this.wfs.get(teamId) ?? [];
@@ -95,9 +95,32 @@ class Feed {
       const since = p?.since ? Date.parse(p.since) : -Infinity;
       return this.events.filter((e) => Date.parse(e.at) >= since && (!p?.team || e.team.toLowerCase() === String(p.team).toLowerCase()));
     }
-    if (method === 'bus.workflows') return JSON.parse(JSON.stringify(this.wfs.get(p?.teamId) ?? []));
+    if (method === 'bus.deliverables') return JSON.parse(JSON.stringify(this.wfs.get(p?.teamId) ?? []));
+    // The Deliverables page (a node click opens it) reads this wall's deliverables, not the phone fake core's.
+    if (method === 'deliverables.list') {
+      const rows = this.pageRows().filter((w) => p?.teamId == null || w.teamId === Number(p.teamId));
+      const n = (f: (s: string) => boolean) => rows.filter((w) => f(w.status)).length;
+      const counts = { all: rows.length, open: n((s) => s === 'running' || s === 'idle'), needsYou: 0, done: n((s) => s === 'completed'), closed: n((s) => s === 'closed'),
+        running: n((s) => s === 'running'), waiting: 0, idle: n((s) => s === 'idle'), stopped: 0, completed: n((s) => s === 'completed'), expired: 0, completedToday: n((s) => s === 'completed') };
+      return { deliverables: rows, counts, truncated: false, backlog: true, now: this.iso(0) };
+    }
+    if (method === 'deliverables.get') {
+      const w = this.pageRows().find((x) => x.id === Number(p?.deliverable));
+      if (!w) throw Object.assign(new Error('no such deliverable'), { code: 'no_such_deliverable' });
+      return { deliverable: w, cards: [], messages: [], spec: null, backlog: true };
+    }
     if (method === 'network.asks' || method === 'tools.asks') return [];
     return undefined;
+  }
+  /** bus.deliverables' rows as the page's contract has them (deliverables.list / deliverables.get). */
+  private pageRows() {
+    return [...this.wfs].flatMap(([teamId, list]) => list.map((w) => {
+      const open = w.state === 'open';
+      const overallMs = Date.parse(open ? this.iso(0) : w.lastAt) - Date.parse(w.startedAt);
+      return { ...w, teamId, team: TEAMS[teamId - 1] ?? `team-${teamId}`, ownerId: teamId * 10, status: open ? (w.busy.length ? 'running' : 'idle') : w.state,
+        working: w.busy.length > 0, endedAt: open ? null : w.lastAt, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, waitingFor: null, item: null, members: [],
+        time: { createdAt: w.startedAt, startedAt: w.startedAt, endedAt: open ? null : w.lastAt, endedHow: open ? null : w.state, open, overallMs, rebuilt: false, breakdown: [{ category: 'agent-working', ms: overallMs }] } };
+    }));
   }
 }
 
@@ -111,13 +134,13 @@ function seedWall(feed: Feed, n: number) {
     });
     // A wide map: 6 folders of 4 files, one commit per folder.
     for (let f = 0; f < FOLDERS; f++) {
-      // Inside the code map's 2 minute file life (main 6dcc8eb): 35-60 s ago, so the map stays for the whole test.
+      // Inside the code map's 2 minute file life: 35-60 s ago, so the map stays for the whole test.
       const at = feed.iso(60_000 - f * 5_000);
       const sha = `${ti}${f}`.padEnd(40, 'a');
       feed.events.push({
         id: (feed as any).eid++, kind: 'commit', team, member: ms[(f % 3) + 1], branch: `members/${team}/x`, sha, message: `Work ${f}`,
         files: Array.from({ length: FILES }, (_, k) => ({ path: `src/${team}-mod${f}/file${k}.ts`, status: k === 0 ? 'A' : 'M' })),
-        at, recordedAt: at, workflowId: wfsOf(ti)[f % 5]!.id,
+        at, recordedAt: at, deliverableId: wfsOf(ti)[f % 5]!.id,
       });
     }
   }
@@ -190,7 +213,7 @@ function membersOf(f: Frame): { name: string; x: number; y: number; r: number; t
   }
   return out;
 }
-/** Workflow node labels: texts starting "#<id>" of a known workflow, drawn in the label tones. */
+/** Deliverable node labels: texts starting "#<id>" of a known deliverable, drawn in the label tones. */
 function wfLabels(f: Frame) {
   return f.ops.filter((o) => o.op === 'text' && !isScreen(o) && /^#\d+/.test(o.text!) && ALL_WFS.some((w) => o.text!.startsWith(`#${w.id}`) && (o.text!.length === `#${w.id}`.length || o.text![`#${w.id}`.length] === ' ')))
     .map((o) => ({ id: Number(/^#(\d+)/.exec(o.text!)![1]), text: o.text!, x: o.x!, y: o.y!, cx: o.x!, cy: o.y! - 13, font: fontPx(o), alpha: o.alpha, style: o.style, op: o }));
@@ -207,7 +230,7 @@ function mapThings(f: Frame): Pt[] {
 const wfBoxCount = (f: Frame, color?: string) => f.ops.filter((o, i) => o.op === 'fill' && o.style === 'rgba(7, 11, 20, 0.95)' && o.items?.[0]?.t === 'm' && (!color || f.ops[i + 1]?.style === color)).length;
 
 /**
- * The workflow nodes' squares (scene drawWorkflowNode: roundRect(x - 10, y - 10, 20, 20, 4), first moveTo at x - 6, y - 10),
+ * The deliverable nodes' squares (scene drawDeliverableNode: roundRect(x - 10, y - 10, 20, 20, 4), first moveTo at x - 6, y - 10),
  * each with the label drawn right after it, if any (a label may be left out, so nodes are found by their squares).
  */
 const WF_R = 10;
@@ -230,7 +253,7 @@ function squaresOf(f: Frame): Sq[] {
 
 const tipText = async (page: Page) => ((await page.locator('[data-test=monitor-tip]').count()) ? (await page.locator('[data-test=monitor-tip]').innerText()).replace(/\s+/g, ' ') : '');
 
-/** Hovers every square on the wall and reads its tip: which workflow it is, and whether the tip gives "#id <whole title>". */
+/** Hovers every square on the wall and reads its tip: which deliverable it is, and whether the tip gives "#id <whole title>". */
 async function hoverAll(page: Page): Promise<{ ids: number[]; full: number[]; bySquare: (number | null)[]; misses: string[] }> {
   const box = await canvasBox(page);
   const f = await lastFrame(page);
@@ -245,8 +268,7 @@ async function hoverAll(page: Page): Promise<{ ids: number[]; full: number[]; by
       const g = squaresOf(await lastFrame(page)).find((q) => (s.id !== null ? q.id === s.id : Math.hypot(q.x - s.x, q.y - s.y) < 6)) ?? s;
       const q = toScreen(g.op, g.x, g.y);
       await page.mouse.move(box.x + q.x, box.y + q.y);
-      await page.waitForTimeout(200);
-      t = await tipText(page);
+      t = await tipWhen(page, (x) => /^#\d+/.test(x));
     }
     const id = Number(/^#(\d+)/.exec(t)?.[1] ?? NaN);
     bySquare.push(Number.isFinite(id) ? id : null);
@@ -257,7 +279,7 @@ async function hoverAll(page: Page): Promise<{ ids: number[]; full: number[]; by
   return { ids: bySquare.filter((x): x is number => x !== null), full: [...full], bySquare, misses };
 }
 
-/** The screen point of workflow id's square: by its label if drawn, else by hovering the unlabelled squares. */
+/** The screen point of deliverable id's square: by its label if drawn, else by hovering the unlabelled squares. */
 async function squareOnScreen(page: Page, id: number): Promise<Pt | null> {
   const f = await lastFrame(page);
   const sqs = squaresOf(f);
@@ -267,8 +289,7 @@ async function squareOnScreen(page: Page, id: number): Promise<Pt | null> {
   for (const q of sqs.filter((x) => !x.label)) {
     const p = toScreen(q.op, q.x, q.y);
     await page.mouse.move(box.x + p.x, box.y + p.y);
-    await page.waitForTimeout(200);
-    if ((await tipText(page)).includes(`#${id} `)) return p;
+    if ((await tipWhen(page, (x) => /^#\d+ /.test(x), 800)).includes(`#${id} `)) return p;
   }
   return null;
 }
@@ -286,9 +307,9 @@ const hit = (a: WBox, b: WBox, slack = 1) => a.x < b.x + b.w - slack && b.x < a.
 
 /**
  * The label rules on one frame, in world px with the page's own text widths:
- *   overlaps   - a label over another label, any workflow square, a member's disc (r + 5) or name, or a map folder / file dot
- *                (map things and folder names of the label's own team listed apart as ownMapOverlaps; by the
- *                Manager's decision those are faults too and the tests assert both).
+ *   overlaps   - a label over another label, any deliverable square, a member's disc (r + 5) or name, or a map folder / file dot
+ *                (map things and folder names of the label's own team listed apart as ownMapOverlaps; those
+ *                are faults too and the tests assert both).
  *   roomMissed - a label left out (or cut to "#id") although one of the scene's own spots (under, above, to a side; full,
  *                then "#id") is clear of everything drawn in the final frame; checking against the final frame is lenient
  *                (later labels only take room after), so a hit here is a real fault.
@@ -348,12 +369,11 @@ async function labelCheck(page: Page, f: Frame, n: number, windowPx: number) {
   }
   for (const p of pending) {
     if (!Number.isFinite(p.id)) {
-      // Which workflow it is: hover it.
+      // Which deliverable it is: hover it.
       const box = await canvasBox(page);
       const q = toScreen(p.s.op, p.s.x, p.s.y);
       await page.mouse.move(box.x + q.x, box.y + q.y);
-      await page.waitForTimeout(200);
-      p.id = Number(/#(\d+)/.exec(await tipText(page))?.[1] ?? NaN);
+      p.id = Number(/#(\d+)/.exec(await tipWhen(page, (x) => /#\d+/.test(x)))?.[1] ?? NaN);
       dropped.push(p.id);
       if (Number.isFinite(p.id)) p.texts = [...new Set([expectLabel(p.id, k, windowPx), `#${p.id}`])];
     }
@@ -369,7 +389,7 @@ async function labelCheck(page: Page, f: Frame, n: number, windowPx: number) {
     for (const text of p.texts) {
       const w = tw[ti++]!, h = font * 1.2, { x, y } = p.s, r = WF_R;
       const spots: [number, boolean][] = [[x - w / 2, false], [x - w / 2, true], [x - r, false], [x + r - w, false], [x - r, true], [x + r - w, true]];
-      // A 2 px margin on top of the scene's 1 px slack, so a near miss of my estimates is not called a fault.
+      // A 2 px margin on top of the scene's 1 px slack, so a near miss of the estimates is not called a fault.
       const free = spots.find(([sx, above]) => { const b = { x: sx, y: above ? y - r - 3 - h : y + r + 3, w, h, what: '' }; return !block.some((o) => hit(b, o, -2)); });
       if (free) { roomMissed.push(`#${p.id} "${text}" fits ${free[1] ? 'above' : 'under'} at x ${Math.round(free[0] - x)}`); break; }
     }
@@ -378,7 +398,7 @@ async function labelCheck(page: Page, f: Frame, n: number, windowPx: number) {
 }
 const nodeFontGuess = (k: number) => Math.max(9, 8 / k);
 
-/** Each drawn workflow label's width as the page measures it (for measure's gap). */
+/** Each drawn deliverable label's width as the page measures it (for measure's gap). */
 async function labelWidthMap(page: Page, f: Frame): Promise<Map<string, number>> {
   const ls = wfLabels(f);
   const ws = await widths(page, ls.map((l) => [l.op.font!, l.text] as [string, string]));
@@ -461,23 +481,50 @@ async function gotoMonitor(page: Page, phone: boolean) {
   await expect(page.locator('[data-test=monitor-loading]')).toHaveCount(0, { timeout: 30_000 });
 }
 
-/** Waits until every team's hub, its 5 workflow squares and its map are drawn and the hubs stop moving (under 1 px in 600 ms). */
+/**
+ * Waits for the wall to come to rest: the canvas's data-settled (the forces cooled, the hubs home, the map in place, the
+ * spacing measured) and data-camera-idle (the camera where it aims), both set by the scene.
+ */
+async function still(page: Page, timeout = 40_000) {
+  // Two frames first: the scene sets the attributes in its frame, so one drawn since the last action is read.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
+  const wall = page.locator('[data-test=monitor-canvas]');
+  await expect(wall).toHaveAttribute('data-settled', 'true', { timeout });
+  await expect(wall).toHaveAttribute('data-camera-idle', 'true', { timeout });
+}
+/**
+ * A frame drawn after now. The recorder keeps a frame when the next one starts, so the first kept after now may have
+ * been drawn before it: the second is the first surely drawn after.
+ */
+async function freshFrame(page: Page): Promise<Frame> {
+  const t0 = await page.evaluate(() => performance.now());
+  await page.waitForFunction((t) => (window as any).__frames.filter((f: Frame) => f.at > t).length >= 2, t0, { timeout: 8000 });
+  return page.evaluate(() => (window as any).__frames.at(-1));
+}
+/**
+ * After a pointer move: waits for a frame drawn since (the move seen, the tip of the last place gone), then until the
+ * hover tip's text matches `want` (at most `timeout`); returns the text then (or as it is at the end).
+ */
+async function tipWhen(page: Page, want: (t: string) => boolean, timeout = 1500): Promise<string> {
+  await freshFrame(page);
+  let t = '';
+  await expect.poll(async () => want((t = await tipText(page))), { timeout, intervals: [50] }).toBe(true).catch(() => {});
+  return t;
+}
+/** Waits until the fonts are in and the layout is at rest (data-settled). */
+async function atRest(page: Page) {
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  if (await page.locator('[data-test=monitor-canvas]').count()) await expect(page.locator('[data-test=monitor-canvas]')).toHaveAttribute('data-settled', 'true', { timeout: 20_000 });
+}
+
+/** Waits until every team's hub, its 5 deliverable squares and its map are drawn and the wall is at rest; returns a frame then. */
 async function settle(page: Page, n: number, timeout = 20_000): Promise<Frame> {
-  const end = Date.now() + timeout;
-  let prev: Pt[] | null = null;
-  let f = await lastFrame(page);
-  while (Date.now() < end) {
-    f = await lastFrame(page);
-    const hubs = TEAMS.slice(0, n).map((t) => hubAt(f, t));
-    const ready = hubs.every(Boolean) && squaresOf(f).length >= n * 5 && mapThings(f).length >= n * (FOLDERS + FOLDERS * FILES);
-    // The hubs are held at their homes, so they stand still from the start; the members and the workflow
-    // squares settle after them (and the teams' homes are measured once those come to rest), so they are watched too.
-    const pts: Pt[] = ready ? [...(hubs as Pt[]), ...membersOf(f).map((m) => ({ x: m.x, y: m.y })), ...squaresOf(f).map((s) => ({ x: s.x, y: s.y }))] : [];
-    if (ready && prev && prev.length === pts.length && pts.every((h, i) => Math.hypot(h.x - prev![i]!.x, h.y - prev![i]!.y) < 1)) return f;
-    prev = ready ? pts : null;
-    await page.waitForTimeout(600);
-  }
-  return f;
+  await expect.poll(async () => {
+    const f = await lastFrame(page);
+    return TEAMS.slice(0, n).every((t) => hubAt(f, t)) && squaresOf(f).length >= n * 5 && mapThings(f).length >= n * (FOLDERS + FOLDERS * FILES);
+  }, { timeout, intervals: [100] }).toBe(true).catch(() => {}); // what is drawn is measured even if not all of it is
+  await still(page); // the spacing measure can take its full 12-24 moves on a crowded wall
+  return freshFrame(page);
 }
 
 /** The hub distances, the cluster gap and the empty middle (see the header). */
@@ -497,7 +544,7 @@ function measure(f: Frame, n: number, lw?: Map<string, number>) {
     things[i]!.push({ x: m.x, y: m.y, r: m.r });
     things[i]!.push({ x: m.tx, y: m.ty + 5, r: m.w / 2 });
   }
-  // Squares by nearest hub (a node sits by its members, well inside its own cluster); labels by their workflow.
+  // Squares by nearest hub (a node sits by its members, well inside its own cluster); labels by their deliverable.
   for (const s of squaresOf(f)) {
     const i = s.id !== null ? names.findIndex((_, ti) => wfsOf(ti).some((w) => w.id === s.id)) : near(s);
     if (i >= 0) things[i]!.push({ x: s.x, y: s.y, r: WF_R });
@@ -554,13 +601,13 @@ for (const theme of ['dark', 'light'] as const) for (const w of [1280, 375]) for
     const m = measure(f, n, await labelWidthMap(page, f));
     const screen = await hubsOnScreen(page, f, n);
     // Steady: measured again 4 s later; a late settleSpacing move shows here (hubs moved, gap changed).
-    await page.waitForTimeout(4000);
+    await page.waitForTimeout(4000); // a window: a late move would show in it (the result records it as "later")
     const f2 = await lastFrame(page);
     const m2 = measure(f2, n, await labelWidthMap(page, f2));
     const hubMove = Math.round(Math.max(...TEAMS.slice(0, n).map((t) => { const a = hubAt(f, t)!, b = hubAt(f2, t)!; return Math.hypot(a.x - b.x, a.y - b.y); })));
     results.spacing[`${theme}-${w}-${n}`] = { ...m, hubsOnScreen: screen, later: { gap: m2.gap, zoom: m2.zoom, hubMove } };
     console.log(`spacing ${theme} ${w} ${n} teams:`, JSON.stringify({ ...m }));
-    await page.screenshot({ path: path.join(SPACING_DIR, 'screens', `spacing-${theme}-${w}-${n}teams.png`) });
+    await atRest(page);
     expect(m.mapCount, 'each team gets exactly its own map (6 folders + 24 files) by nearest hub').toEqual(Array(n).fill(FOLDERS * (FILES + 1)));
     expect(m.gap, 'clusters do not overlap').toBeGreaterThan(0);
     expect(m.gap, 'clusters sit close').toBeLessThan(160);
@@ -572,7 +619,7 @@ for (const theme of ['dark', 'light'] as const) for (const w of [1280, 375]) for
     if (w < 760 && n === 3) expect(middleScreen, `no empty middle on screen (${m.middle} world px at zoom ${m.zoom})`).toBeLessThan(60);
     else expect(m.middle, 'no empty middle').toBeLessThan(160);
     expect(screen.every((s) => s.inside), 'every hub on the wall').toBe(true);
-    expect(await page.getByText(/^workflows$/i).count(), 'no WORKFLOWS words in the page').toBe(0);
+    expect(await page.getByText(/^deliverables$/i).count(), 'no DELIVERABLES words in the page').toBe(0);
     expect(errors).toEqual([]);
     await ctx.close();
   });
@@ -594,19 +641,19 @@ test('the spacing setting: the cog shows Team spacing (0.25-3, step 0.05, defaul
     min: await input.getAttribute('min'), max: await input.getAttribute('max'), step: await input.getAttribute('step'), value: await input.inputValue(), shown: await label.locator('.val').innerText(),
   };
   expect(r.dialog).toEqual({ name: 'Team spacing', help: 'How far apart the teams sit.', min: '0.25', max: '3', step: '0.05', value: '1', shown: '1.00×' });
-  await page.screenshot({ path: path.join(SPACING_DIR, 'screens', 'cog-1280-dark.png') });
+  await atRest(page);
 
   // Live: 2x, under Auto fit.
   await expect(page.locator('[data-test=monitor-autofit]')).toHaveAttribute('aria-pressed', 'true');
   const t0 = Date.now();
   await sliderSet(page, 2);
   let moved = 0;
-  while (Date.now() - t0 < 3000) {
+  await expect.poll(async () => {
     const g = await lastFrame(page);
     const d = Math.hypot(hubAt(g, 'alpha')!.x - hubAt(f, 'alpha')!.x, hubAt(g, 'alpha')!.y - hubAt(f, 'alpha')!.y);
-    if (d > 50) { moved = Date.now() - t0; break; }
-    await page.waitForTimeout(100);
-  }
+    if (d > 50) moved = Date.now() - t0;
+    return d > 50;
+  }, { timeout: 3000, intervals: [100] }).toBe(true).catch(() => {});
   r.liveMoveMs = moved;
   expect(moved, 'the teams move within 3 s of the slider').toBeGreaterThan(0);
   f = await settle(page, 3);
@@ -618,36 +665,36 @@ test('the spacing setting: the cog shows Team spacing (0.25-3, step 0.05, defaul
   for (const k of Object.keys(at1.dist)) expect(at2.dist[k]! / at1.dist[k]!, `${k} about twice as far`).toBeGreaterThan(1.6);
   r.stored2 = await page.evaluate(() => localStorage.getItem('yawble.monitor.layout'));
   expect(JSON.parse(r.stored2).spacing).toBe(2);
-  await page.screenshot({ path: path.join(SPACING_DIR, 'screens', 'spacing-2x-autofit-1280-dark.png') });
+  await atRest(page);
 
   // Pinned (Fit once, then pinned): 3x moves the teams off; Fit brings them back.
   await page.locator('[data-test=monitor-fit]').click();
-  await page.waitForTimeout(2000);
   await expect(page.locator('[data-test=monitor-autofit]')).toHaveAttribute('aria-pressed', 'false');
-  const zPinned = zoomOf(await lastFrame(page));
+  await still(page); // the one-off fit done
+  const zPinned = zoomOf(await freshFrame(page));
   await sliderSet(page, 3);
   f = await settle(page, 3);
-  r.pinned3 = { zoom: +zoomOf(f).toFixed(3), zoomBefore: +zPinned.toFixed(3), hubs: await hubsOnScreen(page, f, 3), ...measure(f, 3) };
-  await page.screenshot({ path: path.join(SPACING_DIR, 'screens', 'spacing-3x-pinned-1280-dark.png') });
+  r.pinned3 = { zoomBefore: +zPinned.toFixed(3), hubs: await hubsOnScreen(page, f, 3), ...measure(f, 3) };
+  await atRest(page);
   await page.locator('[data-test=monitor-fit]').click();
-  await page.waitForTimeout(2500);
-  f = await lastFrame(page);
+  await still(page);
+  f = await freshFrame(page);
   r.fitAfter3 = { zoom: +zoomOf(f).toFixed(3), hubs: await hubsOnScreen(page, f, 3) };
   expect(r.fitAfter3.hubs.every((h: any) => h.inside), 'Fit refits to the 3x layout').toBe(true);
   expect(r.fitAfter3.zoom, 'Fit zoomed out for 3x').toBeLessThan(r.pinned3.zoomBefore);
-  await page.screenshot({ path: path.join(SPACING_DIR, 'screens', 'spacing-3x-fit-1280-dark.png') });
+  await atRest(page);
 
   // 0.25: the tightest.
   await sliderSet(page, 0.25);
   f = await settle(page, 3);
   r.at025 = measure(f, 3);
   await page.locator('[data-test=monitor-fit]').click();
-  await page.waitForTimeout(2500);
-  await page.screenshot({ path: path.join(SPACING_DIR, 'screens', 'spacing-0.25x-fit-1280-dark.png') });
+  await still(page);
+  await atRest(page);
 
   // Kept over a reload.
   await sliderSet(page, 1.5);
-  await page.waitForTimeout(300);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('yawble.monitor.layout') ?? '{}').spacing)).toBe(1.5);
   await page.reload();
   await gotoMonitor(page, false);
   await openCog(page);
@@ -685,14 +732,14 @@ test('the spacing setting at 375 light: the phone cog shows Team spacing and mov
   const a = measure(f, 3);
   await openCog(page);
   await expect(page.locator('[data-test=monitor-layout] label.force').filter({ hasText: 'Team spacing' })).toBeVisible();
-  await page.screenshot({ path: path.join(SPACING_DIR, 'screens', 'cog-375-light.png') });
+  await atRest(page);
   await sliderSet(page, 2);
   await page.locator('[data-test=monitor-layout-close]').click();
   f = await settle(page, 3);
   const b = measure(f, 3);
   const hubs = await hubsOnScreen(page, f, 3);
   results.spacing.phone = { at1: a, at2: b, hubs };
-  await page.screenshot({ path: path.join(SPACING_DIR, 'screens', 'spacing-2x-375-light.png') });
+  await atRest(page);
   expect(b.dist['alpha-bravo']! / a.dist['alpha-bravo']!).toBeGreaterThan(1.6);
   expect.soft(hubs.every((h) => h.inside), 'Auto fit keeps the hubs on the phone wall').toBe(true);
   expect(errors).toEqual([]);
@@ -702,13 +749,16 @@ test('the spacing setting at 375 light: the phone cog shows Team spacing and mov
 // =====================================================================================================================
 // No panel; the node labels.
 
+/** A deliverable node click opens the Deliverables page with that deliverable's pane. */
+const wfOpened = (page: Page, id: number) => page.locator(`[data-test=deliverables-view] [data-test=deliverable-pane][data-id="${id}"]`);
+
 for (const [theme, w, activity] of [['dark', 1280, 'open'], ['light', 1280, 'open'], ['dark', 375, 'open'], ['light', 375, 'open'], ['dark', 1280, 'collapsed'], ['light', 1280, 'collapsed']] as const) {
   test(`labels ${theme} ${w} activity ${activity}: no panel, "#id title" as the rule, >= 8 px, overlaps, hover / click / drag`, async ({ browser }) => {
     const r: Record<string, any> = {};
     const tag = `${theme}-${w}${activity === 'collapsed' ? '-noactivity' : ''}`;
     results.nodes[`labels-${tag}`] = r;
     const { page, ctx, errors } = await open(browser, { w, theme, teams: 3, activity });
-    let f = await settle(page, 3);
+    const f = await settle(page, 3);
     const k = zoomOf(f);
     const box = await canvasBox(page);
     const labels = wfLabels(f);
@@ -719,25 +769,25 @@ for (const [theme, w, activity] of [['dark', 1280, 'open'], ['light', 1280, 'ope
     r.withTitle = labels.filter((l) => l.text.includes(' ')).length;
     r.screenPx = labels.map((l) => +(l.font * k).toFixed(2));
     r.maxLen = Math.max(...labels.map((l) => l.text.length));
-    r.panelWords = f.ops.filter((o) => o.op === 'text' && /workflows/i.test(o.text!)).map((o) => o.text);
+    r.panelWords = f.ops.filter((o) => o.op === 'text' && /deliverables/i.test(o.text!)).map((o) => o.text);
     r.check = await labelCheck(page, f, 3, w);
-    await page.screenshot({ path: path.join(NODES_DIR, 'screens', `labels-${tag}.png`) });
-    // Every workflow keeps at least its hover title.
+    await atRest(page);
+    // Every deliverable keeps at least its hover title.
     const hv = await hoverAll(page);
     r.hover = { squares: hv.bySquare.length, ids: hv.ids.length, fullTitles: hv.full.length, missing: ALL_WFS.map((x) => x.id).filter((id) => !hv.full.includes(id)), misses: hv.misses };
-    expect.soft(r.check.squares, '15 workflow squares').toBe(15);
-    expect.soft(r.hover.missing, 'every workflow gives its whole title on hover').toEqual([]);
+    expect.soft(r.check.squares, '15 deliverable squares').toBe(15);
+    expect.soft(r.hover.missing, 'every deliverable gives its whole title on hover').toEqual([]);
     expect.soft(r.mismatch, 'labels follow the rule (or "#id" when crowded)').toEqual([]);
     if (w >= 760 && k >= 0.6) expect.soft(r.withTitle, 'a desktop wall at zoom >= 0.6 shows titles').toBeGreaterThan(0);
     expect.soft(Math.min(...r.screenPx), 'never under 8 px on screen').toBeGreaterThanOrEqual(7.99);
     expect.soft(r.maxLen).toBeLessThanOrEqual(30);
-    expect.soft(r.panelWords, 'no WORKFLOWS panel on the wall').toEqual([]);
+    expect.soft(r.panelWords, 'no DELIVERABLES panel on the wall').toEqual([]);
     expect.soft(r.check.overlaps, 'no label over a label, square, member disc or name, or another team\'s map').toEqual([]);
     expect.soft(r.check.roomMissed, 'no label left out or cut short when it had room').toEqual([]);
-    // By the Manager's decision a label over its own team's map (folder, file dot, folder name) is a fault too.
+    // A label over its own team's map (folder, file dot, folder name) is a fault too.
     expect.soft(r.check.ownMapOverlaps, 'no label over its own team\'s map').toEqual([]);
 
-    // Where the panel was (260 out from the hub, away from the middle): hover and click do nothing workflow-ish.
+    // Where the panel was (260 out from the hub, away from the middle): hover and click do nothing deliverable-ish.
     const hubs = TEAMS.map((t) => hubAt(f, t)!);
     const cx = hubs.reduce((s, h) => s + h.x, 0) / 3, cy = hubs.reduce((s, h) => s + h.y, 0) / 3;
     r.panelSpot = [];
@@ -747,53 +797,57 @@ for (const [theme, w, activity] of [['dark', 1280, 'open'], ['light', 1280, 'ope
       const s = toScreen(h.op, wp.x, wp.y);
       if (s.x < 5 || s.y < 5 || s.x > box.width - 5 || s.y > box.height - 5) { r.panelSpot.push({ off: true }); continue; }
       await page.mouse.move(box.x + s.x, box.y + s.y);
-      await page.waitForTimeout(250);
+      await freshFrame(page); // the move seen: a tip there would show now
       const tip = (await page.locator('[data-test=monitor-tip]').count()) ? (await page.locator('[data-test=monitor-tip]').innerText()).replace(/\s+/g, ' ') : null;
       await page.mouse.down(); await page.mouse.up();
-      await page.waitForTimeout(300);
-      const opened = await page.locator('[data-test^=workflow-]').count();
+      await freshFrame(page); // the click seen: a deliverable it opened would be on its way
+      const opened = await page.locator('[data-test=deliverables-view], [data-test=deliverable-pane], [role=dialog]').count();
       r.panelSpot.push({ x: Math.round(s.x), y: Math.round(s.y), tip, opened });
       if (opened) await page.keyboard.press('Escape');
     }
-    expect(r.panelSpot.every((p: any) => p.off || (!p.opened && !(p.tip ?? '').match(/workflow/i))), 'the old panel spot opens nothing').toBe(true);
+    expect(r.panelSpot.every((p: any) => p.off || (!p.opened && !(p.tip ?? '').match(/deliverable/i))), 'the old panel spot opens nothing').toBe(true);
     await page.mouse.move(2, 2);
 
     // Hover a backlog node: the full title. Then a drag on it opens nothing; a click opens it.
-    const target = wfsOf(1)[0]!.id; // bravo's backlog workflow
+    const target = wfsOf(1)[0]!.id; // bravo's backlog deliverable
     const node = async () => (await squareOnScreen(page, target)) ?? { x: -100, y: -100 };
     let tip = '';
     for (let i = 0; i < 5 && !tip.includes(titleOf(target)); i++) {
       const s = await node();
       await page.mouse.move(box.x + s.x, box.y + s.y);
-      await page.waitForTimeout(250);
-      tip = (await page.locator('[data-test=monitor-tip]').count()) ? (await page.locator('[data-test=monitor-tip]').innerText()).replace(/\s+/g, ' ') : '';
+      tip = await tipWhen(page, (t) => t.includes(titleOf(target)));
     }
     r.hoverTip = tip;
     expect(tip, 'the hover shows the full title').toContain(`#${target} ${titleOf(target)}`);
-    await page.screenshot({ path: path.join(NODES_DIR, 'screens', `hover-${tag}.png`) });
+    await atRest(page);
     {
       const s = await node();
       await page.mouse.move(box.x + s.x, box.y + s.y);
       await page.mouse.down();
       for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + s.x + i * 8, box.y + s.y + i * 4);
       await page.mouse.up();
-      await page.waitForTimeout(500);
-      r.dragOpened = await page.locator(`[data-test=workflow-${target}]`).count();
+      await freshFrame(page); // the release seen: a deliverable it opened would be on its way
+      r.dragOpened = await page.locator('[data-test=deliverables-view], [data-test=deliverable-pane]').count();
       expect(r.dragOpened, 'a drag opens nothing').toBe(0);
     }
-    await page.waitForTimeout(800);
     let opened = 0;
     for (let i = 0; i < 5 && !opened; i++) {
+      await still(page); // the dragged node back at rest
       const s = await node();
       await page.mouse.move(box.x + s.x, box.y + s.y);
-      await page.waitForTimeout(120);
+      await tipWhen(page, (t) => t.includes(`#${target} `), 1000);
       await page.mouse.down(); await page.mouse.up();
-      await page.waitForTimeout(400);
-      opened = await page.locator(`[data-test=workflow-${target}]`).count();
+      // Left the Monitor: the Deliverables page shows, or the wall is gone.
+      opened = await page.waitForFunction(() => !!document.querySelector('[data-test=deliverables-view]') || !document.querySelector('[data-test=monitor-canvas]'), null, { timeout: 1500 }).then(() => 1, () => 0);
     }
-    r.clickOpened = opened ? await page.locator(`[data-test=workflow-${target}]`).getAttribute('aria-current') : null;
-    expect(r.clickOpened, 'a click opens the workflow').toBe('true');
-    await page.screenshot({ path: path.join(NODES_DIR, 'screens', `click-opens-${tag}.png`) });
+    r.clickOpened = opened > 0;
+    expect(r.clickOpened, 'a click opens the deliverable').toBe(true);
+    // On the Deliverables page (no dialog), filtered to bravo (team 2), with the deliverable's pane open.
+    await expect(page.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 15_000 });
+    await expect(wfOpened(page, target)).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue('2');
+    await expect(page.locator('[role=dialog]')).toHaveCount(0);
+    await atRest(page);
     console.log(`nodes ${tag}:`, JSON.stringify(r));
     expect(errors).toEqual([]);
     await ctx.close();
@@ -807,11 +861,11 @@ test('labels: 375 zoomed out: only "#id"; zoomed in: "#id title" again; labels s
   // Zoom out with the wheel (pins the camera).
   const box = await canvasBox(page);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(80); }
-  await page.waitForTimeout(600);
-  f = await lastFrame(page);
+  for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 300); await freshFrame(page); }
+  await still(page); // the labels placed at the new zoom
+  f = await freshFrame(page);
   r.out = { zoom: +zoomOf(f).toFixed(3), labels: wfLabels(f).map((l) => l.text), px: wfLabels(f).map((l) => +(l.font * zoomOf(f)).toFixed(2)) };
-  await page.screenshot({ path: path.join(NODES_DIR, 'screens', 'phone-zoomed-out.png') });
+  await atRest(page);
   r.outCheck = await labelCheck(page, f, 3, 375);
   expect.soft(r.outCheck.overlaps, 'phone zoomed out: no overlaps').toEqual([]);
   expect.soft(r.outCheck.roomMissed, 'phone zoomed out: nothing left out that had room').toEqual([]);
@@ -820,11 +874,11 @@ test('labels: 375 zoomed out: only "#id"; zoomed in: "#id title" again; labels s
   expect(r.out.zoom).toBeLessThan(0.6);
   expect(r.out.labels.every((t: string) => /^#\d+$/.test(t)), 'only "#id" zoomed out on a phone').toBe(true);
   expect(Math.min(...r.out.px)).toBeGreaterThanOrEqual(7.99);
-  for (let i = 0; i < 14; i++) { await page.mouse.wheel(0, -300); await page.waitForTimeout(80); }
-  await page.waitForTimeout(600);
-  f = await lastFrame(page);
+  for (let i = 0; i < 14; i++) { await page.mouse.wheel(0, -300); await freshFrame(page); }
+  await still(page);
+  f = await freshFrame(page);
   r.in = { zoom: +zoomOf(f).toFixed(3), labels: wfLabels(f).map((l) => l.text) };
-  await page.screenshot({ path: path.join(NODES_DIR, 'screens', 'phone-zoomed-in.png') });
+  await atRest(page);
   expect(r.in.zoom).toBeGreaterThanOrEqual(0.6);
   if (r.in.labels.length) expect(r.in.labels.some((t: string) => t.includes(' ')), 'titles back zoomed in').toBe(true);
   results.nodes.phoneZoom = r;
@@ -843,14 +897,13 @@ test('labels: 1280 wide zoomed out (Activity hidden, wall over 760): titles stay
   const steps: any[] = [];
   for (let i = 0; i < 6; i++) {
     await page.mouse.wheel(0, 300);
-    await page.waitForTimeout(700);
-    const f = await lastFrame(page);
+    await still(page); // the zoom applied (the camera jumps there) and the labels placed
+    const f = await freshFrame(page);
     const labels = wfLabels(f);
     const check = await labelCheck(page, f, 3, 1280);
     const zoom = zoomOf(f);
     steps.push({ zoom: +zoom.toFixed(3), squares: check.squares, drawn: labels.length, withTitle: labels.filter((l) => l.text.includes(' ')).length, wrongTitle: labels.filter((l) => l.text.includes(' ') && l.text !== expectLabel(l.id, zoom, 1280)).map((l) => l.text), idOnly: labels.filter((l) => !l.text.includes(' ')).map((l) => l.id), dropped: check.dropped, overlaps: check.overlaps, ownMap: check.ownMapOverlaps, roomMissed: check.roomMissed, px: Math.min(...labels.map((l) => +(l.font * zoomOf(f)).toFixed(2))) });
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    if (i === 5) await page.screenshot({ path: path.join(NODES_DIR, 'screens', 'wide-zoomed-out.png') });
   }
   const fit = steps.find((s) => s.zoom < 0.6)!;
   const far = steps.at(-1)!;
@@ -860,12 +913,11 @@ test('labels: 1280 wide zoomed out (Activity hidden, wall over 760): titles stay
   expect(fit, 'a zoom under 0.6 reached').toBeTruthy();
   // Titles kept: no label is cut to "#id" by the phone rule on a wide wall. A label that is "#id" or left out must have had
   // no room (roomMissed below); the rest carry their title.
-  // This was "at least 10 of the 15 keep a title", which failed about half the runs with the scene right each
-  // time (no overlaps, nothing left out that had room). The workflow nodes are born at a random offset beside their member
-  // (scene.ts rebuild), so the forces settle a different layout each run, and how many 30-character titles find room at
-  // zoom ~0.37 went from 8 to 12. So every node is accounted for instead: it shows exactly its wide-wall title, or it is
+  // The deliverable nodes are born at a random offset beside their member (scene.ts rebuild), so the forces settle a
+  // different layout each run, and 8 to 12 of the 30-character titles find room at zoom ~0.37. A count of titles would
+  // fail by chance, so every node is accounted for: it shows exactly its wide-wall title, or it is
   // "#id" or left out (and roomMissed proves it had no room). At least one title is drawn: the phone rule would cut all.
-  expect(fit.squares, 'all 15 workflow nodes drawn').toBe(ALL_WFS.length);
+  expect(fit.squares, 'all 15 deliverable nodes drawn').toBe(ALL_WFS.length);
   expect.soft(fit.withTitle + fit.idOnly.length + fit.dropped.length, `every node titled, "#id" or left out at zoom ${fit.zoom}`).toBe(fit.squares);
   expect.soft(fit.dropped.filter((id: number) => !Number.isFinite(id)), 'each left-out label\'s node named by its hover (so its room was checked)').toEqual([]);
   expect.soft(fit.wrongTitle, 'a drawn title is the wide-wall label, not a phone cut').toEqual([]);
@@ -886,19 +938,19 @@ test('labels: focus: the other teams\' labels dim; the focused team\'s stay full
   const before = wfLabels(f).map((l) => l.alpha);
   let ok = false;
   for (let i = 0; i < 8 && !ok; i++) {
-    f = await lastFrame(page);
+    await still(page);
+    f = await freshFrame(page);
     const h = hubAt(f, 'alpha')!;
     const box = await canvasBox(page);
     const s = toScreen(h.op, h.x, h.y);
     await page.mouse.move(box.x + s.x, box.y + s.y); await page.mouse.down(); await page.mouse.up();
-    await page.waitForTimeout(150);
-    ok = (await page.locator('[data-test=monitor-focus]').count()) > 0;
-    if (!ok) await page.waitForTimeout(300);
+    ok = await page.locator('[data-test=monitor-focus]').waitFor({ timeout: 1000 }).then(() => true, () => false);
   }
   expect(ok, 'alpha focused').toBe(true);
   await page.mouse.move(2, 2); // off the hub: a hover dims what is not its neighbour (0.28), which is not the focus
-  await page.waitForTimeout(3000);
-  f = await lastFrame(page);
+  await expect(page.locator('[data-test=monitor-tip]')).toHaveCount(0);
+  await still(page); // zoomed to alpha
+  f = await freshFrame(page);
   const mineL = wfLabels(f).filter((l) => wfsOf(0).some((w) => w.id === l.id));
   const mine = mineL.map((l) => l.alpha);
   const others = wfLabels(f).filter((l) => !wfsOf(0).some((w) => w.id === l.id)).map((l) => l.alpha);
@@ -910,7 +962,7 @@ test('labels: focus: the other teams\' labels dim; the focused team\'s stay full
   };
   results.nodes.focus = r;
   console.log('nodes focus:', JSON.stringify(r));
-  await page.screenshot({ path: path.join(NODES_DIR, 'screens', 'focus-dims.png') });
+  await atRest(page);
   expect(Math.min(...mine)).toBeGreaterThan(0.9);
   if (others.length) expect(Math.max(...others), 'other teams dimmed').toBeLessThan(0.6);
   expect(errors).toEqual([]);
@@ -920,9 +972,8 @@ test('labels: focus: the other teams\' labels dim; the focused team\'s stay full
 test('labels: reduced motion: the labels and nodes do not animate (no turning arc, still labels)', async ({ browser }) => {
   const { page, ctx, errors } = await open(browser, { w: 1280, teams: 3, reduced: true });
   await settle(page, 3);
-  await page.waitForTimeout(1500);
   const fs1 = await recent(page, 1);
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(1500); // a window: the labels must not move in it
   const fs2 = await recent(page, 1);
   const a = wfLabels(fs1[0]!), b = wfLabels(fs2[0]!);
   const moved = a.map((l) => { const m = b.find((x) => x.id === l.id); return m ? Math.hypot(m.x - l.x, m.y - l.y) + Math.abs(m.alpha - l.alpha) + Math.abs(m.font - l.font) : 99; });
@@ -931,7 +982,7 @@ test('labels: reduced motion: the labels and nodes do not animate (no turning ar
   const r = { maxMove: +Math.max(...moved).toFixed(3), turningArcs: arcs(fs2[0]!), sameText: a.every((l) => b.some((x) => x.id === l.id && x.text === l.text)) };
   results.nodes.reduced = r;
   console.log('nodes reduced:', JSON.stringify(r));
-  await page.screenshot({ path: path.join(NODES_DIR, 'screens', 'reduced-motion.png') });
+  await atRest(page);
   expect(r.maxMove, 'labels still').toBeLessThan(0.5);
   expect(r.turningArcs, 'no turning arc').toBe(0);
   expect(r.sameText).toBe(true);
@@ -939,7 +990,7 @@ test('labels: reduced motion: the labels and nodes do not animate (no turning ar
   await ctx.close();
 });
 
-test('labels: a workflow that completes flashes green and leaves, one closed fades; both show in Activity', async ({ browser }) => {
+test('labels: a deliverable that completes flashes green and leaves, one closed fades; both show in Activity', async ({ browser }) => {
   const { page, ctx, feed, errors } = await open(browser, { w: 1280, teams: 2 });
   await settle(page, 2);
   const done = wfsOf(0)[1]!, closed = wfsOf(1)[2]!;
@@ -949,18 +1000,16 @@ test('labels: a workflow that completes flashes green and leaves, one closed fad
   feed.row('done', 'alpha', null, 'Manager', done.id, 'Delivered the refunds');
   feed.wf(2, closed.id, 'closed', [], closed.title);
   feed.row('done', 'bravo', null, 'Manager', closed.id, 'Closed: not needed');
-  const end = Date.now() + 12_000;
   let greens = 0, greys = 0, gone = false;
-  while (Date.now() < end) {
+  await expect.poll(async () => {
     for (const f of await recent(page, 20)) { greens = Math.max(greens, wfBoxCount(f, DONE)); greys = Math.max(greys, wfBoxCount(f, INK_DIM)); }
     const f = await lastFrame(page);
     gone = !wfLabels(f).some((l) => l.id === done.id || l.id === closed.id);
-    if (gone && greens && greys) break;
-    await page.waitForTimeout(150);
-  }
+    return !!(gone && greens && greys);
+  }, { timeout: 12_000, intervals: [150] }).toBe(true).catch(() => {});
   const all: Frame[] = await page.evaluate(() => (window as any).__frames);
   const flashFrames = all.filter((f) => f.ops.some((o) => o.op === 'stroke' && o.style === DONE && o.items?.some((i) => i.t === 'arc' && Math.abs(i.a1 - i.a0 - Math.PI * 2) < 0.01))).length;
-  await page.screenshot({ path: path.join(NODES_DIR, 'screens', 'completed-and-closed.png') });
+  await atRest(page);
   const rows = (await page.locator('[data-test=monitor-row]').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
   const r = { greenBox: greens, greyBox: greys, flashFrames, labelsGone: gone, rowsBefore, rowsAfter: rows.length, doneRows: rows.filter((t) => /finished the work/.test(t)).slice(0, 4) };
   results.nodes.ends = r;

@@ -9,16 +9,17 @@ import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import TeamStateChip from './TeamStateChip.vue';
 import TeamMembers from './TeamMembers.vue';
-import TeamWorkflows from './TeamWorkflows.vue';
+import TeamDeliverables from './TeamDeliverables.vue';
+import RunningOutline from './RunningOutline.vue';
 import TileGrip from './TileGrip.vue';
-import WorkflowsDialog from './WorkflowsDialog.vue';
 import { usePhone } from '../phone';
+import { openDeliverablesPage } from '../deliverables/page';
 
 // The Teams page: one grid of equally sized tiles (every team, then "New team"), resized together by the grip on any
 // of them (teamTileSize.ts). A tile is the header (name, state, counts), a row of icon buttons, then the recent
-// workflows, which scroll inside the tile. The tile's buttons: settings, pause/resume, archive, delete (two clicks).
+// deliverables, which scroll inside the tile. The tile's buttons: settings, pause/resume, archive, delete (two clicks).
 const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void }>();
-const emit = defineEmits<{ open: [teamId: number, panel?: 'workflows', workflow?: number]; settings: [team: TeamSummary]; 'new-team': [] }>();
+const emit = defineEmits<{ open: [teamId: number, panel?: 'deliverables', deliverable?: number]; settings: [team: TeamSummary]; 'new-team': [] }>();
 
 const cards = useBusy();
 const cardBusy = computed(() => cards.any());
@@ -26,8 +27,6 @@ const cardDoing = (method: string, teamId: number) => cards.is('card', `${method
 const confirmDelete = ref<number | null>(null);
 const showArchived = ref(false);
 const failure = ref<string | null>(null);
-// A workflow picked on a tile opens the team's workflows dialog here, over the list; closing it stays on the list.
-const workflowOf = ref<{ team: TeamSummary; id: number } | null>(null);
 
 function teamAction(method: string, teamId: number, params: Record<string, unknown> = {}) {
   return cards.run('card', async () => {
@@ -86,6 +85,8 @@ watch(phone, () => void fit());
     <div class="team-grid" :class="{ 'icons-only': iconsOnly }" :style="gridStyle" data-test="team-grid">
       <div v-for="t in teams" :key="t.id" class="tile-cell">
       <div class="team-card" :class="`is-${teamState(t)}`" :data-state="teamState(t)" data-test="team-card">
+        <!-- Running: a dotted outline whose dots move clockwise, just inside the edge (the card clips its overflow). -->
+        <RunningOutline v-if="teamState(t) === 'running'" :radius="11.5" />
         <button class="card-open" :data-test="`team-open-${t.name}`" @click="emit('open', t.id)">
           <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><TeamStateChip :team="t" data-test="team-state" /></span>
           <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :fallback="`${t.members} agents · ${t.running} running · ${t.queued} queued`" />
@@ -105,7 +106,7 @@ watch(phone, () => void fit());
             <button class="tile-btn" data-test="card-delete-no" :disabled="cardBusy" @click.stop="confirmDelete = null">Cancel</button>
           </template>
         </div>
-        <TeamWorkflows :team-id="t.id" :api="api" :poll-ms="pollMs" @open="workflowOf = { team: t, id: $event }" />
+        <TeamDeliverables :team-id="t.id" :api="api" :poll-ms="pollMs" @open="openDeliverablesPage({ teamId: t.id, deliverable: $event })" />
         <TileGrip v-if="!phone" />
       </div>
       <template v-if="!phone"><TileGrip axis="w" /><TileGrip axis="h" /></template>
@@ -144,7 +145,6 @@ watch(phone, () => void fit());
         </div>
       </div>
     </template>
-    <WorkflowsDialog v-if="workflowOf" :key="`${workflowOf.team.id}:${workflowOf.id}`" :api="api" :team="workflowOf.team" :poll-ms="pollMs" :focus="workflowOf.id" @close="workflowOf = null" />
     <p v-if="!teams.length" class="muted" data-test="no-teams">No teams yet. Install and sign in to your agent CLIs in your own terminal (Settings → Agents), then create a team with a Manager.</p>
   </div>
 </template>
@@ -176,20 +176,16 @@ watch(phone, () => void fit());
 .danger-text { color: var(--bad); }
 .tile-btn.danger { background: var(--bad); border-color: var(--bad); color: var(--on-accent); }
 .team-card.archived { opacity: .75; }
-/* A team's state: the outline says it at a glance, the chip says it in words; running breathes. */
+/* A team's state: the outline says it at a glance, the chip says it in words; running's dots move clockwise. */
 .team-card { --team-state: var(--state-idle); }
-.team-card.is-running { --team-state: var(--state-running); border-color: var(--team-state); animation: team-breathe 2.4s ease-in-out infinite; }
+/* Running: the border gives way to RunningOutline's moving dots. */
+.team-card.is-running, .team-card.is-running:hover { --team-state: var(--state-running); border-color: transparent; }
 .team-card.is-waiting { --team-state: var(--state-decision); border-color: var(--team-state); }
 .team-card.is-queued { --team-state: var(--state-waiting); border-color: var(--team-state); border-style: dashed; }
 .team-card.is-paused { --team-state: var(--state-blocked); border-color: var(--team-state); }
-.team-card.is-running:hover, .team-card.is-waiting:hover, .team-card.is-queued:hover, .team-card.is-paused:hover { border-color: var(--team-state); }
+.team-card.is-waiting:hover, .team-card.is-queued:hover, .team-card.is-paused:hover { border-color: var(--team-state); }
 .card-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .card-title > :not(.card-name) { flex: none; }
-@keyframes team-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--state-running) 0%, transparent); }
-  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--state-running) 22%, transparent); }
-}
-@media (prefers-reduced-motion: reduce) { .team-card.is-running { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--state-running) 22%, transparent); } }
 .paused-tag { color: var(--warn); font-weight: 600; }
 .link { border: 0; background: transparent; color: var(--accent); padding: 0; }
 .team-card.add-wrap { border-style: dashed; padding: 0; }

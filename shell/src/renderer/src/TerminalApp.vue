@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
+import { usePoll } from './usePoll';
 import { PaneHeaderKey } from './terminalPane';
 import LoadingNote from './components/LoadingNote.vue';
 import BusyLabel from './components/BusyLabel.vue';
@@ -7,15 +8,11 @@ import { isStoppedRun, type YawbleApi, type TerminalBanner, type TerminalSession
 import { errorText, resolveApi } from './api';
 import TerminalScreen from './components/TerminalScreen.vue';
 
-// An agent's terminal window: one slim bar (what the terminal shows, Open interactive CLI, Stop) over the screen; attaches
-// to a running batch (input off) or shows the last transcript. The effective-policy banner (sandbox, CLI, network,
-// timeouts, anything loosened) is folded behind the bar's "Policy" toggle, closed by default and remembered. Closing
-// only detaches.
-// Embedded: the same, in the main window's terminal pane (the window's title is left alone).
-// inPane: inside the member's pane on the team page: just the screen, always Formatted (the terminal itself, with
-// no input, while an interactive session is open), no bar and no Policy; never interactive - its Open interactive CLI
-// opens this window instead, and Stop is in the pane's menu. Whether a session is live is told to the pane (live). On a
-// phone the full-screen terminal's ⋯ menu holds the state line and Stop.
+// An agent's terminal window: one slim bar (what the terminal shows, Open interactive CLI, Stop) over the screen. It
+// attaches to a running batch (input off) or shows the last transcript; the effective policy is behind the bar's
+// "Policy" toggle. Closing only detaches.
+// embedded: the same, in the main window's terminal pane. inPane: inside the member's pane on the team page: only the
+// screen, never interactive (Open interactive CLI opens this window; Stop is in the pane's menu).
 const props = defineProps<{ memberId: number; api?: YawbleApi; pollMs?: number; embedded?: boolean; inPane?: boolean }>();
 const emit = defineEmits<{ banner: [TerminalBanner]; live: [boolean] }>();
 const api = resolveApi(props.api);
@@ -32,7 +29,6 @@ const banner = ref<TerminalBanner | null>(null);
 const session = ref<TerminalSessionInfo | null>(null);
 const error = ref<string | null>(null);
 const view = ref<InstanceType<typeof TerminalScreen> | null>(null);
-let timer: ReturnType<typeof setInterval> | null = null;
 
 const DetailsKey = 'yawble.terminal.details';
 /** The policy banner is shown: off unless the person opened it (remembered in this app's storage, a convenience only). */
@@ -68,6 +64,7 @@ async function refresh() {
     error.value = null;
   } catch (e) {
     error.value = errorText(e);
+    return false;
   }
 }
 
@@ -101,11 +98,7 @@ async function stop() {
   }
 }
 
-onMounted(() => {
-  void refresh();
-  timer = setInterval(refresh, props.pollMs ?? 1000);
-});
-onBeforeUnmount(() => { if (timer) clearInterval(timer); });
+usePoll(refresh, props.pollMs ?? 1000);
 /** The terminal's fitted size (cols, rows), for a PTY started from outside (the member pane's Open interactive CLI). */
 defineExpose({ size: () => view.value?.size() ?? null });
 </script>

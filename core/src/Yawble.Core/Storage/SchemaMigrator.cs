@@ -26,19 +26,22 @@ public static class SchemaMigrator
     /// Brings the database up to date. When <paramref name="beforeFirstPending"/> is given, an existing database with at
     /// least one pending migration is handed to it once (with the name of the first pending migration) before anything is
     /// applied; if it throws, nothing is applied and a <see cref="MigrationBackupException"/> says why.
+    /// A database that holds a migration this build does not ship was written by a newer version of the app: nothing is
+    /// applied, nothing is backed up, and a <see cref="DatabaseNewerException"/> says so.
     /// </summary>
     public static IReadOnlyList<string> Migrate(string connectionString, Action<SqliteConnection, string>? beforeFirstPending)
     {
         var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
         var existed = !string.IsNullOrEmpty(dataSource) && dataSource != ":memory:" && File.Exists(dataSource) && new FileInfo(dataSource).Length > 0;
-        using var connection = new SqliteConnection(connectionString);
-        connection.Open();
+        using var connection = Db.OpenBare(connectionString);
         Execute(connection, null, "PRAGMA journal_mode=WAL;");
         Execute(connection, null, "PRAGMA foreign_keys=ON;");
         Execute(connection, null,
             "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;");
 
         var applied = Applied(connection);
+        var unknown = applied.Where(n => !Available.Contains(n)).Order(StringComparer.Ordinal).ToList();
+        if (unknown.Count > 0) throw new DatabaseNewerException(unknown);
         var pending = Available.Where(n => !applied.Contains(n)).ToList();
         if (existed && beforeFirstPending is not null && pending.Count > 0)
         {
@@ -51,17 +54,43 @@ public static class SchemaMigrator
         }
         foreach (var name in pending)
         {
-            using var tx = connection.BeginTransaction();
-            Execute(connection, tx, ReadMigration(name));
-            using var record = connection.CreateCommand();
-            record.Transaction = tx;
-            record.CommandText = "INSERT INTO schema_migrations (name, applied_at) VALUES ($n, $t);";
-            record.Parameters.AddWithValue("$n", name);
-            record.Parameters.AddWithValue("$t", DateTimeOffset.UtcNow.ToString("O"));
-            record.ExecuteNonQuery();
-            tx.Commit();
+            var sql = ReadMigration(name);
+            // A migration that rebuilds a table other tables point at (SQLite's 12-step table change) runs with foreign
+            // keys off, so dropping the old table cascades into nothing; the keys are checked before it commits.
+            var keysOff = sql.StartsWith(ForeignKeysOffMarker, StringComparison.Ordinal);
+            if (keysOff) Execute(connection, null, "PRAGMA foreign_keys=OFF;");
+            try
+            {
+                using var tx = connection.BeginTransaction();
+                Execute(connection, tx, sql);
+                if (keysOff) CheckForeignKeys(connection, tx, name);
+                using var record = connection.CreateCommand();
+                record.Transaction = tx;
+                record.CommandText = "INSERT INTO schema_migrations (name, applied_at) VALUES ($n, $t);";
+                record.Parameters.AddWithValue("$n", name);
+                record.Parameters.AddWithValue("$t", DateTimeOffset.UtcNow.ToString("O"));
+                record.ExecuteNonQuery();
+                tx.Commit();
+            }
+            finally
+            {
+                if (keysOff) Execute(connection, null, "PRAGMA foreign_keys=ON;");
+            }
         }
         return Applied(connection).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>The first line of a migration that runs with foreign keys off (see <see cref="Migrate(string, Action{SqliteConnection, string}?)"/>).</summary>
+    public const string ForeignKeysOffMarker = "-- yawble:foreign-keys-off";
+
+    private static void CheckForeignKeys(SqliteConnection connection, SqliteTransaction tx, string name)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "PRAGMA foreign_key_check;";
+        using var reader = cmd.ExecuteReader();
+        if (reader.Read())
+            throw new InvalidOperationException($"migration {name} left a broken foreign key in {reader.GetString(0)}");
     }
 
     private static HashSet<string> Applied(SqliteConnection connection)
@@ -89,6 +118,20 @@ public static class SchemaMigrator
         cmd.CommandText = sql;
         cmd.ExecuteNonQuery();
     }
+}
+
+/// <summary>
+/// The database holds changes this version of the app does not know: a newer version wrote it. This version must not
+/// open it (it would read and write tables whose shape it does not know), so the start stops here.
+/// </summary>
+public sealed class DatabaseNewerException(IReadOnlyList<string> unknown) : Exception(
+    $"This is an older version of Yawble ({CoreInfo.Version}) than the one that last used your data. " +
+    "Your data was changed by a newer version, and this one cannot read it safely, so it did not start and changed nothing. " +
+    "Install the newest version of Yawble and start it again. " +
+    $"(Database changes this version does not know: {string.Join(", ", unknown)}.)")
+{
+    /// <summary>The applied migrations this build does not ship, in order.</summary>
+    public IReadOnlyList<string> Unknown { get; } = unknown;
 }
 
 /// <summary>The backup before a database update failed, so the update was not run.</summary>
