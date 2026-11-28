@@ -120,7 +120,7 @@ describe('the Workflows place in the nav', () => {
     const props = { view: 'concierge', conversations: [], teams: [], conversationId: null, teamId: null, slots: null, remote: false };
     const w = mount(Sidebar, { props: props as any });
     const ids = w.findAll('nav.places button').map((b) => b.attributes('data-test'));
-    expect(ids.slice(ids.indexOf('nav-board'), ids.indexOf('nav-board') + 3)).toEqual(['nav-board', 'nav-workflows', 'nav-documents']);
+    expect(ids.slice(ids.indexOf('nav-board'), ids.indexOf('nav-board') + 4)).toEqual(['nav-board', 'nav-workflows', 'nav-scripts', 'nav-documents']);
     await w.get('[data-test=nav-workflows]').trigger('click');
     expect(w.emitted('go')).toEqual([['workflows']]);
     const rail = mount(Sidebar, { props: { ...props, rail: true, view: 'workflows' } as any });
