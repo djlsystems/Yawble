@@ -334,7 +334,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   are in the audit log. A host in a member's own loosen block stays there until it is removed from that member's
   policy.
 - A team's **folder list** holds folders on this computer, outside the team's own folders, that every member of the
-  team may use: read-only (read the files) or read-write (change them too). Agents and workflow members both get
+  team may use: read-only (read the files) or read-write (change them too). Agents and scripts' members both get
   them, from their next run, and so do members hired later; no other team does.
   - The team's settings show it on their **Folders** tab: each folder with read-only or read-write, who added it and
     when. **Add a folder** takes a path (**Browse…** opens the folder picker in the desktop window; a remote view types
@@ -429,9 +429,6 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
 - It keeps notes across conversations, and can watch teams and review their updates. A review it starts on its own
   can read and recommend, never act.
 - You can attach images to a message.
-- It builds workflows from a description and sets them up: it adds the workflow member, turns its trigger on
-  (`workflow_trigger_set`) and allows one API action a step needs (`integration_action_allow`), each after your yes in
-  the window (see [Workflows](#workflows)).
 - It builds scripts with you: asked for something a team repeats, it proposes a script, creates it on that team with
   unsaved files, checks and test-runs it, and asks before it saves it (see [Scripts](#scripts)).
 
@@ -448,7 +445,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   selected and offers every goal and Unassigned. A filter that hides a ticked row unticks it.
 - A goal's time is the calendar time its deliverables cover together, each from its first message to its end (or now
   while it is open): two deliverables worked side by side for an hour count one hour.
-- The Concierge can ask for a folder for you: tell it which team (and member or workflow) needs which folder, and it
+- The Concierge can ask for a folder for you: tell it which team (and member or script) needs which folder, and it
   raises a folder request in **Needs you** ("The Concierge asks, for <member>, ..."). You approve it there for that
   member, the whole team or all teams; the Concierge cannot approve it, add a team folder or remove one. It can tell
   you which folders a team has and which requests are waiting.
@@ -700,19 +697,17 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     hour, across that member's runs. Every other row's Times is 1.
   - **Usage**: **Model usage**, tokens per model request (`usage_events`).
   - **Agent output**: **Transcripts**.
-  - **Work history**: **Team messages**, **Board history** and **Workflow runs**. A Workflow runs row's **Workflow run**
-    opens that run's view (each step with its input, output and status, the run's log and its files); **← Workflow runs**
-    goes back to the log.
+  - **Work history**: **Team messages** and **Board history**.
   - **Diagnostics**: what the app itself reported (`<data>/logs/`). Each entry has a time, where it came from (core or
     shell), its message, a **Level** and **Fields**:
     - The levels are error, warning, info and debug. The core gives each of its lines its level; an older line and a
       line the app writes without one (on standard error) get theirs from what they say.
     - Debug is for routine lines: a run admitted, the heavy-work lease held, queued for, handed on or released (a holder
       passing the 30-minute limit is a warning), each clone fetched at start-up, a Grok session check that changed nothing, a trigger that fired a
-      workflow member (with the workflow run it started), the daily prune, and the one line per push to origin (every
+      script's member (with the script run it started), the daily prune, and the one line per push to origin (every
       branch it pushed). They are hidden unless the Level filter asks for them.
     - Fields are `key=value` pairs with the ids the line is about: `level`, `area` (`teams`, `bus`, `lease`, `grok`,
-      `logs`, `link`, `doctor`...) and, where known, `team`, `member`, `deliverable`, `run`, `workflow`, `step`, `action`,
+      `logs`, `link`, `doctor`...) and, where known, `team`, `member`, `deliverable`, `run`, `scriptRun`, `trigger`, `step`, `action`,
       `integration`, `status`, `ms` and `attempt`. A value with a space in it is in double quotes.
     - At start-up one line says how many clones were fetched and how many were behind ("start-up fetch-back: fetched 23
       clones, 7 behind"). After that, a clone gets a line only when its state changes. A branch whose work does not merge
@@ -877,120 +872,8 @@ masked in the log and never reaches an agent. See
   - **Event**: when an integration watch reports a new item.
 - Options: **Only when the agent is idle**, **Enabled**, **Run now**.
 - **Wake the Manager when a run ends**: only on a hand-back or failure (the default), every time, or never.
-
-## Workflows
-
-- A **workflow** is a JSON document (`yawble-workflow/1`): typed settings, variables, the integrations it requires and a
-  flowchart of steps. The workflow library is global: every workflow is available to every team.
-- Every save of a workflow is kept as a new version. A save is checked (references, types, reachable steps, the actions
-  it requires); one that fails the check is kept as a **draft**, which no member runs. Workflows are exported and
-  imported as `.json` files. A document's top-level `layout` section (the editor's node positions) is kept unchanged
-  through save, get, export and import.
-- **Schemas** are named object types (a JSON Schema subset), also global and versioned. The built-in schemas
-  (TriggerFired, FolderChange, EventItem, EmailMessage, EmailAddress, EmailList, ApiResponse, TellResult) are read-only.
-  TellResult is what a Tell step gives back: `outcome` (sent, done, failed, blocked, timedOut or dryRun), `deliverable`,
-  `reply` (the agent's closing summary) and `data`, typed by the tell's reply schema. A schema save that
-  removes or retypes a field a saved workflow uses is refused, listing each workflow, version and step it would break.
-- The **Schemas** tab shows each schema as a tree of its fields: type, required, description, enum values, and the
-  schemas a field refers to (as an item of a list too). A built-in schema is read-only. Your own schema has a
-  **Design** tab (add, remove and reorder fields; each field's name, type (a native type, `list<…>` or another schema),
-  required, description and enum values) and a **JSON** tab; both edit one schema, checked when it is saved. **Used in**
-  lists the workflows whose latest version uses the schema, with the variables typed with it and the steps that read it.
-- A workflow's `integration` steps name the person's integrations as Settings > Integrations shows them: an Email
-  integration's name (`"use": "Support inbox"`) or a web API's name (`"use": "Twilio"`). The workflow's `requires` (each
-  integration it uses, its kind and the actions its steps call) is derived from the steps on every save and check; a
-  `requires` that does not match the steps is replaced and reported as a warning, never as a reason for a draft.
-- A **workflow member** is a team member whose runs are the core's workflow engine, never an agent CLI. It runs a pinned
-  version of its workflow or the newest version that passes its check, with its own settings. It uses the integrations
-  the workflow names, and each must be turned on for its team; the same integration serves every team it is turned on
-  for. Adding or changing a member whose workflow uses an integration that is not turned on for its team is refused
-  with the reason.
-- **Per-member override**: a member may use another integration of the same kind in place of one the workflow names
-  ("Support inbox → Other inbox"), for example a different mailbox for each team. The override is kept in the member's
-  bindings (`{ "Support inbox": "Other inbox" }`), shown on the member's tile and in its settings, and used by every run
-  of that member. An override to an integration of another kind, or to one not turned on for the member's team, is
-  refused with the reason.
-- Workflows written before real names name each integration by an alias in `requires` (`mail`, `sms`), and each of their
-  members binds every alias to a real integration. They check and run as they always have. **Use real names** in the
-  editor (`workflows.useRealNames`) rewrites such a workflow to the real names, taken from a member's bindings.
-- Every trigger kind starts a workflow member's run, with a structured input: TriggerFired (every, cron, once),
-  FolderChange (the folder and the added, removed and changed files) or EventItem (the event and its item). An
-  instruction told to a workflow member starts a run with its text. Agents' triggers are unchanged.
-- A workflow member runs one run at a time: a trigger that fires during a run is skipped and the skip is listed in its
-  runs. The limit is per member: the same workflow runs at the same time as members of different teams, or as two
-  members of one team. Each member has its own saved variables, data folder, settings, bindings and runs. A trigger's
-  run starts no team deliverable and wakes no Manager; only a Tell step gives the team work.
-- A run uses the version of the workflow it started with, including when it resumes after a restart, even if the workflow
-  is saved again or the member's pinned version changes meanwhile.
-- A run has a timeout (a member setting, 10 minutes by default), a budget of 10,000 steps and a loop cap. Each step's
-  input, output, status and times are kept (shortened, with secrets masked), with the run's log. A run cut off by the
-  app closing resumes from its last completed step when the app starts again.
-- Saved variables are kept per workflow member between runs and change only when a run succeeds; one saved variable
-  can be reset. Three failed runs in a row raise one decision card in Needs you; a run that succeeds, or the
-  person's answer, starts the count again.
-- **Test run** runs a version of a workflow (a draft too) on a sample input and settings for a team, as a dry run by
-  default: changing actions are not performed and are logged as "would ...", and file writes go to a dry-run folder.
-  A test run keeps no saved variables.
-- **Tell** gives work to a team's agents; a workflow never runs an agent itself. A `tell` step names an agent member
-  (`member`, the Manager by default) and a team (`team`, the workflow member's own team by default), and its `text` is the
-  instruction (a template). Telling the Manager starts a deliverable it plans; telling another agent member gives that
-  member one card, in a deliverable the Manager sees but does not plan. The deliverable says which workflow, member and run it
-  came from. Workflow members and the person cannot be told, and a name that is not an agent member of the team when the
-  step runs fails the step.
-  - `wait: false` (the default) goes on at once. `wait: true` saves the run at the step with the state **waiting** until
-    the deliverable is done, fails or is blocked, or the step's `timeout` passes (`24h` by default, at most `7d`). A
-    waiting run holds no run slot, its run timeout stops while it waits, and it resumes after the app restarts. It is
-    still the member's run: triggers that fire meanwhile are skipped and listed. Cancelling the run leaves the deliverable
-    alone.
-  - With `wait`, `reply` names a schema: the agent is asked to end its answer with JSON of that schema, and a reply that
-    does not match fails the step.
-  - `into` gets a `TellResult { outcome, deliverable, reply, data }`: outcome `sent`, `done`, `failed`, `blocked`,
-    `timedOut` or `dryRun`; `reply` is the agent's closing summary; `data` is the reply's JSON, or null.
-  - A run tells at most 5 times by default; **Tells per run** on the member's card sets it (at most 50), and the next
-    tell fails the run. **Settings > Workflows > Workflows may tell other teams** (on by default) turned off fails a tell
-    to another team with that reason.
-  - A dry run or a test run never sends a tell: the log says "would tell Manager of Support: ..." and `into` gets
-    outcome `dryRun`. **Test run** has a **Made-up reply** field for each tell that waits.
-  - In the flowchart, **Tell** is in the palette's **Do** group. Its form has Team (the own team first), Member (the
-    team's agent members, the Manager first), Text and **Wait for the outcome**; Timeout and Reply schema show only
-    when Wait is on, then **Save result into**. Its node reads "tell Manager", "tell Ava (waits)", or "tell Manager of
-    Billing" for another team.
-  - A waiting run shows **waiting** with a link to its deliverable in the Runs tab, the run view and the member's card.
-- **Loop** (`while`) repeats its body while a condition holds. `when` is a condition, as an If has; it is checked
-  before each pass, and when it is false the run goes to `then`. `body` and `then` follow the For each rules: a step
-  in the body with no successor ends that pass. `max` is the most passes, 100 by default and at most 10,000; a loop
-  that passes it fails the run. The run's step budget and timeout still apply.
-  - In the flowchart, **Loop** is in the palette's **Flow** group after **For each** and is drawn as For each is, with
-    its body edge dashed. Its node shows the condition. Its form has the If's condition builder, **Max passes** (empty
-    is 100), Body and Then.
-- **Code** runs a small function in JavaScript (strict mode) for what expressions cannot do. `inputs` are named values
-  (expressions), `inputs.<name>` in the code, as plain JSON. `code` is the body of a function and returns the result;
-  `log(text)` writes a line to the run's log. The code has only `inputs` and `log`: no `require` or `import`, no
-  files, network, timers or host objects. `returns` is a type (native or a schema, `any` by default); a returned value
-  that does not match it fails the step, and `into` takes the value, typed.
-  - Each code step may run 2 seconds and use 64 MB, with a limit on statements and recursion depth. Hitting one fails
-    the step.
-  - The check parses the code: a syntax error is a problem on the step, with its line and column. The code itself is
-    not type-checked. A dry run runs the code (it changes nothing).
-  - In the flowchart, **Code** is in the palette's **Do** group; its node reads "code → Staleness" (the type it
-    returns). Its form has Inputs (a name and a value each, added and removed), the code in a monospace area where Tab
-    indents, **Returns** (a native type or a schema) and **Save result into**.
-- Workflow runs are listed with their state, steps and log, and recorded with the agents' runs. A Visitor on the Cloud
-  Link can read workflows, schemas, workflow members and runs, and cannot change or run any of them.
-- **Building with the Concierge.** The Concierge (and a program paired through the companion) builds, checks, saves
-  and dry-runs workflows with its workflow tools, and adds a workflow member with `workflow_member_add`. Two more tools turn
-  a workflow on:
-  - `workflow_trigger_set { team, member, name, schedule, enabled?, id?, only_when_idle? }` creates or changes a trigger
-    aimed at a workflow member. `schedule` is a trigger's schedule (every, cron, once, event or folder); `enabled` is
-    `true` unless given. Turning a trigger on, or changing the schedule of one that is on, waits for your yes in the
-    window; turning one off does not.
-  - `integration_action_allow { team, integration, action }` adds a team allow rule for exactly one API action (its
-    operation id), for a step that failed with `needs approval: allow <action> for <team>`. It always waits for your
-    yes in the window. It is refused for an unknown API or action, an API not turned on for the team, or a sign-in
-    action, and answers "already allowed" when the action already is. It runs only on this computer, never over the
-    Cloud Link.
-  - The tool's answer is the outcome (done, declined or refused); the Concierge tells you what it said and does not
-    ask again in a loop.
+- A trigger aimed at a script's member takes no instruction and wakes no Manager: each fire runs the script's saved
+  version with the fire's details as its trigger (see [Scripts](#scripts)).
 
 ## Scripts
 
@@ -1091,6 +974,8 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     answer is read as JSON and checked, and a mismatch fails the call naming the field.
   - `attach` takes full paths of files in the team's documents or in folders granted to the script or its team.
   - A run sends at most 20 tells.
+  - **Settings > Scripts > Scripts may tell other teams** (on by default) turned off refuses a tell to another
+    team, with that reason.
   - A mailbox is called by its name in Settings > Integrations with `list`, `get`, `search`, `thread`, `markRead` or
     `move` and the arguments in [Connections and integrations](connections-and-integrations.md); the result is plain
     JSON (`list` gives `{ messages, cursorReset }`). The app signs in; the password never reaches the run. When a
@@ -1114,6 +999,10 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     run), `script_run` (a live run of the saved version), `script_trigger_set` (a trigger aimed at the script; turning
     one off needs no yes) and `script_settings_set` (setting values, timeout, most tells per run). A yes to a save
     holds only for the files as they were shown: files changed since are shown again.
+  - `integration_action_allow { team, integration, action }` adds a team allow rule for exactly one API action (its
+    operation id), for a script's call that failed with `needs approval: allow <action> for <team>`. It waits for
+    your yes too. It is refused for an unknown API or action, an API not turned on for the team, or a sign-in
+    action, and answers "already allowed" when the action already is.
   - A version saved this way is listed in the script's versions as saved by the Concierge, with who said yes.
   - `script_test_run` and `script_run` wait up to three minutes for the run; a run still going is read with
     `script_run_get`.
@@ -1149,11 +1038,9 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   requests are kept in memory only.
 - It talks only to the running app on this computer. Nothing of it is reachable over Cloud Link.
 - Paired programs are listed and revoked in Settings > Companion.
-- A paired program has the Concierge's workflow tools, `workflow_trigger_set` and `integration_action_allow` among them,
-  with the same yes in the window (see [Workflows](#workflows)).
 - A paired program has the Concierge's script tools (see [Scripts](#scripts)): the reads at `read`, `script_write` and
-  `script_test_run` at `act`, and `script_create`, `script_save`, `script_run`, `script_trigger_set` and
-  `script_settings_set` at `destructive`, each as a request you approve in the window. A save you approve after the
+  `script_test_run` at `act`, and `script_create`, `script_save`, `script_run`, `script_trigger_set`,
+  `script_settings_set` and `integration_action_allow` at `destructive`, each as a request you approve in the window. A save you approve after the
   files changed becomes a new request.
 - Setup is in the [README](../README.md).
 
@@ -1243,7 +1130,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit |
 | Integrations | CLIs, APIs, MCP servers, Connections, host tasks |
-| Workflows | **Workflows may tell other teams** (on by default): off, a workflow's Tell step to another team fails |
+| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
 | Health | The doctor |
 | Companion | `yawble-companion`: the line to add it to Claude Code, paired programs |

@@ -60,7 +60,7 @@ No policy rule changed: the checks only decide whether the person is asked.
 | argument | required | meaning |
 |---|---|---|
 | `team` | yes | The team. |
-| `member` | no | The member that needs the folder (an agent or a workflow member). Default: the team's Manager. |
+| `member` | no | The member that needs the folder (an agent or a script's member). Default: the team's Manager. |
 | `path` | yes | The folder's full absolute path. |
 | `access` | yes | `read` or `readwrite`. |
 | `reason` | yes | One line on what the folder is needed for. |
@@ -151,10 +151,10 @@ member's loosen block's folders (`PolicyMerger.Merge`, `teamFolders`), for every
   never a violation: the team still launches;
 - a read-write team folder wins over the same folder granted read-only by the member's own loosen block; a read-only
   entry of the global policy or of an override still narrows it;
-- a workflow member's file steps get the list too: a read-write folder to read and write, a read-only one to read.
-  The same holds for the folders of the workflow member's own loosen block.
-- a Test run of a workflow for the team gets the list too. It has no member, so it gets no member's own folders. A
-  dry Test run reads the real folder and writes its changes to the run's dry-run folder instead.
+- a script's member gets the list like any other member: its runs read a read-only folder and read and write a
+  read-write one, and a file a script attaches to a tell may be in one of them. The same holds for the folders of
+  the script member's own loosen block. A Test run uses the same folders: what the script itself writes to files
+  is written for real.
 
 Adding a folder (`PolicyStore.AddTeamFolder`) checks it for **every** current member before one write: the path is
 absolute; the refusals of `request_folder` above apply (never another team's folders, secrets, Yawble's own data, a

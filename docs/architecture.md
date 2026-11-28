@@ -284,8 +284,9 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
 - **The module's calls.** The module posts JSON-RPC to `bus.yawble.internal/mcp` through the run's proxy with the run
   token; `ScriptBus` is that run's bus endpoint. Who is calling is the run, never an argument. A call that waits (a
   tell with `wait`) is answered `pending` and polled, so no request stays open.
-- **The bus's seams.** A script's member is a member of kind `script`. `MemberHosts` and `MemberRuns` route a
-  trigger's fire and a tell by member kind to the script runner or the workflow runner.
+- **The bus's seams.** A script's member is a member of kind `script`. The bus hands a trigger's fire aimed at one
+  to the script runner (`IScriptMemberHost`), and `ScriptDispatchRunner` hands it a tell to one
+  (`IScriptMemberRuns`); every other member's run goes to the sandbox launcher.
 - **The code concierge.** A script's chat with an agent (`ScriptCodeConcierge`, `scripts.code*`). A turn is one
   headless launch through the same launcher, as the member `s-<script id>` of the Concierge's pseudo-team
   `_concierge`, under the Concierge's policy, with no bus run and no tools (`bus.yawble.internal` answers 404). The run
