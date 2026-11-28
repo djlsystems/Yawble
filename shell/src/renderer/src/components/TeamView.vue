@@ -11,6 +11,7 @@ import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import MemberPane from './MemberPane.vue';
 import WorkflowMemberPane from './WorkflowMemberPane.vue';
+import ScriptMemberPane from './ScriptMemberPane.vue';
 import WorkflowMemberAdd from './WorkflowMemberAdd.vue';
 import { useTeamActivity } from '../monitor/teamActivity';
 import LogsDialog from './LogsDialog.vue';
@@ -390,7 +391,8 @@ defineExpose({ refresh, openDocuments });
          one full-width tile per row, as tall as its content, no handles. -->
     <div ref="grid" class="member-grid" :style="phone ? undefined : gridStyle" data-test="member-grid">
       <div v-for="c in cards" :key="c.member.id" class="member-cell" data-test="member-cell">
-        <WorkflowMemberPane v-if="c.kind === 'workflow'" :card="c" :api="api" :poll-ms="pollMs"
+        <ScriptMemberPane v-if="c.kind === 'script'" :card="c" :api="api" />
+        <WorkflowMemberPane v-else-if="c.kind === 'workflow'" :card="c" :api="api" :poll-ms="pollMs"
           :pending="busy.is(`member-${c.member.id}`, 'remove') ? 'remove' : null" @remove="remove(c)"
           @triggers="(id) => { triggerToEdit = id; showTriggers = true; }" />
         <MemberPane v-else :ref="(p) => setPaneRef(c.member.name, p)" :card="c" :api="api" :poll-ms="pollMs"

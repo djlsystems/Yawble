@@ -1124,7 +1124,7 @@ export interface AgentCard {
   /** The member has a working copy (clone) on this computer: its card offers the Code browser (teams.agents). */
   hasClone?: boolean;
   /** 'workflow' for a workflow member (its tile reads workflows.memberGet); absent from an older core: an agent. */
-  kind?: 'agent' | 'workflow';
+  kind?: 'agent' | 'workflow' | 'script';
   /** The deliverables the member's current run works on (their numbers), oldest first; [] when not running; absent from an older core. */
   runDeliverables?: number[];
 }

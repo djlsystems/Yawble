@@ -27,6 +27,9 @@ public sealed class ScriptsRpc
 
     public static bool Handles(string method) => method.StartsWith("scripts.", StringComparison.Ordinal);
 
+    /// <summary>Whether a member is a script's member (its tile on the team's page is the script's).</summary>
+    public bool IsScriptMember(long memberId) => _store.IsScriptMember(memberId);
+
     /// <summary>What a new script's main file holds.</summary>
     public const string StarterMain = """
         // What started this run is in `trigger`; `settings` are this script's settings; `saved` keeps values between runs.

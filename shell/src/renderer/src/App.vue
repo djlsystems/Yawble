@@ -40,6 +40,8 @@ import LoadingNote from './components/LoadingNote.vue';
 import GitBanner from './components/GitBanner.vue';
 import LogsDialog from './components/LogsDialog.vue';
 import WorkflowsDialog from './components/workflows/WorkflowsDialog.vue';
+import ScriptsView from './scripts/ScriptsView.vue';
+import { scriptRequest } from './scripts/scripts';
 import UpdateBanner from './components/UpdateBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
@@ -167,6 +169,7 @@ const title = computed(() => {
   if (view.value === 'deliverables') return 'Deliverables';
   if (view.value === 'logs') return 'Logs';
   if (view.value === 'workflows') return 'Workflows';
+  if (view.value === 'scripts') return 'Scripts';
   return view.value === 'board' ? 'Kanban board' : view.value === 'settings' ? 'Settings' : 'Monitor';
 });
 
@@ -228,6 +231,8 @@ function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number)
 // link). The page / the Backlog take the request as a prop.
 watch(deliverablesRequest, (r) => { if (!r) return; view.value = 'deliverables'; });
 watch(backlogRequest, (r) => { if (!r) return; view.value = 'backlog'; });
+// A script's tile on its team's page: the Scripts page opens with that script.
+watch(scriptRequest, (r) => { if (!r) return; view.value = 'scripts'; });
 /** The sidebar's Deliverables badge: how many are open, across the teams (an older core without deliverables.list: none). */
 const openDeliverables = ref<number | null>(null);
 async function loadOpenDeliverables() {
@@ -438,7 +443,7 @@ const menus = computed<Menu[]>(() => [
     ]),
     { separator: true },
     { id: 'go:concierge', label: 'Concierge' }, { id: 'go:teams', label: 'Teams' }, { id: 'go:goals', label: 'Goals' }, { id: 'go:deliverables', label: 'Deliverables' }, { id: 'go:backlog', label: 'Backlog' },
-    { id: 'go:board', label: 'Kanban board' }, { id: 'go:workflows', label: 'Workflows' }, { id: 'go:documents', label: 'Documents' }, { id: 'go:monitor', label: 'Monitor' }, { id: 'go:logs', label: 'Logs' },
+    { id: 'go:board', label: 'Kanban board' }, { id: 'go:workflows', label: 'Workflows' }, { id: 'go:scripts', label: 'Scripts' }, { id: 'go:documents', label: 'Documents' }, { id: 'go:monitor', label: 'Monitor' }, { id: 'go:logs', label: 'Logs' },
     ...(desktop ? [
       { separator: true } as const,
       { id: 'zoomIn', label: 'Zoom in', keys: `${mod}=` }, { id: 'zoomOut', label: 'Zoom out', keys: `${mod}-` }, { id: 'zoomReset', label: 'Actual size', keys: `${mod}0` },
@@ -605,6 +610,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <DocumentsView v-else-if="view === 'documents'" :teams="teams" :archived="archivedTeams" :api="api" :loading="!overview && !error" />
         <LogsDialog v-else-if="view === 'logs'" page :api="api" />
         <WorkflowsDialog v-else-if="view === 'workflows'" page :api="api" :teams="teams" />
+        <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" />
         <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
           @open-needs-you="focusTeamId = null; go('board')" />
         <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />

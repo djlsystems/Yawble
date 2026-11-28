@@ -16,7 +16,7 @@ import type { MenuItem as MenuBarItem } from './MenuBar.vue';
 // Embedded in the cloud page (remote.html?embed=1) this pane is not drawn at all; the same content goes to the cloud as
 // data (embed.ts buildNav, yawble.nav) and the cloud's clicks come back to App.vue's handlers for this pane's emits. A
 // place, a badge or a chat action added here goes into buildNav too (tests/unit/embed.test.ts compares the two).
-export type View = 'concierge' | 'goals' | 'documents' | 'backlog' | 'deliverables' | 'teams' | 'board' | 'monitor' | 'workflows' | 'logs' | 'settings';
+export type View = 'concierge' | 'goals' | 'documents' | 'backlog' | 'deliverables' | 'teams' | 'board' | 'monitor' | 'workflows' | 'scripts' | 'logs' | 'settings';
 export type MenuItem = 'agents' | 'skills' | 'globalPolicy' | 'integrations' | 'system' | 'link';
 
 const props = defineProps<{
@@ -57,7 +57,7 @@ const emit = defineEmits<{
 const railPlaces: { view: View; label: string; icon: string }[] = [
   { view: 'concierge', label: 'Concierge', icon: 'spark' }, { view: 'teams', label: 'Teams', icon: 'teams' },
   { view: 'goals', label: 'Goals', icon: 'goals' }, { view: 'deliverables', label: 'Deliverables', icon: 'deliverable' }, { view: 'backlog', label: 'Backlog', icon: 'backlog' },
-  { view: 'board', label: 'Kanban board', icon: 'board' }, { view: 'workflows', label: 'Workflows', icon: 'workflows' },
+  { view: 'board', label: 'Kanban board', icon: 'board' }, { view: 'workflows', label: 'Workflows', icon: 'workflows' }, { view: 'scripts', label: 'Scripts', icon: 'terminal' },
   { view: 'documents', label: 'Documents', icon: 'docs' }, { view: 'monitor', label: 'Monitor', icon: 'monitor' },
 ];
 
@@ -122,6 +122,7 @@ function finishRename(id: string) {
       <button class="item" :class="{ on: view === 'backlog' }" data-test="nav-backlog" @click="emit('go', 'backlog')"><Icon name="backlog" />Backlog</button>
       <button class="item" :class="{ on: view === 'board' }" data-test="nav-board" @click="emit('go', 'board')"><Icon name="board" />Kanban board</button>
       <button class="item" :class="{ on: view === 'workflows' }" data-test="nav-workflows" @click="emit('go', 'workflows')"><Icon name="workflows" />Workflows</button>
+      <button class="item" :class="{ on: view === 'scripts' }" data-test="nav-scripts" @click="emit('go', 'scripts')"><Icon name="terminal" />Scripts</button>
       <button class="item" :class="{ on: view === 'documents' }" data-test="nav-documents" @click="emit('go', 'documents')"><Icon name="docs" />Documents</button>
       <button class="item" :class="{ on: view === 'monitor' }" data-test="nav-monitor" @click="emit('go', 'monitor')"><Icon name="monitor" />Monitor</button>
       <button class="item" :class="{ on: view === 'logs' }" data-test="nav-logs" @click="emit('logs')"><Icon name="logs" />Logs</button>

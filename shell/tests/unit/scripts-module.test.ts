@@ -1,0 +1,133 @@
+// @vitest-environment node
+import http from 'node:http';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+// The Yawble module a script imports (core/src/Yawble.Core/Scripts/Module/yawble/index.js), run against a stand-in for
+// the run's gateway: an HTTP server on this process's loopback that answers the module's JSON-RPC calls. Nothing
+// outside this process is reached.
+interface Call { method: string; params: Record<string, unknown>; url: string; auth: string | undefined; host: string | undefined }
+const calls: Call[] = [];
+let answer: (c: Call) => unknown = () => ({});
+let server: http.Server;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let yawble: any;
+
+beforeAll(async () => {
+  server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const call: Call = { method: body.method, params: body.params, url: req.url ?? '', auth: req.headers.authorization, host: req.headers.host };
+      calls.push(call);
+      let reply: unknown;
+      try { reply = { jsonrpc: '2.0', id: body.id, result: answer(call) }; }
+      catch (e) { reply = { jsonrpc: '2.0', id: body.id, error: { code: -32000, message: (e as Error).message } }; }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(reply));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  process.env.HTTP_PROXY = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.YAWBLE_RUN_TOKEN = 'run-token-1';
+  process.env.YAWBLE_SCRIPT_DATA = '/data/of/the/script';
+  answer = (c) => {
+    if (c.method === 'run.start') return { api: 1, trigger: { kind: 'folder', added: ['a.jpg'] }, settings: { threshold: 0.6 }, saved: { seen: ['x.jpg'] }, test: false };
+    return {};
+  };
+  const file = path.resolve(__dirname, '../../../core/src/Yawble.Core/Scripts/Module/yawble/index.js');
+  yawble = await import(/* @vite-ignore */ pathToFileURL(file).href);
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  delete process.env.HTTP_PROXY;
+  delete process.env.YAWBLE_RUN_TOKEN;
+  delete process.env.YAWBLE_SCRIPT_DATA;
+});
+
+describe('the Yawble module', () => {
+  it('asks the app for the run at import, through the proxy, with the run token', () => {
+    const start = calls[0]!;
+    expect(start.method).toBe('run.start');
+    expect(start.params).toEqual({ api: 1 });
+    expect(start.url).toBe('http://bus.yawble.internal/mcp');
+    expect(start.host).toBe('bus.yawble.internal');
+    expect(start.auth).toBe('Bearer run-token-1');
+    expect(yawble.trigger).toEqual({ kind: 'folder', added: ['a.jpg'] });
+    expect(yawble.settings).toEqual({ threshold: 0.6 });
+    expect(yawble.test).toBe(false);
+    expect(yawble.folders.data).toBe('/data/of/the/script');
+    expect(Object.isFrozen(yawble.trigger)).toBe(true);
+  });
+
+  it('saved.get reads what the run started with; saved.set stores at once and is read back', async () => {
+    expect(yawble.saved.get('seen')).toEqual(['x.jpg']);
+    expect(yawble.saved.get('missing', 7)).toBe(7);
+    // A value read is a copy: changing it changes nothing kept.
+    yawble.saved.get('seen').push('changed');
+    expect(yawble.saved.get('seen')).toEqual(['x.jpg']);
+
+    calls.length = 0;
+    await yawble.saved.set('seen', ['x.jpg', 'y.jpg']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.method).toBe('saved.set');
+    expect(calls[0]!.params).toEqual({ name: 'seen', value: ['x.jpg', 'y.jpg'] });
+    expect(yawble.saved.get('seen')).toEqual(['x.jpg', 'y.jpg']);
+    await yawble.saved.set('seen', undefined);
+    expect(calls[1]!.params).toEqual({ name: 'seen', value: null });
+    expect(yawble.saved.get('seen', 'gone')).toBe('gone');
+    expect(yawble.saved.all()).toEqual({});
+  });
+
+  it('output sends the result', async () => {
+    calls.length = 0;
+    await yawble.output({ logged: 3 });
+    expect(calls[0]).toMatchObject({ method: 'output', params: { value: { logged: 3 } } });
+  });
+
+  it('a tell that waits is asked about again until it is done, and returns the reply', async () => {
+    calls.length = 0;
+    let polls = 0;
+    answer = (c) => {
+      if (c.method === 'tell') return { pending: 'c1' };
+      if (c.method === 'call.poll') return ++polls < 3 ? { pending: 'c1' } : { value: { tobacco: 'Net Wt 14', confidence: 0.8 } };
+      return {};
+    };
+    const reply = await yawble.tell('ImageDetector', 'Describe the photo', { reply: { tobacco: 'string', confidence: 'number' }, attach: ['C:/photos/a.jpg'] });
+    expect(reply).toEqual({ tobacco: 'Net Wt 14', confidence: 0.8 });
+    expect(calls.map((c) => c.method)).toEqual(['tell', 'call.poll', 'call.poll', 'call.poll']);
+    expect(calls[0]!.params).toEqual({ member: 'ImageDetector', text: 'Describe the photo', wait: true, reply: { tobacco: 'string', confidence: 'number' }, attach: ['C:/photos/a.jpg'] });
+    expect(calls[1]!.params).toEqual({ id: 'c1' });
+  });
+
+  it('a tell to another team names the team; without wait it does not wait', async () => {
+    calls.length = 0;
+    answer = () => ({ value: { deliverable: 41 } });
+    expect(await yawble.tell({ team: 'Engineering' }, 'The build failed.')).toEqual({ deliverable: 41 });
+    expect(calls[0]!.params).toMatchObject({ team: 'Engineering', text: 'The build failed.', wait: false });
+  });
+
+  it('a refusal rejects with the app\'s message', async () => {
+    answer = () => { throw new Error("Photos has no agent member named 'Nobody'"); };
+    await expect(yawble.tell('Nobody', 'hi')).rejects.toThrow("Photos has no agent member named 'Nobody'");
+    await expect(yawble.integration('Texting').call('send', { to: '+1' })).rejects.toThrow('Photos has no agent');
+  });
+
+  it('integration and hostTask calls name what they call; heavyWork holds the lease around the work and gives it back when the work throws', async () => {
+    calls.length = 0;
+    answer = (c) => (c.method === 'integration.call' ? { value: { status: 200, body: { items: [] } } } : { value: null });
+    expect(await yawble.integration('Support Inbox').call('list', { folder: 'INBOX' })).toEqual({ status: 200, body: { items: [] } });
+    expect(calls[0]).toMatchObject({ method: 'integration.call', params: { name: 'Support Inbox', operation: 'list', args: { folder: 'INBOX' } } });
+    await yawble.hostTask('Sign the build').run();
+    expect(calls[1]).toMatchObject({ method: 'hostTask.run', params: { name: 'Sign the build', args: {} } });
+
+    calls.length = 0;
+    expect(await yawble.heavyWork(async () => 'built')).toBe('built');
+    await expect(yawble.heavyWork(async () => { throw new Error('build failed'); })).rejects.toThrow('build failed');
+    expect(calls.map((c) => c.method)).toEqual(['heavyWork.begin', 'heavyWork.end', 'heavyWork.begin', 'heavyWork.end']);
+  });
+});
