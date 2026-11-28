@@ -94,11 +94,15 @@ public sealed class Migration0060Tests : IDisposable
         var applied = SchemaMigrator.Migrate(Cs);
         Assert.Contains("0060_deliverables_and_workflows", applied);
 
-        foreach (var gone in new[] { "scripts", "script_versions", "script_runs", "script_run_steps", "script_member_state", "workflow_expiry" })
+        foreach (var gone in new[] { "script_versions", "script_run_steps", "script_member_state", "workflow_expiry" })
             Assert.Equal(0L, Scalar($"SELECT count(*) FROM sqlite_master WHERE name = '{gone}';"));
+        // 0065 makes tables named scripts and script_runs again (a team's scripts): they are those, not the renamed ones.
+        Assert.Contains("team_id", (string)Scalar("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'scripts';")!);
+        Assert.Contains("started_by", (string)Scalar("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'script_runs';")!);
         foreach (var table in new[] { "workflows", "workflow_versions", "workflow_runs", "workflow_run_steps", "workflow_member_state", "deliverable_expiry" })
             Assert.Equal(1L, Scalar($"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}';"));
-        Assert.Equal(0L, Scalar("SELECT count(*) FROM sqlite_master WHERE name LIKE 'script%' OR name LIKE '%\\_script%' ESCAPE '\\' OR name LIKE '%workflow_expiry%' OR name LIKE '%timeline_workflow%';"));
+        Assert.Equal(0L, Scalar("SELECT count(*) FROM sqlite_master WHERE (name LIKE 'script%' OR name LIKE '%\\_script%' ESCAPE '\\' OR name LIKE '%workflow_expiry%' OR name LIKE '%timeline_workflow%') "
+            + "AND name NOT IN ('scripts', 'script_runs', 'script_saved', 'script_tells', 'ix_script_runs_script', 'ix_script_runs_running') AND name NOT LIKE 'sqlite_autoindex_script%';"));
 
         // the rebuilt members table: rows, ids, kind, renamed columns, the counter, and its child row (no cascade)
         Assert.Equal(2L, Scalar("SELECT count(*) FROM members;"));

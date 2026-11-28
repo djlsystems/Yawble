@@ -143,6 +143,8 @@ public class AuditClassificationTests
         // The workflow library, schemas, Test run and workflow members.
         "schemas.import", "schemas.save", "workflows.delete", "workflows.import", "workflows.memberAdd", "workflows.memberResetVariable", "workflows.memberUpdate",
         "workflows.save", "workflows.testRun", "workflows.setSettings", "workflows.cancelRun",
+        // Scripts: a new one, a saved version, a restore, a run from the editor, a stop, its settings, a delete.
+        "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete",
         "tasks.approve",
         "tasks.cancel",
         "tasks.decline",
@@ -184,7 +186,12 @@ public class AuditClassificationTests
     };
 
     /// <summary>Quoted dotted strings in a dispatch switch that are not calls (hosts in a lookup).</summary>
-    private static readonly HashSet<string> NotCalls = new(StringComparer.Ordinal) { "api.nuget.org", "registry.npmjs.org" };
+    private static readonly HashSet<string> NotCalls = new(StringComparer.Ordinal)
+    {
+        "api.nuget.org", "registry.npmjs.org",
+        // What a script run asks of its own gateway (Scripts/ScriptBus.cs, ScriptCalls.cs): not calls a person or a client makes.
+        "run.start", "saved.set", "call.poll", "integration.call", "hostTask.run",
+    };
 
     /// <summary>Every name the core's sources dispatch on: <c>"a.b" =&gt;</c> switch arms and <c>case "a.b":</c> labels.</summary>
     private static IReadOnlyList<string> DispatchedCalls()

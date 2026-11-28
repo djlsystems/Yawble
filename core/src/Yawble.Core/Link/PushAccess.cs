@@ -35,6 +35,9 @@ public static class PushAccess
             // A change in a member's code, for a code browser session a cloud viewer opened (code.open, code.read: reads).
             // It goes up at all only while members' code is shown (CloudLink.Forwards).
             Yawble.CodeBrowser.CodeBrowserService.ChangedEvent,
+            // A script run's state and its output as it prints: what scripts.runs and scripts.runGet read.
+            Ui.ScriptsRpc.RunEvent,
+            Ui.ScriptsRpc.OutputEvent,
         ],
         full:
         [
