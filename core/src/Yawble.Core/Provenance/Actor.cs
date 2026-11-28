@@ -15,7 +15,11 @@ public sealed record Actor(string Via, string? User)
     /// <summary>For Via External: the paired companion client that called (audit_log.client).</summary>
     public string? Client { get; init; }
 
-    /// <summary>For Via External: the person who approved this exact call in the app's window (the only thing that unlocks restore and backup-now for an external client).</summary>
+    /// <summary>
+    /// The person who said yes to this exact call. For Via External: in the app's window (the only thing that unlocks restore
+    /// and backup-now for an external client). For Via Concierge: in the chat, to the plan a script tool showed. Creating a
+    /// script, saving one and changing its settings pass for the Concierge and an external client only with it.
+    /// </summary>
     public string? ApprovedBy { get; init; }
 
     private static readonly AsyncLocal<Actor?> Ambient = new();

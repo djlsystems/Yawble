@@ -5,6 +5,7 @@ using Yawble.Core.Bus;
 using Yawble.Core.Gateway;
 using Yawble.Core.Goals;
 using Yawble.Core.Ipc;
+using Yawble.Core.Scripts;
 using Yawble.Core.Workflows;
 
 namespace Yawble.Core.Concierge;
@@ -49,21 +50,23 @@ public sealed class ConciergeTools(
     /// </summary>
     public static readonly IReadOnlyList<string> Acting =
         ["tell", "answer", "team_create", "team_pause", "team_resume", "deliverable_nudge", "deliverable_close", "deliverable_extend", "backlog_add", "team_repo_add", "team_repo_remove", "backup_now",
-         ConciergeHostTasks.RunTool, .. WorkflowTools.Acting, .. GoalTools.Acting];
+         ConciergeHostTasks.RunTool, .. WorkflowTools.Acting, .. GoalTools.Acting, .. ScriptChatTools.Acting];
 
     /// <summary>
     /// The tools here only for the person at this computer (as <see cref="ConciergeActions.LocalOnly"/>): a new team or
     /// repository makes the host clone a folder or address for a sandboxed agent, closing a deliverable ends work, a host
     /// task runs a program on this computer, and a workflow member acts for the team. A live workflow run is refused by its
-    /// arguments as well (<see cref="WorkflowTools.RemoteRefused"/>); a dry run stays allowed.
+    /// arguments as well (<see cref="WorkflowTools.RemoteRefused"/>); a dry run stays allowed. Every script tool that
+    /// changes something is here: over the Cloud Link the script tools only read.
     /// </summary>
-    public static readonly IReadOnlyList<string> LocalOnly = ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, .. WorkflowTools.LocalOnly];
+    public static readonly IReadOnlyList<string> LocalOnly =
+        ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, .. WorkflowTools.LocalOnly, .. ScriptChatTools.Acting];
 
     public static readonly IReadOnlyList<string> ToolNames =
         ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", "team_create", "notes_read", "notes_write",
          "watch", "watch_list", "unwatch", "team_deliverables", "deliverable_nudge", "deliverable_close", "deliverable_extend", "team_pause", "team_resume",
          "documents_list", "documents_read", "backlog_add", "team_repos", "team_repo_add", "team_repo_remove",
-         .. ConciergeHostTasks.Names, .. ConciergeReadTools.Names, .. WorkflowTools.Names, .. GoalTools.Names];
+         .. ConciergeHostTasks.Names, .. ConciergeReadTools.Names, .. WorkflowTools.Names, .. GoalTools.Names, .. ScriptChatTools.Names];
 
     private readonly ConciergeReadTools _read = new(bus, ui, store.ConnectionString,
         openPrs: actions is null ? null : actions.OpenPullRequestsAsync, remote: Remote(remote));
@@ -73,6 +76,9 @@ public sealed class ConciergeTools(
 
     /// <summary>The goal tools, onto the goals.* RPC.</summary>
     private readonly GoalTools _goals = new(ui);
+
+    /// <summary>The script tools, onto the scripts and the scripts.* / triggers.* RPC.</summary>
+    private readonly ScriptChatTools _scripts = new(bus, ui);
 
     public const int NotesLimit = 16_000;
 
@@ -193,6 +199,7 @@ public sealed class ConciergeTools(
                 ConciergeHostTasks.StatusTool => await HostTaskStatusAsync(args, ct),
                 _ when WorkflowTools.Handles(name) => await WorkflowToolAsync(name, args, ct),
                 _ when GoalTools.Handles(name) => await GoalToolAsync(name, args, ct),
+                _ when ScriptChatTools.Handles(name) => await ScriptToolAsync(name, args, ct),
                 _ when ConciergeReadTools.Handles(name) => await _read.CallAsync(name, args, ct),
                 _ => (actions is null ? null : await actions.TryCallAsync(name, args, ct)) ?? throw new ArgumentException($"unknown tool: {name}"),
             };
@@ -227,6 +234,23 @@ public sealed class ConciergeTools(
         return await actions.ConfirmAsync(name, args, yes.Plan, yes.Key, async t =>
         {
             var done = await _goals.CallAsync(name, args, t);
+            return done.StartsWith("ok: ", StringComparison.Ordinal) ? done[4..] : done;
+        }, ct);
+    }
+
+    /// <summary>
+    /// One script tool. Reads, working-file changes and Test runs run at once. Creating a script, saving one, a live run,
+    /// turning a trigger on and changing settings go through the actions' confirmation flow (the plan first, the person's
+    /// yes in a later turn); the call then runs as this turn's actor carrying that yes, which the scripts.* calls require.
+    /// </summary>
+    private async Task<string> ScriptToolAsync(string name, JsonObject args, CancellationToken ct)
+    {
+        if (await _scripts.YesNeededAsync(name, args, ct) is not { } yes) return await _scripts.CallAsync(name, args, ct);
+        if (actions is null) throw new ArgumentException($"refused: {name} needs the person's yes, and this chat cannot take one. Nothing was changed; the person can do it on the Scripts page.");
+        return await actions.ConfirmAsync(name, args, yes.Plan, yes.Key, async t =>
+        {
+            using var approved = Provenance.Actor.Use(_actingFor with { ApprovedBy = _actingFor.User ?? Provenance.Actor.LocalUser });
+            var done = await _scripts.CallAsync(name, args, t);
             return done.StartsWith("ok: ", StringComparison.Ordinal) ? done[4..] : done;
         }, ct);
     }
@@ -611,6 +635,7 @@ public sealed class ConciergeTools(
             ("text", "string", "The whole new notes text (markdown).", true)),
         .. WorkflowTools.Definitions().Select(d => d!.DeepClone()),
         .. GoalTools.Definitions(),
+        .. ScriptChatTools.Definitions().Select(d => d!.DeepClone()),
     ];
 
     private const string ImagesParameter =

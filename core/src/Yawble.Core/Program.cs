@@ -276,16 +276,18 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
     // The Monitor's code events: commits, merges and pushes the host recorded in the team repositories.
     new Yawble.Core.Monitor.CodeEvents($"Data Source={dbPath}"));
 ui.Workflows = new Yawble.Core.Ui.WorkflowsRpc(bus, workflowLibrary, workflowRuns, workflowRunner);
-ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools,
-    // A Save refuses an integration no web API of that name exists for.
-    (_, name) =>
-    {
-        using var c = Yawble.Core.Storage.Db.Open($"Data Source={dbPath}");
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*) FROM apis WHERE name = $n COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("$n", name);
-        return cmd.ExecuteScalar() is long n && n > 0;
-    });
+// A Save refuses an integration no web API of that name exists for.
+Func<string, string, bool> scriptIntegrationExists = (_, name) =>
+{
+    using var c = Yawble.Core.Storage.Db.Open($"Data Source={dbPath}");
+    using var cmd = c.CreateCommand();
+    cmd.CommandText = "SELECT COUNT(*) FROM apis WHERE name = $n COLLATE NOCASE;";
+    cmd.Parameters.AddWithValue("$n", name);
+    return cmd.ExecuteScalar() is long n && n > 0;
+};
+ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists);
+// The Concierge's and a paired program's script tools work on the same scripts, with the same check.
+bus.ScriptServices = new Yawble.Core.Scripts.ScriptServices(scriptStore, scriptFolders, scriptRunner, scriptIntegrationExists);
 // The guardrail check (runs a battery of escape attempts in a sandbox under a member's effective policy).
 // It rides on the launcher: the same layout, policy, per-run gateway and backend as the members' runs.
 // A member's check takes a global run slot through the bus, like a terminal session.
