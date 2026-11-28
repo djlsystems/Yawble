@@ -26,7 +26,7 @@ public sealed class UiRpc(
     Monitor.StepFeed? steps = null,
     Monitor.CodeEvents? codeEvents = null)
 {
-    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "workflows.", "schemas.", "scripts.", "roles."];
+    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "scripts.", "roles."];
 
     /// <summary>Other things that need the person, counted in app.overview's needsYou (the doctor's failing checks).</summary>
     public Func<int>? ExtraNeedsYou { get; set; }
@@ -50,9 +50,6 @@ public sealed class UiRpc(
     /// <summary>{ teamId, team (id or name), repo? (an extra's name; absent: main), kind, commit?, branch?, file?, from?, to?, pr? } -> { url: string|null }.</summary>
     public const string WebLinkMethod = "git.webLink";
 
-    /// <summary>The workflow library, schemas, runs and workflow members ("workflows." and "schemas."); null: not in this core.</summary>
-    public WorkflowsRpc? Workflows { get; set; }
-
     /// <summary>Scripts, their files, versions and runs ("scripts."); null: not in this core.</summary>
     public ScriptsRpc? Scripts { get; set; }
 
@@ -60,8 +57,6 @@ public sealed class UiRpc(
     {
         if (ScriptsRpc.Handles(method))
             return await (Scripts ?? throw new RpcException("unavailable", "scripts are not available in this core")).DispatchAsync(method, p, ct);
-        if (WorkflowsRpc.Handles(method))
-            return await (Workflows ?? throw new RpcException("unavailable", "workflows are not available in this core")).DispatchAsync(method, p, ct);
         try
         {
             return method switch
@@ -260,7 +255,7 @@ public sealed class UiRpc(
 
     // ---------------------------------------------------------------- triggers
 
-    /// <summary>triggers.save's parameters as a draft (also read by the workflow_trigger_set tool, so both read one shape).</summary>
+    /// <summary>triggers.save's parameters as a draft (also read by the script_trigger_set tool, so both read one shape).</summary>
     internal static TriggerDraft TriggerDraftOf(JsonObject? p, bool preview = false)
     {
         long? OptLong(string name) => p?[name] is JsonValue v && v.TryGetValue<long>(out var l) ? l : null;
@@ -468,9 +463,8 @@ public sealed class UiRpc(
             var node = S(card)!.AsObject();
             node["attention"] = Attention(card, asking, reports);
             node["hasClone"] = Code.CodeHost.HasClone(bus.Repos, card.Member);
-            // A workflow member's tile is the workflow's (workflows.memberGet), not an agent's.
-            node["kind"] = Scripts?.IsScriptMember(card.Member.Id) == true ? "script"
-                : bus.ScriptMembers?.IsScriptMember(card.Member.Id) == true ? "workflow" : "agent";
+            // A script's member's tile is the script's (scripts.get), not an agent's.
+            node["kind"] = bus.ScriptMembers?.IsScriptMember(card.Member.Id) == true ? "script" : "agent";
             if (Models is { } models) node["agentModel"] = Agents.MemberModels.Json(models.For(card.Member));
             try
             {

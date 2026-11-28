@@ -6,7 +6,6 @@ using Yawble.Core.Scripts;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Launch;
-using Yawble.Core.Workflows.Running;
 using Xunit;
 
 namespace Yawble.Core.Tests.Scripts;
@@ -339,18 +338,13 @@ public sealed class ScriptRunnerTests : IDisposable
     }
 
     [Fact]
-    public async Task TheBussSeams_GoToTheScriptRunnerForAScriptsMember_AndToTheWorkflowRunnerOtherwise()
+    public async Task TheRunnerIsTheBussSeam_ForAScriptsMember_AndForNoOtherMember()
     {
         var script = await Script("logger");
         var runner = Runner();
-        var workflows = new FakeHost(memberId: 999);
-        var hosts = new MemberHosts(() => workflows, () => runner);
-        Assert.True(hosts.IsScriptMember(script.MemberId));
-        Assert.True(hosts.IsScriptMember(999));
-        Assert.False(hosts.IsScriptMember(12345));
-        Assert.Equal("fired", hosts.FireScript(Member(script), "trigger:1", ScriptPayloads.TriggerFired(1, "every", DateTimeOffset.UnixEpoch)).Outcome);
-        Assert.Equal("workflow", hosts.FireScript(new MemberRef(999, _team, "ops", "wf", MemberRole.Member), "trigger:1", []).Outcome);
-        Assert.Equal("skipped", hosts.FireScript(new MemberRef(12345, _team, "ops", "agent", MemberRole.Member), "trigger:1", []).Outcome);
+        Assert.True(runner.IsScriptMember(script.MemberId));
+        Assert.False(runner.IsScriptMember(12345));
+        Assert.Equal("fired", runner.FireScript(Member(script), "trigger:1", ScriptPayloads.TriggerFired(1, "every", DateTimeOffset.UnixEpoch)).Outcome);
         await runner.WhenIdleAsync();
         Assert.Equal("trigger", ScriptRunner.TriggerInput(new JsonObject { ["x"] = 1 })["kind"]!.GetValue<string>());
         Assert.Equal("event", ScriptRunner.TriggerInput(ScriptPayloads.EventItem("mail", []))["kind"]!.GetValue<string>());
@@ -484,11 +478,5 @@ public sealed class ScriptRunnerTests : IDisposable
             Asked.Add((memberId, summary));
             return Task.FromResult<long?>(Seq);
         }
-    }
-
-    private sealed class FakeHost(long memberId) : IScriptMemberHost
-    {
-        public bool IsScriptMember(long id) => id == memberId;
-        public TriggerFire FireScript(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false) => new("workflow", null, null);
     }
 }

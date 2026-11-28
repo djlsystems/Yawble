@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Launch;
 using Yawble.Core.Sandboxing;
-using Yawble.Core.Workflows.Running;
 
 namespace Yawble.Core.Scripts;
 
@@ -594,33 +593,6 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             public void Dispose() { if (Interlocked.Exchange(ref _done, 1) == 0) owner.Resumed(); }
         }
     }
-}
-
-/// <summary>
-/// The bus's two seams for members that are not agents, routed by what the member is: a workflow member to the workflow
-/// runner, a script's member to the script runner.
-/// </summary>
-public sealed class MemberHosts(Func<IScriptMemberHost?> workflows, Func<IScriptMemberHost?> scripts) : IScriptMemberHost
-{
-    private IScriptMemberHost? For(long memberId) =>
-        scripts() is { } s && s.IsScriptMember(memberId) ? s : workflows() is { } w && w.IsScriptMember(memberId) ? w : null;
-
-    public bool IsScriptMember(long memberId) => For(memberId) is not null;
-
-    public TriggerFire FireScript(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false) =>
-        For(member.Id)?.FireScript(member, source, payload, queueWhileBusy) ?? new TriggerFire("skipped", null, "the member runs nothing");
-}
-
-/// <summary><see cref="MemberHosts"/> for the bus's runner: a tell to a workflow member or to a script's member.</summary>
-public sealed class MemberRuns(Func<IScriptMemberRuns?> workflows, Func<IScriptMemberRuns?> scripts) : IScriptMemberRuns
-{
-    private IScriptMemberRuns? For(long memberId) =>
-        scripts() is { } s && s.IsScriptMember(memberId) ? s : workflows() is { } w && w.IsScriptMember(memberId) ? w : null;
-
-    public bool IsScriptMember(long memberId) => For(memberId) is not null;
-
-    public Task<RunResult> RunForBusAsync(RunContext run, CancellationToken ct) =>
-        For(run.Member.Id)?.RunForBusAsync(run, ct) ?? Task.FromResult(RunResult.Fail("the member runs nothing"));
 }
 
 /// <summary>The failure decision as a bus decision card from the script's member (Needs you), outside any run.</summary>

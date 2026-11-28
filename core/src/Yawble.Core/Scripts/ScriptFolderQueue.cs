@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace Yawble.Core.Scripts;
 
 /// <summary>
-/// A workflow member's folder fires that came while one of its runs was going or waiting on a tell: one entry per trigger
+/// A script member's folder fires that came while one of its runs was going or waiting on a tell: one entry per trigger
 /// (its source, trigger:&lt;id&gt;), in the order they first came, each with the merged file list. A file seen in more than
 /// one fire is listed once: first seen added it stays added (added then removed: dropped), seen again as added after changed or
 /// removed it is changed, otherwise it has the kind of its latest fire (see <c>Then</c>). Kept as JSON in the store

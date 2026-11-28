@@ -2,7 +2,7 @@ using Xunit;
 using Yawble.Core.Email;
 using Yawble.Core.Tests.Email;
 
-namespace Yawble.Core.Tests.Workflows.Actions;
+namespace Yawble.Core.Tests.Email;
 
 /// <summary>
 /// Polling a folder with list's after (the id of the last message an earlier list gave) gets every message once, on the plain IMAP fake

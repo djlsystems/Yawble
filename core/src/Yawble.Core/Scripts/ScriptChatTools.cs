@@ -5,7 +5,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Teams;
-using Yawble.Core.Workflows;
 
 namespace Yawble.Core.Scripts;
 
@@ -38,7 +37,8 @@ public sealed record ScriptChatToolInfo(string Name, ScriptToolClass Class);
 public sealed record ScriptToolYes(string Plan, string Key);
 
 /// <summary>
-/// The script tools for a chat that builds scripts for the person: the Concierge, and a paired program through the companion.
+/// The script tools for a chat that builds scripts for the person: the Concierge, and a paired program through the companion,
+/// with the tool that allows one API action a script's call needs.
 /// Teams and scripts are given by name. Reads, working-file changes and Test runs work on <see cref="ScriptServices"/>
 /// directly. Creating a script, saving one and changing its settings go through the scripts.* calls of the window
 /// (<paramref name="ui"/>), which let them pass only under an actor that carries the person's yes; a trigger is saved with
@@ -49,7 +49,8 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 {
     public const string ScriptsList = "scripts_list", ScriptGet = "script_get", ScriptRuns = "script_runs", ScriptRunGet = "script_run_get",
         ScriptCheck = "script_check", ScriptWrite = "script_write", ScriptTestRun = "script_test_run", ScriptCreate = "script_create",
-        ScriptSave = "script_save", ScriptRun = "script_run", ScriptTriggerSet = "script_trigger_set", ScriptSettingsSet = "script_settings_set";
+        ScriptSave = "script_save", ScriptRun = "script_run", ScriptTriggerSet = "script_trigger_set", ScriptSettingsSet = "script_settings_set",
+        IntegrationActionAllow = "integration_action_allow";
 
     /// <summary>The most text script_get returns for the files asked for, all together.</summary>
     public const int MaxFileChars = 60_000;
@@ -72,6 +73,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         new(ScriptRun, ScriptToolClass.NeedsYes),
         new(ScriptTriggerSet, ScriptToolClass.NeedsYes),
         new(ScriptSettingsSet, ScriptToolClass.NeedsYes),
+        new(IntegrationActionAllow, ScriptToolClass.NeedsYes),
     ];
 
     /// <summary>The tools' names.</summary>
@@ -144,7 +146,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                                "changes) needs the person's yes (the first call shows when it fires and what runs, and returns a token). Turning one off, " +
                                "or saving it with enabled false, needs none.",
             P("team", "string", "The team's name.", true), P("script", "string", "The script's name or key.", true),
-            P("name", "string", "The trigger's name.", true), new Param("schedule", WorkflowTools.ScheduleSchema(), true),
+            P("name", "string", "The trigger's name.", true), new Param("schedule", ScriptTriggerSchedules.Schema(), true),
             P("enabled", "boolean", "Default true: the trigger fires. false saves it off.", false),
             P("id", "integer", "Change this trigger (one of this script's); without it a new trigger is made.", false), Confirm()),
         Tool(ScriptSettingsSet, "Set a script's setting values (the settings its script.json declares), its timeout and the most tells one run may send. " +
@@ -153,6 +155,11 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
             P("values", "object", "The setting values, by name (they replace the stored values).", false),
             P("timeout_min", "integer", "The longest a run may take, in minutes (1 to 43200); 0 for no timeout.", false),
             P("max_tells", "integer", "The most tells one run may send (0 to 1000).", false), Confirm()),
+        Tool(IntegrationActionAllow, "Allow one action of an API integration for a team: one team rule for exactly that operation id, as the person's rule " +
+                                     "editor writes it. A script's call of it then no longer stops with \"needs approval\" (the team's agents may call it " +
+                                     "without asking too). An action that is allowed already is answered at once. Not for a mailbox (its operations are not gated by rules). " + YesNote,
+            P("team", "string", "The team's name.", true), P("integration", "string", "The API integration's name (\"name\" or \"api:name\").", true),
+            P("action", "string", "The action's operation id, as the refused call names it.", true), Confirm()),
     ];
 
     private ScriptServices Services => bus.ScriptServices ?? throw new ArgumentException("refused: scripts are not available here. Nothing was changed.");
@@ -161,8 +168,8 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 
     /// <summary>
     /// What the person must say yes to before this call runs, or null when it runs without: every read, a working-file
-    /// change, a Test run, a save that has nothing to save or fails its check (answered with the problems), and a trigger
-    /// saved off. Reads only; a call that would be refused throws its refusal here, before any yes is asked.
+    /// change, a Test run, a save that has nothing to save or fails its check (answered with the problems), a trigger
+    /// saved off, and an API action that is allowed already. Reads only; a call that would be refused throws its refusal here, before any yes is asked.
     /// </summary>
     public async Task<ScriptToolYes?> YesNeededAsync(string name, JsonObject args, CancellationToken ct)
     {
@@ -221,6 +228,16 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                     var plan = $"Change the settings of the script \"{s.Script.Name}\" of team {s.Team.Name}; its next runs use them.\n" + string.Join('\n', lines);
                     return new ScriptToolYes(plan, string.Join('\n', name, s.Script.Id, s.Values?.ToJsonString(), s.SetTimeout, s.TimeoutMin, s.MaxTells));
                 }
+                case IntegrationActionAllow:
+                {
+                    var op = await ActionToAllowAsync(args, ct);
+                    if (op.Decision == Integrations.Decisions.Allow) return null; // allowed already: answered without a yes
+                    var plan = $"Allow the action {op.Action} of the API {op.Api} for team {op.Team}: {op.Method.ToUpperInvariant()} {op.Route}" +
+                               (op.Summary.Trim().Length > 0 ? $" ({op.Summary.Trim()})" : "") + ".\n" +
+                               $"Now it is \"{op.Decision}\" for {op.Team}. One team rule is added (as the rule editor in Settings > Integrations writes it): " +
+                               $"{op.Team}'s scripts, and its agents, may then call {op.Action} without asking each time. Other teams keep their own rules.";
+                    return new ScriptToolYes(plan, string.Join('\n', name, op.TeamId, op.Api, op.Action, op.Method, op.Route, op.Decision));
+                }
                 default:
                     return null;
             }
@@ -251,6 +268,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                 ScriptRun => await RunAsync(args, ct),
                 ScriptTriggerSet => await TriggerSetAsync(args, ct),
                 ScriptSettingsSet => await SettingsSetAsync(args, ct),
+                IntegrationActionAllow => await ActionAllowAsync(args, ct),
                 _ => throw new ArgumentException($"unknown tool: {name}"),
             };
         }
@@ -525,7 +543,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                 throw new ArgumentException($"refused: trigger {tid} is not one of {team.Name}/{script.Name}'s triggers. Nothing was saved.");
         }
         var schedule = Obj(args, "schedule") ?? throw new ArgumentException("'schedule' is required: an object with kind and the fields that kind takes");
-        var save = WorkflowTools.ScheduleSave(schedule);
+        var save = ScriptTriggerSchedules.Save(schedule);
         if (id is { } saveId) save["id"] = saveId;
         save["memberId"] = script.MemberId;
         save["name"] = Required(args, "name").Trim();
@@ -538,10 +556,10 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         try { draft = Ui.UiRpc.TriggerDraftOf(save); }
         catch (FormatException) { throw new ArgumentException("schedule.fireAt is not a time: give it in ISO 8601, e.g. 2026-12-01T09:00:00Z"); }
 
-        var scheduleKey = WorkflowTools.ScheduleKey(draft.Schedule, draft.EventName, draft.Watch, existing?.Watch);
+        var scheduleKey = ScriptTriggerSchedules.Key(draft.Schedule, draft.EventName, draft.Watch, existing?.Watch);
         var needsYes = draft.Enabled && (existing is null || !existing.Enabled
-                                         || scheduleKey != WorkflowTools.ScheduleKey(existing.Schedule, existing.EventName, existing.Watch, existing.Watch));
-        var when = WorkflowTools.When(draft);
+                                         || scheduleKey != ScriptTriggerSchedules.Key(existing.Schedule, existing.EventName, existing.Watch, existing.Watch));
+        var when = ScriptTriggerSchedules.When(draft);
         var what = existing is null ? "a new trigger" : !existing.Enabled ? $"trigger {existing.Id}, now off" : $"trigger {existing.Id}, its schedule changes";
         var runs = script.SavedCommit is null
             ? "It has no saved version yet: a fire runs nothing until the script is saved, and then whatever version is saved."
@@ -560,6 +578,35 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         return t.Draft.Enabled
             ? $"ok: saved trigger {id} \"{t.Draft.Name.Trim()}\" of the script {t.Team.Name}/{t.Script.Name}: on, it fires {t.When}."
             : $"ok: saved trigger {id} \"{t.Draft.Name.Trim()}\" of the script {t.Team.Name}/{t.Script.Name}: off, it does not fire until it is turned on.";
+    }
+
+    // ------------------------------------------------------------------ allowing an API action
+
+    /// <summary>The API action a call names, checked (unknown API, not on for the team, unknown or gone action, a sign-in action: refused, nothing written).</summary>
+    private async Task<Integrations.ApiActionToAllow> ActionToAllowAsync(JsonObject args, CancellationToken ct)
+    {
+        var team = await TeamAsync(Required(args, "team"), ct);
+        var svc = bus.Integrations ?? throw new ArgumentException("refused: the integrations are not available here. Nothing was changed.");
+        try { return svc.ActionToAllow(team.Name, Required(args, "integration"), Required(args, "action")); }
+        catch (Integrations.ScriptApiRefusedException e) { throw new ArgumentException(e.Message + ". Nothing was changed."); }
+    }
+
+    private async Task<string> ActionAllowAsync(JsonObject args, CancellationToken ct)
+    {
+        var op = await ActionToAllowAsync(args, ct);
+        if (op.Decision == Integrations.Decisions.Allow)
+            return $"already allowed: {op.Api}'s {op.Action} is already allowed for {op.Team}; nothing was changed.";
+        // The rule editor's own save (Settings > Integrations, the API's checklist for this team): one team choice and the rule it owns.
+        await ui("integrations.saveChecklist", new JsonObject
+        {
+            ["name"] = op.Api, ["kind"] = "api", ["teamId"] = op.TeamId,
+            ["choices"] = new JsonArray(new JsonObject { ["path"] = op.Action, ["state"] = Integrations.RowStates.Allow }),
+        }, ct);
+        var now = (await ActionToAllowAsync(args, ct)).Decision;
+        if (now != Integrations.Decisions.Allow)
+            throw new ArgumentException($"refused: the rule was saved but {op.Api}'s {op.Action} is still \"{now}\" for {op.Team}");
+        return $"ok: allowed {op.Api}'s {op.Action} ({op.Method.ToUpperInvariant()} {op.Route}) for {op.Team}: one team rule. " +
+               "A script's call of it no longer needs approval.";
     }
 
     // ------------------------------------------------------------------ lookups

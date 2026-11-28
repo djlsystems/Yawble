@@ -128,8 +128,6 @@ public static class RemoteAccess
             "org.summary", "org.summary.watch", "org.summary.unwatch",
             "updates.status",
             "code.list", "code.open", "code.read", "code.close", "code.download",
-            // The workflow library, schemas, workflow runs and workflow members: reads (saving, importing, Test run and member changes are changes).
-            .. Ui.WorkflowsRpc.Reads,
             // Scripts: the list, a script's files and versions, runs and their output (changing, saving and running are changes).
             .. Ui.ScriptsRpc.Reads,
         ],
@@ -174,7 +172,6 @@ public static class RemoteAccess
             "tools.notNow", "tools.checkAgain",
             "folder.answer",
             "logs.prune", "logs.setRetention",
-            .. Ui.WorkflowsRpc.Changes,
             .. Ui.ScriptsRpc.Changes,
         ]);
 

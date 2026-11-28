@@ -93,8 +93,8 @@ public static class LogSources
             new("gateway_events", "at", 365, "the record of which hosts each run reached or was refused. The guardrail check's report of its own run is kept.")),
 
         new("runs", "Runs", "Security",
-            "One row per sandboxed run: who, which CLI and model, how it ended, its exit code and duration, whether anything outlived it, the policy in force, and the commit it started from. A workflow member's run also says its workflow (key@version), what started it, the step it failed at and its workflow run, which the Workflow runs log shows step by step.",
-            RunsFrom, "t.id", "t.started_at",
+            "One row per sandboxed run: who, which CLI and model, how it ended, its exit code and duration, whether anything outlived it, the policy in force, and the commit it started from.",
+            "run_records t", "t.id", "t.started_at",
             [
                 new("at", "Started", "t.started_at", "time"),
                 new("team", "Team", "t.team", Filter: true),
@@ -106,16 +106,12 @@ public static class LogSources
                 new("exit", "Exit", "t.exit_code", "number"),
                 new("duration", "Seconds", "ROUND(t.duration_ms / 1000.0, 1)", "number"),
                 new("reason", "Reason", "t.reason"),
-                new("workflow", "Workflow", "wf.workflow_key || '@' || wr.workflow_version", Filter: true),
-                new("trigger", "Started by", "wr.trigger"),
-                new("failedStep", "Failed step", "wr.failed_step_id"),
-                new("workflowRun", "Workflow run", "wr.id", "number"),
             ],
             "t.team = @team", "t.team = @team AND t.member = @name",
             new("run_records", "started_at", 365, "how each run before the cutoff ended. The agent's last run and the Settings > Agents run history lose those runs.")),
 
         new("tools", "Tool calls", "Accountability",
-            "Each tool call an agent or a workflow member made through an integration: the program, its action and arguments (the argument names and only the values that are not message content; a phone number to its last 4 digits), the rule that decided, how it ended (a program's exit code, a web API's HTTP status), how long it took, how much it returned, how it was made and in which deliverable. A workflow member's routine email list calls are one row per member per hour, unless one failed.",
+            "Each tool call an agent or a script made through an integration: the program, its action and arguments (the argument names and only the values that are not message content; a phone number to its last 4 digits), the rule that decided, how it ended (a program's exit code, a web API's HTTP status), how long it took, how much it returned, how it was made and in which deliverable. A script's routine mailbox list calls are one row per member per hour, unless one failed.",
             "integration_calls t", "t.id", "t.at",
             [
                 new("at", "Time", "t.at", "time"),
@@ -212,24 +208,6 @@ public static class LogSources
             "tm.name = @team", "t.requested_by = @member",
             new("host_task_runs", "started_at", 365, "the record of those host task runs. Their output files in the team's documents stay.", Where: "ended_at IS NOT NULL")),
 
-        new("workflows", "Workflow runs", "Work history",
-            "Each run of a workflow member, and each Test run: its workflow (key@version), what started it (a trigger, a tell, a test), how it ended, the step it failed at and why, and how long it took. The member's Runs tab shows each run step by step.",
-            "workflow_runs t JOIN teams tm ON tm.id = t.team_id JOIN workflows wf ON wf.id = t.workflow_id LEFT JOIN members m ON m.id = t.member_id", "t.id", "t.started_at",
-            [
-                new("at", "Started", "t.started_at", "time"),
-                new("team", "Team", "tm.name", Filter: true),
-                new("member", "Member", "COALESCE(m.name, CASE WHEN t.test = 1 THEN '(test run)' END)"),
-                new("workflow", "Workflow", "wf.workflow_key || '@' || t.workflow_version", Filter: true),
-                new("trigger", "Started by", "t.trigger"),
-                new("status", "Status", "t.status", Filter: true),
-                new("failedStep", "Failed step", "t.failed_step_id"),
-                new("reason", "Reason", "t.reason"),
-                new("duration", "Seconds", "ROUND((julianday(t.ended_at) - julianday(t.started_at)) * 86400.0, 1)", "number"),
-                new("run", "Workflow run", "t.id", "number"),
-            ],
-            "tm.name = @team", "t.member_id = @memberId",
-            null, "a workflow member's Runs tab is read from them; they go with the member or the workflow"),
-
         new("transcripts", "Transcripts", "Agent output",
             "Each run's full terminal output, kept as a file only you can read.",
             "transcripts t", "t.run_id", "t.started_at",
@@ -274,16 +252,6 @@ public static class LogSources
             "c.team = @team", "c.team = @team AND t.source = @name",
             null, "each card's history on the board is built from it"),
     ];
-
-    /// <summary>
-    /// The Runs log: run_records, and for a workflow member's run (kind 'workflow', run_key "workflow:&lt;id&gt;", WorkflowRunStore.RunKey) its
-    /// workflow run (wr) and workflow (wf), read by the run's id.
-    /// </summary>
-    private const string RunsFrom = """
-        run_records t
-          LEFT JOIN workflow_runs wr ON t.kind = 'workflow' AND wr.id = CAST(substr(t.run_key, 10) AS INTEGER)
-          LEFT JOIN workflows wf ON wf.id = wr.workflow_id
-        """;
 
     /// <summary>The prune time of an ask: when it was answered, or when it was raised if no answer time was kept.</summary>
     private const string AnsweredAt = "COALESCE(decided_at, at)";
@@ -338,12 +306,9 @@ public static class LogSources
         (
           SELECT COALESCE(r.ended_at, r.started_at) AS at, 'Runs' AS source, r.team || '/' || r.member AS member, 'run ' || COALESCE(r.end_class, 'running') AS event,
                  trim(COALESCE(r.cli, '') || ' ' || COALESCE(r.model, '') || ' ' || COALESCE(r.kind, '') || COALESCE(' exit ' || r.exit_code, '')
-                      || COALESCE(' ' || rwf.workflow_key || '@' || rwr.workflow_version || ' (workflow run ' || rwr.id || ', ' || rwr.trigger || ')', '')
-                      || COALESCE(' at step ' || rwr.failed_step_id, '') || COALESCE(' ' || r.reason, '')) AS details,
+                      || COALESCE(' ' || r.reason, '')) AS details,
                  'r' || r.id AS rid
             FROM run_records r
-              LEFT JOIN workflow_runs rwr ON r.kind = 'workflow' AND rwr.id = CAST(substr(r.run_key, 10) AS INTEGER)
-              LEFT JOIN workflows rwf ON rwf.id = rwr.workflow_id
           UNION ALL
           SELECT g.at, 'Network', g.member, g.kind, trim(COALESCE(g.method, '') || ' ' || COALESCE(g.target, g.vhost, '') || COALESCE(' ' || g.status, '') || COALESCE(' ' || g.detail, '') || CASE WHEN g.count > 1 THEN ' (' || g.count || 'x)' ELSE '' END), 'g' || g.id
             FROM gateway_events g

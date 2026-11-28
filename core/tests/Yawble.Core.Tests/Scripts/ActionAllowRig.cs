@@ -3,28 +3,22 @@ using Yawble.Core.Bus;
 using Yawble.Core.Concierge;
 using Yawble.Core.Connections;
 using Yawble.Core.Integrations;
-using Yawble.Core.Policy;
-using Yawble.Core.Workflows.Library;
-using Yawble.Core.Workflows.Running;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Yawble.Core.Tests.Integrations;
-using Yawble.Core.Tests.Workflows;
 using Yawble.Core.Tests.Teams;
-using Yawble.Core.Ui;
 using Xunit;
 
-namespace Yawble.Core.Tests.Concierge;
+namespace Yawble.Core.Tests.Scripts;
 
 /// <summary>
-/// The real pieces behind workflow_trigger_set and integration_action_allow, with fakes only at the edges. A real bus,
-/// the real triggers.* (UiRpc), the real workflows.* (WorkflowsRpc over a library whose directory is the real IntegrationService), and the
-/// real IntegrationService with the API "sms" read from a spec FakeHttp serves (no network, no sign-in, placeholder names only).
-/// Teams Alpha (agent Ada, workflow members Poller and Other), Beta and Gamma; sms is turned on for Alpha and Beta, not Gamma.
+/// The real pieces behind integration_action_allow, with fakes only at the edges: a real bus and the real
+/// IntegrationService with the API "sms" read from a spec FakeHttp serves (no network, no sign-in, placeholder names only).
+/// Teams Alpha (agent Ada), Beta and Gamma; sms is turned on for Alpha and Beta, not Gamma.
 /// sms: CreateMessage (POST /messages), ListMessages (GET /messages), GetToken (GET /tokens, a sign-in action: the floor).
 /// </summary>
-internal sealed class TriggerAndActionRig : IAsyncDisposable
+internal sealed class ActionAllowRig : IAsyncDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     public const string Host = "https://api.sms.example";
@@ -49,18 +43,15 @@ internal sealed class TriggerAndActionRig : IAsyncDisposable
     public readonly FakeHttp Http = new();
     public BusEngine Bus = null!;
     public IntegrationService Svc = null!;
-    public WorkflowRunner Runner = null!;
-    public WorkflowsRpc Workflows = null!;
-    public UiRpc Ui = null!;
     public readonly ConfirmationBook Book = new();
-    public long Alpha, Beta, Gamma, PollerId, OtherId;
+    public long Alpha, Beta, Gamma;
 
     /// <summary>Every call the tools made onto the app's methods, in order.</summary>
     public readonly List<(string Method, JsonObject Params)> Calls = [];
 
-    public static async Task<TriggerAndActionRig> StartAsync()
+    public static async Task<ActionAllowRig> StartAsync()
     {
-        var r = new TriggerAndActionRig();
+        var r = new ActionAllowRig();
         r.Http.Add(Host + "/openapi.json", Spec);
         r.Bus = new BusEngine(r.F.Db.OpenStore(), new ScriptedRunner(), new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false });
         r.Svc = new IntegrationService(r.F.Db.ConnectionString, r.Bus, connections: new ConnectionService(new MemoryCredentialStore(), r.F.Db.ConnectionString),
@@ -70,19 +61,6 @@ internal sealed class TriggerAndActionRig : IAsyncDisposable
         await r.Bus.AddMemberAsync("Alpha", "Ada", ct: Ct);
         r.Beta = await r.Bus.CreateTeamAsync("Beta", ct: Ct);
         r.Gamma = await r.Bus.CreateTeamAsync("Gamma", ct: Ct);
-
-        var catalog = new FakeActionCatalog();
-        var library = new WorkflowLibrary(r.F.Db.ConnectionString, () => catalog, FakeChecker.Check,
-            integrations: new IntegrationWorkflowDirectory(r.F.Db.ConnectionString, Task.FromResult(r.Svc)));
-        var store = new WorkflowRunStore(r.F.Db.ConnectionString);
-        r.Runner = new WorkflowRunner(store, library, catalog, new FakeEngine(), Path.Combine(r.F.Db.Dir, "workflows"));
-        r.Bus.ScriptMembers = r.Runner;
-        r.Workflows = new WorkflowsRpc(r.Bus, library, store, r.Runner);
-        var terminals = new TerminalHub(new AppEvents());
-        var home = Path.Combine(r.F.Db.Dir, "home");
-        r.Ui = new UiRpc(r.Bus, new PolicyStore(r.F.Db.ConnectionString), new MemberLayouts(Path.Combine(r.F.Db.Dir, "data"), Path.Combine(r.F.Db.Dir, "install"), home),
-            new FakeModelCredentials(), new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, r.Bus), terminals, 16_384)
-        { Workflows = r.Workflows };
         await r.Bus.StartAsync(Ct);
 
         await r.Svc.DispatchAsync("integrations.apiSave", new JsonObject { ["name"] = "sms", ["baseUrl"] = Host, ["docsUrl"] = Host + "/openapi.json" }, Ct);
@@ -91,18 +69,14 @@ internal sealed class TriggerAndActionRig : IAsyncDisposable
         await Wait.UntilAsync(async () => (await r.Svc.DispatchAsync("integrations.discoverStatus", new JsonObject { ["name"] = "sms", ["kind"] = "api" }, Ct))!["state"]!.GetValue<string>() != "running", "the spec was read");
         await r.Svc.DispatchAsync("integrations.apiEnable", new JsonObject { ["name"] = "sms", ["teamId"] = r.Alpha }, Ct);
         await r.Svc.DispatchAsync("integrations.apiEnable", new JsonObject { ["name"] = "sms", ["teamId"] = r.Beta }, Ct);
-
-        await r.Workflows.DispatchAsync("workflows.save", new JsonObject { ["document"] = Docs.Clean() }, Ct);
-        r.PollerId = (await r.Workflows.DispatchAsync("workflows.memberAdd", new JsonObject { ["teamId"] = r.Alpha, ["name"] = "Poller", ["workflow"] = "poller" }, Ct))!["memberId"]!.GetValue<long>();
-        r.OtherId = (await r.Workflows.DispatchAsync("workflows.memberAdd", new JsonObject { ["teamId"] = r.Alpha, ["name"] = "Other", ["workflow"] = "poller", ["version"] = 1 }, Ct))!["memberId"]!.GetValue<long>();
         return r;
     }
 
-    /// <summary>The app's methods as the Concierge and the companion reach them: integrations.* to the service, the rest to the window's RPC.</summary>
+    /// <summary>The app's methods as the Concierge and the companion reach them: integrations.* go to the service; nothing else is called here.</summary>
     public async Task<JsonNode?> Route(string method, JsonObject? p, CancellationToken ct)
     {
         lock (Calls) Calls.Add((method, (JsonObject?)p?.DeepClone() ?? []));
-        return method.StartsWith("integrations.", StringComparison.Ordinal) ? await Svc.DispatchAsync(method, p, ct) : await Ui.DispatchAsync(method, p, ct);
+        return method.StartsWith("integrations.", StringComparison.Ordinal) ? await Svc.DispatchAsync(method, p, ct) : new JsonObject();
     }
 
     public int Count(string method) { lock (Calls) return Calls.Count(c => c.Method == method); }
@@ -117,10 +91,6 @@ internal sealed class TriggerAndActionRig : IAsyncDisposable
         return new ConciergeTools(Bus, new ConciergeStore(F.Db.ConnectionString), Route, () => null, "c1", null, actions, remote, turn);
     }
 
-    /// <summary>The trigger rows of Alpha as triggers.list gives them to the window.</summary>
-    public async Task<List<JsonObject>> TriggersListed(long? team = null) =>
-        [.. (await Ui.DispatchAsync("triggers.list", new JsonObject { ["teamId"] = team ?? Alpha }, Ct))!.AsArray().OfType<JsonObject>()];
-
     /// <summary>The api_rules rows of sms (team id, pattern, decision).</summary>
     public List<(long? Team, string Pattern, string Decision)> Rules()
     {
@@ -134,18 +104,11 @@ internal sealed class TriggerAndActionRig : IAsyncDisposable
         return list;
     }
 
-    /// <summary>workflows.catalog's decision on an sms action for a team: "ask" (marked ask), "allow" (listed, not marked), null (not listed).</summary>
-    public async Task<string?> CatalogDecision(long team, string action)
-    {
-        var catalog = (await Workflows.DispatchAsync("workflows.catalog", new JsonObject { ["teamId"] = team }, Ct))!.AsObject();
-        var sms = catalog["integrations"]!.AsArray().OfType<JsonObject>().Single(i => i["name"]!.GetValue<string>() == "sms");
-        var a = sms["actions"]!.AsArray().OfType<JsonObject>().FirstOrDefault(x => x["name"]?.GetValue<string>() == action);
-        return a is null ? null : a["ask"] is JsonValue v && v.GetValue<bool>() ? "ask" : "allow";
-    }
+    /// <summary>The team's decision on an sms action now: "ask", "allow" or "deny".</summary>
+    public string Decision(string team, string action) => Svc.ActionToAllow(team, "sms", action).Decision;
 
     public async ValueTask DisposeAsync()
     {
-        await Runner.StopAsync();
         await Svc.DisposeAsync();
         await Bus.DisposeAsync();
         F.Dispose();

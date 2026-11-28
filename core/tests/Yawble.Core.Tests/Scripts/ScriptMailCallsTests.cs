@@ -122,7 +122,7 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
         Assert.Equal(["Third"], (await Call(run, "email:Sales inbox", "list", new JsonObject { ["folder"] = "INBOX", ["after"] = after }))!["messages"]!.AsArray().Select(m => (string?)m!["subject"]));
 
         var logged = Logged();
-        Assert.All(logged, l => Assert.Equal(("email:Sales inbox", "Alpha/Reader", "workflow"), (l.Integration, l.Member, l.Via)));
+        Assert.All(logged, l => Assert.Equal(("email:Sales inbox", "Alpha/Reader", "script"), (l.Integration, l.Member, l.Via)));
         Assert.Contains("\"list\"", logged[0].Args);
         Assert.Contains($"script run {run.RunId}", logged[0].Args);
         Assert.DoesNotContain(Password, string.Join('\n', logged.Select(l => l.Args)));
@@ -130,7 +130,7 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
         // a later run's list in the same hour is the same row, which names the first and the last run
         var later = Run(_alpha);
         await Call(later, "Sales inbox", "list", new JsonObject { ["folder"] = "INBOX", ["after"] = after });
-        Assert.Contains($"workflow runs script run {run.RunId} to script run {later.RunId}", Assert.Single(Logged()).Args);
+        Assert.Contains($"script runs {run.RunId} to {later.RunId}", Assert.Single(Logged()).Args);
     }
 
     [Fact]
@@ -230,9 +230,6 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
     {
         public Task<ScriptApiResult> CallAsync(ScriptCaller caller, string integration, string action, JsonObject args, CancellationToken ct) =>
             throw new ScriptApiRefusedException("api: " + integration);
-
-        public IReadOnlyList<string> Teams() => [];
-        public IReadOnlyList<ScriptOperation> Operations(string team) => [];
     }
 
     private sealed class NoBus : IScriptTellBus

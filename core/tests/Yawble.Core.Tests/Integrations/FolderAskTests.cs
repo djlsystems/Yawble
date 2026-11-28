@@ -306,7 +306,7 @@ public sealed class FolderAskTests : IDisposable
     // ------------------------------------------------------------------ the Concierge's request
 
     private Task<string> ConciergeAsks(string team, string? member, string path, string access = "read") =>
-        _asks.RequestFromConciergeAsync(team, member, path, access, "the nightly workflow reads the recorded sessions", Ct);
+        _asks.RequestFromConciergeAsync(team, member, path, access, "the nightly script reads the recorded sessions", Ct);
 
     [Fact]
     public async Task TheConciergeRaisesTheAsk_ThePersonAnswersIt_AndNoAgentIsWoken()

@@ -2,7 +2,6 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Concierge;
 using Yawble.Core.Goals;
 using Yawble.Core.Scripts;
-using Yawble.Core.Workflows;
 
 namespace Yawble.Core.Companion;
 
@@ -19,7 +18,6 @@ public static class CompanionTools
         "team_list", "team_status", "team_activity", "team_deliverables", "documents_list", "documents_read", "team_repos",
         "backlog_list", "backlog_item", "board_list", "board_card", "system_status", "team_git", "git_tidy_plan", "integrations_status", "usage", "doctor",
         "backups_list", "request_status", "request_cancel", "host_task_list", "host_task_status",
-        WorkflowTools.SchemasList, WorkflowTools.SchemaGet, WorkflowTools.WorkflowsList, WorkflowTools.WorkflowGet, WorkflowTools.WorkflowCheck, WorkflowTools.WorkflowRuns, WorkflowTools.WorkflowRun,
         GoalTools.GoalsList,
         .. ScriptChatTools.Reads,
     ];
@@ -28,8 +26,6 @@ public static class CompanionTools
     [
         "tell", "answer", "team_pause", "team_resume", "deliverable_nudge", "backlog_add", "backlog_edit", "backlog_ready", "backlog_dispatch",
         "backlog_archive", "backlog_restore", "board_move", "board_comment", "team_unarchive", "team_agent_change",
-        // workflow_test_run here is a dry run; a live run (dry_run false) needs the destructive level (LevelOf).
-        WorkflowTools.SchemaSave, WorkflowTools.WorkflowSave, WorkflowTools.WorkflowTestRun,
         GoalTools.GoalSave, GoalTools.DeliverableGoalSet,
         // A script's working files and a Test run of them: nothing runs working files unattended.
         .. ScriptChatTools.Changes,
@@ -39,12 +35,10 @@ public static class CompanionTools
     [
         "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge",
         "team_archive", "team_delete", "team_env_set", "doctor_fix", "team_create", "team_repo_add", "team_repo_remove", "deliverable_close",
-        "backup_now", "git_merge_team", "backup_restore", "host_task_run", WorkflowTools.WorkflowMemberAdd,
-        // The same level as workflow_member_add. Their yes is a request the window approves (CompanionService.WorkflowCallAsync).
-        WorkflowTools.WorkflowTriggerSet, WorkflowTools.IntegrationActionAllow,
+        "backup_now", "git_merge_team", "backup_restore", "host_task_run",
         // Deleting a goal: its own first call shows what it does (SelfConfirming); the window approves.
         GoalTools.GoalDelete,
-        // Creating a script, saving one, a live run, turning its trigger on and its settings: a request the window approves
+        // Creating a script, saving one, a live run, turning its trigger on, its settings and allowing an API action: a request the window approves
         // (CompanionService.ScriptCallAsync).
         .. ScriptChatTools.NeedYes,
     ];
@@ -69,8 +63,6 @@ public static class CompanionTools
     public static CompanionLevel? LevelOf(string tool, JsonObject args)
     {
         if (tool == "backlog_dispatch" && NewTeam(args)) return CompanionLevel.Destructive;
-        // A live workflow run really sends and writes through the team's integrations; a dry run is an act.
-        if (WorkflowTools.IsLiveRun(tool, args)) return CompanionLevel.Destructive;
         if (Read.Contains(tool)) return CompanionLevel.Read;
         if (Act.Contains(tool)) return CompanionLevel.Act;
         if (Destructive.Contains(tool)) return CompanionLevel.Destructive;
@@ -115,15 +107,7 @@ public static class CompanionTools
                 if (level < CompanionLevel.Destructive) foreach (var p in NewTeamParameters) Drop(schema, p);
                 else copy["description"] = copy["description"]!.GetValue<string>() + " With new_team, this " + ApprovalNote;
             }
-            if (name == WorkflowTools.WorkflowTestRun)
-            {
-                // The Concierge's sentence about a token and a yes in chat goes; the window approves a first live run here.
-                copy["description"] = WithoutYesSentences(copy["description"]!.GetValue<string>()) +
-                    (level >= CompanionLevel.Destructive
-                        ? " A live run (dry_run false) really sends and writes through the bound integrations; the first live run of a workflow on a team " + ApprovalNote
-                        : " This client may only dry-run (a live run needs the destructive level).");
-            }
-            if (name is WorkflowTools.WorkflowTriggerSet or ScriptChatTools.ScriptTriggerSet)
+            if (name is ScriptChatTools.ScriptTriggerSet)
             {
                 // Only turning a trigger on is approved in the window; turning one off runs at once.
                 copy["description"] = WithoutYesSentences(copy["description"]!.GetValue<string>()) +

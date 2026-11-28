@@ -134,7 +134,7 @@ public sealed class DiagnosticLog(string dataDir, string origin, TimeProvider? c
 
     /// <summary>
     /// A structured line: its level and area from the caller, its <paramref name="fields"/> (team, member, deliverable, run,
-    /// workflow, step, action, integration, status, ms, attempt...) in a fourth column of key=value pairs
+    /// script, step, action, integration, status, ms, attempt...) in a fourth column of key=value pairs
     /// (<see cref="DiagFields"/>), the level and area first.
     /// </summary>
     public void Write(string level, string area, string text, IReadOnlyList<(string Key, object? Value)>? fields = null)

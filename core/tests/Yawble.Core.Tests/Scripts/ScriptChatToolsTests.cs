@@ -79,7 +79,7 @@ public sealed class ScriptChatToolsTests : IAsyncLifetime
 
         string[] reads = ["scripts_list", "script_get", "script_runs", "script_run_get", "script_check"];
         string[] changes = ["script_write", "script_test_run"];
-        string[] needYes = ["script_create", "script_save", "script_run", "script_trigger_set", "script_settings_set"];
+        string[] needYes = ["script_create", "script_save", "script_run", "script_trigger_set", "script_settings_set", "integration_action_allow"];
         Assert.Equal(reads, ScriptChatTools.Reads);
         Assert.Equal(changes, ScriptChatTools.Changes);
         Assert.Equal(needYes, ScriptChatTools.NeedYes);
@@ -106,8 +106,6 @@ public sealed class ScriptChatToolsTests : IAsyncLifetime
         Assert.All(needYes, n => Assert.Equal(ScriptToolClass.NeedsYes, ScriptChatTools.ClassOf(n)));
         // No tool deletes a script or answers a Manager's proposal: those are the person's alone.
         Assert.DoesNotContain(offered.Keys, n => n.StartsWith("script", StringComparison.Ordinal) && (n.Contains("delete") || n.Contains("proposal")));
-        // The workflow tools stay as they are.
-        Assert.Contains("workflow_trigger_set", offered.Keys);
     }
 
     // ------------------------------------------------------------------ reads

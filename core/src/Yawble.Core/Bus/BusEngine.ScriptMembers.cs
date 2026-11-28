@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace Yawble.Core.Bus;
 
 /// <summary>
-/// Workflow members as the bus sees them: a trigger aimed at one is handed to the workflow runner with its structured
+/// Script members as the bus sees them: a trigger aimed at one is handed to the script runner with its structured
 /// payload instead of being told as a new deliverable (no deliverable per fire, no Manager woken); agents' triggers are unchanged.
 /// </summary>
 public interface IScriptMemberHost
@@ -18,30 +18,30 @@ public interface IScriptMemberHost
     TriggerFire FireScript(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false);
 }
 
-/// <summary>A workflow's tell as the bus sent it: the deliverable it roots, the instruction's seq, and who got it.</summary>
+/// <summary>A script's tell as the bus sent it: the deliverable it roots, the instruction's seq, and who got it.</summary>
 public sealed record ScriptTellDelivery(long Deliverable, long Seq, string Team, string Member, bool Manager);
 
-/// <summary>How a deliverable a workflow told ended: <see cref="Done"/>, <see cref="Failed"/> or <see cref="Blocked"/>, with the closing summary or reason.</summary>
+/// <summary>How a deliverable a script told ended: <see cref="Done"/>, <see cref="Failed"/> or <see cref="Blocked"/>, with the closing summary or reason.</summary>
 public sealed record ScriptTellOutcome(string Outcome, string? Text)
 {
     public const string Done = "done", Failed = "failed", Blocked = "blocked";
 }
 
-/// <summary>A team a workflow may tell, with its agent members (the Manager first).</summary>
+/// <summary>A team a script may tell, with its agent members (the Manager first).</summary>
 public sealed record ScriptTellTeam(long TeamId, string Team, IReadOnlyList<string> Members);
 
 public sealed partial class BusEngine
 {
-    /// <summary>The workflow runner (set by the app); null: every member is an agent.</summary>
+    /// <summary>The script runner (set by the app); null: every member is an agent.</summary>
     public IScriptMemberHost? ScriptMembers { get; set; }
 
     /// <summary>
-    /// A trigger's fire for a workflow member: the structured payload (TriggerFired, FolderChange or EventItem) goes to its
-    /// workflow run; nothing is published. Null when the member is an agent (its fire is told to it as a message).
+    /// A trigger's fire for a script's member: the structured payload (TriggerFired, FolderChange or EventItem) goes to its
+    /// script run; nothing is published. Null when the member is an agent (its fire is told to it as a message).
     /// </summary>
     private TriggerFire? FireScriptMember(TriggerRow row, MemberRef member, DateTimeOffset now, JsonObject? payload)
     {
-        if (ScriptMembers is not { } workflows || !workflows.IsScriptMember(member.Id)) return null;
+        if (ScriptMembers is not { } scripts || !scripts.IsScriptMember(member.Id)) return null;
         // A folder change is queued while the member's run goes on; every/cron/once (and Run now) are skipped.
         var queue = payload is not null && row.Schedule.Kind == Yawble.Core.Triggers.TriggerKinds.Folder;
         payload ??= new JsonObject
@@ -50,26 +50,26 @@ public sealed partial class BusEngine
             ["kind"] = row.Schedule.Kind,
             ["firedAt"] = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"),
         };
-        var fire = workflows.FireScript(member, TriggerSourcePrefix + row.Id, payload, queue);
-        // Routine, at debug, with the workflow run it started (or recorded as skipped).
-        Logs.Diag.Debug("workflows", $"trigger {row.Id} ({row.Name}) {fire.Outcome} workflow member {member.Qualified}"
-            + (fire.ScriptRunId is { } id ? $" (workflow run {id})" : "") + (fire.Reason is { } r ? ": " + r : ""),
+        var fire = scripts.FireScript(member, TriggerSourcePrefix + row.Id, payload, queue);
+        // Routine, at debug, with the script run it started (or recorded as skipped).
+        Logs.Diag.Debug("scripts", $"trigger {row.Id} ({row.Name}) {fire.Outcome} script member {member.Qualified}"
+            + (fire.ScriptRunId is { } id ? $" (script run {id})" : "") + (fire.Reason is { } r ? ": " + r : ""),
             ("team", member.Team), ("member", member.Qualified), ("trigger", row.Id), ("schedule", row.Schedule.Kind),
-            ("workflowRun", fire.ScriptRunId), ("status", fire.Outcome));
+            ("scriptRun", fire.ScriptRunId), ("status", fire.Outcome));
         return fire;
     }
 
     /// <summary>
-    /// Adds a member that will be a workflow member (the caller sets its workflow columns next). No agent is logged for it; its
-    /// cli column keeps the table's default ('claude'), which no workflow run reads (members.kind says what runs it).
+    /// Adds a member that will be a script's member (the caller makes its script's row next). No agent is logged for it; its
+    /// cli column keeps the table's default ('claude'), which no script run reads (members.kind says what runs it).
     /// </summary>
     public Task<MemberRow> AddScriptMemberAsync(long teamId, string name, CancellationToken ct = default) =>
         AddMemberCoreAsync(teamId, name, "claude", ct);
 
     /// <summary>
-    /// A workflow's tell step: work for an agent member of a team, sent as the person's tell is (bus.tellManager's path), so it roots
+    /// A script's tell: work for an agent member of a team, sent as the person's tell is (bus.tellManager's path), so it roots
     /// a new deliverable: the Manager plans it; another member gets it as the deliverable's one card (the Manager sees the deliverable but does
-    /// not plan it). A workflow member cannot be told, nor a name that is no member. <paramref name="extra"/> goes on the instruction's
+    /// not plan it). A script's member cannot be told, nor a name that is no member. <paramref name="extra"/> goes on the instruction's
     /// payload (where it came from).
     /// </summary>
     public async Task<ScriptTellDelivery> ScriptTellAsync(string team, string member, string text, System.Text.Json.Nodes.JsonObject? extra,
@@ -79,7 +79,7 @@ public sealed partial class BusEngine
         {
             var m = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no agent member named '{member}'");
             if (ScriptMembers?.IsScriptMember(m.Id) == true)
-                throw new BusRefusal("not_an_agent", $"{m.Name} of {m.Team} is a workflow member: a workflow tells only the team's agent members");
+                throw new BusRefusal("not_an_agent", $"{m.Name} of {m.Team} is a script's member: a script tells only the team's agent members");
             return m;
         }, ct);
         var message = await PersonTellAsync(target.Team, target.Name, text, null, ct, extra);
@@ -87,7 +87,7 @@ public sealed partial class BusEngine
     }
 
     /// <summary>
-    /// How the deliverable a workflow told <paramref name="member"/> (team/name) ended, read from its thread: done (the deliverable
+    /// How the deliverable a script told <paramref name="member"/> (team/name) ended, read from its thread: done (the deliverable
     /// completed, or a member that is not the Manager handed it back), failed (closed, expired, or the told member's run failed
     /// in a way the bus does not retry), blocked (the told member is blocked); null while it is still going. Text: the closing
     /// summary or the reason.
@@ -122,7 +122,7 @@ public sealed partial class BusEngine
         }, ct);
 
     /// <summary>
-    /// Where a workflow may tell: each team that is not archived, with its agent members (workflow members are not told), the Manager
+    /// Where a script may tell: each team that is not archived, with its agent members (script members are not told), the Manager
     /// first, then by name.
     /// </summary>
     public Task<IReadOnlyList<ScriptTellTeam>> ScriptTellTargetsAsync(CancellationToken ct = default) =>
@@ -133,7 +133,7 @@ public sealed partial class BusEngine
             .ToList(), ct);
 
     /// <summary>
-    /// Opens a decision card from a member outside any run (a workflow member's repeated failures): an agent.needsDecision
+    /// Opens a decision card from a member outside any run (a script member's repeated failures): an agent.needsDecision
     /// from the member, rooting its own deliverable. The Manager is not woken by it. Returns its seq.
     /// </summary>
     public Task<long> OpenMemberDecisionAsync(long memberId, DecisionAsk ask, CancellationToken ct = default) =>

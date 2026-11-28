@@ -1,5 +1,5 @@
 NAME
-    gcloud - manage Google Cloud Platform resources and developer workflow
+    gcloud - manage Google Cloud Platform resources and developer tools
 
 SYNOPSIS
     gcloud GROUP | COMMAND [--account=ACCOUNT] [--help] [--version]

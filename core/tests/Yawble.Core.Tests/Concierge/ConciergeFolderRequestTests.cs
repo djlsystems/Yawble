@@ -81,7 +81,7 @@ public sealed class ConciergeFolderRequestTests : IAsyncLifetime
 
     private static JsonObject Request(string path, string access = "read", string? member = "Ines", string team = "alpha")
     {
-        var args = new JsonObject { ["team"] = team, ["path"] = path, ["access"] = access, ["reason"] = "the nightly workflow reads the recorded sessions" };
+        var args = new JsonObject { ["team"] = team, ["path"] = path, ["access"] = access, ["reason"] = "the nightly script reads the recorded sessions" };
         if (member is not null) args["member"] = member;
         return args;
     }

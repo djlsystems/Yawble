@@ -170,7 +170,7 @@ public sealed class LaunchWiring : IAsyncDisposable
     }
 }
 
-/// <summary>What runs a workflow member's bus run (a tell to it): the workflow runner.</summary>
+/// <summary>What runs a script's member's bus run (a tell to it): the script runner.</summary>
 public interface IScriptMemberRuns
 {
     bool IsScriptMember(long memberId);
@@ -178,14 +178,14 @@ public interface IScriptMemberRuns
 }
 
 /// <summary>
-/// The bus's runner, dispatching by member kind: a workflow member's run goes to the workflow engine (through
+/// The bus's runner, dispatching by member kind: a script's member's run goes to the script runner (through
 /// <see cref="IScriptMemberRuns"/>), an agent's to the wrapped sandbox launcher,
-/// unchanged. With no workflow runner set every run is an agent's.
+/// unchanged. With no script runner set every run is an agent's.
 /// </summary>
-public sealed class ScriptDispatchRunner(IAgentRunner agents, Func<IScriptMemberRuns?> workflows) : IAgentRunner
+public sealed class ScriptDispatchRunner(IAgentRunner agents, Func<IScriptMemberRuns?> scripts) : IAgentRunner
 {
     public IAgentRunner Agents { get; } = agents;
 
     public Task<RunResult> RunAsync(RunContext run, CancellationToken ct) =>
-        workflows() is { } s && s.IsScriptMember(run.Member.Id) ? s.RunForBusAsync(run, ct) : Agents.RunAsync(run, ct);
+        scripts() is { } s && s.IsScriptMember(run.Member.Id) ? s.RunForBusAsync(run, ct) : Agents.RunAsync(run, ct);
 }

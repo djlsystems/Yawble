@@ -85,12 +85,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.hireList",
         // Opening and closing the read-only Code view change nothing (a download is recorded).
         "code.open", "code.close",
-        // A workflow or schema exported as a file, a workflow member and its saved state, and one workflow run in full.
-        "workflows.export", "schemas.export", "workflows.memberGet", "workflows.memberState", "workflows.memberFiles", "workflows.run",
-        // The designer's action catalog, a document rewritten to real integration names (nothing saved) and where a schema is used.
-        "workflows.catalog", "workflows.useRealNames", "schemas.usage",
-        // Settings > Workflows read-out (tellOtherTeams); workflows.setSettings is audited.
-        "workflows.settings",
+        // Settings > Scripts read-out (tellOtherTeams); scripts.setAppSettings is audited.
+        "scripts.appSettings",
         // One script run in full, the starters a new script is made from, and a script's saved version read out as one file.
         "scripts.runGet", "scripts.starters", "scripts.export",
         // The Managers' proposals of scripts that wait for the person (answering one is recorded).

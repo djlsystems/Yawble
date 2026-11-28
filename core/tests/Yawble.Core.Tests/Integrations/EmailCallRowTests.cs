@@ -9,12 +9,12 @@ using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Yawble.Core.Tests.Email;
 
-namespace Yawble.Core.Tests.Workflows.Actions;
+namespace Yawble.Core.Tests.Integrations;
 
 /// <summary>
 /// The Email integration's Tool-call row is written after the work: a refused sign-in leaves a row that says it failed
 /// and why, with the host and the duration (before: a bare "allow" row written before IMAP opened); a success says how many messages came back,
-/// never their content; a workflow member's routine lists are one row per member per hour, unless one failed. Against the fake IMAP server, with
+/// never their content; a script's routine lists are one row per member per hour, unless one failed. Against the fake IMAP server, with
 /// a fixed clock (the hour is the clock's).
 /// </summary>
 public sealed class EmailCallRowTests : IAsyncLifetime
@@ -25,7 +25,7 @@ public sealed class EmailCallRowTests : IAsyncLifetime
 
     private readonly TempDb _db = new();
     private readonly FakeMailServer _mail = new(Me, Password);
-    private readonly Yawble.Core.Tests.Workflows.FakeClock _clock = new(new DateTimeOffset(2026, 11, 24, 10, 5, 0, TimeSpan.Zero));
+    private readonly Yawble.Core.Tests.Gateway.FakeClock _clock = new(new DateTimeOffset(2026, 11, 24, 10, 5, 0, TimeSpan.Zero));
     private BusEngine _engine = null!;
     private IntegrationService _svc = null!;
 
@@ -70,7 +70,7 @@ public sealed class EmailCallRowTests : IAsyncLifetime
         return list;
     }
 
-    private Task<JsonNode?> List(string run) =>
+    private Task<JsonNode?> List(long run) =>
         _svc.UseEmailForScriptAsync<JsonNode?>(new ScriptCaller("Alpha", "Reader", run, false), "Sales inbox", "list", new JsonObject { ["folder"] = "INBOX", ["max"] = 5 },
             async m => (await m.ListAsync("INBOX", null, false, 5, null, Ct)).ToJson(), Ct);
 
@@ -78,14 +78,14 @@ public sealed class EmailCallRowTests : IAsyncLifetime
     public async Task AFailedLogin_WritesTheRowAfterTheWork_WithTheMailErrorHostAndDuration()
     {
         _mail.Imap.Password = "another-test-password";
-        var e = await Assert.ThrowsAsync<MailException>(() => List("41"));
+        var e = await Assert.ThrowsAsync<MailException>(() => List(41));
 
         var row = Assert.Single(Rows());
-        Assert.Equal(("allow", 1L, "workflow"), (row.Decision, row.Exit, row.Via));
+        Assert.Equal(("allow", 1L, "script"), (row.Decision, row.Exit, row.Via));
         Assert.NotNull(row.Ms);
         var args = System.Text.Json.JsonSerializer.Deserialize<List<string>>(row.Args)!;
         Assert.Equal("list", args[0]);
-        Assert.Equal("workflow run 41", args[2]);
+        Assert.Equal("script run 41", args[2]);
         Assert.Equal("host 127.0.0.1", args[3]);
         Assert.Equal("failed: " + e.Message, args[4]);
         Assert.Contains("refused the user name or password", args[4]);
@@ -96,14 +96,14 @@ public sealed class EmailCallRowTests : IAsyncLifetime
     [Fact]
     public async Task ASuccess_SaysHowManyMessages_NeverTheirContent()
     {
-        await _svc.UseEmailForScriptAsync<JsonNode?>(new ScriptCaller("Alpha", "Reader", "42", false), "Sales inbox", "search",
+        await _svc.UseEmailForScriptAsync<JsonNode?>(new ScriptCaller("Alpha", "Reader", 42, false), "Sales inbox", "search",
             new JsonObject { ["folder"] = "INBOX", ["query"] = "Secret quote" },
             async m => new JsonArray((await m.SearchAsync("INBOX", "Secret quote", Ct)).Select(x => (JsonNode)x.ToJson()).ToArray()), Ct);
 
         var row = Assert.Single(Rows());
         Assert.Equal(0L, row.Exit);
         var args = System.Text.Json.JsonSerializer.Deserialize<List<string>>(row.Args)!;
-        Assert.Equal(["search", """{"folder":"INBOX","query":"(12 chars)"}""", "workflow run 42", "host 127.0.0.1", "1 message"], args);
+        Assert.Equal(["search", """{"folder":"INBOX","query":"(12 chars)"}""", "script run 42", "host 127.0.0.1", "1 message"], args);
         Assert.DoesNotContain("Secret quote", row.Args);
         Assert.DoesNotContain("Body text", row.Args);
     }
@@ -111,31 +111,31 @@ public sealed class EmailCallRowTests : IAsyncLifetime
     [Fact]
     public async Task RoutineLists_AreOneRowPerMemberPerHour_UnlessOneFailed()
     {
-        await List("1");
+        await List(1);
         _clock.Now = _clock.Now.AddMinutes(10);
-        await List("2");
+        await List(2);
         _clock.Now = _clock.Now.AddMinutes(10);
-        await List("3");
+        await List(3);
 
         var folded = Assert.Single(Rows());
         var args = System.Text.Json.JsonSerializer.Deserialize<List<string>>(folded.Args)!;
-        Assert.Equal(["list", """{"folder":"INBOX","max":5}""", "workflow runs 1 to 3", "host 127.0.0.1", "3 messages", "3 calls this hour"], args);
+        Assert.Equal(["list", """{"folder":"INBOX","max":5}""", "script runs 1 to 3", "host 127.0.0.1", "3 messages", "3 calls this hour"], args);
         Assert.Equal(0L, folded.Exit);
 
         // a failure is its own row, and is never folded into
         _mail.Imap.Password = "another-test-password";
-        await Assert.ThrowsAsync<MailException>(() => List("4"));
+        await Assert.ThrowsAsync<MailException>(() => List(4));
         _mail.Imap.Password = Password;
-        await List("5");
+        await List(5);
         Assert.Equal(2, Rows().Count);
         Assert.Contains("4 calls this hour", Rows()[0].Args);
         Assert.Equal(1L, Rows()[1].Exit);
 
         // the next hour starts a new row
         _clock.Now = new DateTimeOffset(2026, 11, 24, 11, 0, 1, TimeSpan.Zero);
-        await List("6");
+        await List(6);
         var rows = Rows();
         Assert.Equal(3, rows.Count);
-        Assert.Equal(["list", """{"folder":"INBOX","max":5}""", "workflow run 6", "host 127.0.0.1", "1 message"], System.Text.Json.JsonSerializer.Deserialize<List<string>>(rows[2].Args)!);
+        Assert.Equal(["list", """{"folder":"INBOX","max":5}""", "script run 6", "host 127.0.0.1", "1 message"], System.Text.Json.JsonSerializer.Deserialize<List<string>>(rows[2].Args)!);
     }
 }

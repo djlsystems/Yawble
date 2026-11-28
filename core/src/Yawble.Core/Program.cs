@@ -148,7 +148,6 @@ using var runTerminals = new Yawble.Core.Ui.RunTerminalBridge(runs, terminals, (
 var skillCatalog = new Yawble.Core.Skills.SkillCatalog($"Data Source={dbPath}");
 var fakePty = Environment.GetEnvironmentVariable(Yawble.Core.Bus.BusHost.RunnerVariable) == "fake-pty";
 Yawble.Core.Bus.BusEngine? busForRunner = null;
-Yawble.Core.Workflows.Running.WorkflowRunner? workflowRunner = null;
 Yawble.Core.Scripts.ScriptRunner? scriptRunner = null;
 Yawble.Core.Bus.IAgentRunner? uiRunner = fakePty
     ? new Yawble.Core.Ui.FakePtyRunner(terminals,
@@ -165,50 +164,12 @@ await using var bus = await Yawble.Core.Bus.BusHost.StartAsync(
     appDataRoot: Yawble.Core.Bus.BusHost.AppRootFor(options.DataDir!),
     skills: skillCatalog,
     availableAgents: ct => Yawble.Core.Agents.AgentReadiness.ChoicesAsync(clis, ct),
-    // Workflow members' runs go to the workflow engine, agents' to the launcher.
-    wrapRunner: r => new Yawble.Core.Launch.ScriptDispatchRunner(r, () => new Yawble.Core.Scripts.MemberRuns(() => workflowRunner, () => scriptRunner)),
+    // A script's member's runs go to the script runner, agents' to the launcher.
+    wrapRunner: r => new Yawble.Core.Launch.ScriptDispatchRunner(r, () => scriptRunner),
     envVault: teamEnvVault);
 busForRunner = bus;
-// The global workflow and schema libraries and the workflow runner (members' data folders under <data>/workflows). Runs the
-// old core left going resume from their last completed step. SC-2: a workflow's integration steps are the team's web API operations
-// (kind "api"), through IntegrationService, which is made further down: its calls wait for it (integrationsReady).
+// A script's integration calls go through IntegrationService, which is made further down: a call waits for it.
 var integrationsReady = new TaskCompletionSource<Yawble.Core.Integrations.IntegrationService>(TaskCreationOptions.RunContinuationsAsynchronously);
-var workflowActions = new Yawble.Core.Workflows.Actions.WorkflowActionKinds(new Dictionary<string, Yawble.Core.Workflows.Running.IWorkflowActionsProvider>
-{
-    [Yawble.Core.Workflows.Actions.ApiWorkflowActionsProvider.Kind] = new Yawble.Core.Workflows.Actions.ApiWorkflowActionsProvider(
-        new Yawble.Core.Scripts.IntegrationScriptApi($"Data Source={dbPath}", integrationsReady.Task)),
-    // SC-3: the built-in Email integration's read actions (kind "email")
-    [Yawble.Core.Workflows.Actions.EmailActions.Kind] = new Yawble.Core.Workflows.Actions.EmailWorkflowActionsProvider(
-        new Yawble.Core.Workflows.Actions.IntegrationWorkflowEmail(integrationsReady.Task)),
-});
-// A workflow's steps name the person's integrations (Email integrations, web APIs) by their real names: the directory reads them.
-var workflowLibrary = new Yawble.Core.Workflows.Library.WorkflowLibrary($"Data Source={dbPath}", () => workflowActions.Catalog,
-    integrations: new Yawble.Core.Workflows.Library.IntegrationWorkflowDirectory($"Data Source={dbPath}", integrationsReady.Task));
-var workflowRuns = new Yawble.Core.Workflows.Running.WorkflowRunStore($"Data Source={dbPath}");
-// A data folder written before migration 0060 keeps the workflow files under "scripts": that folder is moved, once.
-Yawble.Core.Workflows.Running.WorkflowFolders.MoveOldFolder(options.DataDir!);
-workflowRunner = new Yawble.Core.Workflows.Running.WorkflowRunner(workflowRuns, workflowLibrary, workflowActions,
-    Yawble.Core.Workflows.Running.SeamWorkflowEngine.Instance, Path.Combine(options.DataDir!, "workflows"),
-    // A workflow member's file steps reach its own granted folders and its team's folder list (read-only ones only to read).
-    // Each folder keeps the spelling it is stored with ("~" expanded): a file step names its path the same way.
-    grantedFolders: memberId => [.. policies.ScriptMemberFolders(memberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
-        .Select(g => new Yawble.Core.Workflows.Engine.WorkflowFolderGrant(g.Path, g.CanWrite))],
-    teamFolders: teamId => [.. policies.TeamScriptFolders(teamId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
-        .Select(g => new Yawble.Core.Workflows.Engine.WorkflowFolderGrant(g.Path, g.CanWrite))],
-    log: line => Console.Error.WriteLine($"workflows: {line}"),
-    // docs:/ paths in a workflow's file steps are in its team's Documents folder (what agents see as YAWBLE_TEAM_DOCS).
-    teamDocuments: team => bus.Repos is { } docsRepos ? new Yawble.Core.Teams.TeamDocuments(docsRepos).Root(team) : null)
-{
-    Decisions = new Yawble.Core.Workflows.Running.BusWorkflowDecisions(bus),
-};
-// A workflow's tell steps give work to the team's agents through the bus, and a run that waits on one goes on when its deliverable ends.
-var workflowTells = new Yawble.Core.Workflows.Running.BusWorkflowTells(bus, workflowRuns);
-workflowRunner.Tellers = workflowTells;
-workflowRunner.WaitSources = [workflowTells];
-workflowRunner.ResumeInterrupted();
-workflowRunner.StartWaitSweep();
 
 // Scripts: each a folder of JavaScript files under <data>/scripts/<team id>/<key>, run by the person's Node.js in the
 // script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once, apart from
@@ -226,15 +187,15 @@ scriptRunner = new Yawble.Core.Scripts.ScriptRunner(scriptStore, scriptFolders,
 };
 string? TeamDocumentsOf(string team) => bus.Repos is { } docsOf ? new Yawble.Core.Teams.TeamDocuments(docsOf).Root(team) : null;
 scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts.BusScriptTells(bus), scriptStore,
-    new Yawble.Core.Scripts.IntegrationScriptApi($"Data Source={dbPath}", integrationsReady.Task),
-    TeamDocumentsOf, () => workflowRuns.TellOtherTeams(),
+    new Yawble.Core.Scripts.IntegrationScriptApi(integrationsReady.Task),
+    TeamDocumentsOf, scriptStore.TellOtherTeams,
     // What a run may attach to a tell: files in its team's documents and in the folders granted to its member or its team.
     script => [.. new[] { TeamDocumentsOf(script.Team) }.OfType<string>(),
         .. policies.ScriptMemberFolders(script.MemberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(g => g.Path)],
     // A script reads and files mail in the mailboxes turned on for its team.
     mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(integrationsReady.Task));
-bus.ScriptMembers = new Yawble.Core.Scripts.MemberHosts(() => workflowRunner, () => scriptRunner);
+bus.ScriptMembers = scriptRunner;
 // A team's agents list and run its saved scripts, and its Manager proposes one, through the bus tools.
 var scriptProposals = new Yawble.Core.Scripts.ScriptProposals($"Data Source={dbPath}");
 var scriptTools = new Yawble.Core.Scripts.ScriptTools(scriptStore, scriptFolders, scriptRunner, scriptProposals);
@@ -278,7 +239,6 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
     new Yawble.Core.Monitor.StepFeed($"Data Source={dbPath}"),
     // The Monitor's code events: commits, merges and pushes the host recorded in the team repositories.
     new Yawble.Core.Monitor.CodeEvents($"Data Source={dbPath}"));
-ui.Workflows = new Yawble.Core.Ui.WorkflowsRpc(bus, workflowLibrary, workflowRuns, workflowRunner);
 // A Save refuses an integration no web API and no mailbox of that name exists for.
 Func<string, string, bool> scriptIntegrationExists = (_, name) => Yawble.Core.Scripts.ScriptChecks.IntegrationExists($"Data Source={dbPath}", name);
 ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists);
@@ -358,7 +318,7 @@ await using var integrations = new Yawble.Core.Integrations.IntegrationService($
     connections: connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),
     websites: websiteHost);
 bus.Integrations = integrations;
-integrationsReady.TrySetResult(integrations); // workflow runs waiting on an integration step go on
+integrationsReady.TrySetResult(integrations); // script runs waiting on an integration call go on
 // Network asks: a host a run's gateway refused (or an agent's request_host) waits for the person in Needs you; their answer
 // changes the policy through the policy store, with each member's layout for its checks.
 var networkAsks = new Yawble.Core.Integrations.NetworkAskService($"Data Source={dbPath}",

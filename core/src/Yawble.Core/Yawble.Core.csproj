@@ -14,7 +14,7 @@
     <PackageReference Include="Cronos" />
     <PackageReference Include="YamlDotNet" />
     <PackageReference Include="MailKit" />
-    <PackageReference Include="Jint" />
+    <PackageReference Include="Acornima" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Storage/Migrations/*.sql" LogicalName="Yawble.Core.Migrations.%(Filename)%(Extension)" />

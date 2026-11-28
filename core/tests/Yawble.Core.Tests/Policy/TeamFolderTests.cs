@@ -8,7 +8,7 @@ namespace Yawble.Core.Tests.Policy;
 /// <summary>
 /// A team's folder list (team_folders): a folder on it is in every member's effective policy, read-only or read-write,
 /// one hired later too, and never another team's; a deny still wins; every refusal writes nothing; Remove takes it away;
-/// a workflow member's file steps get the same folders. Fakes only: a temporary database and a fixed fictional Windows
+/// a script's member is granted the same folders. Fakes only: a temporary database and a fixed fictional Windows
 /// machine (PolicyFixtures: the person "alice", teams alpha and beta).
 /// </summary>
 public sealed class TeamFolderTests : IDisposable
@@ -261,10 +261,10 @@ public sealed class TeamFolderTests : IDisposable
         Assert.Empty(denied.Violations);
     }
 
-    // ------------------------------------------------------------------ workflow members
+    // ------------------------------------------------------------------ script members
 
     [Fact]
-    public void AWorkflowMembersFolders_AreItsOwnGrantsAndItsTeams_ReadOnlyOnesNotWritable()
+    public void AScriptMembersFolders_AreItsOwnGrantsAndItsTeams_ReadOnlyOnesNotWritable()
     {
         var paths = new PolicyPaths(TargetOs.Windows, @"C:\Users\alice");
         Assert.Empty(_store.ScriptMemberFolders(_dev1, paths));
@@ -289,26 +289,5 @@ public sealed class TeamFolderTests : IDisposable
         var global = _store.GetGlobal();
         _store.SaveGlobal(global with { Filesystem = global.Filesystem with { Denied = [.. global.Filesystem.Denied, @"Z:\reference"] } });
         Assert.DoesNotContain(_store.ScriptMemberFolders(_dev1, paths), f => f.Path == @"Z:\reference");
-    }
-
-    [Fact]
-    public void ATestRunsFolders_AreTheTeamsFolderList_AndNoMembersOwn()
-    {
-        var paths = new PolicyPaths(TargetOs.Windows, @"C:\Users\alice");
-        Assert.Empty(_store.TeamScriptFolders(_alpha, paths));
-
-        var own = new PolicyPatch(Filesystem: new FilesystemPatch(Readwrite: [@"Z:\own-write"]));
-        _store.SaveLoosen(_dev1, own, Layout(_dev1), _store.PreviewLoosen(_dev1, own, Layout(_dev1)));
-        Add(Sessions, "readwrite");
-        Add(@"Z:\reference", "read");
-
-        var folders = _store.TeamScriptFolders(_alpha, paths);
-        Assert.Equal(2, folders.Count);
-        Assert.Contains((Sessions, true), folders);
-        Assert.Contains((@"Z:\reference", false), folders);
-
-        var global = _store.GetGlobal();
-        _store.SaveGlobal(global with { Filesystem = global.Filesystem with { Denied = [.. global.Filesystem.Denied, @"Z:\reference"] } });
-        Assert.Equal([(Sessions, true)], _store.TeamScriptFolders(_alpha, paths));
     }
 }

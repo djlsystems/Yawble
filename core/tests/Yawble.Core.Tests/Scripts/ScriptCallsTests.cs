@@ -3,7 +3,6 @@ using Yawble.Core.Bus;
 using Yawble.Core.Integrations;
 using Yawble.Core.Scripts;
 using Yawble.Core.Tests.Bus;
-using Yawble.Core.Workflows.Actions;
 using Xunit;
 
 namespace Yawble.Core.Tests.Scripts;
@@ -282,8 +281,5 @@ public sealed class ScriptCallsTests : IDisposable
             Calls.Add((caller, integration, action, args));
             return Refuse is { } r ? throw new ScriptApiRefusedException(r) : Task.FromResult(Reply);
         }
-
-        public IReadOnlyList<string> Teams() => ["photos"];
-        public IReadOnlyList<ScriptOperation> Operations(string team) => [];
     }
 }

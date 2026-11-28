@@ -41,6 +41,10 @@ checks again, a trigger that wakes an agent only to find nothing to do.
     (`script_run`), turns on a trigger of the script (`script_trigger_set`) and sets its setting values, timeout and
     most tells per run (`script_settings_set`). A version it saves is recorded as saved by the Concierge, with who
     said yes.
+  - When a script's call of a web API fails with `needs approval: allow <action> for <team>`, it offers
+    `integration_action_allow { team, integration, action }` for exactly that action: one team rule, written with
+    the person's yes, after which that team's scripts and agents may call the action. An action that reveals or
+    changes a sign-in is never allowed, and a mailbox's operations need no rule.
   - The order: create, check, Test run, then ask before saving. After creating a script it tells the person the
     script is on the Scripts page.
   - It does not delete a script or answer a Manager's proposal, and over the Cloud Link or in a turn the person did

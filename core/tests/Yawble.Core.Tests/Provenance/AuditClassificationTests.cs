@@ -140,13 +140,12 @@ public class AuditClassificationTests
         "skills.delete",
         "skills.restore",
         "skills.save",
-        // The workflow library, schemas, Test run and workflow members.
-        "schemas.import", "schemas.save", "workflows.delete", "workflows.import", "workflows.memberAdd", "workflows.memberResetVariable", "workflows.memberUpdate",
-        "workflows.save", "workflows.testRun", "workflows.setSettings", "workflows.cancelRun",
         // Scripts: a new one, a saved version, a restore, a run from the editor, a stop, its settings, a delete, a copy
         // for another team, one made from a file, and the answer to a Manager's proposal.
         "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete",
         "scripts.copy", "scripts.import", "scripts.proposalAnswer",
+        // Settings > Scripts: whether a script's tell may go to another team.
+        "scripts.setAppSettings",
         // The code concierge: a message to it (a turn that edits the working files), a stop, an undo, and its agent.
         "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
         "tasks.approve",

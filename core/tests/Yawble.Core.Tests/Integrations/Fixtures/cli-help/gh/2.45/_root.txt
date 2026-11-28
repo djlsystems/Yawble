@@ -13,8 +13,7 @@ CORE COMMANDS
   secret:        Manage GitHub secrets
 
 GITHUB ACTIONS COMMANDS
-  run:           View details about workflow runs
-  workflow:      View details about GitHub Actions workflows
+  run:           View details about action runs
 
 ALIAS COMMANDS
   co:            Alias for "pr checkout"

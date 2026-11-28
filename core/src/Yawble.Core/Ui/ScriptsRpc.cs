@@ -18,13 +18,13 @@ public sealed class ScriptsRpc
 {
     public static readonly string[] Reads =
         ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet", "scripts.starters", "scripts.export", "scripts.proposals",
-            "scripts.codeChat"];
+            "scripts.codeChat", "scripts.appSettings"];
 
     public static readonly string[] Changes =
     [
         "scripts.create", "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop",
         "scripts.settings", "scripts.delete", "scripts.newFolder", "scripts.copy", "scripts.import", "scripts.proposalAnswer",
-        "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
+        "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent", "scripts.setAppSettings",
     ];
 
     /// <summary>Calls that change a script's working files: refused while a turn of its code concierge runs (the files are the turn's).</summary>
@@ -117,6 +117,8 @@ public sealed class ScriptsRpc
                 "scripts.codeStop" => new JsonObject { ["stopped"] = TheCode.Stop(Long(p, "id")) },
                 "scripts.codeUndo" => TheCode.Undo(Script(p)),
                 "scripts.codeAgent" => TheCode.SetAgent(Script(p), Str(p, "cli")),
+                "scripts.appSettings" => AppSettings(),
+                "scripts.setAppSettings" => SetAppSettings(p),
                 _ => throw new RpcException("unknown_method", $"there is no method {method}"),
             };
         }
@@ -137,6 +139,19 @@ public sealed class ScriptsRpc
     /// by itself. A call of <see cref="WithThePersonsYes"/> by the Concierge or a paired program passes when it carries the
     /// person's yes to it (the actor's ApprovedBy).
     /// </summary>
+    /// <summary>Settings > Scripts: { tellOtherTeams } (whether a script's tell may go to another team).</summary>
+    private JsonObject AppSettings() => new() { ["tellOtherTeams"] = _store.TellOtherTeams() };
+
+    private JsonObject SetAppSettings(JsonObject? p)
+    {
+        if (p?["tellOtherTeams"] is not null)
+        {
+            if (p["tellOtherTeams"] is not JsonValue v || !v.TryGetValue<bool>(out var on)) throw new RpcException("bad_params", "tellOtherTeams is true or false");
+            _store.SetTellOtherTeams(on);
+        }
+        return AppSettings();
+    }
+
     private static Provenance.Actor PersonOnly(string method)
     {
         var who = Provenance.Actor.Current ?? Provenance.Actor.Window;

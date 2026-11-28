@@ -7,7 +7,6 @@ using Yawble.Core.Concierge;
 using Yawble.Core.Ipc;
 using Yawble.Core.Provenance;
 using Yawble.Core.Scripts;
-using Yawble.Core.Workflows;
 
 namespace Yawble.Core.Companion;
 
@@ -70,8 +69,6 @@ public sealed partial class CompanionService(
     private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    /// <summary>The workflow and schema tools, onto the app's workflows.* / schemas.* calls.</summary>
-    private readonly WorkflowTools _workflows = new(bus, route);
     /// <summary>The script tools, onto the scripts and the app's scripts.* / triggers.* calls.</summary>
     private readonly ScriptChatTools _scripts = new(bus, route);
     private readonly ConfirmationBook _book = new(clock);
@@ -133,7 +130,7 @@ public sealed partial class CompanionService(
     private sealed record Prepared(string? Immediate, string Plan, string? ListKey, string? Bound);
 
     /// <summary>The arguments that name what a call acts on (its team, repository and branch, or its item, and the name it acts on).</summary>
-    private static readonly string[] TargetArguments = ["branch", "item", "card", "name", "member", "pr", "fix", "deliverable", "backup", "task", "workflow", "script", "id",
+    private static readonly string[] TargetArguments = ["branch", "item", "card", "name", "member", "pr", "fix", "deliverable", "backup", "task", "script", "id",
         // integration_action_allow's own target, so allowing two actions are two requests, not one replacing the other.
         "integration", "action"];
 
@@ -213,8 +210,7 @@ public sealed partial class CompanionService(
         using var acting = Actor.Use(actor);
         try
         {
-            var result = WorkflowTools.Handles(tool) ? await WorkflowCallAsync(client, tool, args, needs.Value, ct)
-                : ScriptChatTools.Handles(tool) ? await ScriptCallAsync(client, tool, args, needs.Value, ct)
+            var result = ScriptChatTools.Handles(tool) ? await ScriptCallAsync(client, tool, args, needs.Value, ct)
                 : needs == CompanionLevel.Destructive ? await RequestAsync(client, tool, args, ct) : await ReadOrActAsync(client, tool, args, ct);
             return result with { Text = needs == CompanionLevel.Destructive ? RequestSafe(result.Text) : ClientSafe(result.Text) };
         }
@@ -268,24 +264,8 @@ public sealed partial class CompanionService(
     }
 
     /// <summary>
-    /// A workflow tool. A call the person must say yes to (adding a workflow member, a workflow's first live run on a team)
-    /// becomes a request with the plan <see cref="WorkflowTools.YesNeededAsync"/> gives, bound to its key: approved, it runs
-    /// only if the same call still means the same thing, else it is a new request. Every other call runs now (a dry run, a
-    /// later live run, a build or a check); acts and live runs are audited.
-    /// </summary>
-    private async Task<CompanionResult> WorkflowCallAsync(CompanionClient client, string tool, JsonObject args, CompanionLevel needs, CancellationToken ct)
-    {
-        args.Remove("confirm"); // a client never supplies a yes
-        if (WorkflowTools.ApprovalOf(tool) != WorkflowToolApproval.None && await _workflows.YesNeededAsync(tool, args, ct) is { } yes)
-            return await RequestAsync(client, tool, args, ct, yes);
-        var text = await _workflows.CallAsync(tool, args, ct);
-        if (needs != CompanionLevel.Read) audit.Record(Actor.ExternalClient(client.Name), "companion." + tool, SafeParams(args), "ok");
-        return new CompanionResult(text, false);
-    }
-
-    /// <summary>
     /// A script tool. A call the person must say yes to (creating a script, a save that has something to save, a live run,
-    /// a trigger turned on, a change of settings) becomes a request with the plan <see cref="ScriptChatTools.YesNeededAsync"/>
+    /// a trigger turned on, a change of settings, an API action to allow) becomes a request with the plan <see cref="ScriptChatTools.YesNeededAsync"/>
     /// gives, bound to its key: approved, it runs only if the same call still means the same thing (the same working files
     /// for a save), else it is a new request. Every other call runs now (a read, a working-file change, a Test run, a
     /// trigger saved off); changes are audited.
@@ -294,15 +274,15 @@ public sealed partial class CompanionService(
     {
         args.Remove("confirm"); // a client never supplies a yes
         if (await _scripts.YesNeededAsync(tool, args, ct) is { } yes)
-            return await RequestAsync(client, tool, args, ct, new WorkflowToolYes(yes.Plan, yes.Key));
+            return await RequestAsync(client, tool, args, ct, yes);
         var text = await _scripts.CallAsync(tool, args, ct);
         if (needs != CompanionLevel.Read) audit.Record(Actor.ExternalClient(client.Name), "companion." + tool, SafeParams(args), "ok");
         return new CompanionResult(text, false);
     }
 
     /// <summary>A destructive call: never run now. The exact plan becomes a request the window approves or denies.</summary>
-    /// <param name="yes">For a workflow or script tool: the plan and key its call needs a yes for.</param>
-    private async Task<CompanionResult> RequestAsync(CompanionClient client, string tool, JsonObject args, CancellationToken ct, WorkflowToolYes? yes = null)
+    /// <param name="yes">For a script tool: the plan and key its call needs a yes for.</param>
+    private async Task<CompanionResult> RequestAsync(CompanionClient client, string tool, JsonObject args, CancellationToken ct, ScriptToolYes? yes = null)
     {
         var name = client.Name;
         args.Remove("confirm"); // a client never supplies a yes
@@ -346,16 +326,6 @@ public sealed partial class CompanionService(
         Changed();
         return new CompanionResult($"NOT DONE: waiting for the person's approval in the Yawble window (request {id}): {request.Plan}", false, id);
     }
-
-    /// <summary>
-    /// For an approved workflow request: the new request when the same call now needs a yes to something else (the workflow's
-    /// runnable version moved, the team's name points elsewhere); null when it still means what was shown, or needs no yes now
-    /// (a live run happened since, so this is no longer the first).
-    /// </summary>
-    private async Task<Request?> WorkflowChangedAsync(Request r, CancellationToken ct) =>
-        await _workflows.YesNeededAsync(r.Tool, r.Args, ct) is { } yes && yes.Key != r.Bound
-            ? new Request(NewId("r"), r.ClientId, r.Client, r.Tool, r.Args.DeepClone().AsObject(), RequestSafe(yes.Plan), null, yes.Key, r.Conversation, Now)
-            : null;
 
     /// <summary>
     /// For an approved script request: the new request when the same call now needs a yes to something else (the working
@@ -605,7 +575,7 @@ public sealed partial class CompanionService(
         {
             using (Actor.Use(actor))
             {
-                if ((WorkflowTools.Handles(r.Tool) ? await WorkflowChangedAsync(r, ct) : ScriptChatTools.Handles(r.Tool) ? await ScriptChangedAsync(r, ct) : null) is { } changed)
+                if ((ScriptChatTools.Handles(r.Tool) ? await ScriptChangedAsync(r, ct) : null) is { } changed)
                 {
                     // What was shown is not what the call would do now: approving the old plan must not run it. Shown again instead.
                     next = changed;
@@ -759,7 +729,6 @@ public sealed partial class CompanionService(
     /// <param name="token">For a list: the token issued at this approval.</param>
     private async Task<(string Text, bool IsError)> ExecuteAsync(Request r, string? token, ConciergeTurn turn, Actor actor, CancellationToken ct)
     {
-        if (WorkflowTools.Handles(r.Tool)) return (await _workflows.CallAsync(r.Tool, r.Args.DeepClone().AsObject(), ct), false);
         // Under the approved actor: the scripts.* calls pass only with the person's approval it carries.
         if (ScriptChatTools.Handles(r.Tool)) return (await _scripts.CallAsync(r.Tool, r.Args.DeepClone().AsObject(), ct), false);
         switch (r.Tool)

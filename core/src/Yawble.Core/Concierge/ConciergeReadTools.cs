@@ -898,9 +898,9 @@ public sealed class ConciergeReadTools(
             ("team", "string", "Only this team (optional).", false), ("days", "integer", "How many days back (default 7, at most 365).", false));
         yield return Tool("doctor", "The app's health check (the list in Settings > Health): database, disk, sandbox, agent CLIs, Cloud Link, Connections, teams, logs; each OK, warning or failing, with its detail and the fixes it offers. Reads only; doctor_fix runs a fix when the person asks.");
         yield return Tool("backup_now", "Makes a backup of the app's database now (not over the Cloud Link). The person restores in Settings > General; you cannot restore.");
-        yield return Tool("skills_list", "The skills you can load: procedures for work you do now and then (e.g. 'workflows': building, checking, test-running and setting up workflows). Reads only.");
-        yield return Tool("skills_get", "Loads one skill's text (see skills_list). Load 'workflows' before you build, check, test-run, fix or add a workflow, or set up its Connections.",
-            ("name", "string", "The skill's name, e.g. workflows.", true));
+        yield return Tool("skills_list", "The skills you can load: procedures for work you do now and then (e.g. 'scripts': writing, checking, test-running and saving a team's scripts). Reads only.");
+        yield return Tool("skills_get", "Loads one skill's text (see skills_list). Load 'scripts' before you write, fix, run or propose a script.",
+            ("name", "string", "The skill's name, e.g. scripts.", true));
     }
 
     private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)

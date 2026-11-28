@@ -199,6 +199,21 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
         return list;
     }
 
+    // ------------------------------------------------------------------ the app's script settings (app_defaults)
+
+    public const string TellOtherTeamsKey = "scripts.tellOtherTeams";
+
+    /// <summary>Settings > Scripts: whether a script's tell may go to another team (on unless the person turned it off).</summary>
+    public bool TellOtherTeams() =>
+        Scalar<string?>("SELECT value FROM app_defaults WHERE key = $k;", ("$k", TellOtherTeamsKey)) is not { } v
+        || !string.Equals(v.Trim(), "false", StringComparison.OrdinalIgnoreCase);
+
+    public void SetTellOtherTeams(bool on) =>
+        Execute("""
+            INSERT INTO app_defaults (key, value, updated_at) VALUES ($k, $v, $t)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
+            """, ("$k", TellOtherTeamsKey), ("$v", on ? "true" : "false"), ("$t", Now()));
+
     // ------------------------------------------------------------------ folder fires that wait for a run to end (app_defaults)
 
     /// <summary>A script's waiting folder fires are kept under this key and the script's id, so they outlive the app closing.</summary>

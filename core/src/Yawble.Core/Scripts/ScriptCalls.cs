@@ -6,9 +6,6 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Integrations;
 using Yawble.Core.Ops;
-using Yawble.Core.Workflows.Actions;
-using Yawble.Core.Workflows.Language;
-using Yawble.Core.Workflows.Running;
 
 namespace Yawble.Core.Scripts;
 
@@ -130,7 +127,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
             var instruction = $"From the script {script.Name} of {script.Team} (script run {run.RunId}). "
                 + (wait ? "The script waits for this deliverable to end and reads its closing summary." : "The script goes on without waiting.")
                 + "\n\n" + text
-                + (copies.Count > 0 ? "\n\n" + WorkflowTell.AttachmentsText(copies) : "")
+                + (copies.Count > 0 ? "\n\n" + AttachmentsText(copies) : "")
                 + (shape is null ? "" : "\n\n" + ReplyInstruction(shape));
             var extra = new JsonObject { ["script"] = new JsonObject { ["script"] = script.Key, ["team"] = script.Team, ["member"] = script.Member, ["run"] = run.RunId, ["wait"] = wait } };
             try { deliverable = (await bus.TellAsync(team, member, instruction, extra, ct)).Deliverable; }
@@ -305,7 +302,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         var operation = Text(args, "operation") ?? throw new ScriptRefusal("call(operation, args) needs the operation's name");
         var callArgs = args["args"] as JsonObject ?? [];
         // A Test run is a dry run to the integrations: a read is made, a changing call is not sent.
-        var caller = new Yawble.Core.Integrations.ScriptCaller(script.Team, script.Member, "script run " + run.RunId, DryRun: run.Test);
+        var caller = new Yawble.Core.Integrations.ScriptCaller(script.Team, script.Member, run.RunId, DryRun: run.Test);
         if (await IsMailboxAsync(name, ct)) return await MailboxAsync(run, caller, name, operation, callArgs, ct);
         if (api is null) throw new ScriptRefusal("integrations are not available on this computer");
         ScriptApiResult result;
@@ -348,6 +345,27 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         }
         return result.Value;
     }
+
+    /// <summary>The instruction's closing lines naming the attached copies (in the team's documents) for the agent to open.</summary>
+    internal static string AttachmentsText(IReadOnlyList<string> copies)
+    {
+        if (copies.Count == 0) return "";
+        var sb = new System.Text.StringBuilder(copies.Count == 1
+            ? "The script attached a file, copied into the team's documents. Open it with your file-reading tool:"
+            : $"The script attached {copies.Count} files, copied into the team's documents. Open each with your file-reading tool:");
+        foreach (var c in copies) sb.Append("\n- ").Append(c).Append(IsHeif(c) ? $" ({HeifNote})" : "");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Whether a file is a HEIC/HEIF image (by its extension). These are attached as they are: .NET has no HEIF decoder, and
+    /// Windows decodes HEIF only with the optional HEIF and HEVC extensions from the Store. The instruction says so.
+    /// </summary>
+    internal static bool IsHeif(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".heic" or ".heif" or ".hif";
+
+    /// <summary>What the instruction adds after a HEIC/HEIF attachment.</summary>
+    internal const string HeifNote = "a HEIC/HEIF image, copied as it is (not converted to JPEG); an agent's image tools may not open it";
 
     /// <summary>JSON as a person reads it in a log (no escapes for + or non-ASCII letters).</summary>
     private static readonly JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
