@@ -14,7 +14,7 @@ import { teamState } from './teamState';
 // stored remote theme (theme.ts) is neither read nor written in embed mode.
 
 /** The screens a place opens (Sidebar.vue's View, less Settings, which is not in the sidebar's places). */
-export type EmbedView = 'concierge' | 'goals' | 'documents' | 'backlog' | 'deliverables' | 'teams' | 'board' | 'monitor' | 'workflows';
+export type EmbedView = 'concierge' | 'goals' | 'documents' | 'backlog' | 'deliverables' | 'teams' | 'board' | 'monitor';
 
 /** True when the page was opened with embed=1 (the cloud's frame). */
 export function isEmbed(search: string = typeof location !== 'undefined' ? location.search : ''): boolean {
@@ -60,7 +60,6 @@ const PLACES: readonly { id: EmbedPlaceId; label: string; icon: EmbedIcon }[] = 
   { id: 'deliverables', label: 'Deliverables', icon: 'deliverables' },
   { id: 'backlog', label: 'Backlog', icon: 'backlog' },
   { id: 'board', label: 'Kanban board', icon: 'kanban' },
-  { id: 'workflows', label: 'Workflows', icon: 'workflows' },
   { id: 'documents', label: 'Documents', icon: 'documents' },
   { id: 'monitor', label: 'Monitor', icon: 'monitor' },
   { id: 'logs', label: 'Logs', icon: 'logs' },

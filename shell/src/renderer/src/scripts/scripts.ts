@@ -1,6 +1,16 @@
 // Scripts as the window reads them (the core's scripts.* calls, Ui/ScriptsRpc.cs), and what the designer works out
 // itself: the files as a tree, script.json as a form, setting values by type, a Test run's sample input.
 import { ref } from 'vue';
+import type { YawbleApi } from '../../../shared/api';
+
+/** Settings > Scripts: what applies to every script. tellOtherTeams: a tell may name another team (on by default). */
+export interface ScriptsAppSettings { tellOtherTeams: boolean }
+
+/** The core's app settings for scripts: read them (scripts.appSettings), and set what is given (scripts.setAppSettings). */
+export const scriptsSettingsApi = (api: YawbleApi) => ({
+  get: () => api.call<ScriptsAppSettings>('scripts.appSettings'),
+  set: (settings: ScriptsAppSettings) => api.call<ScriptsAppSettings>('scripts.setAppSettings', { ...settings }),
+});
 
 export interface ScriptRun {
   id: number; scriptId: number; startedBy: string;

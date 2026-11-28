@@ -1,15 +1,11 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
 import type { LogColumn, LogPage, LogPrunePreview, LogSourceInfo, LogWho, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 import LoadingNote from './LoadingNote.vue';
 import { useNarrow } from '../narrowScreen';
-import { workflowsApi } from '../workflows/api';
-import type { RunDetail } from '../workflows/types';
-// Loaded when a run is opened: the run view brings the flowchart library with it.
-const WorkflowRunView = defineAsyncComponent(() => import('./workflows/WorkflowRunView.vue').then((m) => m.default));
 
 /**
  * Logs: every log the app keeps, one at a time, as a table that filters, sorts and loads pages as it scrolls. On this
@@ -241,24 +237,6 @@ function when(iso: string): string {
 
 function memberLabel(key: string) { return key.slice(key.indexOf('/') + 1); }
 
-// ------------------------------------------------------------------ a workflow run's view (Workflow runs)
-
-/** The Workflow runs log: its 'run' column is the workflow run's id, which opens that run's view. */
-const runLinks = computed(() => sourceId.value === 'workflows' && columns.value.some((c) => c.key === 'run'));
-function runIdOf(row: LogPage['rows'][number], c: LogColumn): number | null {
-  if (!runLinks.value || c.key !== 'run') return null;
-  const id = Number(row[c.key]);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
-const runView = ref<RunDetail | null>(null);
-const runError = ref<string | null>(null);
-async function openRun(id: number) {
-  runError.value = null;
-  try { runView.value = await workflowsApi(props.api).run(id); }
-  catch (e) { runError.value = errorText(e); }
-}
-watch(sourceId, () => { runView.value = null; runError.value = null; });
-
 // ------------------------------------------------------------------ prune and retention (this computer only)
 
 const ages = [7, 14, 30, 90, 180, 365];
@@ -440,12 +418,7 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
         <template v-if="total !== null">{{ total.toLocaleString() }} {{ total === 1 ? 'entry' : 'entries' }}<template v-if="rows.length < total">, {{ rows.length.toLocaleString() }} shown</template></template>
       </p>
 
-      <p v-if="runError" class="error small" data-test="logs-run-error">{{ runError }}</p>
-      <section v-if="runView" class="run" data-test="logs-run">
-        <div class="row"><button type="button" class="ghost" data-test="logs-run-back" @click="runView = null">← Workflow runs</button></div>
-        <WorkflowRunView :run="runView" :api="api" />
-      </section>
-      <div v-show="!runView" ref="scroller" class="scroll" data-test="logs-scroll" @scroll.passive="onScroll">
+      <div ref="scroller" class="scroll" data-test="logs-scroll" @scroll.passive="onScroll">
         <div :id="phoneToolsId" class="phone-tools" data-test="logs-phone-tools"></div>
         <template v-if="phone">
           <ol class="cards" data-test="logs-cards">
@@ -457,9 +430,7 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
                   <template v-if="open === String(r._id) || cell(r, c)">
                     <dt>{{ c.label }}</dt>
                     <dd :class="c.kind">
-                      <button v-if="runIdOf(r, c)" type="button" class="link" :data-test="`logs-run-link-${runIdOf(r, c)}`" :aria-label="`Open workflow run ${runIdOf(r, c)}`"
-                        @click.stop="openRun(runIdOf(r, c)!)" @keydown.enter.stop>{{ cell(r, c) }}</button>
-                      <template v-else>{{ open === String(r._id) ? (r[c.key] ?? '') : cell(r, c) }}</template>
+                      {{ open === String(r._id) ? (r[c.key] ?? '') : cell(r, c) }}
                     </dd>
                   </template>
                 </template>
@@ -481,9 +452,7 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
             <template v-for="r in rows" :key="String(r._id)">
               <tr class="entry" :class="{ open: open === String(r._id) }" data-test="logs-row" @click="open = open === String(r._id) ? null : String(r._id)">
                 <td v-for="c in columns" :key="c.key" :class="c.kind" :title="r[c.key] === null ? '' : String(r[c.key])">
-                  <button v-if="runIdOf(r, c)" type="button" class="link" :data-test="`logs-run-link-${runIdOf(r, c)}`" :aria-label="`Open workflow run ${runIdOf(r, c)}`"
-                    @click.stop="openRun(runIdOf(r, c)!)">{{ cell(r, c) }}</button>
-                  <template v-else>{{ cell(r, c) }}</template>
+                  {{ cell(r, c) }}
                 </td>
               </tr>
               <tr v-if="open === String(r._id)" class="detail" data-test="logs-detail">
@@ -516,8 +485,6 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
 .bar button.on { background: var(--hover); }
 /* Prune… and Retention… are the bar's own buttons at desktop width (the wrapper takes no box); on a phone, the ⋯ menu. */
 .actions { display: contents; }
-.run { flex: 1 1 0; min-height: 0; overflow: auto; }
-button.link { background: none; border: 0; padding: 0; color: var(--accent, inherit); text-decoration: underline; cursor: pointer; font: inherit; }
 .filters label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .filters select { max-width: 220px; }
 .about { margin: 0; }

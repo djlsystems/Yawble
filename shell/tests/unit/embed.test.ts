@@ -70,7 +70,7 @@ describe('buildNav: the sidebar as data', () => {
     expect(nav.places.map((p) => [p.id, p.label, p.icon])).toEqual([
       ['newChat', 'New chat', 'newChat'], ['concierge', 'Concierge', 'concierge'], ['teams', 'Teams', 'teams'], ['goals', 'Goals', 'goals'],
       ['deliverables', 'Deliverables', 'deliverables'], ['backlog', 'Backlog', 'backlog'], ['board', 'Kanban board', 'kanban'],
-      ['workflows', 'Workflows', 'workflows'], ['documents', 'Documents', 'documents'], ['monitor', 'Monitor', 'monitor'], ['logs', 'Logs', 'logs'],
+      ['documents', 'Documents', 'documents'], ['monitor', 'Monitor', 'monitor'], ['logs', 'Logs', 'logs'],
 
     ]);
     expect(EMBED_PLACE_IDS).toEqual(nav.places.map((p) => p.id));
@@ -104,7 +104,7 @@ describe('buildNav: the sidebar as data', () => {
     expect(badge(buildNav({ ...base(), openDeliverables: undefined }), 'deliverables')).toBeNull();
   });
   it('the active place is the view; New chat, Logs and Settings never light a place', () => {
-    for (const v of ['concierge', 'teams', 'goals', 'backlog', 'deliverables', 'board', 'documents', 'monitor', 'workflows']) {
+    for (const v of ['concierge', 'teams', 'goals', 'backlog', 'deliverables', 'board', 'documents', 'monitor']) {
       expect(buildNav({ ...base(), view: v }).places.filter((p) => p.active).map((p) => p.id)).toEqual([v]);
     }
     expect(buildNav({ ...base(), view: 'settings' }).places.some((p) => p.active)).toBe(false);
@@ -205,7 +205,7 @@ describe('navigate does what the same sidebar click does', () => {
   const s = base();
   const cases: [string, unknown, (w: ReturnType<typeof mount>) => Promise<void>][] = [
     ['newChat', { kind: 'place', id: 'newChat' }, async (w) => { await w.get('[data-test=new-chat]').trigger('click'); }],
-    ...(['concierge', 'teams', 'goals', 'backlog', 'deliverables', 'board', 'documents', 'monitor', 'workflows'] as const).map((v) =>
+    ...(['concierge', 'teams', 'goals', 'backlog', 'deliverables', 'board', 'documents', 'monitor'] as const).map((v) =>
       [v, { kind: 'place', id: v }, async (w: ReturnType<typeof mount>) => { await w.get(`[data-test=nav-${v}]`).trigger('click'); }] as [string, unknown, (w: ReturnType<typeof mount>) => Promise<void>]),
     ['logs', { kind: 'place', id: 'logs' }, async (w) => { await w.get('[data-test=nav-logs]').trigger('click'); }],
     ['team', { kind: 'team', id: 2 }, async (w) => { await w.findAll('[data-test=team-item]')[1].trigger('click'); }],

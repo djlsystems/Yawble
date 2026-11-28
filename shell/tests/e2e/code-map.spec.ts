@@ -2,7 +2,7 @@
 // phone-remote fake core (remote.html, tests/e2e/phone). The fake serves monitor.messages, monitor.steps and
 // monitor.codeEvents (the core's wire shape: CodeEvent.ToJson) from a feed the test grows while the page polls.
 //
-// The wall is a canvas, so the spec reads what the scene draws: an init workflow wraps the monitor canvas's 2D context
+// The wall is a canvas, so the spec reads what the scene draws: an init script wraps the monitor canvas's 2D context
 // and keeps the last frames' arcs, paths and texts (world coordinates and the transform). A file node is a filled arc of
 // radius 3.6 (times its pop) in its touch's colour, a confirmed file wears a ring at 5.8, a file two members touched a
 // double ring (7.8 and 9.8, ink); a folder is a gradient glow of radius 16 + heat * 18 with its label in hsl(205 - heat*175);

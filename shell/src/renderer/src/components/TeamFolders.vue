@@ -109,7 +109,7 @@ defineExpose({ load });
   <div class="team-folders" :class="{ phone }" data-test="team-folders">
     <h4>The team's folders</h4>
     <p class="muted small" data-test="team-folders-about">
-      Folders on this computer, outside the team's own folders, that every member of {{ teamName }} may use: agents and workflows alike, from their next run, members hired later too.
+      Folders on this computer, outside the team's own folders, that every member of {{ teamName }} may use: agents and scripts alike, from their next run, members hired later too.
       Read-only lets them read the files; read-write lets them change them as well.
     </p>
     <p v-if="error" class="error small" role="alert" data-test="team-folders-error">{{ error }}</p>

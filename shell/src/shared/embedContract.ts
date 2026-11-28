@@ -7,14 +7,14 @@
 export const EMBED_VERSION = 1;
 
 /** The short icon keys: the cloud draws its own icon for a key it knows. */
-export type EmbedIcon = 'newChat' | 'concierge' | 'teams' | 'goals' | 'backlog' | 'deliverables' | 'kanban' | 'documents' | 'monitor' | 'workflows' | 'logs';
+export type EmbedIcon = 'newChat' | 'concierge' | 'teams' | 'goals' | 'backlog' | 'deliverables' | 'kanban' | 'documents' | 'monitor' | 'logs';
 
 /**
- * The places, in Sidebar.vue's order: New chat, Concierge, Teams, Goals, Deliverables, Backlog, Kanban board, Workflows, Documents, Monitor, Logs.
+ * The places, in Sidebar.vue's order: New chat, Concierge, Teams, Goals, Deliverables, Backlog, Kanban board, Documents, Monitor, Logs.
  * No Terminal and no Help: an agent's terminal is in its pane on the team page (and its output is never sent up), and the
  * version and help links are in Settings, which the cloud's own settings button opens.
  */
-export type EmbedPlaceId = 'newChat' | 'concierge' | 'teams' | 'goals' | 'backlog' | 'deliverables' | 'board' | 'documents' | 'monitor' | 'workflows' | 'logs';
+export type EmbedPlaceId = 'newChat' | 'concierge' | 'teams' | 'goals' | 'backlog' | 'deliverables' | 'board' | 'documents' | 'monitor' | 'logs';
 
 export interface EmbedPlace {
   id: EmbedPlaceId;
