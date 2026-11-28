@@ -179,7 +179,9 @@ const triggerLabel = (t: string) => (t.startsWith('trigger:') ? `trigger ${t.sli
 .title strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; }
 .title .small-btn { margin-left: auto; }
 .title .edit ~ .small-btn { margin-left: 0; }
-.editor-sheet { position: fixed; inset: 0; z-index: 50; background: var(--surface); padding: 12px 16px; overflow: auto; box-sizing: border-box;
+/* The sheet starts below the window's own title bar, which stays free to drag the window and keeps its controls; and
+   it is no part of the drag area, so a click on its top row (the back link, Check, Save) reaches it. */
+.editor-sheet { position: fixed; inset: 0; top: calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px)); -webkit-app-region: no-drag; z-index: 50; background: var(--surface); padding: 12px 16px; overflow: auto; box-sizing: border-box;
   display: flex; flex-direction: column; }
 .trig { border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; background: var(--chip); color: var(--ok); font: inherit; font-size: 11.5px; }
 .trig:hover { text-decoration: underline; }
