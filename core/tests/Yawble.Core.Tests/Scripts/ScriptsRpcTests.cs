@@ -152,6 +152,30 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TellingOtherTeams_IsOnUntilThePersonTurnsItOff_AndAVisitorOnlyReadsIt()
+    {
+        Assert.True((await Call("scripts.appSettings"))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.True(_store.TellOtherTeams());
+
+        Assert.False((await Call("scripts.setAppSettings", new JsonObject { ["tellOtherTeams"] = false }))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.False(_store.TellOtherTeams());
+        Assert.False(new ScriptStore(_db.ConnectionString).TellOtherTeams()); // kept in the database
+        Assert.False((await Call("scripts.appSettings"))["tellOtherTeams"]!.GetValue<bool>());
+
+        // Nothing given changes nothing; a value that is not true or false is refused.
+        Assert.False((await Call("scripts.setAppSettings", []))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["tellOtherTeams"] = "yes" }))).Code);
+
+        using (Actor.Use(Actor.CloudViewer("visitor@example.test", "read")))
+        {
+            Assert.False((await Call("scripts.appSettings"))["tellOtherTeams"]!.GetValue<bool>());
+            await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["tellOtherTeams"] = true }));
+        }
+        Assert.True((await Call("scripts.setAppSettings", new JsonObject { ["tellOtherTeams"] = true }))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.True(_store.TellOtherTeams());
+    }
+
+    [Fact]
     public async Task OnlyThePerson_ChangesSavesOrRunsAScript_AnyoneReads()
     {
         var id = await NewScript();
