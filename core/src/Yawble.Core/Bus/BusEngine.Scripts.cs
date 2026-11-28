@@ -28,4 +28,7 @@ public sealed partial class BusEngine
 {
     /// <summary>The scripts' tools for agents (set by the app); null: the script tools are refused as unavailable.</summary>
     public IScriptTools? Scripts { get; set; }
+
+    /// <summary>What the Concierge's and a paired program's script tools work on (set by the app); null: those tools are refused as unavailable.</summary>
+    public Yawble.Core.Scripts.ScriptServices? ScriptServices { get; set; }
 }

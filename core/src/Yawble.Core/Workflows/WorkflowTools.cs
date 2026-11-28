@@ -148,7 +148,10 @@ public sealed class WorkflowTools(BusEngine bus, Func<string, JsonObject?, Cance
     ];
 
     /// <summary>workflow_trigger_set's schedule: triggers.save's fields, by kind.</summary>
-    private static Param ScheduleParam()
+    private static Param ScheduleParam() => new("schedule", ScheduleSchema(), true);
+
+    /// <summary>A trigger's schedule as a tool parameter's JSON Schema (script_trigger_set takes the same one).</summary>
+    internal static JsonObject ScheduleSchema()
     {
         static JsonObject F(string type, string description) => new() { ["type"] = type, ["description"] = description };
         var properties = new JsonObject
@@ -165,14 +168,14 @@ public sealed class WorkflowTools(BusEngine bus, Func<string, JsonObject?, Cance
             ["quietSec"] = F("integer", "folder: how long a change must stay still before it fires (0 to 3600, default 10)."),
             ["fireOn"] = F("string", "folder: added (default for a new trigger), added-or-changed or any."),
         };
-        return new Param("schedule", new JsonObject
+        return new JsonObject
         {
             ["type"] = "object",
             ["description"] = "When it fires, in triggers.save's fields: kind and the fields that kind takes.",
             ["properties"] = properties,
             ["required"] = new JsonArray("kind"),
             ["additionalProperties"] = false,
-        }, true);
+        };
     }
 
     /// <summary>
@@ -360,16 +363,7 @@ public sealed class WorkflowTools(BusEngine bus, Func<string, JsonObject?, Cance
         }
 
         var schedule = Obj(args, "schedule") ?? throw new ArgumentException("'schedule' is required: an object with kind and the fields that kind takes");
-        var save = new JsonObject();
-        foreach (var (field, value) in schedule)
-        {
-            if (!ScheduleFields.Contains(field))
-                throw new ArgumentException($"'schedule' has no field '{field}'. Its fields: {string.Join(", ", ScheduleFields)}");
-            if (value is null) continue;
-            save[field] = field is "intervalSec" or "quietSec"
-                ? Long(schedule, field) ?? throw new ArgumentException($"schedule.{field} must be a whole number")
-                : value is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new ArgumentException($"schedule.{field} must be text");
-        }
+        var save = ScheduleSave(schedule);
         if (id is { } saveId) save["id"] = saveId;
         save["memberId"] = card.Member.Id;
         save["name"] = Required(args, "name").Trim();
@@ -398,6 +392,22 @@ public sealed class WorkflowTools(BusEngine bus, Func<string, JsonObject?, Cance
         return new TriggerPlan(team, member, save, draft, existing, needsYes, when, plan, bound);
     }
 
+    /// <summary>A schedule argument as triggers.save's parameters: its known fields, each of its own type. An unknown field is refused.</summary>
+    internal static JsonObject ScheduleSave(JsonObject schedule)
+    {
+        var save = new JsonObject();
+        foreach (var (field, value) in schedule)
+        {
+            if (!ScheduleFields.Contains(field))
+                throw new ArgumentException($"'schedule' has no field '{field}'. Its fields: {string.Join(", ", ScheduleFields)}");
+            if (value is null) continue;
+            save[field] = field is "intervalSec" or "quietSec"
+                ? Long(schedule, field) ?? throw new ArgumentException($"schedule.{field} must be a whole number")
+                : value is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new ArgumentException($"schedule.{field} must be text");
+        }
+        return save;
+    }
+
     private async Task<string> TriggerSetAsync(JsonObject args, CancellationToken ct)
     {
         var t = await TriggerPlanAsync(args, ct);
@@ -409,7 +419,7 @@ public sealed class WorkflowTools(BusEngine bus, Func<string, JsonObject?, Cance
     }
 
     /// <summary>A schedule as compared for "its schedule changes": only the fields its kind reads, trimmed as the bus stores them.</summary>
-    private static string ScheduleKey(Triggers.TriggerSchedule s, string? eventName, Triggers.FolderWatch? watch, Triggers.FolderWatch? before)
+    internal static string ScheduleKey(Triggers.TriggerSchedule s, string? eventName, Triggers.FolderWatch? watch, Triggers.FolderWatch? before)
     {
         var at = s.FireAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
         return s.Kind switch
@@ -428,7 +438,7 @@ public sealed class WorkflowTools(BusEngine bus, Func<string, JsonObject?, Cance
     }
 
     /// <summary>When a trigger fires, in plain words: "every 15 minutes", the cron text, the time of a once, the event or the folder.</summary>
-    private static string When(TriggerDraft d)
+    internal static string When(TriggerDraft d)
     {
         var s = d.Schedule;
         var start = s.FireAt is { } from ? $", starting {from.UtcDateTime:yyyy-MM-dd HH:mm} UTC" : "";

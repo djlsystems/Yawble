@@ -10,6 +10,7 @@ namespace Yawble.Core.Ui;
 /// Scripts over IPC (UiRpc hands every "scripts." method here): the list, a script's files, Save and its versions,
 /// runs and their output. A script is changed, saved, run and stopped only by the person (the window, or a full-access
 /// Cloud Link viewer): never by an agent, the Concierge, a trigger or a paired program. A Visitor may call the reads.
+/// The Concierge's and a paired program's script tools call <see cref="WithThePersonsYes"/> for the person, each call after the person's yes to it.
 /// </summary>
 public sealed class ScriptsRpc
 {
@@ -83,7 +84,7 @@ public sealed class ScriptsRpc
     {
         try
         {
-            if (Changes.Contains(method)) PersonOnly();
+            if (Changes.Contains(method)) PersonOnly(method);
             return method switch
             {
                 "scripts.list" => new JsonArray([.. _store.List(OptLong(p, "teamId")).Select(s => (JsonNode?)ScriptJson(s))]),
@@ -116,19 +117,29 @@ public sealed class ScriptsRpc
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new RpcException("failed", e.Message); }
     }
 
-    /// <summary>The person at the window or a full Cloud Link viewer: never an agent, the Concierge, a trigger or a paired program.</summary>
-    private static Provenance.Actor PersonOnly()
+    /// <summary>What a script tool of the Concierge or of a paired program calls once the person said yes to that exact call (Scripts/ScriptChatTools.cs).</summary>
+    public static readonly string[] WithThePersonsYes = ["scripts.create", "scripts.save", "scripts.settings"];
+
+    /// <summary>
+    /// The person at the window or a full Cloud Link viewer: never an agent, a trigger, or the Concierge or a paired program
+    /// by itself. A call of <see cref="WithThePersonsYes"/> by the Concierge or a paired program passes when it carries the
+    /// person's yes to it (the actor's ApprovedBy).
+    /// </summary>
+    private static Provenance.Actor PersonOnly(string method)
     {
         var who = Provenance.Actor.Current ?? Provenance.Actor.Window;
+        if (who is { Via: Provenance.Actor.Concierge or Provenance.Actor.External, ApprovedBy: not null } && WithThePersonsYes.Contains(method)) return who;
         if (who.Via is not (Provenance.Actor.App or Provenance.Actor.Cloud) || who.ReadOnly)
             throw new RpcException("refused", "a script is changed, saved and run by the person, on the Scripts page");
         return who;
     }
 
-    /// <summary>Who saves, for the version's record: the person at this computer, or the cloud account.</summary>
+    /// <summary>Who saves, for the version's record: the person at this computer, the cloud account, or the Concierge (or a paired program) with who said yes.</summary>
     private static ScriptSaver Saver()
     {
         var who = Provenance.Actor.Current ?? Provenance.Actor.Window;
+        if (who is { Via: Provenance.Actor.Concierge or Provenance.Actor.External, ApprovedBy: { } yes })
+            return new ScriptSaver("concierge", who.Client is { } program ? $"{yes} (asked by {program})" : yes);
         return who.Via == Provenance.Actor.Cloud ? new ScriptSaver("cloud", who.User ?? "a cloud viewer") : new ScriptSaver("person", who.User ?? Provenance.Actor.LocalUser);
     }
 
