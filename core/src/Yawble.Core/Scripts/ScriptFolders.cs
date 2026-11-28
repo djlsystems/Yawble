@@ -92,14 +92,52 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         return File.ReadAllText(full);
     }
 
-    public void Write(long teamId, string key, string path, string text)
+    public void Write(long teamId, string key, string path, string text) => WriteBytes(teamId, key, path, new System.Text.UTF8Encoding(false).GetBytes(text));
+
+    /// <summary>Writes a file's content as it is (a file that is not text too), under the same rules as <see cref="Write"/>.</summary>
+    public void WriteBytes(long teamId, string key, string path, byte[] content)
     {
         var full = Resolve(teamId, key, path);
-        if (System.Text.Encoding.UTF8.GetByteCount(text) > MaxFileBytes) throw new ScriptProblem($"{path} would be larger than 1 MB", path);
+        if (content.Length > MaxFileBytes) throw new ScriptProblem($"{path} would be larger than 1 MB", path);
         if (!File.Exists(full) && Files(teamId, key).Count(f => !f.Folder) >= MaxFiles) throw new ScriptProblem($"a script holds at most {MaxFiles} files");
         if (Directory.Exists(full)) throw new ScriptProblem($"{path} is a folder", path);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        File.WriteAllText(full, text);
+        File.WriteAllBytes(full, content);
+    }
+
+    /// <summary>
+    /// Where the app keeps what belongs to a script's code concierge (the working files as they were before a turn):
+    /// beside the scripts, never inside a script's folder, so none of it is a file or a version of the script.
+    /// </summary>
+    public string CodeFolderOf(long teamId, string key)
+    {
+        FolderOf(teamId, key);
+        return Path.Combine(root, ".code", teamId.ToString(CultureInfo.InvariantCulture), key);
+    }
+
+    /// <summary>Copies every working file and folder into <paramref name="to"/> (emptied first): no .git, no links.</summary>
+    public void CopyWorkingFiles(long teamId, string key, string to)
+    {
+        ScriptWorkingCopy.Empty(to);
+        ScriptWorkingCopy.CopyTree(FolderOf(teamId, key), to);
+    }
+
+    /// <summary>
+    /// Puts the working files back exactly as <paramref name="from"/> holds them (a copy <see cref="CopyWorkingFiles"/>
+    /// made): what is there is removed, the saved versions stay. Nothing is saved.
+    /// </summary>
+    public void PutBackWorkingFiles(long teamId, string key, string from)
+    {
+        var folder = FolderOf(teamId, key);
+        if (!Directory.Exists(from)) throw new ScriptProblem("the earlier files are not kept any more");
+        foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
+        {
+            if (Path.GetFileName(entry).Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+            if (Directory.Exists(entry) && !PathLinks.IsLink(entry)) Directory.Delete(entry, recursive: true);
+            else if (Directory.Exists(entry)) Directory.Delete(entry);
+            else File.Delete(entry);
+        }
+        ScriptWorkingCopy.CopyTree(from, folder);
     }
 
     public void MakeFolder(long teamId, string key, string path) => Directory.CreateDirectory(Resolve(teamId, key, path));
@@ -213,6 +251,7 @@ public sealed partial class ScriptFolders(string root, HostGit git)
     public void Delete(long teamId, string key)
     {
         var folder = FolderOf(teamId, key);
+        ScriptWorkingCopy.Remove(CodeFolderOf(teamId, key));
         if (!Directory.Exists(folder)) return;
         // git marks its object files read-only, which a plain recursive delete refuses on Windows.
         foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
