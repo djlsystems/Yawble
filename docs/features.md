@@ -998,17 +998,46 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
 
 - **Node.js** is your own install (version 22 or later), like git. A run without it fails with that reason; the
   Scripts page and the editor work without it.
-- **The Scripts page** (sidebar) lists every team's scripts with how the last run went. **New script** asks for the
-  team and a name, and makes a script with a starter `main.js` you can run at once.
+- **The Scripts page** (sidebar) lists every team's scripts with how the last run went.
+  - **New script** asks for the team, a name and what to start from: a blank script, or a starter (watch a folder,
+    poll a page, ask an agent about each new item, a daily report). A starter declares the settings it reads; set
+    them in the script's Settings.
+  - **Import…** makes a new script of the team you pick from an exported script file. It arrives as working files,
+    not saved: nothing runs it until you read it and press Save, and Save checks it like any other script.
 - **A script's tile** on its team's page shows its last run and opens it on the Scripts page.
-- **The editor**: the script's files on the left, the open file in the middle, the run's output below it.
-  - What you type is written to the script's working files as you go.
+- **The designer** opens when you pick a script: its files on the left, the open file in the middle, the run's output
+  below it. The header has **← Scripts**, the team and the script's name, **Run**, **Test run**, **Stop**,
+  **History**, **Save** and a **⋯** menu with **Settings**, **Copy to another team**, **Export** and **Delete**.
+  The header says when the script is not saved yet, has unsaved changes, or is running.
+  - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
+    (up to 1 MB each); each row has Rename and Delete. A new file's path starts in the folder of the open file,
+    and an upload goes there. Renaming to a path in another folder moves the file.
+  - **The editor** colours JavaScript and JSON, numbers the lines and finds text with Ctrl+F (Cmd+F on a Mac). What
+    you type is written to the script's working files as you go.
+  - **`script.json` opens as a form**: the name, what the script does, the main file, what may start it, the
+    settings it declares (name, type, label, default) and the integrations it calls. **Edit as text** shows the
+    file itself.
   - **Save** checks the files and saves them as a version. It refuses a JavaScript file that does not parse, a
     `script.json` that does not read, a main file that is not there and an integration the team does not have, each
-    with a link to its file and line. Every version records who saved it and from where.
-  - **Run** runs the working files for real. **Test run** runs them with tells and changing integration calls
-    simulated; what the script itself writes to files is written for real. **Stop** ends a going run.
-  - The output arrives as the script prints. A failed run names its error, with a link to the file and line.
+    with a link to its file and line; the editor marks the line. Every version records who saved it and from where.
+  - **History** lists the saved versions, newest first: when, who saved it and from where (at this computer, or from
+    the cloud view), and which files changed. **Restore** asks first, then puts the working files back as that
+    version. It changes the working files only: the saved version stays what runs until you press Save.
+  - **Run** runs the working files for real. **Stop** ends a going run.
+  - **Test run** first asks what to run it on: a sample of what starts it (you, a folder change with file names, a
+    tell with its text, a timed trigger, or your own JSON), setting values for this run only, and a made-up reply for
+    each agent of the team. Tells and integration calls that change something are simulated; what the script itself
+    writes to files or runs as commands is real.
+  - **The output** arrives as the script prints. A failed run names its error, with a link to the file and line. A
+    list shows earlier runs. Drag the bar between the editor and the output to resize it.
+  - **Settings** holds a value for each setting the script declares, a timeout in minutes (empty: none) and the most
+    tells one run may send.
+  - **Copy to another team** makes the saved version a new script and member of the team you pick. Nothing links the
+    two afterwards. A copy that names an integration the other team does not have is copied as working files, not
+    saved, and the page says what is missing.
+  - **Export** saves the saved version as one `.yawble-script.json` file, without its history. Files that are not
+    text are left out, and the page names them.
+  - **On a phone** the designer shows one pane at a time (Files, Editor, Output), with a switcher above.
 - **What runs a script**: a trigger aimed at it, a tell to it, or you from the editor. A trigger or a tell runs the
   last saved version, never the working files, and nothing until the script is saved once.
 - **One run at a time** per script. A trigger that fires while it runs is recorded as skipped; a folder trigger's
@@ -1019,8 +1048,8 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
 - **After the app restarts**, a run a trigger or a tell started begins again from the top (at most three times in a
   row); a run from the editor does not. A script keeps its place with saved values.
 - **Three failed runs in a row** put one decision in Needs you.
-- **`script.json`** names the script, its main file (`main.js` unless it says otherwise), the settings it declares
-  and the integrations it calls.
+- **`script.json`** names the script, its main file (`main.js` unless it says otherwise), the trigger kinds it
+  accepts, the settings it declares and the integrations it calls.
 - **The `yawble` module** is what a script reaches the app through:
 
   | In a script | What it does |
@@ -1042,8 +1071,8 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
     second one is made.
 - A script's files and network are plain Node.js, under the team's folders and its network allow list.
-- Only you change, save, run or delete a script, from the window. Agents, the Concierge and a Visitor on the Cloud
-  Link cannot; a Visitor can read scripts and their runs.
+- Only you change, save, run, copy, export, import or delete a script, from the window. Agents, the Concierge and a
+  Visitor on the Cloud Link cannot; a Visitor can read scripts, their versions and their runs.
 
 ## Companion
 
