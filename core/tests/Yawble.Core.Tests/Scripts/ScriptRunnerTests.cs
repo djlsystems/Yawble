@@ -276,6 +276,41 @@ public sealed class ScriptRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task FolderFiresThatWaitedWhenTheAppClosed_RunAtTheNextStart()
+    {
+        var script = await Script("logger");
+        var started = new TaskCompletionSource();
+        _launcher.Run = async (_, ct) =>
+        {
+            started.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
+            return FakeLauncher.Done(RunEnd.Interrupted, exit: null, reason: "interrupted");
+        };
+        var closing = Runner();
+        closing.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\p", ["a.jpg"], [], []), queueWhileBusy: true);
+        await started.Task.WaitAsync(Ct);
+        Assert.Equal("queued", closing.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\p", ["b.jpg"], [], []), queueWhileBusy: true).Outcome);
+        Assert.Equal("queued", closing.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\p", ["c.jpg"], [], []), queueWhileBusy: true).Outcome);
+        await closing.StopAsync();
+        Assert.NotNull(_store.FolderQueue(script.Id));
+
+        // The next start: the cut-off run starts again, and the waiting changes follow as one run.
+        var added = new List<string[]>();
+        _launcher.Run = async (request, _) =>
+        {
+            var trigger = (await Ask(request, "run.start"))["trigger"]!;
+            lock (added) added.Add([.. trigger["added"]!.AsArray().Select(n => n!.GetValue<string>())]);
+            return FakeLauncher.Done(RunEnd.Completed);
+        };
+        var next = Runner();
+        next.ResumeInterrupted();
+        await next.WhenIdleAsync();
+        Assert.Equal([["a.jpg"], ["b.jpg", "c.jpg"]], added);
+        Assert.Null(_store.FolderQueue(script.Id));
+        Assert.Empty(_store.ScriptsWithFolderQueue());
+    }
+
+    [Fact]
     public async Task ThreeFailuresInARow_OpenOneDecision_AndASuccessStartsTheCountAgain()
     {
         var script = await Script("logger");

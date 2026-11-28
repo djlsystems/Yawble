@@ -79,7 +79,8 @@ public sealed record ScriptRunOptions(bool Test = false, bool Working = false, J
 ///
 /// - What starts a run: a trigger aimed at the script's member, a tell to it, an agent of its team, or the person.
 /// - One run per script at a time. A start while one goes is recorded as a skipped run; a folder trigger's fire is
-///   queued instead, its file lists merged, and one run starts with them when the going run ends.
+///   queued instead, its file lists merged, and one run starts with them when the going run ends. What waits is kept,
+///   so it runs at the next start when the app closed meanwhile.
 /// - At most <c>limit</c> runs go at once, apart from the agents' run limit; later ones wait their turn.
 /// - A run has no timeout unless its script has one; time spent waiting on an agent or on the person does not count.
 /// - A trigger, tell or agent run cut off by the app closing starts again from the top at the next start, at most
@@ -207,7 +208,9 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
             {
                 if (queueFolderChange is { } change)
                 {
-                    _queued[scriptId] = WorkflowFolderQueue.Merge(_queued.GetValueOrDefault(scriptId) ?? [], change.Source, change.Payload, _log);
+                    var waiting = WorkflowFolderQueue.Merge(_queued.GetValueOrDefault(scriptId) ?? [], change.Source, change.Payload, _log);
+                    _queued[scriptId] = waiting;
+                    _store.SetFolderQueue(scriptId, WorkflowFolderQueue.ToJson(waiting)); // kept, so the app closing does not lose them
                     return new ScriptStart(false, null, null, Queued: true);
                 }
                 var skipped = _store.StartRun(scriptId, startedBy, input, script.SavedCommit, options.Test, options.Working,
@@ -264,6 +267,15 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
             }
             _store.EndRun(run.Id, ScriptRunStatus.Interrupted, null, "the app closed while this run was going; it starts again from the top");
             if (Start(run.ScriptId, run.StartedBy, run.Input, restarts: run.Restarts + 1, restartOf: run.Id) is { Started: true, RunId: { } id }) started.Add(id);
+        }
+        // Folder fires that waited for a run when the app closed: they run now (after the run that starts again, if one does).
+        foreach (var scriptId in _store.ScriptsWithFolderQueue())
+        {
+            var waiting = WorkflowFolderQueue.FromJson(_store.FolderQueue(scriptId));
+            _store.SetFolderQueue(scriptId, null);
+            foreach (var entry in waiting)
+                if (Start(scriptId, entry.Source, TriggerInput(entry.Payload()), queueFolderChange: (entry.Source, entry.Payload())) is { Started: true, RunId: { } id })
+                    started.Add(id);
         }
         return started;
     }
@@ -351,6 +363,7 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
             live.Dispose();
             if (!leftGoing)
             {
+                _store.SetFolderQueue(script.Id, null);
                 RunChanged?.Invoke(runId);
                 if (!options.Test && !options.Working) await AfterRunAsync(script, status);
                 foreach (var entry in queued ?? [])

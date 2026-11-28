@@ -199,6 +199,40 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
         return list;
     }
 
+    // ------------------------------------------------------------------ folder fires that wait for a run to end (app_defaults)
+
+    /// <summary>A script's waiting folder fires are kept under this key and the script's id, so they outlive the app closing.</summary>
+    public const string FolderQueueKeyPrefix = "scripts.folderQueue.";
+
+    /// <summary>The script's waiting folder fires as JSON (Workflows.Running.WorkflowFolderQueue); null when none wait.</summary>
+    public string? FolderQueue(long scriptId) =>
+        Scalar<string?>("SELECT value FROM app_defaults WHERE key = $k;", ("$k", FolderQueueKeyPrefix + scriptId.ToString(CultureInfo.InvariantCulture)));
+
+    /// <summary>Keeps the script's waiting folder fires; null forgets them.</summary>
+    public void SetFolderQueue(long scriptId, string? json)
+    {
+        var key = FolderQueueKeyPrefix + scriptId.ToString(CultureInfo.InvariantCulture);
+        if (json is null) Execute("DELETE FROM app_defaults WHERE key = $k;", ("$k", key));
+        else Execute("""
+            INSERT INTO app_defaults (key, value, updated_at) VALUES ($k, $v, $t)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
+            """, ("$k", key), ("$v", json), ("$t", Now()));
+    }
+
+    /// <summary>The scripts that have folder fires waiting.</summary>
+    public IReadOnlyList<long> ScriptsWithFolderQueue()
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT key FROM app_defaults WHERE key LIKE $p ORDER BY key;";
+        cmd.Parameters.AddWithValue("$p", FolderQueueKeyPrefix + "%");
+        using var r = cmd.ExecuteReader();
+        var ids = new List<long>();
+        while (r.Read())
+            if (long.TryParse(r.GetString(0)[FolderQueueKeyPrefix.Length..], NumberStyles.None, CultureInfo.InvariantCulture, out var id)) ids.Add(id);
+        return ids;
+    }
+
     // ------------------------------------------------------------------ plumbing
 
     private string Now() => _clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
