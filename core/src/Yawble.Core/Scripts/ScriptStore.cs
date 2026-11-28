@@ -1,0 +1,256 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+
+namespace Yawble.Core.Scripts;
+
+/// <summary>A script as the database lists it: an index of its folder (<see cref="ScriptFolders"/> holds the files).</summary>
+public sealed record ScriptRow(long Id, long TeamId, string Team, string Key, string Name, string Description, long MemberId, string Member,
+    string? SavedCommit, int? TimeoutMin, int MaxTells, string CreatedAt, string UpdatedAt);
+
+/// <summary>One run of a script.</summary>
+/// <param name="StartedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person" or "test".</param>
+/// <param name="Commit">The saved version it ran; null with <paramref name="Working"/> (the working files).</param>
+public sealed record ScriptRunRow(long Id, long ScriptId, string StartedBy, JsonNode? Input, string Status, int? ExitCode, string? Reason,
+    JsonNode? Result, string? Commit, bool Test, bool Working, int Restarts, string StartedAt, string? EndedAt, string Log);
+
+/// <summary>A waiting tell a run sent: its place in the run, what it asked (the fingerprint) and the deliverable it opened.</summary>
+public sealed record ScriptTellRow(long RunId, int Ordinal, string Fingerprint, long Deliverable, string Team, string Member);
+
+public static class ScriptRunStatus
+{
+    public const string Running = "running", Succeeded = "succeeded", Failed = "failed", Stopped = "stopped",
+        TimedOut = "timed_out", Interrupted = "interrupted", Skipped = "skipped";
+}
+
+/// <summary>The scripts, their runs, their saved values and their runs' waiting tells (migration 0065).</summary>
+public sealed class ScriptStore(string connectionString, TimeProvider? clock = null)
+{
+    /// <summary>A run's log keeps its last part: this many characters.</summary>
+    public const int LogLimit = 256 * 1024;
+
+    /// <summary>The largest result (<c>output()</c>) or saved value a run may store, as JSON text.</summary>
+    public const int ValueLimit = 64 * 1024;
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    private const string ScriptColumns =
+        "s.id, s.team_id, t.name, s.key, s.name, s.description, s.member_id, m.name, s.saved_commit, s.timeout_min, s.max_tells, s.created_at, s.updated_at";
+    private const string ScriptFrom = "FROM scripts s JOIN teams t ON t.id = s.team_id JOIN members m ON m.id = s.member_id";
+    private const string RunColumns =
+        "id, script_id, started_by, input, status, exit_code, reason, result, commit_sha, test, working, restarts, started_at, ended_at, log";
+
+    // ------------------------------------------------------------------ scripts
+
+    public ScriptRow Add(long teamId, string key, string name, string description, long memberId)
+    {
+        var now = Now();
+        var id = Scalar<long>("""
+            INSERT INTO scripts (team_id, key, name, description, member_id, created_at, updated_at)
+            VALUES ($t, $k, $n, $d, $m, $now, $now) RETURNING id;
+            """, ("$t", teamId), ("$k", key), ("$n", name), ("$d", description), ("$m", memberId), ("$now", now));
+        Execute("UPDATE members SET kind = 'script' WHERE id = $m;", ("$m", memberId));
+        return Get(id)!;
+    }
+
+    public ScriptRow? Get(long id) => Scripts("WHERE s.id = $a", ("$a", id)).SingleOrDefault();
+
+    public ScriptRow? Find(long teamId, string key) => Scripts("WHERE s.team_id = $a AND s.key = $b", ("$a", teamId), ("$b", key)).SingleOrDefault();
+
+    public ScriptRow? OfMember(long memberId) => Scripts("WHERE s.member_id = $a", ("$a", memberId)).SingleOrDefault();
+
+    public IReadOnlyList<ScriptRow> List(long? teamId = null) =>
+        teamId is { } t ? Scripts("WHERE s.team_id = $a ORDER BY s.name COLLATE NOCASE", ("$a", t)) : Scripts("ORDER BY t.name COLLATE NOCASE, s.name COLLATE NOCASE");
+
+    public bool IsScriptMember(long memberId) => Scalar<long>("SELECT COUNT(*) FROM scripts WHERE member_id = $m;", ("$m", memberId)) > 0;
+
+    public void Describe(long id, string name, string description) =>
+        Execute("UPDATE scripts SET name = $n, description = $d, updated_at = $now WHERE id = $i;", ("$n", name), ("$d", description), ("$now", Now()), ("$i", id));
+
+    public void Saved(long id, string commit) =>
+        Execute("UPDATE scripts SET saved_commit = $c, updated_at = $now WHERE id = $i;", ("$c", commit), ("$now", Now()), ("$i", id));
+
+    public void Limits(long id, int? timeoutMin, int maxTells) =>
+        Execute("UPDATE scripts SET timeout_min = $t, max_tells = $m, updated_at = $now WHERE id = $i;",
+            ("$t", (object?)timeoutMin ?? DBNull.Value), ("$m", maxTells), ("$now", Now()), ("$i", id));
+
+    /// <summary>Deletes the script's rows (runs, saved values). Its member row is the caller's to delete.</summary>
+    public void Delete(long id) => Execute("DELETE FROM scripts WHERE id = $i;", ("$i", id));
+
+    /// <summary>The script member's setting values (members.settings, a JSON object); empty when none are set.</summary>
+    public JsonObject Settings(long memberId)
+    {
+        var text = Scalar<string?>("SELECT settings FROM members WHERE id = $m;", ("$m", memberId));
+        return text is { Length: > 0 } && JsonNode.Parse(text) is JsonObject o ? o : [];
+    }
+
+    public void SetSettings(long memberId, JsonObject values) =>
+        Execute("UPDATE members SET settings = $s WHERE id = $m;", ("$s", values.ToJsonString()), ("$m", memberId));
+
+    // ------------------------------------------------------------------ runs
+
+    public long StartRun(long scriptId, string startedBy, JsonNode? input, string? commit, bool test, bool working, int restarts = 0,
+        string status = ScriptRunStatus.Running, string? reason = null)
+    {
+        var ended = status == ScriptRunStatus.Running ? null : Now();
+        return Scalar<long>("""
+            INSERT INTO script_runs (script_id, started_by, input, status, reason, commit_sha, test, working, restarts, started_at, ended_at)
+            VALUES ($s, $by, $in, $st, $r, $c, $t, $w, $n, $now, $end) RETURNING id;
+            """, ("$s", scriptId), ("$by", startedBy), ("$in", (object?)input?.ToJsonString() ?? DBNull.Value), ("$st", status),
+            ("$r", (object?)reason ?? DBNull.Value), ("$c", (object?)commit ?? DBNull.Value), ("$t", test ? 1 : 0), ("$w", working ? 1 : 0),
+            ("$n", restarts), ("$now", Now()), ("$end", (object?)ended ?? DBNull.Value));
+    }
+
+    /// <summary>Adds to the run's log, keeping its last <see cref="LogLimit"/> characters.</summary>
+    public void AppendLog(long runId, string text)
+    {
+        if (text.Length == 0) return;
+        Execute("UPDATE script_runs SET log = substr(log || $t, -$n) WHERE id = $i;", ("$t", text), ("$n", LogLimit), ("$i", runId));
+    }
+
+    /// <summary>The run's result (<c>output()</c>); throws <see cref="ArgumentException"/> over <see cref="ValueLimit"/>.</summary>
+    public void SetResult(long runId, JsonNode? result)
+    {
+        var text = result?.ToJsonString();
+        if (text is { Length: > ValueLimit }) throw new ArgumentException($"the result is larger than {ValueLimit / 1024} KB");
+        Execute("UPDATE script_runs SET result = $r WHERE id = $i;", ("$r", (object?)text ?? DBNull.Value), ("$i", runId));
+    }
+
+    public void EndRun(long runId, string status, int? exitCode, string? reason) =>
+        Execute("UPDATE script_runs SET status = $s, exit_code = $e, reason = $r, ended_at = $now WHERE id = $i;",
+            ("$s", status), ("$e", (object?)exitCode ?? DBNull.Value), ("$r", (object?)reason ?? DBNull.Value), ("$now", Now()), ("$i", runId));
+
+    public ScriptRunRow? Run(long runId) => Runs($"SELECT {RunColumns} FROM script_runs WHERE id = $a", ("$a", runId)).SingleOrDefault();
+
+    /// <summary>The latest runs, newest first: of one script, or of all.</summary>
+    public IReadOnlyList<ScriptRunRow> Runs(long? scriptId, int limit) => scriptId is { } s
+        ? Runs($"SELECT {RunColumns} FROM script_runs WHERE script_id = $a ORDER BY id DESC LIMIT $b", ("$a", s), ("$b", limit))
+        : Runs($"SELECT {RunColumns} FROM script_runs ORDER BY id DESC LIMIT $a", ("$a", limit));
+
+    public IReadOnlyList<ScriptRunRow> RunningRuns() => Runs($"SELECT {RunColumns} FROM script_runs WHERE status = 'running' ORDER BY id");
+
+    /// <summary>How many of the script's latest runs failed or timed out in a row. Test runs, skipped and stopped runs do not count either way.</summary>
+    public int FailuresInARow(long scriptId)
+    {
+        var count = 0;
+        foreach (var run in Runs($"SELECT {RunColumns} FROM script_runs WHERE script_id = $a AND test = 0 AND working = 0 ORDER BY id DESC LIMIT 20", ("$a", scriptId)))
+        {
+            if (run.Status is ScriptRunStatus.Failed or ScriptRunStatus.TimedOut) count++;
+            else if (run.Status == ScriptRunStatus.Succeeded) break;
+        }
+        return count;
+    }
+
+    public long? FailureDecision(long scriptId) => Scalar<long?>("SELECT failure_decision_seq FROM scripts WHERE id = $i;", ("$i", scriptId));
+
+    public void SetFailureDecision(long scriptId, long? seq) =>
+        Execute("UPDATE scripts SET failure_decision_seq = $s WHERE id = $i;", ("$s", (object?)seq ?? DBNull.Value), ("$i", scriptId));
+
+    // ------------------------------------------------------------------ saved values
+
+    public IReadOnlyDictionary<string, JsonNode?> SavedAll(long scriptId, bool test)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT name, value FROM script_saved WHERE script_id = $s AND test = $t ORDER BY name;";
+        cmd.Parameters.AddWithValue("$s", scriptId);
+        cmd.Parameters.AddWithValue("$t", test ? 1 : 0);
+        using var r = cmd.ExecuteReader();
+        var all = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+        while (r.Read()) all[r.GetString(0)] = JsonNode.Parse(r.GetString(1));
+        return all;
+    }
+
+    /// <summary>Stores a saved value (null removes it); throws <see cref="ArgumentException"/> for a bad name or over <see cref="ValueLimit"/>.</summary>
+    public void SavedSet(long scriptId, string name, JsonNode? value, bool test)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 200) throw new ArgumentException("a saved value needs a name of at most 200 characters");
+        if (value is null)
+        {
+            Execute("DELETE FROM script_saved WHERE script_id = $s AND test = $t AND name = $n;", ("$s", scriptId), ("$t", test ? 1 : 0), ("$n", name));
+            return;
+        }
+        var text = value.ToJsonString();
+        if (text.Length > ValueLimit) throw new ArgumentException($"the saved value '{name}' is larger than {ValueLimit / 1024} KB");
+        Execute("""
+            INSERT INTO script_saved (script_id, test, name, value) VALUES ($s, $t, $n, $v)
+            ON CONFLICT (script_id, test, name) DO UPDATE SET value = excluded.value;
+            """, ("$s", scriptId), ("$t", test ? 1 : 0), ("$n", name), ("$v", text));
+    }
+
+    /// <summary>Forgets a Test run's own saved values (each Test run starts from none).</summary>
+    public void SavedClearTest(long scriptId) => Execute("DELETE FROM script_saved WHERE script_id = $s AND test = 1;", ("$s", scriptId));
+
+    // ------------------------------------------------------------------ waiting tells
+
+    public void TellSent(long runId, int ordinal, string fingerprint, long deliverable, string team, string member) =>
+        Execute("INSERT INTO script_tells (run_id, ordinal, fingerprint, deliverable, team, member) VALUES ($r, $o, $f, $d, $t, $m);",
+            ("$r", runId), ("$o", ordinal), ("$f", fingerprint), ("$d", deliverable), ("$t", team), ("$m", member));
+
+    public IReadOnlyList<ScriptTellRow> TellsOf(long runId)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT run_id, ordinal, fingerprint, deliverable, team, member FROM script_tells WHERE run_id = $r ORDER BY ordinal;";
+        cmd.Parameters.AddWithValue("$r", runId);
+        using var r = cmd.ExecuteReader();
+        var list = new List<ScriptTellRow>();
+        while (r.Read()) list.Add(new ScriptTellRow(r.GetInt64(0), r.GetInt32(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.GetString(5)));
+        return list;
+    }
+
+    // ------------------------------------------------------------------ plumbing
+
+    private string Now() => _clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+
+    private List<ScriptRow> Scripts(string tail, params (string, object)[] args)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = $"SELECT {ScriptColumns} {ScriptFrom} {tail};";
+        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        using var r = cmd.ExecuteReader();
+        var list = new List<ScriptRow>();
+        while (r.Read())
+            list.Add(new ScriptRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetInt64(6), r.GetString(7),
+                r.IsDBNull(8) ? null : r.GetString(8), r.IsDBNull(9) ? null : r.GetInt32(9), r.GetInt32(10), r.GetString(11), r.GetString(12)));
+        return list;
+    }
+
+    private List<ScriptRunRow> Runs(string sql, params (string, object)[] args)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql + ";";
+        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        using var r = cmd.ExecuteReader();
+        var list = new List<ScriptRunRow>();
+        while (r.Read())
+            list.Add(new ScriptRunRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.IsDBNull(3) ? null : JsonNode.Parse(r.GetString(3)), r.GetString(4),
+                r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)),
+                r.IsDBNull(8) ? null : r.GetString(8), r.GetInt64(9) != 0, r.GetInt64(10) != 0, r.GetInt32(11), r.GetString(12),
+                r.IsDBNull(13) ? null : r.GetString(13), r.GetString(14)));
+        return list;
+    }
+
+    private void Execute(string sql, params (string, object)[] args)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        cmd.ExecuteNonQuery();
+    }
+
+    private T? Scalar<T>(string sql, params (string, object)[] args)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        var value = cmd.ExecuteScalar();
+        if (value is null or DBNull) return default;
+        var type = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
+        return (T)Convert.ChangeType(value, type, CultureInfo.InvariantCulture);
+    }
+}
