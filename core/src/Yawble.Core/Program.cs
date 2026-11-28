@@ -220,6 +220,8 @@ scriptRunner = new Yawble.Core.Scripts.ScriptRunner(scriptStore, scriptFolders,
     new Yawble.Core.Scripts.NodeProgram(), () => 4, Path.Combine(scriptsRoot, ".runs"), log: line => Console.Error.WriteLine($"scripts: {line}"))
 {
     Decisions = new Yawble.Core.Scripts.BusScriptDecisions(bus),
+    // A script's member has a clone of its team's repositories, like an agent member.
+    Repos = bus.Repos is { } scriptRepos ? new Yawble.Core.Scripts.TeamScriptRepos(scriptRepos) : null,
 };
 string? TeamDocumentsOf(string team) => bus.Repos is { } docsOf ? new Yawble.Core.Teams.TeamDocuments(docsOf).Root(team) : null;
 scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts.BusScriptTells(bus), scriptStore,

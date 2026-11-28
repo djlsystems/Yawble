@@ -31,6 +31,40 @@ public sealed class SandboxScriptLauncher(SandboxLauncher launcher) : IScriptLau
     }
 }
 
+/// <summary>
+/// A script member's clone of its team's repositories, as an agent member has one: made or brought up to date before a
+/// run, and what the run committed brought into the team repository after it. The team repositories in the app; tests fake it.
+/// </summary>
+public interface IScriptRepos
+{
+    /// <summary>Throws when the clone cannot be made ready (the run then fails with the reason and opens no sandbox).</summary>
+    Task PrepareAsync(ScriptRow script, CancellationToken ct);
+
+    /// <summary>Null when the run's commits are in the team repository (or there were none); else why they are not.</summary>
+    Task<string?> BringBackAsync(ScriptRow script, CancellationToken ct);
+}
+
+/// <summary>The app's team repositories as <see cref="IScriptRepos"/>: the same steps as around an agent's run (Teams.TeamRepoRunner).</summary>
+public sealed class TeamScriptRepos(Teams.TeamRepos repos) : IScriptRepos
+{
+    private static MemberRef Member(ScriptRow s) => new(s.MemberId, s.TeamId, s.Team, s.Member, MemberRole.Member);
+
+    public async Task PrepareAsync(ScriptRow script, CancellationToken ct) => await repos.PrepareAsync(Member(script), ct);
+
+    public async Task<string?> BringBackAsync(ScriptRow script, CancellationToken ct)
+    {
+        try
+        {
+            await repos.CheckAndScrubAsync(Member(script), ct);
+            if ((await repos.FetchBackAsync(Member(script), ct)).Error is { } error) return error;
+            // The app publishes, as after an agent's run; a failed push is reported and never fails the run.
+            await repos.PublishAsync(Member(script), ct);
+            return null;
+        }
+        catch (Exception e) when (e is Teams.GitException or IOException or UnauthorizedAccessException) { return e.Message; }
+    }
+}
+
 /// <summary>What asking for a run did: started (its run), or not (a skipped or failed run recorded with the reason, or queued).</summary>
 public sealed record ScriptStart(bool Started, long? RunId, string? Reason, bool Queued = false);
 
@@ -94,6 +128,9 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
     public IScriptCalls? Calls { get; set; }
 
     public IWorkflowDecisions? Decisions { get; set; }
+
+    /// <summary>The script members' clones of their teams' repositories; null: a run has no clone (its working folder is empty).</summary>
+    public IScriptRepos? Repos { get; set; }
 
     /// <summary>A run's output as it arrives (run id, text).</summary>
     public event Action<long, string>? Output;
@@ -250,11 +287,14 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
         string? reason = null;
         int? exitCode = null;
         var leftGoing = false;
+        var prepared = false;
         try
         {
             haveSlot = await TakeSlotAsync(runId, live);
             if (options.Test) _store.SavedClearTest(script.Id);
             await _folders.ExportAsync(script.TeamId, script.Key, options.Working ? null : script.SavedCommit, export, live.Token);
+            if (Repos is { } clones) await clones.PrepareAsync(script, live.Token);
+            prepared = true;
             var manifest = ScriptManifest.Parse(File.ReadAllText(Path.Combine(export, ScriptManifest.File)));
             var settings = manifest.Effective(Merged(_store.Settings(script.MemberId), options.Settings));
             var context = new ScriptRunContext(runId, script, input, settings, options.Test, options.TellReplies, restartOf);
@@ -275,11 +315,19 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
                     _ => (ScriptRunStatus.Failed, outcome.Reason ?? outcome.End.ToString()),
                 };
             (status, reason) = ended;
+            // What the run committed in its clone goes into the team repository, as after an agent's run. Work that could
+            // not be brought in fails a run that otherwise succeeded, with the reason.
+            if (prepared && Repos is { } repos && outcome.End != RunEnd.StartFailed && !_stopping.IsCancellationRequested
+                && await repos.BringBackAsync(script, CancellationToken.None) is { } notIn)
+            {
+                OnText(live, $"\n[yawble] the script's branch was not brought into the team repository: {notIn}\n");
+                if (status == ScriptRunStatus.Succeeded) (status, reason) = (ScriptRunStatus.Failed, "its branch was not brought into the team repository: " + notIn);
+            }
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { status = ScriptRunStatus.Interrupted; reason = "the app closed while this run was going"; }
         catch (OperationCanceledException) { status = live.Ended ?? ScriptRunStatus.Stopped; reason = AskedReason(status, script); }
         catch (ScriptProblem e) { reason = e.Message; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Teams.GitException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Teams.GitException or InvalidOperationException or ArgumentException)
         {
             reason = "the run could not be prepared: " + e.Message;
         }

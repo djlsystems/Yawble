@@ -321,7 +321,66 @@ public sealed class ScriptRunnerTests : IDisposable
         Assert.Equal("event", ScriptRunner.TriggerInput(WorkflowPayloads.EventItem("mail", []))["kind"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task ARunHasItsMembersCloneOfTheTeamsRepositories_AndItsCommitsAreBroughtBack()
+    {
+        var script = await Script("build-check");
+        var steps = new List<string>();
+        var repos = new FakeRepos(steps);
+        _launcher.Run = (_, _) => { lock (steps) steps.Add("run"); return Task.FromResult(FakeLauncher.Done(RunEnd.Completed)); };
+        var runner = Runner();
+        runner.Repos = repos;
+
+        var ok = runner.Start(script.Id, "trigger:1", null);
+        await runner.WhenIdleAsync();
+        Assert.Equal(["prepare build-check", "run", "bring back build-check"], steps);
+        Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(ok.RunId!.Value)!.Status);
+
+        // Work that could not be brought in fails a run that otherwise succeeded, and says so in its log.
+        repos.NotBroughtIn = "the member's branch has diverged";
+        var kept = runner.Start(script.Id, "trigger:1", null);
+        await runner.WhenIdleAsync();
+        var run = _store.Run(kept.RunId!.Value)!;
+        Assert.Equal((ScriptRunStatus.Failed, "its branch was not brought into the team repository: the member's branch has diverged"), (run.Status, run.Reason));
+        Assert.Contains("[yawble] the script's branch was not brought into the team repository: the member's branch has diverged", run.Log);
+
+        // A clone that cannot be made ready: the run fails with the reason and nothing is launched or brought back.
+        steps.Clear();
+        repos.NotBroughtIn = null;
+        repos.CannotPrepare = new GitException("the team repository is locked");
+        var none = runner.Start(script.Id, "trigger:1", null);
+        await runner.WhenIdleAsync();
+        Assert.Equal((ScriptRunStatus.Failed, "the run could not be prepared: the team repository is locked"), (_store.Run(none.RunId!.Value)!.Status, _store.Run(none.RunId.Value)!.Reason));
+        Assert.Equal(["prepare build-check"], steps);
+
+        // A launch that never started (no Node.js) has nothing to bring back.
+        steps.Clear();
+        repos.CannotPrepare = null;
+        _launcher.Run = (_, _) => Task.FromResult(FakeLauncher.Done(RunEnd.StartFailed, exit: null, reason: NodeProgram.MissingMessage));
+        runner.Start(script.Id, "trigger:1", null);
+        await runner.WhenIdleAsync();
+        Assert.Equal(["prepare build-check"], steps);
+    }
+
     // ------------------------------------------------------------------ fakes
+
+    private sealed class FakeRepos(List<string> steps) : IScriptRepos
+    {
+        public string? NotBroughtIn { get; set; }
+        public Exception? CannotPrepare { get; set; }
+
+        public Task PrepareAsync(ScriptRow script, CancellationToken ct)
+        {
+            lock (steps) steps.Add("prepare " + script.Key);
+            return CannotPrepare is { } e ? Task.FromException(e) : Task.CompletedTask;
+        }
+
+        public Task<string?> BringBackAsync(ScriptRow script, CancellationToken ct)
+        {
+            lock (steps) steps.Add("bring back " + script.Key);
+            return Task.FromResult(NotBroughtIn);
+        }
+    }
 
     private sealed class FakeLauncher : IScriptLauncher
     {
