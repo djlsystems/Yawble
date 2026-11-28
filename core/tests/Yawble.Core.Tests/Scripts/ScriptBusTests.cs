@@ -25,12 +25,12 @@ public sealed class ScriptBusTests : IDisposable
 
     public void Dispose() => _db.Dispose();
 
-    private (ScriptBus Bus, long Run) Bus(bool test = false, CancellationToken ends = default)
+    private (ScriptBus Bus, long Run) Bus(bool test = false)
     {
         var run = _store.StartRun(_script.Id, test ? "test" : "trigger:4", null, "c", test, false);
         var context = new ScriptRunContext(run, _script, new JsonObject { ["kind"] = "folder", ["added"] = new JsonArray("a.jpg") },
             new JsonObject { ["threshold"] = 0.6 }, test);
-        return (new ScriptBus(context, _store, _calls, _waits, ends) { QuickWait = TimeSpan.FromMilliseconds(50), PollWait = TimeSpan.FromMilliseconds(100) }, run);
+        return (new ScriptBus(context, _store, _calls, _waits, Ct) { QuickWait = TimeSpan.FromMilliseconds(50), PollWait = TimeSpan.FromMilliseconds(100) }, run);
     }
 
     private static async Task<JsonObject> Call(ScriptBus bus, string method, JsonObject? args = null, int status = 200)
