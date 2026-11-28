@@ -583,7 +583,14 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   size and when it was last modified.
   - Every member reads and writes it as plain files.
   - You can browse, read, edit, upload (up to 25 MB), rename and delete there.
-  - **Move to Backlog** (in a text document's preview, beside Edit): after you confirm, the document becomes a backlog
+  - An open file has one menu button (☰) in its preview: **Edit**, **View source** (HTML), **Open with default
+    program** and **Move to Backlog**.
+  - An **HTML** document is shown formatted. It runs no script and loads nothing from the network, so a page that
+    draws itself with script looks empty there; **View source** shows its text.
+  - **Open with default program** (the desktop window only) opens the file with the program this computer uses for
+    its type: an HTML file in your browser, a PDF in your PDF reader. A file that would run as a program or a script
+    (`.exe`, `.cmd`, `.ps1`, a shortcut, a file with no extension) is shown in its folder and not opened.
+  - **Move to Backlog** (in a text document's menu): after you confirm, the document becomes a backlog
     item for that team and leaves the team's documents; a note "Moved to the backlog as B…" links to the item in the
     Backlog. A Visitor can't use it.
 

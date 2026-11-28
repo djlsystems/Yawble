@@ -162,6 +162,11 @@ export interface YawbleApi {
   setShellSettings?(patch: Partial<ShellSettings>): Promise<ShellSettings>;
   /** Opens a team's documents folder in the system's file manager (desktop window only). */
   openDocuments?(teamId: number): Promise<void>;
+  /**
+   * Opens one of a team's documents with the system's default program for it (desktop window only). A file that would
+   * run as a program or a script is shown in its folder instead: the answer is "shown" then, "opened" otherwise.
+   */
+  openDocument?(teamId: number, path: string): Promise<'opened' | 'shown'>;
 }
 
 /** The Cloud Link's state (core Link/CloudLink.cs, link.status and the link.state push). */
@@ -200,6 +205,7 @@ export const Channels = {
   shellSettings: 'shell:settings',
   setShellSettings: 'shell:setSettings',
   openDocuments: 'window:openDocuments',
+  openDocument: 'window:openDocument',
   windowCommand: 'window:command',
   setTheme: 'window:setTheme',
   installUpdate: 'app:installUpdate',

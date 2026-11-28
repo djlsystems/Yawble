@@ -21,6 +21,7 @@ const api: YawbleApi = {
   shellSettings: () => ipcRenderer.invoke('shell:settings'),
   setShellSettings: (patch) => ipcRenderer.invoke('shell:setSettings', patch ? JSON.parse(JSON.stringify(patch)) : {}),
   openDocuments: (teamId) => ipcRenderer.invoke('window:openDocuments', teamId),
+  openDocument: (teamId, path) => ipcRenderer.invoke('window:openDocument', teamId, path),
   windowCommand: (command) => ipcRenderer.send('window:command', command),
   installUpdate: () => ipcRenderer.invoke('app:installUpdate'),
   updateInfo: () => ipcRenderer.invoke('app:updateInfo'),
