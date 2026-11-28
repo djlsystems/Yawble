@@ -148,6 +148,7 @@ var skillCatalog = new Yawble.Core.Skills.SkillCatalog($"Data Source={dbPath}");
 var fakePty = Environment.GetEnvironmentVariable(Yawble.Core.Bus.BusHost.RunnerVariable) == "fake-pty";
 Yawble.Core.Bus.BusEngine? busForRunner = null;
 Yawble.Core.Workflows.Running.WorkflowRunner? workflowRunner = null;
+Yawble.Core.Scripts.ScriptRunner? scriptRunner = null;
 Yawble.Core.Bus.IAgentRunner? uiRunner = fakePty
     ? new Yawble.Core.Ui.FakePtyRunner(terminals,
         id => busForRunner?.MemberAsync(id).GetAwaiter().GetResult()?.Cli ?? "claude",
@@ -164,7 +165,7 @@ await using var bus = await Yawble.Core.Bus.BusHost.StartAsync(
     skills: skillCatalog,
     availableAgents: ct => Yawble.Core.Agents.AgentReadiness.ChoicesAsync(clis, ct),
     // Workflow members' runs go to the workflow engine, agents' to the launcher.
-    wrapRunner: r => new Yawble.Core.Launch.WorkflowDispatchRunner(r, () => workflowRunner),
+    wrapRunner: r => new Yawble.Core.Launch.WorkflowDispatchRunner(r, () => new Yawble.Core.Scripts.MemberRuns(() => workflowRunner, () => scriptRunner)),
     envVault: teamEnvVault);
 busForRunner = bus;
 // The global workflow and schema libraries and the workflow runner (members' data folders under <data>/workflows). Runs the
@@ -205,9 +206,31 @@ workflowRunner = new Yawble.Core.Workflows.Running.WorkflowRunner(workflowRuns, 
 var workflowTells = new Yawble.Core.Workflows.Running.BusWorkflowTells(bus, workflowRuns);
 workflowRunner.Tellers = workflowTells;
 workflowRunner.WaitSources = [workflowTells];
-bus.WorkflowMembers = workflowRunner;
 workflowRunner.ResumeInterrupted();
 workflowRunner.StartWaitSweep();
+
+// Scripts: each a folder of JavaScript files under <data>/scripts/<team id>/<key>, run by the person's Node.js in the
+// script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once, apart from
+// the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
+var scriptsRoot = Path.Combine(options.DataDir!, "scripts");
+var scriptStore = new Yawble.Core.Scripts.ScriptStore($"Data Source={dbPath}");
+var scriptFolders = new Yawble.Core.Scripts.ScriptFolders(scriptsRoot, new Yawble.Core.Teams.HostGit(Path.Combine(scriptsRoot, ".gitconfig-empty")));
+scriptRunner = new Yawble.Core.Scripts.ScriptRunner(scriptStore, scriptFolders,
+    launch.Launcher is { } scriptLauncher ? new Yawble.Core.Scripts.SandboxScriptLauncher(scriptLauncher) : new Yawble.Core.Scripts.NoScriptLauncher(launch.Problem),
+    new Yawble.Core.Scripts.NodeProgram(), () => 4, Path.Combine(scriptsRoot, ".runs"), log: line => Console.Error.WriteLine($"scripts: {line}"))
+{
+    Decisions = new Yawble.Core.Scripts.BusScriptDecisions(bus),
+};
+string? TeamDocumentsOf(string team) => bus.Repos is { } docsOf ? new Yawble.Core.Teams.TeamDocuments(docsOf).Root(team) : null;
+scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts.BusScriptTells(bus), scriptStore,
+    new Yawble.Core.Workflows.Actions.IntegrationWorkflowApi($"Data Source={dbPath}", integrationsReady.Task),
+    TeamDocumentsOf, () => workflowRuns.TellOtherTeams(),
+    // What a run may attach to a tell: files in its team's documents and in the folders granted to its member or its team.
+    script => [.. new[] { TeamDocumentsOf(script.Team) }.OfType<string>(),
+        .. policies.WorkflowFolders(script.MemberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(g => g.Path)]);
+bus.WorkflowMembers = new Yawble.Core.Scripts.MemberHosts(() => workflowRunner, () => scriptRunner);
+scriptRunner.ResumeInterrupted();
 
 // A member's cli is a built-in's id or a custom agent's name: every site resolves it through this (base CLI, argv changes, default model).
 var agentResolver = Yawble.Core.Agents.Profiles.AgentProfileStore.ForReading($"Data Source={dbPath}");
@@ -247,6 +270,16 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
     // The Monitor's code events: commits, merges and pushes the host recorded in the team repositories.
     new Yawble.Core.Monitor.CodeEvents($"Data Source={dbPath}"));
 ui.Workflows = new Yawble.Core.Ui.WorkflowsRpc(bus, workflowLibrary, workflowRuns, workflowRunner);
+ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events,
+    // A Save refuses an integration no web API of that name exists for.
+    (_, name) =>
+    {
+        using var c = Yawble.Core.Storage.Db.Open($"Data Source={dbPath}");
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM apis WHERE name = $n COLLATE NOCASE;";
+        cmd.Parameters.AddWithValue("$n", name);
+        return cmd.ExecuteScalar() is long n && n > 0;
+    });
 // The guardrail check (runs a battery of escape attempts in a sandbox under a member's effective policy).
 // It rides on the launcher: the same layout, policy, per-run gateway and backend as the members' runs.
 // A member's check takes a global run slot through the bus, like a terminal session.

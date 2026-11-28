@@ -53,8 +53,13 @@ public sealed class UiRpc(
     /// <summary>The workflow library, schemas, runs and workflow members ("workflows." and "schemas."); null: not in this core.</summary>
     public WorkflowsRpc? Workflows { get; set; }
 
+    /// <summary>Scripts, their files, versions and runs ("scripts."); null: not in this core.</summary>
+    public ScriptsRpc? Scripts { get; set; }
+
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
+        if (ScriptsRpc.Handles(method))
+            return await (Scripts ?? throw new RpcException("unavailable", "scripts are not available in this core")).DispatchAsync(method, p, ct);
         if (WorkflowsRpc.Handles(method))
             return await (Workflows ?? throw new RpcException("unavailable", "workflows are not available in this core")).DispatchAsync(method, p, ct);
         try

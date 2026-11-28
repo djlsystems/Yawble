@@ -130,6 +130,8 @@ public static class RemoteAccess
             "code.list", "code.open", "code.read", "code.close", "code.download",
             // The workflow library, schemas, workflow runs and workflow members: reads (saving, importing, Test run and member changes are changes).
             .. Ui.WorkflowsRpc.Reads,
+            // Scripts: the list, a script's files and versions, runs and their output (changing, saving and running are changes).
+            .. Ui.ScriptsRpc.Reads,
         ],
         // teams.localhost ("Allow localhost (macOS)") is read by any viewer and set only by a full one.
         readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost"],
@@ -173,6 +175,7 @@ public static class RemoteAccess
             "folder.answer",
             "logs.prune", "logs.setRetention",
             .. Ui.WorkflowsRpc.Changes,
+            .. Ui.ScriptsRpc.Changes,
         ]);
 
     private static Dictionary<string, Kind> Table(string[] reads, string[] readsUnlessOn, string[] changes)

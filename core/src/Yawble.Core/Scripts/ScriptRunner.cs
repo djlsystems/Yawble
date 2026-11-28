@@ -545,3 +545,23 @@ public sealed class MemberRuns(Func<IWorkflowMemberRuns?> workflows, Func<IWorkf
     public Task<RunResult> RunForBusAsync(RunContext run, CancellationToken ct) =>
         For(run.Member.Id)?.RunForBusAsync(run, ct) ?? Task.FromResult(RunResult.Fail("the member runs nothing"));
 }
+
+/// <summary>The failure decision as a bus decision card from the script's member (Needs you), outside any run.</summary>
+public sealed class BusScriptDecisions(BusEngine bus) : IWorkflowDecisions
+{
+    public async Task<long?> OpenFailureDecisionAsync(long memberId, string summary, string details, CancellationToken ct) =>
+        await bus.OpenMemberDecisionAsync(memberId, new DecisionAsk(summary, summary,
+        [
+            new DecisionOption("Keep it running", "Keep running; I have looked at the failures."),
+            new DecisionOption("I will fix the script", "I will fix the script or its settings."),
+        ], details), ct);
+}
+
+/// <summary>Where the sandbox launcher is off on this computer: every run fails to start with the reason.</summary>
+public sealed class NoScriptLauncher(string? problem) : IScriptLauncher
+{
+    public Task<LaunchOutcome> RunAsync(LaunchRequest request, CancellationToken ct) => Task.FromResult(
+        new LaunchOutcome("none", RunEnd.StartFailed, "scripts cannot run on this computer: " + (problem ?? "the sandbox is not available"), null, []));
+
+    public bool Stop(string runKey) => false;
+}
