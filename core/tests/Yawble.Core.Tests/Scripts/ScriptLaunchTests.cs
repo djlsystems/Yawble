@@ -62,7 +62,9 @@ public sealed class ScriptLaunchTests : IDisposable
         Assert.Equal(outcome.RunKey, launch.RunKey);
         var process = seen!["process"]!;
         Assert.Equal(CommandLine.Join(layout.Os, [node.Path, Path.Combine(launch.RunFolder!, "main.js")]), process["commandLine"]!.GetValue<string>());
-        Assert.Equal((long)TimeSpan.FromDays(366).TotalMilliseconds, process["timeout"]!.GetValue<long>());
+        // The sandbox reads its limit as 32-bit milliseconds: 30 days and a minute fit.
+        Assert.Equal((long)(ScriptLaunch.Longest + TimeSpan.FromMinutes(1)).TotalMilliseconds, process["timeout"]!.GetValue<long>());
+        Assert.True(process["timeout"]!.GetValue<long>() <= uint.MaxValue);
         Assert.Contains("YAWBLE_SCRIPT=1", Env(seen));
         Assert.Contains("YAWBLE_SCRIPT_DATA=" + Path.Combine(layout.Workspace, "data"), Env(seen));
         Assert.Contains(Env(seen), e => e.StartsWith("YAWBLE_RUN_TOKEN=", StringComparison.Ordinal));

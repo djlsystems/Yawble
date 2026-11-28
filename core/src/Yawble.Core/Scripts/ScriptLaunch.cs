@@ -29,8 +29,13 @@ public sealed class ScriptLaunch(string exported, string main, INodeProgram node
     public IReadOnlyList<PolicyMember> ExtraMembers => [];
     public LaunchMember? Synthetic => null;
 
-    /// <summary>The launch's own bound: a script has no timeout of its own here (its runner ends a run that passes the script's).</summary>
-    public TimeSpan MaxWall { get; } = TimeSpan.FromDays(366);
+    /// <summary>
+    /// The launch's own bound, the longest any script run goes: 30 days. A script's own timeout is its runner's to keep
+    /// (it ends a run that passes it). The sandbox takes its limit as milliseconds in 32 bits (at most 49 days).
+    /// </summary>
+    public static readonly TimeSpan Longest = TimeSpan.FromDays(30);
+
+    public TimeSpan MaxWall => Longest;
     public bool OwnWallClock => true;
     public Action<ReadOnlyMemory<byte>>? Output => output;
 
@@ -59,7 +64,8 @@ public sealed class ScriptLaunch(string exported, string main, INodeProgram node
         var request = (JsonObject)context.Request.DeepClone();
         var process = (JsonObject)request["process"]!;
         process["commandLine"] = CommandLine.Join(layout.Os, [found.Path, entry]);
-        process["timeout"] = (long)MaxWall.TotalMilliseconds;
+        // A minute past the supervisor's own limit, so the supervisor ends an overlong run and records why.
+        process["timeout"] = (long)(MaxWall + TimeSpan.FromMinutes(1)).TotalMilliseconds;
         var env = (JsonArray)process["env"]!;
         var added = new Dictionary<string, string> { ["YAWBLE_SCRIPT"] = "1", ["YAWBLE_SCRIPT_DATA"] = data };
         for (var i = env.Count - 1; i >= 0; i--)
