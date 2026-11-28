@@ -331,6 +331,19 @@ var concierge = new Yawble.Core.Concierge.ConciergeService(
         return "claude";
     });
 // (The saved default agent, Settings > Concierge, comes first when it still resolves: ConciergeService.DefaultAgentAsync.)
+// The code concierge: a script's chat with an agent that edits a copy of its working files. A turn is one headless run
+// through the same launcher, as a member of the Concierge's pseudo-team, with no Yawble tools.
+if (ui.Scripts is { } scriptsRpc)
+    scriptsRpc.Code = new Yawble.Core.Scripts.ScriptCodeConcierge(scriptStore, new Yawble.Core.Scripts.ScriptCodeStore($"Data Source={dbPath}"), scriptFolders,
+        (request, ct) => launch.Launcher is { } l
+            ? l.RunAsync(request, ct)
+            : Task.FromResult(new Yawble.Core.Launch.LaunchOutcome("", Yawble.Core.Launch.RunEnd.StartFailed,
+                launch.Problem ?? "agents cannot run on this computer", null, [])),
+        runs, events,
+        bus.Repos is { } codeRepos ? member => codeRepos.MemberRoot(Yawble.Core.Concierge.ConciergeService.Team, member) : null,
+        concierge.DefaultAgentAsync,
+        () => skillCatalog.OfferedToConcierge().FirstOrDefault(s => s.Name == "scripts")?.Body ?? "")
+    { AgentResolver = agentResolver };
 // Settings > Teams' Generate: one headless run of the Concierge's default agent with no Yawble tools.
 bus.NameGenerator = concierge.GenerateNamesAsync;
 // A deliverable that waits on the person's answer and will expire tomorrow is posted once as a Concierge Update.

@@ -40,6 +40,8 @@ public static class PushAccess
             Ui.ScriptsRpc.OutputEvent,
             // A Manager proposed a script, or a proposal was answered: ask again (scripts.proposals is a read).
             Ui.ScriptsRpc.ProposalsEvent,
+            // A turn of a script's code concierge as it streams: what scripts.codeChat reads.
+            Scripts.ScriptCodeConcierge.TurnEvent,
         ],
         full:
         [
