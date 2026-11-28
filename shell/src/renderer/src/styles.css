@@ -49,6 +49,8 @@
   /* fenced code blocks in markdown: dark in both themes */
   --code-block-bg: #1f2430; --code-block-ink: #e7e9ee; --code-block-muted: #9aa3b5; --code-block-control: #c3c9d6;
   --code-block-hover: #323949; --code-block-ok: #7ad19b;
+  /* the script editor: keywords, strings, numbers and the like, comments, the names of functions and variables, properties */
+  --syntax-keyword: #7b2fa8; --syntax-string: #1d6b2f; --syntax-value: #9a5b00; --syntax-comment: #6b7384; --syntax-name: #2457c5; --syntax-property: #0b6a82;
   /* the agent transcript: a console, dark in both themes */
   --console-bg: #101418; --console-ink: #d8dee9; --console-ink-strong: #eef2f7; --console-text: #c9d4e3; --console-soft: #9aa6b8;
   --console-dim: #8a95a7; --console-faint: #7d8898; --console-code: #222b36; --console-pre: #1b222c; --console-line: #36404e;
@@ -95,6 +97,7 @@
   --status-stopped: var(--state-stopped);
   --code-block-bg: #111419; --code-block-ink: #e7e9ee; --code-block-muted: #9aa3b5; --code-block-control: #c3c9d6;
   --code-block-hover: #262b36; --code-block-ok: #7ad19b;
+  --syntax-keyword: #c9a4f7; --syntax-string: #8fd6a4; --syntax-value: #e3a64f; --syntax-comment: #8a93a3; --syntax-name: #8ab4ff; --syntax-property: #6fd0e6;
   --console-bg: #0c0f13; --console-ink: #d8dee9; --console-ink-strong: #eef2f7; --console-text: #c9d4e3; --console-soft: #9aa6b8;
   --console-dim: #8a95a7; --console-faint: #7d8898; --console-code: #222b36; --console-pre: #1b222c; --console-line: #36404e;
   --console-rule: #2c3542; --console-link: #8ab4ff; --console-tool: #f2b84b; --console-bad: #c9473d; --console-bad-ink: #ffb4b4;
