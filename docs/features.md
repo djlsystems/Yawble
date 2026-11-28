@@ -1084,13 +1084,17 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   | `await output(value)` | The run's result |
   | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
   | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
-  | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web API integrations, under the team's rule for it |
+  | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web APIs, under the team's rule for it, or of a mailbox turned on for the team |
   | `folders.data`, `folders.documents` | The script's own data folder and the team's documents |
 
   - `reply` is the shape the agent's answer must have, such as `{ tobacco: 'string', confidence: 'number' }`; the
     answer is read as JSON and checked, and a mismatch fails the call naming the field.
   - `attach` takes full paths of files in the team's documents or in folders granted to the script or its team.
   - A run sends at most 20 tells.
+  - A mailbox is called by its name in Settings > Integrations with `list`, `get`, `search`, `thread`, `markRead` or
+    `move` and the arguments in [Connections and integrations](connections-and-integrations.md); the result is plain
+    JSON (`list` gives `{ messages, cursorReset }`). The app signs in; the password never reaches the run. When a
+    mailbox and a web API share a name, `email:name` or `api:name` says which.
   - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
     second one is made.
 - A script's files and network are plain Node.js, under the team's folders and its network allow list.

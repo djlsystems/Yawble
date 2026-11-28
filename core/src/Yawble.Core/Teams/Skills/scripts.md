@@ -77,7 +77,7 @@ import { trigger, settings, saved, log, output, tell, integration, folders, test
 | `await output(value)` | The run's result: what an agent's `script_run` gets back |
 | `await tell(member, text, options)` | Tells an agent of the team. `options.wait` waits for its closing summary; `options.reply` is the shape the answer must have; `options.attach` is a list of full file paths; `options.timeoutSec` |
 | `await tell({ team }, text, options)` | Tells another team's Manager, where Settings allows it |
-| `await integration(name).call(operation, args)` | Calls an operation of one of the team's integrations; gives `{ status, body }` |
+| `await integration(name).call(operation, args)` | Calls an operation of one of the team's integrations: a web API gives `{ status, body }`, a mailbox gives the operation's own result |
 | `folders.data` | The script's own folder for its files |
 | `folders.documents` | The team's documents |
 | `test` | True in a Test run |
@@ -90,6 +90,19 @@ const reply = await tell('ImageDetector', `Describe the photo ${file}`, {
   reply: { subject: 'string', confidence: 'number' },
 });
 if (reply.confidence < settings.threshold) log('low confidence, left in place:', file);
+```
+
+A mailbox turned on for the team is an integration too, by its name. Its operations are `list` (`folder`, and
+`since`, `unreadOnly`, `max`, `after`), `get` (`id`), `search` (`folder`, `query`), `thread` (`threadId`), `markRead`
+(`id`) and `move` (`id`, `folder`); there is no send or delete. `list` gives `{ messages, cursorReset }`, each message
+with `id`, `threadId`, `folder`, `from` (`name`, `address`), `to`, `cc`, `subject`, `receivedAt`, `snippet`,
+`hasAttachments` and `unread`; `get` adds `body`. To see each message once, keep the last message's `id` in `saved`
+and pass it as `after`:
+
+```js
+const mail = await integration('Support inbox').call('list', { folder: 'INBOX', after: saved.get('lastId') ?? null, since: settings.since });
+for (const m of mail.messages) log(m.receivedAt, m.from.address, m.subject);
+if (mail.messages.length) await saved.set('lastId', mail.messages.at(-1).id);
 ```
 
 A script's files and network are plain Node.js: `node:fs` reaches the team's folders and the folders granted to the
