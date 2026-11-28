@@ -32,6 +32,15 @@ public interface ILaunchProbe
     /// <see cref="LaunchProbeRefusedException"/> to end the launch as start_failed with that reason.
     /// </summary>
     JsonObject Rewrite(LaunchProbeContext context);
+
+    /// <summary>
+    /// True: <see cref="MaxWall"/> alone bounds the launch, and the member's own wall-clock limit (an agent run's) does
+    /// not (a script run, which may go on for hours; its runner ends it).
+    /// </summary>
+    bool OwnWallClock => false;
+
+    /// <summary>Given the launch's standard output and standard error as they arrive; null: only the output at the end.</summary>
+    Action<ReadOnlyMemory<byte>>? Output => null;
 }
 
 /// <summary>What the probe sees of the launch it rides on.</summary>

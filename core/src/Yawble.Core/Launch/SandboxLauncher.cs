@@ -527,7 +527,7 @@ public sealed class SandboxLauncher(
         if (request.Bus is { } busRun && probe is null) busRun.IdleClock = activity;
         var runNumber = request.Bus?.RunId ?? LocalRunNumbers.Next();
         // The token outlives the wall-clock limit by a grace, and is revoked anyway when the gateway is disposed.
-        var tokenLifetime = TimeSpan.FromSeconds(policy.Compute.WallTimeoutSec) + TimeSpan.FromMinutes(5);
+        var tokenLifetime = (probe is { OwnWallClock: true } ? probe.MaxWall : TimeSpan.FromSeconds(policy.Compute.WallTimeoutSec)) + TimeSpan.FromMinutes(5);
         IRunGateway gateway;
         try
         {
@@ -651,9 +651,15 @@ public sealed class SandboxLauncher(
                     // An interactive session waits on the person, not on progress calls: no idle watchdog for it. A probe
                     // makes no progress calls and is bounded by its own wall clock instead.
                     var idle = kind == RunKind.Headless && probe is null ? compiled.Compute.IdleTimeoutSec : 0;
-                    var wall = probe is null
-                        ? compiled.Compute.WallTimeoutSec
-                        : Math.Min(compiled.Compute.WallTimeoutSec, (int)Math.Ceiling(probe.MaxWall.TotalSeconds));
+                    var probeWall = probe is null ? 0 : (int)Math.Min(int.MaxValue, Math.Ceiling(probe.MaxWall.TotalSeconds));
+                    var wall = probe is null ? compiled.Compute.WallTimeoutSec
+                        : probe.OwnWallClock ? probeWall
+                        : Math.Min(compiled.Compute.WallTimeoutSec, probeWall);
+                    if (probe?.Output is { } sink)
+                    {
+                        output.Data += sink;
+                        errors!.Data += sink;
+                    }
                     // A headless agent run ends once the CLI's final answer is out, even if a leftover process keeps the CLI
                     // waiting (FinalAnswer). Not for a probe (its script is not a CLI) nor an interactive session.
                     var answer = kind == RunKind.Headless && probe is null && FinalAnswer.Detects(member.Cli) ? new FinalAnswer(member.Cli, _clock) : null;
