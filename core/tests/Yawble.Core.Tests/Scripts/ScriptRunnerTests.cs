@@ -397,6 +397,34 @@ public sealed class ScriptRunnerTests : IDisposable
         Assert.Equal(["prepare build-check"], steps);
     }
 
+    [Fact]
+    public async Task AStartOfAKindTheScriptDoesNotAccept_FailsWithThatReason_ThePersonsOwnRunAlwaysGoes()
+    {
+        var script = await Script("logger", saved: false);
+        var manifest = ScriptManifest.New("logger", "") with { Triggers = ["folder", "tell"] };
+        _folders.Write(_team, "logger", ScriptManifest.File, manifest.ToJson());
+        _store.Saved(script.Id, await _folders.SaveAsync(_team, "logger", new ScriptSaver("person", "test"), Ct));
+        var runner = Runner();
+
+        var every = runner.Start(script.Id, "trigger:4", new JsonObject { ["kind"] = "every" });
+        var agent = runner.Start(script.Id, "agent:Tester", new JsonObject { ["kind"] = "agent" });
+        await runner.WhenIdleAsync();
+        Assert.Equal((ScriptRunStatus.Failed, "logger does not accept a start by every: its script.json accepts folder, tell"),
+            (_store.Run(every.RunId!.Value)!.Status, _store.Run(every.RunId.Value)!.Reason));
+        Assert.Equal(ScriptRunStatus.Skipped, _store.Run(agent.RunId!.Value)!.Status); // the first was still going
+        Assert.Empty(_launcher.Requests);
+
+        foreach (var (by, input) in new[] { ("trigger:4", new JsonObject { ["kind"] = "folder" }), ("tell", new JsonObject { ["kind"] = "tell" }), ("person", new JsonObject { ["kind"] = "person" }) })
+        {
+            var ok = runner.Start(script.Id, by, input);
+            await runner.WhenIdleAsync();
+            Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(ok.RunId!.Value)!.Status);
+        }
+        Assert.Equal(["tell", "agent", "folder", null, null],
+            new[] { ("tell", "x"), ("agent:Dev", "agent"), ("trigger:1", "folder"), ("trigger:1", "odd"), ("concierge", "every") }
+                .Select(p => ScriptRunner.StartKind(p.Item1, new JsonObject { ["kind"] = p.Item2 })));
+    }
+
     // ------------------------------------------------------------------ fakes
 
     private sealed class FakeRepos(List<string> steps) : IScriptRepos

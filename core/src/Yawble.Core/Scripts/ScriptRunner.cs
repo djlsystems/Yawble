@@ -308,6 +308,9 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
             if (Repos is { } clones) await clones.PrepareAsync(script, live.Token);
             prepared = true;
             var manifest = ScriptManifest.Parse(File.ReadAllText(Path.Combine(export, ScriptManifest.File)));
+            // What started the run must be a kind script.json accepts. The person's own Run and Test run always may.
+            if (StartKind(startedBy, input) is { } kind && !manifest.Triggers.Contains(kind))
+                throw new ScriptProblem($"{script.Name} does not accept a start by {kind}: its script.json accepts {string.Join(", ", manifest.Triggers)}");
             var settings = manifest.Effective(Merged(_store.Settings(script.MemberId), options.Settings));
             var context = new ScriptRunContext(runId, script, input, settings, options.Test, options.TellReplies, restartOf);
             launch = new ScriptLaunch(export, manifest.Main, _node, bytes => OnOutput(live, bytes));
@@ -370,6 +373,19 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
                     Start(script.Id, entry.Source, TriggerInput(entry.Payload()));
             }
         }
+    }
+
+    /// <summary>
+    /// The kind of start script.json's <c>triggers</c> speaks of: tell, agent, or a trigger's own kind (every, cron, once,
+    /// folder, event). Null for a start that list does not govern (the person's Run or Test run, the Concierge's).
+    /// </summary>
+    public static string? StartKind(string startedBy, JsonNode? input)
+    {
+        if (startedBy == "tell") return "tell";
+        if (startedBy.StartsWith("agent:", StringComparison.Ordinal)) return "agent";
+        if (!startedBy.StartsWith("trigger:", StringComparison.Ordinal)) return null;
+        var kind = (input as JsonObject)?["kind"] is JsonValue v && v.TryGetValue<string>(out var k) ? k : null;
+        return kind is not null && ScriptManifest.TriggerKinds.Contains(kind) ? kind : null;
     }
 
     /// <summary>Why a run the runner itself ended (Stop, its timeout) ended.</summary>
