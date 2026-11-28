@@ -245,6 +245,44 @@ export function madeUpReply(typed: string): unknown {
   return s;
 }
 
+// ---------------------------------------------------------------- the code concierge
+
+/** What one turn of the code concierge changed in the working files, by path; `leftOut`: what the script did not take, and why. */
+export interface CodeChanges { added: string[]; changed: string[]; deleted: string[]; leftOut: { path: string; why: string }[] }
+
+/** One message of a script's chat with its code concierge (scripts.codeChat). */
+export interface CodeMessage {
+  id: number; role: 'user' | 'assistant'; text: string; at: string;
+  state: 'done' | 'failed' | 'stopped' | null; error: string | null; cli: string | null;
+  tools: { name: string; detail: string | null }[];
+  changes: CodeChanges | null;
+  /** 'ready': Undo can put the files back as they were before this turn; 'undone': it did. */
+  undo: 'ready' | 'undone' | null;
+}
+
+/** A turn as it is pushed (scripts.codeTurn): running with the reply so far, or over with the kept message. */
+export interface CodeTurn {
+  scriptId: number; state: 'running' | 'done' | 'failed' | 'stopped'; text: string;
+  tools: { name: string; detail: string | null }[]; error: string | null; cli?: string | null; message?: CodeMessage;
+}
+
+export interface CodeChat { scriptId: number; agent: string; messages: CodeMessage[]; turn: CodeTurn | null }
+
+/** A turn's changed files as the chat lists them: what happened to each, and whether the file is there to open. */
+export function changeRows(c: CodeChanges | null): { path: string; what: 'Added' | 'Changed' | 'Deleted'; opens: boolean }[] {
+  if (!c) return [];
+  return [
+    ...c.added.map((path) => ({ path, what: 'Added' as const, opens: true })),
+    ...c.changed.map((path) => ({ path, what: 'Changed' as const, opens: true })),
+    ...c.deleted.map((path) => ({ path, what: 'Deleted' as const, opens: false })),
+  ];
+}
+
+/** Whether the code concierge pane is shown beside the editor, kept for the next visit (shown until hidden). */
+const CODE_PANE_KEY = 'yawble.scriptCodePane';
+export function keptCodePane(): boolean { try { return localStorage.getItem(CODE_PANE_KEY) !== 'hidden'; } catch { return true; } }
+export function keepCodePane(shown: boolean): void { try { localStorage.setItem(CODE_PANE_KEY, shown ? 'shown' : 'hidden'); } catch { /* not kept */ } }
+
 // ---------------------------------------------------------------- shared state
 
 /**

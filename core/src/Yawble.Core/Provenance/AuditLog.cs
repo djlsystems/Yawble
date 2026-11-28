@@ -98,6 +98,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // A script's working files as the editor writes them while the person types: nothing runs them until scripts.save,
         // which is recorded (as are a run from the editor, a restore and a delete).
         "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.newFolder",
+        // A script's chat with its code concierge (a message to it, a stop, an undo and its agent are recorded).
+        "scripts.codeChat",
     };
 
     /// <summary>A call that only reads, by its name alone.</summary>

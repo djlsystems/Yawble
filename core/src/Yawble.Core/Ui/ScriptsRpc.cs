@@ -9,7 +9,7 @@ namespace Yawble.Core.Ui;
 /// <summary>
 /// Scripts over IPC (UiRpc hands every "scripts." method here): the list, a script's files, Save and its versions,
 /// runs and their output, the starters a new script is made from, a copy for another team, and a script as one file
-/// (export, import). A script is changed, saved, run, stopped, copied, exported and imported only by the person (the
+/// (export, import), and the script's chat with its code concierge. A script is changed, saved, run, stopped, copied, exported and imported only by the person (the
 /// window, or a full-access Cloud Link viewer): never by an agent, a trigger, or the Concierge or a paired program by
 /// itself. A Visitor may call the other reads. The Concierge's and a paired program's script tools call
 /// <see cref="WithThePersonsYes"/> for the person, each call after the person's yes to it.
@@ -17,13 +17,18 @@ namespace Yawble.Core.Ui;
 public sealed class ScriptsRpc
 {
     public static readonly string[] Reads =
-        ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet", "scripts.starters", "scripts.export", "scripts.proposals"];
+        ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet", "scripts.starters", "scripts.export", "scripts.proposals",
+            "scripts.codeChat"];
 
     public static readonly string[] Changes =
     [
         "scripts.create", "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop",
         "scripts.settings", "scripts.delete", "scripts.newFolder", "scripts.copy", "scripts.import", "scripts.proposalAnswer",
+        "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
     ];
+
+    /// <summary>Calls that change a script's working files: refused while a turn of its code concierge runs (the files are the turn's).</summary>
+    private static readonly string[] FileChanges = ["scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.newFolder", "scripts.restore"];
 
     /// <summary>What a script exported as one file says it is (<c>yawbleScript</c> in the file).</summary>
     public const int FileFormat = 1;
@@ -45,6 +50,9 @@ public sealed class ScriptsRpc
     private readonly ScriptProposals? _proposals;
     private readonly ScriptTools? _tools;
     private readonly AppEvents? _events;
+
+    /// <summary>The code concierge (a script's chat with an agent that edits its working files); null: not in this core.</summary>
+    public ScriptCodeConcierge? Code { get; set; }
 
     /// <param name="teamHasIntegration">Whether a team (by name) has an integration of a name: a Save refuses one it lacks.</param>
     public ScriptsRpc(BusEngine bus, ScriptStore store, ScriptFolders folders, ScriptRunner runner, AppEvents? events, Func<string, string, bool> teamHasIntegration)
@@ -75,6 +83,8 @@ public sealed class ScriptsRpc
         try
         {
             if (Changes.Contains(method) || method == "scripts.export") PersonOnly(method);
+            if (FileChanges.Contains(method) && Code?.IsWorking(Long(p, "id")) == true)
+                throw new ScriptProblem("the code concierge is working on this script: wait for it, or stop it");
             return method switch
             {
                 "scripts.list" => new JsonArray([.. _store.List(OptLong(p, "teamId")).Select(s => (JsonNode?)ScriptJson(s))]),
@@ -102,6 +112,11 @@ public sealed class ScriptsRpc
                 "scripts.import" => await ImportAsync(p, ct),
                 "scripts.proposals" => new JsonArray([.. (_proposals?.Open() ?? []).Select(x => (JsonNode?)ProposalJson(x))]),
                 "scripts.proposalAnswer" => await AnswerProposalAsync(Long(p, "id"), Str(p, "answer"), ct),
+                "scripts.codeChat" => await TheCode.ChatAsync(Script(p), ct),
+                "scripts.codeSend" => await TheCode.SendAsync(Script(p), Str(p, "text"), OptStr(p, "cli") is { Length: > 0 } cli ? cli : null, ct),
+                "scripts.codeStop" => new JsonObject { ["stopped"] = TheCode.Stop(Long(p, "id")) },
+                "scripts.codeUndo" => TheCode.Undo(Script(p)),
+                "scripts.codeAgent" => TheCode.SetAgent(Script(p), Str(p, "cli")),
                 _ => throw new RpcException("unknown_method", $"there is no method {method}"),
             };
         }
@@ -111,6 +126,8 @@ public sealed class ScriptsRpc
         catch (ArgumentException e) { throw new RpcException("refused", e.Message); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new RpcException("failed", e.Message); }
     }
+
+    private ScriptCodeConcierge TheCode => Code ?? throw new RpcException("unavailable", "the code concierge is not available in this core");
 
     /// <summary>What a script tool of the Concierge or of a paired program calls once the person said yes to that exact call (Scripts/ScriptChatTools.cs).</summary>
     public static readonly string[] WithThePersonsYes = ["scripts.create", "scripts.save", "scripts.settings"];
@@ -347,8 +364,10 @@ public sealed class ScriptsRpc
     private async Task<JsonNode?> DeleteAsync(ScriptRow s, CancellationToken ct)
     {
         if (_runner.IsRunning(s.Id)) throw new ScriptProblem($"{s.Name} is running; stop it first");
-        await _bus.RemoveMemberAsync(s.MemberId, ct); // its script, runs and saved values go with the member
+        if (Code?.IsWorking(s.Id) == true) throw new ScriptProblem($"the code concierge is working on {s.Name}; stop it first");
+        await _bus.RemoveMemberAsync(s.MemberId, ct); // its script, runs, saved values and chat go with the member
         _folders.Delete(s.TeamId, s.Key);
+        Code?.Forget(s);
         return new JsonObject { ["deleted"] = true };
     }
 

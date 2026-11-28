@@ -1001,14 +1001,15 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
 - **Node.js** is your own install (version 22 or later), like git. A run without it fails with that reason; the
   Scripts page and the editor work without it.
 - **The Scripts page** (sidebar) lists every team's scripts with how the last run went.
-  - **New script** asks for the team, a name and what to start from: a blank script, or a starter (watch a folder,
-    poll a page, ask an agent about each new item, a daily report). A starter declares the settings it reads; set
-    them in the script's Settings.
+  - **New script** asks for the team, a name and what to start from: **Describe it**, a blank script, or a starter
+    (watch a folder, poll a page, ask an agent about each new item, a daily report). A starter declares the settings
+    it reads; set them in the script's Settings. With **Describe it** you type what the script should do: the script
+    opens in the designer and the code concierge writes it from your description.
   - **Import…** makes a new script of the team you pick from an exported script file. It arrives as working files,
     not saved: nothing runs it until you read it and press Save, and Save checks it like any other script.
 - **A script's tile** on its team's page shows its last run and opens it on the Scripts page.
 - **The designer** opens when you pick a script: its files on the left, the open file in the middle, the run's output
-  below it. The header has **← Scripts**, the team and the script's name, **Run**, **Test run**, **Stop**,
+  below it, and the code concierge on the right. The header has **← Scripts**, the team and the script's name, **Run**, **Test run**, **Stop**,
   **History**, **Save** and a **⋯** menu with **Settings**, **Copy to another team**, **Export** and **Delete**.
   The header says when the script is not saved yet, has unsaved changes, or is running.
   - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
@@ -1039,7 +1040,27 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     saved, and the page says what is missing.
   - **Export** saves the saved version as one `.yawble-script.json` file, without its history. Files that are not
     text are left out, and the page names them.
-  - **On a phone** the designer shows one pane at a time (Files, Editor, Output), with a switcher above.
+  - **The code concierge** is a chat about the open script with an agent you pick. Ask it to build the script, fix
+    an error or change how it works; it edits the script's files for you.
+    - **The agent** is one of the agent CLIs installed on this computer. It starts on the Concierge's default agent;
+      the one you pick is remembered for that script.
+    - **A turn** is one sandboxed run of that agent on a copy of the script's working files. It can reach no other
+      script and no team's folders, and it has no Yawble tools: it cannot tell an agent, run the script, save it or
+      change its settings or triggers. It is given the `scripts` skill, the names of the team's integrations, agent
+      members and host tasks, the last run from the designer with its output, and the chat so far.
+    - **While a turn runs** the editor is read-only and a note says the code concierge is working. **Stop** ends the
+      turn. When it ends, the files are read again.
+    - **After a turn** the chat shows the agent's short account and the files it added, changed and deleted; click a
+      file's name to open it. A file the script cannot hold (larger than 1 MB, past 500 files, a `.git` folder, a
+      link) is left out, and the chat names it.
+    - **Undo** on the latest turn puts the script's files back exactly as they were before that turn, whatever
+      changed since. It is not offered for earlier turns, and it is refused once you saved since that turn: History
+      has the saved versions.
+    - **Nothing it writes runs on a trigger until you press Save.** Read the change, try a Test run, then Save.
+    - The chat is kept with the script and shown again when you open it; deleting the script deletes it. The **✕**
+      hides the pane, and **Code concierge** in the header shows it again.
+    - A full-access Cloud Link viewer uses it as you do. A Visitor reads the chat.
+  - **On a phone** the designer shows one pane at a time (Files, Editor, Output, Concierge), with a switcher above.
 - **What runs a script**: a trigger aimed at it, a tell to it, or you from the editor. A trigger or a tell runs the
   last saved version, never the working files, and nothing until the script is saved once.
 - **One run at a time** per script. A trigger that fires while it runs is recorded as skipped; a folder trigger's

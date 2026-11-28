@@ -610,7 +610,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <DocumentsView v-else-if="view === 'documents'" :teams="teams" :archived="archivedTeams" :api="api" :loading="!overview && !error" />
         <LogsDialog v-else-if="view === 'logs'" page :api="api" />
         <WorkflowsDialog v-else-if="view === 'workflows'" page :api="api" :teams="teams" />
-        <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" />
+        <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" />
         <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
           @open-needs-you="focusTeamId = null; go('board')" />
         <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />

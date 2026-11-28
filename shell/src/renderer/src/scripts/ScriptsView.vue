@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The Scripts page: every team's scripts, and the designer for one: its files as a tree, the open file in the editor
-// (script.json as a form), the run's output below, and in the header Run, Test run, Stop, History, Save and a menu
-// with Settings, Copy to another team, Export and Delete. A phone shows one pane at a time.
+// (script.json as a form), the run's output below, the code concierge on the right (a chat with an agent that edits
+// the script's files; it can be hidden), and in the header Run, Test run, Stop, History, Save and a menu with
+// Settings, Copy to another team, Export and Delete. A phone shows one pane at a time.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { TeamSummary, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
@@ -19,12 +20,20 @@ import ScriptManifestForm from './ScriptManifestForm.vue';
 import ScriptSettingsDialog from './ScriptSettingsDialog.vue';
 import ScriptTestRunDialog from './ScriptTestRunDialog.vue';
 import ScriptProposals from './ScriptProposals.vue';
+import ScriptCodePane from './ScriptCodePane.vue';
+import type { AgentOption } from '../components/Composer.vue';
 import {
-  MANIFEST_FILE, MAX_FILE_BYTES, errorPlace, renamedPath, runStatusText, scriptRequest, startedByText,
+  MANIFEST_FILE, MAX_FILE_BYTES, errorPlace, keepCodePane, keptCodePane, renamedPath, runStatusText, scriptRequest, startedByText,
   type ScriptDetail, type ScriptFile, type ScriptProblem, type ScriptRun, type ScriptStarter, type ScriptSummary, type ScriptVersion, type TestRunStart,
 } from './scripts';
 
-const props = defineProps<{ teams: TeamSummary[]; api?: YawbleApi }>();
+const props = defineProps<{
+  teams: TeamSummary[];
+  api?: YawbleApi;
+  /** The agent CLIs found on this computer, for the code concierge's picker. */
+  agents?: AgentOption[];
+  agentsLoaded?: boolean;
+}>();
 const api = resolveApi(props.api);
 const busy = useBusy();
 const phone = usePhone();
@@ -46,23 +55,33 @@ const byTeam = computed(() => {
 // ---------------------------------------------------------------- a new script, and one from a file
 
 const BLANK = 'blank';
+/** "Describe it": the script starts blank and what the person typed goes to the code concierge as the first message. */
+const DESCRIBE = 'describe';
 const starters = ref<ScriptStarter[]>([]);
-const creating = ref<{ teamId: number | null; name: string; description: string; starter: string } | null>(null);
+const creating = ref<{ teamId: number | null; name: string; description: string; starter: string; describe: string } | null>(null);
 function startCreate() {
   importing.value = null;
-  creating.value = { teamId: props.teams[0]?.id ?? null, name: '', description: '', starter: BLANK };
-  if (!starters.value.length) void api.call<ScriptStarter[]>('scripts.starters', {}).then((list) => { starters.value = list; }, () => { /* a blank script only */ });
+  creating.value = { teamId: props.teams[0]?.id ?? null, name: '', description: '', starter: BLANK, describe: '' };
+  if (!starters.value.length) void api.call<ScriptStarter[]>('scripts.starters', {}).then((list) => { starters.value = list ?? []; }, () => { /* a blank script only */ });
 }
 const create = () => busy.run('create', async () => {
   const c = creating.value;
   if (!c || c.teamId == null || !c.name.trim()) return;
+  const described = c.starter === DESCRIBE ? c.describe.trim() : '';
+  if (c.starter === DESCRIBE && !described) return;
   try {
     const made = await api.call<ScriptSummary>('scripts.create', {
-      teamId: c.teamId, name: c.name.trim(), description: c.description.trim(), ...(c.starter !== BLANK ? { starter: c.starter } : {}),
+      teamId: c.teamId, name: c.name.trim(), description: c.description.trim(), ...(c.starter !== BLANK && c.starter !== DESCRIBE ? { starter: c.starter } : {}),
     });
     creating.value = null;
     await loadList();
     await openScript(made.id);
+    if (described) {
+      // The code concierge builds it from the description: its pane is shown, and the description is its first message.
+      showCode(true);
+      pane.value = 'code';
+      firstMessage.value = described;
+    }
   } catch (e) { error.value = errorText(e); }
 });
 
@@ -105,8 +124,35 @@ const showForm = computed(() => file.value === MANIFEST_FILE && !asText.value);
 const problemLines = computed(() => problems.value.filter((p) => p.file === file.value && p.line != null).map((p) => p.line!));
 
 /** On a phone, the one pane on screen. */
-const pane = ref<'files' | 'editor' | 'output'>('editor');
-const panes = [{ id: 'files', label: 'Files' }, { id: 'editor', label: 'Editor' }, { id: 'output', label: 'Output' }] as const;
+const pane = ref<'files' | 'editor' | 'output' | 'code'>('editor');
+const panes = [{ id: 'files', label: 'Files' }, { id: 'editor', label: 'Editor' }, { id: 'output', label: 'Output' }, { id: 'code', label: 'Concierge' }] as const;
+
+// ---------------------------------------------------------------- the code concierge
+
+/** Whether its pane is shown beside the editor (a phone shows it as one of the panes instead). */
+const codeShown = ref(keptCodePane());
+function showCode(on: boolean) { codeShown.value = on; keepCodePane(on); }
+/** A turn of the code concierge runs: the script's files are its own meanwhile, so the editor is read-only. */
+const codeWorking = ref(false);
+/** A new script's description, for the code concierge to build it from. */
+const firstMessage = ref<string | null>(null);
+
+/** The files changed under the editor (a turn ended or was undone): the list and the open file are read again. */
+async function filesChanged() {
+  if (!open.value) return;
+  const was = file.value;
+  clearFile();
+  await refreshOpen();
+  await pickQuietly(was && files.value.some((f) => f.path === was) ? was : open.value?.manifest?.main && files.value.some((f) => f.path === open.value!.manifest!.main)
+    ? open.value.manifest.main : files.value[0]?.path ?? null);
+}
+
+/** Opens a file without leaving the pane a phone shows. */
+async function pickQuietly(path: string | null) {
+  const shown = pane.value;
+  await pick(path);
+  pane.value = shown;
+}
 
 async function refreshOpen() {
   if (!open.value) return;
@@ -117,7 +163,7 @@ async function refreshOpen() {
 async function openScript(id: number) {
   await flushWrite();
   error.value = null; note.value = null; problems.value = []; dialog.value = null; menuOpen.value = false; asText.value = false; pane.value = 'editor';
-  run.value = null; runs.value = []; log.value = '';
+  run.value = null; runs.value = []; log.value = ''; codeWorking.value = false; firstMessage.value = null;
   try {
     open.value = await api.call<ScriptDetail>('scripts.get', { id });
     await pick(open.value.manifest?.main && open.value.files.some((f) => f.path === open.value!.manifest!.main) ? open.value.manifest.main : files.value[0]?.path ?? null);
@@ -127,7 +173,7 @@ async function openScript(id: number) {
 
 async function closeScript() {
   await flushWrite();
-  open.value = null; file.value = null; run.value = null; runs.value = []; dialog.value = null; menuOpen.value = false;
+  open.value = null; file.value = null; run.value = null; runs.value = []; dialog.value = null; menuOpen.value = false; codeWorking.value = false; firstMessage.value = null;
   await loadList();
 }
 
@@ -434,15 +480,22 @@ const when = (iso: string | null) => {
           <label class="grow">Name <input v-model="creating.name" data-test="scripts-create-name" maxlength="80" placeholder="Build and check" autofocus /></label>
           <label class="grow">What it does <input v-model="creating.description" data-test="scripts-create-description" placeholder="Optional" /></label>
         </div>
-        <fieldset v-if="starters.length" class="starters" data-test="scripts-create-starters">
+        <fieldset class="starters" data-test="scripts-create-starters">
           <legend>Start from</legend>
+          <label class="starter" :class="{ on: creating.starter === DESCRIBE }">
+            <input v-model="creating.starter" type="radio" name="script-starter" :value="DESCRIBE" data-test="scripts-create-starter-describe" />
+            <span><b>Describe it</b><span class="muted small"> Say what the script should do; the code concierge writes it in the designer.</span></span>
+          </label>
+          <textarea v-if="creating.starter === DESCRIBE" v-model="creating.describe" class="describe" rows="3" data-test="scripts-create-describe" aria-label="What the script should do"
+            placeholder="Every morning, list the photos added to the Inbox folder since yesterday and write the list to the team's documents." />
           <label v-for="s in starters" :key="s.id" class="starter" :class="{ on: creating.starter === s.id }">
             <input v-model="creating.starter" type="radio" name="script-starter" :value="s.id" :data-test="`scripts-create-starter-${s.id}`" />
             <span><b>{{ s.name }}</b><span class="muted small"> {{ s.description }}</span></span>
           </label>
         </fieldset>
         <div class="fields">
-          <button class="primary" type="submit" data-test="scripts-create-ok" :disabled="busy.is('create') || !creating.name.trim() || creating.teamId == null"><BusyLabel :busy="busy.is('create')" text="Creating…">Create</BusyLabel></button>
+          <button class="primary" type="submit" data-test="scripts-create-ok"
+            :disabled="busy.is('create') || !creating.name.trim() || creating.teamId == null || (creating.starter === DESCRIBE && !creating.describe.trim())"><BusyLabel :busy="busy.is('create')" text="Creating…">Create</BusyLabel></button>
           <button type="button" :disabled="busy.is('create')" @click="creating = null">Cancel</button>
         </div>
       </form>
@@ -490,6 +543,7 @@ const when = (iso: string | null) => {
         <button v-change data-test="script-run" title="Run the files as the editor shows them, for real" :disabled="going || busy.is('run')" @click="start(null)"><BusyLabel :busy="busy.is('run', 'run')" text="Starting…">Run</BusyLabel></button>
         <button v-change data-test="script-test-run" title="Run them with tells and changing integration calls simulated. What the script itself writes to files or runs as commands is real." :disabled="going || busy.is('run')" @click="show('test')">Test run</button>
         <button v-change data-test="script-stop" :disabled="!going || busy.is('stop')" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
+        <button v-if="!phone && !codeShown" data-test="script-code-show" title="Show the code concierge: a chat with an agent that edits this script's files" @click="showCode(true)">Code concierge</button>
         <button data-test="script-history-open" title="The saved versions: when, who saved each and from where" @click="show('history')">History</button>
         <button v-change class="primary" data-test="script-save" title="Save the files as a version: triggers, tells and agents run the last saved version" :disabled="busy.is('save')" @click="save"><BusyLabel :busy="busy.is('save')" text="Saving…">Save</BusyLabel></button>
         <div class="more">
@@ -504,6 +558,7 @@ const when = (iso: string | null) => {
         </div>
       </header>
       <p v-if="note" class="muted small" data-test="script-note">{{ note }}</p>
+      <p v-if="codeWorking" class="working small" data-test="script-code-working">The code concierge is working on this script's files. The editor is read-only until it is done; the files are read again then.</p>
       <p v-if="open.manifestProblem" class="error small" data-test="script-manifest-problem">{{ open.manifestProblem }}</p>
       <ul v-if="problems.length" class="problems" data-test="script-problems">
         <li v-for="(p, i) in problems" :key="i">
@@ -514,18 +569,20 @@ const when = (iso: string | null) => {
       <div v-if="phone" class="panes" role="tablist" aria-label="Panes" data-test="script-panes">
         <button v-for="p in panes" :key="p.id" role="tab" :aria-selected="pane === p.id" :class="{ on: pane === p.id }" :data-test="`script-pane-${p.id}`" @click="pane = p.id">{{ p.label }}</button>
       </div>
-      <div class="work">
-        <ScriptFilesTree v-show="!phone || pane === 'files'" :files="open.files" :selected="file" :busy="busy.is('file')"
+      <div class="work" :class="{ 'with-code': codeShown }">
+        <ScriptFilesTree v-show="!phone || pane === 'files'" :files="open.files" :selected="file" :busy="busy.is('file') || codeWorking"
           @pick="pick" @create="addFile" @folder="addFolder" @rename="renameFile" @remove="removeFile" @upload="upload" />
-        <div v-show="!phone || pane !== 'files'" class="middle">
+        <div v-show="!phone || pane === 'editor' || pane === 'output'" class="middle">
           <div v-show="!phone || pane === 'editor'" class="edit" data-test="script-edit">
             <div v-if="file === MANIFEST_FILE" class="filebar">
               <b>{{ file }}</b>
               <span class="grow" />
               <button class="ghost" data-test="script-manifest-toggle" @click="asText = !asText">{{ asText ? 'Show as a form' : 'Edit as text' }}</button>
             </div>
-            <ScriptManifestForm v-if="file && showForm" v-model="text" :main-files="files.map((f) => f.path).filter((p) => /\.m?js$/i.test(p))" />
-            <ScriptEditor v-else-if="file" ref="editor" :key="loadSeq" v-model="text" :path="file" :problem-lines="problemLines" :read-only="readOnly" />
+            <fieldset v-if="file && showForm" class="lock" :disabled="codeWorking" data-test="script-manifest-lock">
+              <ScriptManifestForm v-model="text" :main-files="files.map((f) => f.path).filter((p) => /\.m?js$/i.test(p))" />
+            </fieldset>
+            <ScriptEditor v-else-if="file" ref="editor" :key="`${loadSeq}:${codeWorking}`" v-model="text" :path="file" :problem-lines="problemLines" :read-only="readOnly || codeWorking" />
             <p v-else class="muted pick">Pick a file to edit it.</p>
           </div>
           <div v-if="!phone" class="split" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize the output" :aria-valuenow="outHeight" :aria-valuemin="OUT_MIN" :aria-valuemax="OUT_MAX"
@@ -547,6 +604,9 @@ const when = (iso: string | null) => {
             <pre ref="output" class="log" data-test="script-log">{{ log || (run ? '' : 'No run yet. Run starts this script as the editor shows it.') }}</pre>
           </section>
         </div>
+        <ScriptCodePane v-show="phone ? pane === 'code' : codeShown" :api="api" :script="open" :agents="agents ?? []" :agents-loaded="agentsLoaded" :first="firstMessage"
+          :before-send="flushWrite" @working="(on) => (codeWorking = on)" @changed="filesChanged" @open="(path) => pick(path)" @hide="showCode(false); pane = 'editor'"
+          @first-sent="firstMessage = null" />
       </div>
 
       <ScriptHistory v-if="dialog === 'history'" :api="api" :script="open" @close="dialog = null" @restored="restored" />
@@ -610,6 +670,10 @@ const when = (iso: string | null) => {
 .panes button { flex: 1; min-height: 44px; }
 .panes button.on { background: var(--selected); border-color: var(--accent); font-weight: 600; }
 .work { flex: 1 1 0; min-height: 320px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 10px; }
+.work.with-code { grid-template-columns: 220px minmax(0, 1fr) minmax(260px, 340px); }
+.lock { border: 0; margin: 0; padding: 0; min-width: 0; min-height: 0; flex: 1 1 0; display: flex; flex-direction: column; }
+.working { margin: 0; color: var(--accent); }
+.describe { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; background: var(--surface); color: var(--ink); }
 .middle { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .edit { flex: 1 1 0; min-height: 140px; display: flex; flex-direction: column; gap: 4px; }
 .filebar { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
@@ -628,10 +692,10 @@ const when = (iso: string | null) => {
 .error { color: var(--bad); margin: 0; }
 .empty { margin: 24px 0; }
 /* A phone: one pane at a time (the switcher above picks it), each filling the page; every control a 44 px target. */
-.scripts.phone .work { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.scripts.phone .work, .scripts.phone .work.with-code { grid-template-columns: minmax(0, 1fr); min-height: 0; }
 .scripts.phone .out { flex: 1 1 0; }
 @media (max-width: 759.98px) {
-  .work { grid-template-columns: minmax(0, 1fr); }
+  .work, .work.with-code { grid-template-columns: minmax(0, 1fr); }
   .bar button, .create button, .create input, .create select, .copy button, .copy select, .menu button, .filebar button, .outbar select { min-height: 44px; min-width: 44px; }
   .create label.starter { min-height: 44px; align-items: center; }
 }

@@ -147,6 +147,8 @@ public class AuditClassificationTests
         // for another team, one made from a file, and the answer to a Manager's proposal.
         "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete",
         "scripts.copy", "scripts.import", "scripts.proposalAnswer",
+        // The code concierge: a message to it (a turn that edits the working files), a stop, an undo, and its agent.
+        "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
         "tasks.approve",
         "tasks.cancel",
         "tasks.decline",

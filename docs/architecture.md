@@ -286,6 +286,19 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
   tell with `wait`) is answered `pending` and polled, so no request stays open.
 - **The bus's seams.** A script's member is a member of kind `script`. `MemberHosts` and `MemberRuns` route a
   trigger's fire and a tell by member kind to the script runner or the workflow runner.
+- **The code concierge.** A script's chat with an agent (`ScriptCodeConcierge`, `scripts.code*`). A turn is one
+  headless launch through the same launcher, as the member `s-<script id>` of the Concierge's pseudo-team
+  `_concierge`, under the Concierge's policy, with no bus run and no tools (`bus.yawble.internal` answers 404). The run
+  is never granted the script's folder, which lies under `data/` and is denied to every run. Before a turn the core
+  copies the working files (no `.git`, no links) into that member's own `repo/` folder, the run's working directory,
+  and writes the `scripts` skill and the last designer run's output into its `home/code-concierge/`. After the run,
+  `ScriptWorkingCopy.Apply` compares the copy with the files as they were given and writes only the differences into
+  the script through `ScriptFolders`' path rules (inside the folder, no `.git`, no link, 1 MB a file, 500 files); what
+  the rules refuse is left out and named in the chat. The working files as they were just before a turn's changes
+  landed are kept in `data/scripts/.code/<team id>/<key>/undo`, outside the script's repository, for Undo of the
+  latest turn; Undo is refused once `scripts.saved_commit` has moved. While a turn runs, the calls that change the
+  script's files are refused. The chat is `script_code_messages`, deleted with its script; the picked agent is
+  `scripts.code_agent`. The turn streams as `scripts.codeTurn` pushes.
 
 ## Team repositories and git
 
