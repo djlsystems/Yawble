@@ -48,6 +48,18 @@ public sealed class MigrationUpgradeTests : IDisposable
 
     private void Migrate(string migration) => Assert.Contains(migration, SchemaMigrator.Migrate(Cs));
 
+    /// <summary>
+    /// Applies one migration and no later one, as the migrator does (foreign keys on, in one transaction): for a table
+    /// that a later migration drops.
+    /// </summary>
+    private void MigrateOnly(string migration)
+    {
+        using var c = Open();
+        Exec(c, "PRAGMA foreign_keys=ON;");
+        using var stream = typeof(SchemaMigrator).Assembly.GetManifestResourceStream("Yawble.Core.Migrations." + migration + ".sql")!;
+        Exec(c, "BEGIN;" + new StreamReader(stream).ReadToEnd() + $";INSERT INTO schema_migrations (name, applied_at) VALUES ('{migration}', 'now');COMMIT;");
+    }
+
     private SqliteConnection Open()
     {
         var c = new SqliteConnection(Cs);
@@ -304,28 +316,28 @@ public sealed class MigrationUpgradeTests : IDisposable
             DELETE FROM script_run_steps WHERE id = 109;
             """);
 
-        Migrate(migration);
+        MigrateOnly(migration);
 
-        // the runs and their steps are under today's names
-        Assert.Equal(2L, Scalar("SELECT count(*) FROM workflow_runs;"));
+        // the runs and their steps are as they were (the tables have their names of that time; a later migration drops them)
+        Assert.Equal(2L, Scalar("SELECT count(*) FROM script_runs;"));
         Assert.Equal("1|12|7|1|tell|{\"text\":\"go\"}|{\"a\":1}|{\"b\":2}|failed|0|1|{\"out\":3}|fetch|no answer|{\"at\":\"fetch\"}|s1|e1",
-            Row("SELECT team_id, member_id, workflow_id, workflow_version, trigger, input, settings, bindings, status, dry_run, test, outputs, failed_step_id, reason, checkpoint, started_at, ended_at FROM workflow_runs WHERE id = 40;"));
-        Assert.Equal("1|null|test|running|s2|null", Row("SELECT team_id, member_id, trigger, status, started_at, ended_at FROM workflow_runs WHERE id = 41;"));
-        Assert.Equal("null|null|null", Row("SELECT wait_kind, wait_deliverable_id, wait_until FROM workflow_runs WHERE id = 40;"));
+            Row("SELECT team_id, member_id, script_id, script_version, trigger, input, settings, bindings, status, dry_run, test, outputs, failed_step_id, reason, checkpoint, started_at, ended_at FROM script_runs WHERE id = 40;"));
+        Assert.Equal("1|null|test|running|s2|null", Row("SELECT team_id, member_id, trigger, status, started_at, ended_at FROM script_runs WHERE id = 41;"));
+        Assert.Equal("null|null", Row("SELECT wait_kind, wait_until FROM script_runs WHERE id = 40;"));
         // dropping the old runs table takes the steps with it: they are put back with their own ids
-        Assert.Equal(3L, Scalar("SELECT count(*) FROM workflow_run_steps;"));
+        Assert.Equal(3L, Scalar("SELECT count(*) FROM script_run_steps;"));
         Assert.Equal("40|step|fetch|http|{\"url\":\"x\"}|{\"status\":500}|failed|1|s1|e1",
-            Row("SELECT run_id, kind, step_id, type, input, output, status, truncated, started_at, ended_at FROM workflow_run_steps WHERE id = 100;"));
-        Assert.Equal("40|log|succeeded", Row("SELECT run_id, kind, status FROM workflow_run_steps WHERE id = 101;"));
-        Assert.Equal("41|step|first|tell|running", Row("SELECT run_id, kind, step_id, type, status FROM workflow_run_steps WHERE id = 102;"));
+            Row("SELECT run_id, kind, step_id, type, input, output, status, truncated, started_at, ended_at FROM script_run_steps WHERE id = 100;"));
+        Assert.Equal("40|log|succeeded", Row("SELECT run_id, kind, status FROM script_run_steps WHERE id = 101;"));
+        Assert.Equal("41|step|first|tell|running", Row("SELECT run_id, kind, step_id, type, status FROM script_run_steps WHERE id = 102;"));
         // ids that were used and deleted stay used, for runs and for steps
-        Seed("INSERT INTO workflow_runs (team_id, workflow_id, workflow_version, trigger, status, started_at) VALUES (1, 7, 1, 'test', 'waiting', 'now');");
-        Assert.Equal(46L, Scalar("SELECT max(id) FROM workflow_runs;"));
-        Seed("INSERT INTO workflow_run_steps (run_id, status, started_at) VALUES (46, 'running', 'now');");
-        Assert.Equal(110L, Scalar("SELECT max(id) FROM workflow_run_steps;"));
+        Seed("INSERT INTO script_runs (team_id, script_id, script_version, trigger, status, started_at) VALUES (1, 7, 1, 'test', 'waiting', 'now');");
+        Assert.Equal(46L, Scalar("SELECT max(id) FROM script_runs;"));
+        Seed("INSERT INTO script_run_steps (run_id, status, started_at) VALUES (46, 'running', 'now');");
+        Assert.Equal(110L, Scalar("SELECT max(id) FROM script_run_steps;"));
         // the steps still go with their run, and a member of the time has no limit of its own on tells
-        Assert.IsType<DBNull>(Scalar("SELECT workflow_max_tells FROM members WHERE id = 12;"));
-        Seed("DELETE FROM workflow_runs WHERE id = 40;");
-        Assert.Equal(1L, Scalar("SELECT count(*) FROM workflow_run_steps WHERE run_id <> 46;"));
+        Assert.IsType<DBNull>(Scalar("SELECT script_max_tells FROM members WHERE id = 12;"));
+        Seed("DELETE FROM script_runs WHERE id = 40;");
+        Assert.Equal(1L, Scalar("SELECT count(*) FROM script_run_steps WHERE run_id <> 46;"));
     }
 }
