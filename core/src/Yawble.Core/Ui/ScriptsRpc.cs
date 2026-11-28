@@ -14,16 +14,17 @@ namespace Yawble.Core.Ui;
 public sealed class ScriptsRpc
 {
     public static readonly string[] Reads =
-        ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet"];
+        ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet", "scripts.proposals"];
 
     public static readonly string[] Changes =
     [
         "scripts.create", "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop",
-        "scripts.settings", "scripts.delete",
+        "scripts.settings", "scripts.delete", "scripts.proposalAnswer",
     ];
 
     public const string OutputEvent = "scripts.output";
     public const string RunEvent = "scripts.runChanged";
+    public const string ProposalsEvent = "scripts.proposalsChanged";
 
     public static bool Handles(string method) => method.StartsWith("scripts.", StringComparison.Ordinal);
 
@@ -50,10 +51,22 @@ public sealed class ScriptsRpc
     private readonly ScriptFolders _folders;
     private readonly ScriptRunner _runner;
     private readonly Func<string, string, bool> _teamHasIntegration;
+    private readonly ScriptProposals? _proposals;
+    private readonly ScriptTools? _tools;
+    private readonly AppEvents? _events;
 
     /// <param name="teamHasIntegration">Whether a team (by name) has an integration of a name: a Save refuses one it lacks.</param>
     public ScriptsRpc(BusEngine bus, ScriptStore store, ScriptFolders folders, ScriptRunner runner, AppEvents? events, Func<string, string, bool> teamHasIntegration)
+        : this(bus, store, folders, runner, events, null, null, teamHasIntegration) { }
+
+    /// <param name="proposals">The Managers' proposals of scripts; null: there are none to answer.</param>
+    public ScriptsRpc(BusEngine bus, ScriptStore store, ScriptFolders folders, ScriptRunner runner, AppEvents? events, ScriptProposals? proposals, ScriptTools? tools,
+        Func<string, string, bool> teamHasIntegration)
     {
+        _proposals = proposals;
+        _tools = tools;
+        _events = events;
+        if (tools is not null && events is not null) tools.Proposed += _ => events.Publish(ProposalsEvent, null);
         _bus = bus;
         _store = store;
         _folders = folders;
@@ -91,6 +104,8 @@ public sealed class ScriptsRpc
                 "scripts.stop" => new JsonObject { ["stopped"] = _runner.Stop(Long(p, "runId")) },
                 "scripts.settings" => Settings(Script(p), p),
                 "scripts.delete" => await DeleteAsync(Script(p), ct),
+                "scripts.proposals" => new JsonArray([.. (_proposals?.Open() ?? []).Select(x => (JsonNode?)ProposalJson(x))]),
+                "scripts.proposalAnswer" => await AnswerProposalAsync(Long(p, "id"), Str(p, "answer"), ct),
                 _ => throw new RpcException("unknown_method", $"there is no method {method}"),
             };
         }
@@ -222,6 +237,45 @@ public sealed class ScriptsRpc
         _folders.Delete(s.TeamId, s.Key);
         return new JsonObject { ["deleted"] = true };
     }
+
+    // ------------------------------------------------------------------ a Manager's proposals
+
+    /// <summary>
+    /// The person's answer to a Manager's proposal: "create" makes a script of that team with the Manager's draft files as
+    /// unsaved working files (nothing runs until it is saved), "later" closes it, "never" closes it and the Manager is told
+    /// not to suggest it again.
+    /// </summary>
+    private async Task<JsonNode?> AnswerProposalAsync(long id, string answer, CancellationToken ct)
+    {
+        var proposals = _proposals ?? throw new RpcException("unavailable", "there are no proposals here");
+        var proposal = proposals.Get(id) ?? throw new RpcException("not_found", "there is no such proposal");
+        if (proposal.State != ScriptProposalState.Open) throw new ScriptProblem("that proposal was already answered");
+        var result = new JsonObject { ["answer"] = answer };
+        switch (answer)
+        {
+            case "create":
+            {
+                var created = (JsonObject)(await CreateAsync(new JsonObject { ["teamId"] = proposal.TeamId, ["name"] = proposal.Name, ["description"] = proposal.Does }, ct))!;
+                var script = _store.Get(created["id"]!.GetValue<long>())!;
+                var skipped = _tools?.WriteDraft(proposal, script) ?? [];
+                proposals.Answer(id, ScriptProposalState.Created, script.Id);
+                result["script"] = ScriptJson(script);
+                result["skipped"] = new JsonArray([.. skipped.Select(x => (JsonNode?)JsonValue.Create(x))]);
+                break;
+            }
+            case "later": proposals.Answer(id, ScriptProposalState.Later); break;
+            case "never": proposals.Answer(id, ScriptProposalState.Never); break;
+            default: throw new RpcException("invalid_params", "answer is create, later or never");
+        }
+        _events?.Publish(ProposalsEvent, null);
+        return result;
+    }
+
+    private static JsonObject ProposalJson(ScriptProposal x) => new()
+    {
+        ["id"] = x.Id, ["teamId"] = x.TeamId, ["team"] = x.Team, ["name"] = x.Name, ["does"] = x.Does, ["replaces"] = x.Replaces, ["trigger"] = x.Trigger,
+        ["files"] = new JsonArray([.. (x.Files ?? []).Select(f => (JsonNode?)JsonValue.Create(f.Key))]), ["proposedBy"] = x.ProposedBy, ["createdAt"] = x.CreatedAt,
+    };
 
     // ------------------------------------------------------------------ shapes
 

@@ -1042,8 +1042,22 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
     second one is made.
 - A script's files and network are plain Node.js, under the team's folders and its network allow list.
-- Only you change, save, run or delete a script, from the window. Agents, the Concierge and a Visitor on the Cloud
+- Only you change, save or delete a script, from the window. Agents, the Concierge and a Visitor on the Cloud
   Link cannot; a Visitor can read scripts and their runs.
+- **A team's agents run its scripts.** Every run of a team is told of the team's saved scripts. An agent lists them
+  with `scripts_list` and runs one with `script_run` (a name and, when the script takes one, an input): it gets the
+  run's outcome, its result and the last lines of its output in one tool call, and `script_result` reads a run that
+  was still going. The run is the script's own, under the script's rules. An agent never reaches another team's
+  scripts.
+- **A Manager proposes a script** (`script_propose`) when its team keeps doing the same known steps by hand: a name,
+  what it would do, the repeated work it replaces, what should start it, and optionally draft files. One proposal of
+  a team waits at a time. You answer it: **Create it** makes a script of that team with the draft as unsaved files,
+  **Not now** closes it, **Don't suggest this again** closes it and tells the Manager so. Nothing a Manager drafted
+  runs until you save it.
+- **The `scripts` skill** (Settings > Skills) holds the practice the Concierge and the Managers follow: when a script
+  fits, how one is laid out, the `yawble` module, and how to keep a run safe to repeat.
+- A script's member has a clone of its team's repositories, like an agent, as its working folder; what a run commits
+  there is brought into the team repository when the run ends.
 
 ## Companion
 

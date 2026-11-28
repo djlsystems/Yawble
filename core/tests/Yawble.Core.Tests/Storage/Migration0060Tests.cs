@@ -102,7 +102,7 @@ public sealed class Migration0060Tests : IDisposable
         foreach (var table in new[] { "workflows", "workflow_versions", "workflow_runs", "workflow_run_steps", "workflow_member_state", "deliverable_expiry" })
             Assert.Equal(1L, Scalar($"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}';"));
         Assert.Equal(0L, Scalar("SELECT count(*) FROM sqlite_master WHERE (name LIKE 'script%' OR name LIKE '%\\_script%' ESCAPE '\\' OR name LIKE '%workflow_expiry%' OR name LIKE '%timeline_workflow%') "
-            + "AND name NOT IN ('scripts', 'script_runs', 'script_saved', 'script_tells', 'ix_script_runs_script', 'ix_script_runs_running') AND name NOT LIKE 'sqlite_autoindex_script%';"));
+            + "AND name NOT IN ('scripts', 'script_runs', 'script_saved', 'script_tells', 'ix_script_runs_script', 'ix_script_runs_running', 'script_proposals', 'ix_script_proposals_team') AND name NOT LIKE 'sqlite_autoindex_script%';"));
 
         // the rebuilt members table: rows, ids, kind, renamed columns, the counter, and its child row (no cascade)
         Assert.Equal(2L, Scalar("SELECT count(*) FROM members;"));

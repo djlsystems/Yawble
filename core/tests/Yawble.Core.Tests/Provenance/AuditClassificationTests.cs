@@ -144,7 +144,7 @@ public class AuditClassificationTests
         "schemas.import", "schemas.save", "workflows.delete", "workflows.import", "workflows.memberAdd", "workflows.memberResetVariable", "workflows.memberUpdate",
         "workflows.save", "workflows.testRun", "workflows.setSettings", "workflows.cancelRun",
         // Scripts: a new one, a saved version, a restore, a run from the editor, a stop, its settings, a delete.
-        "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete",
+        "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete", "scripts.proposalAnswer",
         "tasks.approve",
         "tasks.cancel",
         "tasks.decline",

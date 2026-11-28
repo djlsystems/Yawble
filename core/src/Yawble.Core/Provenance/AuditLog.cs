@@ -93,6 +93,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "workflows.settings",
         // One script run in full.
         "scripts.runGet",
+        // The Managers' proposals of scripts that wait for the person (answering one is recorded).
+        "scripts.proposals",
         // A script's working files as the editor writes them while the person types: nothing runs them until scripts.save,
         // which is recorded (as are a run from the editor, a restore and a delete).
         "scripts.write", "scripts.renameFile", "scripts.deleteFile",

@@ -96,7 +96,7 @@ public sealed class ConciergeWorkflowsSkillTests : IDisposable
 
         var (refused, isError) = await Call(Tools(), "skills_get", new JsonObject { ["name"] = "member" });
         Assert.True(isError);
-        Assert.Contains("no skill named 'member' is offered to you. Offered: workflows", refused);
+        Assert.Contains("no skill named 'member' is offered to you. Offered: scripts, workflows", refused);
     }
 
     [Fact]

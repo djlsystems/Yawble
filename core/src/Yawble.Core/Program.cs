@@ -232,6 +232,10 @@ scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts
         .. policies.WorkflowFolders(script.MemberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(g => g.Path)]);
 bus.WorkflowMembers = new Yawble.Core.Scripts.MemberHosts(() => workflowRunner, () => scriptRunner);
+// A team's agents list and run its saved scripts, and its Manager proposes one, through the bus tools.
+var scriptProposals = new Yawble.Core.Scripts.ScriptProposals($"Data Source={dbPath}");
+var scriptTools = new Yawble.Core.Scripts.ScriptTools(scriptStore, scriptFolders, scriptRunner, scriptProposals);
+bus.Scripts = scriptTools;
 scriptRunner.ResumeInterrupted();
 
 // A member's cli is a built-in's id or a custom agent's name: every site resolves it through this (base CLI, argv changes, default model).
@@ -272,7 +276,7 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
     // The Monitor's code events: commits, merges and pushes the host recorded in the team repositories.
     new Yawble.Core.Monitor.CodeEvents($"Data Source={dbPath}"));
 ui.Workflows = new Yawble.Core.Ui.WorkflowsRpc(bus, workflowLibrary, workflowRuns, workflowRunner);
-ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events,
+ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools,
     // A Save refuses an integration no web API of that name exists for.
     (_, name) =>
     {

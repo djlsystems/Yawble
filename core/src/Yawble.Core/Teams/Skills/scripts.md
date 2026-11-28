@@ -1,0 +1,109 @@
+---
+name: scripts
+description: Load before you write, fix, run or propose a script (a team's JavaScript program for steps it repeats) - when a script fits, how one is laid out, the yawble module, and how to keep a run safe to repeat.
+roles: [manager, concierge]
+---
+# Scripts
+
+A script is a folder of JavaScript files that belongs to one team. Node.js runs it in that team's sandbox, under the
+same folders, network list and integrations as the team's agents. A run costs no agent run.
+
+## When a script fits
+
+- If the steps are known and repeat, make it a script.
+- If it needs judgment, give it to an agent.
+- A script can ask an agent for the part that needs judgment (`tell`).
+
+The pattern that saves the most is the gatekeeper: a cheap check on a trigger that tells an agent only when something
+needs one.
+
+| Repeated work | As a script |
+|---|---|
+| Build and run the tests after each change | Runs the build in the team's clone; tells the Manager only on a failure, with the output |
+| Check a page or a status every few minutes | An every-trigger script that compares with the saved last value and tells an agent only on a change |
+| New files in a folder need describing and filing | Lists and filters the files itself; tells an agent once per file that needs describing; files the answer itself |
+| A weekly report | Gathers the numbers through integrations and files and writes the document |
+
+Signs a team needs one: the same procedure done by hand in more than one deliverable, a member asked to run the same
+checks again, a trigger that wakes an agent only to find nothing to do.
+
+## Who does what
+
+- The person creates, changes, saves and deletes scripts, on the Scripts page.
+- Every agent of a team runs that team's saved scripts: `scripts_list`, then `script_run` (and `script_result` for a
+  run that was still going).
+- The Manager proposes a script with `script_propose`: a name, what it would do, the repeated work it replaces, what
+  should start it, and optionally draft files. One open proposal at a time. Nothing is made or run until the person
+  makes it and saves it. A proposal the person declined is not made again.
+
+## How a script is laid out
+
+- `script.json`: `name`, `description`, `main` (the file Node.js runs, `main.js` unless said), `triggers` (which may
+  start it: every, cron, once, folder, event, tell, agent), `input` (one line on what an agent's `script_run` should
+  give), `settings` (each `name`, `type` string, int, float or bool, `label`, `default`) and `integrations` (the team's
+  integrations it calls, by name).
+- `main.js` and any other `.js` files: ES modules (`import`, top-level `await`). Node.js built-in modules only; no npm
+  packages.
+- Files share code with `import './lib/x.js'`. A script cannot import from another script.
+
+## The yawble module
+
+```js
+import { trigger, settings, saved, log, output, tell, integration, folders, test } from 'yawble';
+```
+
+| Name | What it is |
+|---|---|
+| `trigger` | What started the run. `trigger.kind` is `folder` (with `root`, `added`, `removed`, `changed`), `event` (with `event`, `item`), `tell` (with `text`), `agent` (with `by`, `input`), `every`, `cron`, `once` or `person` |
+| `settings` | The script's setting values, with the defaults `script.json` declares |
+| `saved.get(name, fallback)` | A value kept from an earlier run |
+| `await saved.set(name, value)` | Keeps a value for later runs; stored at once |
+| `log(...)` | A line in the run's output |
+| `await output(value)` | The run's result: what an agent's `script_run` gets back |
+| `await tell(member, text, options)` | Tells an agent of the team. `options.wait` waits for its closing summary; `options.reply` is the shape the answer must have; `options.attach` is a list of full file paths; `options.timeoutSec` |
+| `await tell({ team }, text, options)` | Tells another team's Manager, where Settings allows it |
+| `await integration(name).call(operation, args)` | Calls an operation of one of the team's integrations; gives `{ status, body }` |
+| `folders.data` | The script's own folder for its files |
+| `folders.documents` | The team's documents |
+| `test` | True in a Test run |
+
+A reply shape is written `{ field: 'string' | 'number' | 'boolean' | 'any' }`, with nested objects and `[shape]` for a
+list. The agent's answer is read as JSON and checked; a mismatch fails the call and names the field.
+
+```js
+const reply = await tell('ImageDetector', `Describe the photo ${file}`, {
+  reply: { subject: 'string', confidence: 'number' },
+});
+if (reply.confidence < settings.threshold) log('low confidence, left in place:', file);
+```
+
+A script's files and network are plain Node.js: `node:fs` reaches the team's folders and the folders granted to the
+script or its team, and `fetch` reaches only hosts on the team's network allow list. A service that needs a key is
+called through `integration`, never with a key in the script.
+
+## A run must be safe to repeat
+
+A run is one process. When the app restarts, a run a trigger, a tell or an agent started begins again from the top.
+
+- Keep the place with `saved`: record what is done as soon as it is done, and skip it at the start of the next run.
+- A waiting `tell` is safe: a run that starts again and sends the same tell (same member, text, reply shape and
+  attachments) is handed the deliverable already open.
+- A changing integration call (a message sent, a record made) is not: set a `saved` value before or after it so a
+  repeat does not send it twice.
+- One run of a script goes at a time. A trigger that fires while it runs is skipped; a folder trigger's changes are
+  kept and arrive together in the next run.
+- Poll with an every or cron trigger and a short run, not with a loop that sleeps: a loop holds a run slot and starts
+  over after a restart.
+- A run has no timeout unless the person sets one; the time it waits on an agent does not count.
+
+## Reading a failed run
+
+- The run's reason is its last error line; the output above it has the file and line (`main.js:14`).
+- "Scripts need Node.js 22 or later": the person installs Node.js.
+- "the script has no saved version yet": the person presses Save.
+- "… has no agent member named …": the name in `tell` is not one of the team's agents.
+- "the reply does not have the shape the script asked for": the agent answered in other words; make the instruction
+  plainer or the shape looser.
+- "… is not in a folder this script can read": the attachment is outside the team's documents and the granted folders.
+- A Test run sends no tell and makes no changing integration call, but what the script itself writes to files is
+  written for real.

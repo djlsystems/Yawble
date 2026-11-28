@@ -38,6 +38,8 @@ public static class PushAccess
             // A script run's state and its output as it prints: what scripts.runs and scripts.runGet read.
             Ui.ScriptsRpc.RunEvent,
             Ui.ScriptsRpc.OutputEvent,
+            // A Manager proposed a script, or a proposal was answered: ask again (scripts.proposals is a read).
+            Ui.ScriptsRpc.ProposalsEvent,
         ],
         full:
         [

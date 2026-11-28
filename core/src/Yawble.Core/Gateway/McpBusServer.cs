@@ -17,7 +17,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
 
     public static readonly IReadOnlyList<string> ToolNames =
         ["tell", "progress", "handback", "blocked", "needs_decision", "deliverable_complete", "status", "hiring", "hire", "board", "backlog", "skills_get", "skills_list", "wake_me", "deliverable_show", "deliverable_digest", "lease", "repo", "request_host", "request_tool",
-         "request_folder", "team_retros_write"];
+         "request_folder", "team_retros_write", "scripts_list", "script_run", "script_result", "script_propose"];
 
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)
     {
@@ -117,6 +117,11 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                     .RequestFromAgentAsync(run.Member, Required(args, "path"), Required(args, "access"), Required(args, "reason"), Optional(args, "member"),
                         run.Correlation, run.Causation, ct),
                 "team_retros_write" => await run.TeamRetrosWriteAsync(Required(args, "text"), ct),
+                "scripts_list" => Scripts().List(run.Member),
+                "script_run" => await Scripts().RunAsync(run, Required(args, "name"), ScriptInput(args["input"]), ct),
+                "script_result" => Scripts().Result(run.Member, OptionalLong(args, "run") ?? throw new RpcError(-32602, "script_result needs run")),
+                "script_propose" => Scripts().Propose(run.Member, Required(args, "name"), Required(args, "does"), Required(args, "replaces"), Optional(args, "trigger"),
+                    args["files"] as JsonObject),
                 "deliverable_show" => DeliverableText(await run.DeliverableShowAsync(OptionalLong(args, "deliverable") ?? run.Correlation, ct)),
                 "deliverable_digest" => await run.Engine.DeliverableDigestAsync(run, OptionalLong(args, "deliverable"), ct),
                 _ when run.Engine.Integrations?.IsTool(name) == true => await CallIntegrationAsync(name, args, img => png = img, ct),
@@ -224,6 +229,19 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             return $"#{m.Seq} {m.OccurredAt:yyyy-MM-dd HH:mm} {m.Source} {m.Type}: {body}";
         });
         return string.Join(Environment.NewLine, lines);
+    }
+
+    private IScriptTools Scripts() => run.Engine.Scripts ?? throw new BusRefusal("unavailable", "scripts are not available here");
+
+    /// <summary>A script's input as the agent gave it: a JSON value, or text that is read as JSON when it is JSON.</summary>
+    private static JsonNode? ScriptInput(JsonNode? input)
+    {
+        if (input is JsonValue v && v.TryGetValue<string>(out var text))
+        {
+            try { return JsonNode.Parse(text); }
+            catch (JsonException) { return JsonValue.Create(text); }
+        }
+        return input?.DeepClone();
     }
 
     private static long? OptionalLong(JsonObject args, string name) =>
@@ -337,6 +355,23 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                                   $"At most {Skills.TeamRetros.MaxChars} characters. Refused when the text changed since you read it: read it again and merge. " +
                                   "Each write is kept as a version the person can see and restore. No secrets, tokens, personal data or command output.",
             ("text", "string", "The whole new text of team_retros (Markdown), at most " + Skills.TeamRetros.MaxChars + " characters.", true)),
+        Tool("scripts_list", "Your team's scripts: programs the person saved for steps the team repeats (a build and check, a release step, a report). " +
+                             "Each line says what the script does, the input it takes and how its last run went. Before you do known, repeated steps by hand, look here."),
+        Tool("script_run", "Run one of your team's saved scripts and get its outcome: its status, its result and the last lines of its output. One tool call instead of " +
+                           "doing the steps yourself. It waits up to 10 minutes; a script still going then is read later with script_result. Refused while that script runs.",
+            ("name", "string", "The script's name, as scripts_list shows it.", true),
+            ("input", "string", "What the script needs, as scripts_list says (text, or JSON as text). Leave out when it needs none.", false)),
+        Tool("script_result", "A script run of your team as it stands now: its status, result and last output lines.",
+            ("run", "integer", "The run's number, as script_run gave it.", true)),
+        Tool("script_propose", "The Manager: propose a script to the person when your team keeps doing the same known steps by hand (the same procedure in more than one " +
+                               "deliverable, a member asked to run the same checks again, a trigger that wakes an agent only to find nothing to do). The proposal waits on the " +
+                               "person's Scripts page; nothing is made or run until the person makes it and saves it. One open proposal at a time; never propose again what the " +
+                               "person declined. Load the scripts skill first.",
+            ("name", "string", "A short name for the script, e.g. 'Build and check'.", true),
+            ("does", "string", "What the script would do, step by step, in plain words.", true),
+            ("replaces", "string", "The repeated work it takes over: which deliverables, which steps, how often.", true),
+            ("trigger", "string", "What should start it, in words (e.g. 'every push to the team branch', 'every 5 minutes'). Optional.", false),
+            ("files", "object", "Optional draft files: an object of path to text, e.g. { \"main.js\": \"...\", \"script.json\": \"...\" }.", false)),
     ];
 
     /// <summary>A long report is shown formatted on the card and in the deliverable: a summary line first, then Markdown.</summary>
