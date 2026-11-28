@@ -163,7 +163,7 @@ describe('the code concierge pane', () => {
     expect(w.find('[data-test=script-code-live]').exists()).toBe(false);
     expect(w.find('[data-test=script-code-pending]').exists()).toBe(false);
     expect(w.findAll('[data-test=script-code-message]')).toHaveLength(2);
-    expect(w.get('[data-test=script-code-undo]').exists()).toBe(true);
+    expect(w.find('[data-test=script-code-undo]').exists()).toBe(true);
   });
 
   it('a message the core refuses is said, and the turn is not shown as running', async () => {
@@ -316,6 +316,6 @@ describe('the designer with the code concierge', () => {
     expect(w.get('[data-test=script-code]').isVisible()).toBe(true);
     expect(f.of('scripts.codeSend')).toHaveLength(1);
     expect(f.of('scripts.codeSend')[0]!.params).toEqual({ id: 10, text: 'List the new photos every morning.', cli: 'claude' });
-    expect(w.get('[data-test=script-code-working]').exists()).toBe(true);
+    expect(w.find('[data-test=script-code-working]').exists()).toBe(true);
   });
 });
