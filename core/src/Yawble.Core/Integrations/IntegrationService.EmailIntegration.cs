@@ -10,6 +10,9 @@ namespace Yawble.Core.Integrations;
 /// <summary>An Email integration as the app lists it: its name, the email Connection it signs in with (null when removed), and who it is offered to.</summary>
 public sealed record EmailIntegrationView(long Id, string Name, long? ConnectionId, string? Connection, bool EnabledAll, IReadOnlyList<long> TeamIds);
 
+/// <summary>What a mailbox operation gave: its result as JSON, or <see cref="Sent"/> false for a dry run's changing operation, which is not performed.</summary>
+public sealed record MailboxResult(bool Sent, JsonNode? Value);
+
 /// <summary>
 /// The built-in Email integration: a mailbox, an email Connection, offered to teams like the other integrations
 /// (to every team, or to some), whose workflows read it through the actions in <see cref="Workflows.Actions.EmailWorkflowActions"/>. The password
@@ -160,10 +163,7 @@ public sealed partial class IntegrationService
     {
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(work);
-        var (teamId, teamName) = WorkflowTeam(caller.Team);
-        var email = EmailIntegrationNamed(integration)
-            ?? throw new WorkflowApiRefusedException($"refused: no Email integration named '{Clip(SecretScrubber.Scrub(integration ?? ""), 60)}'");
-        if (!email.EnabledAll && !email.TeamIds.Contains(teamId)) throw new WorkflowApiRefusedException($"refused: {email.Name} is not turned on for {teamName}");
+        var (email, teamName) = EmailTurnedOnFor(caller.Team, integration);
         if (email.ConnectionId is not { } cid) throw new WorkflowApiRefusedException($"refused: {email.Name} has no email account; choose one in Integrations");
 
         EmailAccount account;
@@ -199,6 +199,38 @@ public sealed partial class IntegrationService
         }
     }
 
+    /// <summary>The Email integration <paramref name="integration"/> ("name" or "email:name"), turned on for the team; else a <see cref="WorkflowApiRefusedException"/>.</summary>
+    private (EmailIntegrationView Email, string TeamName) EmailTurnedOnFor(string team, string integration)
+    {
+        var (teamId, teamName) = WorkflowTeam(team);
+        var email = EmailIntegrationNamed(integration)
+            ?? throw new WorkflowApiRefusedException($"refused: no Email integration named '{Clip(SecretScrubber.Scrub(integration ?? ""), 60)}'");
+        if (!email.EnabledAll && !email.TeamIds.Contains(teamId)) throw new WorkflowApiRefusedException($"refused: {email.Name} is not turned on for {teamName}");
+        return (email, teamName);
+    }
+
+    /// <summary>Whether there is an Email integration of that name ("name" or "email:name", any case), turned on for a team or not.</summary>
+    public bool HasEmailIntegration(string name) => EmailIntegrationNamed(name) is not null;
+
+    /// <summary>
+    /// One operation of <see cref="MailOperations"/> on the Email integration <paramref name="integration"/> for a member of a team, with its
+    /// arguments by name: the integration must be turned on for the caller's team and the arguments fit the operation before anything is
+    /// opened. A dry run makes a read for real and does not perform a changing operation (<see cref="MailboxResult.Sent"/> is false). The
+    /// password is used here to sign in and goes nowhere else. Refusals throw <see cref="WorkflowApiRefusedException"/>, a bad argument
+    /// <see cref="ArgumentException"/>, a mail failure <see cref="MailException"/>.
+    /// </summary>
+    public async Task<MailboxResult> CallMailboxAsync(WorkflowCaller caller, string integration, string operation, JsonObject args, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        var (email, _) = EmailTurnedOnFor(caller.Team, integration);
+        var op = MailOperations.Find(operation?.Trim() ?? "")
+            ?? throw new WorkflowApiRefusedException($"refused: {email.Name} has no operation '{Clip(SecretScrubber.Scrub(operation ?? ""), 100)}' (a mailbox has {string.Join(", ", MailOperations.All.Select(o => o.Name))})");
+        var given = args ?? [];
+        MailOperations.Check(op, given);
+        if (caller.DryRun && op.Changes) return new MailboxResult(false, null);
+        return new MailboxResult(true, await UseEmailForWorkflowAsync(caller, integration, op.Name, given, mailbox => MailOperations.RunAsync(mailbox, op, given, ct), ct));
+    }
+
     /// <summary>How many messages an Email action's result holds: a list's messages, a list of messages, or one message; null when unknown.</summary>
     private static int? MessageCount(object? result) => result switch
     {
@@ -222,7 +254,7 @@ public sealed partial class IntegrationService
         var argsText = SecretScrubber.Scrub(args.ToJsonString());
         var ms = (long)duration.TotalMilliseconds;
         string Outcome(int? count) => count is { } n ? $"{n} message{(n == 1 ? "" : "s")}" : "done";
-        if (failure is null && action == Workflows.Actions.EmailActions.List)
+        if (failure is null && action == MailOperations.List)
         {
             var now = _clock.GetUtcNow();
             var hourStart = new DateTimeOffset(now.Year, now.Month, now.Day, now.Hour, 0, 0, TimeSpan.Zero).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
@@ -240,7 +272,7 @@ public sealed partial class IntegrationService
                 find.Parameters.AddWithValue("$m", member);
                 find.Parameters.AddWithValue("$via", WorkflowVia);
                 find.Parameters.AddWithValue("$hour", hourStart);
-                find.Parameters.AddWithValue("$list", Workflows.Actions.EmailActions.List);
+                find.Parameters.AddWithValue("$list", MailOperations.List);
                 using var r = find.ExecuteReader();
                 if (r.Read())
                 {
@@ -278,7 +310,7 @@ public sealed partial class IntegrationService
         {
             if (System.Text.RegularExpressions.Regex.Match(p, @"^(\d+) calls this hour$") is { Success: true } mc) calls = int.Parse(mc.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
             else if (System.Text.RegularExpressions.Regex.Match(p, @"^(\d+) messages?$") is { Success: true } mm) messages = int.Parse(mm.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-            else if (System.Text.RegularExpressions.Regex.Match(p, @"^workflow runs? (\S+)") is { Success: true } mr) firstRun = mr.Groups[1].Value;
+            else if (System.Text.RegularExpressions.Regex.Match(p, @"^workflow runs? (.+?)(?: to .+)?$") is { Success: true } mr) firstRun = mr.Groups[1].Value;
         }
         return (calls, messages, firstRun);
     }

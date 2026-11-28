@@ -230,7 +230,9 @@ scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts
     // What a run may attach to a tell: files in its team's documents and in the folders granted to its member or its team.
     script => [.. new[] { TeamDocumentsOf(script.Team) }.OfType<string>(),
         .. policies.WorkflowFolders(script.MemberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(g => g.Path)]);
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(g => g.Path)],
+    // A script reads and files mail in the mailboxes turned on for its team.
+    mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(integrationsReady.Task));
 bus.WorkflowMembers = new Yawble.Core.Scripts.MemberHosts(() => workflowRunner, () => scriptRunner);
 // A team's agents list and run its saved scripts, and its Manager proposes one, through the bus tools.
 var scriptProposals = new Yawble.Core.Scripts.ScriptProposals($"Data Source={dbPath}");
@@ -276,15 +278,8 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
     // The Monitor's code events: commits, merges and pushes the host recorded in the team repositories.
     new Yawble.Core.Monitor.CodeEvents($"Data Source={dbPath}"));
 ui.Workflows = new Yawble.Core.Ui.WorkflowsRpc(bus, workflowLibrary, workflowRuns, workflowRunner);
-// A Save refuses an integration no web API of that name exists for.
-Func<string, string, bool> scriptIntegrationExists = (_, name) =>
-{
-    using var c = Yawble.Core.Storage.Db.Open($"Data Source={dbPath}");
-    using var cmd = c.CreateCommand();
-    cmd.CommandText = "SELECT COUNT(*) FROM apis WHERE name = $n COLLATE NOCASE;";
-    cmd.Parameters.AddWithValue("$n", name);
-    return cmd.ExecuteScalar() is long n && n > 0;
-};
+// A Save refuses an integration no web API and no mailbox of that name exists for.
+Func<string, string, bool> scriptIntegrationExists = (_, name) => Yawble.Core.Scripts.ScriptChecks.IntegrationExists($"Data Source={dbPath}", name);
 ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists);
 // The Concierge's and a paired program's script tools work on the same scripts, with the same check.
 bus.ScriptServices = new Yawble.Core.Scripts.ScriptServices(scriptStore, scriptFolders, scriptRunner, scriptIntegrationExists);

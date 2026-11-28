@@ -4,7 +4,7 @@ namespace Yawble.Core.Scripts;
 
 /// <summary>
 /// What a Save refuses: a script.json that does not read, a main file that is not there, a JavaScript file that does
-/// not parse, an integration the team does not have. Each problem names its file, and its line when known.
+/// not parse, an integration (a web API or a mailbox) that does not exist. Each problem names its file, and its line when known.
 /// </summary>
 public static class ScriptChecks
 {
@@ -37,6 +37,27 @@ public static class ScriptChecks
                 problems.Add(new ScriptProblem($"{relative}:{error.Line} {error.Message}", relative, error.Line));
         }
         return problems;
+    }
+
+    /// <summary>
+    /// Whether an integration of that name exists for a script to call: a web API or website ("name" or "api:name") or
+    /// a mailbox ("name" or "email:name"), any case.
+    /// </summary>
+    public static bool IntegrationExists(string connectionString, string name)
+    {
+        var n = (name ?? "").Trim();
+        var api = !n.StartsWith("email:", StringComparison.OrdinalIgnoreCase);
+        var mailbox = !n.StartsWith("api:", StringComparison.OrdinalIgnoreCase);
+        if (!api) n = n[6..].Trim();
+        else if (!mailbox) n = n[4..].Trim();
+        if (n.Length == 0) return false;
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT (SELECT COUNT(*) FROM apis WHERE $api AND name = $n COLLATE NOCASE) + (SELECT COUNT(*) FROM email_integrations WHERE $mailbox AND name = $n COLLATE NOCASE);";
+        cmd.Parameters.AddWithValue("$n", n);
+        cmd.Parameters.AddWithValue("$api", api ? 1 : 0);
+        cmd.Parameters.AddWithValue("$mailbox", mailbox ? 1 : 0);
+        return cmd.ExecuteScalar() is long count && count > 0;
     }
 
     /// <summary>The first syntax error of a JavaScript module's text (line from 1); null when it parses.</summary>

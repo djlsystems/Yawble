@@ -46,12 +46,18 @@ public sealed class BusScriptTells(BusEngine bus) : IScriptTellBus
 ///   run sent (same target, text, reply shape and attachments), each one once, and sends nothing for it;
 /// - a Test run sends nothing: it returns the made-up reply given for the told member, or null.
 ///
-/// integration.call { name, operation, args }: an operation of one of the team's web API integrations, under the
-/// team's rule for it (an operation that asks first is refused with that reason). A Test run makes reads for real and
-/// logs a changing call as "would call".
+/// integration.call { name, operation, args }: an operation of one of the team's integrations, made by the app as the
+/// script's member, so no sign-in reaches the run. A Test run makes reads for real and logs a changing call as
+/// "would call".
+/// - a web API: one of its operations under the team's rule for it (an operation that asks first is refused with that
+///   reason); the result is { status, body };
+/// - a mailbox (an Email integration turned on for the team): list, get, search, thread, markRead or move, with the
+///   arguments of <see cref="Yawble.Core.Email.MailOperations"/>; the result is the operation's own JSON (list:
+///   { messages, cursorReset }).
+/// A name is a mailbox when one has it; "email:name" and "api:name" say which is meant when both have it.
 /// </summary>
 public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IWorkflowApi? api, Func<string, string?> teamDocuments, Func<bool> tellOtherTeams,
-    Func<ScriptRow, IReadOnlyList<string>> readableRoots, TimeProvider? clock = null) : IScriptCalls
+    Func<ScriptRow, IReadOnlyList<string>> readableRoots, TimeProvider? clock = null, ITeamMailboxes? mailboxes = null) : IScriptCalls
 {
     public static readonly TimeSpan DefaultTellTimeout = TimeSpan.FromHours(24);
 
@@ -294,13 +300,14 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IWorkflow
 
     private async Task<JsonNode?> IntegrationAsync(ScriptRunContext run, JsonObject args, CancellationToken ct)
     {
-        if (api is null) throw new ScriptRefusal("integrations are not available on this computer");
         var script = run.Script;
         var name = Text(args, "name") ?? throw new ScriptRefusal("integration(name) needs the integration's name");
         var operation = Text(args, "operation") ?? throw new ScriptRefusal("call(operation, args) needs the operation's name");
         var callArgs = args["args"] as JsonObject ?? [];
         // A Test run is a dry run to the integrations: a read is made, a changing call is not sent.
         var caller = new Yawble.Core.Integrations.WorkflowCaller(script.Team, script.Member, "script run " + run.RunId, DryRun: run.Test);
+        if (await IsMailboxAsync(name, ct)) return await MailboxAsync(run, caller, name, operation, callArgs, ct);
+        if (api is null) throw new ScriptRefusal("integrations are not available on this computer");
         WorkflowApiResult result;
         try { result = await api.CallAsync(caller, name, operation, (JsonObject)callArgs.DeepClone(), ct); }
         catch (WorkflowApiRefusedException e) { throw new ScriptRefusal(e.Message); }
@@ -313,6 +320,33 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IWorkflow
         if (result.ContentType.Contains("json", StringComparison.OrdinalIgnoreCase))
             try { body = JsonNode.Parse(result.Body); } catch (JsonException) { }
         return new JsonObject { ["status"] = result.Status, ["body"] = body };
+    }
+
+    private const string MailboxPrefix = "email:";
+
+    /// <summary>Whether the name is a mailbox's: written "email:name", or a mailbox has it and it is not written "api:name".</summary>
+    private async Task<bool> IsMailboxAsync(string name, CancellationToken ct)
+    {
+        if (mailboxes is null) return false;
+        var n = name.TrimStart();
+        if (n.StartsWith(MailboxPrefix, StringComparison.OrdinalIgnoreCase)) return true;
+        return !n.StartsWith("api:", StringComparison.OrdinalIgnoreCase) && await mailboxes.ExistsAsync(name, ct);
+    }
+
+    /// <summary>One mailbox operation: the result is the operation's own JSON; a refusal, a bad argument or a mail failure is the call's error.</summary>
+    private async Task<JsonNode?> MailboxAsync(ScriptRunContext run, Yawble.Core.Integrations.WorkflowCaller caller, string name, string operation, JsonObject callArgs, CancellationToken ct)
+    {
+        MailboxResult result;
+        try { result = await mailboxes!.CallAsync(caller, name, operation, (JsonObject)callArgs.DeepClone(), ct); }
+        catch (WorkflowApiRefusedException e) { throw new ScriptRefusal(e.Message); }
+        catch (Yawble.Core.Email.MailException e) { throw new ScriptRefusal($"{name} {operation}: {e.Message}"); }
+        catch (ArgumentException e) { throw new ScriptRefusal($"{name} {operation}: {e.Message}"); }
+        if (!result.Sent)
+        {
+            store.AppendLog(run.RunId, $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}\n");
+            return null;
+        }
+        return result.Value;
     }
 
     /// <summary>JSON as a person reads it in a log (no escapes for + or non-ASCII letters).</summary>
