@@ -91,13 +91,13 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "workflows.catalog", "workflows.useRealNames", "schemas.usage",
         // Settings > Workflows read-out (tellOtherTeams); workflows.setSettings is audited.
         "workflows.settings",
-        // One script run in full.
-        "scripts.runGet",
+        // One script run in full, the starters a new script is made from, and a script's saved version read out as one file.
+        "scripts.runGet", "scripts.starters", "scripts.export",
         // The Managers' proposals of scripts that wait for the person (answering one is recorded).
         "scripts.proposals",
         // A script's working files as the editor writes them while the person types: nothing runs them until scripts.save,
         // which is recorded (as are a run from the editor, a restore and a delete).
-        "scripts.write", "scripts.renameFile", "scripts.deleteFile",
+        "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.newFolder",
     };
 
     /// <summary>A call that only reads, by its name alone.</summary>
