@@ -4,6 +4,7 @@ using Yawble.Core.Guardrail;
 using Yawble.Core.Ipc;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Storage;
+using Yawble.Core.Scripts;
 
 // The guardrail check from the command line (also the test harness):
 //   yawble-core guardrail-check --data-dir <app root>/data [--install-dir <install>] [--team T --member M] [--json]
@@ -165,7 +166,7 @@ await using var bus = await Yawble.Core.Bus.BusHost.StartAsync(
     skills: skillCatalog,
     availableAgents: ct => Yawble.Core.Agents.AgentReadiness.ChoicesAsync(clis, ct),
     // Workflow members' runs go to the workflow engine, agents' to the launcher.
-    wrapRunner: r => new Yawble.Core.Launch.WorkflowDispatchRunner(r, () => new Yawble.Core.Scripts.MemberRuns(() => workflowRunner, () => scriptRunner)),
+    wrapRunner: r => new Yawble.Core.Launch.ScriptDispatchRunner(r, () => new Yawble.Core.Scripts.MemberRuns(() => workflowRunner, () => scriptRunner)),
     envVault: teamEnvVault);
 busForRunner = bus;
 // The global workflow and schema libraries and the workflow runner (members' data folders under <data>/workflows). Runs the
@@ -175,7 +176,7 @@ var integrationsReady = new TaskCompletionSource<Yawble.Core.Integrations.Integr
 var workflowActions = new Yawble.Core.Workflows.Actions.WorkflowActionKinds(new Dictionary<string, Yawble.Core.Workflows.Running.IWorkflowActionsProvider>
 {
     [Yawble.Core.Workflows.Actions.ApiWorkflowActionsProvider.Kind] = new Yawble.Core.Workflows.Actions.ApiWorkflowActionsProvider(
-        new Yawble.Core.Workflows.Actions.IntegrationWorkflowApi($"Data Source={dbPath}", integrationsReady.Task)),
+        new Yawble.Core.Scripts.IntegrationScriptApi($"Data Source={dbPath}", integrationsReady.Task)),
     // SC-3: the built-in Email integration's read actions (kind "email")
     [Yawble.Core.Workflows.Actions.EmailActions.Kind] = new Yawble.Core.Workflows.Actions.EmailWorkflowActionsProvider(
         new Yawble.Core.Workflows.Actions.IntegrationWorkflowEmail(integrationsReady.Task)),
@@ -190,10 +191,10 @@ workflowRunner = new Yawble.Core.Workflows.Running.WorkflowRunner(workflowRuns, 
     Yawble.Core.Workflows.Running.SeamWorkflowEngine.Instance, Path.Combine(options.DataDir!, "workflows"),
     // A workflow member's file steps reach its own granted folders and its team's folder list (read-only ones only to read).
     // Each folder keeps the spelling it is stored with ("~" expanded): a file step names its path the same way.
-    grantedFolders: memberId => [.. policies.WorkflowFolders(memberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
+    grantedFolders: memberId => [.. policies.ScriptMemberFolders(memberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
         .Select(g => new Yawble.Core.Workflows.Engine.WorkflowFolderGrant(g.Path, g.CanWrite))],
-    teamFolders: teamId => [.. policies.TeamWorkflowFolders(teamId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
+    teamFolders: teamId => [.. policies.TeamScriptFolders(teamId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
         .Select(g => new Yawble.Core.Workflows.Engine.WorkflowFolderGrant(g.Path, g.CanWrite))],
     log: line => Console.Error.WriteLine($"workflows: {line}"),
@@ -225,15 +226,15 @@ scriptRunner = new Yawble.Core.Scripts.ScriptRunner(scriptStore, scriptFolders,
 };
 string? TeamDocumentsOf(string team) => bus.Repos is { } docsOf ? new Yawble.Core.Teams.TeamDocuments(docsOf).Root(team) : null;
 scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts.BusScriptTells(bus), scriptStore,
-    new Yawble.Core.Workflows.Actions.IntegrationWorkflowApi($"Data Source={dbPath}", integrationsReady.Task),
+    new Yawble.Core.Scripts.IntegrationScriptApi($"Data Source={dbPath}", integrationsReady.Task),
     TeamDocumentsOf, () => workflowRuns.TellOtherTeams(),
     // What a run may attach to a tell: files in its team's documents and in the folders granted to its member or its team.
     script => [.. new[] { TeamDocumentsOf(script.Team) }.OfType<string>(),
-        .. policies.WorkflowFolders(script.MemberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
+        .. policies.ScriptMemberFolders(script.MemberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(g => g.Path)],
     // A script reads and files mail in the mailboxes turned on for its team.
     mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(integrationsReady.Task));
-bus.WorkflowMembers = new Yawble.Core.Scripts.MemberHosts(() => workflowRunner, () => scriptRunner);
+bus.ScriptMembers = new Yawble.Core.Scripts.MemberHosts(() => workflowRunner, () => scriptRunner);
 // A team's agents list and run its saved scripts, and its Manager proposes one, through the bus tools.
 var scriptProposals = new Yawble.Core.Scripts.ScriptProposals($"Data Source={dbPath}");
 var scriptTools = new Yawble.Core.Scripts.ScriptTools(scriptStore, scriptFolders, scriptRunner, scriptProposals);

@@ -6,6 +6,7 @@ using Yawble.Core.Workflows.Library;
 using Yawble.Core.Workflows.Running;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Triggers;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -35,7 +36,7 @@ public class WorkflowRunnerTests
 
         public async Task<long> WorkflowMemberAsync(string name, JsonObject? settings = null)
         {
-            var row = await Bus.AddWorkflowMemberAsync(TeamId, name, Ct);
+            var row = await Bus.AddScriptMemberAsync(TeamId, name, Ct);
             Store.SetWorkflowMember(row.Id, WorkflowId, null, settings ?? [], [], null);
             return row.Id;
         }
@@ -53,7 +54,7 @@ public class WorkflowRunnerTests
         var db = new TempDb();
         var agents = new ScriptedRunner();
         WorkflowRunner? runner = null;
-        var bus = new BusEngine(db.OpenStore(), new WorkflowDispatchRunner(agents, () => runner), new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(200) });
+        var bus = new BusEngine(db.OpenStore(), new ScriptDispatchRunner(agents, () => runner), new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(200) });
         var teamId = await bus.CreateTeamAsync("Alpha", ct: Ct);
         await bus.AddMemberAsync("Alpha", "Ada", ct: Ct);
         var library = new WorkflowLibrary(db.ConnectionString, () => new FakeActionCatalog(), FakeChecker.Check);
@@ -62,7 +63,7 @@ public class WorkflowRunnerTests
         var decisions = new FakeDecisions();
         var actions = new FakeActionCatalog();
         runner = new WorkflowRunner(store, library, actions, engine, Path.Combine(db.Dir, "workflows")) { Decisions = decisions };
-        bus.WorkflowMembers = runner;
+        bus.ScriptMembers = runner;
         var world = new World
         {
             Db = db, Bus = bus, Library = library, Store = store, Runner = runner, Engine = engine, Decisions = decisions, Actions = actions,
@@ -85,7 +86,7 @@ public class WorkflowRunnerTests
         var bot = await w.WorkflowMemberAsync("Poller");
         var t = await w.Bus.SaveTriggerAsync(Every(bot) with { Instruction = "" }, Ct);
         Assert.Equal("", t.Instruction);
-        var ada = await w.Bus.AddWorkflowMemberAsync(w.TeamId, "Bea", Ct); // a member with no workflow columns: an agent
+        var ada = await w.Bus.AddScriptMemberAsync(w.TeamId, "Bea", Ct); // a member with no workflow columns: an agent
         var e = await Assert.ThrowsAsync<ArgumentException>(() => w.Bus.SaveTriggerAsync(Every(ada.Id) with { Instruction = " " }, Ct));
         Assert.Equal("a trigger needs an instruction", e.Message);
     }
@@ -150,9 +151,9 @@ public class WorkflowRunnerTests
     [Fact]
     public void FolderChangePayloadHasRootAndTheThreeLists()
     {
-        var p = WorkflowPayloads.FolderChange("C:/in", ["a.pdf"], [], ["b.pdf"]);
+        var p = ScriptPayloads.FolderChange("C:/in", ["a.pdf"], [], ["b.pdf"]);
         Assert.Equal("""{"root":"C:/in","added":["a.pdf"],"removed":[],"changed":["b.pdf"]}""", p.ToJsonString());
-        Assert.Equal("""{"text":"hi"}""", WorkflowPayloads.Tell("hi").ToJsonString());
+        Assert.Equal("""{"text":"hi"}""", ScriptPayloads.Tell("hi").ToJsonString());
     }
 
     [Fact]
@@ -204,7 +205,7 @@ public class WorkflowRunnerTests
         var betaId = await w.Bus.CreateTeamAsync("Beta", ct: Ct);
         async Task<long> Add(long team, string name, string folder, string binding)
         {
-            var row = await w.Bus.AddWorkflowMemberAsync(team, name, Ct);
+            var row = await w.Bus.AddScriptMemberAsync(team, name, Ct);
             w.Store.SetWorkflowMember(row.Id, w.WorkflowId, null, new JsonObject { ["folder"] = folder }, new JsonObject { ["mail"] = binding }, null);
             return row.Id;
         }

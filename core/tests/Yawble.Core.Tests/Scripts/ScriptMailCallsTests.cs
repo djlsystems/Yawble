@@ -226,19 +226,19 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
     // ------------------------------------------------------------------ fakes
 
     /// <summary>The web APIs' side: every call is refused, naming what it was asked for.</summary>
-    private sealed class NoApi : Yawble.Core.Workflows.Actions.IWorkflowApi
+    private sealed class NoApi : Yawble.Core.Scripts.IScriptApi
     {
-        public Task<WorkflowApiResult> CallAsync(WorkflowCaller caller, string integration, string action, JsonObject args, CancellationToken ct) =>
-            throw new WorkflowApiRefusedException("api: " + integration);
+        public Task<ScriptApiResult> CallAsync(ScriptCaller caller, string integration, string action, JsonObject args, CancellationToken ct) =>
+            throw new ScriptApiRefusedException("api: " + integration);
 
         public IReadOnlyList<string> Teams() => [];
-        public IReadOnlyList<WorkflowOperation> Operations(string team) => [];
+        public IReadOnlyList<ScriptOperation> Operations(string team) => [];
     }
 
     private sealed class NoBus : IScriptTellBus
     {
-        public Task<IReadOnlyList<WorkflowTellTeam>> TargetsAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<WorkflowTellDelivery> TellAsync(string team, string member, string text, JsonObject extra, CancellationToken ct) => throw new NotSupportedException();
-        public Task<WorkflowTellOutcome?> OutcomeAsync(long deliverable, string member, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScriptTellTeam>> TargetsAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<ScriptTellDelivery> TellAsync(string team, string member, string text, JsonObject extra, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ScriptTellOutcome?> OutcomeAsync(long deliverable, string member, CancellationToken ct) => throw new NotSupportedException();
     }
 }

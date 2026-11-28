@@ -76,7 +76,7 @@ internal sealed class TriggerAndActionRig : IAsyncDisposable
             integrations: new IntegrationWorkflowDirectory(r.F.Db.ConnectionString, Task.FromResult(r.Svc)));
         var store = new WorkflowRunStore(r.F.Db.ConnectionString);
         r.Runner = new WorkflowRunner(store, library, catalog, new FakeEngine(), Path.Combine(r.F.Db.Dir, "workflows"));
-        r.Bus.WorkflowMembers = r.Runner;
+        r.Bus.ScriptMembers = r.Runner;
         r.Workflows = new WorkflowsRpc(r.Bus, library, store, r.Runner);
         var terminals = new TerminalHub(new AppEvents());
         var home = Path.Combine(r.F.Db.Dir, "home");

@@ -181,11 +181,11 @@ public sealed class CompanionTriggerAndActionToolsTests : IAsyncLifetime
                 { Content = new System.Net.Http.StringContent("{}", System.Text.Encoding.UTF8, "application/json") };
         });
         var args = new JsonObject { ["body"] = new JsonObject { ["to"] = "placeholder" } };
-        var result = await _r.Svc.CallForWorkflowAsync(new Yawble.Core.Integrations.WorkflowCaller("Alpha", "Poller", "run-live", DryRun: false), "sms", "CreateMessage", args, Ct);
+        var result = await _r.Svc.CallForScriptAsync(new Yawble.Core.Integrations.ScriptCaller("Alpha", "Poller", "run-live", DryRun: false), "sms", "CreateMessage", args, Ct);
         Assert.True(result.Sent);
         Assert.Equal(1, sent);
-        var refused = await Assert.ThrowsAsync<Yawble.Core.Integrations.WorkflowApiRefusedException>(() =>
-            _r.Svc.CallForWorkflowAsync(new Yawble.Core.Integrations.WorkflowCaller("Beta", "Someone", "run-beta", DryRun: false), "sms", "CreateMessage", args, Ct));
+        var refused = await Assert.ThrowsAsync<Yawble.Core.Integrations.ScriptApiRefusedException>(() =>
+            _r.Svc.CallForScriptAsync(new Yawble.Core.Integrations.ScriptCaller("Beta", "Someone", "run-beta", DryRun: false), "sms", "CreateMessage", args, Ct));
         Assert.Contains("needs approval", refused.Message);
         Assert.Equal(1, sent);
     }

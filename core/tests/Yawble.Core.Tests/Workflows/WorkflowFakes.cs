@@ -4,6 +4,7 @@ using Yawble.Core.Workflows.Engine;
 using Yawble.Core.Workflows.Language;
 using Yawble.Core.Workflows.Library;
 using Yawble.Core.Workflows.Running;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -25,12 +26,12 @@ internal static class Seam
 
 internal sealed class FakeActionCatalog(params (string Kind, string Action)[] actions) : IWorkflowActionCatalog, IWorkflowActionsProvider, IWorkflowActions
 {
-    public List<WorkflowCaller> Callers { get; } = [];
+    public List<ScriptCaller> Callers { get; } = [];
     public bool HasAction(string kind, string action) => actions.Contains((kind, action));
     public bool IsChanging(string kind, string action) => action != "list";
     public IWorkflowActionCatalog Catalog => this;
 
-    public IWorkflowActions For(WorkflowCaller caller)
+    public IWorkflowActions For(ScriptCaller caller)
     {
         lock (Callers) Callers.Add(caller);
         return this;
@@ -124,7 +125,7 @@ internal sealed class FakeEngine : IWorkflowRunEngine
     private static string FakeCheckerJson(WorkflowDocument d) => d.ToJsonString(indented: false);
 }
 
-internal sealed class FakeDecisions : IWorkflowDecisions
+internal sealed class FakeDecisions : IScriptDecisions
 {
     public List<(long MemberId, string Summary)> Opened { get; } = [];
 

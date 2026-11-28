@@ -5,8 +5,9 @@ using Yawble.Core.Workflows.Actions;
 using Yawble.Core.Workflows.Engine;
 using Yawble.Core.Workflows.Language;
 using Yawble.Core.Workflows.Running;
-using IntegrationCaller = Yawble.Core.Integrations.WorkflowCaller;
-using RunCaller = Yawble.Core.Workflows.Running.WorkflowCaller;
+using IntegrationCaller = Yawble.Core.Integrations.ScriptCaller;
+using RunCaller = Yawble.Core.Workflows.Running.ScriptCaller;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows.Actions;
 
@@ -15,33 +16,33 @@ public class ApiWorkflowActionsTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static WorkflowOperation Op(string action, string method) => new(action, method, "/x", action, "allow", [], null);
+    private static ScriptOperation Op(string action, string method) => new(action, method, "/x", action, "allow", [], null);
 
     /// <summary>Teams and their operations; every call recorded and answered by <see cref="Answer"/> (or refused by <see cref="Refuse"/>).</summary>
-    private sealed class FakeApi : IWorkflowApi
+    private sealed class FakeApi : IScriptApi
     {
-        public Dictionary<string, List<WorkflowOperation>> TeamOps { get; } = new(StringComparer.OrdinalIgnoreCase)
+        public Dictionary<string, List<ScriptOperation>> TeamOps { get; } = new(StringComparer.OrdinalIgnoreCase)
         {
             ["Alpha"] = [Op("CreateMessage", "POST"), Op("ListMessage", "GET")],
             ["Beta"] = [Op("GetWeather", "get")],
         };
         public List<(IntegrationCaller Caller, string Integration, string Action, JsonObject Args)> Calls { get; } = [];
-        public WorkflowApiResult Answer { get; set; } = new(201, "application/json", """{"sid":"SM1","status":"queued"}""");
+        public ScriptApiResult Answer { get; set; } = new(201, "application/json", """{"sid":"SM1","status":"queued"}""");
         public string? Refuse { get; set; }
         public int OperationReads { get; private set; }
 
-        public Task<WorkflowApiResult> CallAsync(IntegrationCaller caller, string integration, string action, JsonObject args, CancellationToken ct)
+        public Task<ScriptApiResult> CallAsync(IntegrationCaller caller, string integration, string action, JsonObject args, CancellationToken ct)
         {
             Calls.Add((caller, integration, action, args));
-            if (Refuse is not null) throw new WorkflowApiRefusedException(Refuse);
+            if (Refuse is not null) throw new ScriptApiRefusedException(Refuse);
             if (caller.DryRun && action != "ListMessage")
-                return Task.FromResult(new WorkflowApiResult(0, "text/plain", "would POST /2010-04-01/Accounts/AC_TEST_ACCOUNT/Messages.json") { Sent = false });
+                return Task.FromResult(new ScriptApiResult(0, "text/plain", "would POST /2010-04-01/Accounts/AC_TEST_ACCOUNT/Messages.json") { Sent = false });
             return Task.FromResult(Answer);
         }
 
         public IReadOnlyList<string> Teams() => TeamOps.Keys.ToList();
 
-        public IReadOnlyList<WorkflowOperation> Operations(string team)
+        public IReadOnlyList<ScriptOperation> Operations(string team)
         {
             OperationReads++;
             return TeamOps.TryGetValue(team, out var ops) ? ops : [];

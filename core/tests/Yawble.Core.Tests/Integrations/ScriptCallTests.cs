@@ -13,8 +13,8 @@ using Xunit;
 namespace Yawble.Core.Tests.Integrations;
 
 /// <summary>
-/// A workflow member's API call (<see cref="IntegrationService.CallForWorkflowAsync"/>), form-encoded bodies (workflow and agent
-/// paths), path parameters filled from the Connection, and the catalog the workflow adapter reads (<see cref="IntegrationService.ListWorkflowOperations"/>).
+/// A workflow member's API call (<see cref="IntegrationService.CallForScriptAsync"/>), form-encoded bodies (workflow and agent
+/// paths), path parameters filled from the Connection, and the catalog the workflow adapter reads (<see cref="IntegrationService.ListScriptOperations"/>).
 /// A messaging API shaped like Twilio's Messages endpoint, served by FakeHttp: no network, no OS credential store.
 /// </summary>
 public class WorkflowCallTests
@@ -131,8 +131,8 @@ public class WorkflowCallTests
 
         public async Task<JsonNode?> Rpc(string method, JsonObject? p = null) => await Svc.DispatchAsync(method, p, Ct);
 
-        public Task<WorkflowApiResult> Workflow(string action, JsonObject args, bool dryRun = false, string team = "Alpha", string integration = "sms") =>
-            Svc.CallForWorkflowAsync(new WorkflowCaller(team, "Texter", "run-42", dryRun), integration, action, args, Ct);
+        public Task<ScriptApiResult> Workflow(string action, JsonObject args, bool dryRun = false, string team = "Alpha", string integration = "sms") =>
+            Svc.CallForScriptAsync(new ScriptCaller(team, "Texter", "run-42", dryRun), integration, action, args, Ct);
 
         private async Task<RunResult> Handle(RunContext run, CancellationToken ct)
         {
@@ -289,7 +289,7 @@ public class WorkflowCallTests
     public async Task Workflow_AccountFromTheConnection_IsNeverTakenFromTheCaller()
     {
         await using var r = await Rig.Make();
-        var e = await Assert.ThrowsAsync<WorkflowApiRefusedException>(() =>
+        var e = await Assert.ThrowsAsync<ScriptApiRefusedException>(() =>
             r.Workflow("CreateMessage", new JsonObject { ["AccountSid"] = "AC_other", ["To"] = "+1555" }));
         Assert.Contains("filled from the connection", e.Message);
         Assert.Empty(r.Sent);
@@ -302,7 +302,7 @@ public class WorkflowCallTests
     {
         // a field named or labelled like the parameter fills nothing on its own (GitHub's /users/{username} must not become the sign-in's user)
         await using var r = await Rig.Make(bindAccountSid: false, userLabel: "AccountSid");
-        var e = await Assert.ThrowsAsync<WorkflowApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject { ["To"] = "+1555" }));
+        var e = await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject { ["To"] = "+1555" }));
         Assert.Contains("'AccountSid' is required", e.Message);
         Assert.Equal(201, (await r.Workflow("CreateMessage", new JsonObject { ["AccountSid"] = Sid, ["To"] = "+1555" })).Status);
         Assert.Equal(Messages, Assert.Single(r.Sent).Url);
@@ -327,7 +327,7 @@ public class WorkflowCallTests
             r.Rpc("integrations.apiSave", new JsonObject { ["name"] = "sms", ["auth"] = new JsonObject { ["type"] = "basic", ["pathParams"] = new JsonObject { ["AccountSid"] = "password" } } }));
         Assert.Contains("secret", e.Message);
         // and unbound, the caller must give it
-        var missing = await Assert.ThrowsAsync<WorkflowApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject { ["To"] = "+1555" }));
+        var missing = await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject { ["To"] = "+1555" }));
         Assert.Contains("AccountSid", missing.Message);
         Assert.Empty(r.Sent);
     }
@@ -353,9 +353,9 @@ public class WorkflowCallTests
     public async Task Workflow_AskAndDeny_AreRefused_AndNothingIsSent()
     {
         await using var r = await Rig.Make();
-        var ask = await Assert.ThrowsAsync<WorkflowApiRefusedException>(() => r.Workflow("UpdateMessage", new JsonObject { ["Sid"] = "SM1", ["Body"] = "" }));
+        var ask = await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Workflow("UpdateMessage", new JsonObject { ["Sid"] = "SM1", ["Body"] = "" }));
         Assert.Equal("needs approval: allow UpdateMessage for Alpha", ask.Message);
-        var deny = await Assert.ThrowsAsync<WorkflowApiRefusedException>(() => r.Workflow("DeleteMessage", new JsonObject { ["Sid"] = "SM1" }));
+        var deny = await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Workflow("DeleteMessage", new JsonObject { ["Sid"] = "SM1" }));
         Assert.Contains("not allowed", deny.Message);
         Assert.Empty(r.Sent);
         Assert.Equal(["ask", "deny"], r.Calls().Select(c => c.Decision));
@@ -371,11 +371,11 @@ public class WorkflowCallTests
     public async Task Workflow_ApiNotOnForTheTeam_OrUnknown_IsRefused()
     {
         await using var r = await Rig.Make();
-        var off = await Assert.ThrowsAsync<WorkflowApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject { ["To"] = "+1" }, team: "Beta"));
+        var off = await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject { ["To"] = "+1" }, team: "Beta"));
         Assert.Contains("not turned on for Beta", off.Message);
-        await Assert.ThrowsAsync<WorkflowApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject(), integration: "nope"));
-        await Assert.ThrowsAsync<WorkflowApiRefusedException>(() => r.Workflow("NoSuchAction", new JsonObject()));
-        await Assert.ThrowsAsync<WorkflowApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject { ["To"] = "+1" }, team: "Nobody"));
+        await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject(), integration: "nope"));
+        await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Workflow("NoSuchAction", new JsonObject()));
+        await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Workflow("CreateMessage", new JsonObject { ["To"] = "+1" }, team: "Nobody"));
         Assert.Empty(r.Sent);
     }
 
@@ -398,7 +398,7 @@ public class WorkflowCallTests
     public async Task ListWorkflowOperations_GivesTheAllowedOperations_WithoutConnectionFilledParameters()
     {
         await using var r = await Rig.Make();
-        var ops = r.Svc.ListWorkflowOperations("Alpha", "sms");
+        var ops = r.Svc.ListScriptOperations("Alpha", "sms");
         Assert.Equal(["CreateMessage", "ListMessage", "UpdateMessage"], ops.Select(o => o.Action).Order());
         var create = ops.Single(o => o.Action == "CreateMessage");
         Assert.Equal("POST", create.Method);
@@ -416,7 +416,7 @@ public class WorkflowCallTests
         Assert.Equal("ask", update.Decision);
         Assert.Equal(("path", true, "string"), update.Parameters.Single(p => p.Name == "Sid") is var s ? (s.In, s.Required, s.Type) : default);
 
-        Assert.Throws<WorkflowApiRefusedException>(() => r.Svc.ListWorkflowOperations("Beta", "sms"));
+        Assert.Throws<ScriptApiRefusedException>(() => r.Svc.ListScriptOperations("Beta", "sms"));
     }
 
     [Fact]

@@ -80,11 +80,11 @@ public sealed class ScriptRunnerTests : IDisposable
         runner.RunChanged += id => { lock (changed) changed.Add(id); };
         runner.Output += (_, text) => { lock (printed) printed.Append(text); };
 
-        var fire = runner.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\photos", ["a.jpg"], [], []));
+        var fire = runner.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\photos", ["a.jpg"], [], []));
         await runner.WhenIdleAsync();
 
         Assert.Equal("fired", fire.Outcome);
-        var run = _store.Run(fire.WorkflowRunId!.Value)!;
+        var run = _store.Run(fire.ScriptRunId!.Value)!;
         Assert.Equal((ScriptRunStatus.Succeeded, "trigger:4", script.SavedCommit, false, false), (run.Status, run.StartedBy, run.Commit, run.Test, run.Working));
         Assert.Equal("checking 1 file\ndone\n", run.Log);
         Assert.Equal("checking 1 file\ndone\n", printed.ToString());
@@ -132,14 +132,14 @@ public sealed class ScriptRunnerTests : IDisposable
             return FakeLauncher.Done(RunEnd.Completed);
         };
         var runner = Runner();
-        Assert.Equal("fired", runner.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\p", ["a.jpg"], [], []), queueWhileBusy: true).Outcome);
+        Assert.Equal("fired", runner.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["a.jpg"], [], []), queueWhileBusy: true).Outcome);
         await Wait.UntilAsync(() => triggers.Count == 1, "the first run to start");
 
-        var skipped = runner.FireWorkflow(Member(script), "trigger:9", WorkflowPayloads.TriggerFired(9, "every", DateTimeOffset.UnixEpoch));
+        var skipped = runner.FireScript(Member(script), "trigger:9", ScriptPayloads.TriggerFired(9, "every", DateTimeOffset.UnixEpoch));
         Assert.Equal(("skipped", ScriptRunner.AlreadyRunning), (skipped.Outcome, skipped.Reason));
-        Assert.Equal(ScriptRunStatus.Skipped, _store.Run(skipped.WorkflowRunId!.Value)!.Status);
-        Assert.Equal("queued", runner.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\p", ["b.jpg"], [], []), queueWhileBusy: true).Outcome);
-        Assert.Equal("queued", runner.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\p", ["c.jpg"], [], []), queueWhileBusy: true).Outcome);
+        Assert.Equal(ScriptRunStatus.Skipped, _store.Run(skipped.ScriptRunId!.Value)!.Status);
+        Assert.Equal("queued", runner.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["b.jpg"], [], []), queueWhileBusy: true).Outcome);
+        Assert.Equal("queued", runner.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["c.jpg"], [], []), queueWhileBusy: true).Outcome);
 
         gate.SetResult();
         await runner.WhenIdleAsync();
@@ -287,10 +287,10 @@ public sealed class ScriptRunnerTests : IDisposable
             return FakeLauncher.Done(RunEnd.Interrupted, exit: null, reason: "interrupted");
         };
         var closing = Runner();
-        closing.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\p", ["a.jpg"], [], []), queueWhileBusy: true);
+        closing.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["a.jpg"], [], []), queueWhileBusy: true);
         await started.Task.WaitAsync(Ct);
-        Assert.Equal("queued", closing.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\p", ["b.jpg"], [], []), queueWhileBusy: true).Outcome);
-        Assert.Equal("queued", closing.FireWorkflow(Member(script), "trigger:4", WorkflowPayloads.FolderChange(@"C:\p", ["c.jpg"], [], []), queueWhileBusy: true).Outcome);
+        Assert.Equal("queued", closing.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["b.jpg"], [], []), queueWhileBusy: true).Outcome);
+        Assert.Equal("queued", closing.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["c.jpg"], [], []), queueWhileBusy: true).Outcome);
         await closing.StopAsync();
         Assert.NotNull(_store.FolderQueue(script.Id));
 
@@ -345,15 +345,15 @@ public sealed class ScriptRunnerTests : IDisposable
         var runner = Runner();
         var workflows = new FakeHost(memberId: 999);
         var hosts = new MemberHosts(() => workflows, () => runner);
-        Assert.True(hosts.IsWorkflowMember(script.MemberId));
-        Assert.True(hosts.IsWorkflowMember(999));
-        Assert.False(hosts.IsWorkflowMember(12345));
-        Assert.Equal("fired", hosts.FireWorkflow(Member(script), "trigger:1", WorkflowPayloads.TriggerFired(1, "every", DateTimeOffset.UnixEpoch)).Outcome);
-        Assert.Equal("workflow", hosts.FireWorkflow(new MemberRef(999, _team, "ops", "wf", MemberRole.Member), "trigger:1", []).Outcome);
-        Assert.Equal("skipped", hosts.FireWorkflow(new MemberRef(12345, _team, "ops", "agent", MemberRole.Member), "trigger:1", []).Outcome);
+        Assert.True(hosts.IsScriptMember(script.MemberId));
+        Assert.True(hosts.IsScriptMember(999));
+        Assert.False(hosts.IsScriptMember(12345));
+        Assert.Equal("fired", hosts.FireScript(Member(script), "trigger:1", ScriptPayloads.TriggerFired(1, "every", DateTimeOffset.UnixEpoch)).Outcome);
+        Assert.Equal("workflow", hosts.FireScript(new MemberRef(999, _team, "ops", "wf", MemberRole.Member), "trigger:1", []).Outcome);
+        Assert.Equal("skipped", hosts.FireScript(new MemberRef(12345, _team, "ops", "agent", MemberRole.Member), "trigger:1", []).Outcome);
         await runner.WhenIdleAsync();
         Assert.Equal("trigger", ScriptRunner.TriggerInput(new JsonObject { ["x"] = 1 })["kind"]!.GetValue<string>());
-        Assert.Equal("event", ScriptRunner.TriggerInput(WorkflowPayloads.EventItem("mail", []))["kind"]!.GetValue<string>());
+        Assert.Equal("event", ScriptRunner.TriggerInput(ScriptPayloads.EventItem("mail", []))["kind"]!.GetValue<string>());
     }
 
     [Fact]
@@ -474,7 +474,7 @@ public sealed class ScriptRunnerTests : IDisposable
         }
     }
 
-    private sealed class FakeDecisions : IWorkflowDecisions
+    private sealed class FakeDecisions : IScriptDecisions
     {
         public long Seq => 77;
         public List<(long Member, string Summary)> Asked { get; } = [];
@@ -486,9 +486,9 @@ public sealed class ScriptRunnerTests : IDisposable
         }
     }
 
-    private sealed class FakeHost(long memberId) : IWorkflowMemberHost
+    private sealed class FakeHost(long memberId) : IScriptMemberHost
     {
-        public bool IsWorkflowMember(long id) => id == memberId;
-        public TriggerFire FireWorkflow(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false) => new("workflow", null, null);
+        public bool IsScriptMember(long id) => id == memberId;
+        public TriggerFire FireScript(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false) => new("workflow", null, null);
     }
 }

@@ -8,6 +8,7 @@ using Yawble.Core.Workflows.Running;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
 using RunStatus = Yawble.Core.Workflows.Running.WorkflowRunStatus;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -54,7 +55,7 @@ public class WorkflowTellRunnerTests
         public async Task<Rig> InitAsync()
         {
             WorkflowRunner? runner = null;
-            Bus = new BusEngine(Db.OpenStore(), new WorkflowDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
+            Bus = new BusEngine(Db.OpenStore(), new ScriptDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
             Alpha = await Bus.CreateTeamAsync("Alpha", ct: Ct);
             await Bus.AddMemberAsync("Alpha", "Ada", ct: Ct);
             Beta = await Bus.CreateTeamAsync("Beta", ct: Ct);
@@ -63,7 +64,7 @@ public class WorkflowTellRunnerTests
             Store = new WorkflowRunStore(Db.ConnectionString);
             Tells = new BusWorkflowTells(Bus, Store, Docs is null ? null : _ => Docs, Clock);
             Runner = runner = NewRunner();
-            Bus.WorkflowMembers = runner;
+            Bus.ScriptMembers = runner;
             var go = Library.Save(TellWorkflow("tell-go", wait: false));
             var wait = Library.Save(TellWorkflow("tell-wait", wait: true));
             Assert.True(go.Ok && wait.Ok, go.Check.ToJsonString() + wait.Check.ToJsonString());
@@ -81,13 +82,13 @@ public class WorkflowTellRunnerTests
 
         public async Task<long> MemberAsync(long workflow, JsonObject? settings = null, int? maxTells = null, string name = "Bot")
         {
-            var row = await Bus.AddWorkflowMemberAsync(Alpha, name, Ct);
+            var row = await Bus.AddScriptMemberAsync(Alpha, name, Ct);
             Store.SetWorkflowMember(row.Id, workflow, null, settings ?? [], [], null, maxTells);
             return row.Id;
         }
 
         public Task<WorkflowRunOutcome> RunAsync(long member) =>
-            Runner.RunMemberAsync(member, "run now", Yawble.Core.Workflows.Running.WorkflowPayloads.TriggerFired(1, "once", T0), Ct);
+            Runner.RunMemberAsync(member, "run now", Yawble.Core.Scripts.ScriptPayloads.TriggerFired(1, "once", T0), Ct);
 
         public WorkflowsRpc Rpc() => new(Bus, Library, Store, Runner);
 
@@ -357,7 +358,7 @@ public class WorkflowTellRunnerTests
 
         // The app starts again: a new runner over the same store. A waiting run is not an interrupted one.
         r.Runner = r.NewRunner();
-        r.Bus.WorkflowMembers = r.Runner;
+        r.Bus.ScriptMembers = r.Runner;
         Assert.Empty(r.Runner.ResumeInterrupted());
         Assert.Equal(RunStatus.Waiting, r.Store.Run(parked.Run.Id)!.Status);
 
@@ -392,7 +393,7 @@ public class WorkflowTellRunnerTests
         await using var r = await new Rig().InitAsync();
         var (bot, parked, deliverable) = await ParkedAsync(r);
 
-        var fire = r.Runner.Start(bot, "trigger:9", Yawble.Core.Workflows.Running.WorkflowPayloads.TriggerFired(9, "every", T0));
+        var fire = r.Runner.Start(bot, "trigger:9", Yawble.Core.Scripts.ScriptPayloads.TriggerFired(9, "every", T0));
 
         Assert.False(fire.Started);
         Assert.Contains($"(workflow run {parked.Run.Id}) was waiting on deliverable {deliverable}", fire.Reason);
@@ -434,7 +435,7 @@ public class WorkflowTellRunnerTests
     {
         await using var r = await new Rig().InitAsync();
 
-        var outcome = await r.Runner.TestRunAsync(new WorkflowTestRun(r.WaitWorkflow, null, Yawble.Core.Workflows.Running.WorkflowPayloads.TriggerFired(1, "once", T0), null, null,
+        var outcome = await r.Runner.TestRunAsync(new WorkflowTestRun(r.WaitWorkflow, null, Yawble.Core.Scripts.ScriptPayloads.TriggerFired(1, "once", T0), null, null,
             r.Alpha, DryRun: false, TellReplies: new JsonObject { ["a"] = "Made up. {\"refund\": true}" }), Ct);
 
         Assert.True(outcome.Succeeded, Why(outcome.Run));
@@ -450,7 +451,7 @@ public class WorkflowTellRunnerTests
         await using var r = await new Rig().InitAsync();
         var result = await r.Rpc().DispatchAsync("workflows.testRun", new JsonObject
         {
-            ["workflow"] = "tell-wait", ["teamId"] = r.Alpha, ["input"] = Yawble.Core.Workflows.Running.WorkflowPayloads.TriggerFired(1, "once", T0),
+            ["workflow"] = "tell-wait", ["teamId"] = r.Alpha, ["input"] = Yawble.Core.Scripts.ScriptPayloads.TriggerFired(1, "once", T0),
             ["tellReplies"] = new JsonObject { ["a"] = new JsonObject { ["refund"] = false } },
         }, Ct);
         Assert.Equal("succeeded", result!["status"]!.GetValue<string>());

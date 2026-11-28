@@ -470,7 +470,7 @@ public sealed class UiRpc(
             node["hasClone"] = Code.CodeHost.HasClone(bus.Repos, card.Member);
             // A workflow member's tile is the workflow's (workflows.memberGet), not an agent's.
             node["kind"] = Scripts?.IsScriptMember(card.Member.Id) == true ? "script"
-                : bus.WorkflowMembers?.IsWorkflowMember(card.Member.Id) == true ? "workflow" : "agent";
+                : bus.ScriptMembers?.IsScriptMember(card.Member.Id) == true ? "workflow" : "agent";
             if (Models is { } models) node["agentModel"] = Agents.MemberModels.Json(models.For(card.Member));
             try
             {

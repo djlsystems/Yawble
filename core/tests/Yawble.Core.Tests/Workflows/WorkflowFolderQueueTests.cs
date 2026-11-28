@@ -7,6 +7,7 @@ using Yawble.Core.Workflows.Running;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Triggers;
 using RunStatus = Yawble.Core.Workflows.Running.WorkflowRunStatus;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -31,12 +32,12 @@ public class WorkflowFolderQueueTests
     [Fact]
     public void Merge_ListsAFileOnce_InFirstSeenOrder_PerTrigger()
     {
-        var q = WorkflowFolderQueue.Merge([], "trigger:1", WorkflowPayloads.FolderChange("C:/in", ["a.pdf", "b.pdf"], [], []));
-        q = WorkflowFolderQueue.Merge(q, "trigger:2", WorkflowPayloads.FolderChange("C:/other", ["x.pdf"], [], []));
-        q = WorkflowFolderQueue.Merge(q, "trigger:1", WorkflowPayloads.FolderChange("C:/in", ["c.pdf"], ["r.pdf"], ["m.pdf"]));
-        q = WorkflowFolderQueue.Merge(q, "trigger:1", WorkflowPayloads.FolderChange("C:/in", ["b.pdf"], [], ["r.pdf"]));
+        var q = ScriptFolderQueue.Merge([], "trigger:1", ScriptPayloads.FolderChange("C:/in", ["a.pdf", "b.pdf"], [], []));
+        q = ScriptFolderQueue.Merge(q, "trigger:2", ScriptPayloads.FolderChange("C:/other", ["x.pdf"], [], []));
+        q = ScriptFolderQueue.Merge(q, "trigger:1", ScriptPayloads.FolderChange("C:/in", ["c.pdf"], ["r.pdf"], ["m.pdf"]));
+        q = ScriptFolderQueue.Merge(q, "trigger:1", ScriptPayloads.FolderChange("C:/in", ["b.pdf"], [], ["r.pdf"]));
 
-        q = WorkflowFolderQueue.FromJson(WorkflowFolderQueue.ToJson(q)); // as stored
+        q = ScriptFolderQueue.FromJson(ScriptFolderQueue.ToJson(q)); // as stored
         Assert.Equal(["trigger:1", "trigger:2"], q.Select(e => e.Source));
         Assert.Equal([("a.pdf", "added"), ("b.pdf", "added"), ("c.pdf", "added"), ("r.pdf", "changed"), ("m.pdf", "changed")], q[0].Files);
         var p = q[0].Payload();
@@ -45,16 +46,16 @@ public class WorkflowFolderQueueTests
         Assert.Empty(Strings(p["removed"]));
         Assert.Equal(["r.pdf", "m.pdf"], Strings(p["changed"]));
         Assert.Equal(1L, q[0].TriggerId);
-        Assert.Empty(WorkflowFolderQueue.FromJson("not json"));
+        Assert.Empty(ScriptFolderQueue.FromJson("not json"));
     }
 
     [Fact]
     public void Merge_KeepsANewFileAdded_DropsOneAddedThenRemoved_AndOtherwiseTakesTheLaterKind()
     {
-        var q = WorkflowFolderQueue.Merge([], "trigger:1",
-            WorkflowPayloads.FolderChange("C:/in", ["new.jpg", "gone.jpg"], ["back.jpg", "twice.jpg"], ["edit.jpg", "del.jpg", "again.jpg"]));
-        q = WorkflowFolderQueue.Merge(q, "trigger:1",
-            WorkflowPayloads.FolderChange("C:/in", ["back.jpg", "again.jpg"], ["gone.jpg", "del.jpg", "twice.jpg"], ["new.jpg", "edit.jpg"]));
+        var q = ScriptFolderQueue.Merge([], "trigger:1",
+            ScriptPayloads.FolderChange("C:/in", ["new.jpg", "gone.jpg"], ["back.jpg", "twice.jpg"], ["edit.jpg", "del.jpg", "again.jpg"]));
+        q = ScriptFolderQueue.Merge(q, "trigger:1",
+            ScriptPayloads.FolderChange("C:/in", ["back.jpg", "again.jpg"], ["gone.jpg", "del.jpg", "twice.jpg"], ["new.jpg", "edit.jpg"]));
 
         Assert.Equal(
         [
@@ -65,7 +66,7 @@ public class WorkflowFolderQueueTests
             ("del.jpg", "removed"),   // changed, then removed: removed
             ("again.jpg", "changed"), // changed, then added: a run knew it, so changed
         ], q[0].Files); // gone.jpg: added, then removed, so no run ever sees it
-        q = WorkflowFolderQueue.Merge(q, "trigger:1", WorkflowPayloads.FolderChange("C:/in", ["gone.jpg"], [], []));
+        q = ScriptFolderQueue.Merge(q, "trigger:1", ScriptPayloads.FolderChange("C:/in", ["gone.jpg"], [], []));
         Assert.Equal(("gone.jpg", "added"), q[0].Files[^1]); // added once more: a new file at the end
     }
 
@@ -75,8 +76,8 @@ public class WorkflowFolderQueueTests
     public void Merge_PastTheCap_KeepsTheCap_CountsTheRest_AndWarnsOnce()
     {
         var warnings = new List<string>();
-        var cap = WorkflowFolderQueue.MaxFilesPerTrigger;
-        var q = WorkflowFolderQueue.Merge([], "trigger:1", WorkflowPayloads.FolderChange("C:/in", Paths("p", 0, cap + 5), [], []), warnings.Add);
+        var cap = ScriptFolderQueue.MaxFilesPerTrigger;
+        var q = ScriptFolderQueue.Merge([], "trigger:1", ScriptPayloads.FolderChange("C:/in", Paths("p", 0, cap + 5), [], []), warnings.Add);
         Assert.Equal(cap, q[0].Files.Count);
         Assert.Equal(5, q[0].Dropped);
         var warning = Assert.Single(warnings);
@@ -84,27 +85,27 @@ public class WorkflowFolderQueueTests
         Assert.Contains($"{cap} files: 5 more file(s) dropped", warning);
 
         // Full: a change to a kept file still lands, a removal makes room for one more, further new files are only counted.
-        q = WorkflowFolderQueue.Merge(q, "trigger:1", WorkflowPayloads.FolderChange("C:/in", [], ["p1.jpg"], ["p2.jpg"]), warnings.Add);
+        q = ScriptFolderQueue.Merge(q, "trigger:1", ScriptPayloads.FolderChange("C:/in", [], ["p1.jpg"], ["p2.jpg"]), warnings.Add);
         Assert.Equal(cap - 1, q[0].Files.Count); // p1.jpg added, then removed: it left the fire
         Assert.Equal(("p2.jpg", "added"), q[0].Files[1]);
-        q = WorkflowFolderQueue.Merge(q, "trigger:1", WorkflowPayloads.FolderChange("C:/in", Paths("late", 0, 3), [], []), warnings.Add);
+        q = ScriptFolderQueue.Merge(q, "trigger:1", ScriptPayloads.FolderChange("C:/in", Paths("late", 0, 3), [], []), warnings.Add);
         Assert.Single(warnings);
         Assert.Equal(cap, q[0].Files.Count); // late0.jpg took the free place
         Assert.Equal(7, q[0].Dropped);
         Assert.DoesNotContain(q[0].Files, f => f.Path == "p1.jpg");
         Assert.Equal(("late0.jpg", "added"), q[0].Files[^1]);
 
-        q = WorkflowFolderQueue.FromJson(WorkflowFolderQueue.ToJson(q)); // as stored: the count is kept
+        q = ScriptFolderQueue.FromJson(ScriptFolderQueue.ToJson(q)); // as stored: the count is kept
         Assert.Equal(7, q[0].Dropped);
     }
 
     [Fact]
     public void Merge_OfManyPaths_StaysCorrect()
     {
-        var q = WorkflowFolderQueue.Merge([], "trigger:1", WorkflowPayloads.FolderChange("C:/in", Paths("f", 0, 6000), [], Paths("old", 0, 2000)));
-        q = WorkflowFolderQueue.Merge(q, "trigger:2", WorkflowPayloads.FolderChange("C:/other", Paths("f", 0, 10), [], []));
+        var q = ScriptFolderQueue.Merge([], "trigger:1", ScriptPayloads.FolderChange("C:/in", Paths("f", 0, 6000), [], Paths("old", 0, 2000)));
+        q = ScriptFolderQueue.Merge(q, "trigger:2", ScriptPayloads.FolderChange("C:/other", Paths("f", 0, 10), [], []));
         // Later: every other new file finished writing (changed), the first thousand were removed again, the old ones were removed.
-        q = WorkflowFolderQueue.Merge(q, "trigger:1", WorkflowPayloads.FolderChange("C:/in", Paths("f", 6000, 1000),
+        q = ScriptFolderQueue.Merge(q, "trigger:1", ScriptPayloads.FolderChange("C:/in", Paths("f", 6000, 1000),
             [.. Paths("f", 0, 1000), .. Paths("old", 0, 2000)], Enumerable.Range(0, 2500).Select(i => $"f{1000 + i * 2}.jpg").ToArray()));
 
         var files = q[0].Files;
@@ -134,7 +135,7 @@ public class WorkflowFolderQueueTests
 
         public async Task<long> WorkflowMemberAsync(string name)
         {
-            var row = await Bus.AddWorkflowMemberAsync(TeamId, name, Ct);
+            var row = await Bus.AddScriptMemberAsync(TeamId, name, Ct);
             Store.SetWorkflowMember(row.Id, WorkflowId, null, [], [], null);
             return row.Id;
         }
@@ -180,13 +181,13 @@ public class WorkflowFolderQueueTests
     {
         var db = new TempDb();
         WorkflowRunner? runner = null;
-        var bus = new BusEngine(db.OpenStore(), new WorkflowDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
+        var bus = new BusEngine(db.OpenStore(), new ScriptDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
         var teamId = await bus.CreateTeamAsync("Alpha", ct: Ct);
         var library = new WorkflowLibrary(db.ConnectionString, () => new FakeActionCatalog(), FakeChecker.Check);
         var store = new WorkflowRunStore(db.ConnectionString);
         var engine = new FakeEngine();
         runner = new WorkflowRunner(store, library, new FakeActionCatalog(), engine, Path.Combine(db.Dir, "workflows")) { Decisions = new FakeDecisions() };
-        bus.WorkflowMembers = runner;
+        bus.ScriptMembers = runner;
         var world = new World { Db = db, Bus = bus, Library = library, Store = store, Runner = runner, Engine = engine, TeamId = teamId };
         world.WorkflowId = library.Save(Docs.Clean()).Id;
         await bus.StartAsync(Ct);
@@ -228,7 +229,7 @@ public class WorkflowFolderQueueTests
         await SweepUntilFiredAsync(w, t.Id, now);
 
         Assert.Single(w.Store.RecentRuns(null, bot, 10)); // nothing skipped, nothing started yet
-        Assert.Single(WorkflowFolderQueue.FromJson(w.Store.FolderQueue(bot)));
+        Assert.Single(ScriptFolderQueue.FromJson(w.Store.FolderQueue(bot)));
 
         w.Engine.Gate.SetResult();
         await w.Runner.WhenIdleAsync();
@@ -246,7 +247,7 @@ public class WorkflowFolderQueueTests
     }
 
     private static TriggerFire FireFolder(World w, long bot, long trigger, string[] added) =>
-        w.Runner.FireWorkflow(w.Member(bot), $"trigger:{trigger}", WorkflowPayloads.FolderChange("C:/in", added, [], []), queueWhileBusy: true);
+        w.Runner.FireScript(w.Member(bot), $"trigger:{trigger}", ScriptPayloads.FolderChange("C:/in", added, [], []), queueWhileBusy: true);
 
     [Fact]
     public async Task QueuedFiresWhoseRunCannotStart_StayQueued_AndRunOnceWhenItCan()
@@ -269,7 +270,7 @@ public class WorkflowFolderQueueTests
         w.Engine.Gate.SetResult();
         await w.Runner.WhenIdleAsync();
 
-        var queue = WorkflowFolderQueue.FromJson(w.Store.FolderQueue(bot));
+        var queue = ScriptFolderQueue.FromJson(w.Store.FolderQueue(bot));
         Assert.Equal([$"trigger:{t1.Id}", $"trigger:{t2.Id}"], queue.Select(e => e.Source)); // every fire kept, in its place
         Assert.Equal([("a.pdf", "added"), ("b.pdf", "added")], queue[0].Files);
         Assert.Equal([("x.pdf", "added")], queue[1].Files);
@@ -292,11 +293,11 @@ public class WorkflowFolderQueueTests
     [Fact]
     public void Requeue_PutsTheEntryBackAtTheHead_MergedWithWhatCameForItsTriggerSince()
     {
-        var taken = WorkflowFolderQueue.Merge([], "trigger:1", WorkflowPayloads.FolderChange("C:/in", ["a.pdf"], [], []))[0];
-        var q = WorkflowFolderQueue.Merge([], "trigger:2", WorkflowPayloads.FolderChange("C:/other", ["x.pdf"], [], []));
-        q = WorkflowFolderQueue.Merge(q, "trigger:1", WorkflowPayloads.FolderChange("C:/in", ["b.pdf"], [], []));
+        var taken = ScriptFolderQueue.Merge([], "trigger:1", ScriptPayloads.FolderChange("C:/in", ["a.pdf"], [], []))[0];
+        var q = ScriptFolderQueue.Merge([], "trigger:2", ScriptPayloads.FolderChange("C:/other", ["x.pdf"], [], []));
+        q = ScriptFolderQueue.Merge(q, "trigger:1", ScriptPayloads.FolderChange("C:/in", ["b.pdf"], [], []));
 
-        q = WorkflowFolderQueue.Requeue(q, taken);
+        q = ScriptFolderQueue.Requeue(q, taken);
 
         Assert.Equal(["trigger:1", "trigger:2"], q.Select(e => e.Source));
         Assert.Equal([("a.pdf", "added"), ("b.pdf", "added")], q[0].Files);
@@ -330,14 +331,14 @@ public class WorkflowFolderQueueTests
         var bot = await w.WorkflowMemberAsync("Filer");
         var t = await w.Bus.SaveTriggerAsync(FolderTrigger(bot, w.Inbox()), Ct);
         await w.HoldARunAsync(bot);
-        var fire = w.Runner.FireWorkflow(w.Member(bot), $"trigger:{t.Id}", WorkflowPayloads.FolderChange("C:/in", ["a.pdf"], [], []), queueWhileBusy: true);
+        var fire = w.Runner.FireScript(w.Member(bot), $"trigger:{t.Id}", ScriptPayloads.FolderChange("C:/in", ["a.pdf"], [], []), queueWhileBusy: true);
         Assert.Equal("queued", fire.Outcome);
 
         await w.Runner.StopAsync(); // the app stops: the run is left running, the queue stays stored
         Assert.NotNull(w.Store.FolderQueue(bot));
         w.Engine.HoldAt = null;
         w.Runner = w.NewRunner();
-        w.Bus.WorkflowMembers = w.Runner;
+        w.Bus.ScriptMembers = w.Runner;
         Assert.Single(w.Runner.ResumeInterrupted());
         await w.Runner.WhenIdleAsync();
 
@@ -368,18 +369,18 @@ public class WorkflowFolderQueueTests
         public async Task<Rig> InitAsync()
         {
             WorkflowRunner? runner = null;
-            Bus = new BusEngine(Db.OpenStore(), new WorkflowDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
+            Bus = new BusEngine(Db.OpenStore(), new ScriptDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
             var alpha = await Bus.CreateTeamAsync("Alpha", ct: Ct);
             var library = new WorkflowLibrary(Db.ConnectionString, () => FakeCatalog.MailAndSms());
             Store = new WorkflowRunStore(Db.ConnectionString);
             var tells = new BusWorkflowTells(Bus, Store);
             Runner = runner = new WorkflowRunner(Store, library, NoWorkflowActions.Instance, SeamWorkflowEngine.Instance, Path.Combine(Db.Dir, "workflows"),
                 clock: new FakeClock(T0)) { Tellers = tells, WaitSources = [tells] };
-            Bus.WorkflowMembers = runner;
+            Bus.ScriptMembers = runner;
             var saved = library.Save(WaitingWorkflow);
             Assert.True(saved.Ok, saved.Check.ToJsonString());
             await Bus.StartAsync(Ct);
-            var row = await Bus.AddWorkflowMemberAsync(alpha, "Bot", Ct);
+            var row = await Bus.AddScriptMemberAsync(alpha, "Bot", Ct);
             Store.SetWorkflowMember(row.Id, saved.Id, null, [], [], null);
             Bot = row.Id;
             return this;
@@ -395,13 +396,13 @@ public class WorkflowFolderQueueTests
         public TriggerFire Fire(long trigger, string[] added, string[] changed)
         {
             using var s = Db.OpenStore();
-            return Runner.FireWorkflow(s.Member(Bot)!, $"trigger:{trigger}", WorkflowPayloads.FolderChange("C:/in", added, [], changed), queueWhileBusy: true);
+            return Runner.FireScript(s.Member(Bot)!, $"trigger:{trigger}", ScriptPayloads.FolderChange("C:/in", added, [], changed), queueWhileBusy: true);
         }
 
         /// <summary>The bot's run parked on its tell: its deliverable.</summary>
         public async Task<long> ParkAsync()
         {
-            var parked = await Runner.RunMemberAsync(Bot, "run now", WorkflowPayloads.TriggerFired(1, "once", T0), Ct);
+            var parked = await Runner.RunMemberAsync(Bot, "run now", ScriptPayloads.TriggerFired(1, "once", T0), Ct);
             Assert.Equal(RunStatus.Waiting, parked.Run.Status);
             return parked.Run.WaitDeliverableId!.Value;
         }

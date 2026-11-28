@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Workflows.Running;
 
@@ -52,7 +53,7 @@ public sealed class WorkflowRunStore(string connectionString, TimeProvider? cloc
 
     // ------------------------------------------------------------------ workflow members
 
-    public bool IsWorkflowMember(long memberId)
+    public bool IsScriptMember(long memberId)
     {
         using var c = Open();
         return Scalar(c, "SELECT kind FROM members WHERE id = $id;", ("$id", memberId)) as string == "workflow";
@@ -346,7 +347,7 @@ public sealed class WorkflowRunStore(string connectionString, TimeProvider? cloc
 
     private static string FolderQueueKey(long memberId) => FolderQueueKeyPrefix + memberId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>The member's queued folder fires as JSON (<see cref="WorkflowFolderQueue"/>); null when none are queued.</summary>
+    /// <summary>The member's queued folder fires as JSON (<see cref="ScriptFolderQueue"/>); null when none are queued.</summary>
     public string? FolderQueue(long memberId)
     {
         using var c = Open();

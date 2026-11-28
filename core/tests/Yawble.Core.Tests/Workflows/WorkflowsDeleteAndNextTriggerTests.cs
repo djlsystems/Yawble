@@ -44,7 +44,7 @@ public class WorkflowsDeleteAndNextTriggerTests
         var library = new WorkflowLibrary(db.ConnectionString, () => catalog, FakeChecker.Check);
         var store = new WorkflowRunStore(db.ConnectionString);
         var runner = new WorkflowRunner(store, library, catalog, new FakeEngine(), Path.Combine(db.Dir, "workflows"));
-        bus.WorkflowMembers = runner;
+        bus.ScriptMembers = runner;
         return new Rig { Db = db, Bus = bus, Rpc = new WorkflowsRpc(bus, library, store, runner), Runner = runner, TeamId = teamId };
     }
 

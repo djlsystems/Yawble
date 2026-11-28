@@ -12,8 +12,9 @@ using Yawble.Core.Workflows.Running;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Yawble.Core.Tests.Integrations;
-using RunCaller = Yawble.Core.Workflows.Running.WorkflowCaller;
+using RunCaller = Yawble.Core.Workflows.Running.ScriptCaller;
 using WorkflowRunStatus = Yawble.Core.Workflows.Engine.WorkflowRunStatus;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows.Actions;
 
@@ -127,7 +128,7 @@ public sealed class ApiWorkflowActionsEngineTests : IAsyncLifetime
 
         _kinds = new WorkflowActionKinds(new Dictionary<string, IWorkflowActionsProvider>
         {
-            [ApiWorkflowActionsProvider.Kind] = new ApiWorkflowActionsProvider(new IntegrationWorkflowApi(_db.ConnectionString, _svc)),
+            [ApiWorkflowActionsProvider.Kind] = new ApiWorkflowActionsProvider(new IntegrationScriptApi(_db.ConnectionString, _svc)),
         });
     }
 
@@ -195,7 +196,7 @@ public sealed class ApiWorkflowActionsEngineTests : IAsyncLifetime
         Assert.Equal("To=%2B15550000001&From=%2B15550000002&Body=Hello+from+a+workflow", sent.Body);
         Assert.Equal("Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(AccountId + ":" + Token)), sent.Auth);
         var logged = Assert.Single(Calls());
-        Assert.Equal(("Alpha/Texter", "allow", IntegrationService.WorkflowVia), logged);
+        Assert.Equal(("Alpha/Texter", "allow", IntegrationService.ScriptVia), logged);
     }
 
     [Fact]

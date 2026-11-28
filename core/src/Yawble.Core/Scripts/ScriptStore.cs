@@ -204,7 +204,7 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     /// <summary>A script's waiting folder fires are kept under this key and the script's id, so they outlive the app closing.</summary>
     public const string FolderQueueKeyPrefix = "scripts.folderQueue.";
 
-    /// <summary>The script's waiting folder fires as JSON (Workflows.Running.WorkflowFolderQueue); null when none wait.</summary>
+    /// <summary>The script's waiting folder fires as JSON (Scripts.ScriptFolderQueue); null when none wait.</summary>
     public string? FolderQueue(long scriptId) =>
         Scalar<string?>("SELECT value FROM app_defaults WHERE key = $k;", ("$k", FolderQueueKeyPrefix + scriptId.ToString(CultureInfo.InvariantCulture)));
 

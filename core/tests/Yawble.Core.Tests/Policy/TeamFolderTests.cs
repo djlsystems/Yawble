@@ -267,7 +267,7 @@ public sealed class TeamFolderTests : IDisposable
     public void AWorkflowMembersFolders_AreItsOwnGrantsAndItsTeams_ReadOnlyOnesNotWritable()
     {
         var paths = new PolicyPaths(TargetOs.Windows, @"C:\Users\alice");
-        Assert.Empty(_store.WorkflowFolders(_dev1, paths));
+        Assert.Empty(_store.ScriptMemberFolders(_dev1, paths));
 
         var own = new PolicyPatch(Filesystem: new FilesystemPatch(Readonly: [@"Z:\own-read"], Readwrite: [@"Z:\own-write"]));
         _store.SaveLoosen(_dev1, own, Layout(_dev1), _store.PreviewLoosen(_dev1, own, Layout(_dev1)));
@@ -275,40 +275,40 @@ public sealed class TeamFolderTests : IDisposable
         Add(@"Z:\reference", "read");
         Add(@"Z:\own-read", "readwrite"); // the team's wider grant of a folder the member has read-only
 
-        var folders = _store.WorkflowFolders(_dev1, paths);
+        var folders = _store.ScriptMemberFolders(_dev1, paths);
         Assert.Contains((Sessions, true), folders);
         Assert.Contains((@"Z:\reference", false), folders);
         Assert.Contains((@"Z:\own-write", true), folders);
         // Of one folder granted both ways the writable grant comes first: a file step finds it first.
         Assert.True(folders.ToList().IndexOf((@"Z:\own-read", true)) < folders.ToList().IndexOf((@"Z:\own-read", false)));
         // A member of the team without grants of its own has the team's only; another team's member has none.
-        Assert.Equal([(Sessions, true), (@"Z:\reference", false), (@"Z:\own-read", true)], _store.WorkflowFolders(_dev2, paths).OrderByDescending(f => f.Path == Sessions).ThenBy(f => f.Path == @"Z:\own-read"));
-        Assert.Empty(_store.WorkflowFolders(_betaManager, paths));
+        Assert.Equal([(Sessions, true), (@"Z:\reference", false), (@"Z:\own-read", true)], _store.ScriptMemberFolders(_dev2, paths).OrderByDescending(f => f.Path == Sessions).ThenBy(f => f.Path == @"Z:\own-read"));
+        Assert.Empty(_store.ScriptMemberFolders(_betaManager, paths));
 
         // A folder under a path the global policy denies is left out.
         var global = _store.GetGlobal();
         _store.SaveGlobal(global with { Filesystem = global.Filesystem with { Denied = [.. global.Filesystem.Denied, @"Z:\reference"] } });
-        Assert.DoesNotContain(_store.WorkflowFolders(_dev1, paths), f => f.Path == @"Z:\reference");
+        Assert.DoesNotContain(_store.ScriptMemberFolders(_dev1, paths), f => f.Path == @"Z:\reference");
     }
 
     [Fact]
     public void ATestRunsFolders_AreTheTeamsFolderList_AndNoMembersOwn()
     {
         var paths = new PolicyPaths(TargetOs.Windows, @"C:\Users\alice");
-        Assert.Empty(_store.TeamWorkflowFolders(_alpha, paths));
+        Assert.Empty(_store.TeamScriptFolders(_alpha, paths));
 
         var own = new PolicyPatch(Filesystem: new FilesystemPatch(Readwrite: [@"Z:\own-write"]));
         _store.SaveLoosen(_dev1, own, Layout(_dev1), _store.PreviewLoosen(_dev1, own, Layout(_dev1)));
         Add(Sessions, "readwrite");
         Add(@"Z:\reference", "read");
 
-        var folders = _store.TeamWorkflowFolders(_alpha, paths);
+        var folders = _store.TeamScriptFolders(_alpha, paths);
         Assert.Equal(2, folders.Count);
         Assert.Contains((Sessions, true), folders);
         Assert.Contains((@"Z:\reference", false), folders);
 
         var global = _store.GetGlobal();
         _store.SaveGlobal(global with { Filesystem = global.Filesystem with { Denied = [.. global.Filesystem.Denied, @"Z:\reference"] } });
-        Assert.Equal([(Sessions, true)], _store.TeamWorkflowFolders(_alpha, paths));
+        Assert.Equal([(Sessions, true)], _store.TeamScriptFolders(_alpha, paths));
     }
 }

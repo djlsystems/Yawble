@@ -470,12 +470,12 @@ public sealed class WorkflowTools(BusEngine bus, Func<string, JsonObject?, Cance
     // ------------------------------------------------------------------ allowing an API action
 
     /// <summary>The API action a call names, checked (unknown API, not on for the team, unknown or gone action, a sign-in action: refused, nothing written).</summary>
-    private async Task<Integrations.WorkflowActionToAllow> ActionToAllowAsync(JsonObject args, CancellationToken ct)
+    private async Task<Integrations.ApiActionToAllow> ActionToAllowAsync(JsonObject args, CancellationToken ct)
     {
         var team = await TeamAsync(Required(args, "team"), ct);
         var svc = bus.Integrations ?? throw new ArgumentException("refused: the integrations are not available here. Nothing was changed.");
-        try { return svc.ActionToAllowForWorkflows(team.Name, Required(args, "integration"), Required(args, "action")); }
-        catch (Integrations.WorkflowApiRefusedException e) { throw new ArgumentException(e.Message + ". Nothing was changed."); }
+        try { return svc.ActionToAllowForScripts(team.Name, Required(args, "integration"), Required(args, "action")); }
+        catch (Integrations.ScriptApiRefusedException e) { throw new ArgumentException(e.Message + ". Nothing was changed."); }
     }
 
     private async Task<string> ActionAllowAsync(JsonObject args, CancellationToken ct)

@@ -543,7 +543,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
     /// folder list's, read-write ones writable and read-only ones readable. A folder under a path the global policy denies
     /// is left out. The most specific folder comes first, and of one folder granted both ways the writable one.
     /// </summary>
-    public IReadOnlyList<(string Path, bool CanWrite)> WorkflowFolders(long memberId, PolicyPaths paths)
+    public IReadOnlyList<(string Path, bool CanWrite)> ScriptMemberFolders(long memberId, PolicyPaths paths)
     {
         var loosen = GetMember(memberId).Loosen.Filesystem;
         var all = (loosen?.Readwrite ?? []).Select(p => (Path: p, CanWrite: true))
@@ -554,9 +554,9 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
 
     /// <summary>
     /// The folders a Test run of a workflow for a team may use: the team's folder list, with the same rules as
-    /// <see cref="WorkflowFolders"/>. A Test run has no member, so no member's own folders are in it.
+    /// <see cref="ScriptMemberFolders"/>. A Test run has no member, so no member's own folders are in it.
     /// </summary>
-    public IReadOnlyList<(string Path, bool CanWrite)> TeamWorkflowFolders(long teamId, PolicyPaths paths) =>
+    public IReadOnlyList<(string Path, bool CanWrite)> TeamScriptFolders(long teamId, PolicyPaths paths) =>
         Usable(TeamFolders(teamId).Select(f => (f.Grant.Path, CanWrite: f.Grant.Write)), paths);
 
     private IReadOnlyList<(string Path, bool CanWrite)> Usable(IEnumerable<(string Path, bool CanWrite)> all, PolicyPaths paths)

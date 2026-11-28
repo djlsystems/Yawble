@@ -23,19 +23,19 @@ public sealed class BusWorkflowTells(BusEngine bus, WorkflowRunStore store, Func
     private readonly TimeProvider? _clock = clock;
     private readonly Func<string, string?> _docs = teamDocuments ?? (team => bus.Repos is { } repos ? new Teams.TeamDocuments(repos).Root(team) : null);
 
-    public IWorkflowTeller For(WorkflowCaller caller, string workflow) => new Teller(this, caller, workflow);
+    public IWorkflowTeller For(ScriptCaller caller, string workflow) => new Teller(this, caller, workflow);
 
     public async Task<WorkflowWaitResult?> CheckAsync(WorkflowWait wait, CancellationToken ct)
     {
         if (wait.Deliverable is not { } deliverable) return null;
         var member = $"{Str(wait.Data, "team")}/{Str(wait.Data, "member")}";
-        var outcome = await _bus.WorkflowTellOutcomeAsync(deliverable, member, ct);
+        var outcome = await _bus.ScriptTellOutcomeAsync(deliverable, member, ct);
         return outcome is null ? null : new WorkflowWaitResult(outcome.Outcome, outcome.Text);
     }
 
     private static string? Str(JsonObject? o, string key) => o?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    private sealed class Teller(BusWorkflowTells owner, WorkflowCaller caller, string workflow) : IWorkflowTeller
+    private sealed class Teller(BusWorkflowTells owner, ScriptCaller caller, string workflow) : IWorkflowTeller
     {
         private readonly BusEngine bus = owner._bus;
 
@@ -65,7 +65,7 @@ public sealed class BusWorkflowTells(BusEngine bus, WorkflowRunStore store, Func
             };
             try
             {
-                var sent = await bus.WorkflowTellAsync(team, call.Member, Instruction(call, copies), extra, ct);
+                var sent = await bus.ScriptTellAsync(team, call.Member, Instruction(call, copies), extra, ct);
                 return new WorkflowTellSent(sent.Deliverable, sent.Member, sent.Team, copies.Count == 0 ? null : copies);
             }
             catch (Exception e)

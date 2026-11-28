@@ -11,7 +11,8 @@ using Yawble.Core.Workflows.Running;
 using Yawble.Core.Skills;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Gateway;
-using IntegrationCaller = Yawble.Core.Integrations.WorkflowCaller;
+using IntegrationCaller = Yawble.Core.Integrations.ScriptCaller;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -128,14 +129,14 @@ public sealed class InboxSmsAlertTemplateTests
             throw new NotSupportedException("the check calls no mailbox");
     }
 
-    private sealed class SmsApi : IWorkflowApi
+    private sealed class SmsApi : IScriptApi
     {
-        public Task<WorkflowApiResult> CallAsync(IntegrationCaller caller, string integration, string action, JsonObject args, CancellationToken ct) =>
+        public Task<ScriptApiResult> CallAsync(IntegrationCaller caller, string integration, string action, JsonObject args, CancellationToken ct) =>
             throw new NotSupportedException("the check calls no API");
 
         public IReadOnlyList<string> Teams() => ["Alpha"];
 
-        public IReadOnlyList<WorkflowOperation> Operations(string team) =>
+        public IReadOnlyList<ScriptOperation> Operations(string team) =>
         [
             new("CreateMessage", "POST", "/2010-04-01/Accounts/{AccountSid}/Messages.json", "Send a message", "allow",
                 [new("To", "body", true, "string"), new("From", "body", true, "string"), new("Body", "body", true, "string")],

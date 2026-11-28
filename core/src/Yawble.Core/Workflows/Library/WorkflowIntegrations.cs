@@ -25,7 +25,7 @@ public interface IWorkflowIntegrationDirectory
     /// The operations of the API <paramref name="api"/> a workflow may call (allowed or ask), with their parameters as a workflow passes them:
     /// for <paramref name="teamId"/>'s rules, or with no team the rules for every team. Empty when it is unknown.
     /// </summary>
-    IReadOnlyList<WorkflowOperation> ApiOperations(string api, long? teamId);
+    IReadOnlyList<ScriptOperation> ApiOperations(string api, long? teamId);
 }
 
 public static class WorkflowIntegrationDirectoryExtensions
@@ -46,16 +46,16 @@ public sealed class NoWorkflowIntegrations : IWorkflowIntegrationDirectory
 {
     public static readonly NoWorkflowIntegrations Instance = new();
     public IReadOnlyList<WorkflowIntegrationInfo> Integrations() => [];
-    public IReadOnlyList<WorkflowOperation> ApiOperations(string api, long? teamId) => [];
+    public IReadOnlyList<ScriptOperation> ApiOperations(string api, long? teamId) => [];
 }
 
 /// <summary>A fixed set of integrations (tests).</summary>
 public sealed class WorkflowIntegrationSet(IEnumerable<WorkflowIntegrationInfo> integrations,
-    Func<string, long?, IReadOnlyList<WorkflowOperation>>? operations = null) : IWorkflowIntegrationDirectory
+    Func<string, long?, IReadOnlyList<ScriptOperation>>? operations = null) : IWorkflowIntegrationDirectory
 {
     private readonly List<WorkflowIntegrationInfo> _all = integrations.ToList();
     public IReadOnlyList<WorkflowIntegrationInfo> Integrations() => _all;
-    public IReadOnlyList<WorkflowOperation> ApiOperations(string api, long? teamId) => operations?.Invoke(api, teamId) ?? [];
+    public IReadOnlyList<ScriptOperation> ApiOperations(string api, long? teamId) => operations?.Invoke(api, teamId) ?? [];
 }
 
 /// <summary>
@@ -75,11 +75,11 @@ public sealed class IntegrationWorkflowDirectory(string connectionString, Task<I
         return list;
     }
 
-    public IReadOnlyList<WorkflowOperation> ApiOperations(string api, long? teamId)
+    public IReadOnlyList<ScriptOperation> ApiOperations(string api, long? teamId)
     {
         if (!service.IsCompletedSuccessfully) return [];
-        try { return service.Result.ListWorkflowOperationsFor(api, teamId); }
-        catch (WorkflowApiRefusedException) { return []; }
+        try { return service.Result.ListScriptOperationsFor(api, teamId); }
+        catch (ScriptApiRefusedException) { return []; }
     }
 
     private static List<WorkflowIntegrationInfo> Read(SqliteConnection c, string rows, string teams, string kind)

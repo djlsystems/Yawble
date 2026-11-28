@@ -112,7 +112,7 @@ public sealed class WorkflowsRpc(BusEngine bus, WorkflowLibrary library, Workflo
         var timeout = OptInt(p, "timeoutMinutes");
         var maxTells = OptInt(p, "maxTells");
         CheckMember(workflowId, version, settings, bindings, timeout, teamId, maxTells);
-        var row = await bus.AddWorkflowMemberAsync(teamId, Str(p, "name"), ct);
+        var row = await bus.AddScriptMemberAsync(teamId, Str(p, "name"), ct);
         try
         {
             store.SetWorkflowMember(row.Id, workflowId, version, settings, bindings, timeout, maxTells);
@@ -172,7 +172,7 @@ public sealed class WorkflowsRpc(BusEngine bus, WorkflowLibrary library, Workflo
         var catalog = Catalog(teamId);
         if (teamId is not { } own) return catalog;
         var others = store.TellOtherTeams();
-        var targets = (await bus.WorkflowTellTargetsAsync(ct)).Where(t => t.TeamId == own || others).OrderBy(t => t.TeamId == own ? 0 : 1)
+        var targets = (await bus.ScriptTellTargetsAsync(ct)).Where(t => t.TeamId == own || others).OrderBy(t => t.TeamId == own ? 0 : 1)
             .ThenBy(t => t.Team, StringComparer.OrdinalIgnoreCase);
         catalog["tellTargets"] = new JsonArray(targets.Select(t => (JsonNode?)new JsonObject
         {

@@ -10,8 +10,9 @@ using Yawble.Core.Workflows.Library;
 using Yawble.Core.Workflows.Running;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
-using IntegrationCaller = Yawble.Core.Integrations.WorkflowCaller;
+using IntegrationCaller = Yawble.Core.Integrations.ScriptCaller;
 using RunStatus = Yawble.Core.Workflows.Running.WorkflowRunStatus;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -93,7 +94,7 @@ public sealed class WorkflowRealNamesTests : IAsyncDisposable
     }
 
     private Task<WorkflowRunOutcome> Run(long member) =>
-        _runner.RunMemberAsync(member, "run now", WorkflowPayloads.TriggerFired(1, "once", DateTimeOffset.Parse("2026-11-23T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture)), Ct);
+        _runner.RunMemberAsync(member, "run now", ScriptPayloads.TriggerFired(1, "once", DateTimeOffset.Parse("2026-11-23T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture)), Ct);
 
     private static string Why(WorkflowRunRow run) => $"{run.Status} at {run.FailedStepId}: {run.Reason}";
 
@@ -449,9 +450,9 @@ public sealed class WorkflowRealNamesTests : IAsyncDisposable
     }
 
     /// <summary>The SMS API: CreateMessage (allowed) and ListMessages (ask); records which integration each call used.</summary>
-    private sealed class FakeSms : IWorkflowApi
+    private sealed class FakeSms : IScriptApi
     {
-        public static readonly IReadOnlyList<WorkflowOperation> Ops =
+        public static readonly IReadOnlyList<ScriptOperation> Ops =
         [
             new("CreateMessage", "POST", "/Messages.json", "Send a message", "allow",
                 [new("To", "body", true, "string", "The phone to text."), new("From", "body", true, "string"), new("Body", "body", true, "string")],
@@ -461,14 +462,14 @@ public sealed class WorkflowRealNamesTests : IAsyncDisposable
 
         public List<string> Used { get; } = [];
 
-        public Task<WorkflowApiResult> CallAsync(IntegrationCaller caller, string integration, string action, JsonObject args, CancellationToken ct)
+        public Task<ScriptApiResult> CallAsync(IntegrationCaller caller, string integration, string action, JsonObject args, CancellationToken ct)
         {
             lock (Used) Used.Add(integration);
-            return Task.FromResult(new WorkflowApiResult(201, "application/json", "{\"sid\":\"test-sid\"}"));
+            return Task.FromResult(new ScriptApiResult(201, "application/json", "{\"sid\":\"test-sid\"}"));
         }
 
         public IReadOnlyList<string> Teams() => ["Alpha", "Beta", "Gamma"];
 
-        public IReadOnlyList<WorkflowOperation> Operations(string team) => Ops;
+        public IReadOnlyList<ScriptOperation> Operations(string team) => Ops;
     }
 }

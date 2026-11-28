@@ -254,8 +254,8 @@ public sealed class TriggerAndActionToolsTests : IAsyncLifetime
     [Fact]
     public async Task WithTheYes_OneTeamRule_AWorkflowCallGoesPastNeedsApproval_TheCatalogSaysAllow_AndAnotherTeamIsStillAsk()
     {
-        var before = await Assert.ThrowsAsync<WorkflowApiRefusedException>(() =>
-            _r.Svc.CallForWorkflowAsync(new WorkflowCaller("Alpha", "Poller", "run-1", DryRun: true), "sms", "CreateMessage", new JsonObject { ["body"] = new JsonObject { ["to"] = "placeholder" } }, Ct));
+        var before = await Assert.ThrowsAsync<ScriptApiRefusedException>(() =>
+            _r.Svc.CallForScriptAsync(new ScriptCaller("Alpha", "Poller", "run-1", DryRun: true), "sms", "CreateMessage", new JsonObject { ["body"] = new JsonObject { ["to"] = "placeholder" } }, Ct));
         Assert.Equal("needs approval: allow CreateMessage for Alpha", before.Message);
 
         var shown = await Ok(WorkflowTools.IntegrationActionAllow, Allow());
@@ -266,14 +266,14 @@ public sealed class TriggerAndActionToolsTests : IAsyncLifetime
         Assert.Equal((_r.Alpha, "CreateMessage", "allow"), (rule.Team, rule.Pattern, rule.Decision));
         Assert.Equal(1, _r.Count("integrations.saveChecklist"));
 
-        var after = await _r.Svc.CallForWorkflowAsync(new WorkflowCaller("Alpha", "Poller", "run-2", DryRun: true), "sms", "CreateMessage", new JsonObject { ["body"] = new JsonObject { ["to"] = "placeholder" } }, Ct);
+        var after = await _r.Svc.CallForScriptAsync(new ScriptCaller("Alpha", "Poller", "run-2", DryRun: true), "sms", "CreateMessage", new JsonObject { ["body"] = new JsonObject { ["to"] = "placeholder" } }, Ct);
         Assert.False(after.Sent);
         Assert.StartsWith("would POST", after.Body);
         Assert.Equal("allow", await _r.CatalogDecision(_r.Alpha, "CreateMessage"));
 
         Assert.Equal("ask", await _r.CatalogDecision(_r.Beta, "CreateMessage"));
-        var beta = await Assert.ThrowsAsync<WorkflowApiRefusedException>(() =>
-            _r.Svc.CallForWorkflowAsync(new WorkflowCaller("Beta", "Someone", "run-3", DryRun: true), "sms", "CreateMessage", new JsonObject { ["body"] = new JsonObject { ["to"] = "placeholder" } }, Ct));
+        var beta = await Assert.ThrowsAsync<ScriptApiRefusedException>(() =>
+            _r.Svc.CallForScriptAsync(new ScriptCaller("Beta", "Someone", "run-3", DryRun: true), "sms", "CreateMessage", new JsonObject { ["body"] = new JsonObject { ["to"] = "placeholder" } }, Ct));
         Assert.Equal("needs approval: allow CreateMessage for Beta", beta.Message);
 
         // Now it is allowed: answered without a yes, nothing written.

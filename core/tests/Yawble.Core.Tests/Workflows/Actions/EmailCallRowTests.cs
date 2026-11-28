@@ -71,7 +71,7 @@ public sealed class EmailCallRowTests : IAsyncLifetime
     }
 
     private Task<JsonNode?> List(string run) =>
-        _svc.UseEmailForWorkflowAsync<JsonNode?>(new WorkflowCaller("Alpha", "Reader", run, false), "Sales inbox", "list", new JsonObject { ["folder"] = "INBOX", ["max"] = 5 },
+        _svc.UseEmailForScriptAsync<JsonNode?>(new ScriptCaller("Alpha", "Reader", run, false), "Sales inbox", "list", new JsonObject { ["folder"] = "INBOX", ["max"] = 5 },
             async m => (await m.ListAsync("INBOX", null, false, 5, null, Ct)).ToJson(), Ct);
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class EmailCallRowTests : IAsyncLifetime
     [Fact]
     public async Task ASuccess_SaysHowManyMessages_NeverTheirContent()
     {
-        await _svc.UseEmailForWorkflowAsync<JsonNode?>(new WorkflowCaller("Alpha", "Reader", "42", false), "Sales inbox", "search",
+        await _svc.UseEmailForScriptAsync<JsonNode?>(new ScriptCaller("Alpha", "Reader", "42", false), "Sales inbox", "search",
             new JsonObject { ["folder"] = "INBOX", ["query"] = "Secret quote" },
             async m => new JsonArray((await m.SearchAsync("INBOX", "Secret quote", Ct)).Select(x => (JsonNode)x.ToJson()).ToArray()), Ct);
 

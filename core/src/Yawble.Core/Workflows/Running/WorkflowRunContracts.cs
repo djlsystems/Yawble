@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Yawble.Core.Workflows.Engine;
 using Yawble.Core.Workflows.Language;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Workflows.Running;
 
@@ -8,13 +9,13 @@ namespace Yawble.Core.Workflows.Running;
 /// Who a workflow run's integration calls are for: the team, the member (null for a Test run), the run, and the bindings the
 /// calls go through: each requires name to the integration that runs (itself for a real name with no override).
 /// </summary>
-public sealed record WorkflowCaller(long TeamId, string Team, long? MemberId, string? Member, long RunId, IReadOnlyDictionary<string, string> Bindings, bool DryRun);
+public sealed record ScriptCaller(long TeamId, string Team, long? MemberId, string? Member, long RunId, IReadOnlyDictionary<string, string> Bindings, bool DryRun);
 
 /// <summary>The workflow engine's integration actions: the catalog a workflow is checked against, and the calls for one run (SC-2 fills it).</summary>
 public interface IWorkflowActionsProvider
 {
     IWorkflowActionCatalog Catalog { get; }
-    IWorkflowActions For(WorkflowCaller caller);
+    IWorkflowActions For(ScriptCaller caller);
 }
 
 /// <summary>Until SC-2: no integration action exists, so a workflow that requires one is a draft and an integration step fails.</summary>
@@ -23,7 +24,7 @@ public sealed class NoWorkflowActions : IWorkflowActionsProvider, IWorkflowActio
     public static readonly NoWorkflowActions Instance = new();
 
     public IWorkflowActionCatalog Catalog => this;
-    public IWorkflowActions For(WorkflowCaller caller) => this;
+    public IWorkflowActions For(ScriptCaller caller) => this;
     public bool HasAction(string kind, string action) => false;
     public bool IsChanging(string kind, string action) => true;
 
@@ -49,7 +50,7 @@ public sealed class SeamWorkflowEngine : IWorkflowRunEngine
 public interface IWorkflowTellers
 {
     /// <summary>The teller for one run of <paramref name="workflow"/> (its key) by <paramref name="caller"/>.</summary>
-    IWorkflowTeller For(WorkflowCaller caller, string workflow);
+    IWorkflowTeller For(ScriptCaller caller, string workflow);
 }
 
 /// <summary>
@@ -62,40 +63,6 @@ public interface IWorkflowWaitSource
 
     /// <summary>How the wait ended, or null while it goes on (the runner handles the wait's timeout itself).</summary>
     Task<WorkflowWaitResult?> CheckAsync(WorkflowWait wait, CancellationToken ct);
-}
-
-/// <summary>Opens the one decision card for a member whose runs failed three times in a row (the bus, in the app).</summary>
-public interface IWorkflowDecisions
-{
-    /// <summary>The decision's message seq, or null when it could not be opened.</summary>
-    Task<long?> OpenFailureDecisionAsync(long memberId, string summary, string details, CancellationToken ct);
-}
-
-/// <summary>The structured trigger payloads a workflow member gets as its run's input (design section 6).</summary>
-public static class WorkflowPayloads
-{
-    /// <summary>every / cron / once: TriggerFired { triggerId (a string, as the built-in schema declares), kind, firedAt }.</summary>
-    public static JsonObject TriggerFired(long triggerId, string kind, DateTimeOffset firedAt) => new()
-    {
-        ["triggerId"] = triggerId.ToString(System.Globalization.CultureInfo.InvariantCulture), // TriggerFired declares it a string
-        ["kind"] = kind,
-        ["firedAt"] = firedAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"),
-    };
-
-    /// <summary>folder: FolderChange { root, added, removed, changed }.</summary>
-    public static JsonObject FolderChange(string root, IEnumerable<string> added, IEnumerable<string> removed, IEnumerable<string> changed) => new()
-    {
-        ["root"] = root,
-        ["added"] = new JsonArray(added.Select(s => (JsonNode?)JsonValue.Create(s)).ToArray()),
-        ["removed"] = new JsonArray(removed.Select(s => (JsonNode?)JsonValue.Create(s)).ToArray()),
-        ["changed"] = new JsonArray(changed.Select(s => (JsonNode?)JsonValue.Create(s)).ToArray()),
-    };
-
-    /// <summary>event: EventItem { event, item } (the watch's JSON item, unflattened).</summary>
-    public static JsonObject EventItem(string name, JsonObject item) => new() { ["event"] = name, ["item"] = item.DeepClone() };
-
-    /// <summary>A tell to the member: { text }.</summary>
-    public static JsonObject Tell(string text) => new() { ["text"] = text };
 }
 
 /// <summary>What starting a member's run did: started (RunId), or skipped because a run was going (Reason).</summary>

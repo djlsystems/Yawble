@@ -6,8 +6,9 @@ using Yawble.Core.Integrations;
 using Yawble.Core.Workflows.Engine;
 using Yawble.Core.Workflows.Language;
 using Yawble.Core.Workflows.Running;
-using IntegrationCaller = Yawble.Core.Integrations.WorkflowCaller;
-using RunCaller = Yawble.Core.Workflows.Running.WorkflowCaller;
+using IntegrationCaller = Yawble.Core.Integrations.ScriptCaller;
+using RunCaller = Yawble.Core.Workflows.Running.ScriptCaller;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Workflows.Actions;
 
@@ -15,7 +16,7 @@ namespace Yawble.Core.Workflows.Actions;
 /// The "api" kind of a workflow's <c>requires</c> (SC-2): an action is an operation of a web API (its operationId, as the API's checklist
 /// shows it), one the team allows or asks for. The catalog is every team's operations (workflows are global); a run's own catalog is its team's.
 /// </summary>
-public sealed class ApiWorkflowActionsProvider(IWorkflowApi api) : IWorkflowActionsProvider
+public sealed class ApiWorkflowActionsProvider(IScriptApi api) : IWorkflowActionsProvider
 {
     public const string Kind = "api";
 
@@ -26,9 +27,9 @@ public sealed class ApiWorkflowActionsProvider(IWorkflowApi api) : IWorkflowActi
 }
 
 /// <summary>The "api" actions a set of operations offers: HasAction by operationId; changing unless every operation by that id is a GET.</summary>
-public sealed class ApiWorkflowActionCatalog(IReadOnlyList<WorkflowOperation> operations) : IWorkflowActionCatalog
+public sealed class ApiWorkflowActionCatalog(IReadOnlyList<ScriptOperation> operations) : IWorkflowActionCatalog
 {
-    public IReadOnlyList<WorkflowOperation> Operations { get; } = operations;
+    public IReadOnlyList<ScriptOperation> Operations { get; } = operations;
 
     public bool HasAction(string kind, string action) =>
         kind == ApiWorkflowActionsProvider.Kind && Operations.Any(o => o.Action == action);
@@ -48,7 +49,7 @@ public sealed class ApiWorkflowActionCatalog(IReadOnlyList<WorkflowOperation> op
 /// fails the step; a dry run's call that was not sent gives the "would ..." text as its body with status 0.
 /// Also the run's catalog: the operations of the caller's team.
 /// </summary>
-public sealed class ApiWorkflowActions(IWorkflowApi api, RunCaller caller) : IWorkflowActions, IWorkflowActionCatalog
+public sealed class ApiWorkflowActions(IScriptApi api, RunCaller caller) : IWorkflowActions, IWorkflowActionCatalog
 {
     /// <summary>The call log's member for a Test run (it has no member).</summary>
     public const string TestRunMember = "workflow-test";
@@ -70,9 +71,9 @@ public sealed class ApiWorkflowActions(IWorkflowApi api, RunCaller caller) : IWo
         var who = new IntegrationCaller(caller.Team, caller.Member ?? TestRunMember,
             caller.RunId.ToString(CultureInfo.InvariantCulture), caller.DryRun || call.DryRun);
 
-        WorkflowApiResult result;
+        ScriptApiResult result;
         try { result = await api.CallAsync(who, integration, call.Action, call.Args, ct); }
-        catch (WorkflowApiRefusedException e) { throw new WorkflowActionException(e.Message); }
+        catch (ScriptApiRefusedException e) { throw new WorkflowActionException(e.Message); }
 
         if (!result.Sent) return Response(0, JsonValue.Create(result.Body));
         if (result.Status == 0)
@@ -87,7 +88,7 @@ public sealed class ApiWorkflowActions(IWorkflowApi api, RunCaller caller) : IWo
     /// what a failed call was, for the step's reason: the integration, the action, and its HTTP method and route (from the answer, else
     /// the team's catalog), e.g. "twilio CreateMessage (POST /2010-04-01/Accounts/{AccountSid}/Messages.json)".
     /// </summary>
-    private string What(string integration, string action, WorkflowApiResult result)
+    private string What(string integration, string action, ScriptApiResult result)
     {
         var op = result.Method is null || result.Route is null ? TeamCatalog.Operations.FirstOrDefault(o => o.Action == action) : null;
         var method = (result.Method ?? op?.Method)?.ToUpperInvariant();
@@ -99,7 +100,7 @@ public sealed class ApiWorkflowActions(IWorkflowApi api, RunCaller caller) : IWo
     private static JsonObject Response(int status, JsonNode? body) => new() { ["status"] = status, ["body"] = body };
 
     /// <summary>The body as JSON when the response says it is JSON and it parses; else the text.</summary>
-    public static JsonNode? Body(WorkflowApiResult result)
+    public static JsonNode? Body(ScriptApiResult result)
     {
         if (IsJson(result.ContentType) && !string.IsNullOrWhiteSpace(result.Body))
         {

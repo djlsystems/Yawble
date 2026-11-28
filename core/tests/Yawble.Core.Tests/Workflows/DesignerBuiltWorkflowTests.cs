@@ -7,7 +7,7 @@ using Yawble.Core.Workflows.Language;
 using Yawble.Core.Workflows.Library;
 using Yawble.Core.Workflows.Running;
 using Yawble.Core.Tests.Bus;
-using IntegrationCaller = Yawble.Core.Integrations.WorkflowCaller;
+using IntegrationCaller = Yawble.Core.Integrations.ScriptCaller;
 
 namespace Yawble.Core.Tests.Workflows;
 

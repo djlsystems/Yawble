@@ -5,6 +5,7 @@ using Yawble.Core.Workflows.Library;
 using Yawble.Core.Workflows.Running;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -57,7 +58,7 @@ public class WorkflowCodeWhileRunnerTests
             Library.SaveSchema("Page", "One page of a list.", Page);
             Store = new WorkflowRunStore(Db.ConnectionString);
             Runner = new WorkflowRunner(Store, Library, NoWorkflowActions.Instance, SeamWorkflowEngine.Instance, Path.Combine(Db.Dir, "workflows"), clock: new FakeClock(T0));
-            Bus.WorkflowMembers = Runner;
+            Bus.ScriptMembers = Runner;
             await Bus.StartAsync(Ct);
             return this;
         }
@@ -118,7 +119,7 @@ public class WorkflowCodeWhileRunnerTests
         var saved = r.Library.Save(PagingWorkflow("paging"));
         Assert.True(saved.Ok, saved.Check.ToJsonString());
 
-        var outcome = await r.Runner.TestRunAsync(new WorkflowTestRun(saved.Id, null, WorkflowPayloads.TriggerFired(1, "once", T0), null, null, r.Alpha, DryRun: dryRun), Ct);
+        var outcome = await r.Runner.TestRunAsync(new WorkflowTestRun(saved.Id, null, ScriptPayloads.TriggerFired(1, "once", T0), null, null, r.Alpha, DryRun: dryRun), Ct);
 
         Assert.True(outcome.Succeeded, Why(outcome.Run));
         var log = Logged(outcome);
@@ -134,7 +135,7 @@ public class WorkflowCodeWhileRunnerTests
         await using var r = await new Rig().InitAsync();
         var saved = r.Library.Save(PagingWorkflow("paging-deep", code: "function f(n) { return f(n + 1); }\nreturn f(0);"));
         Assert.True(saved.Ok, saved.Check.ToJsonString());
-        var outcome = await r.Runner.TestRunAsync(new WorkflowTestRun(saved.Id, null, WorkflowPayloads.TriggerFired(1, "once", T0), null, null, r.Alpha), Ct);
+        var outcome = await r.Runner.TestRunAsync(new WorkflowTestRun(saved.Id, null, ScriptPayloads.TriggerFired(1, "once", T0), null, null, r.Alpha), Ct);
         Assert.Equal(WorkflowRunStatus.Failed, outcome.Run.Status);
         Assert.Equal("fetch", outcome.Run.FailedStepId);
         Assert.Contains("nested calls", outcome.Run.Reason);

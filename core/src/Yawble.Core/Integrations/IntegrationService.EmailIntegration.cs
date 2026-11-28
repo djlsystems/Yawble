@@ -126,7 +126,7 @@ public sealed partial class IntegrationService
     /// <summary>The Email integrations turned on for the team (by its name, any case), by name.</summary>
     public IReadOnlyList<string> EmailIntegrationsOfferedTo(string team)
     {
-        var (teamId, _) = WorkflowTeam(team);
+        var (teamId, _) = ScriptTeam(team);
         return EmailIntegrations().Where(e => e.EnabledAll || e.TeamIds.Contains(teamId)).Select(e => e.Name).ToList();
     }
 
@@ -155,20 +155,20 @@ public sealed partial class IntegrationService
     /// Runs one Email action for a workflow: the integration <paramref name="integration"/> ("name" or "email:name") must exist and be turned on
     /// for the caller's team, and its email Connection be there with its password. Logs the call (the action and its arguments, never message
     /// content) with the workflow member as the caller after it opened a signed-in IMAP session and ran <paramref name="work"/> on its mailbox.
-    /// Refusals throw <see cref="WorkflowApiRefusedException"/>; a mail failure throws <see cref="MailException"/>; a bad argument
+    /// Refusals throw <see cref="ScriptApiRefusedException"/>; a mail failure throws <see cref="MailException"/>; a bad argument
     /// <see cref="ArgumentException"/>. There is no send or delete action.
     /// </summary>
-    public async Task<T> UseEmailForWorkflowAsync<T>(WorkflowCaller caller, string integration, string action, JsonObject args,
+    public async Task<T> UseEmailForScriptAsync<T>(ScriptCaller caller, string integration, string action, JsonObject args,
         Func<EmailMailbox, Task<T>> work, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(work);
         var (email, teamName) = EmailTurnedOnFor(caller.Team, integration);
-        if (email.ConnectionId is not { } cid) throw new WorkflowApiRefusedException($"refused: {email.Name} has no email account; choose one in Integrations");
+        if (email.ConnectionId is not { } cid) throw new ScriptApiRefusedException($"refused: {email.Name} has no email account; choose one in Integrations");
 
         EmailAccount account;
         try { account = EmailAccountOf(cid); }
-        catch (ArgumentException e) { throw new WorkflowApiRefusedException("refused: " + e.Message); }
+        catch (ArgumentException e) { throw new ScriptApiRefusedException("refused: " + e.Message); }
 
         var member = caller.Member.Contains('/', StringComparison.Ordinal) ? caller.Member : $"{teamName}/{caller.Member}";
         var integrationName = EmailIntegrationPrefix + email.Name;
@@ -194,18 +194,18 @@ public sealed partial class IntegrationService
         finally
         {
             watch.Stop();
-            try { LogEmailCall(integrationName, teamName, member, action, args ?? [], caller.WorkflowRunId, host, messages, failure, watch.Elapsed); }
+            try { LogEmailCall(integrationName, teamName, member, action, args ?? [], caller.ScriptRunId, host, messages, failure, watch.Elapsed); }
             catch (SqliteException) { /* the call log is best effort here: the work's own outcome stands */ }
         }
     }
 
-    /// <summary>The Email integration <paramref name="integration"/> ("name" or "email:name"), turned on for the team; else a <see cref="WorkflowApiRefusedException"/>.</summary>
+    /// <summary>The Email integration <paramref name="integration"/> ("name" or "email:name"), turned on for the team; else a <see cref="ScriptApiRefusedException"/>.</summary>
     private (EmailIntegrationView Email, string TeamName) EmailTurnedOnFor(string team, string integration)
     {
-        var (teamId, teamName) = WorkflowTeam(team);
+        var (teamId, teamName) = ScriptTeam(team);
         var email = EmailIntegrationNamed(integration)
-            ?? throw new WorkflowApiRefusedException($"refused: no Email integration named '{Clip(SecretScrubber.Scrub(integration ?? ""), 60)}'");
-        if (!email.EnabledAll && !email.TeamIds.Contains(teamId)) throw new WorkflowApiRefusedException($"refused: {email.Name} is not turned on for {teamName}");
+            ?? throw new ScriptApiRefusedException($"refused: no Email integration named '{Clip(SecretScrubber.Scrub(integration ?? ""), 60)}'");
+        if (!email.EnabledAll && !email.TeamIds.Contains(teamId)) throw new ScriptApiRefusedException($"refused: {email.Name} is not turned on for {teamName}");
         return (email, teamName);
     }
 
@@ -216,19 +216,19 @@ public sealed partial class IntegrationService
     /// One operation of <see cref="MailOperations"/> on the Email integration <paramref name="integration"/> for a member of a team, with its
     /// arguments by name: the integration must be turned on for the caller's team and the arguments fit the operation before anything is
     /// opened. A dry run makes a read for real and does not perform a changing operation (<see cref="MailboxResult.Sent"/> is false). The
-    /// password is used here to sign in and goes nowhere else. Refusals throw <see cref="WorkflowApiRefusedException"/>, a bad argument
+    /// password is used here to sign in and goes nowhere else. Refusals throw <see cref="ScriptApiRefusedException"/>, a bad argument
     /// <see cref="ArgumentException"/>, a mail failure <see cref="MailException"/>.
     /// </summary>
-    public async Task<MailboxResult> CallMailboxAsync(WorkflowCaller caller, string integration, string operation, JsonObject args, CancellationToken ct)
+    public async Task<MailboxResult> CallMailboxAsync(ScriptCaller caller, string integration, string operation, JsonObject args, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(caller);
         var (email, _) = EmailTurnedOnFor(caller.Team, integration);
         var op = MailOperations.Find(operation?.Trim() ?? "")
-            ?? throw new WorkflowApiRefusedException($"refused: {email.Name} has no operation '{Clip(SecretScrubber.Scrub(operation ?? ""), 100)}' (a mailbox has {string.Join(", ", MailOperations.All.Select(o => o.Name))})");
+            ?? throw new ScriptApiRefusedException($"refused: {email.Name} has no operation '{Clip(SecretScrubber.Scrub(operation ?? ""), 100)}' (a mailbox has {string.Join(", ", MailOperations.All.Select(o => o.Name))})");
         var given = args ?? [];
         MailOperations.Check(op, given);
         if (caller.DryRun && op.Changes) return new MailboxResult(false, null);
-        return new MailboxResult(true, await UseEmailForWorkflowAsync(caller, integration, op.Name, given, mailbox => MailOperations.RunAsync(mailbox, op, given, ct), ct));
+        return new MailboxResult(true, await UseEmailForScriptAsync(caller, integration, op.Name, given, mailbox => MailOperations.RunAsync(mailbox, op, given, ct), ct));
     }
 
     /// <summary>How many messages an Email action's result holds: a list's messages, a list of messages, or one message; null when unknown.</summary>
@@ -248,7 +248,7 @@ public sealed partial class IntegrationService
     private void LogEmailCall(string integration, string team, string member, string action, JsonObject args, string workflowRunId, string host,
         int? messages, string? failure, TimeSpan duration)
     {
-        var who = new Provenance.Actor(WorkflowVia, null);
+        var who = new Provenance.Actor(ScriptVia, null);
         var run = Clip(workflowRunId, 100);
         var hostText = "host " + Clip(SecretScrubber.Scrub(host ?? ""), 200);
         var argsText = SecretScrubber.Scrub(args.ToJsonString());
@@ -270,7 +270,7 @@ public sealed partial class IntegrationService
                     """;
                 find.Parameters.AddWithValue("$i", integration);
                 find.Parameters.AddWithValue("$m", member);
-                find.Parameters.AddWithValue("$via", WorkflowVia);
+                find.Parameters.AddWithValue("$via", ScriptVia);
                 find.Parameters.AddWithValue("$hour", hourStart);
                 find.Parameters.AddWithValue("$list", MailOperations.List);
                 using var r = find.ExecuteReader();

@@ -16,20 +16,20 @@ namespace Yawble.Core.Scripts;
 public interface IScriptTellBus
 {
     /// <summary>Each team that can be told, with its agent members, the Manager first.</summary>
-    Task<IReadOnlyList<WorkflowTellTeam>> TargetsAsync(CancellationToken ct);
+    Task<IReadOnlyList<ScriptTellTeam>> TargetsAsync(CancellationToken ct);
 
     /// <summary>Tells an agent member: a new deliverable. Throws <see cref="BusRefusal"/> when it cannot.</summary>
-    Task<WorkflowTellDelivery> TellAsync(string team, string member, string text, JsonObject extra, CancellationToken ct);
+    Task<ScriptTellDelivery> TellAsync(string team, string member, string text, JsonObject extra, CancellationToken ct);
 
     /// <summary>How the deliverable ended for the told member ("team/name"); null while it goes on.</summary>
-    Task<WorkflowTellOutcome?> OutcomeAsync(long deliverable, string member, CancellationToken ct);
+    Task<ScriptTellOutcome?> OutcomeAsync(long deliverable, string member, CancellationToken ct);
 }
 
 public sealed class BusScriptTells(BusEngine bus) : IScriptTellBus
 {
-    public Task<IReadOnlyList<WorkflowTellTeam>> TargetsAsync(CancellationToken ct) => bus.WorkflowTellTargetsAsync(ct);
-    public Task<WorkflowTellDelivery> TellAsync(string team, string member, string text, JsonObject extra, CancellationToken ct) => bus.WorkflowTellAsync(team, member, text, extra, ct);
-    public Task<WorkflowTellOutcome?> OutcomeAsync(long deliverable, string member, CancellationToken ct) => bus.WorkflowTellOutcomeAsync(deliverable, member, ct);
+    public Task<IReadOnlyList<ScriptTellTeam>> TargetsAsync(CancellationToken ct) => bus.ScriptTellTargetsAsync(ct);
+    public Task<ScriptTellDelivery> TellAsync(string team, string member, string text, JsonObject extra, CancellationToken ct) => bus.ScriptTellAsync(team, member, text, extra, ct);
+    public Task<ScriptTellOutcome?> OutcomeAsync(long deliverable, string member, CancellationToken ct) => bus.ScriptTellOutcomeAsync(deliverable, member, ct);
 }
 
 /// <summary>
@@ -56,7 +56,7 @@ public sealed class BusScriptTells(BusEngine bus) : IScriptTellBus
 ///   { messages, cursorReset }).
 /// A name is a mailbox when one has it; "email:name" and "api:name" say which is meant when both have it.
 /// </summary>
-public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IWorkflowApi? api, Func<string, string?> teamDocuments, Func<bool> tellOtherTeams,
+public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptApi? api, Func<string, string?> teamDocuments, Func<bool> tellOtherTeams,
     Func<ScriptRow, IReadOnlyList<string>> readableRoots, TimeProvider? clock = null, ITeamMailboxes? mailboxes = null) : IScriptCalls
 {
     public static readonly TimeSpan DefaultTellTimeout = TimeSpan.FromHours(24);
@@ -150,7 +150,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IWorkflow
         {
             if (await bus.OutcomeAsync(deliverable, $"{team}/{member}", ct) is { } outcome)
             {
-                if (outcome.Outcome != WorkflowTellOutcome.Done)
+                if (outcome.Outcome != ScriptTellOutcome.Done)
                     throw new ScriptRefusal($"{member} of {team} did not finish deliverable {deliverable} ({outcome.Outcome}): {outcome.Text ?? "no reason given"}");
                 return Reply(outcome.Text ?? "", shape);
             }
@@ -305,12 +305,12 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IWorkflow
         var operation = Text(args, "operation") ?? throw new ScriptRefusal("call(operation, args) needs the operation's name");
         var callArgs = args["args"] as JsonObject ?? [];
         // A Test run is a dry run to the integrations: a read is made, a changing call is not sent.
-        var caller = new Yawble.Core.Integrations.WorkflowCaller(script.Team, script.Member, "script run " + run.RunId, DryRun: run.Test);
+        var caller = new Yawble.Core.Integrations.ScriptCaller(script.Team, script.Member, "script run " + run.RunId, DryRun: run.Test);
         if (await IsMailboxAsync(name, ct)) return await MailboxAsync(run, caller, name, operation, callArgs, ct);
         if (api is null) throw new ScriptRefusal("integrations are not available on this computer");
-        WorkflowApiResult result;
+        ScriptApiResult result;
         try { result = await api.CallAsync(caller, name, operation, (JsonObject)callArgs.DeepClone(), ct); }
-        catch (WorkflowApiRefusedException e) { throw new ScriptRefusal(e.Message); }
+        catch (ScriptApiRefusedException e) { throw new ScriptRefusal(e.Message); }
         if (!result.Sent)
         {
             store.AppendLog(run.RunId, $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}\n");
@@ -334,11 +334,11 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IWorkflow
     }
 
     /// <summary>One mailbox operation: the result is the operation's own JSON; a refusal, a bad argument or a mail failure is the call's error.</summary>
-    private async Task<JsonNode?> MailboxAsync(ScriptRunContext run, Yawble.Core.Integrations.WorkflowCaller caller, string name, string operation, JsonObject callArgs, CancellationToken ct)
+    private async Task<JsonNode?> MailboxAsync(ScriptRunContext run, Yawble.Core.Integrations.ScriptCaller caller, string name, string operation, JsonObject callArgs, CancellationToken ct)
     {
         MailboxResult result;
         try { result = await mailboxes!.CallAsync(caller, name, operation, (JsonObject)callArgs.DeepClone(), ct); }
-        catch (WorkflowApiRefusedException e) { throw new ScriptRefusal(e.Message); }
+        catch (ScriptApiRefusedException e) { throw new ScriptRefusal(e.Message); }
         catch (Yawble.Core.Email.MailException e) { throw new ScriptRefusal($"{name} {operation}: {e.Message}"); }
         catch (ArgumentException e) { throw new ScriptRefusal($"{name} {operation}: {e.Message}"); }
         if (!result.Sent)

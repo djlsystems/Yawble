@@ -49,7 +49,7 @@ internal sealed class ScriptChatRig : IAsyncDisposable
         r.Store = new ScriptStore(r.Db.ConnectionString);
         r.Folders = new ScriptFolders(Path.Combine(r.Db.Dir, "scripts"), new HostGit(Path.Combine(r.Db.Dir, "gitconfig-empty")));
         r.Runner = new ScriptRunner(r.Store, r.Folders, r.Launcher, new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(r.Db.Dir, "exports"));
-        r.Bus.WorkflowMembers = r.Runner;
+        r.Bus.ScriptMembers = r.Runner;
         static bool Has(string team, string name) => name == "Support Inbox";
         r.Rpc = new ScriptsRpc(r.Bus, r.Store, r.Folders, r.Runner, null, Has);
         r.Bus.ScriptServices = new ScriptServices(r.Store, r.Folders, r.Runner, Has) { RunWait = TimeSpan.FromSeconds(30) };

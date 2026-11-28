@@ -6,26 +6,27 @@ using Yawble.Core.Workflows.Engine;
 using Yawble.Core.Workflows.Language;
 using Yawble.Core.Workflows.Library;
 using EngineRunStatus = Yawble.Core.Workflows.Engine.WorkflowRunStatus;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Workflows.Running;
 
 /// <summary>
 /// Runs workflow members (design section 6) and Test runs, through the workflow engine.
 ///
-/// - What starts a member's run: a trigger aimed at it (<see cref="FireWorkflow"/>, from the bus's trigger sweep, with the
+/// - What starts a member's run: a trigger aimed at it (<see cref="FireScript"/>, from the bus's trigger sweep, with the
 ///   structured payload as input), or a tell to it (<see cref="RunForBusAsync"/>, input { text }).
 /// - One run at a time per member: a fire while a run is going (or waiting on a tell) is skipped and recorded as a skipped run,
-///   except a folder trigger's fire: it is queued (<see cref="WorkflowFolderQueue"/>, kept in the store), its file lists merged
+///   except a folder trigger's fire: it is queued (<see cref="ScriptFolderQueue"/>, kept in the store), its file lists merged
 ///   with the trigger's earlier queued fires, and ONE run starts with them when the member's run ends (any outcome).
 /// - No deliverable per fire: a trigger's run is a workflow_runs row and nothing on the bus; it does not wake the Manager.
 /// - The member's timeout (default 10 minutes), the step budget (10,000) and the loop cap go to the engine.
 /// - Every completed step is journaled (workflow_run_steps, its checkpoint on the run); after a restart a run left running
 ///   resumes from its last checkpoint (<see cref="ResumeInterrupted"/>).
 /// - Saved variables are written only when a run succeeds.
-/// - Three failed runs in a row open ONE decision card (<see cref="IWorkflowDecisions"/>); a success or the person's
+/// - Three failed runs in a row open ONE decision card (<see cref="IScriptDecisions"/>); a success or the person's
 ///   answer starts the count again.
 /// </summary>
-public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMemberRuns
+public sealed class WorkflowRunner : IScriptMemberHost, Launch.IScriptMemberRuns
 {
     public const int StepBudget = 10_000;
     public const int LoopCap = 10_000;
@@ -66,7 +67,7 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
         _clock = clock ?? TimeProvider.System;
     }
 
-    public IWorkflowDecisions? Decisions { get; set; }
+    public IScriptDecisions? Decisions { get; set; }
 
     /// <summary>Who a run's tell steps give work to (the bus, in the app); null: a tell step fails (no team to tell).</summary>
     public IWorkflowTellers? Tellers { get; set; }
@@ -74,7 +75,7 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
     /// <summary>What tells the runner a waiting run's wait ended, by kind (a tell's deliverable: the bus, in the app).</summary>
     public IReadOnlyList<IWorkflowWaitSource> WaitSources { get; set; } = [];
 
-    public bool IsWorkflowMember(long memberId) => _store.IsWorkflowMember(memberId);
+    public bool IsScriptMember(long memberId) => _store.IsScriptMember(memberId);
 
     /// <summary>Whether the member has a run going now.</summary>
     public bool IsRunning(long memberId) => _running.ContainsKey(memberId);
@@ -98,7 +99,7 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
     /// the background with <paramref name="payload"/> as input; while one is going (or waiting) the fire is skipped and noted, or,
     /// with <paramref name="queueWhileBusy"/> (a folder trigger's FolderChange), queued: "queued", run when the member's run ends.
     /// </summary>
-    public TriggerFire FireWorkflow(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false)
+    public TriggerFire FireScript(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false)
     {
         if (queueWhileBusy && QueueIfBusy(member.Id, source, payload) is { } queued) return queued;
         var fire = Start(member.Id, source, payload);
@@ -149,7 +150,7 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
             return RunResult.Ok;
         }
         WorkflowRunOutcome outcome;
-        try { outcome = await RunMemberAsync(run.Member.Id, "tell", WorkflowPayloads.Tell(run.Prompt), ct); }
+        try { outcome = await RunMemberAsync(run.Member.Id, "tell", ScriptPayloads.Tell(run.Prompt), ct); }
         catch (WorkflowRunRefused e) { return RunResult.Fail(e.Message); }
         return outcome.Run.Status switch
         {
@@ -192,7 +193,7 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
         var bindings = test.Bindings ?? [];
         var runId = _store.StartRun(test.TeamId, null, test.WorkflowId, version.Version, "test", test.Input, settings, bindings, test.DryRun, test: true);
         var folder = Path.Combine(_dataRoot, "test", runId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        var caller = new WorkflowCaller(test.TeamId, team, null, null, runId, WorkflowSettings.Effective(version.Document, bindings, _library.Integrations), test.DryRun);
+        var caller = new ScriptCaller(test.TeamId, team, null, null, runId, WorkflowSettings.Effective(version.Document, bindings, _library.Integrations), test.DryRun);
         var actions = _actions.For(caller);
         var request = new WorkflowRunRequest
         {
@@ -429,7 +430,7 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
         }
         var timeout = TimeSpan.FromMinutes(Math.Max(1, member.TimeoutMinutes));
         var dataFolder = MemberFolder(memberId);
-        var caller = new WorkflowCaller(member.TeamId, member.Team, memberId, member.Name, runId, WorkflowSettings.Effective(version.Document, run.Bindings ?? member.Bindings, _library.Integrations), DryRun: false);
+        var caller = new ScriptCaller(member.TeamId, member.Team, memberId, member.Name, runId, WorkflowSettings.Effective(version.Document, run.Bindings ?? member.Bindings, _library.Integrations), DryRun: false);
         var actions = _actions.For(caller);
         var request = new WorkflowRunRequest
         {
@@ -642,9 +643,9 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
         lock (_claim)
         {
             if (Busy(memberId) is not { } reason) return null;
-            var queue = WorkflowFolderQueue.Merge(WorkflowFolderQueue.FromJson(_store.FolderQueue(memberId)), source, payload,
+            var queue = ScriptFolderQueue.Merge(ScriptFolderQueue.FromJson(_store.FolderQueue(memberId)), source, payload,
                 warn: message => _log?.Invoke($"workflow member {memberId}: {message}"));
-            _store.SetFolderQueue(memberId, WorkflowFolderQueue.ToJson(queue));
+            _store.SetFolderQueue(memberId, ScriptFolderQueue.ToJson(queue));
             var files = queue.First(e => e.Source == source).Files.Count;
             return new TriggerFire("queued", null, $"queued: {reason}; {files} file(s) run when it ends");
         }
@@ -674,7 +675,7 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
     private void StartQueued(long memberId)
     {
         if (_stopping.IsCancellationRequested) return;
-        WorkflowFolderQueue.Entry next;
+        ScriptFolderQueue.Entry next;
         Action release, free;
         try
         {
@@ -682,7 +683,7 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
             {
                 var stored = _store.FolderQueue(memberId);
                 if (stored is null) return;
-                var queue = WorkflowFolderQueue.FromJson(stored);
+                var queue = ScriptFolderQueue.FromJson(stored);
                 if (_store.Member(memberId) is null)
                 {
                     _store.SetFolderQueue(memberId, null);
@@ -700,15 +701,15 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
                 }
                 if (held || queue.Count == 0 || Busy(memberId) is not null)
                 {
-                    _store.SetFolderQueue(memberId, WorkflowFolderQueue.ToJson(queue));
+                    _store.SetFolderQueue(memberId, ScriptFolderQueue.ToJson(queue));
                     return;
                 }
                 next = queue[0];
                 if (next.Dropped > 0)
                     _log?.Invoke($"workflow member {memberId}: the queued fire of {next.Source} runs with {next.Files.Count} file(s); "
-                        + $"{next.Dropped} more were dropped over the limit of {WorkflowFolderQueue.MaxFilesPerTrigger}");
+                        + $"{next.Dropped} more were dropped over the limit of {ScriptFolderQueue.MaxFilesPerTrigger}");
                 queue.RemoveAt(0);
-                _store.SetFolderQueue(memberId, WorkflowFolderQueue.ToJson(queue));
+                _store.SetFolderQueue(memberId, ScriptFolderQueue.ToJson(queue));
                 (release, free) = ClaimHeld(memberId); // not busy under this same lock
             }
         }
@@ -722,14 +723,14 @@ public sealed class WorkflowRunner : IWorkflowMemberHost, Launch.IWorkflowMember
     }
 
     /// <summary>A queued fire whose run could not start: back at the head of the member's queue, then the claim given back (nothing more starts).</summary>
-    private void Requeue(long memberId, WorkflowFolderQueue.Entry entry, Action free)
+    private void Requeue(long memberId, ScriptFolderQueue.Entry entry, Action free)
     {
         try
         {
             lock (_claim)
             {
-                var queue = WorkflowFolderQueue.Requeue(WorkflowFolderQueue.FromJson(_store.FolderQueue(memberId)), entry);
-                _store.SetFolderQueue(memberId, WorkflowFolderQueue.ToJson(queue));
+                var queue = ScriptFolderQueue.Requeue(ScriptFolderQueue.FromJson(_store.FolderQueue(memberId)), entry);
+                _store.SetFolderQueue(memberId, ScriptFolderQueue.ToJson(queue));
             }
             _queuedStartFailed[memberId] = 1;
             _log?.Invoke($"workflow member {memberId}: the queued fire of {entry.Source} ({entry.Files.Count} file(s)) could not start its run; "

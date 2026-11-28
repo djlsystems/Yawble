@@ -59,7 +59,7 @@ public sealed class ScriptCallsTests : IDisposable
         Assert.Equal("logger", told.Extra["script"]!["script"]!.GetValue<string>());
         Assert.Empty(_store.TellsOf(run.RunId)); // only a waiting tell is kept for a restart
 
-        _bus.Outcomes[101] = [null, null, new WorkflowTellOutcome(WorkflowTellOutcome.Done, "A black billiard on a desk.")];
+        _bus.Outcomes[101] = [null, null, new ScriptTellOutcome(ScriptTellOutcome.Done, "A black billiard on a desk.")];
         var reply = await Tell(calls, run, new JsonObject { ["member"] = "ImageDetector", ["text"] = "Describe b.jpg", ["wait"] = true });
         Assert.Equal("A black billiard on a desk.", reply!.GetValue<string>());
         Assert.Contains("The script waits for this deliverable to end", _bus.Told[1].Text);
@@ -71,7 +71,7 @@ public sealed class ScriptCallsTests : IDisposable
     public async Task ADeliverableThatFailsOrIsBlocked_OrTakesTooLong_RefusesTheTell()
     {
         var calls = Calls();
-        _bus.Outcomes[100] = [new WorkflowTellOutcome(WorkflowTellOutcome.Blocked, "no image tool")];
+        _bus.Outcomes[100] = [new ScriptTellOutcome(ScriptTellOutcome.Blocked, "no image tool")];
         var blocked = await Assert.ThrowsAsync<ScriptRefusal>(() => Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "x", ["wait"] = true }));
         Assert.Equal("ImageDetector of photos did not finish deliverable 100 (blocked): no image tool", blocked.Message);
 
@@ -109,17 +109,17 @@ public sealed class ScriptCallsTests : IDisposable
     {
         var calls = Calls();
         var shape = new JsonObject { ["tobacco"] = "string", ["confidence"] = "number", ["pipes"] = new JsonArray(new JsonObject { ["name"] = "string" }) };
-        _bus.Outcomes[100] = [new WorkflowTellOutcome(WorkflowTellOutcome.Done, """Here it is: { "tobacco": "Net Wt 14", "confidence": 0.8, "pipes": [ { "name": "billiard" } ], "extra": 1 } """)];
+        _bus.Outcomes[100] = [new ScriptTellOutcome(ScriptTellOutcome.Done, """Here it is: { "tobacco": "Net Wt 14", "confidence": 0.8, "pipes": [ { "name": "billiard" } ], "extra": 1 } """)];
         var reply = await Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "Describe", ["wait"] = true, ["reply"] = shape.DeepClone() });
         Assert.Equal(("Net Wt 14", 0.8, "billiard"), (reply!["tobacco"]!.GetValue<string>(), reply["confidence"]!.GetValue<double>(), reply["pipes"]![0]!["name"]!.GetValue<string>()));
         Assert.Contains("exactly one JSON object of this shape", _bus.Told.Single().Text);
         Assert.Contains("\"confidence\": \"number\"", _bus.Told.Single().Text);
 
-        _bus.Outcomes[101] = [new WorkflowTellOutcome(WorkflowTellOutcome.Done, """{ "tobacco": "x", "confidence": "high", "pipes": [] }""")];
+        _bus.Outcomes[101] = [new ScriptTellOutcome(ScriptTellOutcome.Done, """{ "tobacco": "x", "confidence": "high", "pipes": [] }""")];
         var wrong = await Assert.ThrowsAsync<ScriptRefusal>(() => Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "x", ["wait"] = true, ["reply"] = shape.DeepClone() }));
         Assert.Equal("the reply does not have the shape the script asked for: reply.confidence is not a number", wrong.Message);
 
-        _bus.Outcomes[102] = [new WorkflowTellOutcome(WorkflowTellOutcome.Done, "I could not see the photo.")];
+        _bus.Outcomes[102] = [new ScriptTellOutcome(ScriptTellOutcome.Done, "I could not see the photo.")];
         var prose = await Assert.ThrowsAsync<ScriptRefusal>(() => Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "x", ["wait"] = true, ["reply"] = shape.DeepClone() }));
         Assert.StartsWith("the reply is not the JSON the script asked for", prose.Message);
 
@@ -180,16 +180,16 @@ public sealed class ScriptCallsTests : IDisposable
         Assert.Equal(2, _bus.Told.Count);
 
         var again = Run(restartOf: interrupted.RunId);
-        _bus.Outcomes[100] = [new WorkflowTellOutcome(WorkflowTellOutcome.Done, "first")];
-        _bus.Outcomes[101] = [new WorkflowTellOutcome(WorkflowTellOutcome.Done, "second")];
+        _bus.Outcomes[100] = [new ScriptTellOutcome(ScriptTellOutcome.Done, "first")];
+        _bus.Outcomes[101] = [new ScriptTellOutcome(ScriptTellOutcome.Done, "second")];
         Assert.Equal("first", (await Tell(calls, again, Describe()))!.GetValue<string>());
         Assert.Equal("second", (await Tell(calls, again, Describe()))!.GetValue<string>());
         Assert.Equal(2, _bus.Told.Count); // nothing new was sent for either
 
         // A third identical tell, and one that differs, are new.
-        _bus.Outcomes[102] = [new WorkflowTellOutcome(WorkflowTellOutcome.Done, "third")];
+        _bus.Outcomes[102] = [new ScriptTellOutcome(ScriptTellOutcome.Done, "third")];
         Assert.Equal("third", (await Tell(calls, again, Describe()))!.GetValue<string>());
-        _bus.Outcomes[103] = [new WorkflowTellOutcome(WorkflowTellOutcome.Done, "other")];
+        _bus.Outcomes[103] = [new ScriptTellOutcome(ScriptTellOutcome.Done, "other")];
         var other = Describe();
         other["text"] = "Describe b.jpg";
         Assert.Equal("other", (await Tell(calls, again, other))!.GetValue<string>());
@@ -216,13 +216,13 @@ public sealed class ScriptCallsTests : IDisposable
     {
         var calls = Calls();
         var run = Run();
-        _api.Reply = new WorkflowApiResult(200, "application/json", """{ "items": [1, 2] }""");
+        _api.Reply = new ScriptApiResult(200, "application/json", """{ "items": [1, 2] }""");
         var result = await calls.CallAsync(run, "integration.call", new JsonObject { ["name"] = "Support Inbox", ["operation"] = "list", ["args"] = new JsonObject { ["folder"] = "INBOX" } }, _waits, Ct);
         Assert.Equal((200, 2), (result!["status"]!.GetValue<int>(), result["body"]!["items"]!.AsArray().Count));
         var call = _api.Calls.Single();
         Assert.Equal(("photos", "Logger", "Support Inbox", "list", "INBOX", false), (call.Caller.Team, call.Caller.Member, call.Integration, call.Action, call.Args["folder"]!.GetValue<string>(), call.Caller.DryRun));
 
-        _api.Reply = new WorkflowApiResult(200, "text/plain", "sent");
+        _api.Reply = new ScriptApiResult(200, "text/plain", "sent");
         Assert.Equal("sent", (await calls.CallAsync(run, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send" }, _waits, Ct))!["body"]!.GetValue<string>());
 
         _api.Refuse = "photos may not call Texting send: it asks first";
@@ -231,7 +231,7 @@ public sealed class ScriptCallsTests : IDisposable
         _api.Refuse = null;
 
         var test = Run(test: true);
-        _api.Reply = new WorkflowApiResult(0, "", "") { Sent = false };
+        _api.Reply = new ScriptApiResult(0, "", "") { Sent = false };
         Assert.Null(await calls.CallAsync(test, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send", ["args"] = new JsonObject { ["to"] = "+1" } }, _waits, Ct));
         Assert.True(_api.Calls[^1].Caller.DryRun);
         Assert.Equal("[test run] would call Texting send {\"to\":\"+1\"}\n", _store.Run(test.RunId)!.Log);
@@ -248,42 +248,42 @@ public sealed class ScriptCallsTests : IDisposable
         public List<(string Team, string Member, string Text, JsonObject Extra, long Deliverable)> Told { get; } = [];
 
         /// <summary>By deliverable: what each look at it sees, in order (the last repeats; none: it never ends).</summary>
-        public Dictionary<long, List<WorkflowTellOutcome?>> Outcomes { get; } = [];
+        public Dictionary<long, List<ScriptTellOutcome?>> Outcomes { get; } = [];
         public BusRefusal? Refuse { get; set; }
 
-        public Task<IReadOnlyList<WorkflowTellTeam>> TargetsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<WorkflowTellTeam>>(
-            [new WorkflowTellTeam(1, "photos", ["Manager", "ImageDetector"]), new WorkflowTellTeam(2, "engineering", ["Lead", "Dev"])]);
+        public Task<IReadOnlyList<ScriptTellTeam>> TargetsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ScriptTellTeam>>(
+            [new ScriptTellTeam(1, "photos", ["Manager", "ImageDetector"]), new ScriptTellTeam(2, "engineering", ["Lead", "Dev"])]);
 
-        public Task<WorkflowTellDelivery> TellAsync(string team, string member, string text, JsonObject extra, CancellationToken ct)
+        public Task<ScriptTellDelivery> TellAsync(string team, string member, string text, JsonObject extra, CancellationToken ct)
         {
             if (Refuse is { } refusal) throw refusal;
             var id = _next++;
             Told.Add((team, member, text, extra, id));
-            return Task.FromResult(new WorkflowTellDelivery(id, id, team, member, member is "Manager" or "Lead"));
+            return Task.FromResult(new ScriptTellDelivery(id, id, team, member, member is "Manager" or "Lead"));
         }
 
-        public Task<WorkflowTellOutcome?> OutcomeAsync(long deliverable, string member, CancellationToken ct)
+        public Task<ScriptTellOutcome?> OutcomeAsync(long deliverable, string member, CancellationToken ct)
         {
-            if (!Outcomes.TryGetValue(deliverable, out var seen) || seen.Count == 0) return Task.FromResult<WorkflowTellOutcome?>(null);
+            if (!Outcomes.TryGetValue(deliverable, out var seen) || seen.Count == 0) return Task.FromResult<ScriptTellOutcome?>(null);
             var next = seen[0];
             if (seen.Count > 1) seen.RemoveAt(0);
             return Task.FromResult(next);
         }
     }
 
-    private sealed class FakeApi : IWorkflowApi
+    private sealed class FakeApi : IScriptApi
     {
-        public WorkflowApiResult Reply { get; set; } = new(200, "application/json", "{}");
+        public ScriptApiResult Reply { get; set; } = new(200, "application/json", "{}");
         public string? Refuse { get; set; }
-        public List<(WorkflowCaller Caller, string Integration, string Action, JsonObject Args)> Calls { get; } = [];
+        public List<(ScriptCaller Caller, string Integration, string Action, JsonObject Args)> Calls { get; } = [];
 
-        public Task<WorkflowApiResult> CallAsync(WorkflowCaller caller, string integration, string action, JsonObject args, CancellationToken ct)
+        public Task<ScriptApiResult> CallAsync(ScriptCaller caller, string integration, string action, JsonObject args, CancellationToken ct)
         {
             Calls.Add((caller, integration, action, args));
-            return Refuse is { } r ? throw new WorkflowApiRefusedException(r) : Task.FromResult(Reply);
+            return Refuse is { } r ? throw new ScriptApiRefusedException(r) : Task.FromResult(Reply);
         }
 
         public IReadOnlyList<string> Teams() => ["photos"];
-        public IReadOnlyList<WorkflowOperation> Operations(string team) => [];
+        public IReadOnlyList<ScriptOperation> Operations(string team) => [];
     }
 }

@@ -31,12 +31,12 @@ public sealed class ScriptBusPathTests : IAsyncLifetime
     {
         ScriptRunner? runner = null;
         // As Program.cs: the bus's runner hands a script member's run to the script runner, an agent's to the launcher.
-        _bus = new BusEngine(_db.OpenStore(), new WorkflowDispatchRunner(new ScriptedRunner(), () => new MemberRuns(() => null, () => runner)),
+        _bus = new BusEngine(_db.OpenStore(), new ScriptDispatchRunner(new ScriptedRunner(), () => new MemberRuns(() => null, () => runner)),
             new BusOptions { IdleOffer = false, SafetyPoll = TimeSpan.FromMilliseconds(50) });
         _store = new ScriptStore(_db.ConnectionString);
         var folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
         _runner = runner = new ScriptRunner(_store, folders, new Launcher(_triggers), new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
-        _bus.WorkflowMembers = new MemberHosts(() => null, () => runner);
+        _bus.ScriptMembers = new MemberHosts(() => null, () => runner);
         _rpc = new ScriptsRpc(_bus, _store, folders, _runner, null, (_, _) => true);
         await _bus.StartAsync();
         _team = await _bus.CreateTeamAsync("Photos", ct: Ct);
@@ -67,7 +67,7 @@ public sealed class ScriptBusPathTests : IAsyncLifetime
         await _runner.WhenIdleAsync();
 
         Assert.Equal("fired", fire.Outcome);
-        var run = _store.Run(fire.WorkflowRunId!.Value)!;
+        var run = _store.Run(fire.ScriptRunId!.Value)!;
         Assert.Equal((ScriptRunStatus.Succeeded, "trigger:" + trigger.Id, script.SavedCommit), (run.Status, run.StartedBy, run.Commit));
         var seen = Assert.Single(_triggers);
         Assert.Equal(("every", trigger.Id.ToString()), (seen["kind"]!.GetValue<string>(), seen["triggerId"]!.GetValue<string>()));

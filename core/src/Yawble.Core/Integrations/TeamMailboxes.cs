@@ -11,8 +11,8 @@ public interface ITeamMailboxes
     /// <summary>Whether there is a mailbox of that name ("name" or "email:name"), turned on for any team or none.</summary>
     Task<bool> ExistsAsync(string name, CancellationToken ct);
 
-    /// <summary><see cref="IntegrationService.CallMailboxAsync"/>: a refusal throws <see cref="WorkflowApiRefusedException"/>.</summary>
-    Task<MailboxResult> CallAsync(WorkflowCaller caller, string mailbox, string operation, JsonObject args, CancellationToken ct);
+    /// <summary><see cref="IntegrationService.CallMailboxAsync"/>: a refusal throws <see cref="ScriptApiRefusedException"/>.</summary>
+    Task<MailboxResult> CallAsync(ScriptCaller caller, string mailbox, string operation, JsonObject args, CancellationToken ct);
 }
 
 /// <summary><see cref="ITeamMailboxes"/> over the app's <see cref="IntegrationService"/>, which may be made later than its user: a call waits for it.</summary>
@@ -22,6 +22,6 @@ public sealed class IntegrationTeamMailboxes(Task<IntegrationService> service) :
 
     public async Task<bool> ExistsAsync(string name, CancellationToken ct) => (await service.WaitAsync(ct)).HasEmailIntegration(name);
 
-    public async Task<MailboxResult> CallAsync(WorkflowCaller caller, string mailbox, string operation, JsonObject args, CancellationToken ct) =>
+    public async Task<MailboxResult> CallAsync(ScriptCaller caller, string mailbox, string operation, JsonObject args, CancellationToken ct) =>
         await (await service.WaitAsync(ct)).CallMailboxAsync(caller, mailbox, operation, args, ct);
 }

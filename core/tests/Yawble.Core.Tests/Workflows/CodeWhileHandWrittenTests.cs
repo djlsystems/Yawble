@@ -8,6 +8,7 @@ using Yawble.Core.Workflows.Running;
 using Yawble.Core.Skills;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -70,7 +71,7 @@ public sealed class CodeWhileHandWrittenTests
             Library.SaveSchema("Staleness", "How old a message is.", Staleness);
             Store = new WorkflowRunStore(Db.ConnectionString);
             Runner = new WorkflowRunner(Store, Library, NoWorkflowActions.Instance, SeamWorkflowEngine.Instance, Path.Combine(Db.Dir, "workflows"), clock: new FakeClock(T0));
-            Bus.WorkflowMembers = Runner;
+            Bus.ScriptMembers = Runner;
             await Bus.StartAsync(Ct);
             return this;
         }
@@ -82,7 +83,7 @@ public sealed class CodeWhileHandWrittenTests
         {
             var saved = Library.Save(doc);
             Assert.True(saved.Ok, saved.Check.ToJsonString());
-            return await Runner.TestRunAsync(new WorkflowTestRun(saved.Id, null, WorkflowPayloads.TriggerFired(1, "once", T0), null, null, Alpha, DryRun: dryRun), Ct);
+            return await Runner.TestRunAsync(new WorkflowTestRun(saved.Id, null, ScriptPayloads.TriggerFired(1, "once", T0), null, null, Alpha, DryRun: dryRun), Ct);
         }
 
         public async ValueTask DisposeAsync()

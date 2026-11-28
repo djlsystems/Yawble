@@ -6,8 +6,8 @@ using Yawble.Core.Integrations;
 using Yawble.Core.Workflows.Engine;
 using Yawble.Core.Workflows.Language;
 using Yawble.Core.Workflows.Running;
-using IntegrationCaller = Yawble.Core.Integrations.WorkflowCaller;
-using RunCaller = Yawble.Core.Workflows.Running.WorkflowCaller;
+using IntegrationCaller = Yawble.Core.Integrations.ScriptCaller;
+using RunCaller = Yawble.Core.Workflows.Running.ScriptCaller;
 
 namespace Yawble.Core.Workflows.Actions;
 
@@ -86,7 +86,7 @@ public sealed class EmailWorkflowActionCatalog : IWorkflowActionCatalog, IWorkfl
 /// <summary>What the workflow's Email actions need from the integrations: one call on a signed-in mailbox. <see cref="IntegrationWorkflowEmail"/> is the real one.</summary>
 public interface IWorkflowEmail
 {
-    /// <summary><see cref="IntegrationService.UseEmailForWorkflowAsync"/>: refusals throw <see cref="WorkflowApiRefusedException"/>.</summary>
+    /// <summary><see cref="IntegrationService.UseEmailForScriptAsync"/>: refusals throw <see cref="ScriptApiRefusedException"/>.</summary>
     Task<T> UseAsync<T>(IntegrationCaller caller, string integration, string action, JsonObject args, Func<EmailMailbox, Task<T>> work, CancellationToken ct);
 }
 
@@ -98,7 +98,7 @@ public sealed class IntegrationWorkflowEmail(Task<IntegrationService> service) :
     public async Task<T> UseAsync<T>(IntegrationCaller caller, string integration, string action, JsonObject args, Func<EmailMailbox, Task<T>> work, CancellationToken ct)
     {
         var svc = await service.WaitAsync(ct);
-        return await svc.UseEmailForWorkflowAsync(caller, integration, action, args, work, ct);
+        return await svc.UseEmailForScriptAsync(caller, integration, action, args, work, ct);
     }
 }
 
@@ -139,7 +139,7 @@ public sealed class EmailWorkflowActions(IWorkflowEmail email, RunCaller caller)
         {
             return await email.UseAsync<JsonNode?>(who, integration, spec.Name, args, mailbox => MailOperations.RunAsync(mailbox, MailOperations.Find(spec.Name)!, args, ct), ct);
         }
-        catch (WorkflowApiRefusedException e) { throw new WorkflowActionException(e.Message); }
+        catch (ScriptApiRefusedException e) { throw new WorkflowActionException(e.Message); }
         catch (MailException e) { throw new WorkflowActionException($"{call.Use} {spec.Name}: {e.Message}"); }
         catch (ArgumentException e) { throw new WorkflowActionException($"{call.Use} {spec.Name}: {e.Message}"); }
     }

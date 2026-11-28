@@ -21,7 +21,7 @@ public sealed class WorkflowActionKinds : IWorkflowActionsProvider
     /// <summary>Each kind's catalog, read the first time that kind is asked about.</summary>
     public IWorkflowActionCatalog Catalog => new RoutedCatalog(kind => _kinds.TryGetValue(kind, out var p) ? p.Catalog : null);
 
-    public IWorkflowActions For(WorkflowCaller caller) => new RoutedActions(_kinds, caller);
+    public IWorkflowActions For(ScriptCaller caller) => new RoutedActions(_kinds, caller);
 
     /// <summary>The catalog a run is checked with: the run's own actions when they know (a team's), else the provider's.</summary>
     public static IWorkflowActionCatalog CatalogFor(IWorkflowActions actions, IWorkflowActionsProvider provider) =>
@@ -51,10 +51,10 @@ public sealed class WorkflowActionKinds : IWorkflowActionsProvider
     {
         private readonly IReadOnlyDictionary<string, IWorkflowActionsProvider> _kinds;
         private readonly Dictionary<string, IWorkflowActions> _actions = new(StringComparer.Ordinal);
-        private readonly WorkflowCaller _caller;
+        private readonly ScriptCaller _caller;
         private readonly RoutedCatalog _catalog;
 
-        public RoutedActions(IReadOnlyDictionary<string, IWorkflowActionsProvider> kinds, WorkflowCaller caller)
+        public RoutedActions(IReadOnlyDictionary<string, IWorkflowActionsProvider> kinds, ScriptCaller caller)
         {
             _kinds = kinds;
             _caller = caller;

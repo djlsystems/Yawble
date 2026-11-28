@@ -1,16 +1,16 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Yawble.Core.Workflows.Running;
+namespace Yawble.Core.Scripts;
 
 /// <summary>
 /// A workflow member's folder fires that came while one of its runs was going or waiting on a tell: one entry per trigger
 /// (its source, trigger:&lt;id&gt;), in the order they first came, each with the merged file list. A file seen in more than
 /// one fire is listed once: first seen added it stays added (added then removed: dropped), seen again as added after changed or
 /// removed it is changed, otherwise it has the kind of its latest fire (see <c>Then</c>). Kept as JSON in the store
-/// (<see cref="WorkflowRunStore.FolderQueue"/>), so it outlives a restart.
+/// (<see cref="ScriptStore.FolderQueue"/>), so it outlives a restart.
 /// </summary>
-public static class WorkflowFolderQueue
+public static class ScriptFolderQueue
 {
     public const string Added = "added", Removed = "removed", Changed = "changed";
     private static readonly string[] Kinds = [Added, Removed, Changed];
@@ -25,7 +25,7 @@ public static class WorkflowFolderQueue
     public sealed record Entry(string Source, string Root, IReadOnlyList<(string Path, string Kind)> Files, int Dropped = 0)
     {
         /// <summary>The run's input: FolderChange { root, added, removed, changed }.</summary>
-        public JsonObject Payload() => WorkflowPayloads.FolderChange(Root,
+        public JsonObject Payload() => ScriptPayloads.FolderChange(Root,
             Files.Where(f => f.Kind == Added).Select(f => f.Path),
             Files.Where(f => f.Kind == Removed).Select(f => f.Path),
             Files.Where(f => f.Kind == Changed).Select(f => f.Path));

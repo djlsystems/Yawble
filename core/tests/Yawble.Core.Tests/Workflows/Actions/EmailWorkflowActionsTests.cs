@@ -12,7 +12,7 @@ using Yawble.Core.Workflows.Running;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Yawble.Core.Tests.Email;
-using RunCaller = Yawble.Core.Workflows.Running.WorkflowCaller;
+using RunCaller = Yawble.Core.Workflows.Running.ScriptCaller;
 using WorkflowRunStatus = Yawble.Core.Workflows.Engine.WorkflowRunStatus;
 
 namespace Yawble.Core.Tests.Workflows.Actions;

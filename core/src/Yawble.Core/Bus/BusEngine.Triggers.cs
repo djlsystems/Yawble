@@ -1,9 +1,10 @@
 using Yawble.Core.Triggers;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Bus;
 
-/// <summary>What one trigger fire did. <paramref name="WorkflowRunId"/>: the workflow run a workflow member's fire started, or recorded as skipped.</summary>
-public sealed record TriggerFire(string Outcome, long? Seq, string? Reason, long? WorkflowRunId = null);
+/// <summary>What one trigger fire did. <paramref name="ScriptRunId"/>: the workflow run a workflow member's fire started, or recorded as skipped.</summary>
+public sealed record TriggerFire(string Outcome, long? Seq, string? Reason, long? ScriptRunId = null);
 
 /// <summary>
 /// Triggers and wakes. The pump loop sweeps them at most every
@@ -259,7 +260,7 @@ public sealed partial class BusEngine
             return;
         }
         var fire = Fire(row, now, change.Describe(row.Watch.Root == FolderWatch.Documents ? $"the team's documents{(row.Watch.Path.Length > 0 ? "/" + row.Watch.Path : "")}" : folder),
-            Workflows.Running.WorkflowPayloads.FolderChange(folder, change.Added, change.Removed, change.Changed));
+            ScriptPayloads.FolderChange(folder, change.Added, change.Removed, change.Changed));
         // Only a change that was told is taken as the new baseline: a skipped one (busy, paused) fires at the next look,
         // with the same list (only the kinds the trigger fires on). A workflow member's change queued while its run goes on
         // (it runs when that run ends) counts as told; the trigger records it as fired, the reason saying it was queued.
@@ -286,7 +287,7 @@ public sealed partial class BusEngine
         if (_store.Teams().FirstOrDefault(t => t.Id == member.TeamId) is { } team && (team.Paused || team.Archived))
             return new TriggerFire("skipped", null, team.Archived ? "the team is archived" : "the team is paused");
         // A workflow member's fire starts its workflow run with the structured payload; no deliverable, no message.
-        if (FireWorkflowMember(row, member, now, payload) is { } scripted) return scripted;
+        if (FireScriptMember(row, member, now, payload) is { } scripted) return scripted;
         if (row.OnlyWhenIdle && IsBusy(member)) return new TriggerFire("skipped", null, $"{member.Name} was busy (only when idle)");
         var text = what is null
             ? $"Scheduled work (trigger \"{row.Name}\", {now:yyyy-MM-dd HH:mm} UTC): {row.Instruction}"
@@ -317,7 +318,7 @@ public sealed partial class BusEngine
             var member = _store.Member(draft.MemberId) ?? throw new ArgumentException("no such member");
             if (string.IsNullOrWhiteSpace(draft.Name)) throw new ArgumentException("a trigger needs a name");
             // a workflow member runs its workflow with the fire's details as input: it is told nothing, so it needs no instruction
-            var isWorkflow = WorkflowMembers?.IsWorkflowMember(member.Id) == true;
+            var isWorkflow = ScriptMembers?.IsScriptMember(member.Id) == true;
             if (isWorkflow) draft = draft with { Instruction = draft.Instruction?.Trim() ?? "" };
             else if (string.IsNullOrWhiteSpace(draft.Instruction)) throw new ArgumentException("a trigger needs an instruction");
             if (draft.Id is { } id && _store.Trigger(id) is null) throw new ArgumentException("no such trigger");

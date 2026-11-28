@@ -20,9 +20,10 @@ using Yawble.Core.Tests.Teams;
 using Yawble.Core.Tests.Workflows;
 using Xunit;
 using FakeClock = Yawble.Core.Tests.Gateway.FakeClock;
-using IntegrationCaller = Yawble.Core.Integrations.WorkflowCaller;
-using RunCaller = Yawble.Core.Workflows.Running.WorkflowCaller;
+using IntegrationCaller = Yawble.Core.Integrations.ScriptCaller;
+using RunCaller = Yawble.Core.Workflows.Running.ScriptCaller;
 using RunStatus = Yawble.Core.Workflows.Running.WorkflowRunStatus;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Logs;
 
@@ -475,16 +476,16 @@ public sealed class StructuredLogTests : IDisposable
             SmsFailure = "twilio CreateMessage (POST /2010-04-01/Accounts/{AccountSid}/Messages.json): HTTP 400: auth tok_verify_9f8e7d6c5b4a3210 rejected",
         };
         WorkflowRunner? runner = null;
-        await using var bus = new BusEngine(_db.OpenStore(), new WorkflowDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
+        await using var bus = new BusEngine(_db.OpenStore(), new ScriptDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
         var teamId = await bus.CreateTeamAsync("Alpha", ct: Ct);
         var library = new WorkflowLibrary(_db.ConnectionString, () => actions.Catalog);
         var store = new WorkflowRunStore(_db.ConnectionString);
         runner = new WorkflowRunner(store, library, actions, SeamWorkflowEngine.Instance, Path.Combine(_db.Dir, "workflows"));
-        bus.WorkflowMembers = runner;
+        bus.ScriptMembers = runner;
         var saved = library.Save(WorkflowSamples.InboxSmsAlert);
         Assert.True(saved.Ok, saved.Check.ToJsonString());
         await bus.StartAsync(Ct);
-        var bot = await bus.AddWorkflowMemberAsync(teamId, "Poller", Ct);
+        var bot = await bus.AddScriptMemberAsync(teamId, "Poller", Ct);
         store.SetWorkflowMember(bot.Id, saved.Id, null,
             new JsonObject { ["recipients"] = new JsonArray("+15551230001"), ["fromNumber"] = "+15559990000" },
             new JsonObject { ["mail"] = "mailbox", ["sms"] = "twilio" }, null);
@@ -498,7 +499,7 @@ public sealed class StructuredLogTests : IDisposable
             // What Diag does once attached: the entry is written to the Diagnostics log (here: a real file of this test's own).
             using (Diag.Capture(e => log.Write(e.Level, e.Area, e.Text, e.Fields)))
                 outcome = await runner.RunMemberAsync(bot.Id, "trigger:12",
-                    WorkflowPayloads.TriggerFired(12, "every", DateTimeOffset.Parse("2026-11-24T11:00:00Z", System.Globalization.CultureInfo.InvariantCulture)), Ct);
+                    ScriptPayloads.TriggerFired(12, "every", DateTimeOffset.Parse("2026-11-24T11:00:00Z", System.Globalization.CultureInfo.InvariantCulture)), Ct);
         }
         finally { SecretScrubber.Forget(owner, 1); }
         await runner.StopAsync();
@@ -566,7 +567,7 @@ public sealed class StructuredLogTests : IDisposable
         await svc.DispatchAsync("integrations.emailEnable", new JsonObject { ["name"] = "Sales inbox", ["teamId"] = alpha }, Ct);
 
         mail.Imap.Password = "a-different-password";
-        var e = await Assert.ThrowsAsync<MailException>(() => svc.UseEmailForWorkflowAsync<JsonNode?>(new IntegrationCaller("Alpha", "Reader", "77", false), "Sales inbox", "list",
+        var e = await Assert.ThrowsAsync<MailException>(() => svc.UseEmailForScriptAsync<JsonNode?>(new IntegrationCaller("Alpha", "Reader", "77", false), "Sales inbox", "list",
             new JsonObject { ["folder"] = "INBOX", ["max"] = 5 }, async m => (await m.ListAsync("INBOX", null, false, 5, null, Ct)).ToJson(), Ct));
 
         var tools = Rows(new LogService(_db.Dir, _db.ConnectionString).Query(new LogQuery("tools", Team: "Alpha")));

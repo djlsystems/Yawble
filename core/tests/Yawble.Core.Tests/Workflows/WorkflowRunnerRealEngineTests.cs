@@ -14,6 +14,7 @@ using Yawble.Core.Tests.Bus;
 using Yawble.Core.Triggers;
 using Yawble.Core.Ui;
 using RunStatus = Yawble.Core.Workflows.Running.WorkflowRunStatus;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -36,7 +37,7 @@ public class WorkflowRunnerRealEngineTests
         public bool Hold;
         public string HoldUse = "mail";
         public bool Fail;
-        public IWorkflowActions For(WorkflowCaller caller) => this;
+        public IWorkflowActions For(ScriptCaller caller) => this;
 
         public async Task<JsonNode?> InvokeAsync(WorkflowActionCall call, CancellationToken ct)
         {
@@ -70,12 +71,12 @@ public class WorkflowRunnerRealEngineTests
         public async Task<Rig> InitAsync(bool saveExample = false)
         {
             WorkflowRunner? runner = null;
-            Bus = new BusEngine(Db.OpenStore(), new WorkflowDispatchRunner(Agents, () => runner), new BusOptions { IdleOffer = false });
+            Bus = new BusEngine(Db.OpenStore(), new ScriptDispatchRunner(Agents, () => runner), new BusOptions { IdleOffer = false });
             TeamId = await Bus.CreateTeamAsync("Alpha", ct: Ct);
             Library = new WorkflowLibrary(Db.ConnectionString, () => Actions.Catalog); // the real checker
             Store = new WorkflowRunStore(Db.ConnectionString);
             Runner = runner = new WorkflowRunner(Store, Library, Actions, SeamWorkflowEngine.Instance, Path.Combine(Db.Dir, "workflows"));
-            Bus.WorkflowMembers = runner;
+            Bus.ScriptMembers = runner;
             Ui = new UiRpc(Bus, new PolicyStore(Db.ConnectionString), null!, null!, null!, null!, null!) { Workflows = new WorkflowsRpc(Bus, Library, Store, runner) };
             if (saveExample)
             {
@@ -89,7 +90,7 @@ public class WorkflowRunnerRealEngineTests
 
         public async Task<long> MemberAsync()
         {
-            var row = await Bus.AddWorkflowMemberAsync(TeamId, "Poller", Ct);
+            var row = await Bus.AddScriptMemberAsync(TeamId, "Poller", Ct);
             Store.SetWorkflowMember(row.Id, WorkflowId, null, Settings(), Bindings(), null);
             return row.Id;
         }
@@ -130,7 +131,7 @@ public class WorkflowRunnerRealEngineTests
     {
         await using var r = await new Rig().InitAsync(saveExample: true);
         var bot = await r.MemberAsync();
-        var input = WorkflowPayloads.TriggerFired(42, "once", DateTimeOffset.Parse("2026-11-23T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        var input = ScriptPayloads.TriggerFired(42, "once", DateTimeOffset.Parse("2026-11-23T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal("42", input["triggerId"]!.GetValue<string>());
 
         var outcome = await r.Runner.RunMemberAsync(bot, "run now", input, Ct);
@@ -143,7 +144,7 @@ public class WorkflowRunnerRealEngineTests
     public async Task ADryTestRun_ReadsMail_ButLogsWouldPostInsteadOfSending()
     {
         await using var r = await new Rig().InitAsync(saveExample: true);
-        var input = WorkflowPayloads.TriggerFired(1, "once", DateTimeOffset.UtcNow);
+        var input = ScriptPayloads.TriggerFired(1, "once", DateTimeOffset.UtcNow);
 
         var outcome = await r.Runner.TestRunAsync(new WorkflowTestRun(r.WorkflowId, null, input, Settings(), Bindings(), r.TeamId, DryRun: true), Ct);
 

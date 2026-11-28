@@ -11,9 +11,10 @@ using Yawble.Core.Workflows.Library;
 using Yawble.Core.Workflows.Running;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Triggers;
-using IntegrationCaller = Yawble.Core.Integrations.WorkflowCaller;
-using RunCaller = Yawble.Core.Workflows.Running.WorkflowCaller;
+using IntegrationCaller = Yawble.Core.Integrations.ScriptCaller;
+using RunCaller = Yawble.Core.Workflows.Running.ScriptCaller;
 using RunStatus = Yawble.Core.Workflows.Running.WorkflowRunStatus;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Workflows;
 
@@ -56,12 +57,12 @@ public class WorkflowRunContextTests
         public async Task<Rig> InitAsync()
         {
             WorkflowRunner? runner = null;
-            Bus = new BusEngine(Db.OpenStore(), new WorkflowDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
+            Bus = new BusEngine(Db.OpenStore(), new ScriptDispatchRunner(new ScriptedRunner(), () => runner), new BusOptions { IdleOffer = false });
             TeamId = await Bus.CreateTeamAsync("Alpha", ct: Ct);
             Library = new WorkflowLibrary(Db.ConnectionString, () => Actions.Catalog);
             Store = new WorkflowRunStore(Db.ConnectionString);
             Runner = runner = new WorkflowRunner(Store, Library, Actions, SeamWorkflowEngine.Instance, Path.Combine(Db.Dir, "workflows"));
-            Bus.WorkflowMembers = runner;
+            Bus.ScriptMembers = runner;
             var saved = Library.Save(WorkflowSamples.InboxSmsAlert);
             Assert.True(saved.Ok, saved.Check.ToJsonString());
             WorkflowId = saved.Id;
@@ -71,7 +72,7 @@ public class WorkflowRunContextTests
 
         public async Task<long> MemberAsync()
         {
-            var row = await Bus.AddWorkflowMemberAsync(TeamId, "Poller", Ct);
+            var row = await Bus.AddScriptMemberAsync(TeamId, "Poller", Ct);
             Store.SetWorkflowMember(row.Id, WorkflowId, null,
                 new JsonObject { ["recipients"] = new JsonArray("+15551230001"), ["fromNumber"] = "+15559990000" },
                 new JsonObject { ["mail"] = "mailbox", ["sms"] = "twilio" }, null);
@@ -100,7 +101,7 @@ public class WorkflowRunContextTests
 
         Assert.Equal("fired", fire.Outcome);
         var run = Assert.Single(r.Store.RecentRuns(r.TeamId, bot, 10));
-        Assert.Equal(run.Id, fire.WorkflowRunId);
+        Assert.Equal(run.Id, fire.ScriptRunId);
     }
 
     [Fact]
@@ -109,7 +110,7 @@ public class WorkflowRunContextTests
         await using var r = await new Rig().InitAsync();
         var bot = await r.MemberAsync();
         r.Actions.SmsFailure = "twilio CreateMessage (POST /2010-04-01/Accounts/{AccountSid}/Messages.json): HTTP 400: invalid To";
-        var input = WorkflowPayloads.TriggerFired(7, "every", DateTimeOffset.Parse("2026-11-24T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        var input = ScriptPayloads.TriggerFired(7, "every", DateTimeOffset.Parse("2026-11-24T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
 
         var outcome = await r.Runner.RunMemberAsync(bot, "trigger:7", input, Ct);
 
@@ -145,7 +146,7 @@ public class WorkflowRunContextTests
         await using var r = await new Rig().InitAsync();
         var bot = await r.MemberAsync();
         r.Actions.SmsFailure = "twilio CreateMessage (POST /2010-04-01/Accounts/{AccountSid}/Messages.json): HTTP 401: token=sk_live_abcdefghijklmnop1234 refused";
-        var input = WorkflowPayloads.TriggerFired(7, "every", DateTimeOffset.Parse("2026-11-24T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        var input = ScriptPayloads.TriggerFired(7, "every", DateTimeOffset.Parse("2026-11-24T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
         var entries = new List<DiagEntry>();
         var owner = new object(); // the connection's token is a known secret, as Connections registers it
         Yawble.Core.Connections.SecretScrubber.Set(owner, 1, ["sk_live_abcdefghijklmnop1234"]);
@@ -185,7 +186,7 @@ public class WorkflowRunContextTests
     {
         await using var r = await new Rig().InitAsync();
         var bot = await r.MemberAsync();
-        var input = WorkflowPayloads.TriggerFired(7, "every", DateTimeOffset.Parse("2026-11-24T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        var input = ScriptPayloads.TriggerFired(7, "every", DateTimeOffset.Parse("2026-11-24T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
         var entries = new List<DiagEntry>();
 
         WorkflowRunOutcome outcome;
@@ -206,21 +207,21 @@ public class WorkflowRunContextTests
 
     // ------------------------------------------------------------------ API failures name the call
 
-    private sealed class OneAnswerApi(WorkflowApiResult answer) : IWorkflowApi
+    private sealed class OneAnswerApi(ScriptApiResult answer) : IScriptApi
     {
-        public Task<WorkflowApiResult> CallAsync(IntegrationCaller caller, string integration, string action, JsonObject args, CancellationToken ct) => Task.FromResult(answer);
+        public Task<ScriptApiResult> CallAsync(IntegrationCaller caller, string integration, string action, JsonObject args, CancellationToken ct) => Task.FromResult(answer);
         public IReadOnlyList<string> Teams() => ["Alpha"];
-        public IReadOnlyList<WorkflowOperation> Operations(string team) => [new("CreateMessage", "post", "/from-the-catalog", "", "allow", [], null)];
+        public IReadOnlyList<ScriptOperation> Operations(string team) => [new("CreateMessage", "post", "/from-the-catalog", "", "allow", [], null)];
     }
 
-    private static Task<JsonNode?> CallSms(WorkflowApiResult answer) =>
+    private static Task<JsonNode?> CallSms(ScriptApiResult answer) =>
         new ApiWorkflowActionsProvider(new OneAnswerApi(answer)).For(new RunCaller(1, "Alpha", 7, "Texter", 42, new Dictionary<string, string> { ["sms"] = "twilio" }, false))
             .InvokeAsync(new WorkflowActionCall("sms", "api", "CreateMessage", new JsonObject { ["To"] = "+15550000001" }, false), Ct);
 
     [Fact]
     public async Task NoAnswer_NamesTheIntegrationActionMethodRouteHostAndTheWait()
     {
-        var e = await Assert.ThrowsAsync<WorkflowActionException>(() => CallSms(new WorkflowApiResult(0, "", "the call to twilio timed out after 60 s (stopped)")
+        var e = await Assert.ThrowsAsync<WorkflowActionException>(() => CallSms(new ScriptApiResult(0, "", "the call to twilio timed out after 60 s (stopped)")
         {
             Method = "POST", Route = "/2010-04-01/Accounts/{AccountSid}/Messages.json", Host = "api.sms.example", TimeoutSeconds = 60,
         }));
@@ -231,7 +232,7 @@ public class WorkflowRunContextTests
     [Fact]
     public async Task AnHttpError_NamesTheCall_FromTheCatalogWhenTheAnswerDoesNotSay()
     {
-        var e = await Assert.ThrowsAsync<WorkflowActionException>(() => CallSms(new WorkflowApiResult(503, "text/plain", "down")));
+        var e = await Assert.ThrowsAsync<WorkflowActionException>(() => CallSms(new ScriptApiResult(503, "text/plain", "down")));
         Assert.Equal("twilio CreateMessage (POST /from-the-catalog): HTTP 503: down", e.Message);
     }
 }

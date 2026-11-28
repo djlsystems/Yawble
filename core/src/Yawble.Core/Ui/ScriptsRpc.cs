@@ -179,7 +179,7 @@ public sealed class ScriptsRpc
         for (var n = 2; _store.Find(teamId, key) is not null || Directory.Exists(_folders.FolderOf(teamId, key)); n++)
             key = ScriptFolders.KeyFrom(name) is { Length: > 58 } k ? $"{k[..58]}-{n}" : $"{ScriptFolders.KeyFrom(name)}-{n}";
         // The member first: a name the team already uses is refused before anything is made on disk.
-        var member = await _bus.AddWorkflowMemberAsync(teamId, name, ct);
+        var member = await _bus.AddScriptMemberAsync(teamId, name, ct);
         try
         {
             await _folders.CreateAsync(teamId, key, manifest, main, ct);

@@ -87,7 +87,7 @@ public sealed record ScriptRunOptions(bool Test = false, bool Working = false, J
 ///   <see cref="MaxRestarts"/> times in a row; a run from the designer does not.
 /// - Three failed runs in a row open one decision; a success starts the count again.
 /// </summary>
-public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
+public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
 {
     public const int MaxRestarts = 3;
     public const int FailuresForDecision = 3;
@@ -105,7 +105,7 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
     private readonly CancellationTokenSource _stopping = new();
     private readonly Lock _lock = new();
     private readonly Dictionary<long, Live> _running = [];                                  // by script
-    private readonly Dictionary<long, List<WorkflowFolderQueue.Entry>> _queued = [];         // by script
+    private readonly Dictionary<long, List<ScriptFolderQueue.Entry>> _queued = [];         // by script
     private readonly ConcurrentDictionary<long, Task> _background = new();                  // by run
     private readonly LinkedList<TaskCompletionSource> _waitingForSlot = new();
     private int _slotsInUse;
@@ -128,7 +128,7 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
     /// <summary>The calls a run makes beyond itself (tell, integrations, host tasks, heavy work); null: those calls are unknown.</summary>
     public IScriptCalls? Calls { get; set; }
 
-    public IWorkflowDecisions? Decisions { get; set; }
+    public IScriptDecisions? Decisions { get; set; }
 
     /// <summary>The script members' clones of their teams' repositories; null: a run has no clone (its working folder is empty).</summary>
     public IScriptRepos? Repos { get; set; }
@@ -153,10 +153,10 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
 
     // ------------------------------------------------------------------ the bus's ways in
 
-    public bool IsWorkflowMember(long memberId) => _store.IsScriptMember(memberId);
+    public bool IsScriptMember(long memberId) => _store.IsScriptMember(memberId);
 
     /// <summary>A trigger fired at a script's member (called inside the bus's gate: it never waits for the run).</summary>
-    public TriggerFire FireWorkflow(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false)
+    public TriggerFire FireScript(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false)
     {
         if (_store.OfMember(member.Id) is not { } script) return new TriggerFire("skipped", null, "the member has no script");
         var start = Start(script.Id, source, TriggerInput(payload), queueFolderChange: queueWhileBusy ? (source, payload) : null);
@@ -208,9 +208,9 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
             {
                 if (queueFolderChange is { } change)
                 {
-                    var waiting = WorkflowFolderQueue.Merge(_queued.GetValueOrDefault(scriptId) ?? [], change.Source, change.Payload, _log);
+                    var waiting = ScriptFolderQueue.Merge(_queued.GetValueOrDefault(scriptId) ?? [], change.Source, change.Payload, _log);
                     _queued[scriptId] = waiting;
-                    _store.SetFolderQueue(scriptId, WorkflowFolderQueue.ToJson(waiting)); // kept, so the app closing does not lose them
+                    _store.SetFolderQueue(scriptId, ScriptFolderQueue.ToJson(waiting)); // kept, so the app closing does not lose them
                     return new ScriptStart(false, null, null, Queued: true);
                 }
                 var skipped = _store.StartRun(scriptId, startedBy, input, script.SavedCommit, options.Test, options.Working,
@@ -271,7 +271,7 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
         // Folder fires that waited for a run when the app closed: they run now (after the run that starts again, if one does).
         foreach (var scriptId in _store.ScriptsWithFolderQueue())
         {
-            var waiting = WorkflowFolderQueue.FromJson(_store.FolderQueue(scriptId));
+            var waiting = ScriptFolderQueue.FromJson(_store.FolderQueue(scriptId));
             _store.SetFolderQueue(scriptId, null);
             foreach (var entry in waiting)
                 if (Start(scriptId, entry.Source, TriggerInput(entry.Payload()), queueFolderChange: (entry.Source, entry.Payload())) is { Started: true, RunId: { } id })
@@ -357,7 +357,7 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
             leftGoing = _stopping.IsCancellationRequested && status == ScriptRunStatus.Interrupted;
             if (!leftGoing) _store.EndRun(runId, status, exitCode, reason);
             if (haveSlot) ReleaseSlot();
-            List<WorkflowFolderQueue.Entry>? queued;
+            List<ScriptFolderQueue.Entry>? queued;
             lock (_lock)
             {
                 _running.Remove(script.Id);
@@ -600,31 +600,31 @@ public sealed class ScriptRunner : IWorkflowMemberHost, IWorkflowMemberRuns
 /// The bus's two seams for members that are not agents, routed by what the member is: a workflow member to the workflow
 /// runner, a script's member to the script runner.
 /// </summary>
-public sealed class MemberHosts(Func<IWorkflowMemberHost?> workflows, Func<IWorkflowMemberHost?> scripts) : IWorkflowMemberHost
+public sealed class MemberHosts(Func<IScriptMemberHost?> workflows, Func<IScriptMemberHost?> scripts) : IScriptMemberHost
 {
-    private IWorkflowMemberHost? For(long memberId) =>
-        scripts() is { } s && s.IsWorkflowMember(memberId) ? s : workflows() is { } w && w.IsWorkflowMember(memberId) ? w : null;
+    private IScriptMemberHost? For(long memberId) =>
+        scripts() is { } s && s.IsScriptMember(memberId) ? s : workflows() is { } w && w.IsScriptMember(memberId) ? w : null;
 
-    public bool IsWorkflowMember(long memberId) => For(memberId) is not null;
+    public bool IsScriptMember(long memberId) => For(memberId) is not null;
 
-    public TriggerFire FireWorkflow(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false) =>
-        For(member.Id)?.FireWorkflow(member, source, payload, queueWhileBusy) ?? new TriggerFire("skipped", null, "the member runs nothing");
+    public TriggerFire FireScript(MemberRef member, string source, JsonObject payload, bool queueWhileBusy = false) =>
+        For(member.Id)?.FireScript(member, source, payload, queueWhileBusy) ?? new TriggerFire("skipped", null, "the member runs nothing");
 }
 
 /// <summary><see cref="MemberHosts"/> for the bus's runner: a tell to a workflow member or to a script's member.</summary>
-public sealed class MemberRuns(Func<IWorkflowMemberRuns?> workflows, Func<IWorkflowMemberRuns?> scripts) : IWorkflowMemberRuns
+public sealed class MemberRuns(Func<IScriptMemberRuns?> workflows, Func<IScriptMemberRuns?> scripts) : IScriptMemberRuns
 {
-    private IWorkflowMemberRuns? For(long memberId) =>
-        scripts() is { } s && s.IsWorkflowMember(memberId) ? s : workflows() is { } w && w.IsWorkflowMember(memberId) ? w : null;
+    private IScriptMemberRuns? For(long memberId) =>
+        scripts() is { } s && s.IsScriptMember(memberId) ? s : workflows() is { } w && w.IsScriptMember(memberId) ? w : null;
 
-    public bool IsWorkflowMember(long memberId) => For(memberId) is not null;
+    public bool IsScriptMember(long memberId) => For(memberId) is not null;
 
     public Task<RunResult> RunForBusAsync(RunContext run, CancellationToken ct) =>
         For(run.Member.Id)?.RunForBusAsync(run, ct) ?? Task.FromResult(RunResult.Fail("the member runs nothing"));
 }
 
 /// <summary>The failure decision as a bus decision card from the script's member (Needs you), outside any run.</summary>
-public sealed class BusScriptDecisions(BusEngine bus) : IWorkflowDecisions
+public sealed class BusScriptDecisions(BusEngine bus) : IScriptDecisions
 {
     public async Task<long?> OpenFailureDecisionAsync(long memberId, string summary, string details, CancellationToken ct) =>
         await bus.OpenMemberDecisionAsync(memberId, new DecisionAsk(summary, summary,
