@@ -62,6 +62,8 @@ export function startedByText(by: string): string {
   if (by === 'tell') return 'A tell';
   if (by.startsWith('trigger:')) return 'A trigger';
   if (by.startsWith('agent:')) return `Run by ${by.slice(6)}`;
+  if (by === 'concierge') return 'Run by the Concierge';
+  if (by.startsWith('program:')) return `Run by ${by.slice(8)}`;
   return by;
 }
 

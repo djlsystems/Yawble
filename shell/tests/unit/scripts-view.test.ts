@@ -625,6 +625,7 @@ describe('script helpers', () => {
   });
 
   it('says what started a run', () => {
-    expect(['person', 'test', 'tell', 'trigger:4', 'agent:Tester'].map(startedByText)).toEqual(['Run from the editor', 'Test run', 'A tell', 'A trigger', 'Run by Tester']);
+    expect(['person', 'test', 'tell', 'trigger:4', 'agent:Tester', 'concierge', 'program:Editor'].map(startedByText))
+      .toEqual(['Run from the editor', 'Test run', 'A tell', 'A trigger', 'Run by Tester', 'Run by the Concierge', 'Run by Editor']);
   });
 });
