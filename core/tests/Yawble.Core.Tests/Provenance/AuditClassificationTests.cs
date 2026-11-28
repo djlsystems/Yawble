@@ -143,8 +143,10 @@ public class AuditClassificationTests
         // The workflow library, schemas, Test run and workflow members.
         "schemas.import", "schemas.save", "workflows.delete", "workflows.import", "workflows.memberAdd", "workflows.memberResetVariable", "workflows.memberUpdate",
         "workflows.save", "workflows.testRun", "workflows.setSettings", "workflows.cancelRun",
-        // Scripts: a new one, a saved version, a restore, a run from the editor, a stop, its settings, a delete.
+        // Scripts: a new one, a saved version, a restore, a run from the editor, a stop, its settings, a delete, a copy
+        // for another team, and one made from a file.
         "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete",
+        "scripts.copy", "scripts.import",
         "tasks.approve",
         "tasks.cancel",
         "tasks.decline",

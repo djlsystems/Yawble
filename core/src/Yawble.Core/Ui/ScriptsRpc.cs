@@ -8,19 +8,24 @@ namespace Yawble.Core.Ui;
 
 /// <summary>
 /// Scripts over IPC (UiRpc hands every "scripts." method here): the list, a script's files, Save and its versions,
-/// runs and their output. A script is changed, saved, run and stopped only by the person (the window, or a full-access
-/// Cloud Link viewer): never by an agent, the Concierge, a trigger or a paired program. A Visitor may call the reads.
+/// runs and their output, the starters a new script is made from, a copy for another team, and a script as one file
+/// (export, import). A script is changed, saved, run, stopped, copied, exported and imported only by the person (the
+/// window, or a full-access Cloud Link viewer): never by an agent, the Concierge, a trigger or a paired program. A
+/// Visitor may call the other reads.
 /// </summary>
 public sealed class ScriptsRpc
 {
     public static readonly string[] Reads =
-        ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet"];
+        ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet", "scripts.starters", "scripts.export"];
 
     public static readonly string[] Changes =
     [
         "scripts.create", "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop",
-        "scripts.settings", "scripts.delete",
+        "scripts.settings", "scripts.delete", "scripts.newFolder", "scripts.copy", "scripts.import",
     ];
+
+    /// <summary>What a script exported as one file says it is (<c>yawbleScript</c> in the file).</summary>
+    public const int FileFormat = 1;
 
     public const string OutputEvent = "scripts.output";
     public const string RunEvent = "scripts.runChanged";
@@ -29,21 +34,6 @@ public sealed class ScriptsRpc
 
     /// <summary>Whether a member is a script's member (its tile on the team's page is the script's).</summary>
     public bool IsScriptMember(long memberId) => _store.IsScriptMember(memberId);
-
-    /// <summary>What a new script's main file holds.</summary>
-    public const string StarterMain = """
-        // What started this run is in `trigger`; `settings` are this script's settings; `saved` keeps values between runs.
-        import { trigger, settings, saved, log, tell, output } from 'yawble';
-
-        log('started by', trigger.kind);
-
-        const runs = saved.get('runs', 0) + 1;
-        await saved.set('runs', runs);
-        log(`this is run ${runs}`);
-
-        await output({ runs });
-
-        """;
 
     private readonly BusEngine _bus;
     private readonly ScriptStore _store;
@@ -70,7 +60,7 @@ public sealed class ScriptsRpc
     {
         try
         {
-            if (Changes.Contains(method)) PersonOnly();
+            if (Changes.Contains(method) || method == "scripts.export") PersonOnly();
             return method switch
             {
                 "scripts.list" => new JsonArray([.. _store.List(OptLong(p, "teamId")).Select(s => (JsonNode?)ScriptJson(s))]),
@@ -80,6 +70,8 @@ public sealed class ScriptsRpc
                     { ["commit"] = v.Commit, ["at"] = v.At, ["saverKind"] = v.SaverKind, ["who"] = v.Who, ["summary"] = v.Summary })]),
                 "scripts.runs" => new JsonArray([.. _store.Runs(OptLong(p, "id"), (int)Math.Clamp(OptLong(p, "limit") ?? 50, 1, 500)).Select(r => (JsonNode?)RunJson(r, withLog: false))]),
                 "scripts.runGet" => RunJson(_store.Run(Long(p, "runId")) ?? throw new RpcException("not_found", "there is no such run"), withLog: true),
+                "scripts.starters" => new JsonArray([.. ScriptStarters.All.Select(s => (JsonNode?)new JsonObject { ["id"] = s.Id, ["name"] = s.Name, ["description"] = s.Description })]),
+                "scripts.export" => await ExportAsync(Script(p), ct),
 
                 "scripts.create" => await CreateAsync(p, ct),
                 "scripts.write" => Changed(s => _folders.Write(s.TeamId, s.Key, Str(p, "path"), p?["text"]?.GetValue<string>() ?? ""), p),
@@ -91,6 +83,9 @@ public sealed class ScriptsRpc
                 "scripts.stop" => new JsonObject { ["stopped"] = _runner.Stop(Long(p, "runId")) },
                 "scripts.settings" => Settings(Script(p), p),
                 "scripts.delete" => await DeleteAsync(Script(p), ct),
+                "scripts.newFolder" => Changed(s => _folders.MakeFolder(s.TeamId, s.Key, Str(p, "path")), p),
+                "scripts.copy" => await CopyAsync(Script(p), Long(p, "teamId"), ct),
+                "scripts.import" => await ImportAsync(p, ct),
                 _ => throw new RpcException("unknown_method", $"there is no method {method}"),
             };
         }
@@ -121,10 +116,22 @@ public sealed class ScriptsRpc
 
     private async Task<JsonNode?> CreateAsync(JsonObject? p, CancellationToken ct)
     {
-        var teamId = Long(p, "teamId");
         var name = Str(p, "name").Trim();
-        if (name.Length == 0 || name.Length > 80) throw new ScriptProblem("a script needs a name of at most 80 characters");
         var description = (p?["description"]?.GetValue<string>() ?? "").Trim();
+        var starter = OptStr(p, "starter") is { Length: > 0 } id
+            ? ScriptStarters.Find(id) ?? throw new ScriptProblem($"there is no starter '{id}'")
+            : ScriptStarters.Blank;
+        return ScriptJson(await MakeAsync(Long(p, "teamId"), name, description, starter.Manifest(name, description), starter.Main, fill: null, ct));
+    }
+
+    /// <summary>
+    /// Makes a script of a team with its member and its folder (script.json and the main file as unsaved working files),
+    /// then lets <paramref name="fill"/> put more into the folder (it is given the script's key). Whatever fails, nothing
+    /// is left behind.
+    /// </summary>
+    private async Task<ScriptRow> MakeAsync(long teamId, string name, string description, ScriptManifest manifest, string main, Func<string, Task>? fill, CancellationToken ct)
+    {
+        if (name.Length == 0 || name.Length > 80) throw new ScriptProblem("a script needs a name of at most 80 characters");
         var key = ScriptFolders.KeyFrom(name);
         for (var n = 2; _store.Find(teamId, key) is not null || Directory.Exists(_folders.FolderOf(teamId, key)); n++)
             key = ScriptFolders.KeyFrom(name) is { Length: > 58 } k ? $"{k[..58]}-{n}" : $"{ScriptFolders.KeyFrom(name)}-{n}";
@@ -132,8 +139,9 @@ public sealed class ScriptsRpc
         var member = await _bus.AddWorkflowMemberAsync(teamId, name, ct);
         try
         {
-            await _folders.CreateAsync(teamId, key, ScriptManifest.New(name, description), StarterMain, ct);
-            return ScriptJson(_store.Add(teamId, key, name, description, member.Id));
+            await _folders.CreateAsync(teamId, key, manifest, main, ct);
+            if (fill is not null) await fill(key);
+            return _store.Add(teamId, key, name, description, member.Id);
         }
         catch
         {
@@ -141,6 +149,101 @@ public sealed class ScriptsRpc
             try { await _bus.RemoveMemberAsync(member.Id, CancellationToken.None); } catch (BusRefusal) { }
             throw;
         }
+    }
+
+    /// <summary>
+    /// Copies a script's saved version into a new script and member of another team; nothing links the two afterwards.
+    /// The copy is saved at once when it passes that team's Save checks; a copy that does not (it names an integration
+    /// the team lacks) stays as unsaved working files, and the answer says what is wrong.
+    /// </summary>
+    private async Task<JsonNode?> CopyAsync(ScriptRow s, long teamId, CancellationToken ct)
+    {
+        if (s.SavedCommit is not { } commit) throw new ScriptProblem($"{s.Name} has no saved version to copy; save it first");
+        if (teamId == s.TeamId) throw new ScriptProblem($"{s.Name} is already a script of {s.Team}; pick another team");
+        var made = await MakeAsync(teamId, s.Name, s.Description, ScriptManifest.New(s.Name, s.Description), "", async key =>
+        {
+            _folders.DeleteFile(teamId, key, ScriptManifest.DefaultMain);
+            await _folders.ExportAsync(s.TeamId, s.Key, commit, _folders.FolderOf(teamId, key), ct);
+        }, ct);
+        var problems = ScriptChecks.Check(_folders.FolderOf(made.TeamId, made.Key), made.Team, name => _teamHasIntegration(made.Team, name));
+        if (problems.Count == 0) _store.Saved(made.Id, await _folders.SaveAsync(made.TeamId, made.Key, Saver(), ct));
+        return new JsonObject { ["script"] = ScriptJson(_store.Get(made.Id)!), ["saved"] = problems.Count == 0, ["problems"] = ProblemsJson(problems) };
+    }
+
+    /// <summary>
+    /// A script's saved version as one file's content: its text files by path. A file that is not text (it holds a zero
+    /// byte, or is larger than a script file may be) is left out and named in <c>skipped</c>.
+    /// </summary>
+    private async Task<JsonNode?> ExportAsync(ScriptRow s, CancellationToken ct)
+    {
+        if (s.SavedCommit is not { } commit) throw new ScriptProblem($"{s.Name} has no saved version to export; save it first");
+        var folder = Path.Combine(Path.GetDirectoryName(_folders.FolderOf(s.TeamId, s.Key))!, ".export-" + Guid.NewGuid().ToString("N"));
+        var files = new JsonArray();
+        var skipped = new JsonArray();
+        try
+        {
+            await _folders.ExportAsync(s.TeamId, s.Key, commit, folder, ct);
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase))
+            {
+                var path = Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/');
+                var bytes = new FileInfo(file).Length <= ScriptFolders.MaxFileBytes ? File.ReadAllBytes(file) : null;
+                if (bytes is null || Array.IndexOf(bytes, (byte)0) >= 0) skipped.Add(path);
+                else files.Add(new JsonObject { ["path"] = path, ["text"] = new System.Text.UTF8Encoding(false).GetString(bytes) });
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+        return new JsonObject
+        {
+            ["yawbleScript"] = FileFormat, ["name"] = s.Name, ["description"] = s.Description, ["fileName"] = s.Key + ".yawble-script.json",
+            ["files"] = files, ["skipped"] = skipped,
+        };
+    }
+
+    /// <summary>
+    /// Makes a new script of a team from an exported file, as unsaved working files: the person reads it and saves it
+    /// like any other, under the same path rules and Save checks.
+    /// </summary>
+    private async Task<JsonNode?> ImportAsync(JsonObject? p, CancellationToken ct)
+    {
+        var teamId = Long(p, "teamId");
+        JsonObject file;
+        try
+        {
+            file = (p?["file"] is JsonValue v && v.TryGetValue<string>(out var text) ? JsonNode.Parse(text) : p?["file"]) as JsonObject
+                ?? throw new ScriptProblem("that is not a script file");
+        }
+        catch (System.Text.Json.JsonException) { throw new ScriptProblem("that is not a script file: it is not JSON"); }
+        if (OptLong(file, "yawbleScript") is not { } format) throw new ScriptProblem("that is not a script file");
+        if (format > FileFormat) throw new ScriptProblem("that script file needs a newer Yawble");
+        if (file["files"] is not JsonArray list || list.Count == 0) throw new ScriptProblem("that script file holds no files");
+        if (list.Count > ScriptFolders.MaxFiles) throw new ScriptProblem($"a script holds at most {ScriptFolders.MaxFiles} files");
+        var entries = list.Select(item => (Path: OptStr(item as JsonObject, "path"), Text: OptStr(item as JsonObject, "text"))).ToList();
+        if (entries.Any(e => e.Path is null || e.Text is null)) throw new ScriptProblem("that script file is damaged: each file needs its path and its text");
+
+        // The name its own script.json gives, when that reads; else the name the file carries.
+        var name = OptStr(file, "name")?.Trim() ?? "";
+        var description = OptStr(file, "description")?.Trim() ?? "";
+        if (entries.LastOrDefault(e => e.Path == ScriptManifest.File).Text is { } json)
+        {
+            try
+            {
+                var manifest = ScriptManifest.Parse(json);
+                (name, description) = (manifest.Name, manifest.Description);
+            }
+            catch (ScriptProblem) { }
+        }
+        if (name.Length == 0) throw new ScriptProblem("that script file does not name its script");
+
+        var made = await MakeAsync(teamId, name, description, ScriptManifest.New(name, description), "", key =>
+        {
+            _folders.DeleteFile(teamId, key, ScriptManifest.DefaultMain);
+            foreach (var (path, text) in entries) _folders.Write(teamId, key, path!, text!);
+            return Task.CompletedTask;
+        }, ct);
+        return ScriptJson(made);
     }
 
     private async Task<JsonNode?> GetAsync(ScriptRow s, CancellationToken ct)
@@ -175,7 +278,7 @@ public sealed class ScriptsRpc
             return new JsonObject
             {
                 ["saved"] = false,
-                ["problems"] = new JsonArray([.. problems.Select(x => (JsonNode?)new JsonObject { ["message"] = x.Message, ["file"] = x.File, ["line"] = x.Line })]),
+                ["problems"] = ProblemsJson(problems),
             };
         var commit = await _folders.SaveAsync(s.TeamId, s.Key, Saver(), ct);
         _store.Saved(s.Id, commit);
@@ -238,6 +341,9 @@ public sealed class ScriptsRpc
         };
     }
 
+    private static JsonArray ProblemsJson(IEnumerable<ScriptProblem> problems) =>
+        new([.. problems.Select(x => (JsonNode?)new JsonObject { ["message"] = x.Message, ["file"] = x.File, ["line"] = x.Line })]);
+
     private static JsonObject RunJson(ScriptRunRow r, bool withLog)
     {
         var json = new JsonObject
@@ -262,6 +368,8 @@ public sealed class ScriptsRpc
 
     private static long? OptLong(JsonObject? p, string key) =>
         p?[key] is JsonValue v ? v.TryGetValue<long>(out var n) ? n : v.TryGetValue<int>(out var i) ? i : null : null;
+
+    private static string? OptStr(JsonObject? p, string key) => p?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private static string Str(JsonObject? p, string key) =>
         p?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new RpcException("invalid_params", $"{key} is needed");

@@ -36,7 +36,7 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
         _store = new ScriptStore(_db.ConnectionString);
         var folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
         _runner = new ScriptRunner(_store, folders, _launcher, new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
-        _rpc = new ScriptsRpc(_bus, _store, folders, _runner, _events, (_, name) => name == "Support Inbox");
+        _rpc = new ScriptsRpc(_bus, _store, folders, _runner, _events, (team, name) => team == "Photos" && name == "Support Inbox");
     }
 
     public async ValueTask DisposeAsync()
@@ -164,12 +164,155 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
                 var refused = await Assert.ThrowsAsync<RpcException>(() => Call(method, new JsonObject { ["id"] = id, ["teamId"] = _team, ["name"] = "x", ["path"] = "main.js", ["text"] = "x" }));
                 Assert.Equal("a script is changed, saved and run by the person, on the Scripts page", refused.Message);
             }
+            Assert.Equal("a script is changed, saved and run by the person, on the Scripts page",
+                (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.export", new JsonObject { ["id"] = id }))).Message);
             Assert.Single((await Call("scripts.list")).AsArray());
             Assert.Contains("from 'yawble'", (await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "main.js" }))["text"]!.GetValue<string>());
+            Assert.NotEmpty((await Call("scripts.starters")).AsArray());
         }
         Assert.Empty(_launcher.Requests);
         using (Actor.Use(Actor.CloudViewer("owner@example.test")))
             await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "notes.md", ["text"] = "x" });
+    }
+
+    [Fact]
+    public async Task EachStarter_MakesAScriptThatSaves_AndUsesOnlyWhatTheYawbleModuleHas()
+    {
+        var starters = (await Call("scripts.starters")).AsArray();
+        Assert.Equal(["blank", "watch-folder", "poll-page", "ask-agent", "daily-report"], starters.Select(s => s!["id"]!.GetValue<string>()));
+        Assert.All(starters, s => Assert.True(s!["name"]!.GetValue<string>().Length > 0 && s["description"]!.GetValue<string>().Length > 0));
+
+        var module = File.ReadAllText(Path.Combine(Yawble.Core.Tests.Gateway.Binaries.RepoRoot, "core", "src", "Yawble.Core", "Scripts", "Module", "yawble", "index.js"));
+        var exported = System.Text.RegularExpressions.Regex.Matches(module, @"^export (?:const|function|async function) (\w+)", System.Text.RegularExpressions.RegexOptions.Multiline)
+            .Select(m => m.Groups[1].Value).ToHashSet();
+        Assert.Contains("tell", exported);
+
+        foreach (var starter in ScriptStarters.All)
+        {
+            var id = (await Call("scripts.create", new JsonObject { ["teamId"] = _team, ["name"] = "From " + starter.Id, ["starter"] = starter.Id }))["id"]!.GetValue<long>();
+            var main = (await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "main.js" }))["text"]!.GetValue<string>();
+            Assert.Equal(starter.Main, main);
+            var saved = await Call("scripts.save", new JsonObject { ["id"] = id });
+            Assert.True(saved["saved"]!.GetValue<bool>(), starter.Id + ": " + saved["problems"]?.ToJsonString());
+
+            var imports = System.Text.RegularExpressions.Regex.Matches(main, @"import \{([^}]*)\} from '([^']+)'");
+            Assert.All(imports, m => Assert.True(m.Groups[2].Value == "yawble" || m.Groups[2].Value.StartsWith("node:", StringComparison.Ordinal), starter.Id + " imports " + m.Groups[2].Value));
+            var used = imports.Where(m => m.Groups[2].Value == "yawble").SelectMany(m => m.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+            Assert.All(used, name => Assert.True(exported.Contains(name), $"{starter.Id} imports {name}, which the yawble module does not have"));
+
+            // What the starter's settings and triggers declare is in its script.json.
+            var manifest = (await Call("scripts.get", new JsonObject { ["id"] = id }))["manifest"]!;
+            Assert.Equal(starter.Settings.Select(x => x.Name), manifest["settings"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()));
+            Assert.Equal(starter.Triggers, manifest["triggers"]!.AsArray().Select(x => x!.GetValue<string>()));
+            // Each setting a starter reads is one it declares.
+            var read = System.Text.RegularExpressions.Regex.Matches(main, @"settings\.(\w+)").Select(m => m.Groups[1].Value).Distinct();
+            Assert.All(read, name => Assert.Contains(name, starter.Settings.Select(x => x.Name)));
+        }
+
+        var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.create", new JsonObject { ["teamId"] = _team, ["name"] = "Other", ["starter"] = "no-such" }));
+        Assert.Equal("there is no starter 'no-such'", refused.Message);
+    }
+
+    [Fact]
+    public async Task ANewFolder_IsListedAmongTheFiles()
+    {
+        var id = await NewScript();
+        await Call("scripts.newFolder", new JsonObject { ["id"] = id, ["path"] = "lib/parts" });
+        var files = (await Call("scripts.get", new JsonObject { ["id"] = id }))["files"]!.AsArray();
+        Assert.Equal([("lib", true), ("lib/parts", true), ("main.js", false), ("script.json", false)], files.Select(f => (f!["path"]!.GetValue<string>(), f["folder"]!.GetValue<bool>())));
+        await Assert.ThrowsAsync<RpcException>(() => Call("scripts.newFolder", new JsonObject { ["id"] = id, ["path"] = "../out" }));
+    }
+
+    [Fact]
+    public async Task ACopyForAnotherTeam_IsItsOwnSavedScriptAndMember_AndSaysWhatThatTeamLacks()
+    {
+        var ops = await _bus.CreateTeamAsync("Ops", ct: Ct);
+        var id = await NewScript();
+        Assert.Contains("no saved version", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.copy", new JsonObject { ["id"] = id, ["teamId"] = ops }))).Message);
+
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "lib/pipes.js", ["text"] = "export const pipes = 3;\n" });
+        await Call("scripts.save", new JsonObject { ["id"] = id });
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "unsaved.js", ["text"] = "// not saved\n" });
+        Assert.Contains("pick another team", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.copy", new JsonObject { ["id"] = id, ["teamId"] = _team }))).Message);
+
+        var copied = await Call("scripts.copy", new JsonObject { ["id"] = id, ["teamId"] = ops });
+        Assert.True(copied["saved"]!.GetValue<bool>());
+        Assert.Empty(copied["problems"]!.AsArray());
+        var copy = copied["script"]!;
+        Assert.Equal(("Ops", "Smoke session logger", true), (copy["team"]!.GetValue<string>(), copy["name"]!.GetValue<string>(), copy["saved"]!.GetValue<bool>()));
+        var copyId = copy["id"]!.GetValue<long>();
+        Assert.NotEqual(id, copyId);
+        Assert.True(_store.IsScriptMember(copy["memberId"]!.GetValue<long>()));
+        var got = await Call("scripts.get", new JsonObject { ["id"] = copyId });
+        // The saved version only: the unsaved working file is not copied.
+        Assert.Equal(["lib", "lib/pipes.js", "main.js", "script.json"], got["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
+        Assert.False(got["unsaved"]!.GetValue<bool>());
+        Assert.Single((await Call("scripts.history", new JsonObject { ["id"] = copyId })).AsArray());
+
+        // Nothing links the two: a change to the copy leaves the first as it is.
+        await Call("scripts.write", new JsonObject { ["id"] = copyId, ["path"] = "lib/pipes.js", ["text"] = "export const pipes = 4;\n" });
+        Assert.Contains("= 3", (await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "lib/pipes.js" }))["text"]!.GetValue<string>());
+
+        // A script that names an integration the other team lacks is copied as unsaved working files, and the copy says so.
+        var second = await NewScript("Inbox sorter");
+        var manifest = ScriptManifest.New("Inbox sorter", "") with { Integrations = ["Support Inbox"] };
+        await Call("scripts.write", new JsonObject { ["id"] = second, ["path"] = "script.json", ["text"] = manifest.ToJson() });
+        Assert.True((await Call("scripts.save", new JsonObject { ["id"] = second }))["saved"]!.GetValue<bool>());
+        var lacking = await Call("scripts.copy", new JsonObject { ["id"] = second, ["teamId"] = ops });
+        Assert.False(lacking["saved"]!.GetValue<bool>());
+        Assert.Equal("Ops has no integration 'Support Inbox'", lacking["problems"]!.AsArray().Single()!["message"]!.GetValue<string>());
+        Assert.False(lacking["script"]!["saved"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task AScriptExportedAsAFile_IsImportedAsUnsavedWorkingFiles_UnderTheSamePathRules()
+    {
+        var ops = await _bus.CreateTeamAsync("Ops", ct: Ct);
+        var id = await NewScript();
+        Assert.Contains("no saved version", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.export", new JsonObject { ["id"] = id }))).Message);
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "lib/pipes.js", ["text"] = "export const pipes = 3;\n" });
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "data.bin", ["text"] = "a\0b" });
+        await Call("scripts.save", new JsonObject { ["id"] = id });
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "unsaved.js", ["text"] = "// not saved\n" });
+
+        var file = (JsonObject)await Call("scripts.export", new JsonObject { ["id"] = id });
+        Assert.Equal((ScriptsRpc.FileFormat, "Smoke session logger", "smoke-session-logger.yawble-script.json"),
+            (file["yawbleScript"]!.GetValue<int>(), file["name"]!.GetValue<string>(), file["fileName"]!.GetValue<string>()));
+        Assert.Equal(["lib/pipes.js", "main.js", "script.json"], file["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
+        Assert.Equal("export const pipes = 3;\n", file["files"]![0]!["text"]!.GetValue<string>());
+        Assert.Equal(["data.bin"], file["skipped"]!.AsArray().Select(f => f!.GetValue<string>()));
+        // The export leaves nothing beside the team's script folders.
+        Assert.Equal(["smoke-session-logger"], Directory.EnumerateDirectories(Path.Combine(_db.Dir, "scripts", _team.ToString())).Select(Path.GetFileName));
+
+        // Imported from the file's text, as a browser reads it.
+        var made = await Call("scripts.import", new JsonObject { ["teamId"] = ops, ["file"] = file.ToJsonString() });
+        Assert.Equal(("Ops", "Smoke session logger", false), (made["team"]!.GetValue<string>(), made["name"]!.GetValue<string>(), made["saved"]!.GetValue<bool>()));
+        var got = await Call("scripts.get", new JsonObject { ["id"] = made["id"]!.GetValue<long>() });
+        Assert.Equal(["lib", "lib/pipes.js", "main.js", "script.json"], got["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
+        Assert.True(got["unsaved"]!.GetValue<bool>());
+        Assert.Empty((await Call("scripts.history", new JsonObject { ["id"] = made["id"]!.GetValue<long>() })).AsArray());
+        Assert.True(_store.IsScriptMember(made["memberId"]!.GetValue<long>()));
+
+        // A path that leaves the script is refused, and nothing of the import is left behind.
+        var outside = (JsonObject)file.DeepClone();
+        outside["name"] = "Escaper";
+        outside["files"]!.AsArray().Remove(outside["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == "script.json"));
+        outside["files"]!.AsArray().Add(new JsonObject { ["path"] = "../escaped.js", ["text"] = "x" });
+        var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.import", new JsonObject { ["teamId"] = ops, ["file"] = outside }));
+        Assert.Contains("not a path inside the script", refused.Message);
+        Assert.Single((await Call("scripts.list", new JsonObject { ["teamId"] = ops })).AsArray());
+        Assert.False(Directory.Exists(Path.Combine(_db.Dir, "scripts", ops.ToString(), "escaper")));
+        Assert.False(File.Exists(Path.Combine(_db.Dir, "scripts", ops.ToString(), "escaped.js")));
+
+        // What is not a script file is refused in plain words.
+        foreach (var (bad, says) in new (JsonNode, string)[]
+                 {
+                     (JsonValue.Create("not json"), "not JSON"), (new JsonObject { ["name"] = "x" }, "not a script file"),
+                     (new JsonObject { ["yawbleScript"] = 1, ["name"] = "x", ["files"] = new JsonArray() }, "holds no files"),
+                     (new JsonObject { ["yawbleScript"] = 99, ["name"] = "x", ["files"] = new JsonArray(new JsonObject { ["path"] = "main.js", ["text"] = "" }) }, "newer Yawble"),
+                     (new JsonObject { ["yawbleScript"] = 1, ["files"] = new JsonArray(new JsonObject { ["path"] = "main.js", ["text"] = "" }) }, "does not name its script"),
+                 })
+            Assert.Contains(says, (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.import", new JsonObject { ["teamId"] = ops, ["file"] = bad }))).Message);
     }
 
     private IDisposable Subscribe(List<(string, JsonNode?)> into) => _events.Subscribe(e =>
