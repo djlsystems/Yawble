@@ -540,7 +540,7 @@ describe('the Scripts page', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     const { w } = await opened();
     const shown = () => ['script-files', 'script-edit', 'script-output'].filter((t) => w.get(`[data-test=${t}]`).isVisible());
-    expect(w.get('[data-test=script-panes]').findAll('[role=tab]').map((b) => b.text())).toEqual(['Files', 'Editor', 'Output']);
+    expect(w.get('[data-test=script-panes]').findAll('[role=tab]').map((b) => b.text())).toEqual(['Files', 'Editor', 'Output', 'Concierge']);
     expect(shown()).toEqual(['script-edit']);
     expect(w.find('[data-test=script-split]').exists()).toBe(false);
     await w.get('[data-test=script-pane-files]').trigger('click');
