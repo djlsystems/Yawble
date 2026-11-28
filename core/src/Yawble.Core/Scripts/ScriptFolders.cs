@@ -1,0 +1,258 @@
+using System.Formats.Tar;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Yawble.Core.Ops;
+using Yawble.Core.Teams;
+
+namespace Yawble.Core.Scripts;
+
+/// <summary>A file or folder of a script, by its path inside the script's folder ("lib/pipes.js").</summary>
+public sealed record ScriptFile(string Path, long Size, bool Folder);
+
+/// <summary>Who saved a version and from where: kind is person, cloud, concierge or import.</summary>
+public sealed record ScriptSaver(string Kind, string Who)
+{
+    public static readonly IReadOnlyList<string> Kinds = ["person", "cloud", "concierge", "import"];
+}
+
+/// <summary>A saved version of a script.</summary>
+public sealed record ScriptVersion(string Commit, string At, string SaverKind, string Who, string Summary);
+
+/// <summary>
+/// The scripts on disk: <c>&lt;root&gt;/&lt;team id&gt;/&lt;key&gt;/</c>, each a git repository the app alone makes and uses (no
+/// remote). The working files are what the designer edits; a Save is a commit, and the last one is what triggers, tells
+/// and agents run. Paths from outside are relative to the script's folder, never leave it, never name its .git folder,
+/// and never go through a link.
+/// </summary>
+public sealed partial class ScriptFolders(string root, HostGit git)
+{
+    public const int MaxFileBytes = 1024 * 1024;
+    public const int MaxFiles = 500;
+
+    [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,62}$")]
+    private static partial Regex KeyPattern();
+
+    public static bool IsKey(string key) => KeyPattern().IsMatch(key);
+
+    /// <summary>A key from a name: lowercase letters, digits and hyphens ("Build &amp; check" gives "build-check").</summary>
+    public static string KeyFrom(string name)
+    {
+        var key = Regex.Replace(name.Trim().ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+        if (key.Length > 63) key = key[..63].Trim('-');
+        return key.Length == 0 ? "script" : key;
+    }
+
+    public string FolderOf(long teamId, string key)
+    {
+        if (!IsKey(key)) throw new ScriptProblem($"'{key}' is not a script id (lowercase letters, digits and hyphens)");
+        return Path.Combine(root, teamId.ToString(CultureInfo.InvariantCulture), key);
+    }
+
+    public bool Exists(long teamId, string key) => Directory.Exists(Path.Combine(FolderOf(teamId, key), ".git"));
+
+    /// <summary>Makes the folder with script.json and the main file as unsaved working files.</summary>
+    public async Task CreateAsync(long teamId, string key, ScriptManifest manifest, string mainSource, CancellationToken ct)
+    {
+        var folder = FolderOf(teamId, key);
+        if (Directory.Exists(folder)) throw new ScriptProblem($"there is already a script '{key}' in this team");
+        Directory.CreateDirectory(folder);
+        await Git(folder, ct, "init", "-q");
+        await Git(folder, ct, "config", "core.autocrlf", "false");
+        File.WriteAllText(Path.Combine(folder, ScriptManifest.File), manifest.ToJson());
+        File.WriteAllText(Path.Combine(folder, manifest.Main), mainSource);
+    }
+
+    /// <summary>Every file and folder of the script, folders first within each folder, without .git and without links.</summary>
+    public IReadOnlyList<ScriptFile> Files(long teamId, string key)
+    {
+        var folder = FolderOf(teamId, key);
+        var list = new List<ScriptFile>();
+        void Walk(string dir, string prefix)
+        {
+            foreach (var d in Directory.EnumerateDirectories(dir).Order(StringComparer.OrdinalIgnoreCase))
+            {
+                var name = Path.GetFileName(d);
+                if (prefix.Length == 0 && name.Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+                if (PathLinks.IsLink(d)) continue;
+                list.Add(new ScriptFile(prefix + name, 0, true));
+                if (list.Count < MaxFiles * 2) Walk(d, prefix + name + "/");
+            }
+            foreach (var f in Directory.EnumerateFiles(dir).Order(StringComparer.OrdinalIgnoreCase))
+                if (!PathLinks.IsLink(f)) list.Add(new ScriptFile(prefix + Path.GetFileName(f), new FileInfo(f).Length, false));
+        }
+        if (Directory.Exists(folder)) Walk(folder, "");
+        return list;
+    }
+
+    public string Read(long teamId, string key, string path)
+    {
+        var full = Resolve(teamId, key, path);
+        if (!File.Exists(full)) throw new ScriptProblem($"there is no file {path}", path);
+        if (new FileInfo(full).Length > MaxFileBytes) throw new ScriptProblem($"{path} is larger than 1 MB", path);
+        return File.ReadAllText(full);
+    }
+
+    public void Write(long teamId, string key, string path, string text)
+    {
+        var full = Resolve(teamId, key, path);
+        if (System.Text.Encoding.UTF8.GetByteCount(text) > MaxFileBytes) throw new ScriptProblem($"{path} would be larger than 1 MB", path);
+        if (!File.Exists(full) && Files(teamId, key).Count(f => !f.Folder) >= MaxFiles) throw new ScriptProblem($"a script holds at most {MaxFiles} files");
+        if (Directory.Exists(full)) throw new ScriptProblem($"{path} is a folder", path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text);
+    }
+
+    public void MakeFolder(long teamId, string key, string path) => Directory.CreateDirectory(Resolve(teamId, key, path));
+
+    public void Rename(long teamId, string key, string path, string to)
+    {
+        var from = Resolve(teamId, key, path);
+        var target = Resolve(teamId, key, to);
+        if (File.Exists(target) || Directory.Exists(target)) throw new ScriptProblem($"there is already a {to}", to);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        if (File.Exists(from)) File.Move(from, target);
+        else if (Directory.Exists(from)) Directory.Move(from, target);
+        else throw new ScriptProblem($"there is no {path}", path);
+    }
+
+    public void DeleteFile(long teamId, string key, string path)
+    {
+        var full = Resolve(teamId, key, path);
+        if (File.Exists(full)) File.Delete(full);
+        else if (Directory.Exists(full)) Directory.Delete(full, recursive: true);
+    }
+
+    /// <summary>Whether the working files differ from the last saved version (true before the first Save).</summary>
+    public async Task<bool> HasUnsavedAsync(long teamId, string key, CancellationToken ct)
+    {
+        var folder = FolderOf(teamId, key);
+        if (await HeadAsync(folder, ct) is null) return true;
+        return (await Git(folder, ct, "status", "--porcelain")).Stdout.Trim().Length > 0;
+    }
+
+    /// <summary>Saves the working files as a version and returns its commit. With nothing changed, the last version's commit.</summary>
+    public async Task<string> SaveAsync(long teamId, string key, ScriptSaver saver, CancellationToken ct)
+    {
+        if (!ScriptSaver.Kinds.Contains(saver.Kind)) throw new ArgumentException($"'{saver.Kind}' is not a kind of saver");
+        var folder = FolderOf(teamId, key);
+        await Git(folder, ct, "add", "-A");
+        var head = await HeadAsync(folder, ct);
+        var changed = (await Git(folder, ct, "diff", "--cached", "--name-only")).Stdout
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (head is not null && changed.Length == 0) return head;
+        var summary = head is null ? "Created" : string.Join(", ", changed.Take(5)) + (changed.Length > 5 ? $" and {changed.Length - 5} more" : "") + " changed";
+        var who = saver.Who.ReplaceLineEndings(" ").Replace('<', ' ').Replace('>', ' ').Trim();
+        await Git(folder, ct, "-c", $"user.name={saver.Kind}: {(who.Length == 0 ? "-" : who)}", "-c", "user.email=saved@yawble.invalid",
+            "commit", "-q", "--allow-empty", "-m", summary);
+        return await HeadAsync(folder, ct) ?? throw new GitException("the save made no version");
+    }
+
+    public async Task<IReadOnlyList<ScriptVersion>> HistoryAsync(long teamId, string key, int limit, CancellationToken ct)
+    {
+        var folder = FolderOf(teamId, key);
+        if (await HeadAsync(folder, ct) is null) return [];
+        var log = await Git(folder, ct, "log", "-n", limit.ToString(CultureInfo.InvariantCulture), "--format=%H%x1f%aI%x1f%an%x1f%s");
+        var versions = new List<ScriptVersion>();
+        foreach (var line in log.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.TrimEnd('\r').Split('\x1f');
+            if (parts.Length < 4) continue;
+            var at = parts[2].IndexOf(": ", StringComparison.Ordinal);
+            versions.Add(new ScriptVersion(parts[0], parts[1], at < 0 ? "person" : parts[2][..at], at < 0 ? parts[2] : parts[2][(at + 2)..], parts[3]));
+        }
+        return versions;
+    }
+
+    /// <summary>Puts the working files back as a saved version. Nothing is saved: the next Save makes it the saved version.</summary>
+    public async Task RestoreAsync(long teamId, string key, string commit, CancellationToken ct)
+    {
+        var folder = FolderOf(teamId, key);
+        var sha = await CommitAsync(folder, commit, ct);
+        foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
+        {
+            if (Path.GetFileName(entry).Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+            if (Directory.Exists(entry) && !PathLinks.IsLink(entry)) Directory.Delete(entry, recursive: true);
+            else File.Delete(entry);
+        }
+        await Git(folder, ct, "checkout", sha, "--", ".");
+    }
+
+    /// <summary>
+    /// Copies a version's files into <paramref name="to"/> (made if missing): the saved version <paramref name="commit"/>,
+    /// or with null the working files as they are. No .git, no links.
+    /// </summary>
+    public async Task ExportAsync(long teamId, string key, string? commit, string to, CancellationToken ct)
+    {
+        var folder = FolderOf(teamId, key);
+        Directory.CreateDirectory(to);
+        if (commit is null)
+        {
+            foreach (var f in Files(teamId, key))
+            {
+                var target = Path.Combine(to, f.Path.Replace('/', Path.DirectorySeparatorChar));
+                if (f.Folder) Directory.CreateDirectory(target);
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(Path.Combine(folder, f.Path.Replace('/', Path.DirectorySeparatorChar)), target, overwrite: true);
+                }
+            }
+            return;
+        }
+        var sha = await CommitAsync(folder, commit, ct);
+        var tar = Path.Combine(to, ".export.tar");
+        try
+        {
+            await Git(folder, ct, "archive", "--format=tar", "-o", tar, sha);
+            await TarFile.ExtractToDirectoryAsync(tar, to, overwriteFiles: true, ct);
+        }
+        finally { File.Delete(tar); }
+    }
+
+    /// <summary>Removes the script's folder with its versions.</summary>
+    public void Delete(long teamId, string key)
+    {
+        var folder = FolderOf(teamId, key);
+        if (!Directory.Exists(folder)) return;
+        // git marks its object files read-only, which a plain recursive delete refuses on Windows.
+        foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            File.SetAttributes(f, FileAttributes.Normal);
+        Directory.Delete(folder, recursive: true);
+    }
+
+    // ------------------------------------------------------------------ paths and git
+
+    private string Resolve(long teamId, string key, string path)
+    {
+        var folder = FolderOf(teamId, key);
+        var parts = (path ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var bad = string.IsNullOrWhiteSpace(path) || path.Length > 400 || path.StartsWith('/') || path.Contains('\\') || path.Contains(':')
+            || path.Contains('\0') || parts.Length == 0
+            || parts.Any(p => p is "." or ".." || p.Trim() != p || p.EndsWith('.') || p.Equals(".git", StringComparison.OrdinalIgnoreCase)
+                || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0);
+        if (bad) throw new ScriptProblem($"'{path}' is not a path inside the script");
+        var relative = string.Join(Path.DirectorySeparatorChar, parts);
+        if (PathLinks.FirstLink(folder, relative) is not null) throw new ScriptProblem($"'{path}' goes through a link, which is not followed");
+        return Path.Combine(folder, relative);
+    }
+
+    private async Task<string?> HeadAsync(string folder, CancellationToken ct)
+    {
+        var r = await git.TryRunAsync(folder, ["rev-parse", "--verify", "-q", "HEAD"], ct);
+        return r.ExitCode == 0 && r.Stdout.Trim() is { Length: > 0 } sha ? sha : null;
+    }
+
+    private async Task<string> CommitAsync(string folder, string commit, CancellationToken ct)
+    {
+        if (!Regex.IsMatch(commit, "^[0-9a-f]{7,64}$")) throw new ScriptProblem("that is not a saved version");
+        var r = await git.TryRunAsync(folder, ["rev-parse", "--verify", "-q", commit + "^{commit}"], ct);
+        return r.ExitCode == 0 && r.Stdout.Trim() is { Length: > 0 } sha ? sha : throw new ScriptProblem("that is not a saved version of this script");
+    }
+
+    private async Task<GitResult> Git(string folder, CancellationToken ct, params string[] args)
+    {
+        var r = await git.TryRunAsync(folder, args, ct);
+        if (r.ExitCode != 0) throw new GitException($"git {args[0]} failed in the script's folder: {(r.Stderr.Trim() is { Length: > 0 } e ? e : r.Stdout.Trim())}");
+        return r;
+    }
+}
