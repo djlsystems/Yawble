@@ -881,6 +881,21 @@ describe('the designer opened from a workflow member', () => {
     expect(document.body.querySelector('[data-test=workflow-member-editor]')).toBeNull();
   });
 
+  it('the designer opens inside the page\'s area when there is one, so the sidebar and the top bar stay in use', async () => {
+    const place = document.createElement('div');
+    place.id = 'app-place';
+    document.body.appendChild(place);
+    try {
+      const { ed } = await openFromPane(fakeApi({ member: workflowMember(), more: paneHandlers }));
+      const sheet = place.querySelector('[data-test=workflow-member-editor]');
+      expect(sheet).not.toBeNull();
+      expect(sheet!.classList.contains('in-place')).toBe(true);
+      await ed.get('[data-test=editor-back]').trigger('click');
+      await flushPromises();
+      expect(place.querySelector('[data-test=workflow-member-editor]')).toBeNull();
+    } finally { place.remove(); }
+  });
+
   it('Use real names from the member sends the member\'s bindings', async () => {
     const bindings = { mail: 'Example Support Inbox', sms: 'Example Texting' };
     const member = workflowMember({ bindings, integrations: [

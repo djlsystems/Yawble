@@ -95,6 +95,10 @@ function setMaxTells(e: Event) {
 // overrides ("Real name → Other") and Use real names resolves through its bindings. Save makes a new version of the
 // workflow, as the library does; the member's pin and bindings stay as they are. A Visitor gets the editor read-only.
 const editing = ref(false);
+// The designer opens over the page's area (beside the sidebar, below the top bar), so the sidebar and the window's
+// bar keep working. Where there is no such area (the component on its own) it covers the window.
+const sheetPlace = ref<'#app-place' | 'body'>('body');
+function openEditor() { sheetPlace.value = document.getElementById('app-place') ? '#app-place' : 'body'; editing.value = true; }
 const editTeams = computed<TeamSummary[]>(() => (member.value
   ? [{ id: member.value.teamId, name: member.value.team, repoPath: null, members: 0, running: 0, queued: 0 }] : []));
 function closeEditor() { editing.value = false; void refresh(); }
@@ -112,7 +116,7 @@ const triggerLabel = (t: string) => (t.startsWith('trigger:') ? `trigger ${t.sli
         @click="emit('triggers', mine.length === 1 ? mine[0]!.id : null)"><span class="dot" aria-hidden="true" />{{ active.length === 1 ? 'trigger on' : `${active.length} triggers on` }}</button>
       <button v-if="member" type="button" class="small-btn edit" data-test="workflow-member-edit"
         :title="readOnly ? `Open ${member.workflow} (read-only)` : `Edit ${member.workflow}: the designer shows this member's integrations`"
-        @click="editing = true">{{ readOnly ? 'Open workflow' : 'Edit workflow' }}</button>
+        @click="openEditor">{{ readOnly ? 'Open workflow' : 'Edit workflow' }}</button>
       <button v-if="card.member.role === 'member'" v-change class="danger small-btn" data-test="workflow-member-remove" :disabled="running || !!pending"
         :aria-busy="pending === 'remove'" @click="emit('remove')">{{ pending === 'remove' ? 'Removing…' : 'Remove' }}</button>
     </div>
@@ -162,8 +166,8 @@ const triggerLabel = (t: string) => (t.startsWith('trigger:') ? `trigger ${t.sli
       </ul>
       <p v-else class="muted small" data-test="workflow-member-no-variables">None saved.</p>
     </div>
-    <Teleport to="body">
-      <div v-if="editing && member" class="editor-sheet" role="dialog" :aria-label="`${member.workflow} for ${card.member.name}`" data-test="workflow-member-editor">
+    <Teleport :to="sheetPlace">
+      <div v-if="editing && member" class="editor-sheet" :class="{ 'in-place': sheetPlace !== 'body' }" role="dialog" :aria-label="`${member.workflow} for ${card.member.name}`" data-test="workflow-member-editor">
         <WorkflowEditor :api="api" :teams="editTeams" :workflow="{ id: member.workflowId, key: member.workflow }" :member-id="member.memberId"
           :back-label="`← ${card.member.name}`" @close="closeEditor" @saved="refresh" />
       </div>
@@ -179,10 +183,12 @@ const triggerLabel = (t: string) => (t.startsWith('trigger:') ? `trigger ${t.sli
 .title strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; }
 .title .small-btn { margin-left: auto; }
 .title .edit ~ .small-btn { margin-left: 0; }
-/* The sheet starts below the window's own title bar, which stays free to drag the window and keeps its controls; and
-   it is no part of the drag area, so a click on its top row (the back link, Check, Save) reaches it. */
+/* The sheet fills the page's area (.in-place). On its own it covers the window from below the window's title bar,
+   which stays free to drag the window and keeps its controls; it is no part of the drag area, so a click on its top
+   row (the back link, Check, Save) reaches it. */
 .editor-sheet { position: fixed; inset: 0; top: calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px)); -webkit-app-region: no-drag; z-index: 50; background: var(--surface); padding: 12px 16px; overflow: auto; box-sizing: border-box;
   display: flex; flex-direction: column; }
+.editor-sheet.in-place { position: absolute; inset: 0; z-index: 8; }
 .trig { border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; background: var(--chip); color: var(--ok); font: inherit; font-size: 11.5px; }
 .trig:hover { text-decoration: underline; }
 .trig .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: trig-pulse 1.6s ease-in-out infinite; }

@@ -586,7 +586,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       </div>
 
       <div class="content">
-      <div class="place">
+      <div id="app-place" class="place">
         <ConciergeView v-if="view === 'concierge'" :conversation-id="conversationId" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded"
           :default-cli="defaultCli" :focus-team-id="focusTeamId" :api="api" :draft="conciergeDraft" @drafted="conciergeDraft = null"
           @opened="conversationId = $event; loadConversations()" @changed="loadConversations" />
@@ -673,7 +673,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 .own-bar.mac :deep(.brand .logo) { display: none; }
 .own-bar.mac.collapsed :deep(.rail) { padding-top: 34px; } /* the traffic lights sit over the rail's top */
 .content { flex: 1; min-height: 0; display: flex; }
-.place { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.place { flex: 1; min-width: 0; min-height: 0; overflow: hidden; position: relative; } /* relative: a sheet over the page (a member's workflow designer) fills it */
 .teams-place { height: 100%; overflow: auto; padding: 4px 24px 24px; }
 .team-grid-wrap { max-width: none; }
 .small { font-size: 12.5px; }
