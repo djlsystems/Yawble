@@ -432,6 +432,8 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
 - It builds workflows from a description and sets them up: it adds the workflow member, turns its trigger on
   (`workflow_trigger_set`) and allows one API action a step needs (`integration_action_allow`), each after your yes in
   the window (see [Workflows](#workflows)).
+- It builds scripts with you: asked for something a team repeats, it proposes a script, creates it on that team with
+  unsaved files, checks and test-runs it, and asks before it saves it (see [Scripts](#scripts)).
 
 ## Goals
 
@@ -1042,8 +1044,27 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
     second one is made.
 - A script's files and network are plain Node.js, under the team's folders and its network allow list.
-- Only you change, save or delete a script, from the window. Agents, the Concierge and a Visitor on the Cloud
-  Link cannot; a Visitor can read scripts and their runs.
+- You change, save and delete scripts, from the window. A team's agents and a Visitor on the Cloud Link cannot; a
+  Visitor can read scripts and their runs. The Concierge and a paired program change a script only through their
+  script tools.
+- **The Concierge's script tools** work on any team's scripts, by team and script name:
+  - It reads at any time: `scripts_list` (every team's scripts or one team's, with saved or not, running or not and
+    the last run), `script_get` (`script.json` as the app reads it, the file list and the text of the files asked for,
+    at most 60,000 characters a call), `script_runs`, `script_run_get` (a run's status, reason, result and the last
+    lines of its output) and `script_check` (what a save would refuse, with file and line).
+  - When you ask from the window on this computer, it writes and deletes working files (`script_write`) and Test runs
+    them (`script_test_run`, with a sample trigger input, setting values for that run and made-up tell replies). These
+    need no yes: working files run only in a Test run or your own Run.
+  - These wait for your yes to the exact plan, in a later message: `script_create` (a new script of a team, with
+    unsaved files), `script_save` (checks the working files and saves them as the version triggers, tells and agents
+    run), `script_run` (a live run of the saved version), `script_trigger_set` (a trigger aimed at the script; turning
+    one off needs no yes) and `script_settings_set` (setting values, timeout, most tells per run). A yes to a save
+    holds only for the files as they were shown: files changed since are shown again.
+  - A version saved this way is listed in the script's versions as saved by the Concierge, with who said yes.
+  - `script_test_run` and `script_run` wait up to three minutes for the run; a run still going is read with
+    `script_run_get`.
+  - It has no tool to delete a script or to answer a Manager's proposal. Over the Cloud Link, and in a review it
+    starts on its own, it only reads.
 - **A team's agents run its scripts.** Every run of a team is told of the team's saved scripts. An agent lists them
   with `scripts_list` and runs one with `script_run` (a name and, when the script takes one, an input): it gets the
   run's outcome, its result and the last lines of its output in one tool call, and `script_result` reads a run that
@@ -1076,6 +1097,10 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - Paired programs are listed and revoked in Settings > Companion.
 - A paired program has the Concierge's workflow tools, `workflow_trigger_set` and `integration_action_allow` among them,
   with the same yes in the window (see [Workflows](#workflows)).
+- A paired program has the Concierge's script tools (see [Scripts](#scripts)): the reads at `read`, `script_write` and
+  `script_test_run` at `act`, and `script_create`, `script_save`, `script_run`, `script_trigger_set` and
+  `script_settings_set` at `destructive`, each as a request you approve in the window. A save you approve after the
+  files changed becomes a new request.
 - Setup is in the [README](../README.md).
 
 ## Updates
