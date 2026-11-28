@@ -990,6 +990,61 @@ masked in the log and never reaches an agent. See
   - The tool's answer is the outcome (done, declined or refused); the Concierge tells you what it said and does not
     ask again in a loop.
 
+## Scripts
+
+A script is a folder of JavaScript files that belongs to one team and is a member of it. Node.js runs it inside that
+team's sandbox, under the same policy as the team's agents. If the steps are known and repeat, make it a script; if it
+needs judgment, give it to an agent. A script can ask an agent for the part that needs judgment.
+
+- **Node.js** is your own install (version 22 or later), like git. A run without it fails with that reason; the
+  Scripts page and the editor work without it.
+- **The Scripts page** (sidebar) lists every team's scripts with how the last run went. **New script** asks for the
+  team and a name, and makes a script with a starter `main.js` you can run at once.
+- **A script's tile** on its team's page shows its last run and opens it on the Scripts page.
+- **The editor**: the script's files on the left, the open file in the middle, the run's output below it.
+  - What you type is written to the script's working files as you go.
+  - **Save** checks the files and saves them as a version. It refuses a JavaScript file that does not parse, a
+    `script.json` that does not read, a main file that is not there and an integration the team does not have, each
+    with a link to its file and line. Every version records who saved it and from where.
+  - **Run** runs the working files for real. **Test run** runs them with tells and changing integration calls
+    simulated; what the script itself writes to files is written for real. **Stop** ends a going run.
+  - The output arrives as the script prints. A failed run names its error, with a link to the file and line.
+- **What runs a script**: a trigger aimed at it, a tell to it, or you from the editor. A trigger or a tell runs the
+  last saved version, never the working files, and nothing until the script is saved once.
+- **One run at a time** per script. A trigger that fires while it runs is recorded as skipped; a folder trigger's
+  changes are kept and run as one run when the going run ends. At most four scripts run at once, apart from the
+  agents' run limit.
+- **No timeout** unless the script has one; the time it waits on an agent does not count. No run goes longer than 30
+  days.
+- **After the app restarts**, a run a trigger or a tell started begins again from the top (at most three times in a
+  row); a run from the editor does not. A script keeps its place with saved values.
+- **Three failed runs in a row** put one decision in Needs you.
+- **`script.json`** names the script, its main file (`main.js` unless it says otherwise), the settings it declares
+  and the integrations it calls.
+- **The `yawble` module** is what a script reaches the app through:
+
+  | In a script | What it does |
+  |---|---|
+  | `trigger` | What started the run: its `kind`, and the changed files, the event's item or a tell's text |
+  | `settings` | The script's setting values, with the defaults `script.json` declares |
+  | `saved.get(name, fallback)`, `await saved.set(name, value)` | Values kept between runs; a set is stored at once |
+  | `log(...)` | A line in the run's output |
+  | `await output(value)` | The run's result |
+  | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
+  | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
+  | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web API integrations, under the team's rule for it |
+  | `folders.data`, `folders.documents` | The script's own data folder and the team's documents |
+
+  - `reply` is the shape the agent's answer must have, such as `{ tobacco: 'string', confidence: 'number' }`; the
+    answer is read as JSON and checked, and a mismatch fails the call naming the field.
+  - `attach` takes full paths of files in the team's documents or in folders granted to the script or its team.
+  - A run sends at most 20 tells.
+  - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
+    second one is made.
+- A script's files and network are plain Node.js, under the team's folders and its network allow list.
+- Only you change, save, run or delete a script, from the window. Agents, the Concierge and a Visitor on the Cloud
+  Link cannot; a Visitor can read scripts and their runs.
+
 ## Companion
 
 `yawble-companion` is a small program installed with the app. It lets a program on this computer, such as Claude Code, see and

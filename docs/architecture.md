@@ -269,6 +269,24 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
   guardrail event.
 - Credential failures come from the gateway log, not the exit code, so the card shows the real reason.
 
+## Scripts
+
+- **On disk.** A script is `data/scripts/<team id>/<key>/`, a git repository the core alone makes and uses (no
+  remote). The working files are what the editor writes; a Save is a commit whose author is the saver (`person`,
+  `cloud`), and `scripts.saved_commit` is the version a trigger or a tell runs. The `scripts` table is an index of
+  the folders; `script_runs`, `script_saved` and `script_tells` hold the runs with the last 256 KB of their output,
+  the saved values, and each run's waiting tells.
+- **A run is a launch.** `ScriptRunner` exports the version, and `ScriptLaunch` rides the launcher's probe path: the
+  script member's own layout, effective policy, gateway, run token and compiled request, with only the command line
+  swapped for `node <main>` on a copy of the files in the member's workspace (`.yawble-script/<run key>/`, removed
+  after the run). The `yawble` module is copied to `node_modules/yawble` beside them. The launch has its own wall
+  clock (30 days) in place of the agents' limit, and no idle watchdog.
+- **The module's calls.** The module posts JSON-RPC to `bus.yawble.internal/mcp` through the run's proxy with the run
+  token; `ScriptBus` is that run's bus endpoint. Who is calling is the run, never an argument. A call that waits (a
+  tell with `wait`) is answered `pending` and polled, so no request stays open.
+- **The bus's seams.** A script's member is a member of kind `script`. `MemberHosts` and `MemberRuns` route a
+  trigger's fire and a tell by member kind to the script runner or the workflow runner.
+
 ## Team repositories and git
 
 - **Team repository.** Each team has a local repository on the host (one the app creates, or a folder the person
