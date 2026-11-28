@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Yawble.Core.Concierge;
 using Yawble.Core.Goals;
+using Yawble.Core.Scripts;
 using Yawble.Core.Workflows;
 
 namespace Yawble.Core.Companion;
@@ -20,6 +21,7 @@ public static class CompanionTools
         "backups_list", "request_status", "request_cancel", "host_task_list", "host_task_status",
         WorkflowTools.SchemasList, WorkflowTools.SchemaGet, WorkflowTools.WorkflowsList, WorkflowTools.WorkflowGet, WorkflowTools.WorkflowCheck, WorkflowTools.WorkflowRuns, WorkflowTools.WorkflowRun,
         GoalTools.GoalsList,
+        .. ScriptChatTools.Reads,
     ];
 
     public static readonly IReadOnlyList<string> Act =
@@ -29,6 +31,8 @@ public static class CompanionTools
         // workflow_test_run here is a dry run; a live run (dry_run false) needs the destructive level (LevelOf).
         WorkflowTools.SchemaSave, WorkflowTools.WorkflowSave, WorkflowTools.WorkflowTestRun,
         GoalTools.GoalSave, GoalTools.DeliverableGoalSet,
+        // A script's working files and a Test run of them: nothing runs working files unattended.
+        .. ScriptChatTools.Changes,
     ];
 
     public static readonly IReadOnlyList<string> Destructive =
@@ -40,6 +44,9 @@ public static class CompanionTools
         WorkflowTools.WorkflowTriggerSet, WorkflowTools.IntegrationActionAllow,
         // Deleting a goal: its own first call shows what it does (SelfConfirming); the window approves.
         GoalTools.GoalDelete,
+        // Creating a script, saving one, a live run, turning its trigger on and its settings: a request the window approves
+        // (CompanionService.ScriptCallAsync).
+        .. ScriptChatTools.NeedYes,
     ];
 
     /// <summary>The destructive tools whose own first call shows the exact list and issues a token (ConciergeActions' confirm flow).</summary>
@@ -116,7 +123,7 @@ public static class CompanionTools
                         ? " A live run (dry_run false) really sends and writes through the bound integrations; the first live run of a workflow on a team " + ApprovalNote
                         : " This client may only dry-run (a live run needs the destructive level).");
             }
-            if (name == WorkflowTools.WorkflowTriggerSet)
+            if (name is WorkflowTools.WorkflowTriggerSet or ScriptChatTools.ScriptTriggerSet)
             {
                 // Only turning a trigger on is approved in the window; turning one off runs at once.
                 copy["description"] = WithoutYesSentences(copy["description"]!.GetValue<string>()) +
