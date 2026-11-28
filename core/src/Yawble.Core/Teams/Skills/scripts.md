@@ -30,6 +30,21 @@ checks again, a trigger that wakes an agent only to find nothing to do.
 ## Who does what
 
 - The person creates, changes, saves and deletes scripts, on the Scripts page.
+- The Concierge works on any team's scripts with its script tools, for the person:
+  - It reads at any time: `scripts_list`, `script_get` (script.json, the file list, the text of the files asked for),
+    `script_runs`, `script_run_get` and `script_check` (what a save would refuse, with file and line).
+  - When the person asks at this computer, it writes and deletes working files (`script_write`) and Test runs them
+    (`script_test_run`, with a sample trigger input, setting values and made-up tell replies). Working files run only
+    in a Test run or the person's own Run, so these need no yes.
+  - With the person's yes to the exact plan, it creates a script with unsaved working files (`script_create`), saves
+    the working files as the version that triggers, tells and agents run (`script_save`), runs the saved version live
+    (`script_run`), turns on a trigger of the script (`script_trigger_set`) and sets its setting values, timeout and
+    most tells per run (`script_settings_set`). A version it saves is recorded as saved by the Concierge, with who
+    said yes.
+  - The order: create, check, Test run, then ask before saving. After creating a script it tells the person the
+    script is on the Scripts page.
+  - It does not delete a script or answer a Manager's proposal, and over the Cloud Link or in a turn the person did
+    not start it only reads.
 - Every agent of a team runs that team's saved scripts: `scripts_list`, then `script_run` (and `script_result` for a
   run that was still going).
 - The Manager proposes a script with `script_propose`: a name, what it would do, the repeated work it replaces, what
