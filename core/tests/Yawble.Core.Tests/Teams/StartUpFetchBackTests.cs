@@ -186,7 +186,7 @@ public class StartUpFetchBackTests
         Commit(checkout, "a.txt", "a");
         Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
         var landed = f.Repos.Row(ada.Id)!.FetchedSha;
-        // A commit the app refuses to bring in: it stays at the staging ref, and the branch stays where it was.
+        // A commit the app refuses to bring in: it stays at the staging ref, and the branch does not move.
         File.WriteAllText(Path.Combine(checkout.ClonePath, "b.txt"), "b");
         AgentGit.Ok(checkout, "add", "b.txt");
         AgentGit.Ok(checkout, "commit", "-q", "-m", "b\n\nCo-Authored-By: Claude <noreply@anthropic.com>");
@@ -211,7 +211,7 @@ public class StartUpFetchBackTests
         var checkout = await f.Repos.PrepareAsync(ada, Ct);
         Commit(checkout, "a.txt", "a");
         Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
-        // A later fetch-back failed (the .git was a link for a while, say) and left its error on the clone's row.
+        // A later fetch-back fails (the .git is out of place for a while) and leaves its error on the clone's row.
         var gitDir = Path.Combine(checkout.ClonePath, ".git");
         Directory.Move(gitDir, gitDir + ".aside");
         Assert.NotNull((await f.Repos.FetchBackAsync(ada, Ct)).Error);

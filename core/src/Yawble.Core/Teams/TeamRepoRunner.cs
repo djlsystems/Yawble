@@ -18,7 +18,7 @@ public sealed class TeamRepoRunner(IAgentRunner inner, TeamRepos repos, Action<s
 
     public async Task<RunResult> RunAsync(RunContext run, CancellationToken ct)
     {
-        // A member the start-up fetch-back left out (its team was archived then) gets its git check and fetch-back
+        // A member the start-up fetch-back left out (its team is archived at start-up) gets its git check and fetch-back
         // first: nothing below works on a clone that is unchecked or holds work the team repository lacks.
         await repos.FetchBackHeldAsync(run.Member, ct);
         // A deliverable's first run (its root instruction): bring the team's branches up to the base first, on the host. A

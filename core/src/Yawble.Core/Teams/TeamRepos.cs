@@ -925,7 +925,7 @@ public sealed partial class TeamRepos
     }
 
     /// <summary>
-    /// Before a run of a member the start-up fetch-back left out (its team was archived then): the git check and the
+    /// Before a run of a member the start-up fetch-back left out (its team is archived at start-up): the git check and the
     /// fetch-back it did not get, so no run starts in a clone that is unchecked or holds work the team repository lacks.
     /// Does nothing for any other member. A failure is logged, as at start-up, and the member stays held when the
     /// call is cancelled.

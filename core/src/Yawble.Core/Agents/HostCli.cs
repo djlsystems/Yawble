@@ -5,7 +5,7 @@ namespace Yawble.Core.Agents;
 public static class HostCli
 {
     /// <summary>The detected CLI's real program, or null when it is not installed. Detects that CLI
-    /// only, now (no cache): the other CLIs are not probed.</summary>
+    /// only, at each call (no cache): the other CLIs are not probed.</summary>
     public static string? Path(ICliDetector clis, string cliId)
     {
         var one = Task.Run(() => clis.DetectOneAsync(cliId, CancellationToken.None)).GetAwaiter().GetResult();
