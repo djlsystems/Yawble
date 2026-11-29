@@ -110,7 +110,15 @@ public sealed class LogRpc(LogService logs, LogTail? tail = null)
         return new LogQuery(
             Required(p, "source"), Text(p, "team"), Text(p, "member"), Text(p, "from"), Text(p, "to"), Text(p, "text"), filters,
             Text(p, "sort"), p?["descending"]?.GetValue<bool>() ?? true, p?["offset"]?.GetValue<int>() ?? 0,
-            p?["limit"]?.GetValue<int>() ?? 100, Text(p, "asOf"), Bool(p, "app"), QueryLevel(p));
+            p?["limit"]?.GetValue<int>() ?? 100, Text(p, "asOf"), Bool(p, "app"), QueryLevel(p), Text(p, "after"), QueryPart(p));
+    }
+
+    /// <summary>logs.query's part: absent the page and its total, "rows" the page alone, "total" the total alone.</summary>
+    private static string? QueryPart(JsonObject? p)
+    {
+        var part = Text(p, "part");
+        if (part is null or LogQuery.RowsOnly or LogQuery.TotalOnly) return part;
+        throw new ArgumentException("part is \"rows\" (the page, without counting the list) or \"total\" (the count alone)");
     }
 
     /// <summary>logs.query's level: "default" (every level but debug; also when absent), "all", or one level.</summary>
