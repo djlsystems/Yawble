@@ -21,8 +21,13 @@ const props = defineProps<{
   agentsLoaded?: boolean;
   /** A message to send as soon as the chat is read (a new script made from its description). */
   first?: string | null;
-  /** What the designer does before a message goes: it writes what is typed to the working files. */
-  beforeSend?: () => Promise<void>;
+  /** What the designer does before a message goes: it writes what is typed to the working files. False: the message is not sent. */
+  beforeSend?: () => Promise<boolean | void>;
+  /**
+   * Why no message can go now, in a line shown above the box (the editor holds typing that is not written and the file
+   * changed: the person chooses first, or the turn's end would drop the typing). Null: a message can go.
+   */
+  blocked?: string | null;
 }>();
 const emit = defineEmits<{
   /** A turn started or ended: the editor is read-only meanwhile. */
@@ -74,11 +79,12 @@ async function load() {
 
 async function send(message: string) {
   const say = message.trim();
-  if (!say || running.value) return;
+  if (!say || running.value || props.blocked) return;
   await busy.run('send', async () => {
     error.value = null;
     try {
-      await props.beforeSend?.();
+      // The designer may find only now that the file changed under the typing: nothing is sent, and its line says why.
+      if ((await props.beforeSend?.()) === false) return;
       pending.value = say;
       turn.value = { scriptId: props.script.id, state: 'running', text: '', tools: [], error: null };
       emit('working', true);
@@ -202,10 +208,11 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
       </div>
     </div>
     <p v-if="error" class="bad small" data-test="script-code-error">{{ error }}</p>
+    <p v-if="blocked && !running" class="blocked small" role="status" data-test="script-code-blocked">{{ blocked }}</p>
     <form class="composer" data-test="script-code-composer" @submit.prevent="send(text)">
       <textarea v-model="text" v-change rows="2" placeholder="Ask the code concierge…" data-test="script-code-text" aria-label="A message to the code concierge" :disabled="running" @keydown="key" />
       <button v-if="running" v-change type="button" data-test="script-code-stop" :disabled="busy.is('stop')" title="Stop this turn" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
-      <button v-else v-change class="primary" type="submit" data-test="script-code-send" :disabled="!text.trim() || busy.is('send')" title="Send (Enter)">Send</button>
+      <button v-else v-change class="primary" type="submit" data-test="script-code-send" :disabled="!text.trim() || busy.is('send') || !!blocked" :title="blocked ?? 'Send (Enter)'">Send</button>
     </form>
   </section>
 </template>
@@ -246,6 +253,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
 .muted { color: var(--muted); }
 .small { font-size: 12px; margin: 0; }
 .bad { color: var(--bad); }
+.blocked { color: var(--warn-ink); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: 6px; padding: 4px 8px; }
 @media (max-width: 759.98px) {
   .head button, .head select, .composer button, .undo { min-height: 44px; min-width: 44px; }
 }

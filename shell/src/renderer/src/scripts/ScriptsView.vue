@@ -167,6 +167,16 @@ const codeWorking = ref(false);
 /** A new script's description, for the code concierge to build it from. */
 const firstMessage = ref<string | null>(null);
 
+/** Why the code concierge takes no message now: a changed file waits for the person's choice (a turn's end reads the files again and would drop the typing). */
+const codeBlocked = computed(() => (conflict.value ? `Choose Reload the file or Overwrite it first: ${conflict.value.path} changed under what you typed.` : null));
+
+/** Before a message to the code concierge goes: what is typed is written. False when a changed file waits for the person's choice: nothing is sent. */
+async function beforeCodeSend(): Promise<boolean> {
+  if (undecided()) return false;
+  await flushWrite();
+  return !undecided();
+}
+
 /** The files changed under the editor (a turn ended or was undone): the list and the open file are read again. */
 async function filesChanged() {
   if (!open.value) return;
@@ -759,7 +769,7 @@ const when = (iso: string | null) => {
         </div>
         <div v-show="phone ? pane === 'code' : codeShown" class="side right">
           <ScriptCodePane :api="api" :script="open" :agents="agents ?? []" :agents-loaded="agentsLoaded" :first="firstMessage"
-            :before-send="flushWrite" @working="(on) => (codeWorking = on)" @changed="filesChanged" @open="(path) => pick(path)" @hide="showCode(false); pane = 'editor'"
+            :before-send="beforeCodeSend" :blocked="codeBlocked" @working="(on) => (codeWorking = on)" @changed="filesChanged" @open="(path) => pick(path)" @hide="showCode(false); pane = 'editor'"
             @first-sent="firstMessage = null" />
           <TileGrip v-if="!phone" axis="w" reverse :store="codePaneStore" />
         </div>
