@@ -920,7 +920,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - **History** lists the saved versions, newest first: when, who saved it and from where (at this computer, or from
     the cloud view), and which files changed. **Restore** asks first, then puts the working files back as that
     version. It changes the working files only: the saved version stays what runs until you press Save.
-  - **Run** runs the working files for real. **Stop** ends a going run.
+  - **Run** runs the working files for real. **Stop** ends a going run. The first time a script is run for real,
+    Run asks once and says it plainly: every tell is sent and every integration call happens. Once the script ran
+    for real (from the designer, a trigger or a tell), Run starts at once. A Test run never asks and does not count.
   - **Test run** first asks what to run it on: a sample of what starts it (you, a folder change with file names, a
     tell with its text, a timed trigger, or your own JSON), setting values for this run only, and a made-up reply for
     each agent of the team. Tells and integration calls that change something are simulated; what the script itself

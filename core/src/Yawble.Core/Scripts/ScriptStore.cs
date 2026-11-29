@@ -127,6 +127,10 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
         ? Runs($"SELECT {RunColumns} FROM script_runs WHERE script_id = $a ORDER BY id DESC LIMIT $b", ("$a", s), ("$b", limit))
         : Runs($"SELECT {RunColumns} FROM script_runs ORDER BY id DESC LIMIT $a", ("$a", limit));
 
+    /// <summary>Whether the script ever ran for real: a run that was not a Test run and was not skipped, whoever started it.</summary>
+    public bool HasLiveRun(long scriptId) =>
+        Scalar<long>("SELECT COUNT(*) FROM script_runs WHERE script_id = $a AND test = 0 AND status <> 'skipped';", ("$a", scriptId)) > 0;
+
     public IReadOnlyList<ScriptRunRow> RunningRuns() => Runs($"SELECT {RunColumns} FROM script_runs WHERE status = 'running' ORDER BY id");
 
     /// <summary>How many of the script's latest runs failed or timed out in a row. Test runs, skipped and stopped runs do not count either way.</summary>

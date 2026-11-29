@@ -320,6 +320,8 @@ public sealed class ScriptsRpc
         json["files"] = new JsonArray([.. _folders.Files(s.TeamId, s.Key).Select(f => (JsonNode?)new JsonObject { ["path"] = f.Path, ["size"] = f.Size, ["folder"] = f.Folder })]);
         json["unsaved"] = await _folders.HasUnsavedAsync(s.TeamId, s.Key, ct);
         json["settings"] = _store.Settings(s.MemberId);
+        // False until the script ran for real once: the designer asks before that first Run.
+        json["ranLive"] = _store.HasLiveRun(s.Id);
         try
         {
             var manifest = ScriptManifest.Parse(_folders.Read(s.TeamId, s.Key, ScriptManifest.File));

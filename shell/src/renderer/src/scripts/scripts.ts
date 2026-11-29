@@ -41,6 +41,8 @@ export interface ScriptManifest {
 
 export interface ScriptDetail extends ScriptSummary {
   files: ScriptFileEntry[]; unsaved: boolean; settings: Record<string, unknown>;
+  /** False until the script ran for real once (a Test run does not count): the designer asks before that first Run. */
+  ranLive?: boolean;
   manifest?: ScriptManifest;
   manifestProblem?: string;
 }

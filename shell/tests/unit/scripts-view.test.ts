@@ -24,7 +24,9 @@ function fake() {
     saved: true, savedCommit: 'abc', timeoutMin: null, maxTells: 20, updatedAt: '', running: false, lastRun: null,
   };
   const runs: ScriptRun[] = [];
-  const state = { declared: [] as ScriptSetting[], stored: {} as Record<string, unknown>, copy: { saved: true, problems: [] as { message: string }[] } };
+  const state = { declared: [] as ScriptSetting[], stored: {} as Record<string, unknown>, copy: { saved: true, problems: [] as { message: string }[] },
+    /** Whether the script ever ran for real, as scripts.get says it. */
+    ranLive: true };
   let unsaved = false;
   let saveProblems: { message: string; file: string | null; line: number | null }[] = [];
   const api = {
@@ -35,7 +37,7 @@ function fake() {
         case 'scripts.starters': return [{ id: 'blank', name: 'Blank', description: 'A few lines.' }, { id: 'watch-folder', name: 'Watch a folder', description: 'Handles new files.' }];
         case 'scripts.create': return { ...script, id: 10, name: params.name, saved: false };
         case 'scripts.import': return { ...script, id: 11, name: 'Imported', saved: false };
-        case 'scripts.get': return { ...script, id: params.id, unsaved, settings: state.stored, manifest: { name: 'Logger', description: '', main: 'main.js', settings: state.declared },
+        case 'scripts.get': return { ...script, id: params.id, unsaved, ranLive: state.ranLive, settings: state.stored, manifest: { name: 'Logger', description: '', main: 'main.js', settings: state.declared },
           files: [...[...folders].map((p) => ({ path: p, size: 0, folder: true })), ...Object.keys(files).map((p) => ({ path: p, size: files[p]!.length, folder: false }))]
             .sort((a, b) => a.path.localeCompare(b.path)) };
         case 'scripts.read': return { path: params.path, text: files[params.path] };
@@ -63,6 +65,7 @@ function fake() {
           const run: ScriptRun = { id: 500 + runs.length, scriptId: 9, startedBy: params.test ? 'test' : 'person', status: 'running', exitCode: null, reason: null,
             commit: null, test: !!params.test, working: true, restarts: 0, startedAt: '2026-11-28T10:00:00Z', endedAt: null, log: '' };
           runs.unshift(run);
+          if (!params.test) state.ranLive = true;
           return { started: true, runId: run.id, reason: null };
         }
         case 'scripts.runs': return runs;
@@ -330,6 +333,54 @@ describe('the Scripts page', () => {
     await flushPromises();
     expect(w.find('[data-test=script-problems]').exists()).toBe(false);
     expect(w.get('[data-test=script-note]').text()).toContain('Saved.');
+  });
+
+  it('the first Run for real of a script asks once, in plain words; Cancel runs nothing, and later runs do not ask', async () => {
+    const f = fake();
+    f.state.ranLive = false;
+    const { w } = await opened(f);
+    await w.get('[data-test=script-run]').trigger('click');
+    await flushPromises();
+    expect(f.of('scripts.run')).toHaveLength(0);
+    const asked = confirmState.value!;
+    expect(asked.message).toContain('Run Logger for real?');
+    expect(asked.message).toContain('every tell it sends is sent to the agents, and every integration call it makes happens');
+    expect(asked.okLabel).toBe('Run for real');
+    await answer(false);
+    expect(f.of('scripts.run')).toHaveLength(0);
+
+    await w.get('[data-test=script-run]').trigger('click');
+    await flushPromises();
+    await answer(true);
+    expect(f.of('scripts.run').map((c) => c.params)).toEqual([{ id: 9, test: false }]);
+
+    // It ran for real once: Run starts at once from now on, here and after the script is opened again.
+    f.runs[0]!.status = 'succeeded';
+    f.push('scripts.runChanged', { ...f.runs[0] });
+    await flushPromises();
+    await w.get('[data-test=script-run]').trigger('click');
+    await flushPromises();
+    expect(confirmState.value).toBeNull();
+    expect(f.of('scripts.run')).toHaveLength(2);
+  });
+
+  it('a Test run never asks, and does not count as the first real run', async () => {
+    const f = fake();
+    f.state.ranLive = false;
+    const { w } = await opened(f);
+    await w.get('[data-test=script-test-run]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=script-test-start]').trigger('click');
+    await flushPromises();
+    expect(confirmState.value).toBeNull();
+    expect(f.of('scripts.run').map((c) => c.params.test)).toEqual([true]);
+    f.runs[0]!.status = 'succeeded';
+    f.push('scripts.runChanged', { ...f.runs[0] });
+    await flushPromises();
+    await w.get('[data-test=script-run]').trigger('click');
+    await flushPromises();
+    expect(confirmState.value?.okLabel).toBe('Run for real');
+    await answer(false);
   });
 
   it('Run starts a run of the working files and shows its output as it is pushed; Stop is for a going run', async () => {

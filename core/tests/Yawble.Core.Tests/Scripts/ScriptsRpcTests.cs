@@ -147,6 +147,29 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AScriptSaysWhetherItEverRanForReal_ATestRunAndASkippedRunDoNotCount()
+    {
+        var id = await NewScript();
+        async Task<bool> RanLive() => (await Call("scripts.get", new JsonObject { ["id"] = id }))["ranLive"]!.GetValue<bool>();
+        Assert.False(await RanLive());
+
+        await Call("scripts.run", new JsonObject { ["id"] = id, ["test"] = true });
+        await _runner.WhenIdleAsync();
+        Assert.False(await RanLive());
+        Assert.False(_store.HasLiveRun(id));
+
+        // A run that was skipped never ran: it does not count either.
+        var skipped = _store.StartRun(id, "trigger:1", null, null, test: false, working: false);
+        _store.EndRun(skipped, ScriptRunStatus.Skipped, null, "it was already running");
+        Assert.False(_store.HasLiveRun(id));
+
+        await Call("scripts.run", new JsonObject { ["id"] = id });
+        Assert.True(await RanLive()); // from the moment it starts
+        await _runner.WhenIdleAsync();
+        Assert.True(await RanLive());
+    }
+
+    [Fact]
     public async Task Save_RefusesWhatDoesNotCheck_ThenSavesAVersion_WithWhoSavedIt()
     {
         var id = await NewScript();

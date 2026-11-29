@@ -509,12 +509,28 @@ const start = (test: TestRunStart | null) => busy.run('run', async () => {
     await flushWrite();
     const r = await api.call<{ started: boolean; runId: number | null; reason: string | null }>('scripts.run', { id: open.value.id, test: !!test, ...(test ?? {}) });
     dialog.value = null;
+    if (!test && r.started && open.value) open.value.ranLive = true;
     if (r.runId != null) { run.value = null; log.value = ''; await showRun(r.runId); }
     if (!r.started && r.reason) note.value = r.reason;
     pane.value = 'output';
     await loadRuns();
   } catch (e) { error.value = errorText(e); }
 }, test ? 'test' : 'run');
+
+/**
+ * Run in the header. The first run for real of a script asks once, in plain words: nothing is simulated. Once the
+ * script ran for real (from here, a trigger or a tell) Run starts at once.
+ */
+async function runForReal() {
+  const s = open.value;
+  if (!s || busy.is('run') || undecided()) return;
+  if (s.ranLive === false && !(await confirmDialog({
+    message: `Run ${s.name} for real? This is not a Test run: every tell it sends is sent to the agents, and every integration call it makes happens. `
+      + 'Test run simulates those instead. This is asked once, before the first real run of a script.',
+    okLabel: 'Run for real',
+  }))) return;
+  await start(null);
+}
 
 const stop = () => busy.run('stop', async () => {
   if (!run.value) return;
@@ -658,7 +674,7 @@ const when = (iso: string | null) => {
         <span v-else-if="open.unsaved" class="chip" data-test="script-unsaved">unsaved changes</span>
         <span v-if="going" class="chip on" data-test="script-running">running</span>
         <span class="grow" />
-        <button v-change data-test="script-run" title="Run the files as the editor shows them, for real" :disabled="going || busy.is('run')" @click="start(null)"><BusyLabel :busy="busy.is('run', 'run')" text="Starting…">Run</BusyLabel></button>
+        <button v-change data-test="script-run" title="Run the files as the editor shows them, for real" :disabled="going || busy.is('run')" @click="runForReal"><BusyLabel :busy="busy.is('run', 'run')" text="Starting…">Run</BusyLabel></button>
         <button v-change data-test="script-test-run" title="Run them with tells and changing integration calls simulated. What the script itself writes to files or runs as commands is real." :disabled="going || busy.is('run')" @click="show('test')">Test run</button>
         <button v-change data-test="script-stop" :disabled="!going || busy.is('stop')" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
         <button v-if="!phone && !codeShown" data-test="script-code-show" title="Show the code concierge: a chat with an agent that edits this script's files" @click="showCode(true)">Code concierge</button>
