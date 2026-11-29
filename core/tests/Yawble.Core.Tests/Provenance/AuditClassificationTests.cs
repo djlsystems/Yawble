@@ -225,6 +225,7 @@ public class AuditClassificationTests
     }
 
     [Theory]
+    [InlineData("monitor.snapshot")]
     [InlineData("monitor.codeEvents")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]

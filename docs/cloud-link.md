@@ -32,7 +32,8 @@ and who is viewing.
 - The site relays each viewer's calls over that connection. The app answers them with the same handlers as the
   desktop window, after the checks below.
 - While someone is viewing, the app sends its live updates (terminal output, state changes) up the same connection.
-  Each one says the least access a viewer needs to receive it (below).
+  Each one says the least access a viewer needs to receive it (below). A terminal's output goes up only for the
+  terminals a viewer has opened, until nobody is viewing.
 - The computer's id and secret from pairing are kept in the app's data folder. They are never shown.
 - When the connection drops, the app reconnects on its own, waiting a little longer each time (up to 30 seconds).
   The status reads **Not connected (retrying)** meanwhile.
@@ -333,6 +334,13 @@ The event carries the sections that changed, each in full:
   the `level` the tail gives the same entry, and `logs.query` takes `level` (`default`: every level but debug, `all`,
   or one of `error`, `warning`, `info`, `debug`) for each source whose `logs.sources` entry says `levels: true`
   (All activity and Diagnostics).
+- `logs.query` answers one page of a log: `rows`, `asOf` (the time the list is of; send it back with later pages so
+  they are of the same list), `next` (the `offset` of the next page, null at the end) and, for a list newest first by
+  time, `after`: send it back as `after` with the next page's query and the page is read from where the last one
+  ended, however long the log is. A later page asked for by `offset` alone still works. The first page carries
+  `total`, the list's length; for a list longer than 10,000 entries `total` is null and `totalAtLeast` is 10,000.
+  `part: "rows"` asks for the page without counting the list (it still carries `total` when the page is the whole
+  list) and `part: "total"` for the count alone.
 - Each entry that passes the filter is pushed as the event `logs.tailEntry`, carrying one entry. `logs.query` rows
   and `logs.tailEntry` entries are redacted the same way, by the same code as the window's Logs page: known secrets
   and token-shaped text become `[redacted]`.

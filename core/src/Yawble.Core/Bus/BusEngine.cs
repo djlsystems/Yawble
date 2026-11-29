@@ -239,8 +239,13 @@ public sealed partial class BusEngine : IAsyncDisposable
         return m;
     }
 
+    /// <summary>
+    /// The id of the team of this name. One row read; a name the database's own comparison does not match (it folds
+    /// the case of ASCII letters only) is looked for among the members' teams.
+    /// </summary>
     private long TeamId(string team) =>
-        _store.AllMembers().FirstOrDefault(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase))?.TeamId
+        _store.TeamIdOf(team)
+        ?? _store.AllMembers().FirstOrDefault(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase))?.TeamId
         ?? throw new BusRefusal("no_such_team", $"there is no team named '{team}'");
 
     private MemberRef AddMember(long teamId, string name, MemberRole role, string cli, string? givenName = null)
@@ -265,7 +270,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         WithGate(() =>
         {
             var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
-            if (_store.Teams().FirstOrDefault(t => t.Id == target.TeamId) is { Archived: true } archived)
+            if (_store.Team(target.TeamId) is { Archived: true } archived)
                 throw ArchivedRefusal(archived.Name);
             if (causation is { } cause) CheckDepth(cause);
             return Publish(new NewMessage(MessageTypes.Instruction(target), BatchText.InstructionPayload(text, extra), MessageTypes.PersonSource, causation));
@@ -327,7 +332,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     private MemberRef CheckAnswer(string team, string member, long decision)
     {
         var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
-        if (_store.Teams().FirstOrDefault(t => t.Id == target.TeamId) is { Archived: true } archived)
+        if (_store.Team(target.TeamId) is { Archived: true } archived)
             throw ArchivedRefusal(archived.Name);
         CheckDepth(decision);
         if (!_store.OpenDecisions(team).Any(m => m.Seq == decision)) throw new BusRefusal("no_such_decision", AnsweredAlready);
@@ -548,7 +553,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// <summary>True when nothing is running, queued, undelivered or unpumped. For tests and the UI's "idle".</summary>
     public Task<bool> IsQuiescentAsync(CancellationToken ct = default) =>
         WithGate(() => _active.Count == 0 && _sessions.Count == 0 && _sessionWaiters.Count == 0 && _store.Queue().Count == 0 && _store.Pending(started: false).Count == 0
-            && _store.Subscriptions().Keys.All(s => _store.Cursor(s) >= _store.MaxSeq()), ct);
+            && _store.Behind(_store.MaxSeq()).Count == 0, ct);
 
     // ------------------------------------------------------------------ rules
 
@@ -619,12 +624,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                 await WithGate(() =>
                 {
                     if (_stopping) return;
-                    SweepTriggersIfDue();
-                    SweepExpiryIfDue(); // warn about, and expire, open deliverables nobody works
-                    Pump();
-                    if (OfferIdleReminders()) Pump();
-                    Schedule();
-                    TidyLease(_store.Clock.GetUtcNow()); // the 30-minute limit, and a raised heavyWorkAtOnce
+                    Pass();
                 }, _stop.Token);
             }
             catch (OperationCanceledException) when (_stopping)
@@ -648,6 +648,24 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// One pass of the pump, under the gate. With nothing published, nothing waiting and no sweep due it reads the end
+    /// of the log, the cursors behind it, the undelivered rows and the queue: four statements, whatever the number of
+    /// members.
+    /// </summary>
+    private void Pass()
+    {
+        SweepTriggersIfDue();
+        SweepExpiryIfDue(); // warn about, and expire, open deliverables nobody works
+        Pump();
+        if (OfferIdleReminders()) Pump();
+        Schedule();
+        TidyLease(_store.Clock.GetUtcNow()); // the 30-minute limit, and a raised heavyWorkAtOnce
+    }
+
+    /// <summary>Runs one pass of the pump (tests count what a pass reads).</summary>
+    internal Task PumpPassAsync(CancellationToken ct = default) => WithGate(Pass, ct);
+
     private void Signal() => _wake.Writer.TryWrite(true);
 
     private Message Publish(NewMessage message)
@@ -657,23 +675,34 @@ public sealed partial class BusEngine : IAsyncDisposable
         return row;
     }
 
-    /// <summary>Moves every subscriber's cursor to the end of the log, writing its pending deliveries first.</summary>
+    /// <summary>
+    /// Moves every subscriber's cursor to the end of the log, writing its pending deliveries first, in one transaction.
+    /// The subscribers behind the end are read in one statement, the messages they have not seen in one statement per
+    /// distinct cursor position (one, when every cursor stands at the same place), and the cursors move in one
+    /// statement: the cost follows the number of deliveries written, not the number of subscribers.
+    /// </summary>
     private void Pump()
     {
         var end = _store.MaxSeq();
-        foreach (var (subscriber, types) in _store.Subscriptions())
+        var behind = _store.Behind(end);
+        if (behind.Count == 0) return;
+        _store.InTransaction(() =>
         {
-            var position = _store.Cursor(subscriber);
-            if (position >= end) continue;
-            _store.InTransaction(() =>
+            var unseen = new Dictionary<long, IReadOnlyList<Message>>();
+            foreach (var at in behind.GroupBy(b => b.Position))
             {
-                foreach (var message in _store.MessagesAfter(position, end, types))
+                unseen[at.Key] = _store.MessagesAfter(at.Key, end, [.. at.SelectMany(b => b.Types).Distinct(StringComparer.Ordinal)]);
+            }
+            foreach (var subscriber in behind)
+            {
+                var types = subscriber.Types.ToHashSet(StringComparer.Ordinal);
+                foreach (var message in unseen[subscriber.Position])
                 {
-                    if (CanDeliver(subscriber, message)) _store.AddPending(subscriber, message.Seq);
+                    if (types.Contains(message.Type) && CanDeliver(subscriber.Subscriber, message)) _store.AddPending(subscriber.Subscriber, message.Seq);
                 }
-                _store.AdvanceCursor(subscriber, end);
-            });
-        }
+            }
+            _store.AdvanceCursors(end);
+        });
     }
 
     /// <summary>
@@ -695,19 +724,26 @@ public sealed partial class BusEngine : IAsyncDisposable
 
     private void Schedule()
     {
-        EnqueueEligible();
+        // The queue is read once, and once more only when a member joined it.
+        var queue = _store.Queue();
+        if (EnqueueEligible(queue)) queue = _store.Queue();
         var limit = _options.MaxConcurrentAgents();
         // Every sandbox holds a slot: member runs, Manager runs and interactive sessions.
         // A member whose folders a reset is clearing keeps its place in the queue until they are cleared.
-        foreach (var entry in RunScheduler.Admit(SlotsInUse, limit, [.. _store.Queue().Where(q => !_membersResetting.Contains(q.MemberId))]))
+        foreach (var entry in RunScheduler.Admit(SlotsInUse, limit, [.. queue.Where(q => !_membersResetting.Contains(q.MemberId))]))
         {
             if (entry.Kind == QueueKinds.Interactive) AdmitSession(entry);
             else Admit(entry);
         }
     }
 
-    /// <summary>Every member with undelivered work and no run joins the back of the queue, oldest work first.</summary>
-    private void EnqueueEligible()
+    /// <summary>
+    /// Every member with undelivered work and no run joins the back of the queue, oldest work first. True when a member
+    /// joined. <paramref name="queue"/> is the queue as it stands. The undelivered rows carry what is asked of their
+    /// messages, and the members and the held teams are read once each, only when work waits: no statement per row or
+    /// per member, but the insert of a member that joins.
+    /// </summary>
+    private bool EnqueueEligible(IReadOnlyList<BusStore.QueueRow> queue)
     {
         // A member whose only waiting work is retro items comes last, and joins only while nobody else is queued.
         var waiting = _store.Pending(started: false)
@@ -716,11 +752,17 @@ public sealed partial class BusEngine : IAsyncDisposable
             .Select(g => (Group: g, RetroOnly: g.All(IsRetro)))
             .OrderBy(x => x.RetroOnly).ThenBy(x => x.Group.Min(p => p.Seq))
             .ToList();
+        if (waiting.Count == 0) return false;
         var held = _store.HeldTeams();
+        var members = new Dictionary<string, MemberRef>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in _store.AllMembers()) members.TryAdd(m.Qualified, m);
+        var queued = queue.Select(q => q.MemberId).ToHashSet();
+        var joined = false;
         foreach (var (group, retroOnly) in waiting)
         {
-            if (_store.MemberBySubscriber(group.Key) is not { } member) continue;
-            if (retroOnly && _store.Queue().Any(q => q.MemberId != member.Id)) continue;
+            // A subscriber is "<team>/<name>", the team ending at the first '/'.
+            if (!members.TryGetValue(group.Key, out var member) || member.Team.Length != group.Key.IndexOf('/')) continue;
+            if (retroOnly && queued.Any(id => id != member.Id)) continue;
             if (Held(member, held)) continue; // a paused or archived team's work waits where it is
             if (_active.Values.Any(a => a.Context.Member.Id == member.Id)) continue;
             if (HasSession(member.Id)) continue; // its instructions wait while a session is open or queued
@@ -730,8 +772,11 @@ public sealed partial class BusEngine : IAsyncDisposable
                 if (DateTime.UtcNow < until) continue; // a run that could not start waits a moment before it goes again
                 _notStartedUntil.Remove(member.Id);
             }
-            _store.Enqueue(member.Id); // INSERT OR IGNORE: a queued member keeps its place
+            if (!queued.Add(member.Id)) continue; // a queued member keeps its place
+            _store.Enqueue(member.Id);
+            joined = true;
         }
+        return joined;
     }
 
     /// <summary>
@@ -749,13 +794,13 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// before carries none and waits for the sender's active run of the same causation (a run's causation is its first item).
     /// After a restart nothing is active, so every unstarted hand-back is ripe (start-up fetched every branch back).
     /// </summary>
+    /// <remarks>Read from the row alone (<see cref="BusStore.PendingRow"/> carries the message's type, source, cause and named run).</remarks>
     private RunContext? HeldBy(BusStore.PendingRow row)
     {
-        if (_store.Find(row.Seq) is not { } m || m.Type != MessageTypes.Handback) return null;
-        if (Payload(m)?["runId"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<long>(out var runId))
-            return _active.TryGetValue(runId, out var sender) ? sender.Context : null;
+        if (row.Type != MessageTypes.Handback) return null;
+        if (row.HandbackRun is { } runId) return _active.TryGetValue(runId, out var sender) ? sender.Context : null;
         return _active.Values.Select(a => a.Context).FirstOrDefault(c =>
-            c.Causation == m.CausationSeq && string.Equals(c.Member.Qualified, m.Source, StringComparison.OrdinalIgnoreCase));
+            c.Causation == row.Causation && string.Equals(c.Member.Qualified, row.Source, StringComparison.OrdinalIgnoreCase));
     }
 
     private void Admit(BusStore.QueueRow entry)

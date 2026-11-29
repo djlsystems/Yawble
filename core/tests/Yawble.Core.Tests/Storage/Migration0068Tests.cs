@@ -218,7 +218,8 @@ public sealed class Migration0068Tests : IDisposable
             Exec(c, "INSERT INTO run_records (run_key, team, member, cli, kind, backend, started_at) VALUES ('r-new', 'Alpha', 'Ada', 'claude', 'headless', 'x', 'now');");
             Assert.Equal(51L, Scalar("SELECT id FROM run_records WHERE run_key = 'r-new';"));
         }
-        Assert.Equal(indexesBefore, Column("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('members', 'run_records') AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name;"));
+        // The rebuilt tables keep every index they had; run_records has one more, the Logs' index by time (0073).
+        Assert.Equal(indexesBefore.Append("ix_run_records_at").Order(StringComparer.Ordinal), Column("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('members', 'run_records') AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name;"));
 
         // the keys are on and hold: deleting a member takes its trigger and its team's use of the script with it (0071: the script itself stays)
         using (var c = Open())
