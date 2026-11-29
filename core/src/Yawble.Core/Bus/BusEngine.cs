@@ -256,9 +256,12 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// The id of the team of this name. One row read; a name the database's own comparison does not match (it folds
     /// the case of ASCII letters only) is looked for among the members' teams.
     /// </summary>
-    private long TeamId(string team) =>
-        _store.TeamIdOf(team)
-        ?? _store.AllMembers().FirstOrDefault(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase))?.TeamId
+    private long TeamId(string team) => TeamId(_store, team);
+
+    /// <summary><see cref="TeamId(string)"/> from the store given (a screen's read gives its reader).</summary>
+    private static long TeamId(BusStore store, string team) =>
+        store.TeamIdOf(team)
+        ?? store.AllMembers().FirstOrDefault(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase))?.TeamId
         ?? throw new BusRefusal("no_such_team", $"there is no team named '{team}'");
 
     private MemberRef AddMember(long teamId, string name, MemberRole role, string cli, string? givenName = null)
@@ -586,11 +589,14 @@ public sealed partial class BusEngine : IAsyncDisposable
     }
 
     /// <summary>The member a deliverable's root instruction addressed (its owner); null when none was.</summary>
-    private MemberRef? OwnerOf(long correlation)
+    private MemberRef? OwnerOf(long correlation) => OwnerOf(_store, correlation);
+
+    /// <summary><see cref="OwnerOf(long)"/> from the store given (a screen's read gives its reader).</summary>
+    private static MemberRef? OwnerOf(BusStore store, long correlation)
     {
-        var root = _store.Find(correlation);
+        var root = store.Find(correlation);
         if (root is null || !root.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)) return null;
-        return _store.MemberBySubscriber(root.Type[MessageTypes.InstructionPrefix.Length..]);
+        return store.MemberBySubscriber(root.Type[MessageTypes.InstructionPrefix.Length..]);
     }
 
     /// <summary>What still works a deliverable, from the team's runs and pending deliveries (one sentence each).</summary>

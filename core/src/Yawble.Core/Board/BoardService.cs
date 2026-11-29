@@ -168,12 +168,13 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     /// </summary>
     private async Task<JsonNode> ListAsync(string? team, bool cleared, bool includeCleared, CancellationToken ct)
     {
-        var teams = await bus.TeamsAsync(ct);
+        // A screen's read (the board is polled while it is open): the teams, cards and questions are read without the bus gate.
+        var teams = await bus.TeamsForScreenAsync(ct);
         var running = new Dictionary<string, (string State, string? Attention, string? Lease, string? LeaseWhat, int? LeasePosition, long? DecisionId)>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in teams.Where(t => team is null || string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
         {
-            var cards = await bus.AgentCardsAsync(t.Id, ct);
-            var asking = (await bus.OpenDecisionsAsync(t.Name, ct)).Select(m => m.Source[(m.Source.IndexOf('/') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var cards = await bus.AgentCardsForScreenAsync(t.Id, ct);
+            var asking = (await bus.OpenDecisionsForScreenAsync(t.Name, ct)).Select(m => m.Source[(m.Source.IndexOf('/') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var reports = await bus.LatestReportsAsync(t.Name, ct);
             foreach (var c in cards) running[$"{t.Name}/{c.Member.Name}"] = (c.State, Ui.UiRpc.Attention(c, asking, reports), c.Lease, c.LeaseWhat, c.LeasePosition, c.DecisionId);
         }
@@ -406,7 +407,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     {
         var item = ItemOr(id);
         var node = ItemJson(item);
-        var teams = await bus.TeamsAsync(ct);
+        // A screen's read (an open item is polled): the teams and their deliverables are read without the bus gate.
+        var teams = await bus.TeamsForScreenAsync(ct);
         var deliverables = new Dictionary<string, IReadOnlyList<DeliverableSummary>>(StringComparer.OrdinalIgnoreCase);
         var list = new JsonArray();
         foreach (var d in store.Dispatches(id))
@@ -417,7 +419,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             {
                 if (!deliverables.TryGetValue(team.Name, out var known))
                 {
-                    try { known = await bus.DeliverablesAsync(team.Name, 200, ct, time: false); }
+                    try { known = await bus.DeliverablesForScreenAsync(team.Name, 200, ct, time: false); }
                     catch (Exception e) when (e is BusRefusal or ArgumentException or InvalidOperationException) { known = []; }
                     deliverables[team.Name] = known;
                 }

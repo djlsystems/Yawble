@@ -36,20 +36,38 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// A team's deliverables, newest activity first: the newest <paramref name="limit"/>, and every open one however old,
-    /// so an open deliverable nobody is working is never cut off a list (the team's Deliverables, the Concierge, the
-    /// companion's tools and the cloud dashboard all read this).
+    /// so an open deliverable nobody is working is never cut off a list. Under the gate: what the Concierge, the
+    /// companion's tools and the health checks read.
     /// </summary>
     /// <remarks><paramref name="time"/>: with each one's time (from the board); false for readers that do not show it.</remarks>
     public Task<IReadOnlyList<DeliverableSummary>> DeliverablesAsync(string team, int limit = 30, CancellationToken ct = default, bool time = true) =>
-        WithGate<IReadOnlyList<DeliverableSummary>>(() =>
+        WithGate(() =>
         {
-            var teamId = TeamId(team);
-            var newest = Math.Clamp(limit, 1, 200);
-            var all = _store.DeliverablesOf(team, -1);
-            var pending = _store.Pending();
             var now = _store.Clock.GetUtcNow();
-            return all.Where((w, i) => i < newest || !_store.DeliverableEnded(w.Id)).Select(w => Summary(teamId, team, w, pending, now, time)).ToArray();
+            return DeliverablesOf(_store, [.. LiveRuns], r => ActivityOf(r, now), team, limit, now, time);
         }, ct);
+
+    /// <summary>
+    /// A team's deliverables for a screen (bus.deliverables: the team's Deliverables, the Monitor, the expiry notes; the
+    /// backlog's item; the cloud dashboard's summary): the same list, read without the gate.
+    /// </summary>
+    public Task<IReadOnlyList<DeliverableSummary>> DeliverablesForScreenAsync(string team, int limit = 30, CancellationToken ct = default, bool time = true) =>
+        ReadAsync((store, view) =>
+        {
+            var now = store.Clock.GetUtcNow();
+            return DeliverablesOf(store, view.Runs, r => view.ActivityOf(r, now), team, limit, now, time);
+        }, ct);
+
+    /// <summary>The list, from the store, the active runs and their quiet stretches given: the bus store and the state now under the gate, or a screen's reader and view.</summary>
+    private IReadOnlyList<DeliverableSummary> DeliverablesOf(BusStore store, IReadOnlyList<RunContext> runs, Func<RunContext, RunActivitySpans> activityOf,
+        string team, int limit, DateTimeOffset now, bool time)
+    {
+        var teamId = TeamId(store, team);
+        var newest = Math.Clamp(limit, 1, 200);
+        var all = store.DeliverablesOf(team, -1);
+        var pending = store.Pending();
+        return all.Where((w, i) => i < newest || !store.DeliverableEnded(w.Id)).Select(w => Summary(store, runs, activityOf, teamId, team, w, pending, now, time)).ToArray();
+    }
 
     /// <summary>
     /// A person closes a deliverable: it ends without being declared complete. Its pending wakes are cancelled; nothing

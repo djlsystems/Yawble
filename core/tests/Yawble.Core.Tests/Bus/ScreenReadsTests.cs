@@ -229,6 +229,110 @@ public class ScreenReadsTests
         done.SetResult(RunResult.Ok);
     }
 
+    /// <summary>
+    /// The board, a team's questions and deliverables, a member's terminal banner and the cloud dashboard's summary: each
+    /// is read again and again while it is shown, and none waits for the gate. (The board's projector has read the log
+    /// up to its end before the gate is held, as it has between two polls with nothing new.)
+    /// </summary>
+    [Fact]
+    public async Task TheBoardTheQuestionsTheTeamsDeliverablesAndTheCloudSummary_Answer_WhileTheGateIsHeld()
+    {
+        await using var rig = await Rig.CreateAsync(ShortWait);
+        var rpc = rig.Rpc();
+        var board = rig.Engine.Board!;
+        var w = rig.Tell("Fix the login bug");
+        var team = (await rig.Engine.TeamsAsync(Ct)).Single();
+        var ada = (await rig.Engine.AllMemberRowsAsync(Ct)).Single(m => m.Name == "Ada");
+        async Task<JsonNode?> Call(string method, object? args = null) =>
+            await rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct).WaitAsync(Wait.DefaultTimeout, Ct);
+        await board.DispatchAsync("board.list", null, Ct);
+        var summary = new AppOrgSummarySource(rig.Engine, board.Store, null, null, null, null, () => null, Start, rig.Clock);
+
+        await rig.WhileTheGateIsHeld(async () =>
+        {
+            var listed = await board.DispatchAsync("board.list", null, Ct).WaitAsync(Wait.DefaultTimeout, Ct);
+            Assert.Equal("Alpha", listed!["teams"]!.AsArray().Single()!["name"]!.GetValue<string>());
+            Assert.Empty((await Call("bus.decisions", new { teamId = team.Id }))!.AsArray());
+            Assert.Equal(w, (await Call("bus.deliverables", new { teamId = team.Id }))!.AsArray().Single()!["id"]!.GetValue<long>());
+            Assert.Equal(ada.Id, (await Call("terminal.banner", new { memberId = ada.Id }))!["memberId"]!.GetValue<long>());
+
+            Assert.Equal("Alpha", (await Answer(rig.Engine.TeamsForScreenAsync(Ct))).Single().Name);
+            Assert.Empty(await Answer(rig.Engine.OpenDecisionsForScreenAsync("Alpha", Ct)));
+            Assert.Empty(await Answer(rig.Engine.ExpiryWarningsForScreenAsync("Alpha", Ct)));
+            Assert.Empty(await Answer(rig.Engine.ScriptMemberIdsForScreenAsync(Ct)));
+            Assert.Equal([w], (await Answer(rig.Engine.DeliverablesForScreenAsync("Alpha", 30, Ct))).Select(d => d.Id));
+
+            var facts = await Answer(summary.ReadAsync(Ct));
+            Assert.Equal(("Alpha", 2), (facts.Teams.Single().Name, facts.Teams.Single().Agents.Count));
+            Assert.Equal([w], facts.Deliverables.Select(d => d.Id));
+            Assert.Equal(4, facts.Computer.SlotsTotal);
+        });
+    }
+
+    /// <summary>
+    /// What those screens read is what the same reads answer under the gate: with a deliverable that waits on the
+    /// person's answer and was warned of its expiry, and another whose owner runs and holds the heavy-work lease.
+    /// </summary>
+    [Fact]
+    public async Task TheScreensTeamsQuestionsAndDeliverables_AreTheOnesReadUnderTheGate()
+    {
+        await using var rig = await Rig.CreateAsync();
+        rig.Rpc(); // with a board: each deliverable carries its time
+        var done = new TaskCompletionSource<RunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runs = 0;
+        rig.Runner.On("Alpha/Ada", async (run, ct) =>
+        {
+            if (Interlocked.Increment(ref runs) == 1)
+            {
+                await run.NeedsDecisionAsync("MIT or Apache?", ct);
+                return RunResult.Ok;
+            }
+            await run.LeaseAsync("acquire", "the full test suite", ct);
+            return await done.Task.WaitAsync(ct);
+        });
+        async Task<bool> Quiet()
+        {
+            await rig.Engine.PumpPassAsync(Ct);
+            return await rig.Engine.IsQuiescentAsync(Ct);
+        }
+
+        // The first deliverable: Ada asks the person and stops; two days on it is warned that it expires tomorrow.
+        var asked = await rig.Engine.PersonTellAsync("Alpha", "Ada", "Pick the licence", ct: Ct);
+        await Wait.UntilAsync(Quiet, "Ada's question, and the team quiet again");
+        rig.Clock.Advance(TimeSpan.FromDays(2) + TimeSpan.FromMinutes(1));
+        await rig.Engine.SweepExpiryAsync(rig.Clock.Now, Ct);
+        // The second: Ada runs it and holds the lease.
+        var running = await rig.Engine.PersonTellAsync("Alpha", "Ada", "Fix the login bug", ct: Ct);
+        await rig.Engine.PumpPassAsync(Ct);
+        await Wait.UntilAsync(async () => (await rig.Engine.LeaseSnapshotAsync(Ct)).Holders.Count == 1, "Ada holds the lease");
+        rig.Clock.Advance(TimeSpan.FromMinutes(3));
+
+        static string Json<T>(T value) => JsonSerializer.Serialize(value);
+        var underTheGate = await rig.Engine.DeliverablesAsync("Alpha", 30, Ct);
+        Assert.Equal([running.Seq, asked.Seq], underTheGate.Select(d => d.Id));
+        Assert.Equal(["Ada is running"], underTheGate[0].Busy);
+        Assert.NotNull(underTheGate[0].Time);
+        Assert.Equal((BusEngine.WarningText(asked.Seq, underTheGate[1].Question!.Value), true), (underTheGate[1].ExpiryWarning, underTheGate[1].ExpiresAt is not null));
+        Assert.Equal(Json(underTheGate), Json(await rig.Engine.DeliverablesForScreenAsync("Alpha", 30, Ct)));
+        Assert.Equal(Json(await rig.Engine.DeliverablesAsync("Alpha", 1, Ct, time: false)), Json(await rig.Engine.DeliverablesForScreenAsync("Alpha", 1, Ct, time: false)));
+
+        var warnings = await rig.Engine.ExpiryWarningsAsync("Alpha", Ct);
+        Assert.Equal([asked.Seq], warnings.Keys);
+        Assert.Equal(Json(warnings), Json(await rig.Engine.ExpiryWarningsForScreenAsync("Alpha", Ct)));
+
+        var questions = await rig.Engine.OpenDecisionsAsync("Alpha", Ct);
+        Assert.Equal(asked.Seq, questions.Single().CorrelationId);
+        Assert.Equal(Json(questions), Json(await rig.Engine.OpenDecisionsForScreenAsync("Alpha", Ct)));
+
+        var teams = await rig.Engine.TeamsAsync(Ct);
+        Assert.Equal((1, 1), (teams.Single().Running, teams.Single().Waiting));
+        Assert.Equal(Json(teams), Json(await rig.Engine.TeamsForScreenAsync(Ct)));
+        Assert.Equal(Json(await rig.Engine.ScriptMemberIdsAsync(Ct)), Json(await rig.Engine.ScriptMemberIdsForScreenAsync(Ct)));
+
+        await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DeliverablesForScreenAsync("Nobody", 30, Ct)); // as under the gate
+        done.SetResult(RunResult.Ok);
+    }
+
     [Fact]
     public async Task TheDeliverablesAndGoalsReads_Answer_WhileTheGateIsHeld()
     {

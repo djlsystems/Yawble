@@ -141,7 +141,7 @@ public sealed class UiRpc(
                 // also given, follows it), and its action, if any, is applied first as Team settings would (teams.localhost).
                 "bus.answer" => await AnswerAsync(Long(p, "teamId"), Long(p, "seq"), OptionIndex(p) is not null ? OptStr(p, "text") ?? "" : Str(p, "text"),
                     ct, Attachments.Read(p), OptionIndex(p)),
-                "bus.deliverables" => S(await bus.DeliverablesAsync(await TeamNameOf(Long(p, "teamId"), ct), (int)(OptLong(p, "limit") ?? 30), ct)),
+                "bus.deliverables" => S(await bus.DeliverablesForScreenAsync(await ScreenTeamNameOf(Long(p, "teamId"), ct), (int)(OptLong(p, "limit") ?? 30), ct)),
                 "bus.closeDeliverable" => S(await bus.CloseDeliverableAsync(await TeamNameOf(Long(p, "teamId"), ct), Long(p, "deliverable"), OptStr(p, "reason"), ct)),
                 "bus.stopDeliverable" => new JsonObject { ["stopped"] = await bus.StopDeliverableAsync(await TeamNameOf(Long(p, "teamId"), ct), Long(p, "deliverable"), ct) },
                 "bus.nudgeDeliverable" => S(await bus.NudgeDeliverableAsync(await TeamNameOf(Long(p, "teamId"), ct), Long(p, "deliverable"), OptStr(p, "note"), ct)),
@@ -972,7 +972,7 @@ public sealed class UiRpc(
         var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
         if (on is { } v) repos.SetSyncsToBase(teamId, v);
         Teams.TeamBehind? behind = null;
-        if ((await bus.TeamsAsync(ct)).FirstOrDefault(t => t.Id == teamId) is { } team)
+        if ((await bus.TeamsForScreenAsync(ct)).FirstOrDefault(t => t.Id == teamId) is { } team)
         {
             try { behind = await repos.BehindBaseAsync(teamId, team.Name, DateTimeOffset.UtcNow, ct); }
             catch (Exception e) when (e is Teams.GitException or IOException or InvalidOperationException) { }
@@ -1376,6 +1376,10 @@ public sealed class UiRpc(
     private async Task<string> TeamNameOf(long teamId, CancellationToken ct) =>
         (await bus.TeamsAsync(ct)).SingleOrDefault(t => t.Id == teamId)?.Name ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
 
+    /// <summary>The same name for a call a screen polls: read without the bus gate.</summary>
+    private async Task<string> ScreenTeamNameOf(long teamId, CancellationToken ct) =>
+        (await bus.TeamsForScreenAsync(ct)).SingleOrDefault(t => t.Id == teamId)?.Name ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
+
     /// <summary>deliverableExtend({ deliverable, teamId? }): the deliverable as the list shows it after the Extend.</summary>
     private async Task<DeliverableSummary> ExtendAsync(JsonObject? p, CancellationToken ct)
     {
@@ -1406,11 +1410,12 @@ public sealed class UiRpc(
 
     private async Task<JsonNode?> DecisionsAsync(long teamId, CancellationToken ct)
     {
-        var team = (await bus.TeamsAsync(ct)).SingleOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
+        // A screen's read (a team's page polls it): nothing of it runs under the bus gate. An answer is checked under it.
+        var team = (await bus.TeamsForScreenAsync(ct)).SingleOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
         // The question a deliverable about to expire waits on carries the warning (its Needs-you line) and when it expires.
-        var warnings = await bus.ExpiryWarningsAsync(team.Name, ct);
+        var warnings = await bus.ExpiryWarningsForScreenAsync(team.Name, ct);
         var list = new JsonArray();
-        foreach (var m in await bus.OpenDecisionsAsync(team.Name, ct))
+        foreach (var m in await bus.OpenDecisionsForScreenAsync(team.Name, ct))
         {
             var ask = DecisionAsk.Read(m.Payload);
             var row = new JsonObject
@@ -1716,9 +1721,11 @@ public sealed class UiRpc(
 
     private async Task<JsonNode?> BannerAsync(long memberId, CancellationToken ct)
     {
-        var member = await MemberAsync(memberId, ct);
-        var merged = Effective(member, await bus.AllMemberRowsAsync(ct));
-        var card = (await bus.AgentCardsAsync(member.TeamId, ct)).Single(c => c.Member.Id == memberId);
+        // A screen's read (a member's terminal window polls it): the member, its team and its card are read without the bus gate.
+        var everyone = await bus.AllMemberRowsForScreenAsync(ct);
+        var member = everyone.SingleOrDefault(m => m.Id == memberId) ?? throw new RpcException("no_such_member", $"there is no member {memberId}");
+        var merged = Effective(member, everyone);
+        var card = (await bus.AgentCardsForScreenAsync(member.TeamId, ct)).Single(c => c.Member.Id == memberId);
         return new JsonObject
         {
             ["memberId"] = memberId,
