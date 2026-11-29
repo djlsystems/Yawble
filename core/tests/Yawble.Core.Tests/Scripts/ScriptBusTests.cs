@@ -12,15 +12,16 @@ public sealed class ScriptBusTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private readonly TempDb _db = new();
     private readonly ScriptStore _store;
-    private readonly ScriptRow _script;
+    private readonly ScriptUse _script;
     private readonly FakeCalls _calls = new();
     private readonly FakeWaits _waits = new();
 
     public ScriptBusTests()
     {
         _store = new ScriptStore(_db.ConnectionString);
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         var team = ScriptTestKit.Team(_db, "ops");
-        _script = _store.Add(team, "logger", "Logger", "", ScriptTestKit.Member(_db, team, "Logger"));
+        _script = ScriptTestKit.Enabled(_store, team, "logger", "Logger", "", ScriptTestKit.Member(_db, team, "Logger"));
     }
 
     public void Dispose() => _db.Dispose();

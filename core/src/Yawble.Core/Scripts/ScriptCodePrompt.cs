@@ -4,7 +4,7 @@ namespace Yawble.Core.Scripts;
 
 /// <summary>
 /// The prompt of one turn of the code concierge. A turn is one headless run, so the prompt carries what the agent
-/// needs: its job, the script and its team's real names, where the scripts skill and the last run's output are (files
+/// needs: its job, the script, the teams that use it and the real names of the team it runs as, where the scripts skill and the last run's output are (files
 /// in its home folder), the chat so far, and the person's new message. It goes on the CLI's command line, so it stays
 /// under <see cref="MaxChars"/>: older messages are dropped first.
 /// </summary>
@@ -19,8 +19,9 @@ public static class ScriptCodePrompt
 
     public const string Role = """
         You are the code concierge of ONE script in the Yawble app. A script is a folder of JavaScript files (ES modules)
-        that belongs to a team and is run by Node.js in that team's sandbox: on a trigger, on a tell, or when an agent
-        or the person runs it. script.json describes it (name, description, main, triggers, input, settings,
+        that stands by itself; teams enable it, and every team that enabled it runs the same saved version, each in its
+        own sandbox with its own setting values, integrations and folders: on a trigger, on a tell, or when an agent of
+        the team or the person runs it. script.json describes it (name, description, main, triggers, input, settings,
         integrations). The person has this script open in the designer and talks to you beside its editor.
 
         Your job is the files. Your working directory holds a copy of the script's working files: build, fix and improve
@@ -37,8 +38,10 @@ public static class ScriptCodePrompt
           script here: the 'yawble' module is not in this folder, and nothing here reaches the team.
         - Keep to this folder. Only files in it are copied back, each at most 1 MB, at most 500 files; a .git folder
           and links are not copied. Do not install packages.
-        - Name only real things: the team's integrations, agent members and host tasks listed below. If the script
-          needs one that is not there, say so in your account instead of inventing a name.
+        - Name only real things: the integrations, agent members and host tasks listed below (those of the team the
+          person runs the script as). If the script needs one that is not there, say so in your account instead of
+          inventing a name. Other teams may use this script too: what differs between teams (a folder, a member's name,
+          an address) belongs in a setting, not in the code.
         - Keep script.json true to the code: its main file exists, its settings and integrations are the ones the code uses.
         - End with a short account in plain markdown, a few lines: what you changed and why, and what the person should
           do next (for example ask the Concierge to test-run it, then Save). No file dumps: the editor shows the files.
@@ -49,7 +52,10 @@ public static class ScriptCodePrompt
     /// <param name="lastRunPath">Where that run's output is for this run.</param>
     /// <param name="paused">One line on the script's paused Debug run, or null when none is paused.</param>
     /// <param name="pausedPath">Where that pause's call stack and values are for this run.</param>
-    public static string Build(ScriptRow script, ScriptTeamNames names, string? skillPath, string? lastRun, string? lastRunPath,
+    /// <param name="runAs">The team the person runs the script as in the designer; null when no team uses it.</param>
+    /// <param name="teams">Every team that uses the script.</param>
+    /// <param name="names">What the <paramref name="runAs"/> team has.</param>
+    public static string Build(ScriptRow script, string? runAs, IReadOnlyList<string> teams, ScriptTeamNames names, string? skillPath, string? lastRun, string? lastRunPath,
         IReadOnlyList<ScriptCodeMessage> history, string? paused = null, string? pausedPath = null)
     {
         var sb = new StringBuilder();
@@ -57,15 +63,20 @@ public static class ScriptCodePrompt
         sb.AppendLine();
         sb.AppendLine("## The script");
         sb.AppendLine($"Name: {script.Name}");
-        sb.AppendLine($"Team: {script.Team}");
+        sb.AppendLine(teams.Count == 0 ? "Used by: no team yet (it is not enabled on any team, so nothing runs it)." : $"Used by: {string.Join(", ", teams)}");
+        if (runAs is not null && teams.Count > 1) sb.AppendLine($"The person runs it as: {runAs}");
         if (script.Description.Length > 0) sb.AppendLine($"What it does: {Clip(script.Description, 600)}");
-        sb.AppendLine(script.SavedCommit is null ? "It has never been saved: nothing runs it yet." : "It has a saved version, which is what triggers, tells and agents run.");
+        sb.AppendLine(script.SavedCommit is null ? "It has never been saved: nothing runs it yet." : "It has a saved version, which is what triggers, tells and agents run, on every team that uses it.");
         sb.AppendLine();
         sb.AppendLine("## The scripts skill");
         sb.AppendLine(skillPath is null ? "(not available in this run)" : $"Read this file first: {skillPath}");
         sb.AppendLine();
-        sb.AppendLine($"## What the team {script.Team} has");
-        sb.AppendLine(Clip($"Integrations: {List(names.Integrations)}\nAgent members: {List(names.Members)}\nHost tasks: {List(names.HostTasks)}", NamesChars));
+        if (runAs is null) sb.AppendLine("## What the team has").AppendLine("No team uses this script yet, so there are no integrations, members or host tasks to name.");
+        else
+        {
+            sb.AppendLine($"## What the team {runAs} has");
+            sb.AppendLine(Clip($"Integrations: {List(names.Integrations)}\nAgent members: {List(names.Members)}\nHost tasks: {List(names.HostTasks)}", NamesChars));
+        }
         sb.AppendLine();
         sb.AppendLine("## The last run from the designer");
         sb.AppendLine(lastRun is null ? "None yet." : lastRun + (lastRunPath is null ? "" : $"\nIts output is in this file: {lastRunPath}"));

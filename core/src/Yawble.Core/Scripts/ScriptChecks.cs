@@ -4,12 +4,19 @@ namespace Yawble.Core.Scripts;
 
 /// <summary>
 /// What a Save refuses: a script.json that does not read, a main file that is not there, a JavaScript file that does
-/// not parse, an integration (a web API or a mailbox) that does not exist. Each problem names its file, and its line when known.
+/// not parse, and for a team an integration (a web API or a mailbox) the team does not have. Each problem names its
+/// file, and its line when known.
 /// </summary>
 public static class ScriptChecks
 {
-    /// <summary>Checks a script's files in <paramref name="folder"/> (a folder of its files, without .git).</summary>
-    public static IReadOnlyList<ScriptProblem> Check(string folder, string team, Func<string, bool> teamHasIntegration)
+    /// <summary>Checks a script's files in <paramref name="folder"/> by themselves: what is wrong for every team, and for none.</summary>
+    public static IReadOnlyList<ScriptProblem> Check(string folder) => Check(folder, null, null);
+
+    /// <summary>
+    /// Checks a script's files in <paramref name="folder"/> (a folder of its files, without .git), and with a team that
+    /// the team has every integration script.json names.
+    /// </summary>
+    public static IReadOnlyList<ScriptProblem> Check(string folder, string? team, Func<string, bool>? teamHasIntegration)
     {
         var problems = new List<ScriptProblem>();
         var manifestPath = Path.Combine(folder, ScriptManifest.File);
@@ -25,7 +32,7 @@ public static class ScriptChecks
             if (!File.Exists(Path.Combine(folder, manifest.Main.Replace('/', Path.DirectorySeparatorChar))))
                 problems.Add(new ScriptProblem($"the main file {manifest.Main} is not there", ScriptManifest.File));
             foreach (var name in manifest.Integrations)
-                if (!teamHasIntegration(name))
+                if (teamHasIntegration is not null && !teamHasIntegration(name))
                     problems.Add(new ScriptProblem($"{team} has no integration '{name}'", ScriptManifest.File));
         }
         foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase))

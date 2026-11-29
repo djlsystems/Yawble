@@ -4,15 +4,29 @@ using Microsoft.Data.Sqlite;
 
 namespace Yawble.Core.Scripts;
 
-/// <summary>A script as the database lists it: an index of its folder (<see cref="ScriptFolders"/> holds the files).</summary>
-public sealed record ScriptRow(long Id, long TeamId, string Team, string Key, string Name, string Description, long MemberId, string Member,
-    string? SavedCommit, int? TimeoutMin, int MaxTells, string CreatedAt, string UpdatedAt);
+/// <summary>
+/// A script as the database lists it: an index of its folder (<see cref="ScriptFolders"/> holds the files). A script
+/// belongs to no team; the teams that use it are its <see cref="ScriptUse"/>s.
+/// </summary>
+/// <param name="Folder">Where its files still are, relative to the scripts' folder, when that is not its key (a folder the app could not move at its start); null otherwise.</param>
+public sealed record ScriptRow(long Id, string Key, string Name, string Description, string? SavedCommit, string CreatedAt, string UpdatedAt, string? Folder = null);
+
+/// <summary>
+/// A team's use of a script ("the script is enabled on the team"): the team's member of kind script that stands for it,
+/// and what is the team's own (the timeout and tell limit here; the setting values, triggers and data folder are the
+/// member's; the runs and saved values are kept by the use's id). It carries its script's key, name and saved version.
+/// </summary>
+/// <param name="Id">The use's id: what runs, saved values and waiting folder fires are kept by.</param>
+public sealed record ScriptUse(long Id, long ScriptId, long TeamId, string Team, long MemberId, string Member, int? TimeoutMin, int MaxTells,
+    string Key, string Name, string Description, string? SavedCommit);
 
 /// <summary>One run of a script.</summary>
 /// <param name="StartedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person", "concierge", "program:&lt;name&gt;", or for a Test run "test:concierge" or "test:program:&lt;name&gt;" ("test": one whose starter is not known).</param>
 /// <param name="Commit">The saved version it ran; null with <paramref name="Working"/> (the working files).</param>
-public sealed record ScriptRunRow(long Id, long ScriptId, string StartedBy, JsonNode? Input, string Status, int? ExitCode, string? Reason,
-    JsonNode? Result, string? Commit, bool Test, bool Working, int Restarts, string StartedAt, string? EndedAt, string Log, bool Debug = false);
+/// <param name="UseId">The team's use of the script that ran (<see cref="ScriptUse"/>).</param>
+public sealed record ScriptRunRow(long Id, long UseId, string StartedBy, JsonNode? Input, string Status, int? ExitCode, string? Reason,
+    JsonNode? Result, string? Commit, bool Test, bool Working, int Restarts, string StartedAt, string? EndedAt, string Log, bool Debug = false,
+    long ScriptId = 0, long TeamId = 0, string Team = "");
 
 /// <summary>A breakpoint: a line (counted from 1) of a file of a script (its path inside the script's folder, forward slashes).</summary>
 public sealed record ScriptBreakpoint(string Path, int Line);
@@ -26,7 +40,10 @@ public static class ScriptRunStatus
         TimedOut = "timed_out", Interrupted = "interrupted", Skipped = "skipped";
 }
 
-/// <summary>The scripts, their runs, their saved values and their runs' waiting tells (migration 0065), and their breakpoints (0069).</summary>
+/// <summary>
+/// The scripts and the teams' uses of them (migration 0071), the uses' runs, saved values and their runs' waiting tells
+/// (0065), and the scripts' breakpoints (0069).
+/// </summary>
 public sealed class ScriptStore(string connectionString, TimeProvider? clock = null)
 {
     /// <summary>A run's log keeps its last part: this many characters.</summary>
@@ -37,39 +54,32 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
-    private const string ScriptColumns =
-        "s.id, s.team_id, t.name, s.key, s.name, s.description, s.member_id, m.name, s.saved_commit, s.timeout_min, s.max_tells, s.created_at, s.updated_at";
-    private const string ScriptFrom = "FROM scripts s JOIN teams t ON t.id = s.team_id JOIN members m ON m.id = s.member_id";
+    private const string ScriptColumns = "s.id, s.key, s.name, s.description, s.saved_commit, s.created_at, s.updated_at, s.folder";
+    private const string UseColumns =
+        "u.id, u.script_id, u.team_id, t.name, u.member_id, m.name, u.timeout_min, u.max_tells, s.key, s.name, s.description, s.saved_commit";
+    private const string UseFrom = "FROM script_uses u JOIN scripts s ON s.id = u.script_id JOIN teams t ON t.id = u.team_id JOIN members m ON m.id = u.member_id";
     private const string RunColumns =
-        "id, script_id, started_by, input, status, exit_code, reason, result, commit_sha, test, working, restarts, started_at, ended_at, log, debug";
+        "r.id, r.use_id, r.started_by, r.input, r.status, r.exit_code, r.reason, r.result, r.commit_sha, r.test, r.working, r.restarts, r.started_at, r.ended_at, r.log, r.debug, " +
+        "u.script_id, u.team_id, t.name";
+    private const string RunFrom = "FROM script_runs r JOIN script_uses u ON u.id = r.use_id JOIN teams t ON t.id = u.team_id";
 
     // ------------------------------------------------------------------ scripts
 
-    public ScriptRow Add(long teamId, string key, string name, string description, long memberId)
+    /// <summary>Adds a script that no team uses yet. Its key is unique in the app.</summary>
+    public ScriptRow Add(string key, string name, string description)
     {
         var now = Now();
-        var id = Scalar<long>("""
-            INSERT INTO scripts (team_id, key, name, description, member_id, created_at, updated_at)
-            VALUES ($t, $k, $n, $d, $m, $now, $now) RETURNING id;
-            """, ("$t", teamId), ("$k", key), ("$n", name), ("$d", description), ("$m", memberId), ("$now", now));
-        Execute("UPDATE members SET kind = 'script' WHERE id = $m;", ("$m", memberId));
-        return Get(id)!;
+        return Get(Scalar<long>("""
+            INSERT INTO scripts (key, name, description, created_at, updated_at) VALUES ($k, $n, $d, $now, $now) RETURNING id;
+            """, ("$k", key), ("$n", name), ("$d", description), ("$now", now)))!;
     }
 
     public ScriptRow? Get(long id) => Scripts("WHERE s.id = $a", ("$a", id)).SingleOrDefault();
 
-    public ScriptRow? Find(long teamId, string key) => Scripts("WHERE s.team_id = $a AND s.key = $b", ("$a", teamId), ("$b", key)).SingleOrDefault();
+    public ScriptRow? Find(string key) => Scripts("WHERE s.key = $a", ("$a", key)).SingleOrDefault();
 
-    public ScriptRow? OfMember(long memberId) => Scripts("WHERE s.member_id = $a", ("$a", memberId)).SingleOrDefault();
-
-    /// <summary>The script whose member is "Team/Member" (any case); null when that is no script's member.</summary>
-    public ScriptRow? OfQualifiedMember(string qualified) =>
-        Scripts("WHERE t.name || '/' || m.name = $a COLLATE NOCASE", ("$a", qualified)).FirstOrDefault();
-
-    public IReadOnlyList<ScriptRow> List(long? teamId = null) =>
-        teamId is { } t ? Scripts("WHERE s.team_id = $a ORDER BY s.name COLLATE NOCASE", ("$a", t)) : Scripts("ORDER BY t.name COLLATE NOCASE, s.name COLLATE NOCASE");
-
-    public bool IsScriptMember(long memberId) => Scalar<long>("SELECT COUNT(*) FROM scripts WHERE member_id = $m;", ("$m", memberId)) > 0;
+    /// <summary>Every script, by name.</summary>
+    public IReadOnlyList<ScriptRow> List() => Scripts("ORDER BY s.name COLLATE NOCASE, s.id");
 
     public void Describe(long id, string name, string description) =>
         Execute("UPDATE scripts SET name = $n, description = $d, updated_at = $now WHERE id = $i;", ("$n", name), ("$d", description), ("$now", Now()), ("$i", id));
@@ -77,12 +87,53 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     public void Saved(long id, string commit) =>
         Execute("UPDATE scripts SET saved_commit = $c, updated_at = $now WHERE id = $i;", ("$c", commit), ("$now", Now()), ("$i", id));
 
-    public void Limits(long id, int? timeoutMin, int maxTells) =>
-        Execute("UPDATE scripts SET timeout_min = $t, max_tells = $m, updated_at = $now WHERE id = $i;",
-            ("$t", (object?)timeoutMin ?? DBNull.Value), ("$m", maxTells), ("$now", Now()), ("$i", id));
-
-    /// <summary>Deletes the script's rows (runs, saved values). Its member row is the caller's to delete.</summary>
+    /// <summary>
+    /// Deletes the script's rows: its chat, its breakpoints, and every team's use of it with the use's runs and saved
+    /// values. The uses' member rows are the caller's to delete.
+    /// </summary>
     public void Delete(long id) => Execute("DELETE FROM scripts WHERE id = $i;", ("$i", id));
+
+    // ------------------------------------------------------------------ a team's use of a script
+
+    /// <summary>
+    /// Records that a team uses a script, with the member that stands for it in the team (made by the caller; its kind
+    /// becomes script).
+    /// </summary>
+    public ScriptUse Enable(long scriptId, long teamId, long memberId)
+    {
+        var id = Scalar<long>("""
+            INSERT INTO script_uses (script_id, team_id, member_id, created_at) VALUES ($s, $t, $m, $now) RETURNING id;
+            """, ("$s", scriptId), ("$t", teamId), ("$m", memberId), ("$now", Now()));
+        Execute("UPDATE members SET kind = 'script' WHERE id = $m;", ("$m", memberId));
+        return Use(id)!;
+    }
+
+    public ScriptUse? Use(long useId) => Uses("WHERE u.id = $a", ("$a", useId)).SingleOrDefault();
+
+    /// <summary>A team's use of a script; null when the script is not enabled on the team.</summary>
+    public ScriptUse? UseOf(long scriptId, long teamId) => Uses("WHERE u.script_id = $a AND u.team_id = $b", ("$a", scriptId), ("$b", teamId)).SingleOrDefault();
+
+    /// <summary>The teams' uses of a script, by team name.</summary>
+    public IReadOnlyList<ScriptUse> UsesOf(long scriptId) => Uses("WHERE u.script_id = $a ORDER BY t.name COLLATE NOCASE", ("$a", scriptId));
+
+    /// <summary>The scripts a team uses, by script name.</summary>
+    public IReadOnlyList<ScriptUse> UsesOfTeam(long teamId) => Uses("WHERE u.team_id = $a ORDER BY s.name COLLATE NOCASE", ("$a", teamId));
+
+    /// <summary>Every use, by team then script name.</summary>
+    public IReadOnlyList<ScriptUse> AllUses() => Uses("ORDER BY t.name COLLATE NOCASE, s.name COLLATE NOCASE");
+
+    /// <summary>The use a member stands for; null when the member is no script's member.</summary>
+    public ScriptUse? OfMember(long memberId) => Uses("WHERE u.member_id = $a", ("$a", memberId)).SingleOrDefault();
+
+    /// <summary>The use whose member is "Team/Member" (any case); null when that is no script's member.</summary>
+    public ScriptUse? OfQualifiedMember(string qualified) =>
+        Uses("WHERE t.name || '/' || m.name = $a COLLATE NOCASE", ("$a", qualified)).FirstOrDefault();
+
+    public bool IsScriptMember(long memberId) => Scalar<long>("SELECT COUNT(*) FROM script_uses WHERE member_id = $m;", ("$m", memberId)) > 0;
+
+    public void Limits(long useId, int? timeoutMin, int maxTells) =>
+        Execute("UPDATE script_uses SET timeout_min = $t, max_tells = $m WHERE id = $i;",
+            ("$t", (object?)timeoutMin ?? DBNull.Value), ("$m", maxTells), ("$i", useId));
 
     /// <summary>The script member's setting values (members.settings, a JSON object); empty when none are set.</summary>
     public JsonObject Settings(long memberId)
@@ -94,16 +145,49 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     public void SetSettings(long memberId, JsonObject values) =>
         Execute("UPDATE members SET settings = $s WHERE id = $m;", ("$s", values.ToJsonString()), ("$m", memberId));
 
+    // ------------------------------------------------------------------ what migration 0071 left for the app's start
+
+    /// <summary>The key migration 0071 gave the later of two scripts that had the same key in two teams, until <see cref="FinishKeys"/> names it.</summary>
+    public const string UnfinishedKeyPrefix = "~";
+
+    /// <summary>
+    /// Gives each script that migration 0071 marked (two teams had a script of the same key; the one made first kept it)
+    /// its key: <c>&lt;key&gt;-&lt;team slug&gt;</c>, with a number after it when that is taken too. Returns the scripts renamed,
+    /// each with the key it had in its team.
+    /// </summary>
+    public IReadOnlyList<(ScriptRow Script, string OldKey)> FinishKeys()
+    {
+        var renamed = new List<(ScriptRow, string)>();
+        foreach (var script in Scripts("WHERE s.key LIKE '~%' ORDER BY s.id"))
+        {
+            var old = script.Folder is { } folder ? folder[(folder.LastIndexOf('/') + 1)..] : "script";
+            var slug = UsesOf(script.Id).FirstOrDefault() is { } use ? ScriptFolders.KeyFrom(use.Team) : "copy";
+            if (slug.Length > 30) slug = slug[..30].Trim('-');
+            string Key(string tail) => old.Length + tail.Length > 63 ? old[..(63 - tail.Length)] + tail : old + tail;
+            var key = Key("-" + slug);
+            for (var n = 2; !ScriptFolders.IsKey(key) || Find(key) is not null; n++) key = Key($"-{slug}-{n}");
+            Execute("UPDATE scripts SET key = $k WHERE id = $i;", ("$k", key), ("$i", script.Id));
+            renamed.Add((Get(script.Id)!, old));
+        }
+        return renamed;
+    }
+
+    /// <summary>The scripts whose files are not yet in the folder of their key (<see cref="ScriptRow.Folder"/>).</summary>
+    public IReadOnlyList<ScriptRow> NotYetMoved() => Scripts("WHERE s.folder IS NOT NULL ORDER BY s.id");
+
+    /// <summary>The script's files are in the folder of its key now.</summary>
+    public void FolderMoved(long id) => Execute("UPDATE scripts SET folder = NULL WHERE id = $i;", ("$i", id));
+
     // ------------------------------------------------------------------ runs
 
-    public long StartRun(long scriptId, string startedBy, JsonNode? input, string? commit, bool test, bool working, int restarts = 0,
+    public long StartRun(long useId, string startedBy, JsonNode? input, string? commit, bool test, bool working, int restarts = 0,
         string status = ScriptRunStatus.Running, string? reason = null, bool debug = false)
     {
         var ended = status == ScriptRunStatus.Running ? null : Now();
         return Scalar<long>("""
-            INSERT INTO script_runs (script_id, started_by, input, status, reason, commit_sha, test, working, restarts, started_at, ended_at, debug)
+            INSERT INTO script_runs (use_id, started_by, input, status, reason, commit_sha, test, working, restarts, started_at, ended_at, debug)
             VALUES ($s, $by, $in, $st, $r, $c, $t, $w, $n, $now, $end, $d) RETURNING id;
-            """, ("$s", scriptId), ("$by", startedBy), ("$in", (object?)input?.ToJsonString() ?? DBNull.Value), ("$st", status),
+            """, ("$s", useId), ("$by", startedBy), ("$in", (object?)input?.ToJsonString() ?? DBNull.Value), ("$st", status),
             ("$r", (object?)reason ?? DBNull.Value), ("$c", (object?)commit ?? DBNull.Value), ("$t", test ? 1 : 0), ("$w", working ? 1 : 0),
             ("$n", restarts), ("$now", Now()), ("$end", (object?)ended ?? DBNull.Value), ("$d", debug ? 1 : 0));
     }
@@ -127,40 +211,44 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
         Execute("UPDATE script_runs SET status = $s, exit_code = $e, reason = $r, ended_at = $now WHERE id = $i;",
             ("$s", status), ("$e", (object?)exitCode ?? DBNull.Value), ("$r", (object?)reason ?? DBNull.Value), ("$now", Now()), ("$i", runId));
 
-    public ScriptRunRow? Run(long runId) => Runs($"SELECT {RunColumns} FROM script_runs WHERE id = $a", ("$a", runId)).SingleOrDefault();
+    public ScriptRunRow? Run(long runId) => Runs($"SELECT {RunColumns} {RunFrom} WHERE r.id = $a", ("$a", runId)).SingleOrDefault();
 
     /// <summary>An ended run is deleted once it is older than this many days (the Script runs log's retention, unless the person set another).</summary>
     public const int RunRetentionDays = 30;
 
-    /// <summary>Each script's newest ended runs, this many, are kept however old.</summary>
+    /// <summary>Each team's newest ended runs of a script, this many, are kept however old.</summary>
     public const int RunsAlwaysKept = 20;
 
-    /// <summary>Whether a run had this id and its row is gone: pruned as old, or deleted with its script.</summary>
+    /// <summary>Whether a run had this id and its row is gone: pruned as old, or deleted with its script or when the script was disabled on its team.</summary>
     public bool RunIsGone(long runId) =>
         runId > 0 && Scalar<long>("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'script_runs'), 0);") >= runId && Run(runId) is null;
 
     /// <summary>What to say of a run id that has no row: there was never one, or it is no longer kept.</summary>
     public string NoRunText(long runId) => RunIsGone(runId)
         ? $"there is no script run {runId} any more: an ended run is deleted once it is older than the Script runs retention ({RunRetentionDays} days unless changed in Logs), " +
-          $"apart from each script's newest {RunsAlwaysKept}, and a deleted script's runs go with it"
+          $"apart from each script's newest {RunsAlwaysKept} in a team, and the runs of a deleted script, or of one disabled on its team, go with it"
         : $"there is no script run {runId}";
 
-    /// <summary>The latest runs, newest first: of one script, or of all.</summary>
-    public IReadOnlyList<ScriptRunRow> Runs(long? scriptId, int limit) => scriptId is { } s
-        ? Runs($"SELECT {RunColumns} FROM script_runs WHERE script_id = $a ORDER BY id DESC LIMIT $b", ("$a", s), ("$b", limit))
-        : Runs($"SELECT {RunColumns} FROM script_runs ORDER BY id DESC LIMIT $a", ("$a", limit));
+    /// <summary>The latest runs, newest first: of one team's use of a script, or of all.</summary>
+    public IReadOnlyList<ScriptRunRow> Runs(long? useId, int limit) => useId is { } u
+        ? Runs($"SELECT {RunColumns} {RunFrom} WHERE r.use_id = $a ORDER BY r.id DESC LIMIT $b", ("$a", u), ("$b", limit))
+        : Runs($"SELECT {RunColumns} {RunFrom} ORDER BY r.id DESC LIMIT $a", ("$a", limit));
 
-    /// <summary>Whether the script ever ran for real: a run that was not a Test run and was not skipped, whoever started it.</summary>
-    public bool HasLiveRun(long scriptId) =>
-        Scalar<long>("SELECT COUNT(*) FROM script_runs WHERE script_id = $a AND test = 0 AND status <> 'skipped';", ("$a", scriptId)) > 0;
+    /// <summary>The latest runs of a script in every team that uses it, newest first.</summary>
+    public IReadOnlyList<ScriptRunRow> RunsOfScript(long scriptId, int limit) =>
+        Runs($"SELECT {RunColumns} {RunFrom} WHERE u.script_id = $a ORDER BY r.id DESC LIMIT $b", ("$a", scriptId), ("$b", limit));
 
-    public IReadOnlyList<ScriptRunRow> RunningRuns() => Runs($"SELECT {RunColumns} FROM script_runs WHERE status = 'running' ORDER BY id");
+    /// <summary>Whether the use ever ran for real: a run that was not a Test run and was not skipped, whoever started it.</summary>
+    public bool HasLiveRun(long useId) =>
+        Scalar<long>("SELECT COUNT(*) FROM script_runs WHERE use_id = $a AND test = 0 AND status <> 'skipped';", ("$a", useId)) > 0;
 
-    /// <summary>How many of the script's latest runs failed or timed out in a row. Test runs, skipped and stopped runs do not count either way.</summary>
-    public int FailuresInARow(long scriptId)
+    public IReadOnlyList<ScriptRunRow> RunningRuns() => Runs($"SELECT {RunColumns} {RunFrom} WHERE r.status = 'running' ORDER BY r.id");
+
+    /// <summary>How many of the use's latest runs failed or timed out in a row. Test runs, skipped and stopped runs do not count either way.</summary>
+    public int FailuresInARow(long useId)
     {
         var count = 0;
-        foreach (var run in Runs($"SELECT {RunColumns} FROM script_runs WHERE script_id = $a AND test = 0 AND working = 0 ORDER BY id DESC LIMIT 20", ("$a", scriptId)))
+        foreach (var run in Runs($"SELECT {RunColumns} {RunFrom} WHERE r.use_id = $a AND r.test = 0 AND r.working = 0 ORDER BY r.id DESC LIMIT 20", ("$a", useId)))
         {
             if (run.Status is ScriptRunStatus.Failed or ScriptRunStatus.TimedOut) count++;
             else if (run.Status == ScriptRunStatus.Succeeded) break;
@@ -168,19 +256,19 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
         return count;
     }
 
-    public long? FailureDecision(long scriptId) => Scalar<long?>("SELECT failure_decision_seq FROM scripts WHERE id = $i;", ("$i", scriptId));
+    public long? FailureDecision(long useId) => Scalar<long?>("SELECT failure_decision_seq FROM script_uses WHERE id = $i;", ("$i", useId));
 
-    public void SetFailureDecision(long scriptId, long? seq) =>
-        Execute("UPDATE scripts SET failure_decision_seq = $s WHERE id = $i;", ("$s", (object?)seq ?? DBNull.Value), ("$i", scriptId));
+    public void SetFailureDecision(long useId, long? seq) =>
+        Execute("UPDATE script_uses SET failure_decision_seq = $s WHERE id = $i;", ("$s", (object?)seq ?? DBNull.Value), ("$i", useId));
 
-    // ------------------------------------------------------------------ saved values
+    // ------------------------------------------------------------------ saved values (a use's: each team has its own)
 
-    public IReadOnlyDictionary<string, JsonNode?> SavedAll(long scriptId, bool test)
+    public IReadOnlyDictionary<string, JsonNode?> SavedAll(long useId, bool test)
     {
         using var c = Storage.Db.Open(connectionString);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT name, value FROM script_saved WHERE script_id = $s AND test = $t ORDER BY name;";
-        cmd.Parameters.AddWithValue("$s", scriptId);
+        cmd.CommandText = "SELECT name, value FROM script_saved WHERE use_id = $s AND test = $t ORDER BY name;";
+        cmd.Parameters.AddWithValue("$s", useId);
         cmd.Parameters.AddWithValue("$t", test ? 1 : 0);
         using var r = cmd.ExecuteReader();
         var all = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
@@ -189,24 +277,24 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     }
 
     /// <summary>Stores a saved value (null removes it); throws <see cref="ArgumentException"/> for a bad name or over <see cref="ValueLimit"/>.</summary>
-    public void SavedSet(long scriptId, string name, JsonNode? value, bool test)
+    public void SavedSet(long useId, string name, JsonNode? value, bool test)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 200) throw new ArgumentException("a saved value needs a name of at most 200 characters");
         if (value is null)
         {
-            Execute("DELETE FROM script_saved WHERE script_id = $s AND test = $t AND name = $n;", ("$s", scriptId), ("$t", test ? 1 : 0), ("$n", name));
+            Execute("DELETE FROM script_saved WHERE use_id = $s AND test = $t AND name = $n;", ("$s", useId), ("$t", test ? 1 : 0), ("$n", name));
             return;
         }
         var text = value.ToJsonString();
         if (text.Length > ValueLimit) throw new ArgumentException($"the saved value '{name}' is larger than {ValueLimit / 1024} KB");
         Execute("""
-            INSERT INTO script_saved (script_id, test, name, value) VALUES ($s, $t, $n, $v)
-            ON CONFLICT (script_id, test, name) DO UPDATE SET value = excluded.value;
-            """, ("$s", scriptId), ("$t", test ? 1 : 0), ("$n", name), ("$v", text));
+            INSERT INTO script_saved (use_id, test, name, value) VALUES ($s, $t, $n, $v)
+            ON CONFLICT (use_id, test, name) DO UPDATE SET value = excluded.value;
+            """, ("$s", useId), ("$t", test ? 1 : 0), ("$n", name), ("$v", text));
     }
 
     /// <summary>Forgets a Test run's own saved values (each Test run starts from none).</summary>
-    public void SavedClearTest(long scriptId) => Execute("DELETE FROM script_saved WHERE script_id = $s AND test = 1;", ("$s", scriptId));
+    public void SavedClearTest(long useId) => Execute("DELETE FROM script_saved WHERE use_id = $s AND test = 1;", ("$s", useId));
 
     // ------------------------------------------------------------------ breakpoints (migration 0069)
 
@@ -327,17 +415,17 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
 
     // ------------------------------------------------------------------ folder fires that wait for a run to end (app_defaults)
 
-    /// <summary>A script's waiting folder fires are kept under this key and the script's id, so they outlive the app closing.</summary>
+    /// <summary>A use's waiting folder fires are kept under this key and the use's id, so they outlive the app closing.</summary>
     public const string FolderQueueKeyPrefix = "scripts.folderQueue.";
 
-    /// <summary>The script's waiting folder fires as JSON (Scripts.ScriptFolderQueue); null when none wait.</summary>
-    public string? FolderQueue(long scriptId) =>
-        Scalar<string?>("SELECT value FROM app_defaults WHERE key = $k;", ("$k", FolderQueueKeyPrefix + scriptId.ToString(CultureInfo.InvariantCulture)));
+    /// <summary>The use's waiting folder fires as JSON (Scripts.ScriptFolderQueue); null when none wait.</summary>
+    public string? FolderQueue(long useId) =>
+        Scalar<string?>("SELECT value FROM app_defaults WHERE key = $k;", ("$k", FolderQueueKeyPrefix + useId.ToString(CultureInfo.InvariantCulture)));
 
-    /// <summary>Keeps the script's waiting folder fires; null forgets them.</summary>
-    public void SetFolderQueue(long scriptId, string? json)
+    /// <summary>Keeps the use's waiting folder fires; null forgets them.</summary>
+    public void SetFolderQueue(long useId, string? json)
     {
-        var key = FolderQueueKeyPrefix + scriptId.ToString(CultureInfo.InvariantCulture);
+        var key = FolderQueueKeyPrefix + useId.ToString(CultureInfo.InvariantCulture);
         if (json is null) Execute("DELETE FROM app_defaults WHERE key = $k;", ("$k", key));
         else Execute("""
             INSERT INTO app_defaults (key, value, updated_at) VALUES ($k, $v, $t)
@@ -345,8 +433,8 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
             """, ("$k", key), ("$v", json), ("$t", Now()));
     }
 
-    /// <summary>The scripts that have folder fires waiting.</summary>
-    public IReadOnlyList<long> ScriptsWithFolderQueue()
+    /// <summary>The uses that have folder fires waiting.</summary>
+    public IReadOnlyList<long> UsesWithFolderQueue()
     {
         using var c = Storage.Db.Open(connectionString);
         using var cmd = c.CreateCommand();
@@ -367,13 +455,27 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     {
         using var c = Storage.Db.Open(connectionString);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT {ScriptColumns} {ScriptFrom} {tail};";
+        cmd.CommandText = $"SELECT {ScriptColumns} FROM scripts s {tail};";
         foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
         using var r = cmd.ExecuteReader();
         var list = new List<ScriptRow>();
         while (r.Read())
-            list.Add(new ScriptRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetInt64(6), r.GetString(7),
-                r.IsDBNull(8) ? null : r.GetString(8), r.IsDBNull(9) ? null : r.GetInt32(9), r.GetInt32(10), r.GetString(11), r.GetString(12)));
+            list.Add(new ScriptRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4),
+                r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7)));
+        return list;
+    }
+
+    private List<ScriptUse> Uses(string tail, params (string, object)[] args)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = $"SELECT {UseColumns} {UseFrom} {tail};";
+        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        using var r = cmd.ExecuteReader();
+        var list = new List<ScriptUse>();
+        while (r.Read())
+            list.Add(new ScriptUse(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5),
+                r.IsDBNull(6) ? null : r.GetInt32(6), r.GetInt32(7), r.GetString(8), r.GetString(9), r.GetString(10), r.IsDBNull(11) ? null : r.GetString(11)));
         return list;
     }
 
@@ -389,7 +491,7 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
             list.Add(new ScriptRunRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.IsDBNull(3) ? null : JsonNode.Parse(r.GetString(3)), r.GetString(4),
                 r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)),
                 r.IsDBNull(8) ? null : r.GetString(8), r.GetInt64(9) != 0, r.GetInt64(10) != 0, r.GetInt32(11), r.GetString(12),
-                r.IsDBNull(13) ? null : r.GetString(13), r.GetString(14), r.GetInt64(15) != 0));
+                r.IsDBNull(13) ? null : r.GetString(13), r.GetString(14), r.GetInt64(15) != 0, r.GetInt64(16), r.GetInt64(17), r.GetString(18)));
         return list;
     }
 

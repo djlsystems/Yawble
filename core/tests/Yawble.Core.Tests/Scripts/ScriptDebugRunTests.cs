@@ -40,6 +40,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         _bus = new BusEngine(_db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
         _team = await _bus.CreateTeamAsync("Photos", ct: Ct);
         _store = new ScriptStore(_db.ConnectionString);
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         _folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
         Make();
     }
@@ -62,6 +63,9 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
 
     private async Task<long> NewScript(string name = "Sorter") =>
         (await Call("scripts.create", new JsonObject { ["teamId"] = _team, ["name"] = name, ["description"] = "Sorts." }))["id"]!.GetValue<long>();
+
+    /// <summary>The id of the team's use of the script: what a run is started and listed by.</summary>
+    private long Use(long id) => _store.UsesOf(id).Single().Id;
 
     private static async Task<JsonNode?> Ask(LaunchRequest request, string method, JsonObject? args = null)
     {
@@ -146,7 +150,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         // They are not in the script's files: Save does not carry them, and they follow a file that moves.
         await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "lib/pipes.js", ["text"] = "export const pipes = [];\n" });
         await Call("scripts.breakpointsSet", new JsonObject { ["id"] = id, ["path"] = "lib/pipes.js", ["lines"] = new JsonArray(1) });
-        Assert.DoesNotContain(_folders.Files(_team, "sorter"), f => f.Path.Contains("breakpoint", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(_folders.Files("sorter"), f => f.Path.Contains("breakpoint", StringComparison.OrdinalIgnoreCase));
         await Call("scripts.renameFile", new JsonObject { ["id"] = id, ["path"] = "lib/pipes.js", ["to"] = "lib/tubes.js" });
         Assert.Contains(new ScriptBreakpoint("lib/tubes.js", 1), _store.Breakpoints(id));
         await Call("scripts.deleteFile", new JsonObject { ["id"] = id, ["path"] = "lib/tubes.js" });
@@ -184,7 +188,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         Assert.Equal((true, false, true, "person", ScriptRunStatus.Running), (row.Debug, row.Test, row.Working, row.StartedBy, row.Status));
         Assert.Equal(("main.js", 4), (helperStart!["breakpoints"]![0]!["file"]!.GetValue<string>(), helperStart["breakpoints"]![0]!["line"]!.GetValue<int>()));
         Assert.False(runStart!["test"]!.GetValue<bool>());
-        Assert.True(_store.HasLiveRun(id));
+        Assert.True(_store.HasLiveRun(Use(id)));
 
         // Paused: the push carries the place, the run and the script say "paused", and the window reads the stack.
         await Wait.UntilAsync(() => Of(pushed, ScriptsRpc.DebugPausedEvent).Count == 1, "the paused push");
@@ -236,7 +240,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         var id = await NewScript();
         var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.debugStart", new JsonObject { ["id"] = id, ["test"] = true, ["tellReplies"] = new JsonObject { ["Dev"] = "ok" } }));
         Assert.Equal(("refused", ScriptsRpc.NoTestRunHere), (refused.Code, refused.Message));
-        Assert.Empty(_store.Runs(id, 10));
+        Assert.Empty(_store.RunsOfScript(id, 10));
     }
 
     [Fact]
@@ -265,18 +269,18 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         // The person's Run, a Test run, a trigger, a tell, an agent: none is a Debug run, whatever breakpoints the script has.
         await Call("scripts.run", new JsonObject { ["id"] = id });
         await _runner.WhenIdleAsync();
-        _runner.Start(id, "test:concierge", new JsonObject { ["kind"] = "person" }, new ScriptRunOptions(Test: true, Working: true));
+        _runner.Start(Use(id), "test:concierge", new JsonObject { ["kind"] = "person" }, new ScriptRunOptions(Test: true, Working: true));
         await _runner.WhenIdleAsync();
         foreach (var by in new[] { "trigger:4", "tell", "agent:Photos/Dev" })
         {
-            _runner.Start(id, by, by == "tell" ? new JsonObject { ["kind"] = "tell", ["text"] = "go" } : new JsonObject { ["kind"] = by == "trigger:4" ? "every" : "agent" });
+            _runner.Start(Use(id), by, by == "tell" ? new JsonObject { ["kind"] = "tell", ["text"] = "go" } : new JsonObject { ["kind"] = by == "trigger:4" ? "every" : "agent" });
             await _runner.WhenIdleAsync();
         }
         Assert.Equal(5, errors.Count);
         Assert.All(errors, e => Assert.Equal("this run is not a Debug run: it has no breakpoints", e));
         Assert.All(hadSession, Assert.False);
-        Assert.All(_store.Runs(id, 10), r => Assert.False(r.Debug));
-        Assert.Equal(script.SavedCommit, _store.Runs(id, 1)[0].Commit);
+        Assert.All(_store.Runs(Use(id), 10), r => Assert.False(r.Debug));
+        Assert.Equal(script.SavedCommit, _store.Runs(Use(id), 1)[0].Commit);
 
         await Call("scripts.debugStart", new JsonObject { ["id"] = id });
         await _runner.WhenIdleAsync();
@@ -364,7 +368,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         Assert.Equal(1, launches);
 
         // Even a Debug run that somehow carried a trigger's name is never started again.
-        var odd = _store.StartRun(id, "trigger:4", null, "c", test: false, working: false, debug: true);
+        var odd = _store.StartRun(Use(id), "trigger:4", null, "c", test: false, working: false, debug: true);
         Assert.Empty(_runner.ResumeInterrupted());
         Assert.Equal(ScriptRunStatus.Interrupted, _store.Run(odd)!.Status);
     }

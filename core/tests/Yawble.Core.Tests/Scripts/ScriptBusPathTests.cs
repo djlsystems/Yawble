@@ -36,6 +36,7 @@ public sealed class ScriptBusPathTests : IAsyncLifetime
         _bus = new BusEngine(_db.OpenStore(), new ScriptDispatchRunner(new ScriptedRunner(), () => runner),
             new BusOptions { IdleOffer = false, SafetyPoll = TimeSpan.FromMilliseconds(50) });
         _store = new ScriptStore(_db.ConnectionString);
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         var folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
         _runner = runner = new ScriptRunner(_store, folders, new Launcher(_triggers, () => _hold?.Task ?? Task.CompletedTask), new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
         _bus.ScriptMembers = runner;
@@ -51,11 +52,11 @@ public sealed class ScriptBusPathTests : IAsyncLifetime
         _db.Dispose();
     }
 
-    private async Task<ScriptRow> SavedScript()
+    private async Task<ScriptUse> SavedScript()
     {
         var id = (await _rpc.DispatchAsync("scripts.create", new JsonObject { ["teamId"] = _team, ["name"] = "Logger" }, Ct))!["id"]!.GetValue<long>();
         await _rpc.DispatchAsync("scripts.save", new JsonObject { ["id"] = id }, Ct);
-        return _store.Get(id)!;
+        return _store.UsesOf(id).Single();
     }
 
     [Fact]

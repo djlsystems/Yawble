@@ -388,7 +388,7 @@ public class ScriptCallTests
         public static async Task<Texter> Of(Rig r)
         {
             var member = await r.Engine.AddScriptMemberAsync(r.Alpha, "Texter", Ct);
-            new Yawble.Core.Scripts.ScriptStore(r.Db.ConnectionString).Add(r.Alpha, "texter", "Texter", "", member.Id);
+            Yawble.Core.Tests.Scripts.ScriptTestKit.Enabled(new Yawble.Core.Scripts.ScriptStore(r.Db.ConnectionString), r.Alpha, "texter", "Texter", "", member.Id);
             r.Answer(Updated, HttpStatusCode.OK, """{"sid":"SM1","body":""}""");
             return new Texter(r);
         }

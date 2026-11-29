@@ -39,6 +39,7 @@ public sealed class ScriptToolsTests : IAsyncLifetime
         _other = await _bus.CreateTeamAsync("Photos", ct: Ct);
         var tester = await _bus.AddMemberAsync("Ops", "Tester", "claude", Ct);
         _store = new ScriptStore(_db.ConnectionString);
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         _folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
         _runner = new ScriptRunner(_store, _folders, _launcher, new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
         _proposals = new ScriptProposals(_db.ConnectionString);
@@ -66,7 +67,7 @@ public sealed class ScriptToolsTests : IAsyncLifetime
         if (input.Length > 0)
         {
             var s = _store.Get(id)!;
-            _folders.Write(s.TeamId, s.Key, ScriptManifest.File, (ScriptManifest.New(name, "Builds and runs the tests.") with { Input = input }).ToJson());
+            _folders.Write(s.Key, ScriptManifest.File, (ScriptManifest.New(name, "Builds and runs the tests.") with { Input = input }).ToJson());
         }
         if (save) await _rpc.DispatchAsync("scripts.save", new JsonObject { ["id"] = id }, Ct);
         return id;
@@ -81,12 +82,15 @@ public sealed class ScriptToolsTests : IAsyncLifetime
         Assert.Empty(_tools.PromptLines(_tester));
         var id = await NewScript("Build and check", input: "the branch to build");
         await NewScript("Draft", save: false);
-        _store.EndRun(_store.StartRun(id, "trigger:1", null, "c", false, false), ScriptRunStatus.Failed, 1, "2 tests failed");
+        _store.EndRun(_store.StartRun(_store.UsesOf(id).Single().Id, "trigger:1", null, "c", false, false), ScriptRunStatus.Failed, 1, "2 tests failed");
 
         var list = _tools.List(_tester);
         Assert.Contains("- Build and check: Builds and runs the tests. Input: the branch to build. Last run 1: failed (2 tests failed).", list);
         Assert.Contains("- Draft: Builds and runs the tests. Not saved yet: it cannot be run until the person saves it.", list);
-        Assert.Equal("Photos has no scripts.", _tools.List(_outsider)); // another team's are never listed
+        // Another team's agents do not have them: its Manager is told only which saved scripts it may propose enabling.
+        Assert.Equal("Photos has no scripts.\nScripts not enabled on Photos (propose one by its name with script_propose and the person may enable it):\n" +
+                     "- Build and check: Builds and runs the tests.", _tools.List(_outsider));
+        Assert.Equal("Photos has no scripts.", _tools.List(_outsider with { Role = MemberRole.Member }));
 
         // Every run of the team is told of its saved scripts, in one line each; the unsaved one is left out.
         var lines = _tools.PromptLines(_tester);
@@ -176,6 +180,43 @@ public sealed class ScriptToolsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AManagerProposesEnablingAScriptThatExists_AndThePersonsYesEnablesItOnThatTeam()
+    {
+        var id = await NewScript("Build and check"); // enabled on Ops, saved
+        var photos = _outsider; // the Manager of Photos, which does not use it
+        Assert.Contains("- Build and check: Builds and runs the tests.", _tools.List(photos));
+
+        var said = _tools.Propose(photos, "build and check", "Builds Photos' repository the same way.", "The checks its members run by hand.", null,
+            new JsonObject { ["main.js"] = "// a draft that is not used\n" });
+        Assert.StartsWith("proposed: the script \"Build and check\" exists and is not enabled on Photos; the person is asked on the Scripts page to enable it (proposal 1).", said);
+        var open = Assert.Single(_proposals.Open());
+        Assert.Equal((ScriptProposalKind.Enable, id, "Photos", "Build and check", null), (open.Kind, open.ScriptId, open.Team, open.Name, open.Files));
+        var listed = (await _rpc.DispatchAsync("scripts.proposals", null, Ct))!.AsArray().Single()!;
+        Assert.Equal(("enable", id, "Photos"), (listed["kind"]!.GetValue<string>(), listed["scriptId"]!.GetValue<long>(), listed["team"]!.GetValue<string>()));
+        Assert.Null(_store.UseOf(id, _other)); // nothing is enabled until the person says so
+
+        var answer = (await _rpc.DispatchAsync("scripts.proposalAnswer", new JsonObject { ["id"] = open.Id, ["answer"] = "enable" }, Ct))!;
+        Assert.Equal(id, answer["script"]!["id"]!.GetValue<long>());
+        Assert.Equal(["Ops", "Photos"], answer["script"]!["teams"]!.AsArray().Select(t => t!["team"]!.GetValue<string>()));
+        Assert.NotNull(_store.UseOf(id, _other));
+        Assert.Single(_store.List()); // no second script was made
+        Assert.Equal((ScriptProposalState.Created, id), (_proposals.Get(open.Id)!.State, _proposals.Get(open.Id)!.ScriptId!.Value));
+        Assert.Empty(_proposals.Open());
+        // Photos' agents have it now, and a proposal of what the team has is refused.
+        Assert.Contains("- Build and check: Builds and runs the tests.", _tools.List(photos with { Role = MemberRole.Member }));
+        Assert.Equal("exists", Assert.Throws<BusRefusal>(() => _tools.Propose(photos, "Build and check", "x", "y", null, null)).Code);
+
+        // A proposal of a script that was deleted meanwhile cannot be said yes to.
+        var other = await NewScript("Release");
+        _tools.Propose(photos, "Release", "Cuts a release.", "Every Friday.", null, null);
+        var second = Assert.Single(_proposals.Open());
+        await _rpc.DispatchAsync("scripts.delete", new JsonObject { ["id"] = other }, Ct);
+        Assert.Contains("is not there any more", (await Assert.ThrowsAsync<RpcException>(() => _rpc.DispatchAsync("scripts.proposalAnswer", new JsonObject { ["id"] = second.Id, ["answer"] = "create" }, Ct))).Message);
+        await _rpc.DispatchAsync("scripts.proposalAnswer", new JsonObject { ["id"] = second.Id, ["answer"] = "later" }, Ct);
+        Assert.Empty(_proposals.Open());
+    }
+
+    [Fact]
     public async Task ThePersonsCreateIt_MakesAnUnsavedScriptOfThatTeam_WithTheDraftFilesThatAreUsable()
     {
         _tools.Propose(_manager, "Build and check", "Builds the solution and runs the tests.", "Deliverables 12, 15 and 19.", null,
@@ -189,11 +230,11 @@ public sealed class ScriptToolsTests : IAsyncLifetime
 
         var answer = (await _rpc.DispatchAsync("scripts.proposalAnswer", new JsonObject { ["id"] = 1, ["answer"] = "create" }, Ct))!;
         var script = _store.Get(answer["script"]!["id"]!.GetValue<long>())!;
-        Assert.Equal(("Ops", "Build and check", null), (script.Team, script.Name, script.SavedCommit)); // made, not saved: nothing runs it yet
-        Assert.Equal("import { log } from 'yawble';\nlog('build');\n", _folders.Read(script.TeamId, script.Key, "main.js"));
-        Assert.Equal("export const steps = [];\n", _folders.Read(script.TeamId, script.Key, "lib/steps.js"));
+        Assert.Equal(("Ops", "Build and check", null), (_store.UsesOf(script.Id).Single().Team, script.Name, script.SavedCommit)); // made, not saved: nothing runs it yet
+        Assert.Equal("import { log } from 'yawble';\nlog('build');\n", _folders.Read(script.Key, "main.js"));
+        Assert.Equal("export const steps = [];\n", _folders.Read(script.Key, "lib/steps.js"));
         Assert.Contains("../escape.js", answer["skipped"]!.AsArray().Single()!.GetValue<string>());
-        Assert.False(File.Exists(Path.Combine(_db.Dir, "scripts", _team.ToString(), "escape.js")));
+        Assert.False(File.Exists(Path.Combine(_db.Dir, "scripts", "escape.js")));
         Assert.Equal((ScriptProposalState.Created, script.Id), (_proposals.Get(1)!.State, _proposals.Get(1)!.ScriptId!.Value));
 
         // Answered once: a second answer is refused.

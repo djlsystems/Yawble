@@ -51,6 +51,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
         _bus = new BusEngine(_db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
         _team = await _bus.CreateTeamAsync("Photos", ct: Ct);
         _store = new ScriptStore(_db.ConnectionString);
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         _folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
         _runner = new ScriptRunner(_store, _folders, new NoScriptLauncher("no runs here"), new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
         _rpc = new ScriptsRpc(_bus, _store, _folders, _runner, _events, (_, _) => true)
@@ -135,7 +136,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
         await working.Task.WaitAsync(Ct);
 
         var refused = await Assert.ThrowsAsync<ArgumentException>(() => tools.CallAsync(ScriptChatTools.ScriptWrite, Write("Photo sorter", "mine\n"), Ct));
-        Assert.StartsWith("refused: the code concierge is working on Photos/Photo sorter", refused.Message);
+        Assert.StartsWith("refused: the code concierge is working on Photo sorter", refused.Message);
         Assert.Contains("Wait for the turn to end, or ask the person to stop it", refused.Message);
         Assert.EndsWith("Nothing was changed.", refused.Message);
         // A delete is a change too.
@@ -188,7 +189,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
             return Task.CompletedTask;
         });
         string[] seen = [];
-        var script = Path.Combine(_db.Dir, "scripts", _team.ToString(), "photo-sorter");
+        var script = Path.Combine(_db.Dir, "scripts", "photo-sorter");
         _agent = copy =>
         {
             seen = [.. Directory.EnumerateFileSystemEntries(copy).Select(p => Path.GetFileName(p)!).Order()];
@@ -220,7 +221,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
         // The prompt names the script, its team's real things, the skill's file, and the person's message.
         var prompt = request.Prompt!.ReplaceLineEndings("\n");
         Assert.Contains("code concierge of ONE script", prompt);
-        Assert.Contains("Name: Photo sorter\nTeam: Photos", prompt);
+        Assert.Contains("Name: Photo sorter\nUsed by: Photos", prompt);
         Assert.Contains("Integrations: Support Inbox\nAgent members: Manager (the Manager)\nHost tasks: none", prompt);
         Assert.Contains("## The last run from the designer\nNone yet.", prompt);
         Assert.EndsWith("## The person now says\nskip HEIC files\n", prompt);
@@ -267,7 +268,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
     {
         var id = await NewScript();
         await Turn(id, "make it log each file");
-        var run = _store.StartRun(id, "person", null, null, test: false, working: true);
+        var run = _store.StartRun(_store.UsesOf(id).Single().Id, "person", null, null, test: false, working: true);
         _store.AppendLog(run, "main.js:3 TypeError: files is not iterable\n");
         _store.EndRun(run, ScriptRunStatus.Failed, 1, "the script ended with exit code 1");
         string? lastRunFile = null;
@@ -281,7 +282,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
 
         var prompt = _launched[^1].Prompt!.ReplaceLineEndings("\n");
         Assert.Contains("## The chat so far\n**Person:** make it log each file\n\n**You:** Skips HEIC files now. Try a Test run, then Save.", prompt);
-        Assert.Contains($"Run {run} (a run of the working files): failed, exit code 1. the script ended with exit code 1", prompt);
+        Assert.Contains($"Run {run} (a run of the working files, as team Photos): failed, exit code 1. the script ended with exit code 1", prompt);
         Assert.EndsWith("## The person now says\nfix that error\n", prompt);
         Assert.Contains("main.js:3 TypeError: files is not iterable", lastRunFile);
     }
@@ -383,7 +384,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
         Assert.Equal(("failed", "claude is not signed in on this computer."), (account["state"]!.GetValue<string>(), account["error"]!.GetValue<string>()));
         Assert.Null(account["undo"]);
         Assert.Empty(Paths(account["changes"]!["changed"]));
-        Assert.False(Directory.Exists(Path.Combine(_folders.CodeFolderOf(_team, "photo-sorter"), "undo")));
+        Assert.False(Directory.Exists(Path.Combine(_folders.CodeFolderOf("photo-sorter"), "undo")));
     }
 
     [Fact]
@@ -398,7 +399,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
             foreach (var method in new[] { "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent" })
             {
                 var refused = await Assert.ThrowsAsync<RpcException>(() => Call(method, new JsonObject { ["id"] = id, ["text"] = "x", ["cli"] = "codex" }));
-                Assert.Equal("a script is changed, saved and run by the person, on the Scripts page", refused.Message);
+                Assert.Equal("a script is changed, saved, enabled on a team and run by the person, on the Scripts page", refused.Message);
             }
             Assert.Equal(2, (await Chat(id))["messages"]!.AsArray().Count);
         }
@@ -565,7 +566,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
         var id = await NewScript();
         _agent = copy => { File.WriteAllText(Path.Combine(copy, "main.js"), "// changed\n"); return Task.CompletedTask; };
         await Turn(id, "change it");
-        var kept = _folders.CodeFolderOf(_team, "photo-sorter");
+        var kept = _folders.CodeFolderOf("photo-sorter");
         var member = Path.Combine(_db.Dir, "teams", ConciergeService.Team, "members", "s-" + id);
         Assert.True(Directory.Exists(Path.Combine(kept, "undo")));
         Assert.True(Directory.Exists(member));

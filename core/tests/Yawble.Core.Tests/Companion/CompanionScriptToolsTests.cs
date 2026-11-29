@@ -120,7 +120,7 @@ public sealed class CompanionScriptToolsTests : IAsyncLifetime
     {
         var script = await _r.SavedScript();
         var reader = Client(CompanionLevel.Read, "reader");
-        Assert.Contains("- Photos/Sorter:", await Ok(reader, "scripts_list", []));
+        Assert.Contains("- Sorter (key sorter):", await Ok(reader, "scripts_list", []));
         Assert.Contains("--- main.js ---", await Ok(reader, "script_get", With(Of(), "files", new JsonArray("main.js"))));
         Assert.Contains("no problems", await Ok(reader, "script_check", Of()));
         Assert.Contains("no runs yet", await Ok(reader, "script_runs", Of()));
@@ -136,7 +136,7 @@ public sealed class CompanionScriptToolsTests : IAsyncLifetime
         Assert.Equal("x", _r.Read(script, "notes.md"));
         Assert.Contains("is not a path inside the script", (await Call(actor, "script_write", With(Of(), "files", new JsonObject { ["../x"] = "x" }))).Text);
         Assert.Matches(@"^Sorter: Test run \d+ succeeded\.", await Ok(actor, "script_test_run", Of()));
-        var testRun = Assert.Single(_r.Store.Runs(script.Id, 10));
+        var testRun = Assert.Single(_r.Store.Runs(_r.Use(script).Id, 10));
         Assert.Equal((true, "test:program:actor"), (testRun.Test, testRun.StartedBy)); // the run says which program test-ran it
         foreach (var (tool, args) in new[] { ("script_create", new JsonObject { ["team"] = "Photos", ["name"] = "Another" }), ("script_save", Of()), ("script_run", Of()),
                      ("script_trigger_set", Every(enabled: false)), ("script_settings_set", With(Of(), "max_tells", 3)) })
@@ -147,7 +147,7 @@ public sealed class CompanionScriptToolsTests : IAsyncLifetime
         }
         Assert.Single(_r.Store.List());
         Assert.Equal(script.SavedCommit, _r.Store.Get(script.Id)!.SavedCommit);
-        Assert.Single(_r.Store.Runs(script.Id, 10));
+        Assert.Single(_r.Store.Runs(_r.Use(script).Id, 10));
         Assert.Empty(await _r.Bus.TriggersAsync(_r.Photos, Ct));
         Assert.Equal(0, _service.PendingCount);
         lock (_r.Calls) Assert.Empty(_r.Calls);
@@ -165,7 +165,7 @@ public sealed class CompanionScriptToolsTests : IAsyncLifetime
 
         await Ok(cc, "script_write", With(Of(), "files", new JsonObject { ["main.js"] = ScriptChatRig.GoodMain }));
         var (denied, text) = await Requested(cc, "script_save", Of());
-        Assert.Contains("Save the working files of the script \"Sorter\" of team Photos as its saved version", text);
+        Assert.Contains("Save the working files of the script \"Sorter\" as its saved version. From then on, on team Photos,", text);
         Assert.Equal(1, _service.PendingCount);
         Assert.Null(_r.Store.Get(script.Id)!.SavedCommit);
         Assert.Equal(ActionState.Denied, (await Decide(denied, approve: false)).State);
@@ -175,7 +175,7 @@ public sealed class CompanionScriptToolsTests : IAsyncLifetime
         var (id, _) = await Requested(cc, "script_save", Of());
         var done = await Decide(id, approve: true);
         Assert.Equal(ActionState.Done, done.State);
-        Assert.StartsWith("ok: saved Photos/Sorter as version ", done.Result);
+        Assert.StartsWith("ok: saved Sorter as version ", done.Result);
         Assert.NotNull(_r.Store.Get(script.Id)!.SavedCommit);
         Assert.Equal([("concierge", $"{Actor.LocalUser} (asked by cc)")], await _r.History(script));
         Assert.StartsWith("nothing to save", await Ok(cc, "script_save", Of()));
@@ -206,7 +206,7 @@ public sealed class CompanionScriptToolsTests : IAsyncLifetime
     {
         var cc = Client(CompanionLevel.Destructive);
         var (create, plan) = await Requested(cc, "script_create", new JsonObject { ["team"] = "Photos", ["name"] = "Sorter", ["files"] = new JsonObject { ["main.js"] = ScriptChatRig.GoodMain } });
-        Assert.Contains("Create the script \"Sorter\" on team Photos", plan);
+        Assert.Contains("Create the script \"Sorter\" and enable it on team Photos", plan);
         Assert.Empty(_r.Store.List());
         Assert.Equal(ActionState.Done, (await Decide(create, approve: true)).State);
         var script = Assert.Single(_r.Store.List());
@@ -224,21 +224,21 @@ public sealed class CompanionScriptToolsTests : IAsyncLifetime
         var ran = await Decide(run, approve: true);
         Assert.Equal(ActionState.Done, ran.State);
         Assert.Contains("started a live run", ran.Result);
-        var row = Assert.Single(_r.Store.Runs(script.Id, 10));
+        var row = Assert.Single(_r.Store.Runs(_r.Use(script).Id, 10));
         Assert.Equal((false, false, "program:cc"), (row.Test, row.Working, row.StartedBy));
 
         var (trigger, _) = await Requested(cc, "script_trigger_set", Every());
         Assert.Empty(await _r.Bus.TriggersAsync(_r.Photos, Ct));
         Assert.Equal(ActionState.Done, (await Decide(trigger, approve: true)).State);
         var saved = Assert.Single(await _r.Bus.TriggersAsync(_r.Photos, Ct));
-        Assert.Equal((script.MemberId, true), (saved.MemberId, saved.Enabled));
+        Assert.Equal((_r.Use(script).MemberId, true), (saved.MemberId, saved.Enabled));
         // Turning it off runs at once.
         Assert.Contains("off, it does not fire", await Ok(cc, "script_trigger_set", With(Every(enabled: false), "id", saved.Id)));
 
         var (settings, _) = await Requested(cc, "script_settings_set", With(Of(), "max_tells", 3));
-        Assert.Equal(20, _r.Store.Get(script.Id)!.MaxTells);
+        Assert.Equal(20, _r.Use(script).MaxTells);
         Assert.Equal(ActionState.Done, (await Decide(settings, approve: true)).State);
-        Assert.Equal(3, _r.Store.Get(script.Id)!.MaxTells);
+        Assert.Equal(3, _r.Use(script).MaxTells);
         Assert.Equal(0, _service.PendingCount);
     }
 }

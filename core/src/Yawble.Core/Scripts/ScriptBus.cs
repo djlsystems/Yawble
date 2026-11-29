@@ -11,7 +11,7 @@ namespace Yawble.Core.Scripts;
 /// <param name="Test">A Test run: tells, host tasks and changing integration calls are simulated, no heavy-work lease is taken; saved values are its own.</param>
 /// <param name="TellReplies">A Test run's made-up replies, by the told member's name.</param>
 /// <param name="RestartOf">The interrupted run this one starts again (after the app restarted); null otherwise.</param>
-public sealed record ScriptRunContext(long RunId, ScriptRow Script, JsonNode? Trigger, JsonObject Settings, bool Test,
+public sealed record ScriptRunContext(long RunId, ScriptUse Script, JsonNode? Trigger, JsonObject Settings, bool Test,
     JsonObject? TellReplies = null, long? RestartOf = null);
 
 /// <summary>The app refused a script's call; the message is for the person who reads the run's log.</summary>

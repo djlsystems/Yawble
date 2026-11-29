@@ -163,7 +163,8 @@ public sealed class ScriptCodeConcierge
     /// The person's message starts a turn: the working files are copied for the agent, and its run starts. Returns once
     /// the turn runs; its reply streams as <see cref="TurnEvent"/> pushes.
     /// </summary>
-    public async Task<JsonObject> SendAsync(ScriptRow script, string text, string? cli, CancellationToken ct)
+    /// <param name="runAs">The team the designer runs the script as ("Run as"): the turn is told that team's names and its last run; null for a script no team uses.</param>
+    public async Task<JsonObject> SendAsync(ScriptRow script, string text, string? cli, ScriptUse? runAs, CancellationToken ct)
     {
         text = text.Trim();
         if (text.Length == 0) throw new RpcException("empty", "write a message");
@@ -182,9 +183,9 @@ public sealed class ScriptCodeConcierge
         {
             // The files as they are now, kept as the base of this turn's changes, and the agent's own copy of them.
             var root = memberRoot(turn.Member);
-            var before = Path.Combine(_folders.CodeFolderOf(script.TeamId, script.Key), "before");
+            var before = Path.Combine(_folders.CodeFolderOf(script.Key), "before");
             var copy = Path.Combine(root, "repo");
-            _folders.CopyWorkingFiles(script.TeamId, script.Key, before);
+            _folders.CopyWorkingFiles(script.Key, before);
             ScriptWorkingCopy.Empty(copy);
             ScriptWorkingCopy.CopyTree(before, copy);
 
@@ -192,11 +193,12 @@ public sealed class ScriptCodeConcierge
             ScriptWorkingCopy.Empty(context);
             var skillPath = Path.Combine(context, "scripts-skill.md");
             File.WriteAllText(skillPath, _skill());
-            var last = _scripts.Runs(script.Id, 20).FirstOrDefault(r => r.Working && r.Status != ScriptRunStatus.Running);
+            var last = (runAs is null ? _scripts.RunsOfScript(script.Id, 20) : _scripts.Runs(runAs.Id, 20))
+                .FirstOrDefault(r => r.Working && r.Status != ScriptRunStatus.Running);
             string? lastRun = null, lastRunPath = null;
             if (last is not null)
             {
-                lastRun = $"Run {last.Id} ({(last.Test ? "a Test run" : "a run")} of the working files): {last.Status}"
+                lastRun = $"Run {last.Id} ({(last.Test ? "a Test run" : "a run")} of the working files, as team {last.Team}): {last.Status}"
                     + (last.ExitCode is { } code ? $", exit code {code}" : "") + (last.Reason is { Length: > 0 } reason ? $". {reason}" : "");
                 lastRunPath = Path.Combine(context, "last-run.txt");
                 File.WriteAllText(lastRunPath, $"{lastRun}\n\n{_scripts.Run(last.Id)?.Log ?? last.Log}");
@@ -218,7 +220,8 @@ public sealed class ScriptCodeConcierge
 
             _store.ClearUndo(script.Id);
             _store.AddUser(script.Id, text);
-            var prompt = ScriptCodePrompt.Build(script, _store.TeamNames(script.TeamId), skillPath, lastRun, lastRunPath, _store.Messages(script.Id), paused, pausedPath);
+            var prompt = ScriptCodePrompt.Build(script, runAs?.Team, [.. _scripts.UsesOf(script.Id).Select(u => u.Team)],
+                runAs is null ? new ScriptTeamNames([], [], []) : _store.TeamNames(runAs.TeamId), skillPath, lastRun, lastRunPath, _store.Messages(script.Id), paused, pausedPath);
             Publish(TurnJson(turn, "running", null));
             _ = Task.Run(() => RunTurnAsync(turn, script, agent, prompt, before, copy));
         }
@@ -271,9 +274,9 @@ public sealed class ScriptCodeConcierge
             if (_scripts.Get(script.Id) is { } current)
             {
                 savedCommit = current.SavedCommit;
-                var kept = Path.Combine(_folders.CodeFolderOf(script.TeamId, script.Key), "undo");
-                _folders.CopyWorkingFiles(script.TeamId, script.Key, kept);
-                changes = ScriptWorkingCopy.Apply(_folders, script.TeamId, script.Key, before, copy);
+                var kept = Path.Combine(_folders.CodeFolderOf(script.Key), "undo");
+                _folders.CopyWorkingFiles(script.Key, kept);
+                changes = ScriptWorkingCopy.Apply(_folders, script.Key, before, copy);
                 undo = changes.Any;
                 if (!undo) ScriptWorkingCopy.Remove(kept);
             }
@@ -355,8 +358,8 @@ public sealed class ScriptCodeConcierge
             throw new RpcException("refused", "there is no turn to undo: Undo is for the latest turn only");
         if (!string.Equals(script.SavedCommit, last.SavedCommit, StringComparison.Ordinal))
             throw new RpcException("refused", "you saved the script since that turn, so it is not undone here. History has the earlier versions: Restore one.");
-        var kept = Path.Combine(_folders.CodeFolderOf(script.TeamId, script.Key), "undo");
-        _folders.PutBackWorkingFiles(script.TeamId, script.Key, kept);
+        var kept = Path.Combine(_folders.CodeFolderOf(script.Key), "undo");
+        _folders.PutBackWorkingFiles(script.Key, kept);
         _store.Undone(last.Id);
         ScriptWorkingCopy.Remove(kept);
         return new JsonObject { ["undone"] = true, ["message"] = MessageJson(_store.Message(last.Id)!) };

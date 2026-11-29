@@ -175,12 +175,17 @@ var integrationsReady = new TaskCompletionSource<Yawble.Core.Integrations.Integr
 // So do a script's host tasks (null: there are none on this computer).
 var scriptHostTasksReady = new TaskCompletionSource<Yawble.Core.Scripts.IScriptHostTasks?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-// Scripts: each a folder of JavaScript files under <data>/scripts/<team id>/<key>, run by the person's Node.js in the
-// script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once (Settings >
-// Scripts sets another number), apart from the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
+// Scripts: each a folder of JavaScript files under <data>/scripts/<key>, belonging to no team. A team that enabled a
+// script has a member of kind script for it; a run is that team's, by the person's Node.js in that member's own sandbox
+// through the launcher, like an agent of the team. Up to four runs go at once (Settings > Scripts sets another number),
+// apart from the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
 var scriptsRoot = Path.Combine(options.DataDir!, "scripts");
 var scriptStore = new Yawble.Core.Scripts.ScriptStore($"Data Source={dbPath}");
 var scriptFolders = new Yawble.Core.Scripts.ScriptFolders(scriptsRoot, new Yawble.Core.Teams.HostGit(Path.Combine(scriptsRoot, ".gitconfig-empty")));
+// Once, after the update that made scripts stand alone: each script's folder moves from <team id>/<key> to <key>. A
+// folder that cannot be moved stays, is read where it is, and is tried again at the next start.
+try { Yawble.Core.Scripts.ScriptFolderMove.Run(scriptStore, scriptFolders, line => Console.Error.WriteLine($"scripts: {line}")); }
+catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"scripts: the scripts' folders could not be looked through: {e.Message}"); }
 scriptRunner = new Yawble.Core.Scripts.ScriptRunner(scriptStore, scriptFolders,
     launch.Launcher is { } scriptLauncher ? new Yawble.Core.Scripts.SandboxScriptLauncher(scriptLauncher) : new Yawble.Core.Scripts.NoScriptLauncher(launch.Problem),
     new Yawble.Core.Scripts.NodeProgram(), scriptStore.RunLimit, Path.Combine(scriptsRoot, ".runs"), log: line => Console.Error.WriteLine($"scripts: {line}"))
@@ -206,7 +211,7 @@ scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts
     HeavyWork = new Yawble.Core.Scripts.BusScriptHeavyWork(bus),
 };
 bus.ScriptMembers = scriptRunner;
-// A team's agents list and run its saved scripts, and its Manager proposes one, through the bus tools.
+// A team's agents list and run the saved scripts enabled on it, and its Manager proposes one, through the bus tools.
 var scriptProposals = new Yawble.Core.Scripts.ScriptProposals($"Data Source={dbPath}");
 var scriptTools = new Yawble.Core.Scripts.ScriptTools(scriptStore, scriptFolders, scriptRunner, scriptProposals);
 bus.Scripts = scriptTools;

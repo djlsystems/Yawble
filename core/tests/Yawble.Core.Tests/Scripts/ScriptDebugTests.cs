@@ -17,14 +17,15 @@ public sealed class ScriptDebugTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private readonly TempDb _db = new();
     private readonly ScriptStore _store;
-    private readonly ScriptRow _script;
+    private readonly ScriptUse _script;
     private readonly FakeWaits _waits = new();
 
     public ScriptDebugTests()
     {
         _store = new ScriptStore(_db.ConnectionString);
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         var team = ScriptTestKit.Team(_db, "ops");
-        _script = _store.Add(team, "logger", "Logger", "", ScriptTestKit.Member(_db, team, "Logger"));
+        _script = ScriptTestKit.Enabled(_store, team, "logger", "Logger", "", ScriptTestKit.Member(_db, team, "Logger"));
     }
 
     public void Dispose() => _db.Dispose();
@@ -48,37 +49,37 @@ public sealed class ScriptDebugTests : IDisposable
     [Fact]
     public void Breakpoints_AreKeptPerScriptByFileAndLine_SetAFileAtATime_AndGoWithTheScript()
     {
-        Assert.Empty(_store.Breakpoints(_script.Id));
-        _store.SetBreakpoints(_script.Id, "main.js", [12, 3, 12]);
-        _store.SetBreakpoints(_script.Id, "lib/pipes.js", [1]);
-        Assert.Equal([new("lib/pipes.js", 1), new("main.js", 3), new("main.js", 12)], _store.Breakpoints(_script.Id));
+        Assert.Empty(_store.Breakpoints(_script.ScriptId));
+        _store.SetBreakpoints(_script.ScriptId, "main.js", [12, 3, 12]);
+        _store.SetBreakpoints(_script.ScriptId, "lib/pipes.js", [1]);
+        Assert.Equal([new("lib/pipes.js", 1), new("main.js", 3), new("main.js", 12)], _store.Breakpoints(_script.ScriptId));
 
         // A file's lines are these and no others; the other file's stay.
-        _store.SetBreakpoints(_script.Id, "main.js", [4]);
-        Assert.Equal([new("lib/pipes.js", 1), new("main.js", 4)], _store.Breakpoints(_script.Id));
-        Assert.Equal([new("lib/pipes.js", 1), new("main.js", 4)], new ScriptStore(_db.ConnectionString).Breakpoints(_script.Id)); // kept in the database
+        _store.SetBreakpoints(_script.ScriptId, "main.js", [4]);
+        Assert.Equal([new("lib/pipes.js", 1), new("main.js", 4)], _store.Breakpoints(_script.ScriptId));
+        Assert.Equal([new("lib/pipes.js", 1), new("main.js", 4)], new ScriptStore(_db.ConnectionString).Breakpoints(_script.ScriptId)); // kept in the database
 
-        Assert.Throws<ArgumentException>(() => _store.SetBreakpoints(_script.Id, "main.js", [0]));
-        Assert.Throws<ArgumentException>(() => _store.SetBreakpoints(_script.Id, "", [1]));
-        Assert.Throws<ArgumentException>(() => _store.SetBreakpoints(_script.Id, "main.js", Enumerable.Range(1, ScriptStore.MaxBreakpoints)));
-        Assert.Equal([new("lib/pipes.js", 1), new("main.js", 4)], _store.Breakpoints(_script.Id)); // a refused set changes nothing
+        Assert.Throws<ArgumentException>(() => _store.SetBreakpoints(_script.ScriptId, "main.js", [0]));
+        Assert.Throws<ArgumentException>(() => _store.SetBreakpoints(_script.ScriptId, "", [1]));
+        Assert.Throws<ArgumentException>(() => _store.SetBreakpoints(_script.ScriptId, "main.js", Enumerable.Range(1, ScriptStore.MaxBreakpoints)));
+        Assert.Equal([new("lib/pipes.js", 1), new("main.js", 4)], _store.Breakpoints(_script.ScriptId)); // a refused set changes nothing
 
         // A breakpoint moves with the line the run put it on, and with its file.
-        Assert.True(_store.MoveBreakpoint(_script.Id, "main.js", 4, 6));
-        Assert.False(_store.MoveBreakpoint(_script.Id, "main.js", 4, 6)); // it is no longer on line 4
-        _store.SetBreakpoints(_script.Id, "lib/deep/a.js", [2]);
-        _store.RenameBreakpoints(_script.Id, "main.js", "start.js");
-        _store.RenameBreakpoints(_script.Id, "lib", "parts");
-        Assert.Equal([new("parts/deep/a.js", 2), new("parts/pipes.js", 1), new("start.js", 6)], _store.Breakpoints(_script.Id));
-        _store.DeleteBreakpoints(_script.Id, "parts/deep");
-        _store.DeleteBreakpoints(_script.Id, "start.js");
-        Assert.Equal([new("parts/pipes.js", 1)], _store.Breakpoints(_script.Id));
+        Assert.True(_store.MoveBreakpoint(_script.ScriptId, "main.js", 4, 6));
+        Assert.False(_store.MoveBreakpoint(_script.ScriptId, "main.js", 4, 6)); // it is no longer on line 4
+        _store.SetBreakpoints(_script.ScriptId, "lib/deep/a.js", [2]);
+        _store.RenameBreakpoints(_script.ScriptId, "main.js", "start.js");
+        _store.RenameBreakpoints(_script.ScriptId, "lib", "parts");
+        Assert.Equal([new("parts/deep/a.js", 2), new("parts/pipes.js", 1), new("start.js", 6)], _store.Breakpoints(_script.ScriptId));
+        _store.DeleteBreakpoints(_script.ScriptId, "parts/deep");
+        _store.DeleteBreakpoints(_script.ScriptId, "start.js");
+        Assert.Equal([new("parts/pipes.js", 1)], _store.Breakpoints(_script.ScriptId));
 
         using (var c = new SqliteConnection(_db.ConnectionString))
         {
             c.Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = $"PRAGMA foreign_keys = ON; DELETE FROM scripts WHERE id = {_script.Id}; SELECT COUNT(*) FROM script_breakpoints;";
+            cmd.CommandText = $"PRAGMA foreign_keys = ON; DELETE FROM scripts WHERE id = {_script.ScriptId}; SELECT COUNT(*) FROM script_breakpoints;";
             Assert.Equal(0L, cmd.ExecuteScalar());
         }
     }

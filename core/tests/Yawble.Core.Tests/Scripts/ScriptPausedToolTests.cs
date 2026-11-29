@@ -195,13 +195,13 @@ public sealed class ScriptPausedToolTests : IAsyncLifetime
         var place = ScriptDebugText.Place(session, session.Paused!);
         Assert.Equal("Debug run 31 is paused at lib/pipes.js:14 on an uncaught error (TypeError: Cannot read properties of undefined (reading 'trim')); the values are as they were at the throw.", place);
 
-        var script = new ScriptRow(1, 1, "Photos", "sorter", "Sorter", "Sorts.", 5, "Sorter", null, null, 20, "", "");
+        var script = new ScriptRow(1, "sorter", "Sorter", "Sorts.", null, "", "");
         var names = new ScriptTeamNames([], [], []);
-        var prompt = ScriptCodePrompt.Build(script, names, null, null, null, [User("why is it undefined?")], place, "/home/ctx/paused-run.txt");
+        var prompt = ScriptCodePrompt.Build(script, "Photos", ["Photos"], names, null, null, null, [User("why is it undefined?")], place, "/home/ctx/paused-run.txt");
         Assert.Contains("## The paused Debug run\n" + place + "\nIts call stack and the values of its variables, as they were when this turn began, are in this file: /home/ctx/paused-run.txt",
             prompt.ReplaceLineEndings("\n"));
         Assert.Contains("only the person continues, steps or stops the run", prompt);
         // With no run paused the prompt says nothing of one.
-        Assert.DoesNotContain("paused Debug run", ScriptCodePrompt.Build(script, names, null, null, null, [User("hi")]));
+        Assert.DoesNotContain("paused Debug run", ScriptCodePrompt.Build(script, "Photos", ["Photos"], names, null, null, null, [User("hi")]));
     }
 }

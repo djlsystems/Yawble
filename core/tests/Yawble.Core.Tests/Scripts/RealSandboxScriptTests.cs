@@ -56,7 +56,7 @@ public class RealSandboxScriptTests(ITestOutputHelper output)
             member = One($"INSERT INTO members (team_id, name, role, created_at) VALUES ({team}, 'logger', 'member', '2026-11-28T00:00:00Z') RETURNING id;");
         }
         var store = new ScriptStore(kit.ConnectionString);
-        var script = store.Add(team, "logger", "Logger", "", member);
+        var script = ScriptTestKit.Enabled(store, team, "logger", "Logger", "", member);
         var runId = store.StartRun(script.Id, "person", null, null, test: false, working: true);
 
         var exported = Directory.CreateTempSubdirectory("yawble-real-script-").FullName;
@@ -129,7 +129,7 @@ public class RealSandboxScriptTests(ITestOutputHelper output)
             member = One($"INSERT INTO members (team_id, name, role, created_at) VALUES ({team}, 'logger', 'member', '2026-11-28T00:00:00Z') RETURNING id;");
         }
         var store = new ScriptStore(kit.ConnectionString);
-        var script = store.Add(team, "logger", "Logger", "", member);
+        var script = ScriptTestKit.Enabled(store, team, "logger", "Logger", "", member);
         var runId = store.StartRun(script.Id, "person", null, null, test: false, working: true, debug: true);
 
         var exported = Directory.CreateTempSubdirectory("yawble-real-script-").FullName;

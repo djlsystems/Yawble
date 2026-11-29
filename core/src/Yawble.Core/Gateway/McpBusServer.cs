@@ -355,9 +355,9 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                                   $"At most {Skills.TeamRetros.MaxChars} characters. Refused when the text changed since you read it: read it again and merge. " +
                                   "Each write is kept as a version the person can see and restore. No secrets, tokens, personal data or command output.",
             ("text", "string", "The whole new text of team_retros (Markdown), at most " + Skills.TeamRetros.MaxChars + " characters.", true)),
-        Tool("scripts_list", "Your team's scripts: programs the person saved for steps the team repeats (a build and check, a release step, a report). " +
+        Tool("scripts_list", "The scripts enabled on your team: programs the person saved for steps a team repeats (a build and check, a release step, a report). " +
                              "Each line says what the script does, the input it takes and how its last run went. Before you do known, repeated steps by hand, look here."),
-        Tool("script_run", "Run one of your team's saved scripts and get its outcome: its status, its result and the last lines of its output. One tool call instead of " +
+        Tool("script_run", "Run one of the saved scripts enabled on your team, as your team, and get its outcome: its status, its result and the last lines of its output. One tool call instead of " +
                            "doing the steps yourself. It waits up to 10 minutes; a script still going then is read later with script_result. Refused while that script runs.",
             ("name", "string", "The script's name, as scripts_list shows it.", true),
             ("input", "string", "What the script needs, as scripts_list says (text, or JSON as text). Leave out when it needs none.", false)),
@@ -365,9 +365,11 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             ("run", "integer", "The run's number, as script_run gave it.", true)),
         Tool("script_propose", "The Manager: propose a script to the person when your team keeps doing the same known steps by hand (the same procedure in more than one " +
                                "deliverable, a member asked to run the same checks again, a trigger that wakes an agent only to find nothing to do). The proposal waits on the " +
-                               "person's Scripts page; nothing is made or run until the person makes it and saves it. One open proposal at a time; never propose again what the " +
-                               "person declined. Load the scripts skill first.",
-            ("name", "string", "A short name for the script, e.g. 'Build and check'.", true),
+                               "person's Scripts page; nothing is made or run until the person makes it and saves it, and it is then enabled on your team. When a script " +
+                               "that does this exists and is not enabled on your team (scripts_list names those), give its name: the proposal is then that the person " +
+                               "enable it on your team, and no new script is made. One open proposal at a time; never propose again what the person declined. " +
+                               "Load the scripts skill first.",
+            ("name", "string", "A short name for the script, e.g. 'Build and check'; or the name of a script that exists, to propose enabling it on your team.", true),
             ("does", "string", "What the script would do, step by step, in plain words.", true),
             ("replaces", "string", "The repeated work it takes over: which deliverables, which steps, how often.", true),
             ("trigger", "string", "What should start it, in words (e.g. 'every push to the team branch', 'every 5 minutes'). Optional.", false),

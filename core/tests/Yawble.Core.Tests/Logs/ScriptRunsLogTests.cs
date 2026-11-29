@@ -20,7 +20,7 @@ public sealed class ScriptRunsLogTests : IDisposable
     private readonly Clock _clock = new(Start);
     private readonly LogService _logs;
     private readonly ScriptStore _store;
-    private readonly ScriptRow _sorter, _mail, _report;
+    private readonly ScriptUse _sorter, _mail, _report;
 
     private sealed class Clock(DateTimeOffset now) : TimeProvider
     {
@@ -35,15 +35,15 @@ public sealed class ScriptRunsLogTests : IDisposable
         _store = new ScriptStore(_db.ConnectionString, _clock);
         var photos = ScriptTestKit.Team(_db, "Photos");
         var ops = ScriptTestKit.Team(_db, "Ops");
-        _sorter = _store.Add(photos, "photo-sorter", "Photo sorter", "", ScriptTestKit.Member(_db, photos, "Photo sorter"));
-        _mail = _store.Add(photos, "mail-filer", "Mail filer", "", ScriptTestKit.Member(_db, photos, "Mail filer"));
-        _report = _store.Add(ops, "weekly-report", "Weekly report", "", ScriptTestKit.Member(_db, ops, "Weekly report"));
+        _sorter = ScriptTestKit.Enabled(_store, photos, "photo-sorter", "Photo sorter", "", ScriptTestKit.Member(_db, photos, "Photo sorter"));
+        _mail = ScriptTestKit.Enabled(_store, photos, "mail-filer", "Mail filer", "", ScriptTestKit.Member(_db, photos, "Mail filer"));
+        _report = ScriptTestKit.Enabled(_store, ops, "weekly-report", "Weekly report", "", ScriptTestKit.Member(_db, ops, "Weekly report"));
     }
 
     public void Dispose() => _db.Dispose();
 
     /// <summary>One run as the runner records it: started, <paramref name="seconds"/> later ended (null: still going).</summary>
-    private long Run(ScriptRow script, string startedBy, string? status, int? exit = null, string? reason = null, bool test = false, bool working = false,
+    private long Run(ScriptUse script, string startedBy, string? status, int? exit = null, string? reason = null, bool test = false, bool working = false,
         string? commit = "0123456789abcdef0123", double seconds = 2)
     {
         _clock.Advance(TimeSpan.FromMinutes(1));
@@ -75,7 +75,7 @@ public sealed class ScriptRunsLogTests : IDisposable
         Assert.Equal((true, true, false, false), (source["team"]!.GetValue<bool>(), source["member"]!.GetValue<bool>(), source["app"]!.GetValue<bool>(), source["levels"]!.GetValue<bool>()));
         Assert.True(source["prunable"]!.GetValue<bool>());
         Assert.Equal(30, source["retentionDays"]!.GetValue<int>());
-        Assert.Contains("newest 20 ended runs and a run still going are never pruned", S(source, "loss"));
+        Assert.Contains("newest 20 ended runs in a team and a run still going are never pruned", S(source, "loss"));
         Assert.Contains("why it failed", S(source, "about"));
     }
 
@@ -149,7 +149,7 @@ public sealed class ScriptRunsLogTests : IDisposable
         Assert.Equal(4, bySeconds.Count);
     }
 
-    private long RunCount(ScriptRow script) => _store.Runs(script.Id, 500).Count;
+    private long RunCount(ScriptUse script) => _store.Runs(script.Id, 500).Count;
 
     [Fact]
     public void TheDailySweep_DeletesEndedRunsOlderThanThirtyDays_ButNeverAScriptsNewestTwenty_NorARunStillGoing()
@@ -230,7 +230,7 @@ public sealed class ScriptRunsLogTests : IDisposable
         // Prune with "all of it" still keeps each script's newest twenty.
         Assert.Equal(0, _logs.Prune(LogSources.ScriptRuns, "9999-12-31"));
 
-        _store.Delete(_sorter.Id);
+        _store.Delete(_sorter.ScriptId);
         Assert.Equal(["Mail filer"], Rows(new LogQuery(LogSources.ScriptRuns)).Select(r => S(r, "script")));
     }
 }

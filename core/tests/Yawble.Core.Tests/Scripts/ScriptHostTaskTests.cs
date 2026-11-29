@@ -19,7 +19,7 @@ public sealed class ScriptHostTaskTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private readonly TaskFixture _f = new();
     private readonly ScriptStore _store;
-    private readonly ScriptRow _script;
+    private readonly ScriptUse _script;
     private readonly HostTaskScriptRuns _runs;
     private readonly ScriptCalls _calls;
     private readonly FakeWaits _waits = new();
@@ -27,7 +27,8 @@ public sealed class ScriptHostTaskTests : IDisposable
     public ScriptHostTaskTests()
     {
         _store = new ScriptStore(_f.Db.ConnectionString);
-        _script = _store.Add(_f.TeamId, "releaser", "Release cutter", "", ScriptTestKit.Member(_f.Db, _f.TeamId, "Releaser"));
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_f.Db);
+        _script = ScriptTestKit.Enabled(_store, _f.TeamId, "releaser", "Release cutter", "", ScriptTestKit.Member(_f.Db, _f.TeamId, "Releaser"));
         _runs = new HostTaskScriptRuns(_f.Svc, _store) { PollEvery = TimeSpan.FromMilliseconds(20) };
         _calls = new ScriptCalls(new NoTells(), _store, null, _ => null, () => true, _ => []) { HostTasks = Task.FromResult<IScriptHostTasks?>(_runs) };
     }
@@ -37,7 +38,7 @@ public sealed class ScriptHostTaskTests : IDisposable
     private ScriptRunContext Run(bool test = false)
     {
         var id = _store.StartRun(_script.Id, test ? "test" : "trigger:4", null, "c", test, false);
-        return new ScriptRunContext(id, _store.Get(_script.Id)!, null, [], test);
+        return new ScriptRunContext(id, _store.Use(_script.Id)!, null, [], test);
     }
 
     private Task<JsonNode?> Call(ScriptRunContext run, JsonObject args, CancellationToken? ct = null) => _calls.CallAsync(run, "hostTask.run", args, _waits, ct ?? Ct);

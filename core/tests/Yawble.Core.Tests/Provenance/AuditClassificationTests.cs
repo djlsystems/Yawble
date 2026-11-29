@@ -143,7 +143,7 @@ public class AuditClassificationTests
         // Scripts: a new one, a saved version, a restore, a run from the editor, a stop, its settings, a delete, a copy
         // for another team, one made from a file, and the answer to a Manager's proposal.
         "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete",
-        "scripts.copy", "scripts.import", "scripts.proposalAnswer",
+        "scripts.duplicate", "scripts.import", "scripts.proposalAnswer", "scripts.enable", "scripts.disable",
         // Settings > Scripts: whether a script's tell may go to another team, and how many script runs go at once.
         "scripts.setAppSettings",
         // The code concierge: a message to it (a turn that edits the working files), a stop, an undo, and its agent.
