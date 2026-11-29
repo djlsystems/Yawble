@@ -168,7 +168,7 @@ public sealed class ScriptsRpc
                 "scripts.codeSend" => await TheCode.SendAsync(Script(p), Str(p, "text"), OptStr(p, "cli") is { Length: > 0 } cli ? cli : null, ct),
                 "scripts.codeStop" => new JsonObject { ["stopped"] = TheCode.Stop(Long(p, "id")) },
                 "scripts.codeUndo" => TheCode.Undo(Script(p)),
-                "scripts.codeAgent" => TheCode.SetAgent(Script(p), Str(p, "cli")),
+                "scripts.codeAgent" => await TheCode.SetAgentAsync(Script(p), Str(p, "cli"), p?["model"] is JsonValue ? OptStr(p, "model") ?? "" : null, ct),
                 "scripts.appSettings" => AppSettings(),
                 "scripts.setAppSettings" => SetAppSettings(p),
                 "scripts.breakpoints" => BreakpointsJson(_store.Breakpoints(Script(p).Id)),

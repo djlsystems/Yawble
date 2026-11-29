@@ -59,10 +59,13 @@ public sealed class ScriptCodeConcierge
     /// </summary>
     public Func<long, ScriptDebugSession?>? DebugOf { get; set; }
 
-    private sealed class Turn(long scriptId, string cli, string member, ConciergeOutput output)
+    private sealed class Turn(long scriptId, string cli, string? model, string member, ConciergeOutput output)
     {
         public long ScriptId { get; } = scriptId;
         public string Cli { get; } = cli;
+
+        /// <summary>The model picked for the script when the turn began; null: the agent's default.</summary>
+        public string? Model { get; } = model;
         public string Member { get; } = member;
         public ConciergeOutput Output { get; } = output;
         public volatile bool StopRequested;
@@ -97,11 +100,12 @@ public sealed class ScriptCodeConcierge
 
     // ---------------------------------------------------------------- reading
 
-    /// <summary>The script's chat: the agent picked for it, its messages, and the turn that runs (or null).</summary>
+    /// <summary>The script's chat: the agent and the model picked for it ("": the agent's default), its messages, and the turn that runs (or null).</summary>
     public async Task<JsonObject> ChatAsync(ScriptRow script, CancellationToken ct) => new()
     {
         ["scriptId"] = script.Id,
         ["agent"] = await AgentAsync(script, ct),
+        ["model"] = ModelOf(script),
         ["messages"] = new JsonArray([.. _store.Messages(script.Id).Select(m => (JsonNode?)MessageJson(m))]),
         ["turn"] = _turns.TryGetValue(script.Id, out var turn) ? TurnJson(turn, "running", null) : null,
     };
@@ -110,12 +114,32 @@ public sealed class ScriptCodeConcierge
     private async Task<string> AgentAsync(ScriptRow script, CancellationToken ct) =>
         _store.Agent(script.Id) is { Length: > 0 } picked && AgentResolver.Canonical(picked) is { } agent ? agent : await _defaultAgent(ct);
 
-    public JsonObject SetAgent(ScriptRow script, string cli)
+    /// <summary>The model picked for the script, while the agent it was picked for is still the script's; "" otherwise (the agent's default).</summary>
+    private string ModelOf(ScriptRow script) =>
+        _store.Agent(script.Id) is { Length: > 0 } picked && AgentResolver.Canonical(picked) is not null ? _store.Model(script.Id) ?? "" : "";
+
+    /// <summary>
+    /// Picks the agent of the script's chat and, with <paramref name="model"/>, that agent's model ("" is its default).
+    /// Without a model, another agent starts on its default model and the same agent keeps the model it has. The
+    /// next turn runs with what is picked; a turn that runs is not changed.
+    /// </summary>
+    public async Task<JsonObject> SetAgentAsync(ScriptRow script, string cli, string? model, CancellationToken ct)
     {
         var agent = AgentResolver.Canonical(cli) ?? throw new RpcException("bad_params", $"no agent named '{cli}'");
-        _store.SetAgent(script.Id, agent);
-        return new JsonObject { ["agent"] = agent };
+        if (model is not null)
+        {
+            model = model.Trim();
+            if (model.Length > 0 && !Agents.AgentModels.IsValidModel(model))
+                throw new RpcException("bad_params", "a model name is letters, digits and . _ : / @ - only, at most 128 characters");
+        }
+        Pick(script, agent, await AgentAsync(script, ct));
+        if (model is not null) _store.SetModel(script.Id, model);
+        return new JsonObject { ["agent"] = agent, ["model"] = ModelOf(script) };
     }
+
+    /// <summary>Keeps the agent picked. The model stays only when it is the agent the script already has.</summary>
+    private void Pick(ScriptRow script, string agent, string current) =>
+        _store.SetAgent(script.Id, agent, keepModel: string.Equals(agent, current, StringComparison.Ordinal) && _store.Agent(script.Id) is { Length: > 0 });
 
     private static JsonObject MessageJson(ScriptCodeMessage m) => new()
     {
@@ -148,11 +172,11 @@ public sealed class ScriptCodeConcierge
         if (cli is not null)
         {
             cli = AgentResolver.Canonical(cli) ?? throw new RpcException("bad_params", $"no agent named '{cli}'");
-            _store.SetAgent(script.Id, cli);
+            Pick(script, cli, await AgentAsync(script, ct));
         }
         var agentName = cli ?? await AgentAsync(script, ct);
         var agent = AgentResolver.Resolve(agentName);
-        var turn = new Turn(script.Id, agentName, MemberOf(script.Id), new ConciergeOutput(agent.Cli));
+        var turn = new Turn(script.Id, agentName, ModelOf(script) is { Length: > 0 } picked ? picked : null, MemberOf(script.Id), new ConciergeOutput(agent.Cli));
         if (!_turns.TryAdd(script.Id, turn)) throw new RpcException("busy", "the script's own Concierge is still working on it: wait, or stop it");
         try
         {
@@ -209,7 +233,8 @@ public sealed class ScriptCodeConcierge
 
     private async Task RunTurnAsync(Turn turn, ScriptRow script, ResolvedAgent agent, string prompt, string before, string copy)
     {
-        var member = new LaunchMember(0, ConciergeService.Team, turn.Member, agent.Cli, Agent: agent.RecordedAgent, Custom: agent.Argv,
+        // The model picked for the script goes the way a team member's own model does; without one the agent's default applies.
+        var member = new LaunchMember(0, ConciergeService.Team, turn.Member, agent.Cli, Model: turn.Model, Agent: agent.RecordedAgent, Custom: agent.Argv,
             AgentModel: agent.Custom ? agent.DefaultModel : null);
         string state, text;
         string? error = null;

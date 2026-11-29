@@ -315,7 +315,8 @@ export interface CodeTurn {
   tools: { name: string; detail: string | null }[]; error: string | null; cli?: string | null; message?: CodeMessage;
 }
 
-export interface CodeChat { scriptId: number; agent: string; messages: CodeMessage[]; turn: CodeTurn | null }
+/** agent: the agent picked for the script's chat; model: that agent's model picked for it ('' or absent: its default). */
+export interface CodeChat { scriptId: number; agent: string; model?: string; messages: CodeMessage[]; turn: CodeTurn | null }
 
 /** A turn's changed files as the chat lists them: what happened to each, and whether the file is there to open. */
 export function changeRows(c: CodeChanges | null): { path: string; what: 'Added' | 'Changed' | 'Deleted'; opens: boolean }[] {

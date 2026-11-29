@@ -16,7 +16,7 @@ public sealed record ScriptCodeMessage(long Id, long ScriptId, string Role, stri
 public sealed record ScriptTeamNames(IReadOnlyList<string> Integrations, IReadOnlyList<string> Members, IReadOnlyList<string> HostTasks);
 
 /// <summary>
-/// What the code concierge keeps: each script's chat, the agent picked for it, and (read only) the names of the
+/// What the code concierge keeps: each script's chat, the agent and the model picked for it, and (read only) the names of the
 /// things its team has. A script's chat goes when the script does.
 /// </summary>
 public sealed class ScriptCodeStore(string connectionString, TimeProvider? clock = null)
@@ -29,8 +29,16 @@ public sealed class ScriptCodeStore(string connectionString, TimeProvider? clock
     /// <summary>The agent picked for a script's chat; null when none was picked.</summary>
     public string? Agent(long scriptId) => Scalar("SELECT code_agent FROM scripts WHERE id = $s;", ("$s", scriptId)) as string;
 
-    public void SetAgent(long scriptId, string? agent) =>
-        Execute("UPDATE scripts SET code_agent = $a WHERE id = $s;", ("$a", (object?)agent ?? DBNull.Value), ("$s", scriptId));
+    /// <summary>Picks the agent. The model picked for the script (0070) is kept only when <paramref name="keepModel"/>: a model belongs to its agent.</summary>
+    public void SetAgent(long scriptId, string? agent, bool keepModel = false) =>
+        Execute($"UPDATE scripts SET code_agent = $a{(keepModel ? "" : ", code_model = NULL")} WHERE id = $s;", ("$a", (object?)agent ?? DBNull.Value), ("$s", scriptId));
+
+    /// <summary>The model picked for a script's chat (0070); null: the agent's default.</summary>
+    public string? Model(long scriptId) => Scalar("SELECT code_model FROM scripts WHERE id = $s;", ("$s", scriptId)) as string;
+
+    /// <summary>Picks the model of the script's agent; null or empty: the agent's default.</summary>
+    public void SetModel(long scriptId, string? model) =>
+        Execute("UPDATE scripts SET code_model = $m WHERE id = $s;", ("$m", string.IsNullOrEmpty(model) ? DBNull.Value : model), ("$s", scriptId));
 
     public long AddUser(long scriptId, string text) =>
         Convert.ToInt64(Scalar("INSERT INTO script_code_messages (script_id, role, text, at) VALUES ($s, 'user', $t, $at) RETURNING id;",

@@ -990,6 +990,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     an error or change how it works; it edits the script's files for you.
     - **The agent** is one of the agent CLIs installed on this computer. It starts on the Concierge's default agent;
       the one you pick is remembered for that script.
+    - **The model** beside the agent is that agent's model for this script: its default, or one of the models the
+      agent offers (the same list as in a team member's settings). The pick is remembered for that script with its
+      agent and used from the next message on; picking another agent starts on that agent's default model.
     - **A turn** is one sandboxed run of that agent on a copy of the script's working files. It can reach no other
       script and no team's folders, and it has no Yawble tools: it cannot tell an agent, run the script, save it or
       change its settings or triggers. It is given the `scripts` skill, the names of the team's integrations, agent

@@ -427,6 +427,92 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheModel_IsTheAgentsDefaultUntilOneIsPicked_IsKeptPerScriptWithItsAgent_AndGoesToTheNextTurn()
+    {
+        var one = await NewScript("One");
+        var two = await NewScript("Two");
+        async Task<(string Agent, string Model)> Picked(long id)
+        {
+            var chat = await Chat(id);
+            return (chat["agent"]!.GetValue<string>(), chat["model"]!.GetValue<string>());
+        }
+        Task<JsonNode> Pick(long id, string cli, string? model = null)
+        {
+            var p = new JsonObject { ["id"] = id, ["cli"] = cli };
+            if (model is not null) p["model"] = model;
+            return Call("scripts.codeAgent", p);
+        }
+
+        // No model picked: the agent's default, and the run is given none.
+        Assert.Equal(("claude", ""), await Picked(one));
+        await Turn(one, "hello");
+        Assert.Null(_launched[^1].Subject!.Model);
+
+        // A model picked for the agent shown (the default agent, which is then the script's own) is kept for that script only.
+        var set = await Pick(one, "claude", " opus ");
+        Assert.Equal(("claude", "opus"), (set["agent"]!.GetValue<string>(), set["model"]!.GetValue<string>()));
+        Assert.Equal(("claude", "opus"), await Picked(one));
+        Assert.Equal(("claude", ""), await Picked(two));
+        _default = "grok";
+        Assert.Equal(("claude", "opus"), await Picked(one));
+
+        // The next turn runs with it, as a member's own model; a message that carries the same agent keeps it.
+        await Turn(one, "again");
+        Assert.Equal((AgentCli.Claude, "opus"), (_launched[^1].Subject!.Cli, _launched[^1].Subject!.Model));
+        await Turn(one, "and again", "claude");
+        Assert.Equal("opus", _launched[^1].Subject!.Model);
+        await Pick(one, "claude");
+        Assert.Equal(("claude", "opus"), await Picked(one));
+
+        // Another agent starts on its own default, by the picker or by a message that carries it.
+        Assert.Equal("", (await Pick(one, "codex"))["model"]!.GetValue<string>());
+        Assert.Equal(("codex", ""), await Picked(one));
+        await Turn(one, "with codex");
+        Assert.Equal((AgentCli.Codex, (string?)null), (_launched[^1].Subject!.Cli, _launched[^1].Subject!.Model));
+        await Pick(one, "codex", "gpt-5.1-codex");
+        await Turn(one, "back to claude", "claude");
+        Assert.Equal((AgentCli.Claude, (string?)null), (_launched[^1].Subject!.Cli, _launched[^1].Subject!.Model));
+        Assert.Equal(("claude", ""), await Picked(one));
+
+        // The agent and its model in one call; "" is the default again.
+        await Pick(one, "codex", "gpt-5.1-codex");
+        Assert.Equal(("codex", "gpt-5.1-codex"), await Picked(one));
+        Assert.Equal("", (await Pick(one, "codex", ""))["model"]!.GetValue<string>());
+        Assert.Equal(("codex", ""), await Picked(one));
+
+        // A name that is not a plain model id is refused and nothing is changed.
+        await Pick(one, "codex", "gpt-5.1-codex");
+        Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => Pick(one, "claude", "opus; rm -rf"))).Code);
+        Assert.Equal(("codex", "gpt-5.1-codex"), await Picked(one));
+    }
+
+    [Fact]
+    public async Task TheStore_KeepsAScriptsModelWithItsAgent()
+    {
+        var id = await NewScript();
+        var store = new ScriptCodeStore(_db.ConnectionString);
+        Assert.Equal(((string?)null, (string?)null), (store.Agent(id), store.Model(id)));
+
+        store.SetAgent(id, "claude");
+        store.SetModel(id, "opus");
+        Assert.Equal(("claude", "opus"), (store.Agent(id), store.Model(id)));
+        store.SetAgent(id, "claude", keepModel: true);
+        Assert.Equal("opus", store.Model(id));
+
+        // Another agent: the model was the first one's, so it goes.
+        store.SetAgent(id, "codex");
+        Assert.Equal(("codex", (string?)null), (store.Agent(id), store.Model(id)));
+        store.SetModel(id, "gpt-5.1-codex");
+        store.SetModel(id, "");
+        Assert.Null(store.Model(id));
+
+        // One script's model is its own.
+        var other = await NewScript("Other");
+        store.SetModel(id, "opus");
+        Assert.Null(store.Model(other));
+    }
+
+    [Fact]
     public async Task ATurnWhileTheScriptsDebugRunIsPaused_IsToldWhere_AndReadsItsStackAndValuesFromAFile()
     {
         var id = await NewScript();
