@@ -19,7 +19,83 @@ export interface ScriptRun {
   startedAt: string; endedAt: string | null;
   /** With scripts.runGet only. */
   log?: string; input?: unknown; result?: unknown;
+  /** A Debug run: it stops at the script's breakpoints. */
+  debug?: boolean;
+  /** Where a going Debug run is paused; absent while it goes. */
+  paused?: DebugPlace | null;
 }
+
+// ---------------------------------------------------------------- breakpoints and a Debug run
+
+/** A breakpoint: a line (from 1) of a file of the script. */
+export interface Breakpoint { path: string; line: number }
+
+/** Where a Debug run is paused, and why: a breakpoint, a step, an uncaught error (at the throw), a debugger statement. */
+export interface DebugPlace { reason: 'breakpoint' | 'step' | 'error' | 'debugger'; file: string | null; line: number; error: string | null }
+
+/** A group of a frame's variables (local, closure, module, ...): ref opens it (scripts.debugProperties). */
+export interface DebugScope { type: string; name: string | null; ref: string }
+
+/** A frame of the paused call stack; own: the script's own code (others are Node.js and the Yawble module). */
+export interface DebugFrame { index: number; function: string; file: string | null; line: number; column: number; own: boolean; scopes: DebugScope[] }
+
+/** A paused run as scripts.debugState gives it: frames only in the app's own window. */
+export interface DebugPaused extends DebugPlace { since?: string; holding?: string[]; frames?: DebugFrame[] }
+
+export interface DebugState { runId: number | null; paused: DebugPaused | null }
+
+/** A value of the paused run: its text, and a ref when it can be opened one level further. */
+export interface DebugValue { type: string; subtype?: string | null; text: string; ref?: string | null }
+export interface DebugProperty { name: string; value: DebugValue }
+
+export type DebugMove = 'resume' | 'stepOver' | 'stepInto' | 'stepOut';
+
+/** The moves of a paused run with their keys. */
+export const debugMoves: { id: DebugMove; label: string; key: string }[] = [
+  { id: 'resume', label: 'Continue', key: 'F5' }, { id: 'stepOver', label: 'Step over', key: 'F10' },
+  { id: 'stepInto', label: 'Step into', key: 'F11' }, { id: 'stepOut', label: 'Step out', key: 'Shift+F11' },
+];
+
+/** The move a key press asks for while a run is paused: F5, F10, F11, Shift+F11 (with no other modifier). */
+export function debugMoveOf(e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'>): DebugMove | null {
+  if (e.ctrlKey || e.altKey || e.metaKey) return null;
+  if (e.key === 'F11') return e.shiftKey ? 'stepOut' : 'stepInto';
+  if (e.shiftKey) return null;
+  return e.key === 'F5' ? 'resume' : e.key === 'F10' ? 'stepOver' : null;
+}
+
+/** Where a run is paused, in words: "Paused at main.js:12", "Paused on an uncaught error at main.js:14". */
+export function pausedText(p: DebugPlace): string {
+  const at = p.file ? ` at ${p.file}:${p.line}` : '';
+  return p.reason === 'error' ? `Paused on an uncaught error${at}` : `Paused${at}`;
+}
+
+/** A group of variables by its kind, in words. */
+export function scopeText(scope: DebugScope): string {
+  const kinds: Record<string, string> = { local: 'Local', block: 'Block', closure: 'Closure', module: 'Module', catch: 'Catch', with: 'With', eval: 'Eval' };
+  const kind = kinds[scope.type] ?? scope.type;
+  return scope.name && scope.type !== 'module' ? `${kind} (${scope.name})` : kind;
+}
+
+/** The paused stack as the panel lists it: the script's own frames, and each run of frames that are not its own folded into one row. */
+export function foldFrames(frames: DebugFrame[]): ({ frame: DebugFrame } | { folded: DebugFrame[] })[] {
+  const rows: ({ frame: DebugFrame } | { folded: DebugFrame[] })[] = [];
+  for (const f of frames) {
+    const last = rows[rows.length - 1];
+    if (f.own) rows.push({ frame: f });
+    else if (last && 'folded' in last) last.folded.push(f);
+    else rows.push({ folded: [f] });
+  }
+  return rows;
+}
+
+/** Whether a file can hold breakpoints: the JavaScript files Node.js runs. */
+export const holdsBreakpoints = (path: string) => /\.(m?js|cjs)$/i.test(path);
+
+const DEBUG_TEST_KEY = 'yawble.scriptDebugAsTest';
+/** Whether Debug's "Test run" tick is on (kept for the next visit; off unless the person ticked it). */
+export function keptDebugAsTest(): boolean { try { return localStorage.getItem(DEBUG_TEST_KEY) === '1'; } catch { return false; } }
+export function keepDebugAsTest(on: boolean) { try { localStorage.setItem(DEBUG_TEST_KEY, on ? '1' : '0'); } catch { /* not kept */ } }
 
 export interface ScriptSummary {
   id: number; teamId: number; team: string; key: string; name: string; description: string; memberId: number; member: string;

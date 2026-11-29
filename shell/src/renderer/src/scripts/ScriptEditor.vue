@@ -3,13 +3,22 @@
 // the lines the last Save refused and jump to a line. Tab indents and Shift+Tab outdents in both; Esc then Tab moves
 // the focus on instead, so the keyboard is never caught in the editor. Where CodeMirror cannot draw (plainEditor, scripts.ts) or does
 // not load, a plain text box edits the same text. The owner makes a new editor for each file it opens (a :key), so
-// undo never crosses files.
+// undo never crosses files. With breakpoints given, CodeMirror shows them in a gutter (a click sets or clears one where
+// setBreakpoints allows) and marks the line a Debug run is paused on; the plain text box has no breakpoints.
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CodeEditor } from './codeEditor';
 import { indentLines, plainEditor } from './scripts';
 
-const props = defineProps<{ modelValue: string; path: string; problemLines?: number[]; readOnly?: boolean }>();
-const emit = defineEmits<{ 'update:modelValue': [text: string] }>();
+const props = defineProps<{
+  modelValue: string; path: string; problemLines?: number[]; readOnly?: boolean;
+  /** The file's breakpoints (lines from 1); null or absent: the file holds none and has no gutter for them. */
+  breakpoints?: number[] | null;
+  /** Whether a click in the gutter sets and clears breakpoints (the app's own window); otherwise they are only shown. */
+  setBreakpoints?: boolean;
+  /** The line a Debug run is paused on in this file. */
+  pausedLine?: number | null;
+}>();
+const emit = defineEmits<{ 'update:modelValue': [text: string]; breakpoints: [lines: number[]] }>();
 
 const host = ref<HTMLElement | null>(null);
 const area = ref<HTMLTextAreaElement | null>(null);
@@ -27,6 +36,9 @@ onMounted(async () => {
     editor = createCodeEditor(host.value, {
       text: props.modelValue, path: props.path, readOnly: !!props.readOnly, problemLines: props.problemLines ?? [],
       onChange: (text) => emit('update:modelValue', text),
+      ...(props.breakpoints ? { breakpoints: props.breakpoints } : {}),
+      ...(props.breakpoints && props.setBreakpoints ? { onBreakpoints: (lines: number[]) => emit('breakpoints', lines) } : {}),
+      pausedLine: props.pausedLine ?? null,
     });
     rich.value = true;
     if (wantedLine != null) { editor.goToLine(wantedLine); wantedLine = null; }
@@ -36,6 +48,8 @@ onBeforeUnmount(() => { gone = true; editor?.destroy(); editor = null; });
 
 watch(() => props.modelValue, (text) => editor?.setText(text));
 watch(() => props.problemLines, (lines) => editor?.setProblemLines(lines ?? []), { deep: true });
+watch(() => props.breakpoints, (lines) => { if (lines && editor && lines.join() !== editor.breakpoints().join()) editor.setBreakpoints(lines); }, { deep: true });
+watch(() => props.pausedLine, (line) => editor?.setPausedLine(line ?? null));
 
 function goToLineInBox(line: number) {
   const el = area.value;
