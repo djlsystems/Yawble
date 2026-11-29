@@ -14,14 +14,14 @@ import type { TeamSummary, YawbleApi } from '../../src/shared/api';
 // the handle in the gap beside each (the Teams list's TileGrip), stepped with the arrow keys, put back by a double-click,
 // kept for the next visit, and never so wide that the editor has less than its minimum. A fake core only.
 const teams = [{ id: 3, name: 'Photos' }] as TeamSummary[];
-const script = { id: 9, teamId: 3, team: 'Photos', key: 'logger', name: 'Logger', description: '', memberId: 21, member: 'Logger', saved: true, running: false, lastRun: null };
+const script = { id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }], saved: true, running: false, lastRun: null };
 
 function api(): YawbleApi {
   return {
     call: async (method: string) => {
       switch (method) {
         case 'scripts.list': return [script];
-        case 'scripts.get': return { ...script, unsaved: false, settings: {}, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] }, files: [{ path: 'main.js', size: 3, folder: false }] };
+        case 'scripts.get': return { ...script, unsaved: false, use: { ...script.teams[0]!, settings: {}, ranLive: true }, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] }, files: [{ path: 'main.js', size: 3, folder: false }] };
         case 'scripts.read': return { text: 'x\n', hash: 'h1' };
         case 'scripts.runs': return [];
         case 'scripts.proposals': return [];

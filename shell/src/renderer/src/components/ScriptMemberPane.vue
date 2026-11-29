@@ -1,18 +1,22 @@
 <script setup lang="ts">
-// A script's tile on its team's page: what it is, how its last run went, and the way to its editor on the Scripts page.
+// A script's tile on a team's page (the script is enabled on the team, and this is the team's member for it): what it
+// is, how its last run on this team went, and the way to its editor on the Scripts page.
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { AgentCard, YawbleApi } from '../../../shared/api';
 import { resolveApi } from '../api';
-import { openScript, runStatusText, type ScriptSummary } from '../scripts/scripts';
+import { openScript, runStatusText, type ScriptSummary, type ScriptTeam } from '../scripts/scripts';
 
 const props = defineProps<{ card: AgentCard; api?: YawbleApi }>();
 const api = resolveApi(props.api);
 const script = ref<ScriptSummary | null>(null);
+/** This team's use of the script: its own run state and last run. */
+const use = ref<ScriptTeam | null>(null);
 
 async function load() {
   try {
     const all = await api.call<ScriptSummary[]>('scripts.list', { teamId: props.card.member.teamId });
-    script.value = all.find((s) => s.memberId === props.card.member.id) ?? null;
+    script.value = all.find((s) => s.teams?.some((t) => t.memberId === props.card.member.id)) ?? null;
+    use.value = script.value?.teams.find((t) => t.memberId === props.card.member.id) ?? null;
   } catch { /* the tile keeps what it showed */ }
 }
 
@@ -25,19 +29,20 @@ onBeforeUnmount(() => unsubscribe?.());
 </script>
 
 <template>
-  <section class="pane" :class="{ running: script?.running }" :data-test="`script-member-${card.member.name}`" :aria-label="card.member.name">
+  <section class="pane" :class="{ running: use?.running }" :data-test="`script-member-${card.member.name}`" :aria-label="card.member.name">
     <header class="title">
       <strong :title="card.member.name">{{ card.member.name }}</strong>
       <span class="chip">Script</span>
-      <span v-if="script?.running" class="chip on" data-test="script-member-running">running</span>
+      <span v-if="use?.running" class="chip on" data-test="script-member-running">running</span>
       <span class="grow" />
-      <button v-if="script" class="small-btn" data-test="script-member-open" @click="openScript(script.id)">Open script</button>
+      <button v-if="script" class="small-btn" data-test="script-member-open" @click="openScript(script.id, card.member.teamId)">Open script</button>
     </header>
     <p v-if="script?.description" class="muted small">{{ script.description }}</p>
     <p v-if="script && !script.saved" class="muted small" data-test="script-member-unsaved">Not saved yet: a trigger or a tell runs nothing until it is saved.</p>
-    <p v-if="script?.lastRun" class="small" data-test="script-member-last">
-      Last run {{ script.lastRun.id }}: <b class="status" :class="script.lastRun.status">{{ runStatusText[script.lastRun.status] }}</b>
-      <span v-if="script.lastRun.reason" class="muted"> · {{ script.lastRun.reason }}</span>
+    <p v-if="script && script.teams.length > 1" class="muted small" data-test="script-member-shared">Also used by {{ script.teams.filter((t) => t.memberId !== card.member.id).map((t) => t.team).join(', ') }}: every team runs the same saved version, each with its own settings and runs.</p>
+    <p v-if="use?.lastRun" class="small" data-test="script-member-last">
+      Last run {{ use.lastRun.id }}: <b class="status" :class="use.lastRun.status">{{ runStatusText[use.lastRun.status] }}</b>
+      <span v-if="use.lastRun.reason" class="muted"> · {{ use.lastRun.reason }}</span>
     </p>
     <p v-else-if="script" class="muted small">No run yet.</p>
   </section>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The Managers' proposals of scripts that wait for the person, on the Scripts page: what each would do and the repeated
-// work it replaces, with Create it, Not now and Don't suggest this again.
+// work it replaces, with Create it (or Enable it, when the Manager proposes a script that exists for its team), Not now
+// and Don't suggest this again.
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
@@ -11,6 +12,8 @@ import type { ScriptSummary } from './scripts';
 
 export interface ScriptProposal {
   id: number; teamId: number; team: string; name: string; does: string; replaces: string; trigger: string | null; files: string[]; proposedBy: string; createdAt: string;
+  /** 'enable': the script exists (scriptId) and the Manager asks that it be enabled on its team. */
+  kind?: 'new' | 'enable'; scriptId?: number | null;
 }
 
 const props = defineProps<{ api?: YawbleApi }>();
@@ -52,7 +55,8 @@ onBeforeUnmount(() => unsubscribe?.());
     <article v-for="p in proposals" :key="p.id" class="proposal" :data-test="`script-proposal-${p.id}`">
       <header>
         <b>{{ p.name }}</b>
-        <span class="muted small">{{ p.proposedBy }} of {{ p.team }} suggests this script</span>
+        <span v-if="p.kind === 'enable'" class="muted small" data-test="script-proposal-enable-note">{{ p.proposedBy }} of {{ p.team }} asks to use this script, which exists: Enable it enables it on {{ p.team }}</span>
+        <span v-else class="muted small">{{ p.proposedBy }} of {{ p.team }} suggests this script</span>
       </header>
       <p><span class="label">What it would do</span>{{ p.does }}</p>
       <p><span class="label">The repeated work it replaces</span>{{ p.replaces }}</p>
@@ -60,7 +64,7 @@ onBeforeUnmount(() => unsubscribe?.());
       <p v-if="p.files.length" class="muted small" data-test="script-proposal-files">With a draft: {{ p.files.join(', ') }}. It opens unsaved; nothing runs until you save it.</p>
       <footer>
         <button v-change class="primary" data-test="script-proposal-create" :disabled="busy.is(`proposal-${p.id}`)" @click="answer(p, 'create')">
-          <BusyLabel :busy="busy.is(`proposal-${p.id}`, 'create')" text="Creating…">Create it</BusyLabel></button>
+          <BusyLabel :busy="busy.is(`proposal-${p.id}`, 'create')" :text="p.kind === 'enable' ? 'Enabling…' : 'Creating…'">{{ p.kind === 'enable' ? `Enable it on ${p.team}` : 'Create it' }}</BusyLabel></button>
         <button v-change data-test="script-proposal-later" :disabled="busy.is(`proposal-${p.id}`)" @click="answer(p, 'later')">Not now</button>
         <button v-change data-test="script-proposal-never" title="Closes it and tells the Manager not to suggest it again" :disabled="busy.is(`proposal-${p.id}`)" @click="answer(p, 'never')">Don't suggest this again</button>
       </footer>

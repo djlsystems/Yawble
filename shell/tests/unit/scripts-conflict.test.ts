@@ -11,7 +11,7 @@ import type { CoreEvent, TeamSummary, YawbleApi } from '../../src/shared/api';
 // reload the file, or overwrite it. A file that changed under an editor with nothing typed is shown as it is now,
 // quietly. A fake core that keeps the files, hashes them and refuses as the core does; fake timers.
 const teams = [{ id: 3, name: 'Photos' }] as TeamSummary[];
-const script = { id: 9, teamId: 3, team: 'Photos', key: 'logger', name: 'Logger', description: '', memberId: 21, member: 'Logger', saved: true, running: false, lastRun: null };
+const script = { id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }], saved: true, running: false, lastRun: null };
 
 function fake() {
   const files: Record<string, string> = { 'main.js': '// first\n', 'script.json': '{ "name": "Logger" }' };
@@ -24,7 +24,7 @@ function fake() {
       calls.push({ method, params });
       switch (method) {
         case 'scripts.list': return [script];
-        case 'scripts.get': return { ...script, unsaved: false, settings: {}, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] },
+        case 'scripts.get': return { ...script, unsaved: false, use: { ...script.teams[0]!, settings: {}, ranLive: true }, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] },
           files: Object.keys(files).sort().map((path) => ({ path, size: files[path]!.length, folder: false })) };
         case 'scripts.read':
           if (files[params.path] === undefined) throw Object.assign(new Error(`there is no file ${params.path}`), { code: 'refused' });
@@ -148,7 +148,7 @@ describe('the editor and the others who write a script\'s files', () => {
     expect(w.get('[data-test=script-code-send]').attributes('disabled')).toBeUndefined();
     await w.get('[data-test=script-code-composer]').trigger('submit');
     await settle();
-    expect(f.of('scripts.codeSend').map((c) => c.params)).toEqual([{ id: 9, text: 'skip HEIC files', cli: 'claude' }]);
+    expect(f.of('scripts.codeSend').map((c) => c.params)).toEqual([{ id: 9, text: 'skip HEIC files', cli: 'claude', teamId: 3 }]);
     expect(f.files['main.js']).toBe('// mine\n');
   });
 

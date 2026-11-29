@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ScriptsView from '../../src/renderer/src/scripts/ScriptsView.vue';
 import ScriptMemberPane from '../../src/renderer/src/components/ScriptMemberPane.vue';
-import { errorPlace, plainEditor, scriptRequest, startedByText, type ScriptRun, type ScriptSetting, type ScriptSummary } from '../../src/renderer/src/scripts/scripts';
+import { errorPlace, plainEditor, scriptRequest, startedByText, type ScriptRun, type ScriptSetting, type ScriptSummary, type ScriptTeam } from '../../src/renderer/src/scripts/scripts';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
 import type { AgentCard, CoreEvent, TeamSummary, YawbleApi } from '../../src/shared/api';
@@ -19,25 +19,36 @@ function fake() {
   const listeners: ((e: CoreEvent) => void)[] = [];
   const files: Record<string, string> = { 'main.js': "import { log } from 'yawble';\nlog('hi');\n", 'script.json': '{ "name": "Logger" }' };
   const folders = new Set<string>();
+  // The script stands by itself; Photos uses it (its member there is Logger). A test adds or removes teams.
+  const useOf = (teamId: number, team: string, memberId: number): ScriptTeam => ({ useId: 30 + teamId, teamId, team, memberId, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null });
   const script: ScriptSummary = {
-    id: 9, teamId: 3, team: 'Photos', key: 'logger', name: 'Logger', description: 'Logs sessions.', memberId: 21, member: 'Logger',
-    saved: true, savedCommit: 'abc', timeoutMin: null, maxTells: 20, updatedAt: '', running: false, lastRun: null,
+    id: 9, key: 'logger', name: 'Logger', description: 'Logs sessions.',
+    saved: true, savedCommit: 'abc', updatedAt: '', teams: [useOf(3, 'Photos', 21)], running: false, lastRun: null,
   };
   const runs: ScriptRun[] = [];
   const state = { declared: [] as ScriptSetting[], stored: {} as Record<string, unknown>, copy: { saved: true, problems: [] as { message: string }[] },
     /** Whether the script ever ran for real, as scripts.get says it. */
-    ranLive: true };
+    ranLive: true,
+    /** The teams a Save would break, as scripts.save says them until the person saves and disables. */
+    breaks: [] as { teamId: number; team: string; integrations: string[] }[],
+    /** What scripts.enable is refused with, when set. */
+    enableRefusal: null as string | null };
+  /** The use scripts.get gives: the team asked for, or the only one. */
+  const detailUse = (teamId?: number) => {
+    const u = teamId != null ? script.teams.find((t) => t.teamId === teamId) : script.teams.length === 1 ? script.teams[0] : undefined;
+    return u ? { ...u, settings: state.stored, ranLive: state.ranLive } : null;
+  };
   let unsaved = false;
   let saveProblems: { message: string; file: string | null; line: number | null }[] = [];
   const api = {
     call: async (method: string, params: Record<string, any>) => {
       calls.push({ method, params });
       switch (method) {
-        case 'scripts.list': return [{ ...script, lastRun: runs[0] ?? null }];
+        case 'scripts.list': return [{ ...script, teams: script.teams.map((t) => ({ ...t, lastRun: runs.find((r) => (r.teamId ?? 3) === t.teamId) ?? null })), lastRun: runs[0] ?? null }];
         case 'scripts.starters': return [{ id: 'blank', name: 'Blank', description: 'A few lines.' }, { id: 'watch-folder', name: 'Watch a folder', description: 'Handles new files.' }];
         case 'scripts.create': return { ...script, id: 10, name: params.name, saved: false };
         case 'scripts.import': return { ...script, id: 11, name: 'Imported', saved: false };
-        case 'scripts.get': return { ...script, id: params.id, unsaved, ranLive: state.ranLive, settings: state.stored, manifest: { name: 'Logger', description: '', main: 'main.js', settings: state.declared },
+        case 'scripts.get': return { ...script, teams: script.teams.map((t) => ({ ...t })), id: params.id, unsaved, use: detailUse(params.teamId), manifest: { name: 'Logger', description: '', main: 'main.js', settings: state.declared },
           files: [...[...folders].map((p) => ({ path: p, size: 0, folder: true })), ...Object.keys(files).map((p) => ({ path: p, size: files[p]!.length, folder: false }))]
             .sort((a, b) => a.path.localeCompare(b.path)) };
         case 'scripts.read': return { path: params.path, text: files[params.path] };
@@ -50,25 +61,42 @@ function fake() {
           for (const p of Object.keys(files)) if (p === params.path || p.startsWith(params.path + '/')) delete files[p];
           folders.delete(params.path);
           return { ok: true };
-        case 'scripts.save': if (saveProblems.length) return { saved: false, problems: saveProblems }; unsaved = false; return { saved: true, commit: 'def' };
+        case 'scripts.save': {
+          if (saveProblems.length) return { saved: false, problems: saveProblems, breaks: state.breaks };
+          if (state.breaks.length && !params.disableBroken) return { saved: false, problems: [], breaks: state.breaks };
+          const disabled = state.breaks.map((b) => b.team);
+          script.teams = script.teams.filter((t) => !state.breaks.some((b) => b.teamId === t.teamId));
+          state.breaks = [];
+          unsaved = false;
+          return { saved: true, commit: 'def', disabled };
+        }
         case 'scripts.history': return [
           { commit: 'def', at: '2026-11-28T10:00:00Z', saverKind: 'cloud', who: 'dana@example.test', summary: 'main.js changed' },
           { commit: 'abc', at: '2026-11-27T09:00:00Z', saverKind: 'person', who: 'dana', summary: 'Created' },
         ];
         case 'scripts.restore': files['main.js'] = '// as it was\n'; unsaved = true; return { ok: true };
-        case 'scripts.settings': state.stored = params.values; script.timeoutMin = params.timeoutMin; script.maxTells = params.maxTells; return script;
-        case 'scripts.copy': return { script: { ...script, id: 12, teamId: params.teamId }, ...state.copy };
+        case 'scripts.settings': {
+          const u = script.teams.find((t) => t.teamId === params.teamId)!;
+          state.stored = params.values; u.timeoutMin = params.timeoutMin; u.maxTells = params.maxTells;
+          return script;
+        }
+        case 'scripts.duplicate': return { script: { ...script, id: 12, key: 'logger-copy', name: params.name, teams: params.teamId ? [useOf(params.teamId, 'Ops', 41)] : [] }, ...state.copy };
+        case 'scripts.enable':
+          if (state.enableRefusal) throw Object.assign(new Error(state.enableRefusal), { code: 'refused' });
+          script.teams = [...script.teams, useOf(params.teamId, teams.find((t) => t.id === params.teamId)!.name, 40 + params.teamId)].sort((a, b) => a.team.localeCompare(b.team));
+          return script;
+        case 'scripts.disable': script.teams = script.teams.filter((t) => t.teamId !== params.teamId); return script;
         case 'scripts.export': return { yawbleScript: 1, name: 'Logger', description: 'Logs sessions.', fileName: 'logger.yawble-script.json',
           files: Object.keys(files).sort().map((p) => ({ path: p, text: files[p] })), skipped: ['data.bin'] };
         case 'scripts.delete': return { deleted: true };
         case 'scripts.run': {
-          const run: ScriptRun = { id: 500 + runs.length, scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null,
+          const run: ScriptRun = { id: 500 + runs.length, scriptId: 9, teamId: params.teamId, startedBy: 'person', status: 'running', exitCode: null, reason: null,
             commit: null, test: false, working: true, restarts: 0, startedAt: '2026-11-28T10:00:00Z', endedAt: null, log: '' };
           runs.unshift(run);
           state.ranLive = true;
           return { started: true, runId: run.id, reason: null };
         }
-        case 'scripts.runs': return runs;
+        case 'scripts.runs': return runs.filter((r) => params.teamId == null || (r.teamId ?? 3) === params.teamId);
         case 'scripts.runGet': return runs.find((r) => r.id === params.runId);
         case 'scripts.stop': return { stopped: true };
         case 'teams.agents': return [
@@ -123,16 +151,46 @@ function choose(w: VueWrapper, test: string, list: File[]) {
 describe('the Scripts page', () => {
   it('the editor here is the plain text box', () => { expect(plainEditor.value).toBe(true); });
 
-  it('lists scripts by team with how the last run went', async () => {
+  it('lists every script with the teams that use it and how the last run went', async () => {
     const f = fake();
     f.runs.push({ id: 7, scriptId: 9, startedBy: 'trigger:4', status: 'failed', exitCode: 1, reason: 'TypeError', commit: 'abc', test: false, working: false, restarts: 0,
       startedAt: '2026-11-28T09:00:00Z', endedAt: '2026-11-28T09:00:02Z' });
     const { w } = await page(f);
-    expect(w.findAll('[data-test=scripts-team]').map((t) => t.get('h3').text())).toEqual(['Photos']);
+    expect(w.find('[data-test=scripts-team]').exists()).toBe(false); // one list of scripts, not a list per team
+    expect(w.get('[data-test=script-teams-logger]').text()).toBe('Photos');
     const row = w.get('[data-test=script-logger]');
     expect(row.text()).toContain('Logger');
     expect(row.text()).toContain('Logs sessions.');
     expect(row.text()).toContain('Failed');
+  });
+
+  it('a script no team uses is listed as Unassigned, and New script and Import offer Unassigned', async () => {
+    const f = fake();
+    f.script.teams = [];
+    const { w } = await page(f);
+    expect(w.get('[data-test=script-teams-logger]').text()).toBe('Unassigned');
+    await w.get('[data-test=scripts-new]').trigger('click');
+    expect(w.get('[data-test=scripts-create-team]').findAll('option').map((o) => o.text())).toEqual(['Unassigned', 'Photos', 'Ops']);
+    // The team the person is offered first is a team, not Unassigned.
+    expect((w.get('[data-test=scripts-create-team]').element as HTMLSelectElement).selectedOptions[0]!.text).toBe('Photos');
+    await w.get('[data-test=scripts-create-team]').setValue(w.get('[data-test=scripts-create-team]').findAll('option')[0]!.element.value);
+    await w.get('[data-test=scripts-create-name]').setValue('Draft');
+    await w.get('[data-test=scripts-create]').trigger('submit');
+    await flushPromises();
+    expect(f.of('scripts.create')[0]!.params).toEqual({ name: 'Draft', description: '' }); // no team: Unassigned
+  });
+
+  it('New script and Import work with no team at all', async () => {
+    const f = fake();
+    const w = mount(ScriptsView, { props: { api: f.api, teams: [] }, attachTo: document.body });
+    wrappers.push(w);
+    await flushPromises();
+    for (const t of ['scripts-new', 'scripts-import']) expect(w.get(`[data-test=${t}]`).attributes('disabled'), t).toBeUndefined();
+    await w.get('[data-test=scripts-new]').trigger('click');
+    await w.get('[data-test=scripts-create-name]').setValue('Draft');
+    await w.get('[data-test=scripts-create]').trigger('submit');
+    await flushPromises();
+    expect(f.of('scripts.create')[0]!.params).toEqual({ name: 'Draft', description: '' });
   });
 
   it('New script asks for the team and a name, creates it and opens it', async () => {
@@ -343,7 +401,7 @@ describe('the Scripts page', () => {
     await flushPromises();
     expect(f.of('scripts.run')).toHaveLength(0);
     const asked = confirmState.value!;
-    expect(asked.message).toBe('Run Logger for real? Every tell it sends is sent to the agents, and every integration call it makes happens. This is asked once, before the first run of a script.');
+    expect(asked.message).toBe('Run Logger for real as Photos? Every tell it sends is sent to the agents, and every integration call it makes happens. This is asked once, before the first run of a script on a team.');
     expect(asked.okLabel).toBe('Run for real');
     await answer(false);
     expect(f.of('scripts.run')).toHaveLength(0);
@@ -351,7 +409,7 @@ describe('the Scripts page', () => {
     await w.get('[data-test=script-run]').trigger('click');
     await flushPromises();
     await answer(true);
-    expect(f.of('scripts.run').map((c) => c.params)).toEqual([{ id: 9 }]);
+    expect(f.of('scripts.run').map((c) => c.params)).toEqual([{ id: 9, teamId: 3 }]);
 
     // It ran for real once: Run starts at once from now on, here and after the script is opened again.
     f.runs[0]!.status = 'succeeded';
@@ -396,7 +454,7 @@ describe('the Scripts page', () => {
     expect(w.get('[data-test=script-stop]').attributes('disabled')).toBeDefined();
     await w.get('[data-test=script-run]').trigger('click');
     await flushPromises();
-    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9 });
+    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9, teamId: 3 });
     expect(w.get('[data-test=script-run-status]').text()).toBe('Run from the editor 500 · Running');
     expect(w.get('[data-test=script-run]').attributes('disabled')).toBeDefined();
     expect(w.get('[data-test=script-stop]').attributes('disabled')).toBeUndefined();
@@ -478,7 +536,7 @@ describe('the Scripts page', () => {
     expect(f.of('scripts.write')).toHaveLength(0);
   });
 
-  it('the more menu holds Settings, Copy to another team, Export and Delete', async () => {
+  it('the more menu holds Settings, Teams…, Duplicate, Export and Delete', async () => {
     const f = fake();
     f.state.declared = [{ name: 'threshold', type: 'float', label: 'Threshold', default: 0.5 }, { name: 'label', type: 'string', label: 'Label' }, { name: 'count', type: 'int', label: 'Count' }];
     const { w } = await opened(f);
@@ -486,7 +544,7 @@ describe('the Scripts page', () => {
     const more = w.get('[data-test=script-more]');
     await more.trigger('click');
     expect(more.attributes('aria-expanded')).toBe('true');
-    expect(w.get('[data-test=script-menu]').findAll('[role=menuitem]').map((b) => b.text())).toEqual(['Settings', 'Copy to another team', 'Export', 'Delete']);
+    expect(w.get('[data-test=script-menu]').findAll('[role=menuitem]').map((b) => b.text())).toEqual(['Settings', 'Teams…', 'Duplicate', 'Export', 'Delete']);
 
     // Settings: a field per declared setting, the timeout (empty: none) and the most tells.
     await w.get('[data-test=script-settings-open]').trigger('click');
@@ -503,7 +561,7 @@ describe('the Scripts page', () => {
     await w.get('[data-test=script-settings-max-tells]').setValue('5');
     await w.get('[data-test=script-settings]').trigger('submit');
     await flushPromises();
-    expect(f.of('scripts.settings')[0]!.params).toEqual({ id: 9, values: { threshold: 0.8, count: 3 }, timeoutMin: 45, maxTells: 5 });
+    expect(f.of('scripts.settings')[0]!.params).toEqual({ id: 9, teamId: 3, values: { threshold: 0.8, count: 3 }, timeoutMin: 45, maxTells: 5 });
     expect(w.find('[data-test=script-settings]').exists()).toBe(false);
     expect(w.get('[data-test=script-note]').text()).toBe('Settings saved.');
 
@@ -517,22 +575,32 @@ describe('the Scripts page', () => {
     await flushPromises();
     expect(f.of('scripts.settings')[1]!.params.timeoutMin).toBeNull();
 
-    // Copy: to a team it is not in; the answer says when that team lacks something.
+    // Duplicate: a new, separate script, Unassigned unless a team is picked; it is opened, and the note says what it is.
     await w.get('[data-test=script-more]').trigger('click');
-    await w.get('[data-test=script-copy-open]').trigger('click');
+    await w.get('[data-test=script-duplicate-open]').trigger('click');
     await flushPromises();
-    expect(w.get('[data-test=script-copy-team]').findAll('option').map((o) => o.text())).toEqual(['Ops']);
-    await w.get('[data-test=script-copy]').trigger('submit');
+    expect((w.get('[data-test=script-duplicate-name]').element as HTMLInputElement).value).toBe('Logger copy');
+    expect(w.get('[data-test=script-duplicate-team]').findAll('option').map((o) => o.text())).toEqual(['Unassigned', 'Photos', 'Ops']);
+    await w.get('[data-test=script-duplicate]').trigger('submit');
     await flushPromises();
-    expect(f.of('scripts.copy')[0]!.params).toEqual({ id: 9, teamId: 4 });
-    expect(w.get('[data-test=script-note]').text()).toBe('Copied to Ops as a script of its own. Nothing links the two.');
+    expect(f.of('scripts.duplicate')[0]!.params).toEqual({ id: 9, name: 'Logger copy' });
+    expect(f.of('scripts.get').at(-1)!.params.id).toBe(12);
+    expect(w.get('[data-test=script-note]').text()).toBe('This is the duplicate. No team uses it yet. Nothing links it to the script it was made from.');
     f.state.copy = { saved: false, problems: [{ message: "Ops has no integration 'Texting'" }] };
     await w.get('[data-test=script-more]').trigger('click');
-    await w.get('[data-test=script-copy-open]').trigger('click');
+    await w.get('[data-test=script-duplicate-open]').trigger('click');
     await flushPromises();
-    await w.get('[data-test=script-copy]').trigger('submit');
+    await w.get('[data-test=script-duplicate-name]').setValue('Ops logger');
+    await w.get('[data-test=script-duplicate-team]').setValue('4');
+    await w.get('[data-test=script-duplicate]').trigger('submit');
     await flushPromises();
-    expect(w.get('[data-test=script-note]').text()).toContain("not saved there yet: Ops has no integration 'Texting'");
+    expect(f.of('scripts.duplicate')[1]!.params).toEqual({ id: 12, name: 'Ops logger', teamId: 4 });
+    expect(w.get('[data-test=script-note]').text()).toContain("This is the duplicate, enabled on Ops.");
+    expect(w.get('[data-test=script-note]').text()).toContain("It is not saved yet: Ops has no integration 'Texting'.");
+    await w.get('[data-test=script-back]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=script-logger]').trigger('click');
+    await flushPromises();
 
     // Export: the saved version as one .yawble-script.json file, saved by the browser.
     let blob: Blob | null = null;
@@ -551,18 +619,160 @@ describe('the Scripts page', () => {
     // Delete asks first, then goes back to the list.
     await w.get('[data-test=script-more]').trigger('click');
     await w.get('[data-test=script-delete]').trigger('click');
-    expect(await answer(true)).toContain('Delete the script Logger?');
+    expect(await answer(true)).toBe('Delete the script Logger? Its files, versions and chat are removed. It is used by Photos: that team loses its member for it, with its triggers, setting values, saved values and runs.');
     expect(f.of('scripts.delete')[0]!.params).toEqual({ id: 9 });
     expect(w.find('[data-test=script-logger]').exists()).toBe(true);
   });
 
-  it('a script that is not saved yet cannot be copied or exported', async () => {
+  it('a script that is not saved yet cannot be exported; it can be duplicated and deleted', async () => {
     const f = fake();
     f.script.saved = false;
     const { w } = await opened(f);
     await w.get('[data-test=script-more]').trigger('click');
-    for (const t of ['script-copy-open', 'script-export']) expect(w.get(`[data-test=${t}]`).attributes('disabled'), t).toBeDefined();
-    expect(w.get('[data-test=script-delete]').attributes('disabled')).toBeUndefined();
+    expect(w.get('[data-test=script-export]').attributes('disabled')).toBeDefined();
+    for (const t of ['script-duplicate-open', 'script-delete']) expect(w.get(`[data-test=${t}]`).attributes('disabled'), t).toBeUndefined();
+  });
+
+  it('an Unassigned script is edited and saved, and Run, Debug and Settings are off with a line saying to enable it on a team first', async () => {
+    const f = fake();
+    f.script.teams = [];
+    const { w } = await opened(f);
+    expect(w.get('[data-test=script-unassigned]').text()).toBe('Unassigned');
+    expect(w.get('[data-test=script-unassigned-note]').text()).toContain('No team uses this script yet. You can edit, check and save it; to run it, enable it on a team first');
+    expect(w.find('[data-test=script-run-as]').exists()).toBe(false);
+    expect(w.get('[data-test=script-run]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-test=script-run]').attributes('title')).toContain('Enable it on a team first');
+    expect(w.get('[data-test=script-debug]').attributes('disabled')).toBeDefined();
+    expect(f.of('scripts.runs')).toHaveLength(0); // it has no runs to ask for
+    expect(w.get('[data-test=script-log]').text()).toContain('No team uses this script yet, so it has no runs.');
+    await w.get('[data-test=script-more]').trigger('click');
+    expect(w.get('[data-test=script-settings-open]').attributes('disabled')).toBeDefined();
+    // It is edited and saved like any other.
+    await w.get('[data-test=script-editor]').setValue('// draft\n');
+    await w.get('[data-test=script-save]').trigger('click');
+    await flushPromises();
+    expect(f.files['main.js']).toBe('// draft\n');
+    expect(w.get('[data-test=script-note]').text()).toBe('Saved. No team uses this script yet: enable it on a team (Teams…) to run it.');
+    await w.get('[data-test=script-run]').trigger('click');
+    await flushPromises();
+    expect(f.of('scripts.run')).toHaveLength(0);
+
+    // The line's link opens Teams…; enabled on a team, Run is on and runs as that team.
+    await w.get('[data-test=script-unassigned-teams]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=script-team-switch-4]').trigger('click');
+    await flushPromises();
+    expect(f.of('scripts.enable')[0]!.params).toEqual({ id: 9, teamId: 4 });
+    await w.get('[data-test=script-teams-close]').trigger('click');
+    expect(w.find('[data-test=script-unassigned-note]').exists()).toBe(false);
+    expect(w.get('[data-test=script-teams]').text()).toBe('Ops');
+    expect(w.get('[data-test=script-run]').attributes('disabled')).toBeUndefined();
+    await w.get('[data-test=script-run]').trigger('click');
+    await flushPromises();
+    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9, teamId: 4 });
+  });
+
+  it('Teams… enables the script on a team and, after asking once, disables it; a refusal is shown in the dialog', async () => {
+    const { w, f } = await opened();
+    await w.get('[data-test=script-more]').trigger('click');
+    await w.get('[data-test=script-teams-open]').trigger('click');
+    await flushPromises();
+    const on = (id: number) => (w.get(`[data-test=script-team-switch-${id}]`).element as HTMLInputElement).checked;
+    expect([on(3), on(4)]).toEqual([true, false]);
+
+    // The team lacks an integration the script names: the core's words, with the names, and nothing changes.
+    f.state.enableRefusal = "Ops has no integration 'Texting', which Logger calls";
+    await w.get('[data-test=script-team-switch-4]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=script-teams-error]').text()).toBe("Ops has no integration 'Texting', which Logger calls");
+    expect(on(4)).toBe(false);
+    f.state.enableRefusal = null;
+    await w.get('[data-test=script-team-switch-4]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=script-teams-error]').exists()).toBe(false);
+    expect([on(3), on(4)]).toEqual([true, true]);
+    expect(w.get('[data-test=script-teams]').text()).toBe('OpsPhotos');
+
+    // Turning one off asks once and says what goes with it; Cancel changes nothing.
+    await w.get('[data-test=script-team-switch-3]').trigger('click');
+    expect(await answer(false)).toBe("Disable Logger on Photos? The team's member for it is removed with its triggers, its setting values, its saved values and its runs on Photos. "
+      + 'Its data folder stays on disk. The script itself and the other teams that use it are not changed.');
+    expect(f.of('scripts.disable')).toHaveLength(0);
+    await w.get('[data-test=script-team-switch-3]').trigger('click');
+    await answer(true);
+    expect(f.of('scripts.disable')[0]!.params).toEqual({ id: 9, teamId: 3 });
+    expect([on(3), on(4)]).toEqual([false, true]);
+    expect(w.get('[data-test=script-teams]').text()).toBe('Ops');
+  });
+
+  it('with more than one team, Run as picks the team: its settings, its runs and Run are that team\'s, and the pick is kept', async () => {
+    localStorage.removeItem('yawble.scriptRunAs.9');
+    const f = fake();
+    f.script.teams = [{ ...f.script.teams[0]!, useId: 34, teamId: 4, team: 'Ops', memberId: 44 }, f.script.teams[0]!];
+    f.runs.push({ id: 7, scriptId: 9, teamId: 3, startedBy: 'trigger:4', status: 'failed', exitCode: 1, reason: 'TypeError', commit: 'abc', test: false, working: false, restarts: 0, startedAt: '', endedAt: '', log: 'photos failed' });
+    const { w } = await opened(f);
+    // Hidden with exactly one team; here it lists both, and starts on the first.
+    const runAs = () => w.get('[data-test=script-run-as]');
+    expect(runAs().findAll('option').map((o) => o.text())).toEqual(['Ops', 'Photos']);
+    expect((runAs().element as HTMLSelectElement).value).toBe('4');
+    expect(f.of('scripts.get').at(-1)!.params).toEqual({ id: 9, teamId: 4 });
+    expect(f.of('scripts.runs').at(-1)!.params).toEqual({ id: 9, teamId: 4, limit: 20 });
+    expect(w.get('[data-test=script-log]').text()).toBe('No run as Ops yet. Run starts this script as the editor shows it.');
+
+    await runAs().setValue('3');
+    await flushPromises();
+    expect(localStorage.getItem('yawble.scriptRunAs.9')).toBe('3');
+    expect(f.of('scripts.get').at(-1)!.params).toEqual({ id: 9, teamId: 3 });
+    expect(f.of('scripts.runs').at(-1)!.params).toEqual({ id: 9, teamId: 3, limit: 20 });
+    expect(w.get('[data-test=script-log]').text()).toBe('photos failed');
+    await w.get('[data-test=script-run]').trigger('click');
+    await flushPromises();
+    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9, teamId: 3 });
+    await w.get('[data-test=script-more]').trigger('click');
+    await w.get('[data-test=script-settings-open]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=script-settings-team]').text()).toContain("These are Photos's values.");
+    await w.get('[data-test=script-settings]').trigger('submit');
+    await flushPromises();
+    expect(f.of('scripts.settings')[0]!.params.teamId).toBe(3);
+
+    // The pick is remembered for the script.
+    await w.get('[data-test=script-back]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=script-logger]').trigger('click');
+    await flushPromises();
+    expect((runAs().element as HTMLSelectElement).value).toBe('3');
+    localStorage.removeItem('yawble.scriptRunAs.9');
+  });
+
+  it('a Save that would break a team lists the teams and offers Cancel, or Save and disable on those teams', async () => {
+    const f = fake();
+    f.script.teams = [{ ...f.script.teams[0]!, useId: 34, teamId: 4, team: 'Ops', memberId: 44 }, f.script.teams[0]!];
+    f.state.breaks = [{ teamId: 4, team: 'Ops', integrations: ['Texting', 'Billing'] }];
+    const { w } = await opened(f);
+    await w.get('[data-test=script-save]').trigger('click');
+    await flushPromises();
+    expect(f.of('scripts.save')[0]!.params).toEqual({ id: 9 });
+    expect(w.get('[data-test=script-break-4]').text()).toBe("Ops has no integration 'Texting', 'Billing'");
+    expect(w.get('[data-test=script-breaks]').text()).toContain('Nothing was saved.');
+    expect(w.find('[data-test=script-note]').exists()).toBe(false);
+
+    // Cancel saves nothing and disables nothing.
+    await w.get('[data-test=script-breaks-cancel]').trigger('click');
+    expect(w.find('[data-test=script-breaks]').exists()).toBe(false);
+    expect(f.of('scripts.save')).toHaveLength(1);
+    expect(f.script.teams.map((t) => t.team)).toEqual(['Ops', 'Photos']);
+
+    await w.get('[data-test=script-save]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=script-breaks-disable]').text()).toBe('Save and disable on Ops');
+    await w.get('[data-test=script-breaks-disable]').trigger('click');
+    await flushPromises();
+    expect(f.of('scripts.save').at(-1)!.params).toEqual({ id: 9, disableBroken: true });
+    expect(w.find('[data-test=script-breaks]').exists()).toBe(false);
+    expect(w.get('[data-test=script-note]').text()).toBe('Saved, and disabled on Ops: that team no longer uses this script.');
+    expect(w.get('[data-test=script-teams]').text()).toBe('Photos');
+    expect(w.find('[data-test=script-run-as]').exists()).toBe(false); // one team again
   });
 
   it('the output is resized with the keyboard, within its limits', async () => {
@@ -605,7 +815,7 @@ describe('the Scripts page', () => {
     applyRemoteAccess('read');
     const { w } = await opened();
     await w.get('[data-test=script-more]').trigger('click');
-    for (const t of ['script-run', 'script-save', 'script-delete', 'script-copy-open', 'script-export', 'script-new-file', 'script-new-folder', 'script-upload',
+    for (const t of ['script-run', 'script-save', 'script-delete', 'script-duplicate-open', 'script-export', 'script-new-file', 'script-new-folder', 'script-upload',
       'script-file-rename-main.js', 'script-file-delete-main.js'])
       expect(w.get(`[data-test="${t}"]`).attributes('disabled'), t).toBeDefined();
     expect(w.get('[data-test=script-editor]').attributes('readonly')).toBeDefined();
@@ -637,13 +847,13 @@ describe('the Scripts page', () => {
     await w.get('[data-test=script-logger]').trigger('click');
     await flushPromises();
     await w.get('[data-test=script-more]').trigger('click');
-    for (const t of ['script-run', 'script-save', 'script-history-open', 'script-settings-open', 'script-copy-open', 'script-export', 'script-delete',
+    for (const t of ['script-run', 'script-save', 'script-history-open', 'script-settings-open', 'script-duplicate-open', 'script-export', 'script-delete',
       'script-new-file', 'script-new-folder', 'script-upload'])
       expect(w.get(`[data-test="${t}"]`).attributes('disabled'), t).toBeUndefined();
     expect(w.get('[data-test=script-editor]').attributes('readonly')).toBeUndefined();
     await w.get('[data-test=script-run]').trigger('click');
     await flushPromises();
-    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9 });
+    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9, teamId: 3 });
     f.push('scripts.output', { runId: 500, text: 'over the link\n' });
     await flushPromises();
     expect(w.get('[data-test=script-log]').text()).toContain('over the link');
@@ -651,9 +861,10 @@ describe('the Scripts page', () => {
 
   it('a request to open a script (from its tile) opens it; leaving the page stops listening', async () => {
     const f = fake();
-    scriptRequest.value = { id: 9, seq: 1 };
+    scriptRequest.value = { id: 9, teamId: 3, seq: 1 };
     const { w } = await page(f);
     expect(w.find('[data-test=script-editor]').exists()).toBe(true);
+    expect(w.get('[data-test=script-teams]').text()).toBe('Photos');
     w.unmount();
     wrappers = [];
     expect(f.listeners).toHaveLength(0);
@@ -671,8 +882,22 @@ describe('a script\'s tile on its team\'s page', () => {
     await flushPromises();
     expect(f.of('scripts.list')[0]!.params).toEqual({ teamId: 3 });
     expect(w.get('[data-test=script-member-last]').text()).toContain('Last run 7: Succeeded');
+    expect(w.find('[data-test=script-member-shared]').exists()).toBe(false);
     await w.get('[data-test=script-member-open]').trigger('click');
-    expect(scriptRequest.value?.id).toBe(9);
+    expect([scriptRequest.value?.id, scriptRequest.value?.teamId]).toEqual([9, 3]); // the designer opens it as this team
+  });
+
+  it('shows this team\'s own last run of a script other teams use too, and says who else uses it', async () => {
+    const f = fake();
+    f.script.teams = [{ ...f.script.teams[0]!, useId: 34, teamId: 4, team: 'Ops', memberId: 44 }, f.script.teams[0]!];
+    f.runs.push({ id: 8, scriptId: 9, teamId: 4, startedBy: 'person', status: 'failed', exitCode: 1, reason: 'Ops failed', commit: 'abc', test: false, working: false, restarts: 0, startedAt: '', endedAt: '' });
+    f.runs.push({ id: 7, scriptId: 9, teamId: 3, startedBy: 'trigger:4', status: 'succeeded', exitCode: 0, reason: null, commit: 'abc', test: false, working: false, restarts: 0, startedAt: '', endedAt: '' });
+    const card = { member: { id: 21, teamId: 3, name: 'Logger', role: 'member' }, kind: 'script' } as unknown as AgentCard;
+    const w = mount(ScriptMemberPane, { props: { card, api: f.api } });
+    wrappers.push(w);
+    await flushPromises();
+    expect(w.get('[data-test=script-member-last]').text()).toContain('Last run 7: Succeeded');
+    expect(w.get('[data-test=script-member-shared]').text()).toContain('Also used by Ops');
   });
 });
 

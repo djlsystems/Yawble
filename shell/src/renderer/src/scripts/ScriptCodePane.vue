@@ -18,7 +18,8 @@ import { changeRows, type CodeChat, type CodeMessage, type CodeTurn } from './sc
 
 const props = defineProps<{
   api: YawbleApi;
-  script: { id: number; name: string };
+  /** The open script; `use` is the team the designer runs it as (its turn is told that team's names and test-runs as it), null for a script no team uses. */
+  script: { id: number; name: string; use?: { teamId: number } | null };
   /** The agent CLIs found on this computer. */
   agents: AgentOption[];
   agentsLoaded?: boolean;
@@ -109,7 +110,7 @@ async function send(message: string) {
       turn.value = { scriptId: props.script.id, state: 'running', text: '', tools: [], error: null };
       emit('working', true);
       scrollDown();
-      await props.api.call('scripts.codeSend', { id: props.script.id, text: say, ...(agent.value ? { cli: agent.value } : {}) });
+      await props.api.call('scripts.codeSend', { id: props.script.id, text: say, ...(agent.value ? { cli: agent.value } : {}), ...(props.script.use ? { teamId: props.script.use.teamId } : {}) });
       if (text.value.trim() === say) text.value = '';
     } catch (e) {
       error.value = errorText(e);

@@ -14,6 +14,7 @@ import Modal from './Modal.vue';
 import IntegrationDialog from './IntegrationDialog.vue';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
 import TeamFolders from './TeamFolders.vue';
+import TeamScripts from './TeamScripts.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
@@ -29,7 +30,7 @@ const props = defineProps<{ team: TeamSummary; api?: YawbleApi }>();
 const emit = defineEmits<{ close: []; changed: []; deleted: [] }>();
 const api = resolveApi(props.api);
 
-type Tab = 'general' | 'hiring' | 'state' | 'repos' | 'env' | 'network' | 'folders' | 'integrations' | 'reset' | 'delete';
+type Tab = 'general' | 'hiring' | 'state' | 'repos' | 'env' | 'network' | 'folders' | 'integrations' | 'scripts' | 'reset' | 'delete';
 const tab = ref<Tab>('general');
 const tabs: { id: Tab; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -40,6 +41,7 @@ const tabs: { id: Tab; label: string }[] = [
   { id: 'network', label: 'Network' },
   { id: 'folders', label: 'Folders' },
   { id: 'integrations', label: 'Integrations' },
+  { id: 'scripts', label: 'Scripts' },
   { id: 'reset', label: 'Reset' },
   { id: 'delete', label: 'Delete' },
 ];
@@ -451,6 +453,10 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
     <section v-else-if="tab === 'folders'" class="pane" data-test="team-folders-tab">
       <div class="block"><TeamFolders :team-id="team.id" :team-name="team.name" :api="api" @changed="emit('changed')" /></div>
       <p class="muted small">A folder for one member only is in that member's settings, on its Policy tab. An agent, or the Concierge for you, can also ask for a folder: you approve it in Needs you, for the member, this team or all teams.</p>
+    </section>
+
+    <section v-else-if="tab === 'scripts'" class="pane" data-test="team-scripts-tab">
+      <div class="block"><TeamScripts :team-id="team.id" :team-name="team.name" :api="api" @changed="emit('changed')" /></div>
     </section>
 
     <section v-else-if="tab === 'integrations'" class="pane" data-test="team-integrations">

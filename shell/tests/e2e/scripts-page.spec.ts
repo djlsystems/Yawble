@@ -1,7 +1,7 @@
 // The Scripts page in the remote view, in headless Chrome against the FAKE core of
 // phone-remote.spec.ts (no cloud, no real core, no agent, no Node.js run). The script, its files, runs and chat are
 // answers this spec adds to the fake core for its tests and takes away after them.
-//  - 1280 px: the sidebar's Scripts item opens the page; the list is by team with how the last run went; a script opens
+//  - 1280 px: the sidebar's Scripts item opens the page; the list names the teams that use each script and how the last run went; a script opens
 //    in the designer with its files, the editor, the newest run's output and the code concierge;
 //  - an earlier run that is gone when it is picked (an old run is deleted) is said, and leaves the run list;
 //  - a file changed under what is typed: the banner offers Reload the file and Overwrite it, and until one is chosen
@@ -23,19 +23,22 @@ test.afterEach(() => { for (const k of Object.keys(answers)) if (!(k in saved)) 
 
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
 
-/** The fake core's scripts: one saved script of the payments team with two ended runs. */
+/** The fake core's scripts: one saved script, enabled on the payments team, with two ended runs there. */
 function scripts() {
   const files: Record<string, string> = { 'main.js': "import { log } from 'yawble';\nlog('refunds');\n", 'script.json': '{ "name": "Refund report", "main": "main.js" }' };
   const run = (id: number, status: string) => ({ id, scriptId: 9, startedBy: 'trigger:4', status, exitCode: status === 'succeeded' ? 0 : 1, reason: status === 'succeeded' ? null : 'exit code 1',
     commit: 'abc1234', test: false, working: false, restarts: 0, startedAt: '2026-11-28T10:00:00Z', endedAt: '2026-11-28T10:00:02Z' });
   const runs = [run(12, 'succeeded'), run(11, 'failed')];
-  const script = { id: 9, teamId: 1, team: 'payments', key: 'refund-report', name: 'Refund report', description: 'Lists the refunds of the day.', memberId: 21, member: 'Refund report',
-    saved: true, savedCommit: 'abc1234', timeoutMin: null, maxTells: 20, updatedAt: '2026-11-28T09:00:00Z' };
+  const use = { useId: 31, teamId: 1, team: 'payments', memberId: 21, member: 'Refund report', timeoutMin: null, maxTells: 20, running: false };
+  const script = { id: 9, key: 'refund-report', name: 'Refund report', description: 'Lists the refunds of the day.',
+    saved: true, savedCommit: 'abc1234', updatedAt: '2026-11-28T09:00:00Z' };
   const state = { changedUnder: false, goneRun: null as number | null };
   Object.assign(answers, {
-    'scripts.list': () => [{ ...script, running: false, lastRun: runs[0] }],
+    'scripts.list': () => [{ ...script, teams: [{ ...use, lastRun: runs[0] }], running: false, lastRun: runs[0] }],
     'scripts.proposals': () => [],
-    'scripts.get': () => ({ ...script, unsaved: false, ranLive: true, settings: {}, manifest: { name: 'Refund report', description: '', main: 'main.js', settings: [] },
+    'scripts.breakpoints': () => [],
+    'scripts.debugState': () => ({ runId: null, paused: null }),
+    'scripts.get': () => ({ ...script, teams: [{ ...use, lastRun: runs[0] }], running: false, lastRun: runs[0], unsaved: false, use: { ...use, lastRun: runs[0], ranLive: true, settings: {} }, manifest: { name: 'Refund report', description: '', main: 'main.js', settings: [] },
       files: Object.keys(files).sort().map((p) => ({ path: p, size: files[p]!.length, folder: false })) }),
     'scripts.read': (p: any) => ({ path: p.path, text: files[p.path], hash: `h:${files[p.path]}` }),
     'scripts.write': (p: any) => {
@@ -77,16 +80,16 @@ test('1280: Scripts in the sidebar opens the page; a script opens in the designe
   scripts();
   const { page, errors, core } = await open(browser, 1280, 800);
 
-  const team = page.locator('[data-test=scripts-team]');
-  await expect(team).toHaveCount(1);
-  await expect(team.locator('h3')).toHaveText('payments');
+  await expect(page.locator('[data-test=scripts-list] li')).toHaveCount(1);
+  await expect(page.locator('[data-test=script-teams-refund-report]')).toHaveText('payments');
   const row = page.locator('[data-test=script-refund-report]');
   await expect(row).toContainText('Refund report');
   await expect(row).toContainText('Lists the refunds of the day.');
   await expect(row).toContainText('Succeeded');
 
   await row.click();
-  await expect(page.locator('.title')).toHaveText('payments · Refund report');
+  await expect(page.locator('.title')).toHaveText('Refund report');
+  await expect(page.locator('[data-test=script-teams]')).toHaveText('payments');
   await expect(page.locator('[data-test="script-file-main.js"]')).toBeVisible();
   await expect(page.locator('[data-test="script-file-script.json"]')).toBeVisible();
   await expect(page.locator('[data-test=script-editor]')).toContainText("log('refunds');");

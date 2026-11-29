@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// A script's settings: a value for each setting its script.json declares, an optional timeout, and the most tells
-// one run may send.
+// One team's settings of a script (the designer's "Run as" team): a value for each setting its script.json declares,
+// an optional timeout, and the most tells one run may send. Each team that uses the script has its own.
 import { ref } from 'vue';
 import type { YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
@@ -16,9 +16,10 @@ const emit = defineEmits<{ close: []; saved: [] }>();
 const busy = useBusy();
 
 const declared = props.script.manifest?.settings ?? [];
-const fields = ref(settingFields(declared, props.script.settings ?? {}));
-const timeout = ref(props.script.timeoutMin == null ? '' : String(props.script.timeoutMin));
-const maxTells = ref(String(props.script.maxTells));
+const use = props.script.use;
+const fields = ref(settingFields(declared, use?.settings ?? {}));
+const timeout = ref(use?.timeoutMin == null ? '' : String(use.timeoutMin));
+const maxTells = ref(String(use?.maxTells ?? 20));
 const error = ref<string | null>(null);
 
 const save = () => busy.run('save', async () => {
@@ -30,15 +31,17 @@ const save = () => busy.run('save', async () => {
   if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1)) { error.value = 'The timeout is a whole number of minutes, or empty for none.'; return; }
   if (String(maxTells.value).trim() === '' || !Number.isInteger(tells) || tells < 0) { error.value = 'The most tells a run may send is a whole number, 0 or more.'; return; }
   try {
-    await props.api.call('scripts.settings', { id: props.script.id, values, timeoutMin: minutes, maxTells: tells });
+    if (!use) { error.value = 'Enable the script on a team first: its settings are each team\'s own.'; return; }
+    await props.api.call('scripts.settings', { id: props.script.id, teamId: use.teamId, values, timeoutMin: minutes, maxTells: tells });
     emit('saved');
   } catch (e) { error.value = errorText(e); }
 });
 </script>
 
 <template>
-  <Modal :title="`Settings of ${script.name}`" @close="emit('close')">
+  <Modal :title="use ? `Settings of ${script.name} on ${use.team}` : `Settings of ${script.name}`" @close="emit('close')">
     <form class="settings" data-test="script-settings" @submit.prevent="save">
+      <p v-if="use && script.teams.length > 1" class="muted small" data-test="script-settings-team">These are {{ use.team }}'s values. Each team that uses the script has its own: pick another team with Run as.</p>
       <p v-if="script.manifestProblem" class="error small">{{ script.manifestProblem }}</p>
       <p v-else-if="!declared.length" class="muted small" data-test="script-settings-none">This script declares no settings. script.json lists them; the script reads each as settings.name.</p>
       <ScriptSettingFields v-else v-model="fields" :declared="declared" prefix="script-setting" />

@@ -186,8 +186,8 @@ function fake() {
   const listeners: ((e: CoreEvent) => void)[] = [];
   const files: Record<string, string> = { 'main.js': source, 'lib/pipes.js': 'export function sort(list) {\n  return list;\n}\n', 'script.json': '{ "name": "Logger" }' };
   const script: ScriptSummary = {
-    id: 9, teamId: 3, team: 'Photos', key: 'logger', name: 'Logger', description: '', memberId: 21, member: 'Logger',
-    saved: true, savedCommit: 'abc', timeoutMin: null, maxTells: 20, updatedAt: '', running: false, lastRun: null,
+    id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }],
+    saved: true, savedCommit: 'abc', updatedAt: '', running: false, lastRun: null,
   };
   const runs: ScriptRun[] = [];
   const state = { ranLive: true, breakpoints: [{ path: 'main.js', line: 2 }] as Breakpoint[], debug: { runId: null, paused: null } as DebugState, refuse: null as string | null };
@@ -196,7 +196,7 @@ function fake() {
       calls.push({ method, params });
       switch (method) {
         case 'scripts.list': return [script];
-        case 'scripts.get': return { ...script, unsaved: false, ranLive: state.ranLive, settings: {}, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] },
+        case 'scripts.get': return { ...script, unsaved: false, use: { ...script.teams[0]!, settings: {}, ranLive: state.ranLive }, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] },
           files: Object.keys(files).sort().map((p) => ({ path: p, size: files[p]!.length, folder: false })) };
         case 'scripts.read': return { path: params.path, text: files[params.path] };
         case 'scripts.write': files[params.path] = params.text; return { ok: true };
@@ -309,7 +309,7 @@ describe('Debug on the Scripts page', () => {
     await w.get('[data-test=script-debug]').trigger('click');
     await flushPromises();
     expect(f.files['main.js']).toBe('// typed\n');
-    expect(f.of('scripts.debugStart')[0]!.params).toEqual({ id: 9 });
+    expect(f.of('scripts.debugStart')[0]!.params).toEqual({ id: 9, teamId: 3 });
     expect(f.of('scripts.run')).toHaveLength(0);
     expect(w.get('[data-test=script-run-debug]').text()).toBe('Debug run');
     expect(w.get('[data-test=script-debug]').attributes('disabled')).toBeDefined(); // one run at a time
@@ -322,7 +322,7 @@ describe('Debug on the Scripts page', () => {
     const { w } = await opened(f);
     await w.get('[data-test=script-debug]').trigger('click');
     await flushPromises();
-    expect(confirmState.value!.message).toBe('Debug Logger for real? Every tell it sends is sent to the agents, and every integration call it makes happens. This is asked once, before the first run of a script.');
+    expect(confirmState.value!.message).toBe('Debug Logger for real as Photos? Every tell it sends is sent to the agents, and every integration call it makes happens. This is asked once, before the first run of a script on a team.');
     confirmState.value!.resolve(false);
     await flushPromises();
     expect(f.of('scripts.debugStart')).toHaveLength(0);

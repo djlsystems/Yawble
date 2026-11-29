@@ -14,6 +14,8 @@ export const scriptsSettingsApi = (api: YawbleApi) => ({
 
 export interface ScriptRun {
   id: number; scriptId: number; startedBy: string;
+  /** The team it ran as. */
+  teamId?: number; team?: string;
   status: 'running' | 'succeeded' | 'failed' | 'stopped' | 'timed_out' | 'interrupted' | 'skipped';
   exitCode: number | null; reason: string | null; commit: string | null; test: boolean; working: boolean; restarts: number;
   startedAt: string; endedAt: string | null;
@@ -92,10 +94,49 @@ export function foldFrames(frames: DebugFrame[]): ({ frame: DebugFrame } | { fol
 /** Whether a file can hold breakpoints: the JavaScript files Node.js runs. */
 export const holdsBreakpoints = (path: string) => /\.(m?js|cjs)$/i.test(path);
 
+/**
+ * A team's use of a script (the script is enabled on the team): the team's member for it, its limits, whether its run
+ * goes and its last run. The setting values, the triggers, the saved values and the runs are each team's own.
+ */
+export interface ScriptTeam {
+  useId: number; teamId: number; team: string; memberId: number; member: string;
+  timeoutMin: number | null; maxTells: number; running: boolean; lastRun: ScriptRun | null;
+}
+
+/** A script: it stands by itself, and `teams` are the teams that use it (none: it is Unassigned). */
 export interface ScriptSummary {
-  id: number; teamId: number; team: string; key: string; name: string; description: string; memberId: number; member: string;
-  saved: boolean; savedCommit: string | null; timeoutMin: number | null; maxTells: number; updatedAt: string; running: boolean;
+  id: number; key: string; name: string; description: string;
+  saved: boolean; savedCommit: string | null; updatedAt: string;
+  teams: ScriptTeam[];
+  /** A run of it goes on some team. */
+  running: boolean;
+  /** Its newest run on any team. */
   lastRun: ScriptRun | null;
+}
+
+/** What a script used by no team is called. */
+export const UNASSIGNED = 'Unassigned';
+
+/** The teams that use a script, in words ("Photos, Ops"), or "Unassigned". */
+export const teamsText = (s: Pick<ScriptSummary, 'teams'>): string => (s.teams?.length ? s.teams.map((t) => t.team).join(', ') : UNASSIGNED);
+
+/** A team a Save would leave without an integration the script names (scripts.save's `breaks`). */
+export interface ScriptBreak { teamId: number; team: string; integrations: string[] }
+
+// The team the designer runs a script as ("Run as"), kept per script for the next visit.
+const RUN_AS_KEY = 'yawble.scriptRunAs.';
+export function keptRunAs(scriptId: number): number | null {
+  try { const n = Number(localStorage.getItem(RUN_AS_KEY + scriptId)); return Number.isInteger(n) && n > 0 ? n : null; } catch { return null; }
+}
+export function keepRunAs(scriptId: number, teamId: number | null): void {
+  try { if (teamId == null) localStorage.removeItem(RUN_AS_KEY + scriptId); else localStorage.setItem(RUN_AS_KEY + scriptId, String(teamId)); } catch { /* not kept */ }
+}
+
+/** The team a script is run as: the one kept for it while it still uses the script, else the first of its teams; null for an Unassigned script. */
+export function runAsOf(s: Pick<ScriptSummary, 'id' | 'teams'>, wanted?: number | null): number | null {
+  const teams = s.teams ?? [];
+  const pick = wanted ?? keptRunAs(s.id);
+  return teams.find((t) => t.teamId === pick)?.teamId ?? teams[0]?.teamId ?? null;
 }
 
 export interface ScriptFileEntry { path: string; size: number; folder: boolean }
@@ -110,10 +151,17 @@ export interface ScriptManifest {
   name: string; description: string; main: string; triggers?: string[]; input?: string; settings: ScriptSetting[]; integrations?: string[];
 }
 
-export interface ScriptDetail extends ScriptSummary {
-  files: ScriptFileEntry[]; unsaved: boolean; settings: Record<string, unknown>;
-  /** False until the script ran for real once (a test run does not count): the designer asks before that first Run. */
+/** The team's use the designer works on (the "Run as" team): its setting values and whether the script ever ran for real there. */
+export interface ScriptUseDetail extends ScriptTeam {
+  settings: Record<string, unknown>;
+  /** False until the script ran for real once on this team (a test run does not count): the designer asks before that first Run. */
   ranLive?: boolean;
+}
+
+export interface ScriptDetail extends ScriptSummary {
+  files: ScriptFileEntry[]; unsaved: boolean;
+  /** The use scripts.get was asked for (teamId; the script's only team when none was given); null for none. */
+  use: ScriptUseDetail | null;
   manifest?: ScriptManifest;
   manifestProblem?: string;
 }
@@ -143,6 +191,7 @@ export function startedByText(by: string): string {
   if (by === 'person') return 'Run from the editor';
   if (by === 'test') return 'Test run';
   if (by === 'test:concierge') return 'Test run by the Concierge';
+  if (by === 'test:script-concierge') return "Test run by the script's Concierge";
   if (by.startsWith('test:program:')) return `Test run by ${by.slice(13)}`;
   if (by === 'tell') return 'A tell';
   if (by.startsWith('trigger:')) return 'A trigger';
@@ -373,6 +422,7 @@ export function indentLines(text: string, start: number, end: number, outdent: b
 export const plainEditor = ref(typeof navigator !== 'undefined' && /HappyDOM|jsdom/i.test(navigator.userAgent ?? ''));
 
 /** Asks the Scripts page to open a script (from a script's tile on its team's page). App.vue switches to the page. */
-export const scriptRequest = ref<{ id: number; seq: number } | null>(null);
+export const scriptRequest = ref<{ id: number; teamId?: number; seq: number } | null>(null);
 let seq = 0;
-export function openScript(id: number): void { scriptRequest.value = { id, seq: ++seq }; }
+/** Asks the Scripts page for a script; with a team, the designer runs it as that team. */
+export function openScript(id: number, teamId?: number): void { scriptRequest.value = { id, teamId, seq: ++seq }; }

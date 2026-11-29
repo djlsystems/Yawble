@@ -1,8 +1,10 @@
 <script setup lang="ts">
-// The Scripts page: every team's scripts, and the designer for one: its files as a tree, the open file in the editor
-// (script.json as a form), the run's output below, the code concierge on the right (a chat with an agent that edits
-// the script's files; it can be hidden), and in the header Run, Debug, Stop, History, Save and a menu with
-// Settings, Copy to another team, Export and Delete. A phone shows one pane at a time.
+// The Scripts page: every script with the teams that use it, and the designer for one: its files as a tree, the open
+// file in the editor (script.json as a form), the run's output below, the code concierge on the right (a chat with an
+// agent that edits the script's files; it can be hidden), and in the header Run as (the team a run, the settings and
+// the list of runs are for, when more than one team uses the script), Run, Debug, Stop, History, Save and a menu with
+// Settings, Teams…, Duplicate, Export and Delete. A script stands by itself: a team uses it once it is enabled on the
+// team, and a script no team uses (Unassigned) is edited, checked and saved but not run. A phone shows one pane at a time.
 // In the app's own window the editor's gutter sets breakpoints and Debug starts a run that stops at them: the paused
 // line is marked and a panel under the editor shows the stack and the values (ScriptDebugPanel.vue). A remote view
 // sees the breakpoints and that a run is paused, and has neither Debug nor the panel.
@@ -35,6 +37,7 @@ import {
   type ScriptDetail, type ScriptFile, type ScriptProblem, type ScriptRun, type ScriptStarter, type ScriptSummary, type ScriptVersion,
 } from './scripts';
 import { debugMoveOf, holdsBreakpoints, pausedText, type Breakpoint, type DebugMove, type DebugState } from './scripts';
+import { UNASSIGNED, keepRunAs, runAsOf, type ScriptBreak } from './scripts';
 
 const props = defineProps<{
   teams: TeamSummary[];
@@ -55,11 +58,6 @@ async function loadList() {
   catch (e) { error.value = errorText(e); }
 }
 
-const byTeam = computed(() => {
-  const groups = new Map<string, ScriptSummary[]>();
-  for (const s of scripts.value ?? []) groups.set(s.team, [...(groups.get(s.team) ?? []), s]);
-  return [...groups].map(([team, list]) => ({ team, list }));
-});
 
 // ---------------------------------------------------------------- a new script, and one from a file
 
@@ -75,16 +73,17 @@ function startCreate() {
 }
 const create = () => busy.run('create', async () => {
   const c = creating.value;
-  if (!c || c.teamId == null || !c.name.trim()) return;
+  if (!c || !c.name.trim()) return;
   const described = c.starter === DESCRIBE ? c.describe.trim() : '';
   if (c.starter === DESCRIBE && !described) return;
   try {
     const made = await api.call<ScriptSummary>('scripts.create', {
-      teamId: c.teamId, name: c.name.trim(), description: c.description.trim(), ...(c.starter !== BLANK && c.starter !== DESCRIBE ? { starter: c.starter } : {}),
+      // No team: the script is Unassigned until it is enabled on one.
+      ...(c.teamId != null ? { teamId: c.teamId } : {}), name: c.name.trim(), description: c.description.trim(), ...(c.starter !== BLANK && c.starter !== DESCRIBE ? { starter: c.starter } : {}),
     });
     creating.value = null;
     await loadList();
-    await openScript(made.id);
+    await openScript(made.id, c.teamId ?? undefined);
     if (described) {
       // The code concierge builds it from the description: its pane is shown, and the description is its first message.
       showCode(true);
@@ -100,11 +99,11 @@ async function importFile(e: Event) {
   const input = e.target as HTMLInputElement;
   const picked = input.files?.[0];
   input.value = '';
-  const teamId = importing.value?.teamId;
-  if (!picked || teamId == null) return;
+  const teamId = importing.value?.teamId ?? null;
+  if (!picked || !importing.value) return;
   await busy.run('import', async () => {
     try {
-      const made = await api.call<ScriptSummary>('scripts.import', { teamId, file: await picked.text() });
+      const made = await api.call<ScriptSummary>('scripts.import', { ...(teamId != null ? { teamId } : {}), file: await picked.text() });
       importing.value = null;
       await loadList();
       await openScript(made.id);
@@ -116,6 +115,30 @@ async function importFile(e: Event) {
 // ---------------------------------------------------------------- the open script
 
 const open = ref<ScriptDetail | null>(null);
+/** The team the designer runs the open script as: Run, Debug, the settings and the list of runs are that team's. Null for an Unassigned script. */
+const runAs = ref<number | null>(null);
+const runTeam = computed(() => open.value?.teams.find((t) => t.teamId === runAs.value) ?? null);
+
+/** Reads a script with the use of the team it is run as (the one asked for, else the one kept for it, else its first team). */
+async function readScript(id: number, wanted?: number | null): Promise<ScriptDetail> {
+  let s = await api.call<ScriptDetail>('scripts.get', { id });
+  const team = runAsOf(s, wanted ?? (open.value?.id === id ? runAs.value : null));
+  if (team != null && s.use?.teamId !== team) s = await api.call<ScriptDetail>('scripts.get', { id, teamId: team });
+  runAs.value = team;
+  return s;
+}
+
+/** "Run as" picks another team: its settings, its runs and its Debug run are shown. */
+async function pickRunAs(teamId: number) {
+  if (!open.value || teamId === runAs.value) return;
+  keepRunAs(open.value.id, teamId);
+  runAs.value = teamId;
+  run.value = null; runs.value = []; log.value = ''; debug.value = null; moving.value = null; shownFrame.value = null;
+  await refreshOpen();
+  await loadRuns();
+  await loadDebug();
+}
+
 const file = ref<string | null>(null);
 const text = ref('');
 const loadedText = ref('');
@@ -200,7 +223,7 @@ async function pickQuietly(path: string | null) {
 
 async function refreshOpen() {
   if (!open.value) return;
-  try { open.value = await api.call<ScriptDetail>('scripts.get', { id: open.value.id }); }
+  try { open.value = await readScript(open.value.id); }
   catch (e) { error.value = errorText(e); }
 }
 
@@ -211,13 +234,14 @@ function undecided(): boolean {
   return true;
 }
 
-async function openScript(id: number) {
+async function openScript(id: number, teamId?: number) {
   if (undecided()) return;
   await flushWrite();
   error.value = null; note.value = null; problems.value = []; dialog.value = null; menuOpen.value = false; asText.value = false; pane.value = 'editor';
   run.value = null; runs.value = []; log.value = ''; codeWorking.value = false; firstMessage.value = null;
   try {
-    open.value = await api.call<ScriptDetail>('scripts.get', { id });
+    open.value = await readScript(id, teamId ?? null);
+    if (teamId != null && runAs.value === teamId) keepRunAs(id, teamId);
     await pick(open.value.manifest?.main && open.value.files.some((f) => f.path === open.value!.manifest!.main) ? open.value.manifest.main : files.value[0]?.path ?? null);
     await loadRuns();
     await loadBreakpoints();
@@ -408,7 +432,7 @@ const upload = (list: File[], into: string) => changeFiles(async (id) => {
 
 // ---------------------------------------------------------------- save, history, settings, copy, export, delete
 
-const dialog = ref<'history' | 'settings' | 'copy' | null>(null);
+const dialog = ref<'history' | 'settings' | 'duplicate' | 'teams' | 'breaks' | null>(null);
 const menuOpen = ref(false);
 
 /** Opens a dialog on the script as it is now: what is typed is written and the script read again first. */
@@ -417,21 +441,37 @@ async function show(which: NonNullable<typeof dialog.value>) {
   if (undecided()) return;
   await flushWrite();
   await refreshOpen();
-  if (which === 'copy') copyTo.value = otherTeams.value[0]?.id ?? null;
+  if (which === 'duplicate') dup.value = { name: `${open.value?.name ?? ''} copy`.trim(), teamId: null };
   dialog.value = which;
 }
 
-const save = () => busy.run('save', async () => {
+/** The teams the Save would leave without an integration the script names: shown with Cancel, or Save and disable on those teams. */
+const breaks = ref<ScriptBreak[]>([]);
+
+/** Save. A save that would break a team is not made: the dialog lists the teams, and `disableBroken` is the person's "save and disable on those teams". */
+const save = (disableBroken = false) => busy.run('save', async () => {
   if (!open.value || undecided()) return;
   note.value = null;
   try {
     await flushWrite();
-    const r = await api.call<{ saved: boolean; problems?: ScriptProblem[] }>('scripts.save', { id: open.value.id });
+    const r = await api.call<{ saved: boolean; problems?: ScriptProblem[]; breaks?: ScriptBreak[]; disabled?: string[] }>('scripts.save',
+      { id: open.value.id, ...(disableBroken ? { disableBroken: true } : {}) });
     problems.value = r.saved ? [] : (r.problems ?? []);
-    if (r.saved) note.value = 'Saved. Triggers, tells and agents now run this version.';
+    if (!r.saved && !r.problems?.length && r.breaks?.length) {
+      breaks.value = r.breaks;
+      dialog.value = 'breaks';
+      return;
+    }
+    if (dialog.value === 'breaks') dialog.value = null;
     await refreshOpen();
+    if (r.saved) {
+      note.value = r.disabled?.length ? `Saved, and disabled on ${r.disabled.join(', ')}: ${r.disabled.length === 1 ? 'that team no longer uses' : 'those teams no longer use'} this script.`
+        : open.value?.teams.length ? 'Saved. Triggers, tells and agents now run this version.'
+          : 'Saved. No team uses this script yet: enable it on a team (Teams…) to run it.';
+      if (r.disabled?.length) { run.value = null; await loadRuns(); }
+    }
   } catch (e) { error.value = errorText(e); }
-});
+}, disableBroken ? 'disable' : 'save');
 
 async function restored(v: ScriptVersion) {
   dialog.value = null;
@@ -450,20 +490,44 @@ async function settingsSaved() {
   note.value = 'Settings saved.';
 }
 
-const otherTeams = computed(() => props.teams.filter((t) => t.id !== open.value?.teamId));
-const copyTo = ref<number | null>(null);
-const copy = () => busy.run('copy', async () => {
+/** Duplicate: a new, separate script from this one, Unassigned or enabled on a team. */
+const dup = ref<{ name: string; teamId: number | null }>({ name: '', teamId: null });
+const duplicate = () => busy.run('duplicate', async () => {
   const s = open.value;
-  const team = otherTeams.value.find((t) => t.id === copyTo.value);
-  if (!s || !team) return;
+  const name = dup.value.name.trim();
+  if (!s || !name) return;
   try {
-    const r = await api.call<{ saved: boolean; problems: ScriptProblem[] }>('scripts.copy', { id: s.id, teamId: team.id });
+    const team = props.teams.find((t) => t.id === dup.value.teamId);
+    const r = await api.call<{ script: ScriptSummary; saved: boolean; problems: ScriptProblem[] }>('scripts.duplicate',
+      { id: s.id, name, ...(team ? { teamId: team.id } : {}) });
     dialog.value = null;
-    note.value = r.saved
-      ? `Copied to ${team.name} as a script of its own. Nothing links the two.`
-      : `Copied to ${team.name}, not saved there yet: ${r.problems.map((p) => p.message).join('; ')}. Open the copy to fix and save it.`;
+    await openScript(r.script.id, team?.id);
+    note.value = (team ? `This is the duplicate, enabled on ${team.name}.` : 'This is the duplicate. No team uses it yet.') + ' Nothing links it to the script it was made from.'
+      + (r.saved ? '' : ` It is not saved yet: ${r.problems.map((p) => p.message).join('; ')}.`);
   } catch (e) { error.value = errorText(e); }
 });
+
+/** Teams…: the script is enabled on a team, or disabled on it (asked once: the team's member for it goes with what is the team's own). */
+const toggleTeam = (team: TeamSummary) => busy.run('teams', async () => {
+  const s = open.value;
+  if (!s) return;
+  error.value = null;
+  const on = s.teams.some((t) => t.teamId === team.id);
+  if (on && !(await confirmDialog({
+    message: `Disable ${s.name} on ${team.name}? The team's member for it is removed with its triggers, its setting values, its saved values and its runs on ${team.name}. `
+      + 'Its data folder stays on disk. The script itself and the other teams that use it are not changed.',
+    okLabel: 'Disable',
+    danger: true,
+  }))) return;
+  try {
+    await api.call(on ? 'scripts.disable' : 'scripts.enable', { id: s.id, teamId: team.id });
+    const was = runAs.value;
+    await refreshOpen();
+    if (runAs.value !== was) { run.value = null; runs.value = []; log.value = ''; await loadRuns(); await loadDebug(); }
+  } catch (e) { teamsError.value = errorText(e); return; }
+  teamsError.value = null;
+}, String(team.id));
+const teamsError = ref<string | null>(null);
 
 const exportScript = () => busy.run('export', async () => {
   const s = open.value;
@@ -486,7 +550,11 @@ async function removeScript() {
   const s = open.value;
   menuOpen.value = false;
   if (!s) return;
-  if (!(await confirmDialog({ message: `Delete the script ${s.name}? Its files, versions, runs and saved values are removed, and it leaves ${s.team}.`, okLabel: 'Delete', danger: true }))) return;
+  const used = s.teams.map((t) => t.team);
+  const message = `Delete the script ${s.name}? Its files, versions and chat are removed. `
+    + (used.length ? `It is used by ${used.join(', ')}: ${used.length === 1 ? 'that team loses' : 'each of those teams loses'} its member for it, with its triggers, setting values, saved values and runs.`
+      : 'No team uses it.');
+  if (!(await confirmDialog({ message, okLabel: 'Delete', danger: true }))) return;
   try { clearFile(); await api.call('scripts.delete', { id: s.id }); await closeScript(); }
   catch (e) { error.value = errorText(e); }
 }
@@ -505,7 +573,9 @@ const output = ref<HTMLElement | null>(null);
 async function loadRuns(again = true) {
   if (!open.value) return;
   try {
-    runs.value = await api.call<ScriptRun[]>('scripts.runs', { id: open.value.id, limit: 20 });
+    // The runs are the "Run as" team's; a script no team uses has none.
+    if (runAs.value == null) { runs.value = []; return; }
+    runs.value = await api.call<ScriptRun[]>('scripts.runs', { id: open.value.id, teamId: runAs.value, limit: 20 });
     if (!run.value && runs.value[0]) await showRun(runs.value[0].id, again);
   } catch (e) { error.value = errorText(e); }
 }
@@ -528,14 +598,14 @@ async function showRun(id: number, again = true) {
 
 function scrollOutput() { requestAnimationFrame(() => { if (output.value) output.value.scrollTop = output.value.scrollHeight; }); }
 
-/** Starts a real run of the working files. With `debug` it is a Debug run: it stops at the breakpoints. */
+/** Starts a real run of the working files as the "Run as" team. With `debug` it is a Debug run: it stops at the breakpoints. */
 const start = (debug = false) => busy.run('run', async () => {
-  if (!open.value || undecided()) return;
+  if (!open.value || runAs.value == null || undecided()) return;
   note.value = null;
   try {
     await flushWrite();
-    const r = await api.call<{ started: boolean; runId: number | null; reason: string | null }>(debug ? 'scripts.debugStart' : 'scripts.run', { id: open.value.id });
-    if (r.started && open.value) open.value.ranLive = true;
+    const r = await api.call<{ started: boolean; runId: number | null; reason: string | null }>(debug ? 'scripts.debugStart' : 'scripts.run', { id: open.value.id, teamId: runAs.value });
+    if (r.started && open.value?.use) open.value.use.ranLive = true;
     if (r.runId != null) { run.value = null; log.value = ''; await showRun(r.runId); }
     if (!r.started && r.reason) note.value = r.reason;
     pane.value = 'output';
@@ -550,10 +620,10 @@ const start = (debug = false) => busy.run('run', async () => {
  */
 async function runForReal() {
   const s = open.value;
-  if (!s || busy.is('run') || undecided()) return;
-  if (s.ranLive === false && !(await confirmDialog({
-    message: `Run ${s.name} for real? Every tell it sends is sent to the agents, and every integration call it makes happens. `
-      + 'This is asked once, before the first run of a script.',
+  if (!s || !runTeam.value || busy.is('run') || undecided()) return;
+  if (s.use?.ranLive === false && !(await confirmDialog({
+    message: `Run ${s.name} for real as ${runTeam.value.team}? Every tell it sends is sent to the agents, and every integration call it makes happens. `
+      + 'This is asked once, before the first run of a script on a team.',
     okLabel: 'Run for real',
   }))) return;
   await start();
@@ -613,7 +683,7 @@ async function loadDebug() {
   const s = open.value;
   if (!s) return;
   try {
-    const state = await api.call<DebugState>('scripts.debugState', { id: s.id });
+    const state = await api.call<DebugState>('scripts.debugState', { id: s.id, ...(runAs.value != null ? { teamId: runAs.value } : {}) });
     if (open.value?.id !== s.id) return;
     debug.value = state.runId == null ? null : state;
     moving.value = null;
@@ -626,10 +696,10 @@ async function loadDebug() {
 /** Debug in the header: a real run that stops at the breakpoints. The first run of a script asks once, as Run does. */
 async function startDebug() {
   const s = open.value;
-  if (!s || busy.is('run') || undecided()) return;
-  if (s.ranLive === false && !(await confirmDialog({
-    message: `Debug ${s.name} for real? Every tell it sends is sent to the agents, and every integration call it makes happens. `
-      + 'This is asked once, before the first run of a script.',
+  if (!s || !runTeam.value || busy.is('run') || undecided()) return;
+  if (s.use?.ranLive === false && !(await confirmDialog({
+    message: `Debug ${s.name} for real as ${runTeam.value.team}? Every tell it sends is sent to the agents, and every integration call it makes happens. `
+      + 'This is asked once, before the first run of a script on a team.',
     okLabel: 'Debug for real',
   }))) return;
   await start(true);
@@ -711,7 +781,7 @@ onMounted(() => {
 onBeforeUnmount(() => { unsubscribe?.(); document.removeEventListener('click', closeMenuOutside); document.removeEventListener('keydown', debugKey); void flushWrite(); if (checkTimer) clearTimeout(checkTimer); workObserver?.disconnect(); paneRowWidth.value = Infinity; });
 
 // A script's tile on its team's page asks for it here.
-watch(scriptRequest, (r) => { if (r) void openScript(r.id); }, { immediate: true });
+watch(scriptRequest, (r) => { if (r) void openScript(r.id, r.teamId); }, { immediate: true });
 
 const when = (iso: string | null) => {
   const d = iso ? new Date(iso) : null;
@@ -726,17 +796,18 @@ const when = (iso: string | null) => {
     <!-- The list -->
     <template v-if="!open">
       <header class="bar">
-        <p class="muted lead">A script is a folder of JavaScript files that belongs to a team and runs in that team's sandbox. If the steps are known and repeat, make it a script; if it needs judgment, give it to an agent.</p>
+        <p class="muted lead">A script is a folder of JavaScript files that stands by itself. A team uses it once it is enabled on the team, and every team that uses it runs the same saved version in its own sandbox. If the steps are known and repeat, make it a script; if it needs judgment, give it to an agent.</p>
         <span class="grow" />
-        <button v-change data-test="scripts-import" title="Make a script of a team from an exported script file" :disabled="!teams.length" @click="startImport">Import…</button>
-        <button v-change class="primary" data-test="scripts-new" :disabled="!teams.length" @click="startCreate">New script</button>
+        <button v-change data-test="scripts-import" title="Make a script from an exported script file" @click="startImport">Import…</button>
+        <button v-change class="primary" data-test="scripts-new" @click="startCreate">New script</button>
       </header>
       <!-- What the Managers suggest: Create it makes the script (unsaved) and opens it. -->
       <ScriptProposals :api="api" @created="(made) => openScript(made.id)" />
       <form v-if="creating" class="create" data-test="scripts-create" @submit.prevent="create">
         <div class="fields">
           <label>Team
-            <select v-model="creating.teamId" data-test="scripts-create-team">
+            <select v-model="creating.teamId" data-test="scripts-create-team" title="The team to enable it on. Unassigned: no team uses it until you enable it on one.">
+              <option :value="null">{{ UNASSIGNED }}</option>
               <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
             </select>
           </label>
@@ -758,7 +829,7 @@ const when = (iso: string | null) => {
         </fieldset>
         <div class="fields">
           <button class="primary" type="submit" data-test="scripts-create-ok"
-            :disabled="busy.is('create') || !creating.name.trim() || creating.teamId == null || (creating.starter === DESCRIBE && !creating.describe.trim())"><BusyLabel :busy="busy.is('create')" text="Creating…">Create</BusyLabel></button>
+            :disabled="busy.is('create') || !creating.name.trim() || (creating.starter === DESCRIBE && !creating.describe.trim())"><BusyLabel :busy="busy.is('create')" text="Creating…">Create</BusyLabel></button>
           <button type="button" :disabled="busy.is('create')" @click="creating = null">Cancel</button>
         </div>
       </form>
@@ -766,63 +837,76 @@ const when = (iso: string | null) => {
         <div class="fields">
           <label>Team
             <select v-model="importing.teamId" data-test="scripts-import-team">
+              <option :value="null">{{ UNASSIGNED }}</option>
               <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
             </select>
           </label>
           <label class="grow">A script file (.yawble-script.json)
-            <input type="file" accept=".json,application/json" data-test="scripts-import-file" :disabled="busy.is('import') || importing.teamId == null" @change="importFile" />
+            <input type="file" accept=".json,application/json" data-test="scripts-import-file" :disabled="busy.is('import')" @change="importFile" />
           </label>
           <button type="button" :disabled="busy.is('import')" @click="importing = null">Cancel</button>
         </div>
-        <p class="muted small">It becomes a new script of the team as working files. Nothing runs it until you read it and press Save.</p>
+        <p class="muted small">It becomes a new script as working files, enabled on the team you pick (Unassigned: on none yet). Nothing runs it until you read it and press Save.</p>
       </form>
       <LoadingNote v-if="!scripts && !error" text="Loading scripts…" />
-      <p v-else-if="scripts && !scripts.length" class="muted empty" data-test="scripts-empty">No scripts yet. New script makes one for a team, with a starter you can run at once.</p>
-      <section v-for="g in byTeam" :key="g.team" class="team" data-test="scripts-team">
-        <h3>{{ g.team }}</h3>
-        <ul class="list">
-          <li v-for="s in g.list" :key="s.id">
-            <button class="row" :data-test="`script-${s.key}`" @click="openScript(s.id)">
-              <b>{{ s.name }}</b>
-              <span class="muted small desc">{{ s.description }}</span>
-              <span v-if="!s.saved" class="chip">not saved yet</span>
-              <span v-if="s.running" class="chip on">running</span>
-              <span v-else-if="s.lastRun" class="small status" :class="s.lastRun.status">{{ runStatusText[s.lastRun.status] }} · {{ when(s.lastRun.endedAt ?? s.lastRun.startedAt) }}</span>
-            </button>
-          </li>
-        </ul>
-      </section>
+      <p v-else-if="scripts && !scripts.length" class="muted empty" data-test="scripts-empty">No scripts yet. New script makes one, with a starter you can run at once.</p>
+      <ul v-else-if="scripts" class="list" data-test="scripts-list">
+        <li v-for="s in scripts" :key="s.id">
+          <button class="row" :data-test="`script-${s.key}`" @click="openScript(s.id)">
+            <b>{{ s.name }}</b>
+            <span class="muted small desc">{{ s.description }}</span>
+            <span class="teams" :data-test="`script-teams-${s.key}`" :title="s.teams.length ? 'The teams that use this script' : 'No team uses this script yet'">
+              <span v-for="t in s.teams" :key="t.teamId" class="chip team" :class="{ on: t.running }">{{ t.team }}</span>
+              <span v-if="!s.teams.length" class="chip unassigned">{{ UNASSIGNED }}</span>
+            </span>
+            <span v-if="!s.saved" class="chip">not saved yet</span>
+            <span v-if="s.running" class="chip on">running</span>
+            <span v-else-if="s.lastRun" class="small status" :class="s.lastRun.status">{{ runStatusText[s.lastRun.status] }} · {{ when(s.lastRun.endedAt ?? s.lastRun.startedAt) }}</span>
+          </button>
+        </li>
+      </ul>
     </template>
 
     <!-- One script -->
     <template v-else>
       <header class="bar head">
         <button type="button" class="ghost" data-test="script-back" @click="closeScript">← Scripts</button>
-        <b class="title">{{ open.team }} · {{ open.name }}</b>
+        <b class="title">{{ open.name }}</b>
+        <span class="teams" data-test="script-teams" :title="open.teams.length ? 'The teams that use this script. Teams… in the menu enables or disables it on a team.' : 'No team uses this script yet. Teams… in the menu enables it on one.'">
+          <span v-for="t in open.teams" :key="t.teamId" class="chip team" :class="{ on: t.running }">{{ t.team }}</span>
+          <span v-if="!open.teams.length" class="chip unassigned" data-test="script-unassigned">{{ UNASSIGNED }}</span>
+        </span>
         <span v-if="!open.saved" class="chip" data-test="script-never-saved">not saved yet</span>
         <span v-else-if="open.unsaved" class="chip" data-test="script-unsaved">unsaved changes</span>
         <span v-if="going" class="chip on" data-test="script-running">running</span>
         <span v-if="debug?.paused" class="chip paused" data-test="script-paused">{{ pausedText(debug.paused).toLowerCase() }}</span>
         <span class="grow" />
-        <button v-change data-test="script-run" title="Run the files as the editor shows them, for real" :disabled="going || busy.is('run')" @click="runForReal"><BusyLabel :busy="busy.is('run', 'run')" text="Starting…">Run</BusyLabel></button>
-        <button v-if="canDebug" data-test="script-debug" title="Run the files as the editor shows them, for real, and stop at the breakpoints (click left of a line's number to set one)"
-          :disabled="going || busy.is('run')" @click="startDebug"><BusyLabel :busy="busy.is('run', 'debug')" text="Starting…">Debug</BusyLabel></button>
+        <label v-if="open.teams.length > 1" class="run-as" title="The team Run and Debug run this script as. The settings and the list of runs are that team's.">Run as
+          <select :value="runAs" data-test="script-run-as" :disabled="going || busy.is('run')" @change="pickRunAs(Number(($event.target as HTMLSelectElement).value))">
+            <option v-for="t in open.teams" :key="t.teamId" :value="t.teamId">{{ t.team }}</option>
+          </select>
+        </label>
+        <button v-change data-test="script-run" :title="runTeam ? `Run the files as the editor shows them, for real, as ${runTeam.team}` : 'Enable it on a team first: a run is always a team\'s'" :disabled="!runTeam || going || busy.is('run')" @click="runForReal"><BusyLabel :busy="busy.is('run', 'run')" text="Starting…">Run</BusyLabel></button>
+        <button v-if="canDebug" data-test="script-debug" :title="runTeam ? 'Run the files as the editor shows them, for real, and stop at the breakpoints (click left of a line\'s number to set one)' : 'Enable it on a team first: a run is always a team\'s'"
+          :disabled="!runTeam || going || busy.is('run')" @click="startDebug"><BusyLabel :busy="busy.is('run', 'debug')" text="Starting…">Debug</BusyLabel></button>
         <button v-change data-test="script-stop" :disabled="!going || busy.is('stop')" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
         <button v-if="!phone && !codeShown" data-test="script-code-show" title="Show this script's Concierge: a chat with an agent that edits this script's files" @click="showCode(true)">Concierge</button>
         <button data-test="script-history-open" title="The saved versions: when, who saved each and from where" @click="show('history')">History</button>
-        <button v-change class="primary" data-test="script-save" title="Save the files as a version: triggers, tells and agents run the last saved version" :disabled="busy.is('save')" @click="save"><BusyLabel :busy="busy.is('save')" text="Saving…">Save</BusyLabel></button>
+        <button v-change class="primary" data-test="script-save" title="Save the files as a version: on every team that uses the script, triggers, tells and agents run the last saved version" :disabled="busy.is('save')" @click="save()"><BusyLabel :busy="busy.is('save', 'save')" text="Saving…">Save</BusyLabel></button>
         <div class="more">
           <button data-test="script-more" aria-haspopup="menu" :aria-expanded="menuOpen" aria-label="More" title="More" @click="menuOpen = !menuOpen" @keydown.esc="menuOpen = false">⋯</button>
           <div v-if="menuOpen" class="menu" role="menu" data-test="script-menu" @keydown.esc="menuOpen = false">
-            <button role="menuitem" data-test="script-settings-open" @click="show('settings')">Settings</button>
-            <button v-change role="menuitem" data-test="script-copy-open" :disabled="!open.saved || !otherTeams.length"
-              :title="!open.saved ? 'Save it first: a copy is of the saved version' : !otherTeams.length ? 'There is no other team' : undefined" @click="show('copy')">Copy to another team</button>
+            <button role="menuitem" data-test="script-settings-open" :disabled="!runTeam" :title="runTeam ? `${runTeam.team}'s setting values, timeout and tell limit` : 'Enable it on a team first: the settings are each team\'s own'" @click="show('settings')">Settings</button>
+            <button role="menuitem" data-test="script-teams-open" title="The teams that use this script: enable it on a team, or disable it" @click="show('teams')">Teams…</button>
+            <button v-change role="menuitem" data-test="script-duplicate-open" title="A new, separate script from this one" @click="show('duplicate')">Duplicate</button>
             <button v-change role="menuitem" data-test="script-export" :disabled="!open.saved || busy.is('export')" :title="!open.saved ? 'Save it first: an export is of the saved version' : undefined" @click="exportScript">Export</button>
             <button v-change role="menuitem" class="danger" data-test="script-delete" :disabled="going" @click="removeScript">Delete</button>
           </div>
         </div>
       </header>
       <p v-if="note" class="muted small" data-test="script-note">{{ note }}</p>
+      <p v-if="!open.teams.length" class="unassigned-note small" data-test="script-unassigned-note">No team uses this script yet. You can edit, check and save it; to run it, enable it on a team first
+        (<a href="#" data-test="script-unassigned-teams" @click.prevent="show('teams')">Teams…</a>, or the team's settings, Scripts).</p>
       <p v-if="codeWorking" class="working small" data-test="script-code-working">This script's Concierge is working on its files. The editor is read-only until it is done; the files are read again then.</p>
       <div v-if="conflict" class="conflict small" role="alert" data-test="script-conflict">
         <span><b>{{ conflict.path }}</b> {{ conflict.gone ? 'was deleted' : 'was changed' }} outside this editor (by the Concierge, or in another window) while what you typed was not written yet.
@@ -881,7 +965,7 @@ const when = (iso: string | null) => {
                 <option v-for="r in runs" :key="r.id" :value="r.id">{{ r.id }} · {{ runStatusText[r.status] }} · {{ when(r.startedAt) }}{{ r.test ? ' · test run' : '' }}</option>
               </select>
             </header>
-            <pre ref="output" class="log" data-test="script-log">{{ log || (run ? '' : 'No run yet. Run starts this script as the editor shows it.') }}</pre>
+            <pre ref="output" class="log" data-test="script-log">{{ log || (run ? '' : !runTeam ? 'No team uses this script yet, so it has no runs. Enable it on a team to run it.' : open.teams.length > 1 ? `No run as ${runTeam.team} yet. Run starts this script as the editor shows it.` : 'No run yet. Run starts this script as the editor shows it.') }}</pre>
           </section>
         </div>
         <div v-show="phone ? pane === 'code' : codeShown" class="side right">
@@ -894,19 +978,56 @@ const when = (iso: string | null) => {
 
       <ScriptHistory v-if="dialog === 'history'" :api="api" :script="open" @close="dialog = null" @restored="restored" />
       <ScriptSettingsDialog v-if="dialog === 'settings'" :api="api" :script="open" @close="dialog = null" @saved="settingsSaved" />
-      <Modal v-if="dialog === 'copy'" :title="`Copy ${open.name} to another team`" @close="dialog = null">
-        <form class="copy" data-test="script-copy" @submit.prevent="copy">
-          <p class="muted small">The saved version becomes a new script and member of the team you pick. Nothing links the two afterwards. A copy that names an integration the team does not have is not saved there until that is fixed.</p>
+      <Modal v-if="dialog === 'duplicate'" :title="`Duplicate ${open.name}`" @close="dialog = null">
+        <form class="copy" data-test="script-duplicate" @submit.prevent="duplicate">
+          <p class="muted small">A new, separate script from this one's saved version (its working files when it was never saved). Nothing links the two afterwards.
+            To use this same script on another team, enable it there instead (Teams…).</p>
+          <label>Name <input v-model="dup.name" data-test="script-duplicate-name" maxlength="80" /></label>
           <label>Team
-            <select v-model="copyTo" data-test="script-copy-team">
-              <option v-for="t in otherTeams" :key="t.id" :value="t.id">{{ t.name }}</option>
+            <select v-model="dup.teamId" data-test="script-duplicate-team">
+              <option :value="null">{{ UNASSIGNED }}</option>
+              <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
             </select>
           </label>
           <div class="fields">
-            <button v-change class="primary" type="submit" data-test="script-copy-ok" :disabled="busy.is('copy') || copyTo == null"><BusyLabel :busy="busy.is('copy')" text="Copying…">Copy</BusyLabel></button>
-            <button type="button" :disabled="busy.is('copy')" @click="dialog = null">Cancel</button>
+            <button v-change class="primary" type="submit" data-test="script-duplicate-ok" :disabled="busy.is('duplicate') || !dup.name.trim()"><BusyLabel :busy="busy.is('duplicate')" text="Duplicating…">Duplicate</BusyLabel></button>
+            <button type="button" :disabled="busy.is('duplicate')" @click="dialog = null">Cancel</button>
           </div>
         </form>
+      </Modal>
+      <Modal v-if="dialog === 'teams'" :title="`Teams that use ${open.name}`" @close="dialog = null">
+        <div class="copy" data-test="script-teams-dialog">
+          <p class="muted small">Enabled on a team, the script is a member of it with its own setting values, triggers and runs, and the team's agents may run it. Every team runs the same saved version.
+            Disabling it on a team removes that team's member for it with its triggers, setting values, saved values and runs.</p>
+          <p v-if="teamsError" class="error small" role="alert" data-test="script-teams-error">{{ teamsError }}</p>
+          <p v-if="!teams.length" class="muted small">There is no team yet.</p>
+          <ul class="list">
+            <li v-for="t in teams" :key="t.id" class="team-row">
+              <label class="switch">
+                <input type="checkbox" role="switch" :checked="open.teams.some((u) => u.teamId === t.id)" :aria-checked="open.teams.some((u) => u.teamId === t.id)"
+                  :disabled="readOnly || busy.is('teams') || open.teams.some((u) => u.teamId === t.id && u.running)" :data-test="`script-team-switch-${t.id}`" @click.prevent="toggleTeam(t)" />
+                <b>{{ t.name }}</b>
+              </label>
+              <span v-if="open.teams.some((u) => u.teamId === t.id && u.running)" class="chip on">running: stop it first</span>
+            </li>
+          </ul>
+          <div class="fields"><button type="button" data-test="script-teams-close" @click="dialog = null">Close</button></div>
+        </div>
+      </Modal>
+      <Modal v-if="dialog === 'breaks'" title="This save would break the script on a team" @close="dialog = null">
+        <div class="copy" data-test="script-breaks">
+          <p class="small">The script now names an integration that {{ breaks.length === 1 ? 'a team that uses it does' : 'teams that use it do' }} not have. Nothing was saved.</p>
+          <ul class="breaks">
+            <li v-for="b in breaks" :key="b.teamId" :data-test="`script-break-${b.teamId}`"><b>{{ b.team }}</b> has no integration {{ b.integrations.map((i) => `'${i}'`).join(', ') }}</li>
+          </ul>
+          <p class="muted small">Cancel, and give the team the integration or take it out of the script. Or save and disable the script on {{ breaks.length === 1 ? 'that team' : 'those teams' }}:
+            the team's member for it goes with its triggers, setting values, saved values and runs.</p>
+          <div class="fields">
+            <button type="button" data-test="script-breaks-cancel" :disabled="busy.is('save')" @click="dialog = null">Cancel</button>
+            <button v-change class="danger" type="button" data-test="script-breaks-disable" :disabled="busy.is('save')" @click="save(true)">
+              <BusyLabel :busy="busy.is('save', 'disable')" text="Saving…">Save and disable on {{ breaks.map((b) => b.team).join(', ') }}</BusyLabel></button>
+          </div>
+        </div>
       </Modal>
     </template>
   </div>
@@ -921,14 +1042,22 @@ const when = (iso: string | null) => {
 .create { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line-soft); border-radius: 8px; }
 .fields { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
 .create label, .copy label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-soft); }
-.create input, .create select, .copy select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.create input, .create select, .copy select, .copy input:not([type=checkbox]) { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.copy label.switch { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+.team-row { display: flex; gap: 10px; align-items: center; padding: 6px 10px; }
+.breaks { margin: 0; padding-left: 20px; font-size: 13px; }
+.teams { display: inline-flex; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.chip.unassigned { color: var(--warn-ink); background: var(--warn-soft); }
+.run-as { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-soft); }
+.run-as select { font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; }
+.unassigned-note { margin: 0; padding: 4px 8px; border-radius: 8px; background: var(--warn-soft); color: var(--warn-ink); border: 1px solid var(--warn-line); }
+.unassigned-note a { color: inherit; }
 .starters { border: 1px solid var(--line-soft); border-radius: 8px; margin: 0; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .starters legend { font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 0 4px; }
 .create label.starter { flex-direction: row; align-items: baseline; gap: 8px; font-size: 13px; color: var(--ink); padding: 3px 4px; border-radius: 6px; }
 .starter.on { background: var(--selected); }
 .copy { display: flex; flex-direction: column; gap: 10px; }
 .copy p { margin: 0; }
-.team h3 { font-size: 13px; margin: 8px 0 4px; color: var(--ink-soft); }
 .list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; }
 .list li + li { border-top: 1px solid var(--line-soft); }
 .row { width: 100%; display: flex; gap: 10px; align-items: baseline; text-align: left; border: 0; background: transparent; padding: 8px 10px; }
@@ -987,7 +1116,7 @@ const when = (iso: string | null) => {
 .scripts.phone .out { flex: 1 1 0; }
 @media (max-width: 759.98px) {
   .work, .work.with-code { grid-template-columns: minmax(0, 1fr); }
-  .bar button, .create button, .create input, .create select, .copy button, .copy select, .menu button, .filebar button, .outbar select { min-height: 44px; min-width: 44px; }
+  .bar button, .create button, .create input, .create select, .copy button, .copy select, .copy input:not([type=checkbox]), .copy label.switch, .run-as select, .menu button, .filebar button, .outbar select { min-height: 44px; min-width: 44px; }
   .create label.starter { min-height: 44px; align-items: center; }
 }
 </style>
