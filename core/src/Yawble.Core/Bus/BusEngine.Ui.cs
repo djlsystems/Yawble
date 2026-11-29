@@ -63,7 +63,10 @@ public sealed record AgentCard(
     public bool LastRunFailed => LastRunState == "failed" && !LastRunStopped;
 }
 
-/// <summary>The UI's operations on the bus. Every one goes through the same gate as the pump.</summary>
+/// <summary>
+/// The UI's operations on the bus. Every change goes through the same gate as the pump; the reads the screens poll run
+/// beside it (see BusEngine.ReadSide.cs).
+/// </summary>
 public sealed partial class BusEngine
 {
     public async Task<long> CreateTeamAsync(string name, string managerName, string managerCli, string? repoPath, CancellationToken ct = default)
@@ -293,18 +296,31 @@ public sealed partial class BusEngine
     public Task<MemberRow?> MemberAsync(long memberId, CancellationToken ct = default) =>
         WithGate(() => _store.MemberRows(memberId: memberId).SingleOrDefault(), ct);
 
+    /// <summary>Every member's row, under the gate (policy saves, sandbox layouts, the board's projector).</summary>
     public Task<IReadOnlyList<MemberRow>> AllMemberRowsAsync(CancellationToken ct = default) =>
         WithGate(() => _store.MemberRows(), ct);
 
+    /// <summary>Every member's row for a screen (teams.agents, polled every second): read without the gate.</summary>
+    public Task<IReadOnlyList<MemberRow>> AllMemberRowsForScreenAsync(CancellationToken ct = default) =>
+        ReadRowsAsync(store => store.MemberRows(), ct);
+
+    /// <summary>
+    /// The oldest <paramref name="limit"/> messages after <paramref name="after"/>, for the board's projector. The log
+    /// only grows and its rows are committed in seq order, so the committed rows are all the projector can use: read
+    /// without the gate.
+    /// </summary>
     public Task<IReadOnlyList<Message>> MessagesFromAsync(long after, int limit, CancellationToken ct = default) =>
-        WithGate(() => _store.MessagesFrom(after, limit), ct);
+        ReadRowsAsync(store => store.MessagesFrom(after, limit), ct);
 
+    /// <summary>A page of the log and its end, for the Monitor's feed: read without the gate.</summary>
     public Task<(long End, IReadOnlyList<Message> Messages)> MessagesPageAsync(long after, int limit, CancellationToken ct = default) =>
-        WithGate(() => (_store.MaxSeq(), _store.MessagesPage(after, limit)), ct);
+        ReadRowsAsync(store => (store.MaxSeq(), store.MessagesPage(after, limit)), ct);
 
+    /// <summary>Each member's newest report in a team, by member name (the cards' attention): read without the gate.</summary>
     public Task<IReadOnlyDictionary<string, Message>> LatestReportsAsync(string team, CancellationToken ct = default) =>
-        WithGate(() => _store.LatestReports(team), ct);
+        ReadRowsAsync(store => store.LatestReports(team), ct);
 
+    /// <summary>A team's open questions, under the gate: answering one is refused by what this returns.</summary>
     public Task<IReadOnlyList<Message>> OpenDecisionsAsync(string team, CancellationToken ct = default) =>
         WithGate(() => _store.OpenDecisions(team), ct);
 
@@ -322,17 +338,24 @@ public sealed partial class BusEngine
     /// <summary>One message by seq (a deliverable's root instruction names the team it was given to).</summary>
     public Task<Message?> FindMessageAsync(long seq, CancellationToken ct = default) => WithGate(() => _store.Find(seq), ct);
 
-    /// <summary>A team's latest messages, oldest first (the Concierge's team_activity).</summary>
+    /// <summary>A team's latest messages, oldest first (the Concierge's team_activity, the doctor): read without the gate.</summary>
     public Task<IReadOnlyList<Message>> RecentTeamMessagesAsync(string team, int limit, CancellationToken ct = default) =>
-        WithGate(() => _store.RecentTeamMessages(team, limit), ct);
+        ReadRowsAsync(store => store.RecentTeamMessages(team, limit), ct);
 
-    /// <summary>One deliverable's messages, oldest first (the board's timeline of a deliverable).</summary>
+    /// <summary>One deliverable's messages, oldest first (the board's timeline of a deliverable, deliverables.get): read without the gate.</summary>
     public Task<IReadOnlyList<Message>> DeliverableThreadAsync(long correlation, CancellationToken ct = default) =>
-        WithGate(() => _store.Deliverable(correlation), ct);
+        ReadRowsAsync(store => store.Deliverable(correlation), ct);
 
-    /// <summary>The runs working now and their quiet stretches so far (live Stalled and Waiting-for-a-slot time).</summary>
+    /// <summary>
+    /// The runs working now and their quiet stretches so far (live Stalled and Waiting-for-a-slot time), for the times
+    /// the board and deliverables.get show: a screen's read, without the gate.
+    /// </summary>
     public Task<IReadOnlyList<LiveRunActivity>> LiveActivityAsync(CancellationToken ct = default) =>
-        WithGate(() => LiveActivity(_store.Clock.GetUtcNow()), ct);
+        ReadAsync((store, view) =>
+        {
+            var now = store.Clock.GetUtcNow();
+            return LiveActivity(now, store, view.Runs, r => view.ActivityOf(r, now));
+        }, ct);
 
     /// <summary>Under the gate.</summary>
     private IReadOnlyList<LiveRunActivity> LiveActivity(DateTimeOffset now) => LiveActivity(now, _store, [.. LiveRuns], r => ActivityOf(r, now));

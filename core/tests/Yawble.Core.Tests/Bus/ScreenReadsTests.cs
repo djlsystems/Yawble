@@ -1,6 +1,13 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Board;
 using Yawble.Core.Bus;
+using Yawble.Core.Gateway;
+using Yawble.Core.Ipc;
+using Yawble.Core.Link;
+using Yawble.Core.Policy;
+using Yawble.Core.Ui;
 using Xunit;
 
 namespace Yawble.Core.Tests.Bus;
@@ -52,6 +59,19 @@ public class ScreenReadsTests
             await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
             await rig.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
             return rig;
+        }
+
+        /// <summary>The window's calls over this engine, with a board, as the core wires them (fakes for the terminals and credentials).</summary>
+        public RpcDispatcher Rpc()
+        {
+            Engine.Board = new BoardService(new BoardStore(Db.ConnectionString, Clock), Engine);
+            var terminals = new TerminalHub(new AppEvents());
+            var home = OperatingSystem.IsWindows() ? @"C:\Users\pat" : "/home/pat";
+            var dataDir = OperatingSystem.IsWindows() ? @"C:\Users\pat\AppData\Local\Yawble\data" : "/home/pat/.local/share/yawble/data";
+            var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
+            var ui = new UiRpc(Engine, new PolicyStore(Db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
+                new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, Engine), terminals, 16_384);
+            return new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
         }
 
         /// <summary>A deliverable started by the person telling Ada something.</summary>
@@ -128,6 +148,55 @@ public class ScreenReadsTests
 
             var monitor = await Answer(rig.Engine.MonitorSnapshotAsync(Ct));
             Assert.Equal(["Manager", "Ada"], monitor.Single().Cards.Select(c => c.Member.Name));
+        });
+    }
+
+    [Fact]
+    public async Task TheMessageReads_Answer_WhileTheGateIsHeld()
+    {
+        await using var rig = await Rig.CreateAsync(ShortWait);
+        var w = rig.Tell("Fix the login bug");
+        var report = rig.Store.Append(new NewMessage(MessageTypes.Progress, """{"status":"half way"}""", "Alpha/Ada", w)).Seq;
+
+        await rig.WhileTheGateIsHeld(async () =>
+        {
+            var (end, page) = await Answer(rig.Engine.MessagesPageAsync(0, 10, Ct));
+            Assert.Equal(report, end);
+            Assert.Equal([w, report], page.Select(m => m.Seq));
+
+            Assert.Equal([report], (await Answer(rig.Engine.MessagesFromAsync(w, 10, Ct))).Select(m => m.Seq));
+            Assert.Equal(report, (await Answer(rig.Engine.LatestReportsAsync("Alpha", Ct)))["Ada"].Seq);
+            Assert.Equal([w, report], (await Answer(rig.Engine.RecentTeamMessagesAsync("Alpha", 10, Ct))).Select(m => m.Seq));
+            Assert.Equal([w, report], (await Answer(rig.Engine.DeliverableThreadAsync(w, Ct))).Select(m => m.Seq));
+            Assert.Empty(await Answer(rig.Engine.LiveActivityAsync(Ct)));
+            Assert.Equal(["Manager", "Ada"], (await Answer(rig.Engine.AllMemberRowsForScreenAsync(Ct))).Select(m => m.Name));
+        });
+    }
+
+    /// <summary>
+    /// The calls the window polls, through the real UiRpc: none of them waits for the gate. (The board has read the log
+    /// up to its end before the gate is held, as it has between two polls with nothing new.)
+    /// </summary>
+    [Fact]
+    public async Task TheWindowsPolledCalls_Answer_WhileTheGateIsHeld()
+    {
+        await using var rig = await Rig.CreateAsync(ShortWait);
+        var rpc = rig.Rpc();
+        var w = rig.Tell("Fix the login bug");
+        var team = (await rig.Engine.TeamsAsync(Ct)).Single();
+        async Task<JsonNode?> Call(string method, object? args = null) =>
+            await rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct).WaitAsync(Wait.DefaultTimeout, Ct);
+        await Call("deliverables.get", new { deliverable = w });
+
+        await rig.WhileTheGateIsHeld(async () =>
+        {
+            Assert.Equal("Alpha", (await Call("app.overview"))!["teams"]!.AsArray().Single()!["name"]!.GetValue<string>());
+            Assert.Equal(2, (await Call("teams.agents", new { teamId = team.Id }))!.AsArray().Count);
+            Assert.Equal(2, (await Call("monitor.snapshot"))!.AsArray().Single()!["members"]!.AsArray().Count);
+            Assert.Equal(w, (await Call("monitor.messages"))!["end"]!.GetValue<long>());
+            Assert.Equal(w, (await Call("deliverables.list", new { state = "open", limit = 1 }))!["deliverables"]!.AsArray().Single()!["id"]!.GetValue<long>());
+            Assert.Equal(w, (await Call("deliverables.get", new { deliverable = w }))!["deliverable"]!["id"]!.GetValue<long>());
+            Assert.Empty((await Call("goals.list"))!["goals"]!.AsArray());
         });
     }
 

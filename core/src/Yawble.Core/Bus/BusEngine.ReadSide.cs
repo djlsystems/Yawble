@@ -107,26 +107,32 @@ public sealed partial class BusEngine
     /// <see cref="BusOptions.ScreenGateWait"/>, else it is the one published at the last release.
     /// <paramref name="tidyLease"/>: the read shows the heavy-work lease, so the lease's time limit is applied first
     /// (a change of state: only under the gate, skipped behind a long hold, whose holder or the next pump pass applies it).
-    /// When the database has no reader (it is not a file), the whole read runs under the gate on the bus store.
     /// </summary>
     private async Task<T> ReadAsync<T>(Func<BusStore, EngineView, T> read, CancellationToken ct, bool tidyLease = false,
         [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
         // The view first: the rows read after it are never older than it.
         var view = await ViewAsync(tidyLease, ct);
+        return await ReadRowsAsync(store => read(store, view), ct, caller);
+    }
+
+    /// <summary>
+    /// Runs a read of rows alone (nothing of the engine's in-memory state) on the store's reader, inside one transaction
+    /// (one consistent state of the database). It never takes the gate, and it sees every change whose call has
+    /// returned, since a change is committed before its call returns. When the database has no reader (it is not a
+    /// file), the read runs under the gate on the bus store.
+    /// </summary>
+    private async Task<T> ReadRowsAsync<T>(Func<BusStore, T> read, CancellationToken ct, [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
+    {
         await _readGate.WaitAsync(ct);
         try
         {
-            if (_store.Reader(Log) is { } reader) return reader.InTransaction(() => read(reader, view));
+            if (_store.Reader(Log) is { } reader) return reader.InTransaction(() => read(reader));
         }
         finally
         {
             _readGate.Release();
         }
-        return await WithGate(() =>
-        {
-            if (tidyLease) TidyLease(_store.Clock.GetUtcNow());
-            return read(_store, BuildView());
-        }, ct, caller);
+        return await WithGate(() => read(_store), ct, caller);
     }
 }

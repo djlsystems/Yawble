@@ -451,7 +451,7 @@ public sealed class UiRpc(
     private async Task<JsonNode?> AgentsAsync(long teamId, CancellationToken ct)
     {
         var cards = await bus.AgentCardsForScreenAsync(teamId, ct);
-        var everyone = await bus.AllMemberRowsAsync(ct);
+        var everyone = await bus.AllMemberRowsForScreenAsync(ct);
         var team = cards.FirstOrDefault()?.Member.Team;
         // A card carries its member's open question (DecisionId): who is asking needs no second read of the questions.
         var asking = cards.Where(c => c.DecisionId is not null).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);

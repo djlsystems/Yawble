@@ -78,6 +78,8 @@ public sealed record AgentChoice(string Cli, bool Ready, string Detail);
 ///
 /// One gate serialises every state change, so the pump, the scheduler, run endings and tool calls never
 /// interleave. Runners execute outside the gate and call back in through <see cref="RunContext"/>.
+/// The reads the screens poll do not run under it: they take a copy of the in-memory state and read the database on
+/// a read-only connection of their own.
 ///
 /// Delivery: the pump writes a pending delivery in the same transaction that moves the cursor;
 /// a member with undelivered work enters the global run_queue; the scheduler admits the oldest entry whenever a

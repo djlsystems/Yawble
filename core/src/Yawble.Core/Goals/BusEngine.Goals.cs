@@ -25,7 +25,7 @@ public sealed record GoalsOverview(IReadOnlyList<GoalEntry> Goals, GoalTotals Un
 public sealed partial class BusEngine
 {
     /// <summary>Every goal with its deliverables, and the Unassigned ones. Only deliverables of a team count (as on the Deliverables page).</summary>
-    public Task<GoalsOverview> GoalsOverviewAsync(CancellationToken ct = default) => ReadAsync((store, _) =>
+    public Task<GoalsOverview> GoalsOverviewAsync(CancellationToken ct = default) => ReadRowsAsync(store =>
     {
         var now = store.Clock.GetUtcNow();
         var spans = DeliverableSpans(store);
@@ -42,7 +42,7 @@ public sealed partial class BusEngine
 
     /// <summary>Which goal each deliverable has (deliverable id to goal), and every goal by id: what a Deliverables page row shows.</summary>
     public Task<(IReadOnlyDictionary<long, long> Assigned, IReadOnlyDictionary<long, Goal> Goals)> DeliverableGoalsAsync(CancellationToken ct = default) =>
-        ReadAsync((store, _) => (store.DeliverableGoals(), (IReadOnlyDictionary<long, Goal>)store.Goals().ToDictionary(g => g.Id)), ct);
+        ReadRowsAsync(store => (store.DeliverableGoals(), (IReadOnlyDictionary<long, Goal>)store.Goals().ToDictionary(g => g.Id)), ct);
 
     /// <summary>A new goal (<paramref name="id"/> null) or a goal's new name and description. Names are unique ignoring case.</summary>
     public Task<GoalEntry> SaveGoalAsync(long? id, string? name, string? description, CancellationToken ct = default) => WithGate(() =>
