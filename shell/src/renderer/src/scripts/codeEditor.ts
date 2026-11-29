@@ -1,9 +1,11 @@
-// The script editor's CodeMirror: JavaScript and JSON highlighting, line numbers, find (Ctrl+F), a mark on the lines
-// the last Save refused, and jump to a line. Its colours are the theme's variables (styles.css), so it follows light
+// The script editor's CodeMirror: JavaScript and JSON highlighting, line numbers, find (Ctrl+F), Tab and Shift+Tab to
+// indent and outdent (Esc then Tab leaves the editor, CodeMirror's own way out), a mark on the lines the last Save
+// refused, and jump to a line. Its colours are the theme's variables (styles.css), so it follows light
 // and dark. ScriptEditor.vue loads this file only when it shows the rich editor.
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState, StateEffect, StateField, type Extension } from '@codemirror/state';
-import { Decoration, type DecorationSet } from '@codemirror/view';
+import { Decoration, keymap, type DecorationSet } from '@codemirror/view';
+import { indentWithTab } from '@codemirror/commands';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
@@ -104,6 +106,7 @@ export function createCodeEditor(parent: HTMLElement, options: CodeEditorOptions
         look,
         syntaxHighlighting(colours),
         problems,
+        keymap.of([indentWithTab]),
         EditorState.tabSize.of(2),
         EditorState.readOnly.of(options.readOnly),
         EditorView.contentAttributes.of({ 'aria-label': options.path, spellcheck: 'false' }),

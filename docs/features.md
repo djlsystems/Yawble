@@ -902,7 +902,8 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     (up to 1 MB each); each row has Rename and Delete. A new file's path starts in the folder of the open file,
     and an upload goes there. Renaming to a path in another folder moves the file.
   - **The editor** colours JavaScript and JSON, numbers the lines and finds text with Ctrl+F (Cmd+F on a Mac). What
-    you type is written to the script's working files as you go.
+    you type is written to the script's working files as you go. **Tab** indents the line or the selected lines and
+    **Shift+Tab** outdents them; to leave the editor with the keyboard, press **Esc** and then Tab.
   - **`script.json` opens as a form**: the name, what the script does, the main file, what may start it, the
     settings it declares (name, type, label, default) and the integrations it calls. **Edit as text** shows the
     file itself.

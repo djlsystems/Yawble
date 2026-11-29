@@ -293,6 +293,37 @@ const CODE_PANE_KEY = 'yawble.scriptCodePane';
 export function keptCodePane(): boolean { try { return localStorage.getItem(CODE_PANE_KEY) !== 'hidden'; } catch { return true; } }
 export function keepCodePane(shown: boolean): void { try { localStorage.setItem(CODE_PANE_KEY, shown ? 'shown' : 'hidden'); } catch { /* not kept */ } }
 
+// ---------------------------------------------------------------- Tab in the plain text box
+
+/** One step of indentation, as the editor writes it. */
+export const INDENT = '  ';
+
+/**
+ * Tab (or, with `outdent`, Shift+Tab) in the plain text box, as the rich editor does it: every line the selection
+ * touches gets one step of indentation at its start, or loses one (two spaces, fewer when it has fewer, or one tab).
+ * Gives the new text and where the selection is in it.
+ */
+export function indentLines(text: string, start: number, end: number, outdent: boolean): { text: string; start: number; end: number } {
+  const from = text.lastIndexOf('\n', start - 1) + 1;
+  // A selection that ends at the start of a line does not touch that line.
+  const last = end > start && text[end - 1] === '\n' ? end - 1 : end;
+  const stop = text.indexOf('\n', last);
+  const to = stop < 0 ? text.length : stop;
+  let newStart = start;
+  let newEnd = end;
+  let at = from;
+  const lines = text.slice(from, to).split('\n').map((line) => {
+    const cut = !outdent ? 0 : line.startsWith('\t') ? 1 : line.startsWith(INDENT) ? INDENT.length : line.startsWith(' ') ? 1 : 0;
+    // Indenting moves what is at or after the line's start; a caret inside what outdenting takes lands at the line's start.
+    const moved = (pos: number) => (outdent ? (pos <= at ? 0 : -Math.min(cut, pos - at)) : pos >= at ? INDENT.length : 0);
+    newStart += moved(start);
+    newEnd += moved(end);
+    at += line.length + 1;
+    return outdent ? line.slice(cut) : INDENT + line;
+  });
+  return { text: text.slice(0, from) + lines.join('\n') + text.slice(to), start: newStart, end: newEnd };
+}
+
 // ---------------------------------------------------------------- shared state
 
 /**

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // One file of a script in the editor: CodeMirror (codeEditor.ts) with highlighting, line numbers, find, a mark on
-// the lines the last Save refused and jump to a line. Where CodeMirror cannot draw (plainEditor, scripts.ts) or does
+// the lines the last Save refused and jump to a line. Tab indents and Shift+Tab outdents in both; Esc then Tab moves
+// the focus on instead, so the keyboard is never caught in the editor. Where CodeMirror cannot draw (plainEditor, scripts.ts) or does
 // not load, a plain text box edits the same text. The owner makes a new editor for each file it opens (a :key), so
 // undo never crosses files.
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CodeEditor } from './codeEditor';
-import { plainEditor } from './scripts';
+import { indentLines, plainEditor } from './scripts';
 
 const props = defineProps<{ modelValue: string; path: string; problemLines?: number[]; readOnly?: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [text: string] }>();
@@ -46,6 +47,23 @@ function goToLineInBox(line: number) {
   el.scrollTop = Math.max(0, (line - 4) * 19);
 }
 
+// The plain box: Tab indents the lines of the selection and Shift+Tab outdents them. Esc before it lets that one Tab
+// through to move the focus (as CodeMirror does); a read-only box indents nothing.
+let escaped = false;
+function boxKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') { escaped = true; return; }
+  const leave = escaped;
+  escaped = false;
+  if (e.key !== 'Tab' || leave || props.readOnly || e.ctrlKey || e.altKey || e.metaKey) return;
+  const el = e.target as HTMLTextAreaElement;
+  e.preventDefault();
+  const r = indentLines(el.value, el.selectionStart, el.selectionEnd, e.shiftKey);
+  if (r.text === el.value) return;
+  el.value = r.text;
+  el.setSelectionRange(r.start, r.end);
+  emit('update:modelValue', r.text);
+}
+
 /** Selects a line (from 1) and brings it into view. */
 function goToLine(line: number) {
   if (editor) editor.goToLine(line);
@@ -59,7 +77,7 @@ defineExpose({ goToLine });
   <div class="editor" :class="{ rich }">
     <div v-show="rich" ref="host" class="cm" :data-test="rich ? 'script-editor' : undefined" data-editor="codemirror"></div>
     <textarea v-if="!rich" ref="area" class="plain" data-test="script-editor" spellcheck="false" wrap="off" :aria-label="path" :readonly="readOnly"
-      :class="{ problem: !!problemLines?.length }" :value="modelValue" @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"></textarea>
+      :class="{ problem: !!problemLines?.length }" :value="modelValue" @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" @keydown="boxKey" @blur="escaped = false"></textarea>
   </div>
 </template>
 
