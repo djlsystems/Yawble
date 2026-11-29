@@ -64,14 +64,14 @@ async function page(core: ReturnType<typeof goalsCore>) {
 }
 
 describe('the sidebar', () => {
-  it('lists the places in the order New chat, Concierge, Teams, Goals, Deliverables, Backlog, Kanban board, Workflows, Documents, Monitor, Logs', () => {
+  it('lists the places in the order New chat, Concierge, Teams, Goals, Deliverables, Backlog, Kanban board, Scripts, Documents, Monitor, Logs', () => {
     const props = { view: 'concierge' as const, conversations: [], teams: [], conversationId: null, teamId: null, slots: null, remote: false };
     const w = mount(Sidebar, { props });
     const labels = [w.get('[data-test=new-chat]').text(), ...w.findAll('nav.places button').map((b) => b.text().replace(/\d+$/, '').trim())];
-    expect(labels).toEqual(['New chat', 'Concierge', 'Teams', 'Goals', 'Deliverables', 'Backlog', 'Kanban board', 'Workflows', 'Documents', 'Monitor', 'Logs']);
+    expect(labels).toEqual(['New chat', 'Concierge', 'Teams', 'Goals', 'Deliverables', 'Backlog', 'Kanban board', 'Scripts', 'Documents', 'Monitor', 'Logs']);
     const rail = mount(Sidebar, { props: { ...props, rail: true } });
     const railIds = rail.findAll('.rail-btn[data-test^=rail-]').map((b) => b.attributes('data-test'));
-    expect(railIds).toEqual(['rail-new-chat', 'rail-concierge', 'rail-teams', 'rail-goals', 'rail-deliverables', 'rail-backlog', 'rail-board', 'rail-workflows', 'rail-documents', 'rail-monitor', 'rail-logs']);
+    expect(railIds).toEqual(['rail-new-chat', 'rail-concierge', 'rail-teams', 'rail-goals', 'rail-deliverables', 'rail-backlog', 'rail-board', 'rail-scripts', 'rail-documents', 'rail-monitor', 'rail-logs']);
   });
   it('Goals goes to the goals view', async () => {
     const w = mount(Sidebar, { props: { view: 'concierge', conversations: [], teams: [], conversationId: null, teamId: null, slots: null, remote: false } });

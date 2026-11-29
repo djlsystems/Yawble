@@ -29,6 +29,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "defaultModels", "sources", "query", "values", "retention", "prunePreview", "who", "catalog",
         // The team's network allow list as shown (its Remove, policy.removeTeamHost, is audited).
         "teamHosts",
+        // The team's folder list as shown (policy.addTeamFolder and policy.removeTeamFolder are audited).
+        "teamFolders",
         // The policy editors' host check (FloorRules.HostProblem for each entry typed).
         "checkHosts",
         // Settings > Teams and Settings > Concierge as saved (teams.defaults, concierge.defaults); setDefaults and generateNames are audited.
@@ -83,12 +85,20 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.hireList",
         // Opening and closing the read-only Code view change nothing (a download is recorded).
         "code.open", "code.close",
-        // A workflow or schema exported as a file, a workflow member and its saved state, and one workflow run in full.
-        "workflows.export", "schemas.export", "workflows.memberGet", "workflows.memberState", "workflows.memberFiles", "workflows.run",
-        // The designer's action catalog, a document rewritten to real integration names (nothing saved) and where a schema is used.
-        "workflows.catalog", "workflows.useRealNames", "schemas.usage",
-        // Settings > Workflows read-out (tellOtherTeams); workflows.setSettings is audited.
-        "workflows.settings",
+        // Settings > Scripts read-out (tellOtherTeams, runLimit); scripts.setAppSettings is audited.
+        "scripts.appSettings",
+        // One script run in full, the starters a new script is made from, and a script's saved version read out as one file.
+        "scripts.runGet", "scripts.starters", "scripts.integrations", "scripts.export",
+        // The Managers' proposals of scripts that wait for the person (answering one is recorded).
+        "scripts.proposals",
+        // A script's working files as the editor writes them while the person types: nothing runs them until scripts.save,
+        // which is recorded (as are a run from the editor, a restore and a delete).
+        "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.newFolder",
+        // A script's chat with its code concierge (a message to it, a stop, an undo and its agent are recorded).
+        "scripts.codeChat",
+        // A script's breakpoints as the person clicks them, where a Debug run is paused, and what the person does in a
+        // paused run (a step, an expression, a value opened): the Debug run's start and its stop are recorded.
+        "scripts.breakpoints", "scripts.breakpointsSet", "scripts.debugState", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties",
     };
 
     /// <summary>A call that only reads, by its name alone.</summary>

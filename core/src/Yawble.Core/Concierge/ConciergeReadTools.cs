@@ -258,7 +258,7 @@ public sealed class ConciergeReadTools(
     {
         var sb = new StringBuilder();
         var slots = await bus.RunSlotsAsync(ct);
-        sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}; {slots.Queued} run(s) queued for a slot.");
+        sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.");
         sb.AppendLine($"Heavy-work lease: {await bus.LeaseStatusTextAsync(ct)}");
         var teams = await bus.TeamsAsync(ct);
         var needsYou = 0;
@@ -269,7 +269,7 @@ public sealed class ConciergeReadTools(
             var cards = await bus.AgentCardsAsync(t.Id, ct);
             var running = cards.Where(c => c.State == "running").Select(c => c.Member.Name).ToList();
             var queued = cards.Where(c => c.QueuePosition is not null).Select(c => $"{c.Member.Name} ({c.QueuePosition} of {c.QueueLength})").ToList();
-            sb.AppendLine($"- {t.Name}{(t.Paused ? " [paused]" : "")}{(t.Archived ? " [archived]" : "")}: {t.Members} agent(s); " +
+            sb.AppendLine($"- {t.Name}{(t.Paused ? " [paused]" : "")}{(t.Archived ? " [archived]" : "")}: {t.MembersText}; " +
                           $"running: {(running.Count == 0 ? "none" : string.Join(", ", running))}; queued: {(queued.Count == 0 ? "none" : string.Join(", ", queued))}");
             if (bus.Repos is { } repos && await repos.BehindLineAsync(t.Id, t.Name, ct) is { } behind) sb.AppendLine($"  {behind}.");
             foreach (var d in await bus.OpenDecisionsAsync(t.Name, ct))
@@ -898,9 +898,9 @@ public sealed class ConciergeReadTools(
             ("team", "string", "Only this team (optional).", false), ("days", "integer", "How many days back (default 7, at most 365).", false));
         yield return Tool("doctor", "The app's health check (the list in Settings > Health): database, disk, sandbox, agent CLIs, Cloud Link, Connections, teams, logs; each OK, warning or failing, with its detail and the fixes it offers. Reads only; doctor_fix runs a fix when the person asks.");
         yield return Tool("backup_now", "Makes a backup of the app's database now (not over the Cloud Link). The person restores in Settings > General; you cannot restore.");
-        yield return Tool("skills_list", "The skills you can load: procedures for work you do now and then (e.g. 'workflows': building, checking, test-running and setting up workflows). Reads only.");
-        yield return Tool("skills_get", "Loads one skill's text (see skills_list). Load 'workflows' before you build, check, test-run, fix or add a workflow, or set up its Connections.",
-            ("name", "string", "The skill's name, e.g. workflows.", true));
+        yield return Tool("skills_list", "The skills you can load: procedures for work you do now and then (e.g. 'scripts': writing, checking, test-running and saving a team's scripts). Reads only.");
+        yield return Tool("skills_get", "Loads one skill's text (see skills_list). Load 'scripts' before you write, fix, run or propose a script.",
+            ("name", "string", "The skill's name, e.g. scripts.", true));
     }
 
     private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)

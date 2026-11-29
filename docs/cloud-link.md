@@ -121,13 +121,13 @@ desktop's side in `shell/src/renderer/src/embed.ts`):
 ```text
 CONTRACT (window.postMessage, both sides check event.origin === location.origin and event.source; anything else is ignored)
 Desktop to cloud: {type:'yawble.nav', version:1, nav} each time anything in it changes, and once on load. nav =
-  { places: [{id, label, icon, badge|null, active, disabled}],   // New chat, Concierge, Teams, Goals, Deliverables, Backlog, Kanban board, Workflows, Documents, Monitor, Logs: the same ids/order as Sidebar.vue
+  { places: [{id, label, icon, badge|null, active, disabled}],   // New chat, Concierge, Teams, Goals, Deliverables, Backlog, Kanban board, Scripts, Documents, Monitor, Logs: the same ids/order as Sidebar.vue
     teams:  [{id, name, dot:'idle'|'running'|'waiting'|'queued'|'paused'|'attention', badge|null, active}],
     canNewTeam: bool,
     chats:  [{id, title, active, busy:'deleting'|null, actions:[{id, label, danger}]}],
     runSlots: string|null,           // the line under the sidebar today
     readOnly: bool }                 // a Visitor's view
-  icon is a short key: newChat, concierge, teams, goals, deliverables, backlog, kanban, workflows, documents, monitor, logs; the cloud draws its own icon for a key it knows.
+  icon is a short key: newChat, concierge, teams, goals, deliverables, backlog, kanban, scripts, documents, monitor, logs; the cloud draws its own icon for a key it knows.
 Cloud to desktop: {type:'yawble.navigate', to:{kind:'place', id} | {kind:'team', id} | {kind:'chat', id} | {kind:'newTeam'} | {kind:'chatAction', id, action}} does exactly what the same click in the desktop sidebar does (including the confirm dialogs for a chat's actions, drawn inside the frame).
 Cloud to desktop: {type:'yawble.theme', theme}.
 Desktop to cloud: {type:'yawble.ready', version:1} once it listens.
@@ -136,8 +136,8 @@ Desktop to cloud: {type:'yawble.ready', version:1} once it listens.
 The values the desktop sends:
 
 - **Places**, in this order, as `id` / `icon`: `newChat` / `newChat`, `concierge` / `concierge`, `teams` / `teams`,
-  `backlog` / `backlog`, `deliverables` / `deliverables`, `board` / `kanban` (label Kanban board), `documents` /
-  `documents`, `monitor` / `monitor`, `workflows` / `workflows` (the Workflows dialog; a Visitor reads the workflows, schemas and runs, and is not offered save, import, delete, schema save or test run), `logs` / `logs`. There is no Terminal and no Help place: an agent's terminal is in
+  `goals` / `goals`, `deliverables` / `deliverables`, `backlog` / `backlog`, `board` / `kanban` (label Kanban board),
+  `scripts` / `scripts` (label Scripts), `documents` / `documents`, `monitor` / `monitor`, `logs` / `logs`. There is no Terminal and no Help place: an agent's terminal is in
   its pane on the team page, and the version and help links are in Settings, which the cloud's own settings button
   opens. Settings itself is not a place. `badge` is a number: Teams has the
   number of teams, Deliverables the number of open deliverables; otherwise, or when it is 0, `null`. `active` is the screen
@@ -207,7 +207,7 @@ still an agent's terminal window.
   },
   "teams": [
     {
-      "name": "web", "paused": false, "archived": false,
+      "name": "web", "paused": false, "archived": false, "scripts": 2,
       "agents": { "total": 5, "running": 1, "queued": 1, "waitsForRun": 1, "held": 0, "pending": 0, "idle": 1, "errored": 1, "stopped": 0, "waitingOnYou": 1 },
       "running": [ { "member": "Manager", "role": "Manager", "doing": "card 7: plan the login page", "since": "2026-11-16T11:55:00Z" } ],
       "waiting": [
@@ -244,7 +244,10 @@ still an agent's terminal window.
 
 - **computer**: the computer's name, `label` (its name on the cloud site; null when not attached), the Yawble version,
   the OS, when the core started and its uptime, the run slots in use and in total, and the runs waiting for a slot.
-- **teams**: every team, by name, paused or archived. `agents` counts its agents: `running`; work not started, by why it waits
+- **teams**: every team, by name, paused or archived. `scripts` counts the scripts enabled on it (a script stands by
+  itself and may be enabled on several teams: each of them counts it); the team's member for a script is not an
+  agent, so it is in none of the agent counts or lists (older cores leave `scripts` out: read absent as 0).
+  `agents` counts its agents: `running`; work not started, by why it waits
   (`queued` only in the run queue, for a run slot; `waitsForRun` a hand-back held until the run that sent it ends; `held`
   the team is paused or archived; `pending` anything else); `idle`, and
   `errored` (idle, and its last run failed; not also counted as idle), and `stopped` (idle agents whose last run the

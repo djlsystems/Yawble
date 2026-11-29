@@ -10,8 +10,7 @@ import { errorText, resolveApi } from '../api';
 import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import MemberPane from './MemberPane.vue';
-import WorkflowMemberPane from './WorkflowMemberPane.vue';
-import WorkflowMemberAdd from './WorkflowMemberAdd.vue';
+import ScriptMemberPane from './ScriptMemberPane.vue';
 import { useTeamActivity } from '../monitor/teamActivity';
 import LogsDialog from './LogsDialog.vue';
 import TileGrip from './TileGrip.vue';
@@ -63,8 +62,6 @@ const error = ref<string | null>(null);
 /** The last refresh failed (cleared by the next one that works); action errors stay in `error`. */
 const refreshError = ref<string | null>(null);
 const showTriggers = ref(false);
-/** A workflow member's Triggers pill with one trigger opens the dialog on it. */
-const triggerToEdit = ref<number | null>(null);
 const showGit = ref(false);
 // The Commit view's Compare with main / Show its branch open this team's Git dialog (at the commit's branch).
 const gitBranch = ref<string | null>(null);
@@ -76,9 +73,7 @@ watch(gitRequest, (r) => {
 }, { immediate: true });
 const showManage = ref(false);
 const showDocs = ref(false);
-/** The Add form's CLI choice also offers a workflow member (its own form: workflow, version, settings, bindings). */
-const WorkflowMemberChoice = 'workflow' as const;
-const newAgent = ref({ name: '', cli: 'claude' as AgentCliId | typeof WorkflowMemberChoice });
+const newAgent = ref({ name: '', cli: 'claude' as AgentCliId });
 
 // The first answer for this team has arrived (later polls keep what is shown: no loading flash).
 const loaded = ref(false);
@@ -194,19 +189,11 @@ function cancelAdd() {
   newAgent.value = { name: '', cli: 'claude' };
 }
 const addAgent = busyFor('add-agent', async () => {
-  if (newAgent.value.cli === WorkflowMemberChoice) return; // the workflow member form adds it
   await api.call('members.add', { teamId: props.team.id, name: newAgent.value.name.trim(), cli: newAgent.value.cli });
   newAgent.value = { name: '', cli: 'claude' };
   adding.value = false;
 });
-const canAdd = computed(() => newAgent.value.cli !== WorkflowMemberChoice && !!newAgent.value.name.trim() && !busy.is('add-agent'));
-/** A workflow member was added by its form (workflows.memberAdd): close the form and show it. */
-function workflowAdded() {
-  newAgent.value = { name: '', cli: 'claude' };
-  adding.value = false;
-  void refresh();
-  emit('changed');
-}
+const canAdd = computed(() => !!newAgent.value.name.trim() && !busy.is('add-agent'));
 
 // The member grid: equal tiles that wrap, the shared size (memberTileSize.ts) as --tile-w / --tile-h, never
 // wider than the grid (measured, so a drag starts from the width the tiles really have).
@@ -306,7 +293,7 @@ defineExpose({ refresh, openDocuments });
     </p>
     <!-- A phone: the "commits behind" bar goes under Tell the Manager, so Tell stays the first row. -->
     <TeamSyncBanner v-if="!phone" :key="team.id" :api="api" :team="team" />
-    <TriggersDialog v-if="showTriggers" :api="api" :team="team" :agents="cards" :edit-id="triggerToEdit" @close="showTriggers = false; triggerToEdit = null" />
+    <TriggersDialog v-if="showTriggers" :api="api" :team="team" :agents="cards" @close="showTriggers = false" />
     <GitDialog v-if="showGit" :api="api" :team="team" :focus-branch="gitBranch" @close="showGit = false; gitBranch = null" />
     <DocumentsDialog v-if="showDocs" :api="api" :team="team" @close="showDocs = false" />
     <CodeDialog :api="api" />
@@ -390,9 +377,7 @@ defineExpose({ refresh, openDocuments });
          one full-width tile per row, as tall as its content, no handles. -->
     <div ref="grid" class="member-grid" :style="phone ? undefined : gridStyle" data-test="member-grid">
       <div v-for="c in cards" :key="c.member.id" class="member-cell" data-test="member-cell">
-        <WorkflowMemberPane v-if="c.kind === 'workflow'" :card="c" :api="api" :poll-ms="pollMs"
-          :pending="busy.is(`member-${c.member.id}`, 'remove') ? 'remove' : null" @remove="remove(c)"
-          @triggers="(id) => { triggerToEdit = id; showTriggers = true; }" />
+        <ScriptMemberPane v-if="c.kind === 'script'" :card="c" :api="api" />
         <MemberPane v-else :ref="(p) => setPaneRef(c.member.name, p)" :card="c" :api="api" :poll-ms="pollMs"
           :pending="busy.is(`member-${c.member.id}`, 'stop') ? 'stop' : busy.is(`member-${c.member.id}`, 'remove') ? 'remove' : null"
           :rows="activity.of(c.member.name)" :loaded="activity.loaded.value" :now="activity.now.value" :activity-limit="phone ? PhoneActivityRows : undefined"
@@ -409,11 +394,9 @@ defineExpose({ refresh, openDocuments });
               <input ref="addName" v-model="newAgent.name" placeholder="e.g. Developer Priya" title="Named for the job, a space, then a first name. Its id is the name without the space (DeveloperPriya)." maxlength="60" data-test="add-agent-name" />
             </label>
             <label>CLI
-              <select v-model="newAgent.cli" data-test="add-agent-cli"><option v-for="o in agentOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
-                <option :value="WorkflowMemberChoice" data-test="add-agent-cli-workflow">Workflow member</option></select>
+              <select v-model="newAgent.cli" data-test="add-agent-cli"><option v-for="o in agentOptions" :key="o.id" :value="o.id">{{ o.label }}</option></select>
             </label>
-            <WorkflowMemberAdd v-if="newAgent.cli === WorkflowMemberChoice" :api="api" :team-id="team.id" :name="newAgent.name" @added="workflowAdded" @cancel="cancelAdd" />
-            <div v-else class="add-buttons">
+            <div class="add-buttons">
               <button type="submit" class="primary" v-change data-test="add-agent" :disabled="!canAdd" :aria-busy="busy.is('add-agent')"><BusyLabel :busy="busy.is('add-agent')" text="Adding…">Add</BusyLabel></button>
               <button type="button" data-test="add-agent-cancel" :disabled="busy.is('add-agent')" @click="cancelAdd">Cancel</button>
             </div>

@@ -247,11 +247,11 @@ describe('keeping tabs', () => {
 });
 
 describe('agent-written markdown', () => {
-  it('is rendered without raw HTML or workflow links', () => {
+  it('is rendered without raw HTML or script elements', () => {
     const html = renderMarkdown('**ok** <img src=x onerror=alert(1)> <script>alert(1)</script> [x](javascript:alert(1)) [y](https://example.com)');
     expect(html).toContain('<strong>ok</strong>');
     expect(html).not.toContain('<img');
-    expect(html).not.toContain('<workflow');
+    expect(html).not.toContain('<script');
     expect(html).not.toContain('href="javascript:');
     expect(html).toContain('href="https://example.com" target="_blank" rel="noopener noreferrer"');
   });

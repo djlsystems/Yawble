@@ -4,12 +4,13 @@ import { wheelZoom, zoom } from './zoom';
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { copyFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { documentPath, inside, runsWhenOpened } from './open-document';
 import { linuxUpdatePlan } from './linux-update';
 import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine } from './diagnostic-log';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
 import { appFolder } from './app-folder';
-import { Channels, isUiMethod, type Overview } from '../shared/api';
+import { Channels, isUiMethod, runningWords, type Overview } from '../shared/api';
 import { AppTray, applyStartAtLogin, needsYouToast, ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
 import { CoreClient } from './core-client';
 import { DataFolderInUseError, locateCore, locateInstallDir, startCore, type RunningCore } from './core-process';
@@ -39,6 +40,8 @@ let tray: AppTray | null = null;
 let quitting = false;
 let toldAboutTray = false;
 let running = 0;
+/** How many of the running are a script's run. */
+let runningScripts = 0;
 let needsYou: number | null = null; // the last count seen (null: not yet), for the "needs you" notification
 let onCoreStarting: (() => void) | null = null; // the core holds the data folder (its YAWBLE-STARTING line)
 let lifetimeDialogShown = false; // "already running" or "was removed": shown once, then the app quits
@@ -381,6 +384,23 @@ app.whenReady().then(async () => {
     const failed = await shell.openPath(r.path);
     if (failed) throw new Error(failed);
   });
+  // One document with the system's default program. The folder comes from the core; the page gives only the path
+  // inside it, which must stay inside (links resolved too). A file that would run is shown in its folder instead.
+  ipcMain.handle(Channels.openDocument, async (_e, teamId: unknown, relative: unknown) => {
+    if (typeof teamId !== 'number' || !Number.isInteger(teamId) || teamId <= 0) throw new Error('bad team id');
+    const r = await (await requireClient()).call<{ path: string }>('docs.folder', { teamId });
+    const full = documentPath(r.path, relative);
+    if (!full) throw new Error('that is not a document of this team');
+    let real: string;
+    try {
+      real = realpathSync(full);
+      if (!inside(realpathSync(r.path), real) || !statSync(real).isFile()) throw new Error('outside');
+    } catch { throw new Error('that is not a document of this team'); }
+    if (runsWhenOpened(real)) { shell.showItemInFolder(real); return 'shown'; }
+    const failed = await shell.openPath(real);
+    if (failed) throw new Error(failed);
+    return 'opened';
+  });
   ipcMain.handle(Channels.pickFolder, async (e) => {
     const owner = BrowserWindow.fromWebContents(e.sender) ?? undefined;
     const result = owner
@@ -442,8 +462,9 @@ app.whenReady().then(async () => {
     if (!client) return;
     client.call<Overview>('app.overview').then((o) => {
       running = o.slots.running;
+      runningScripts = o.slots.scripts ?? 0;
       const needs = o.needsYou ?? 0;
-      tray?.update({ running: o.slots.running, queued: o.slots.queued, needsYou: needs });
+      tray?.update({ running: o.slots.running, queued: o.slots.queued, needsYou: needs, scripts: o.slots.scripts ?? 0 });
       // A new question for the person: a system notification when the window is not in front (clicking opens it).
       if (needsYou !== null && needs > needsYou && !(mainWindow?.isFocused() ?? false) && Notification.isSupported()) {
         const n = new Notification({ title: 'Yawble needs you', body: needsYouToast(needs, o.newest) });
@@ -489,7 +510,7 @@ function showMain(): void {
   win.on('close', () => { if (saveTimer) clearTimeout(saveTimer); savePlace(); });
   mainWindow.on('close', (e) => {
     if (quitting || settings.runInBackground || running === 0) return;
-    // Closing the window quits (background running is off) while agents work: ask first.
+    // Closing the window quits (background running is off) while agents or scripts work: ask first.
     e.preventDefault();
     void quitAsked();
   });
@@ -515,7 +536,7 @@ function changeSettings(patch: unknown): void {
   tray?.refresh();
 }
 
-/** Quit from the tray (or by closing the window with background running off): asks first while agents are working. */
+/** Quit from the tray (or by closing the window with background running off): asks first while agents or scripts are working. */
 async function quitAsked(): Promise<void> {
   if (running > 0) {
     const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
@@ -524,7 +545,7 @@ async function quitAsked(): Promise<void> {
       buttons: ['Quit', 'Keep running'],
       defaultId: 1,
       cancelId: 1,
-      message: `${running} agent${running === 1 ? ' is' : 's are'} working`,
+      message: runningWords(running, runningScripts),
       detail: 'Quitting stops them now; their runs are recorded as interrupted.',
     };
     const answer = owner ? await dialog.showMessageBox(owner, options) : await dialog.showMessageBox(options);

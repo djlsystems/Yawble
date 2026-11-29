@@ -26,7 +26,7 @@ public sealed class UiRpc(
     Monitor.StepFeed? steps = null,
     Monitor.CodeEvents? codeEvents = null)
 {
-    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "workflows.", "schemas.", "roles."];
+    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "scripts.", "roles."];
 
     /// <summary>Other things that need the person, counted in app.overview's needsYou (the doctor's failing checks).</summary>
     public Func<int>? ExtraNeedsYou { get; set; }
@@ -50,13 +50,13 @@ public sealed class UiRpc(
     /// <summary>{ teamId, team (id or name), repo? (an extra's name; absent: main), kind, commit?, branch?, file?, from?, to?, pr? } -> { url: string|null }.</summary>
     public const string WebLinkMethod = "git.webLink";
 
-    /// <summary>The workflow library, schemas, runs and workflow members ("workflows." and "schemas."); null: not in this core.</summary>
-    public WorkflowsRpc? Workflows { get; set; }
+    /// <summary>Scripts, their files, versions and runs ("scripts."); null: not in this core.</summary>
+    public ScriptsRpc? Scripts { get; set; }
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
-        if (WorkflowsRpc.Handles(method))
-            return await (Workflows ?? throw new RpcException("unavailable", "workflows are not available in this core")).DispatchAsync(method, p, ct);
+        if (ScriptsRpc.Handles(method))
+            return await (Scripts ?? throw new RpcException("unavailable", "scripts are not available in this core")).DispatchAsync(method, p, ct);
         try
         {
             return method switch
@@ -157,6 +157,11 @@ public sealed class UiRpc(
                 // The team's network allow list (0041): "Allow for this team" adds to it; the team's settings list it with Remove.
                 "policy.teamHosts" => await TeamHostsAsync(Long(p, "teamId"), ct),
                 "policy.removeTeamHost" => await RemoveTeamHostAsync(Long(p, "teamId"), Str(p, "host"), ct),
+                // The team's folder list (0064): Team settings > Folders lists it, adds to it and removes from it; a folder
+                // ask answered for the whole team adds to it too. Only the person adds or removes.
+                "policy.teamFolders" => await TeamFoldersAsync(Long(p, "teamId"), ct),
+                "policy.addTeamFolder" => await AddTeamFolderAsync(Long(p, "teamId"), Str(p, "path"), Str(p, "access"), ct),
+                "policy.removeTeamFolder" => await RemoveTeamFolderAsync(Long(p, "teamId"), Str(p, "path"), ct),
                 // The policy editors' check of each host typed: the floor's own rule, so the window never validates a second way.
                 "policy.checkHosts" => CheckHosts(p),
 
@@ -250,7 +255,7 @@ public sealed class UiRpc(
 
     // ---------------------------------------------------------------- triggers
 
-    /// <summary>triggers.save's parameters as a draft (also read by the workflow_trigger_set tool, so both read one shape).</summary>
+    /// <summary>triggers.save's parameters as a draft (also read by the script_trigger_set tool, so both read one shape).</summary>
     internal static TriggerDraft TriggerDraftOf(JsonObject? p, bool preview = false)
     {
         long? OptLong(string name) => p?[name] is JsonValue v && v.TryGetValue<long>(out var l) ? l : null;
@@ -458,8 +463,8 @@ public sealed class UiRpc(
             var node = S(card)!.AsObject();
             node["attention"] = Attention(card, asking, reports);
             node["hasClone"] = Code.CodeHost.HasClone(bus.Repos, card.Member);
-            // A workflow member's tile is the workflow's (workflows.memberGet), not an agent's.
-            node["kind"] = bus.WorkflowMembers?.IsWorkflowMember(card.Member.Id) == true ? "workflow" : "agent";
+            // A script's member's tile is the script's (scripts.get), not an agent's.
+            node["kind"] = bus.ScriptMembers?.IsScriptMember(card.Member.Id) == true ? "script" : "agent";
             if (Models is { } models) node["agentModel"] = Agents.MemberModels.Json(models.For(card.Member));
             try
             {
@@ -1526,6 +1531,11 @@ public sealed class UiRpc(
             ["loosenApprovedAt"] = stored.LoosenApprovedAt?.ToString("O"),
             // The member's team's network allow list (policy.teamHosts has who added each and when).
             ["teamHosts"] = S(policies.TeamHostsOfMember(memberId)),
+            // The member's team's folder list (policy.teamFolders has who added each and when).
+            ["teamFolders"] = new JsonArray(policies.TeamFoldersOfMember(memberId).Select(f => (JsonNode?)new JsonObject
+            {
+                ["path"] = f.Path, ["access"] = f.Write ? Integrations.FolderAccess.ReadWrite : Integrations.FolderAccess.Read,
+            }).ToArray()),
             ["effective"] = new JsonObject
             {
                 ["readonly"] = S(e.Readonly),
@@ -1605,6 +1615,49 @@ public sealed class UiRpc(
         if (!policies.RemoveTeamHost(teamId, host))
             throw new RpcException("not_found", $"'{host.Trim()}' is not on this team's network allow list");
         return await TeamHostsAsync(teamId, ct);
+    }
+
+    private Integrations.FolderAskService TeamFolderService =>
+        bus.FolderAsks ?? throw new RpcException("unavailable", "team folders are not available in this core");
+
+    /// <summary>policy.teamFolders {teamId}: { teamId, folders: [{ path, access: read | readwrite, addedBy, addedVia, addedAt }] }, oldest first.</summary>
+    private async Task<JsonNode?> TeamFoldersAsync(long teamId, CancellationToken ct)
+    {
+        await TeamNameOf(teamId, ct);
+        return TeamFolderService.TeamFoldersJson(teamId);
+    }
+
+    /// <summary>
+    /// policy.addTeamFolder {teamId, path, access: read | readwrite}: adds the folder to the team's list, or changes the
+    /// access of one on it, for the person only; every member of the team has it from its next run. A refusal (code
+    /// "policy_refused") lists every reason and writes nothing. Answers as policy.teamFolders.
+    /// </summary>
+    private async Task<JsonNode?> AddTeamFolderAsync(long teamId, string path, string access, CancellationToken ct)
+    {
+        await TeamNameOf(teamId, ct);
+        try
+        {
+            return await TeamFolderService.AddTeamFolderAsync(teamId, path, access, ct);
+        }
+        catch (ArgumentException e)
+        {
+            throw new RpcException("bad_params", e.Message);
+        }
+    }
+
+    /// <summary>policy.removeTeamFolder {teamId, path}: takes it off the team's list, for the person only (the dispatcher audits the call); answers as policy.teamFolders.</summary>
+    private async Task<JsonNode?> RemoveTeamFolderAsync(long teamId, string path, CancellationToken ct)
+    {
+        await TeamNameOf(teamId, ct);
+        try
+        {
+            return TeamFolderService.RemoveTeamFolder(teamId, path)
+                ?? throw new RpcException("not_found", $"'{path.Trim()}' is not on this team's folder list");
+        }
+        catch (ArgumentException e)
+        {
+            throw new RpcException("bad_params", e.Message);
+        }
     }
 
     private async Task<JsonNode?> SaveLoosenAsync(JsonObject? p, CancellationToken ct)

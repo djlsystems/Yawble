@@ -36,8 +36,8 @@ function fakeApi() {
         case 'logs.values': return [] as any;
         case 'logs.query':
           return (params?.source === 'tools'
-            ? { rows: [{ _id: '0', at: '2026-11-24T10:05:00Z', team: 'Alpha', member: 'Reader', integration: 'email:Sales inbox', args: '["list","{}","workflow run 41","host 127.0.0.1","failed: the server refused the user name or password"]', decision: 'allow', rule: null, exit: 1, duration: 212, bytes: null, via: 'workflow', deliverable: null }], total: 1, asOf: '2026-11-24T12:00:00Z', next: null }
-            : { rows: [{ _id: '0', at: '2026-11-24T10:00:00Z', origin: 'core', text: 'workflow run 5 failed: Alpha/Poller', fields: 'level=warning area=workflows', level: 'warning' }], total: 1, asOf: '2026-11-24T12:00:00Z', next: null }) as any;
+            ? { rows: [{ _id: '0', at: '2026-11-24T10:05:00Z', team: 'Alpha', member: 'Reader', integration: 'email:Sales inbox', args: '["list","{}","script run 41","host 127.0.0.1","failed: the server refused the user name or password"]', decision: 'allow', rule: null, exit: 1, duration: 212, bytes: null, via: 'script', deliverable: null }], total: 1, asOf: '2026-11-24T12:00:00Z', next: null }
+            : { rows: [{ _id: '0', at: '2026-11-24T10:00:00Z', origin: 'core', text: 'script run 5 failed: Alpha/Poller', fields: 'level=warning area=scripts', level: 'warning' }], total: 1, asOf: '2026-11-24T12:00:00Z', next: null }) as any;
         default: throw new Error(`unexpected ${method}`);
       }
     },

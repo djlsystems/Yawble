@@ -3,7 +3,7 @@
 //
 // The walls: 2 or 3 teams (alpha, bravo, charlie), each with 4 members (Manager + 3), a wide code map (6 folders of 4
 // files from monitor.codeEvents) and 5 open deliverables (one titled "Backlog item ..."). The wall is a canvas: an init
-// workflow records what the scene draws (arcs, paths, texts with their font, transform and alpha), as in monitor.spec.ts.
+// script records what the scene draws (arcs, paths, texts with their font, transform and alpha), as in monitor.spec.ts.
 //
 // What is measured (world px = the scene's own units, the camera's transform taken out):
 //   hub distances      - between each pair of team hubs (the hub's label "team" is drawn 22.5 above its centre).

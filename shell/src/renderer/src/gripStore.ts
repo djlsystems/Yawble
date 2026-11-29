@@ -9,6 +9,8 @@ import { TILE_MAX_H, TILE_MAX_W, TILE_MIN_H, TILE_MIN_W, previewTileSize, render
 export interface GripStore {
   /** The noun in the aria-label ("Resize all <noun>: height") and the data-test prefix. */
   noun: string;
+  /** What the handle names instead of "all <noun>" when it sizes one thing ("Resize the files list: width"). */
+  label?: string;
   testId: string;
   size: Readonly<Ref<{ w: number; h: number }>> | ComputedRef<{ w: number; h: number }>;
   /** The width as rendered (a drag starts from it). */

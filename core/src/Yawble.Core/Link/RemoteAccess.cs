@@ -87,7 +87,7 @@ public static class RemoteAccess
             "deliverables.list", "deliverables.get",
             // The Goals page (saving, deleting and assigning goals are changes).
             "goals.list",
-            "policy.getGlobal", "policy.getMember", "policy.previewLoosen", "policy.teamHosts", "policy.checkHosts",
+            "policy.getGlobal", "policy.getMember", "policy.previewLoosen", "policy.teamHosts", "policy.checkHosts", "policy.teamFolders",
             "credentials.status",
             "terminal.banner",
             "skills.list",
@@ -128,8 +128,8 @@ public static class RemoteAccess
             "org.summary", "org.summary.watch", "org.summary.unwatch",
             "updates.status",
             "code.list", "code.open", "code.read", "code.close", "code.download",
-            // The workflow library, schemas, workflow runs and workflow members: reads (saving, importing, Test run and member changes are changes).
-            .. Ui.WorkflowsRpc.Reads,
+            // Scripts: the list, a script's files and versions, runs and their output (changing, saving and running are changes).
+            .. Ui.ScriptsRpc.Reads,
         ],
         // teams.localhost ("Allow localhost (macOS)") is read by any viewer and set only by a full one.
         readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost"],
@@ -144,7 +144,7 @@ public static class RemoteAccess
             "bus.tellManager", "bus.answer", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
             "bus.deliverableExtend",
             "goals.save", "goals.delete", "goals.assign",
-            "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost",
+            "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
             "credentials.setClaudeSetupToken", "credentials.setAnthropicApiKey", "credentials.setXaiApiKey", "credentials.remove", "credentials.setMode",
             "hostTerminal.start",
             "terminal.attach", "terminal.input", "terminal.resize", "terminal.openInteractive", "terminal.stop",
@@ -172,7 +172,9 @@ public static class RemoteAccess
             "tools.notNow", "tools.checkAgain",
             "folder.answer",
             "logs.prune", "logs.setRetention",
-            .. Ui.WorkflowsRpc.Changes,
+            .. Ui.ScriptsRpc.Changes,
+            // Breakpoints and a Debug run's controls: the window's alone (refused for every viewer below).
+            .. Ui.ScriptsRpc.WindowOnly,
         ]);
 
     private static Dictionary<string, Kind> Table(string[] reads, string[] readsUnlessOn, string[] changes)
@@ -255,6 +257,9 @@ public static class RemoteAccess
             return Logs.LogRpc.LocalOnly;
         if (method == "git.install")
             return Teams.GitRpc.InstallRefusal;
+        // A Debug run is a person's session at the computer: a viewer sees the run and where it is paused, no more.
+        if (Ui.ScriptsRpc.WindowOnly.Contains(method))
+            return Ui.ScriptsRpc.WindowOnlyRefusal;
         if (method == "tools.install")
             return Integrations.ToolAskService.InstallRefusal;
         if (method is "ops.backupNow" or "ops.restore")

@@ -57,10 +57,10 @@ describe('ToolAskCard', () => {
 
   it('APerUserTool_SaysItInstallsForYouOnly_AndTheReasonIsPlainText', () => {
     const { api } = fakeApi({});
-    const w = mount(ToolAskCard, { props: { ask: ask({ scope: 'user', displayName: 'Python 3', reason: '<b>run</b> the workflows', count: 1 }), api } });
+    const w = mount(ToolAskCard, { props: { ask: ask({ scope: 'user', displayName: 'Python 3', reason: '<b>run</b> the scripts', count: 1 }), api } });
     expect(w.get('[data-test=tool-ask-scope]').text()).toContain('for you only');
     expect(w.get('[data-test=tool-ask-scope]').text()).not.toContain('permission');
-    expect(w.get('[data-test=tool-ask-reason]').text()).toContain('<b>run</b> the workflows');
+    expect(w.get('[data-test=tool-ask-reason]').text()).toContain('<b>run</b> the scripts');
     expect(w.find('[data-test=tool-ask-reason] b').exists()).toBe(false);
     expect(w.get('[data-test=tool-ask-count]').text()).toContain('once');
   });

@@ -162,6 +162,11 @@ export interface YawbleApi {
   setShellSettings?(patch: Partial<ShellSettings>): Promise<ShellSettings>;
   /** Opens a team's documents folder in the system's file manager (desktop window only). */
   openDocuments?(teamId: number): Promise<void>;
+  /**
+   * Opens one of a team's documents with the system's default program for it (desktop window only). A file that would
+   * run as a program or a script is shown in its folder instead: the answer is "shown" then, "opened" otherwise.
+   */
+  openDocument?(teamId: number, path: string): Promise<'opened' | 'shown'>;
 }
 
 /** The Cloud Link's state (core Link/CloudLink.cs, link.status and the link.state push). */
@@ -200,6 +205,7 @@ export const Channels = {
   shellSettings: 'shell:settings',
   setShellSettings: 'shell:setSettings',
   openDocuments: 'window:openDocuments',
+  openDocument: 'window:openDocument',
   windowCommand: 'window:command',
   setTheme: 'window:setTheme',
   installUpdate: 'app:installUpdate',
@@ -326,7 +332,7 @@ export interface UpdateStatus {
 export interface UpdateInfo { allUsers: boolean; admin: boolean; otherUsers: number }
 
 /** The only core methods the renderer may reach through Channels.call (checked again in Electron main). */
-export const UI_METHOD_PREFIXES = ['app.', 'monitor.', 'board.', 'backlog.', 'teams.', 'members.', 'bus.', 'policy.', 'credentials.', 'hostTerminal.', 'terminal.', 'guardrail.', 'agents.', 'agentProfiles.', 'skills.', 'triggers.', 'git.', 'link.', 'concierge.', 'docs.', 'integrations.', 'tasks.', 'ops.', 'companion.', 'code.', 'logs.', 'updates.', 'network.', 'tools.', 'folder.', 'timeline.', 'deliverables.', 'workflows.', 'schemas.', 'roles.', 'goals.'] as const;
+export const UI_METHOD_PREFIXES = ['app.', 'monitor.', 'board.', 'backlog.', 'teams.', 'members.', 'bus.', 'policy.', 'credentials.', 'hostTerminal.', 'terminal.', 'guardrail.', 'agents.', 'agentProfiles.', 'skills.', 'triggers.', 'git.', 'link.', 'concierge.', 'docs.', 'integrations.', 'tasks.', 'ops.', 'companion.', 'code.', 'logs.', 'updates.', 'network.', 'tools.', 'folder.', 'timeline.', 'deliverables.', 'scripts.', 'roles.', 'goals.'] as const;
 
 export function isUiMethod(method: unknown): method is string {
   return typeof method === 'string' && UI_METHOD_PREFIXES.some((p) => method.startsWith(p)) && /^[a-zA-Z.]+$/.test(method);
@@ -387,6 +393,8 @@ export interface TeamSummary {
   id: number; name: string; repoPath: string | null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */
   waiting?: number;
+  /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */
+  scripts?: number;
 }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
@@ -622,7 +630,7 @@ export interface ApiRow {
   oauth?: { authorizeUrl: string | null; tokenUrl: string | null; openIdConnectUrl?: string | null; neededScopes: string[]; missingScopes: string[] } | null;
   status: string | null; all: boolean; teams: number[]; counts: DiscoverChecklistData['counts'] | null;
 }
-/** integrations.emailList: a mailbox (an email account Connection) that workflows on the teams it is turned on for can read. */
+/** integrations.emailList: a mailbox (an email account Connection) that scripts on the teams it is turned on for can read. */
 export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: unknown; enabledAll: boolean; teamIds: number[] }
 /** integrations.apiPeek { url }: what Add API fills in from one address (nothing is saved). */
 export type ApiPeekResult =
@@ -690,18 +698,30 @@ export interface HostTaskInfo {
 export interface TaskPreview {
   problem: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; commandLineOnly: boolean;
 }
-export interface RunSlots { running: number; limit: number; queued: number }
+/** scripts: how many of the running are a script's run, which holds a slot as an agent's does (older cores omit it). */
+export interface RunSlots { running: number; limit: number; queued: number; scripts?: number }
+/** What holds the run slots, in words: "No agents running", "2 agents running", "2 agents, 1 script running", "1 script running". */
+export function runningWords(running: number, scripts = 0): string {
+  const s = Math.max(0, Math.min(scripts, running));
+  const a = Math.max(0, running - s);
+  const agents = `${a} agent${a === 1 ? '' : 's'}`;
+  const script = `${s} script${s === 1 ? '' : 's'}`;
+  if (a === 0 && s === 0) return 'No agents running';
+  return `${a === 0 ? script : s === 0 ? agents : `${agents}, ${script}`} running`;
+}
 /** folderAsks: folder asks waiting for the person (folder.asks), already counted in needsYou. Older cores omit it. */
 /** newest: the newest question or request waiting for the person, with its team; null or absent when none (or an older core). */
 export interface Overview { slots: RunSlots; teams: TeamSummary[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
 /**
- * A folder an agent asked to read or write with request_folder, waiting for the person in Needs you (folder.asks; core:
- * Integrations/FolderAsks.cs; contract: docs/folder-asks.md). member is the member the access is for, askedBy who asked
- * (the member itself, or its Manager), both "Team/Name". path: the resolved absolute path. exists: whether the folder
- * exists now (while pending; the value when it was asked once answered). choices: what the person may answer (empty once
- * answered). grantedAccess: what was granted (approved only). state closed: the member was removed while it waited.
+ * A folder an agent asked to read or write with request_folder, or the Concierge asked for with folder_request, waiting
+ * for the person in Needs you (folder.asks; core: Integrations/FolderAsks.cs; contract: docs/folder-asks.md). member is
+ * the member the access is for ("Team/Name"), askedBy who asked: the member itself or its Manager ("Team/Name"), or
+ * "Concierge". path: the resolved absolute path. exists: whether the folder exists now (while pending; the value when it
+ * was asked once answered). choices: what the person may answer (empty once answered). scopes: whom an approval may
+ * cover (empty once answered; absent from a core that grants the member only). grantedAccess: what was granted (approved
+ * only). state closed: the member was removed while it waited.
  */
 export interface FolderAsk {
   id: number; at: string; teamId: number; team: string; memberId: number; member: string; memberName: string; askedBy: string;
@@ -709,9 +729,23 @@ export interface FolderAsk {
   state: 'pending' | 'approved' | 'denied' | 'closed'; grantedAccess: 'read' | 'readwrite' | null;
   decidedBy: string | null; decidedVia: string | null; decidedAt: string | null; note: string | null; deliverable: number | null;
   choices: FolderAskChoice[];
+  scopes?: FolderAskScope[];
 }
-/** folder.answer {id, choice, note?}'s reply: told is who was told ("Team/Name": the Manager after an approval, the asker after a deny), or null. */
-export interface FolderAnswer { ok: boolean; id: number; choice: FolderAskChoice; path: string; member: string; grantedAccess: 'read' | 'readwrite' | null; told: string | null }
+/**
+ * Whom an approval of a folder ask covers: the ask's member (the default), every member of its team (the team's folder
+ * list, later hires too), or every agent of every team (the global policy).
+ */
+export type FolderAskScope = 'member' | 'team' | 'everywhere';
+/** askedBy of a folder ask the Concierge raised for the person. */
+export const FOLDER_ASK_CONCIERGE = 'Concierge';
+/**
+ * folder.answer {id, choice, note?, scope?}'s reply: told is who was told ("Team/Name": the Manager after an approval, the
+ * asker after a deny), or null; scope is where an approval was written (null for a deny).
+ */
+export interface FolderAnswer {
+  ok: boolean; id: number; choice: FolderAskChoice; path: string; member: string; grantedAccess: 'read' | 'readwrite' | null; told: string | null;
+  scope?: FolderAskScope | null;
+}
 export const FOLDER_ASKS = 'folder.asks';
 export const FOLDER_ANSWER = 'folder.answer';
 /** Pushed when a folder ask is raised or answered: Needs you, the You node and the Monitor refresh. */
@@ -741,6 +775,13 @@ export interface HostProblem { host: string; problem: string | null }
 export interface TeamHost { host: string; addedBy: string; addedVia: string | null; addedAt: string }
 /** policy.teamHosts {teamId} and policy.removeTeamHost {teamId, host}: the team's list, oldest first. */
 export interface TeamHosts { teamId: number; hosts: TeamHost[] }
+/**
+ * One folder on a team's folder list (policy.teamFolders; core: Policy/PolicyStore.cs): a folder outside the members' own
+ * folders that every member of the team may read (read) or read and write (readwrite). addedVia: how it was added (app, cloud).
+ */
+export interface TeamFolder { path: string; access: 'read' | 'readwrite'; addedBy: string; addedVia: string | null; addedAt: string }
+/** policy.teamFolders {teamId}, policy.addTeamFolder {teamId, path, access} and policy.removeTeamFolder {teamId, path}: the team's list, oldest first. */
+export interface TeamFolders { teamId: number; folders: TeamFolder[] }
 /**
  * network.answer's reply: closed lists every ask the answer closed (the team's or everyone's for that host or domain).
  * allowed: what the policy now lists, the host or the domain allow ("*.digicert.com"); a grouped answer lists each, comma separated.
@@ -1094,8 +1135,8 @@ export interface AgentCard {
   net?: string; wallTimeout?: string; loosened?: string[]; policyProblems?: string[];
   /** The member has a working copy (clone) on this computer: its card offers the Code browser (teams.agents). */
   hasClone?: boolean;
-  /** 'workflow' for a workflow member (its tile reads workflows.memberGet); absent from an older core: an agent. */
-  kind?: 'agent' | 'workflow';
+  /** 'script' for a script's member (its tile shows the script and its runs); absent from an older core: an agent. */
+  kind?: 'agent' | 'script';
   /** The deliverables the member's current run works on (their numbers), oldest first; [] when not running; absent from an older core. */
   runDeliverables?: number[];
 }
@@ -1151,6 +1192,8 @@ export interface MemberPolicyView {
   loosenApprovedAt: string | null;
   /** The member's team's network allow list (policy.teamHosts has who added each and when). */
   teamHosts?: string[];
+  /** The member's team's folder list (policy.teamFolders has who added each and when). */
+  teamFolders?: { path: string; access: 'read' | 'readwrite' }[];
   effective: {
     readonly: string[]; readwrite: string[]; denied: string[]; allowHosts: string[];
     compute: ComputeValues; clipboard: string; loosened: string[]; notes: string[];

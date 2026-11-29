@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The documents browser, shared by a team's Documents dialog and the Documents page.
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { BacklogItem, DocEntry, DocFile, DocList, YawbleApi, TeamSummary } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
@@ -15,8 +15,8 @@ import { useNarrow } from '../narrowScreen';
 
 /**
  * A team's documents: what its agents write for the person (reports, specs, plans) and anything the person adds. Browse
- * folders, read Markdown formatted, view images and text, edit and create text files, upload, rename, delete, move a
- * text document to the Backlog, and open the folder on this computer. The team's agents read and write the same folder ($YAWBLE_TEAM_DOCS).
+ * folders, read Markdown and HTML formatted, view images and text, edit and create text files, upload, rename, delete,
+ * move a text document to the Backlog, open a file with its default program, and open the folder on this computer. The team's agents read and write the same folder ($YAWBLE_TEAM_DOCS).
  */
 const props = defineProps<{ team: TeamSummary; api?: YawbleApi; above?: string; fill?: boolean }>();
 const emit = defineEmits<{ up: [] }>();
@@ -46,6 +46,41 @@ const crumbs = computed(() => {
 const rendered = computed(() => (open.value?.kind === 'markdown' && open.value.text != null ? renderMarkdown(open.value.text) : ''));
 const editable = computed(() => open.value?.kind === 'markdown' || open.value?.kind === 'text');
 const canReveal = computed(() => typeof api.openDocuments === 'function');
+const canOpenWith = computed(() => typeof api.openDocument === 'function');
+
+// An HTML document is shown formatted, in a frame that runs no script and loads nothing from the network: the page
+// is what an agent wrote. "View source" shows its text instead.
+const isHtml = computed(() => open.value?.kind === 'text' && /\.html?$/i.test(open.value.name));
+const source = ref(false);
+const HTML_FRAME_RULES = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
+/** The page with the frame's rules as its first element, after the doctype so the page keeps its layout mode. */
+const htmlPage = computed(() => {
+  if (!isHtml.value) return '';
+  const text = open.value?.text ?? '';
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(text)?.[0] ?? '';
+  return doctype + HTML_FRAME_RULES + text.slice(doctype.length);
+});
+
+// The open file's menu (Edit, Move to Backlog, View source, Open with the default program).
+const fileMenu = ref(false);
+const note = ref<string | null>(null);
+function closeFileMenu(e: Event) {
+  if (fileMenu.value && !(e.target as Element | null)?.closest?.('[data-file-menu]')) fileMenu.value = false;
+}
+onMounted(() => document.addEventListener('click', closeFileMenu));
+onBeforeUnmount(() => document.removeEventListener('click', closeFileMenu));
+
+async function openWith() {
+  const doc = open.value;
+  fileMenu.value = false;
+  if (!doc || !api.openDocument) return;
+  error.value = null;
+  note.value = null;
+  try {
+    if ((await api.openDocument(props.team.id, doc.path)) === 'shown')
+      note.value = `${doc.name} would run as a program or a script, so it is shown in its folder and not opened.`;
+  } catch (e) { error.value = errorText(e); }
+}
 
 async function call<T>(method: string, params: Record<string, unknown>): Promise<T | null> {
   busy.value = true;
@@ -61,15 +96,18 @@ async function load(path = folder.value) {
 }
 
 async function view(e: DocEntry) {
+  fileMenu.value = false;
+  note.value = null;
   if (e.folder) { open.value = null; editing.value = false; await load(e.path); return; }
   opening.value = e.name;
+  source.value = false;
   try {
     const r = await call<DocFile>('docs.read', { path: e.path });
     if (r) { open.value = r; editing.value = false; }
   } finally { if (opening.value === e.name) opening.value = null; }
 }
 
-function startEdit() { draft.value = open.value?.text ?? ''; editing.value = true; }
+function startEdit() { fileMenu.value = false; draft.value = open.value?.text ?? ''; editing.value = true; }
 
 const save = () => work.run('docs', doSave, 'save');
 async function doSave() {
@@ -109,6 +147,7 @@ const remove = (path: string) => work.run('docs', async () => {
 const moved = ref<string | null>(null);
 async function moveToBacklog() {
   const doc = open.value;
+  fileMenu.value = false;
   if (!doc || acting.value) return;
   const ok = await confirmDialog({
     message: `Move ${doc.name} to the backlog? It becomes a backlog item for ${props.team.name} and is removed from the team's documents.`,
@@ -203,6 +242,7 @@ onMounted(() => void load(''));
       <button :disabled="acting" @click="naming = null">Cancel</button>
     </div>
     <p v-if="error" class="error" data-test="docs-error">{{ error }}</p>
+    <p v-if="note" class="muted small" data-test="docs-note">{{ note }}</p>
     <p v-if="moved" class="muted small" data-test="docs-moved">Moved to the backlog as
       <a href="#" data-test="docs-moved-link" @click.prevent="openBacklogItem(moved)">{{ moved }}</a></p>
     <div class="split" :class="{ reading: phone && fileShown }" data-test="docs-split">
@@ -233,24 +273,29 @@ onMounted(() => void load(''));
             <b class="vname">{{ open.name }}</b>
             <span class="muted small">{{ size(open.size) }}</span>
             <span class="grow" />
-            <template v-if="editable">
-              <template v-if="!editing">
-                <button v-change data-test="doc-move-to-backlog" title="Make this document a backlog item for the team and remove it from the documents"
-                  :disabled="busy || acting" :aria-busy="doing('backlog')" @click="moveToBacklog"><BusyLabel :busy="doing('backlog')" text="Moving…">Move to Backlog</BusyLabel></button>
-                <button data-test="doc-edit" @click="startEdit">Edit</button>
-              </template>
-              <template v-else>
-                <button class="primary" data-test="doc-save" :disabled="busy || acting" :aria-busy="doing('save')" @click="save"><BusyLabel :busy="doing('save')" text="Saving…">Save</BusyLabel></button>
-                <button :disabled="acting" @click="editing = false">Cancel</button>
-              </template>
+            <template v-if="editable && editing">
+              <button class="primary" data-test="doc-save" :disabled="busy || acting" :aria-busy="doing('save')" @click="save"><BusyLabel :busy="doing('save')" text="Saving…">Save</BusyLabel></button>
+              <button :disabled="acting" @click="editing = false">Cancel</button>
             </template>
+            <span v-else-if="editable || canOpenWith" class="file-menu" data-file-menu>
+              <button class="fbtn" data-test="doc-menu" title="File actions" aria-label="File actions" aria-haspopup="menu" :aria-expanded="fileMenu"
+                :disabled="busy || acting" :aria-busy="doing('backlog')" @click="fileMenu = !fileMenu"><BusyLabel :busy="doing('backlog')"><Icon name="menu" :size="18" /></BusyLabel></button>
+              <span v-show="fileMenu" class="fmenu" role="menu" data-test="doc-menu-items">
+                <button v-if="editable" role="menuitem" data-test="doc-edit" @click="startEdit">Edit</button>
+                <button v-if="isHtml" role="menuitem" data-test="doc-source" @click="fileMenu = false; source = !source">{{ source ? 'View formatted' : 'View source' }}</button>
+                <button v-if="canOpenWith" role="menuitem" data-test="doc-open-with" title="Open this file with the program this computer uses for it" @click="openWith">Open with default program</button>
+                <button v-if="editable" v-change role="menuitem" data-test="doc-move-to-backlog" title="Make this document a backlog item for the team and remove it from the documents"
+                  :disabled="busy || acting" @click="moveToBacklog">Move to Backlog</button>
+              </span>
+            </span>
           </header>
           <textarea v-if="editing" v-model="draft" class="editor vbody" data-test="doc-editor" spellcheck="false"></textarea>
           <div v-else-if="open.kind === 'markdown'" class="md vbody" v-html="rendered"></div>
+          <iframe v-else-if="isHtml && !source" class="html vbody" sandbox="" referrerpolicy="no-referrer" :srcdoc="htmlPage" :title="open.name" data-test="doc-html"></iframe>
           <pre v-else-if="open.kind === 'text'" class="text vbody">{{ open.text }}</pre>
           <img v-else-if="open.kind === 'image'" :src="open.dataUrl ?? ''" :alt="open.name" class="img vbody" />
-          <p v-else-if="open.kind === 'large'" class="muted">Too large to show here (over 2 MB). Open the folder to see it.</p>
-          <p v-else class="muted">This kind of file is not shown here. Open the folder to see it.</p>
+          <p v-else-if="open.kind === 'large'" class="muted">Too large to show here (over 2 MB). {{ canOpenWith ? 'Open it with its default program from the menu above.' : 'Open the folder to see it.' }}</p>
+          <p v-else class="muted">This kind of file is not shown here. {{ canOpenWith ? 'Open it with its default program from the menu above.' : 'Open the folder to see it.' }}</p>
         </template>
         <p v-else class="muted pick">Pick a file to read it.</p>
       </section>
@@ -285,6 +330,13 @@ onMounted(() => void load(''));
 .editor { width: 100%; min-height: 340px; font: 13px/1.45 ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 6px; padding: 8px; box-sizing: border-box; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; margin: 0; }
 .img { max-width: 100%; }
+.html { width: 100%; min-height: 340px; height: 52vh; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--paper); box-sizing: border-box; }
+.file-menu { position: relative; display: inline-flex; flex: none; }
+.fbtn { display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; }
+.fmenu { position: absolute; right: 0; top: 100%; z-index: 5; display: flex; flex-direction: column; min-width: 210px; padding: 4px; margin-top: 2px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px var(--shadow); }
+.fmenu button { text-align: left; border: 0; background: transparent; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+.fmenu button:hover:not(:disabled) { background: var(--hover); }
 .pick { margin-top: 40px; text-align: center; }
 /* fill (the Documents page): the browser is a column; the toolbar rows keep their height and the split takes the rest.
    The list scrolls on its own; in the preview the header row (name, size, Edit / Save / Cancel) stays on top and the
@@ -332,5 +384,8 @@ onMounted(() => void load(''));
   .files .name { min-height: 44px; }
   .mini { min-width: 44px; min-height: 44px; font-size: 15px; }
   .editor { min-height: 50vh; }
+  .html { height: 70vh; }
+  .fbtn { width: 44px; height: 44px; padding: 0; box-sizing: border-box; }
+  .fmenu button { min-height: 44px; }
 }
 </style>

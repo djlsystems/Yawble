@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { YawbleApi, TeamSummary } from '../../../shared/api';
 import { errorText } from '../api';
 import { useBusy } from '../busy';
-import { teamState } from '../teamState';
+import { memberCounts, teamState } from '../teamState';
 import { availableWidth, renderedWidth, tileSize } from '../teamTileSize';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
@@ -89,7 +89,7 @@ watch(phone, () => void fit());
         <RunningOutline v-if="teamState(t) === 'running'" :radius="11.5" />
         <button class="card-open" :data-test="`team-open-${t.name}`" @click="emit('open', t.id)">
           <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><TeamStateChip :team="t" data-test="team-state" /></span>
-          <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :fallback="`${t.members} agents · ${t.running} running · ${t.queued} queued`" />
+          <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :fallback="`${memberCounts(t)} · ${t.running} running · ${t.queued} queued`" />
         </button>
         <div class="card-actions" :class="{ normal: confirmDelete !== t.id }" data-test="card-actions">
           <template v-if="confirmDelete !== t.id">
@@ -126,7 +126,7 @@ watch(phone, () => void fit());
         <div class="team-card archived" data-test="archived-team-card">
           <button class="card-open" @click="emit('open', t.id)">
             <strong class="card-name" :title="t.name">{{ t.name }}</strong>
-            <span class="muted small">archived · {{ t.members }} agents</span>
+            <span class="muted small">archived · {{ memberCounts(t) }}</span>
           </button>
           <div class="card-actions" :class="{ normal: confirmDelete !== t.id }" data-test="card-actions">
             <template v-if="confirmDelete !== t.id">

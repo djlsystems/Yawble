@@ -39,7 +39,8 @@ import Icon from './components/Icon.vue';
 import LoadingNote from './components/LoadingNote.vue';
 import GitBanner from './components/GitBanner.vue';
 import LogsDialog from './components/LogsDialog.vue';
-import WorkflowsDialog from './components/workflows/WorkflowsDialog.vue';
+import ScriptsView from './scripts/ScriptsView.vue';
+import { scriptRequest } from './scripts/scripts';
 import UpdateBanner from './components/UpdateBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
@@ -166,7 +167,7 @@ const title = computed(() => {
   if (view.value === 'goals') return 'Goals';
   if (view.value === 'deliverables') return 'Deliverables';
   if (view.value === 'logs') return 'Logs';
-  if (view.value === 'workflows') return 'Workflows';
+  if (view.value === 'scripts') return 'Scripts';
   return view.value === 'board' ? 'Kanban board' : view.value === 'settings' ? 'Settings' : 'Monitor';
 });
 
@@ -228,6 +229,8 @@ function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number)
 // link). The page / the Backlog take the request as a prop.
 watch(deliverablesRequest, (r) => { if (!r) return; view.value = 'deliverables'; });
 watch(backlogRequest, (r) => { if (!r) return; view.value = 'backlog'; });
+// A script's tile on its team's page: the Scripts page opens with that script.
+watch(scriptRequest, (r) => { if (!r) return; view.value = 'scripts'; });
 /** The sidebar's Deliverables badge: how many are open, across the teams (an older core without deliverables.list: none). */
 const openDeliverables = ref<number | null>(null);
 async function loadOpenDeliverables() {
@@ -438,7 +441,7 @@ const menus = computed<Menu[]>(() => [
     ]),
     { separator: true },
     { id: 'go:concierge', label: 'Concierge' }, { id: 'go:teams', label: 'Teams' }, { id: 'go:goals', label: 'Goals' }, { id: 'go:deliverables', label: 'Deliverables' }, { id: 'go:backlog', label: 'Backlog' },
-    { id: 'go:board', label: 'Kanban board' }, { id: 'go:workflows', label: 'Workflows' }, { id: 'go:documents', label: 'Documents' }, { id: 'go:monitor', label: 'Monitor' }, { id: 'go:logs', label: 'Logs' },
+    { id: 'go:board', label: 'Kanban board' }, { id: 'go:scripts', label: 'Scripts' }, { id: 'go:documents', label: 'Documents' }, { id: 'go:monitor', label: 'Monitor' }, { id: 'go:logs', label: 'Logs' },
     ...(desktop ? [
       { separator: true } as const,
       { id: 'zoomIn', label: 'Zoom in', keys: `${mod}=` }, { id: 'zoomOut', label: 'Zoom out', keys: `${mod}-` }, { id: 'zoomReset', label: 'Actual size', keys: `${mod}0` },
@@ -586,7 +589,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       </div>
 
       <div class="content">
-      <div class="place">
+      <div id="app-place" class="place">
         <ConciergeView v-if="view === 'concierge'" :conversation-id="conversationId" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded"
           :default-cli="defaultCli" :focus-team-id="focusTeamId" :api="api" :draft="conciergeDraft" @drafted="conciergeDraft = null"
           @opened="conversationId = $event; loadConversations()" @changed="loadConversations" />
@@ -604,7 +607,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <GoalsView v-else-if="view === 'goals'" :api="api" :poll-ms="pollMs" />
         <DocumentsView v-else-if="view === 'documents'" :teams="teams" :archived="archivedTeams" :api="api" :loading="!overview && !error" />
         <LogsDialog v-else-if="view === 'logs'" page :api="api" />
-        <WorkflowsDialog v-else-if="view === 'workflows'" page :api="api" :teams="teams" />
+        <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" />
         <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
           @open-needs-you="focusTeamId = null; go('board')" />
         <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
@@ -673,7 +676,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 .own-bar.mac :deep(.brand .logo) { display: none; }
 .own-bar.mac.collapsed :deep(.rail) { padding-top: 34px; } /* the traffic lights sit over the rail's top */
 .content { flex: 1; min-height: 0; display: flex; }
-.place { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.place { flex: 1; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
 .teams-place { height: 100%; overflow: auto; padding: 4px 24px 24px; }
 .team-grid-wrap { max-width: none; }
 .small { font-size: 12.5px; }

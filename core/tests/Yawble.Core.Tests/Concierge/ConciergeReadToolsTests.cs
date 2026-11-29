@@ -155,7 +155,7 @@ public class ConciergeReadToolsTests : IDisposable
         var text = await Run(Tools(), "system_status");
         Assert.Contains("Run slots: 0 in use of", text);
         Assert.Contains("- alpha:", text);
-        Assert.Contains("2 agent(s)", text);
+        Assert.Contains("2 agents;", text);
         Assert.Contains("Open decisions: none.", text);
         Assert.Contains("Needs the person: 0 item(s)", text);
         Assert.Contains("Cloud Link: state connected", text);

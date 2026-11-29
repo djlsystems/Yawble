@@ -128,6 +128,8 @@ public class AuditClassificationTests
         "ops.backupNow",
         "ops.restore",
         "ops.setKeepDaily",
+        "policy.addTeamFolder",
+        "policy.removeTeamFolder",
         "policy.removeTeamHost",
         "policy.saveGlobal",
         "policy.saveLoosen",
@@ -138,9 +140,16 @@ public class AuditClassificationTests
         "skills.delete",
         "skills.restore",
         "skills.save",
-        // The workflow library, schemas, Test run and workflow members.
-        "schemas.import", "schemas.save", "workflows.delete", "workflows.import", "workflows.memberAdd", "workflows.memberResetVariable", "workflows.memberUpdate",
-        "workflows.save", "workflows.testRun", "workflows.setSettings", "workflows.cancelRun",
+        // Scripts: a new one, a saved version, a restore, a run from the editor, a stop, its settings, a delete, a copy
+        // for another team, one made from a file, and the answer to a Manager's proposal.
+        "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete",
+        "scripts.duplicate", "scripts.import", "scripts.proposalAnswer", "scripts.enable", "scripts.disable",
+        // Settings > Scripts: whether a script's tell may go to another team, and how many script runs go at once.
+        "scripts.setAppSettings",
+        // The code concierge: a message to it (a turn that edits the working files), a stop, an undo, and its agent.
+        "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
+        // A Debug run from the editor (its stop is scripts.stop; its steps and the breakpoints are not recorded).
+        "scripts.debugStart",
         "tasks.approve",
         "tasks.cancel",
         "tasks.decline",
@@ -182,7 +191,14 @@ public class AuditClassificationTests
     };
 
     /// <summary>Quoted dotted strings in a dispatch switch that are not calls (hosts in a lookup).</summary>
-    private static readonly HashSet<string> NotCalls = new(StringComparer.Ordinal) { "api.nuget.org", "registry.npmjs.org" };
+    private static readonly HashSet<string> NotCalls = new(StringComparer.Ordinal)
+    {
+        "api.nuget.org", "registry.npmjs.org",
+        // What a script run asks of its own gateway (Scripts/ScriptBus.cs, ScriptCalls.cs): not calls a person or a client makes.
+        "run.start", "saved.set", "call.poll", "integration.call", "hostTask.run", "heavyWork.begin", "heavyWork.end",
+        // ...and what a Debug run's helper asks of it.
+        "debug.start", "debug.paused", "debug.resumed", "debug.next", "debug.result", "debug.breakpoints",
+    };
 
     /// <summary>Every name the core's sources dispatch on: <c>"a.b" =&gt;</c> switch arms and <c>case "a.b":</c> labels.</summary>
     private static IReadOnlyList<string> DispatchedCalls()

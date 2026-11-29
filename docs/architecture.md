@@ -93,7 +93,8 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
 - Host tasks (`core/src/Yawble.Core/Tasks/`): definitions, approvals and `host_task_runs`. How to set up a project's
   release and deploy jobs as host tasks: [Release and deploy host tasks](host-tasks-release.md).
 - Backups: a daily automatic copy and on-demand backups in `<data>/backups/`; restore is staged and applied at the
-  next start.
+  next start. A folder in the data folder that the app does not use is moved at start, whole and unchanged, to
+  `<data>/backups/unused-<name>-<date>-<time>` (`Storage/LeftoverDataFolder.cs`); nothing in it is deleted.
 
 The app folder (`%LOCALAPPDATA%\Yawble`, `~/Library/Application Support/Yawble`, `~/.local/share/yawble`) holds
 `data/` (database, credentials fallback, logs, transcripts, backups), `teams/` (team repositories, member clones,
@@ -129,6 +130,10 @@ native library.
 - **Policy.** A global policy plus a per-member override. An override only tightens: hosts are intersected, timeouts
   and caps take the minimum, denials are a union, grants must lie inside the grantable roots. Only a separate
   **loosen** block widens, and saving it needs a confirmation that matches the exact list of what it loosens.
+  Two per-team lists are applied to every member of the team as the loosen block is: the team's network allow list
+  (`team_network_allows`) and the team's folder list (`team_folders`, read-only or read-write folders outside the
+  members' own; [folder-asks.md](folder-asks.md)). Each entry is checked against every member before it is written,
+  and a member hired later has both lists from its first run. A denial still wins over a team folder.
 - **Floor rules** nobody can loosen: no model-vendor API or sign-in host, no `*.yawble.internal`, no IP literals, no
   wildcard other than one domain allow (below), no grant that equals, contains or lies inside an implicit denial or the
   app folder.
@@ -264,6 +269,38 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
 - After a run, a CLI credential file that is not the expected placeholder for that run is deleted and recorded as a
   guardrail event.
 - Credential failures come from the gateway log, not the exit code, so the card shows the real reason.
+
+## Scripts
+
+- **On disk.** A script is `data/scripts/<team id>/<key>/`, a git repository the core alone makes and uses (no
+  remote). The working files are what the editor writes; a Save is a commit whose author is the saver (`person`,
+  `cloud`), and `scripts.saved_commit` is the version a trigger or a tell runs. The `scripts` table is an index of
+  the folders; `script_runs`, `script_saved` and `script_tells` hold the runs with the last 256 KB of their output,
+  the saved values, and each run's waiting tells.
+- **A run is a launch.** `ScriptRunner` exports the version, and `ScriptLaunch` rides the launcher's probe path: the
+  script member's own layout, effective policy, gateway, run token and compiled request, with only the command line
+  swapped for `node <main>` on a copy of the files in the member's workspace (`.yawble-script/<run key>/`, removed
+  after the run). The `yawble` module is copied to `node_modules/yawble` beside them. The launch has its own wall
+  clock (30 days) in place of the agents' limit, and no idle watchdog.
+- **The module's calls.** The module posts JSON-RPC to `bus.yawble.internal/mcp` through the run's proxy with the run
+  token; `ScriptBus` is that run's bus endpoint. Who is calling is the run, never an argument. A call that waits (a
+  tell with `wait`) is answered `pending` and polled, so no request stays open.
+- **The bus's seams.** A script's member is a member of kind `script`. The bus hands a trigger's fire aimed at one
+  to the script runner (`IScriptMemberHost`), and `ScriptDispatchRunner` hands it a tell to one
+  (`IScriptMemberRuns`); every other member's run goes to the sandbox launcher.
+- **The code concierge.** A script's chat with an agent (`ScriptCodeConcierge`, `scripts.code*`). A turn is one
+  headless launch through the same launcher, as the member `s-<script id>` of the Concierge's pseudo-team
+  `_concierge`, under the Concierge's policy, with no bus run and no tools (`bus.yawble.internal` answers 404). The run
+  is never granted the script's folder, which lies under `data/` and is denied to every run. Before a turn the core
+  copies the working files (no `.git`, no links) into that member's own `repo/` folder, the run's working directory,
+  and writes the `scripts` skill and the last designer run's output into its `home/code-concierge/`. After the run,
+  `ScriptWorkingCopy.Apply` compares the copy with the files as they were given and writes only the differences into
+  the script through `ScriptFolders`' path rules (inside the folder, no `.git`, no link, 1 MB a file, 500 files; a folder is listed and copied whole, and refused past 20,000 files and folders together); what
+  the rules refuse is left out and named in the chat. The working files as they were just before a turn's changes
+  landed are kept in `data/scripts/.code/<team id>/<key>/undo`, outside the script's repository, for Undo of the
+  latest turn; Undo is refused once `scripts.saved_commit` has moved. While a turn runs, the calls that change the
+  script's files are refused. The chat is `script_code_messages`, deleted with its script; the picked agent is
+  `scripts.code_agent`. The turn streams as `scripts.codeTurn` pushes.
 
 ## Team repositories and git
 

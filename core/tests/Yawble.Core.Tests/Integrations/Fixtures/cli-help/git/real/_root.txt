@@ -36,7 +36,7 @@ grow, mark and tweak your common history
    switch     Switch branches
    tag        Create, list, delete or verify tags
 
-collaborate (see also: git help workflows)
+collaborate (see also: git help everyday)
    fetch      Download objects and refs from another repository
    pull       Fetch from and integrate with another repository or a local branch
    push       Update remote refs along with associated objects

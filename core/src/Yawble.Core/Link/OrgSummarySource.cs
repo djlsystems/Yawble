@@ -32,15 +32,17 @@ public sealed class AppOrgSummarySource(
         var teams = new List<OrgTeam>();
         var deliverables = new List<OrgDeliverable>();
         var asks = new List<OrgAsk>();
+        // A script is a member of its team, not an agent: it is left out of the team's agents and counted as a script.
+        var scriptMembers = await bus.ScriptMemberIdsAsync(ct).ConfigureAwait(false);
         foreach (var t in await bus.TeamsAsync(ct).ConfigureAwait(false))
         {
             var cards = await bus.AgentCardsAsync(t.Id, ct).ConfigureAwait(false);
-            teams.Add(new OrgTeam(t.Name, t.Paused, t.Archived, cards.Select(c => new OrgAgent(c.Member.Name, Role(c.Member), c.State,
+            teams.Add(new OrgTeam(t.Name, t.Paused, t.Archived, cards.Where(c => !scriptMembers.Contains(c.Member.Id)).Select(c => new OrgAgent(c.Member.Name, Role(c.Member), c.State,
                 // A run the person stopped is reported as stopped, never as failed.
                 c.LastRunFailed, c.State == "running" ? Doing(t.Name, c) : null,
                 c.State == "running" ? ParseTime(c.RunStartedAt) : null, c.LastRunStopped,
                 // The card's state already says why work waits; waitsFor goes with waits-for-run only.
-                c.State == Bus.WaitStates.WaitsForRun ? c.WaitsFor : null)).ToList(), t.DeliverableExpiryDays, t.Waiting));
+                c.State == Bus.WaitStates.WaitsForRun ? c.WaitsFor : null)).ToList(), t.DeliverableExpiryDays, t.Waiting, t.Scripts));
 
             var decisions = await bus.OpenDecisionsAsync(t.Name, ct).ConfigureAwait(false);
             asks.AddRange(decisions.Select(d => new OrgAsk("decision", t.Name, Field(d, "question") ?? Field(d, "text") ?? "a decision")));

@@ -25,6 +25,16 @@ public sealed partial class BusStore
         return list;
     }
 
+    /// <summary>The members that are a script's (members.kind), every team's.</summary>
+    public IReadOnlySet<long> ScriptMemberIds()
+    {
+        using var cmd = Command("SELECT id FROM members WHERE kind = 'script';");
+        using var r = cmd.ExecuteReader();
+        var set = new HashSet<long>();
+        while (r.Read()) set.Add(r.GetInt64(0));
+        return set;
+    }
+
     // ---- team actions (0016) ----
 
     /// <summary>Teams that take no new runs: paused or archived.</summary>

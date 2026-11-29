@@ -659,10 +659,23 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 CheckRememberScope(scope);
                 if (ApiRememberProblem(api, action) is { } problem) throw new ArgumentException(problem);
             }
+            // A script's request is answered to its waiting call. One whose run is gone has nothing to answer: it is withdrawn, not run.
+            var scriptCall = ScriptWaiter(id);
+            if (scriptCall is null && IsScriptAsk(ask))
+            {
+                WithdrawScriptAsk(ask, ScriptRunEnded);
+                throw new ArgumentException($"request {id} is not waiting any more: {ScriptRunEnded}");
+            }
             if (Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
                 ("$by", who.User), ("$now", Now()), ("$id", id)) == 0)
                 throw new ArgumentException($"request {id} is not waiting");
             var remembered = decision is not null && api is not null ? RememberAfterApproval(() => Discover.RememberApi(api.Name, scope, action, decision)) : null;
+            if (scriptCall is not null)
+            {
+                // The script's own call sends the request and gets the result; nobody is told.
+                scriptCall.TrySetResult(new ScriptAskAnswer(true, null, who));
+                return new JsonObject { ["ok"] = true, ["started"] = true, ["remembered"] = remembered };
+            }
             // The decision is recorded; the request is sent in the background on the app's lifetime (never the RPC's token), so the
             // person's click returns at once and a closed window cannot leave the agent unwoken.
             _ = RunApprovedApiInBackgroundAsync(ask, RememberedText(decision, remembered, all), who);
@@ -751,6 +764,12 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         Exec("UPDATE integration_asks SET state = 'declined', decided_by = $by, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
             ("$by", who.User), ("$now", Now()), ("$note", note), ("$id", id));
         LogFor(ask, "declined", null, who);
+        if (ScriptWaiter(id) is { } scriptCall)
+        {
+            // A script's call fails with the person's note; nobody is told.
+            scriptCall.TrySetResult(new ScriptAskAnswer(false, note, who));
+            return new JsonObject { ["ok"] = true, ["remembered"] = remembered };
+        }
         var what = mcp || isApi ? $"to {ask.Integration[4..]}'s {ask.Args[0]}" : $"`{ask.Integration} {CliRules.Join(ask.Args)}`";
         await Tell(ask, $"The person declined your call {what} (request {id}){RememberedText(Decisions.Deny, remembered, all)}" +
             (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try it another way; carry on without it or say what you need.", ct);
@@ -759,6 +778,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
 
     private async Task Tell(AskRow ask, string text, CancellationToken ct)
     {
+        if (IsScriptAsk(ask)) return; // a tell to a script's member would start the script: its own call has the answer
         var slash = ask.Member.IndexOf('/');
         try { await bus.PersonTellAsync(ask.Member[..slash], ask.Member[(slash + 1)..], text, ask.CausationSeq, ct); }
         catch (BusRefusal) { /* the member or team is gone or archived: the decision is still recorded */ }
