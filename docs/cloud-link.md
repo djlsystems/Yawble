@@ -32,7 +32,8 @@ and who is viewing.
 - The site relays each viewer's calls over that connection. The app answers them with the same handlers as the
   desktop window, after the checks below.
 - While someone is viewing, the app sends its live updates (terminal output, state changes) up the same connection.
-  Each one says the least access a viewer needs to receive it (below).
+  Each one says the least access a viewer needs to receive it (below). A terminal's output goes up only for the
+  terminals a viewer has opened, until nobody is viewing.
 - The computer's id and secret from pairing are kept in the app's data folder. They are never shown.
 - When the connection drops, the app reconnects on its own, waiting a little longer each time (up to 30 seconds).
   The status reads **Not connected (retrying)** meanwhile.

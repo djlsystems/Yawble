@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, session, shell, type WebContents } from 'electron';
 import { placeWindow, WindowStateFile, type Display, type Rect } from './window-state';
 import { wheelZoom, zoom } from './zoom';
 import { spawn, spawnSync } from 'node:child_process';
@@ -16,6 +16,7 @@ import { CoreClient } from './core-client';
 import { DataFolderInUseError, locateCore, locateInstallDir, startCore, type RunningCore } from './core-process';
 import { inUseDialog, removedDialog, type LifetimeDialog } from './lifetime-dialogs';
 import { WebsiteBridge, type PageWindow, type WindowFactory } from './website-host';
+import { channelOf, TERMINAL_ATTACH, TERMINAL_DETACH, TerminalSubscriptions } from './terminal-subscriptions';
 import { ThemeFile, TitleBars, TITLE_BAR, windowBackground } from './title-bar';
 
 // Electron main: thin. It starts the core, relays the renderer's calls over IPC, forwards the
@@ -128,6 +129,26 @@ const websiteWindow: WindowFactory = ({ partition, show, title }) => {
   return page;
 };
 
+// Which window shows which terminal channels: a terminal's output is sent to those windows only.
+const terminalShown = new TerminalSubscriptions();
+const terminalWatched = new WeakSet<WebContents>();
+
+/** The core stops sending these channels' output on the app's connection: no window shows them. */
+function stopTerminalOutput(channels: string[]): void {
+  for (const channel of channels) void client?.call(TERMINAL_DETACH, { channel }).catch(() => { /* the core is gone or starting again */ });
+}
+
+/** Once per page host: when it closes, dies or loads its page again, it shows no terminal. */
+function watchTerminalsOf(wc: WebContents): void {
+  if (terminalWatched.has(wc)) return;
+  terminalWatched.add(wc);
+  const id = wc.id;
+  const gone = () => stopTerminalOutput(terminalShown.clear(id));
+  wc.on('did-navigate', gone); // a reload: the new page attaches again
+  wc.on('render-process-gone', gone);
+  wc.on('destroyed', gone);
+}
+
 let websiteBridge: WebsiteBridge | null = null;
 function startWebsiteBridge(address: string, token: string): void {
   websiteBridge?.stop();
@@ -150,11 +171,13 @@ function startAndAttach(): Promise<CoreClient> {
   const p = connectCore().then((c) => {
     client = c;
     if (core) startWebsiteBridge(core.address, core.token); // a restarted core gets a new address and token
-    // Pushes go to every window; each page keeps only its own channel.
+    // Pushes go to every window, except a terminal's output: that goes to the windows that show its channel.
     c.onEvent((event) => {
       const removed = removedDialog(event); // the core's removal watch: uninstalled, or its data removed
       if (removed) void showAndQuit(removed);
-      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && !websiteWindows.has(win)) win.webContents.send(Channels.event, event);
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !websiteWindows.has(win) && terminalShown.wants(win.webContents.id, event)) win.webContents.send(Channels.event, event);
+      }
     });
     return c;
   });
@@ -345,9 +368,19 @@ app.whenReady().then(async () => {
   };
   ipcMain.handle(Channels.getInfo, async () => (await requireClient()).call('core.getInfo'));
   ipcMain.handle(Channels.getAvailableBackends, async () => (await requireClient()).call('sandbox.getAvailableBackends'));
-  ipcMain.handle(Channels.call, async (_e, method: unknown, params: unknown) => {
+  ipcMain.handle(Channels.call, async (e, method: unknown, params: unknown) => {
     if (!isUiMethod(method)) throw new Error(`not a method the window may call: ${String(method)}`);
     const args = params && typeof params === 'object' && !Array.isArray(params) ? (params as Record<string, unknown>) : undefined;
+    // A terminal's output goes to the windows that show it: noted here, before the call leaves, so the page misses
+    // nothing printed after the replay it is about to read.
+    const channel = channelOf(args);
+    if (method === TERMINAL_ATTACH && channel) {
+      watchTerminalsOf(e.sender);
+      terminalShown.attach(e.sender.id, channel);
+    } else if (method === TERMINAL_DETACH) {
+      // The core hears of it only when no window shows the channel any more (one connection serves every window).
+      if (!channel || !terminalShown.detach(e.sender.id, channel)) return { ok: true };
+    }
     return (await requireClient()).call(method, args);
   });
   // The traffic lights (macOS) are not drawn over the page; TitleBars leaves them alone.
