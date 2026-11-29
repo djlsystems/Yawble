@@ -285,6 +285,10 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'core.getInfo': (_p, access) => ({ product: 'Yawble', version: '0.0.0+dev.fake', platform: 'win32', os: 'Windows (fake)', dotnet: '10', pid: 1, sandbox: { backend: 'fake' }, schema: [], hostChecks: [], remoteAccess: access }),
   'sandbox.getAvailableBackends': () => [],
   'teams.list': () => teamList(),
+  // The scripts of the app (Team settings > Scripts lists them; the Scripts page's own spec gives its own) and the
+  // integrations a script's form offers.
+  'scripts.list': () => [],
+  'scripts.integrations': () => [],
   'app.overview': () => ({ ...(alerts ? { alerts } : {}), slots: { running: 1, limit: 4, queued: 1 }, teams: teamList(), needsYou: 4, networkAsks: 1, toolAsks: 1, heavy: { limit: 1, holders: [{ team: 'payments', member: 'DeveloperAda', what: 'full test suite', since: iso(2) }], queue: [] } }),
   'app.version': () => ({ version: '0.0.0+dev.fake', commit: 'fake', dirty: false, released: false, cloudVersion: null }),
   'link.status': () => ({ state: 'connected', url: 'https://cloud.example.invalid/', viewers: ['kofi@example.invalid'], code: null, codeExpiresAt: null, instanceId: 'i1', instanceName: 'fake' }),
