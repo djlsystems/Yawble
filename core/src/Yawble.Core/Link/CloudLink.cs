@@ -561,7 +561,8 @@ public sealed class CloudLink : IAsyncDisposable
             try { await send(reply).ConfigureAwait(false); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
             return;
         }
-        if ((call["session"] as JsonValue)?.TryGetValue<string>(out var session) == true) _sessionAccess[session] = access;
+        var session = (call["session"] as JsonValue)?.TryGetValue<string>(out var named) == true ? named : null;
+        if (session is not null) _sessionAccess[session] = access;
         bool allowHost, showCode;
         lock (_lock)
         {
@@ -585,7 +586,7 @@ public sealed class CloudLink : IAsyncDisposable
             {
                 parameters?.Parent?.AsObject().Remove("params");
                 // The call runs as this viewer: what it records says the cloud, and who.
-                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access));
+                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access, session));
                 var result = await _dispatch(method, parameters, ct).ConfigureAwait(false);
                 // The remote view learns its access from the app info it already asks for (the window never sees this field).
                 if (method == "core.getInfo" && result is JsonObject info) info["remoteAccess"] = access;
