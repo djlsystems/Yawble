@@ -93,8 +93,10 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   AES-256-GCM by `Teams/TeamEnvVault.cs`). The key is one entry in the credential store (`team-env.key`). Values found
   unencrypted are encrypted at each start. Without the key a value reads as unset: no run gets it, and Team settings >
   Environment asks for it again.
-- Host tasks (`core/src/Yawble.Core/Tasks/`): definitions, approvals and `host_task_runs`. How to set up a project's
-  release and deploy jobs as host tasks: [Release and deploy host tasks](host-tasks-release.md).
+- Programs agents may run (`core/src/Yawble.Core/Tasks/`): each team's list (`host_tasks`), what **Always allow**
+  remembers (`host_task_approvals`) and the runs (`host_task_runs`). A request of the Concierge or a Manager
+  (`program_request`) makes an entry that allows nothing until the person answers. Release and deploy jobs:
+  [Release and deploy programs](host-tasks-release.md).
 - Backups: a daily automatic copy and on-demand backups in `<data>/backups/`; restore is staged and applied at the
   next start. A folder in the data folder that the app does not use is moved at start, whole and unchanged, to
   `<data>/backups/unused-<name>-<date>-<time>` (`Storage/LeftoverDataFolder.cs`); nothing in it is deleted.

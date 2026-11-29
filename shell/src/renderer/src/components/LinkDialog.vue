@@ -215,7 +215,7 @@ const phase = computed((): { key: string; text: string; detail: string } => {
               @change="run('link.setAllowHostTerminals', { allow: ($event.target as HTMLInputElement).checked })" />
             <span>Allow host terminals from the site <span class="muted small">(a shell on this computer, outside any sandbox; used to sign in to agent CLIs remotely)</span></span>
           </label>
-          <p class="muted small">Remote viewers can do what you can do in this window, except change this link, enter credentials and, unless host terminals are allowed, add MCP servers or define host tasks.
+          <p class="muted small">Remote viewers can do what you can do in this window, except change this link, enter credentials and, unless host terminals are allowed, add MCP servers, set up a program agents may run, or allow one an agent asked for the first time.
             What they change is recorded in the Cloud Link audit log in the app's data folder.</p>
           <div class="row">
             <button class="danger" data-test="link-forget" :disabled="busy" @click="run('link.forget')"><BusyLabel :busy="doing === 'link.forget'" text="Detaching…">Detach this computer</BusyLabel></button>

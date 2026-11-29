@@ -18,7 +18,10 @@ public sealed record EnvBinding(string Name, string ConnectionId, string Field, 
     public string Shown => $"{Name} ← Connection '{ConnectionName}' ({Field})";
 }
 
-/// <summary>What the person defines. Nothing in it ever comes from an agent.</summary>
+/// <summary>
+/// One program a team may have run on this computer: what the person set up by hand, or what the Concierge or the team's
+/// Manager asked for and the person saw on the request before allowing it.
+/// </summary>
 public sealed record HostTaskDef(
     string Name, string Repo, string Program, IReadOnlyList<string> Args, string Workdir, int TimeoutSeconds,
     IReadOnlyList<string> EnvNames, IReadOnlyList<string> Watch, string PinMode = PinModes.Files, bool CommandLineOnly = false)
@@ -32,6 +35,12 @@ public sealed record HostTaskDef(
     /// <summary>How to check the result after a run (JSON checkAfter: a health URL, a page); null when not given. Not pinned.</summary>
     public string? CheckAfter { get; init; }
 
+    /// <summary>
+    /// Where it runs when that is a folder of the team outside every repository: the folder's full path (JSON folder).
+    /// Null: it runs in <see cref="Workdir"/> of the repository <see cref="Repo"/>.
+    /// </summary>
+    public string? Folder { get; init; }
+
     public static HostTaskDef Make(string name, string program, IEnumerable<string>? args = null, string repo = "main", string workdir = ".",
         int timeoutSeconds = 600, IEnumerable<string>? envNames = null, IEnumerable<string>? watch = null, string pinMode = PinModes.Files,
         bool commandLineOnly = false, IEnumerable<EnvBinding>? envFromConnections = null, string? description = null, string? checkAfter = null) =>
@@ -43,7 +52,41 @@ public sealed record HostTaskDef(
         };
 }
 
-public sealed record HostTask(long Id, long TeamId, HostTaskDef Def, string UpdatedAt, string? UpdatedBy);
+public static class TaskOrigins
+{
+    public const string Person = "person", Request = "request";
+}
+
+public sealed record HostTask(long Id, long TeamId, HostTaskDef Def, string UpdatedAt, string? UpdatedBy)
+{
+    /// <summary>Who made the entry: the person by hand (<see cref="TaskOrigins.Person"/>) or a request (<see cref="TaskOrigins.Request"/>).</summary>
+    public string Origin { get; init; } = TaskOrigins.Person;
+
+    /// <summary>Who asked for it (a requester key such as "Team/Manager" or "_concierge/&lt;conversation&gt;"), for an entry a request made.</summary>
+    public string? AskedBy { get; init; }
+
+    /// <summary>The asker's sentence on why, for an entry a request made.</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>False while a request's entry waits for the person's first answer: nothing is allowed yet.</summary>
+    public bool Allowed { get; init; } = true;
+
+    /// <summary>True when the person set the entry up, or allowed it, on this computer itself (not over the Cloud Link).</summary>
+    public bool Confirmed { get; init; } = true;
+}
+
+/// <summary>
+/// What the Concierge or a Manager asks to have run: a program and its arguments as a list (never a shell line), where
+/// (a repository of the team and a folder inside it, or the full path of one of the team's folders), and one sentence on why.
+/// </summary>
+public sealed record ProgramRequest(string Program, IReadOnlyList<string> Args, string? Repo, string? Folder, string Reason)
+{
+    public string? Name { get; init; }
+    public int? TimeoutSeconds { get; init; }
+
+    /// <summary>A secret the program needs: the Connection (its name or number), the field, and the variable it arrives in. Never a value.</summary>
+    public (string Connection, string Field, string Env)? Secret { get; init; }
+}
 
 public sealed record ApprovalRow(long TaskId, string DefinitionHash, string FilesHash, string DefinitionJson, string FilesJson, string CommitSha,
     string? ApprovedBy, string? Via, string ApprovedAt);
@@ -98,7 +141,13 @@ public static partial class HostTaskRules
     public static void Validate(HostTaskDef d)
     {
         if (!NameShape().IsMatch(d.Name)) throw new ArgumentException("the name is 1-40 characters of a-z, 0-9, '.', '_' or '-', starting with a letter or digit");
-        if (string.IsNullOrWhiteSpace(d.Repo)) throw new ArgumentException("which repository?");
+        if (d.Folder is null && string.IsNullOrWhiteSpace(d.Repo)) throw new ArgumentException("which repository?");
+        if (d.Folder is not null)
+        {
+            if (!Path.IsPathFullyQualified(d.Folder)) throw new ArgumentException("the folder is a full path");
+            if (d.PinMode != PinModes.Files) throw new ArgumentException("a program that runs outside a repository is pinned by its files");
+            if (d.Watch.Count > 0) throw new ArgumentException("extra files to watch are files of a repository; this program runs outside one");
+        }
         if (string.IsNullOrWhiteSpace(d.Program)) throw new ArgumentException("which program?");
         if (d.TimeoutSeconds is < MinTimeoutSeconds or > MaxTimeoutSeconds)
             throw new ArgumentException($"the time limit is {MinTimeoutSeconds} to {MaxTimeoutSeconds} seconds; there is no 'no limit'");
@@ -124,7 +173,7 @@ public static partial class HostTaskRules
         if (d.Description is { Length: > MaxTextLength }) throw new ArgumentException($"the description is at most {MaxTextLength} characters");
         if (d.CheckAfter is { Length: > MaxTextLength }) throw new ArgumentException($"'check after' is at most {MaxTextLength} characters");
         if ((d.Description ?? "").Contains('\0') || (d.CheckAfter ?? "").Contains('\0')) throw new ArgumentException("the description or 'check after' holds a NUL");
-        if (!IsInsideRelative(d.Workdir)) throw new ArgumentException("the working folder must be a relative path inside the repository");
+        if (d.Folder is null && !IsInsideRelative(d.Workdir)) throw new ArgumentException("the working folder must be a relative path inside the repository");
         foreach (var w in d.Watch)
             if (!IsInsideRelative(w.Replace('*', 'x').Replace('?', 'x'))) throw new ArgumentException($"watch path '{w}' must be relative and inside the repository");
         var program = Path.GetFileNameWithoutExtension(d.Program.Replace('\\', '/').Split('/')[^1]);

@@ -49,7 +49,7 @@ public sealed class ConciergeTools(
     /// </summary>
     public static readonly IReadOnlyList<string> Acting =
         ["tell", "answer", "team_create", "team_pause", "team_resume", "deliverable_nudge", "deliverable_close", "deliverable_extend", "backlog_add", "team_repo_add", "team_repo_remove", "backup_now",
-         ConciergeHostTasks.RunTool, .. GoalTools.Acting, .. ScriptChatTools.Acting];
+         ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. GoalTools.Acting, .. ScriptChatTools.Acting];
 
     /// <summary>
     /// The tools here only for the person at this computer (as <see cref="ConciergeActions.LocalOnly"/>): a new team or
@@ -58,7 +58,7 @@ public sealed class ConciergeTools(
     /// script tools only read.
     /// </summary>
     public static readonly IReadOnlyList<string> LocalOnly =
-        ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, .. ScriptChatTools.Acting];
+        ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. ScriptChatTools.Acting];
 
     public static readonly IReadOnlyList<string> ToolNames =
         ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", "team_create", "notes_read", "notes_write",
@@ -191,6 +191,7 @@ public sealed class ConciergeTools(
                 ConciergeHostTasks.ListTool => await HostTaskListAsync(args, ct),
                 ConciergeHostTasks.RunTool => await HostTaskRunAsync(args, ct),
                 ConciergeHostTasks.StatusTool => await HostTaskStatusAsync(args, ct),
+                ConciergeHostTasks.RequestTool => await ProgramRequestAsync(args, ct),
                 _ when GoalTools.Handles(name) => await GoalToolAsync(name, args, ct),
                 _ when ScriptChatTools.Handles(name) => await ScriptToolAsync(name, args, ct),
                 _ when ConciergeReadTools.Handles(name) => await _read.CallAsync(name, args, ct),
@@ -235,7 +236,7 @@ public sealed class ConciergeTools(
     }
 
     private ConciergeHostTasks HostTasks() =>
-        actions?.HostTasks ?? throw new ArgumentException("host tasks are not available on this computer (no team repositories yet)");
+        actions?.HostTasks ?? throw new ArgumentException("running a program for a team is not available on this computer (no team repositories yet)");
 
     private async Task<string> HostTaskListAsync(JsonObject args, CancellationToken ct)
     {
@@ -249,6 +250,13 @@ public sealed class ConciergeTools(
         var tasks = HostTasks();
         var team = await TeamAsync(Required(args, "team"), ct);
         return await tasks.RunAsync(team.Id, team.Name, args, _turn, ct);
+    }
+
+    private async Task<string> ProgramRequestAsync(JsonObject args, CancellationToken ct)
+    {
+        var tasks = HostTasks();
+        var team = await TeamAsync(Required(args, "team"), ct);
+        return await tasks.RequestAsync(team.Id, team.Name, args, _turn, ct);
     }
 
     private async Task<string> HostTaskStatusAsync(JsonObject args, CancellationToken ct)

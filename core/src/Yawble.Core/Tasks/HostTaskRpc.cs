@@ -8,9 +8,10 @@ namespace Yawble.Core.Tasks;
 
 /// <summary>
 /// The two surfaces of host tasks. The person's: <c>tasks.*</c> RPCs, which only the person's
-/// window or an authenticated Cloud Link viewer may call - an agent, the Concierge, a trigger or the host itself is refused
-/// (the Concierge only drafts; the dialog is the control). The agent's: exactly two tools, <c>task_list</c> and
-/// <c>task_run(name, reason)</c>, offered to a team that has at least one task.
+/// window or an authenticated Cloud Link viewer may call - an agent, the Concierge, a trigger or the host itself is refused.
+/// The agent's: <c>program_request</c>, with which a team's Manager asks the person to let a program run (a member is
+/// told to ask its Manager), and, for a team whose list holds at least one program, <c>task_list</c> and
+/// <c>task_run(name, reason)</c>, which run one by its name.
 /// </summary>
 public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<string>> repoNames)
 {
@@ -23,7 +24,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     /// <summary>Null when the current actor may write host tasks; otherwise why not.</summary>
     public static string? WriteRefusal(Actor? actor) =>
         actor is { Via: Actor.App or Actor.Cloud } ? null
-            : $"host tasks can only be defined, approved and run by the person (through the app's window), not by {(actor?.Via is { } via ? "an actor of kind '" + via + "'" : "an unidentified caller")}";
+            : $"a program agents may run is set up, allowed and run only by the person (through the app's window), not by {(actor?.Via is { } via ? "an actor of kind '" + via + "'" : "an unidentified caller")}";
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
@@ -81,7 +82,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             list.Select(b => (b.Name, b.ConnectionId, b.Field)).OrderBy(k => k.Name, StringComparer.Ordinal);
         return Keys(def.EnvFromConnections).SequenceEqual(Keys(existing?.EnvFromConnections ?? []))
             ? null
-            : "a host task's environment from a Connection can only be defined or changed on the computer itself";
+            : "a secret a program takes from a Connection can only be set or changed on the computer itself";
     }
 
     private async Task<JsonNode> SaveAsync(long teamId, HostTaskDef def, CancellationToken ct)
@@ -125,6 +126,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             list.Add(new JsonObject
             {
                 ["id"] = t.Id, ["def"] = DefJson(t.Def), ["commandLine"] = CommandLine(t.Def),
+                // Who made the entry (the person, or a request: who asked and why), and whether the person allowed it yet.
+                ["origin"] = t.Origin, ["askedBy"] = t.AskedBy, ["reason"] = t.Reason, ["allowed"] = t.Allowed,
                 ["envFromConnectionsShown"] = Arr(t.Def.EnvFromConnections.Select(b => b.Shown)),
                 ["approval"] = await tasks.ApprovalStateAsync(t, ct),
                 ["approvedAt"] = approval?.ApprovedAt, ["approvedCommit"] = approval?.CommitSha, ["approvedBy"] = approval?.ApprovedBy,
@@ -146,7 +149,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     {
         ["name"] = d.Name, ["repo"] = d.Repo, ["program"] = d.Program, ["args"] = Arr(d.Args), ["workdir"] = d.Workdir, ["timeoutSeconds"] = d.TimeoutSeconds,
         ["envNames"] = Arr(d.EnvNames), ["watch"] = Arr(d.Watch), ["pinMode"] = d.PinMode, ["commandLineOnly"] = d.CommandLineOnly,
-        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter,
+        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder,
         ["envFromConnections"] = new JsonArray(d.EnvFromConnections.Select(b => (JsonNode?)new JsonObject
         {
             ["name"] = b.Name, ["connectionId"] = b.ConnectionId, ["field"] = b.Field, ["connectionName"] = b.ConnectionName,
@@ -183,21 +186,47 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         return new JsonObject
         {
             ["id"] = a.Id, ["at"] = a.At, ["integration"] = "task:" + a.TaskName, ["task"] = true, ["taskName"] = a.TaskName, ["teamId"] = a.TeamId, ["member"] = a.Member,
+            ["team"] = tasks.Store.TeamName(a.TeamId), ["asker"] = AskerKind(a.Member, detail),
             ["command"] = $"task {a.TaskName}", ["reason"] = a.Reason, ["deliverable"] = a.Deliverable, ["commit"] = a.CommitSha, ["detail"] = detail,
         };
+    }
+
+    /// <summary>
+    /// Who asks, for the card's first line: "concierge", "companion", "manager", "script" or "member". A request says it
+    /// itself (its detail); one that does not is read from the requester's key.
+    /// </summary>
+    public static string AskerKind(string member, JsonNode? detail) =>
+        detail?["asker"] is JsonValue v && v.TryGetValue<string>(out var said) && said.Length > 0 ? said
+        : member.StartsWith("_concierge", StringComparison.Ordinal) ? "concierge"
+        : member.StartsWith("_companion", StringComparison.Ordinal) ? "companion"
+        : "member";
+
+    /// <summary>The bell's line for a waiting request: the program's file name and its arguments, as one line.</summary>
+    public static string AskTitle(TaskAskRow a)
+    {
+        try
+        {
+            if (a.DetailJson is not null && JsonNode.Parse(a.DetailJson) is JsonObject d && d["program"]?.GetValue<string>() is { Length: > 0 } program)
+            {
+                var words = new[] { Path.GetFileName(program) }.Concat((d["args"] as JsonArray ?? []).Select(x => x?.GetValue<string>() ?? ""));
+                return string.Join(' ', words.Select(w => w.Contains(' ') ? $"\"{w}\"" : w));
+            }
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { }
+        return a.TaskName;
     }
 
     private static HostTaskDef Def(JsonObject? p)
     {
         var d = p?["def"] as JsonObject ?? throw new ArgumentException("def is required");
         static string[] List(JsonNode? n) => n is JsonArray a ? a.Select(x => x?.GetValue<string>() ?? "").ToArray() : [];
-        return new HostTaskDef(d["name"]?.GetValue<string>()?.Trim() ?? "", d["repo"]?.GetValue<string>()?.Trim() ?? "main", d["program"]?.GetValue<string>()?.Trim() ?? "",
+        return new HostTaskDef(d["name"]?.GetValue<string>()?.Trim() ?? "", d["repo"]?.GetValue<string>()?.Trim() ?? (OptText(d, "folder") is null ? "main" : ""), d["program"]?.GetValue<string>()?.Trim() ?? "",
             List(d["args"]), d["workdir"]?.GetValue<string>()?.Trim() is { Length: > 0 } w ? w : ".", (int)(Opt(d, "timeoutSeconds") ?? 600),
             List(d["envNames"]).Select(s => s.Trim()).Where(s => s.Length > 0).ToArray(), List(d["watch"]).Select(s => s.Trim()).Where(s => s.Length > 0).ToArray(),
             d["pinMode"]?.GetValue<string>() ?? PinModes.Files, d["commandLineOnly"]?.GetValue<bool>() ?? false)
         {
             EnvFromConnections = Bindings(d["envFromConnections"]),
-            Description = OptText(d, "description"), CheckAfter = OptText(d, "checkAfter"),
+            Description = OptText(d, "description"), CheckAfter = OptText(d, "checkAfter"), Folder = OptText(d, "folder"),
         };
     }
 
@@ -234,23 +263,121 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
 
     // ------------------------------------------------------------------ the agent's tools
 
-    public const string RunTool = "task_run", ListTool = "task_list";
+    public const string RunTool = "task_run", ListTool = "task_list", RequestTool = "program_request";
 
-    public static bool IsTool(string name) => name is RunTool or ListTool;
+    public static bool IsTool(string name) => name is RunTool or ListTool or RequestTool;
 
-    /// <summary>The two tools, when the team has at least one task. <c>task_run</c> has exactly <c>name</c> and <c>reason</c>.</summary>
+    /// <summary>
+    /// <c>program_request</c> for every team; <c>task_list</c> and <c>task_run</c> when the team's list holds at least one
+    /// program. <c>task_run</c> has exactly <c>name</c> and <c>reason</c>.
+    /// </summary>
     public IReadOnlyList<JsonObject> ToolsFor(long teamId)
     {
-        if (tasks.Store.Tasks(teamId).Count == 0) return [];
+        var request = RequestToolDefinition(RequestTool, forConcierge: false);
+        if (tasks.Store.Tasks(teamId).Count == 0) return [request];
         return
         [
-            Tool(ListTool, "The person's host tasks for your team (programs they defined, such as the e2e tests): name, command line, approval, state and the last run. Nothing runs."),
-            Tool(RunTool, "Ask for one of the person's host tasks to run on their computer (outside your sandbox, on their merged base branch). You name the task and give a reason; " +
-                          "you cannot give arguments or environment. It may ask the person first. You get a one-line answer at once and are woken with the result (exit code, duration, output tail, log path): end your turn instead of waiting.",
-                ("name", "string", "The task's name (see task_list).", true),
+            Tool(ListTool, "The programs the person lets your team run on their computer: name, command line, whether it is always allowed or asks each time, state and the last run. Nothing runs."),
+            Tool(RunTool, "Run one of the programs on your team's list (task_list) on the person's computer, by its name. You give the name and a reason; you cannot give arguments or environment. " +
+                          "One the person always allows runs at once; otherwise the Manager's call asks the person, and a member is told to ask its Manager. " +
+                          "You get a one-line answer at once and are woken with the result (exit code, duration, output tail, log path): end your turn instead of waiting.",
+                ("name", "string", "The program's name on the list (see task_list).", true),
                 ("reason", "string", "Why you need it, in one line (shown to the person, as your words).", true)),
+            request,
         ];
     }
+
+    /// <summary>What <c>program_request</c> says to the one who may call it: short, and never "go to Settings first".</summary>
+    public const string RequestToolSays =
+        "Ask the person to let a program run on their computer, outside any sandbox, as them (a deploy, a release, an installer, a test that needs the real machine). " +
+        "Give the program and its arguments as a list (never a shell line), where it runs, and one plain sentence on why. The person sees exactly that on a request " +
+        "(the bell at the top of the app, and Needs you) and answers Allow once, Always allow, or Don't allow. It answers at once: tell the person in one sentence that a request " +
+        "waits for their answer, and end your turn. A program they always allow runs at once. A script in a repository runs from the base branch of the person's clean checkout, so merge it first. " +
+        "Never tell the person to set something up in Settings first.";
+
+    /// <summary>The definition of <c>program_request</c>: for a team's Manager, or (with <c>team</c>) for the Concierge.</summary>
+    public static JsonObject RequestToolDefinition(string name, bool forConcierge)
+    {
+        static JsonObject P(string type, string description) => new() { ["type"] = type, ["description"] = description };
+        var properties = new JsonObject();
+        if (forConcierge) properties["team"] = P("string", "The team's name.");
+        properties["program"] = P("string", "The program: its name when it is on the PATH (az, npm, pwsh, dotnet), or its full path, or a path inside the repository.");
+        properties["args"] = new JsonObject
+        {
+            ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" },
+            ["description"] = "Its arguments, one per item, exactly as the program gets them. A shell with an inline command (-c, /c, -Command) is refused: put the commands in a script in the repository.",
+        };
+        properties["repo"] = P("string", "The team repository it runs in (team_repos names them; 'main' when left out). Leave out when folder is a full path.");
+        properties["folder"] = P("string", "The folder it runs in: a path inside the repository ('.' when left out), or the full path of the team's documents folder or of a folder on the team's list.");
+        properties["reason"] = P("string", "Why, in one plain sentence. The person reads it on the request.");
+        properties["name"] = P("string", "A short name for the team's list (a-z, 0-9, '-'), such as deploy. Optional.");
+        properties["timeout_s"] = P("integer", $"The time limit in seconds ({HostTaskRules.MinTimeoutSeconds} to {HostTaskRules.MaxTimeoutSeconds}; 600 when left out).");
+        properties["secret"] = new JsonObject
+        {
+            ["type"] = "object", ["additionalProperties"] = false,
+            ["description"] = "A secret the program needs, from one of the person's Connections: named, never its value. Optional.",
+            ["properties"] = new JsonObject
+            {
+                ["connection"] = P("string", "The Connection's name."),
+                ["field"] = P("string", "The Connection's secret field, such as token."),
+                ["env"] = P("string", "The environment variable the program reads it from, such as AZURE_TOKEN."),
+            },
+            ["required"] = new JsonArray("connection", "field", "env"),
+        };
+        return new JsonObject
+        {
+            ["name"] = name,
+            ["description"] = forConcierge
+                ? RequestToolSays + " ONLY when the person asked for it in their latest message. The result is posted in this chat as an Update when the run is over."
+                : RequestToolSays + " Only the team's Manager may ask: a member asks its Manager. You are woken with the person's answer and, when allowed, the result (exit code, output tail, log path).",
+            ["inputSchema"] = new JsonObject
+            {
+                ["type"] = "object", ["properties"] = properties,
+                ["required"] = forConcierge ? new JsonArray("team", "program", "reason") : new JsonArray("program", "reason"),
+                ["additionalProperties"] = false,
+            },
+        };
+    }
+
+    /// <summary>Reads a <c>program_request</c> call. Anything but its own parameters is refused, a single command line among them.</summary>
+    public static ProgramRequest ReadRequest(JsonObject args, string tool)
+    {
+        static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret")) is { } extra)
+            throw new ArgumentException(extra is "command" or "cmd" or "shell" or "line"
+                ? $"{tool} takes a program and its arguments as a list ('program', 'args'), never one command line"
+                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s and secret");
+        var list = new List<string>();
+        if (args["args"] is JsonArray a)
+        {
+            foreach (var item in a)
+                list.Add(item is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new ArgumentException("'args' is a list of strings, one per argument"));
+        }
+        else if (args["args"] is not null) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
+        (string, string, string)? secret = null;
+        if (args["secret"] is JsonObject o)
+        {
+            if (o.ContainsKey("value")) throw new ArgumentException("a secret names a Connection and its field, never a value");
+            secret = (Text(o["connection"]) ?? throw new ArgumentException("secret: which Connection (its name)?"),
+                Text(o["field"]) ?? throw new ArgumentException("secret: which field of the Connection?"),
+                Text(o["env"]) ?? throw new ArgumentException("secret: which environment variable does the program read it from ('env')?"));
+        }
+        else if (args["secret"] is not null) throw new ArgumentException("'secret' is {connection, field, env}: it names a Connection, never a value");
+        return new ProgramRequest(Text(args["program"]) ?? throw new ArgumentException("'program' is required: the program's name or full path"), list, Text(args["repo"]), Text(args["folder"]),
+            Text(args["reason"]) ?? throw new ArgumentException("'reason' is required: one plain sentence on why, which the person reads on the request"))
+        {
+            Name = Text(args["name"]), TimeoutSeconds = Opt(args, "timeout_s") is { } t ? (int)Math.Clamp(t, int.MinValue, int.MaxValue) : null, Secret = secret,
+        };
+    }
+
+    /// <summary>What the asker reads once a request is made: asked (it waits for the person), started (always allowed), or refused.</summary>
+    public static string RequestAnswer(TaskRequestResult r, string then) => r.Kind switch
+    {
+        RequestKind.Asked => $"asked (request {r.AskId}): the person decides in the app (the bell at the top, or Needs you). Nothing runs until they allow it. {then}",
+        RequestKind.AlreadyWaiting => $"asked (request {r.AskId}): the same request already waits for the person's answer. Do not ask again. {then}",
+        RequestKind.Started => $"started (run {r.RunId}): the person always allows this program for the team, so it runs now. {then}",
+        _ => r.Text,
+    };
 
     private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
     {
@@ -271,13 +398,21 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     public async Task<string> CallToolAsync(RunContext run, string tool, JsonObject args, CancellationToken ct)
     {
         var teamId = run.Member.TeamId;
+        var manager = run.Member.Role == MemberRole.Manager;
         if (tool == ListTool) return TaskList(teamId, await ListStatesAsync(teamId, ct));
+        if (tool == RequestTool)
+        {
+            // Only the Manager puts a request before the person: a member's is refused before anything is read or stored.
+            if (!manager) return "refused: " + HostTaskService.MemberMayNotAsk;
+            var asked = await tasks.RequestProgramAsync(teamId, ReadRequest(args, RequestTool), run.Member.Qualified, "manager", run.Correlation, run.Causation, ct);
+            return RequestAnswer(asked, "You are woken with their answer and, when it is allowed, the result. Tell the person in one sentence that a request waits for their answer, then end your turn.");
+        }
         if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("name" or "reason")) is { } extra)
-            throw new ArgumentException($"task_run takes only 'name' and 'reason', not '{extra}': the person defined the program, its arguments and its environment");
+            throw new ArgumentException($"task_run takes only 'name' and 'reason', not '{extra}': the program, its arguments and its environment are the ones on the team's list");
         var name = args["name"] is JsonValue nv && nv.TryGetValue<string>(out var n) ? n : null;
         var reason = args["reason"] is JsonValue rv && rv.TryGetValue<string>(out var r) ? r : null;
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("'name' is required (see task_list)");
-        var result = await tasks.RequestAsync(teamId, name, reason ?? "", run.Member.Qualified, run.Correlation, run.Causation, ct);
+        var result = await tasks.RequestAsync(teamId, name, reason ?? "", run.Member.Qualified, run.Correlation, run.Causation, ct, mayAsk: manager, askerKind: manager ? "manager" : "member");
         return result.Text;
     }
 
@@ -301,5 +436,5 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     }
 
     private static string TaskList(long teamId, IReadOnlyList<JsonObject> rows) =>
-        rows.Count == 0 ? "No host tasks are defined for your team." : new JsonArray(rows.Select(r => (JsonNode?)r).ToArray()).ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        rows.Count == 0 ? "The person lets your team run no program on their computer yet." : new JsonArray(rows.Select(r => (JsonNode?)r).ToArray()).ToJsonString(new JsonSerializerOptions { WriteIndented = true });
 }

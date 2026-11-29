@@ -12,6 +12,7 @@ import BusyLabel from '../components/BusyLabel.vue';
 import NetworkAsks from '../components/NetworkAsks.vue';
 import ToolAsks from '../components/ToolAsks.vue';
 import FolderAsks from '../components/FolderAsks.vue';
+import ProgramAsks from '../components/ProgramAsks.vue';
 import DeliverableExpiryAsks from '../components/DeliverableExpiryAsks.vue';
 import RunLimitDialog from '../components/RunLimitDialog.vue';
 import { useBusy } from '../busy';
@@ -121,6 +122,8 @@ const networkAsks = ref(0);
 const toolAsks = ref(0);
 /** Folder asks shown in Needs You (FolderAsks loads and answers them; the lane's count adds them). */
 const folderAsks = ref(0);
+/** Requests to run a program on this computer shown in Needs You (ProgramAsks loads and answers them; the lane's count adds them). */
+const programAsks = ref(0);
 /** Deliverables that wait on the person and will expire within a day, shown in Needs You with Extend. */
 const expiryAsks = ref(0);
 
@@ -137,7 +140,7 @@ async function loadLimit() {
 }
 
 /** A lane's count: its cards shown, and in Needs You what else needs the person. */
-const laneCount = (id: string) => inLane(shown.value, id).length + (id === 'blocked' ? reconnect.value.length + networkAsks.value + toolAsks.value + folderAsks.value + expiryAsks.value : 0);
+const laneCount = (id: string) => inLane(shown.value, id).length + (id === 'blocked' ? reconnect.value.length + networkAsks.value + toolAsks.value + folderAsks.value + programAsks.value + expiryAsks.value : 0);
 
 // A phone: one lane at a time, chosen with the lane tabs (each with its count) or by swiping left or right.
 // The other lanes stay mounted (hidden), so Needs You's asks keep counting.
@@ -204,6 +207,7 @@ onBeforeUnmount(() => { off?.(); });
               <span class="small">{{ c.where }}</span>
             </button>
           </div>
+          <ProgramAsks v-if="l.id === 'blocked' && api" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" :member="member" @count="programAsks = $event" />
           <NetworkAsks v-if="l.id === 'blocked'" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" :member="member" @count="networkAsks = $event" />
           <ToolAsks v-if="l.id === 'blocked'" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" :member="member" @count="toolAsks = $event" />
           <FolderAsks v-if="l.id === 'blocked'" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" :member="member" @count="folderAsks = $event" />
@@ -211,7 +215,7 @@ onBeforeUnmount(() => { off?.(); });
           <TransitionGroup tag="div" name="card" class="cards">
             <BoardCardItem v-for="c in inLane(shown, l.id)" :key="c.id" :card="c" :selected="openCard === c.id" @open="openCard = c.id" />
           </TransitionGroup>
-          <p v-if="!inLane(shown, l.id).length && !(l.id === 'blocked' && (reconnect.length || networkAsks || toolAsks || folderAsks || expiryAsks))" class="none">{{ l.id === 'blocked' ? 'Nothing needs you.' : 'No cards.' }}</p>
+          <p v-if="!inLane(shown, l.id).length && !(l.id === 'blocked' && (reconnect.length || networkAsks || toolAsks || folderAsks || programAsks || expiryAsks))" class="none">{{ l.id === 'blocked' ? 'Nothing needs you.' : 'No cards.' }}</p>
           <template v-if="l.id === 'done' && shownCleared.length > 0">
             <button class="link small show-cleared" data-test="board-show-cleared" @click="toggleCleared">
               {{ showCleared ? `Hide cleared (${shownCleared.length})` : `Show cleared (${shownCleared.length})` }}</button>

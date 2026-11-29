@@ -446,7 +446,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private async Task<string> CallToolTextAsync(RunContext run, string tool, JsonObject args, CancellationToken ct)
     {
         if (Tasks.HostTaskRpc.IsTool(tool))
-            return await (HostTasks ?? throw new ArgumentException("host tasks are not running")).CallToolAsync(run, tool, args, ct);
+            return await (HostTasks ?? throw new ArgumentException("running a program on the person's computer is not available here")).CallToolAsync(run, tool, args, ct);
         if (tool.Contains("__", StringComparison.Ordinal) && McpToolOf(run.Member.TeamId, tool) is var (server, mcpTool))
             return await CallMcpAsync(run, server, mcpTool, args, ct);
         if (tool.StartsWith(ApiToolPrefix, StringComparison.Ordinal) && ApiToolOf(run.Member.TeamId, tool) is { } api)

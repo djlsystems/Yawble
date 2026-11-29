@@ -104,7 +104,7 @@ A read-only viewer sees the same screens and gets the same live updates. The rem
 
 - see the overview, teams, members, the Monitor, deliverables, goals and the questions waiting;
 - read the board, the backlog, cards and the team's documents;
-- see integrations, their requests and calls, host tasks and their runs, network and tool requests;
+- see integrations, their requests and calls, the programs agents may run and their runs, network and tool requests;
 - read the logs, the backup list, the agents and their versions, settings and policies as shown;
 - watch the org dashboard: the computer's summary and its live logs (below);
 - browse members' code (when **Show members' code to cloud viewers** is on).
@@ -407,7 +407,8 @@ are off, a viewer also cannot:
 
 - open or use a host terminal;
 - add or change an MCP server (that defines a program the computer runs);
-- define a host task;
+- set up a program agents may run, or allow for the first time a program an agent asked for (once you allowed it
+  on the computer, a later request for it can be answered from the site);
 - detect, enable, discover or save rules for a CLI the app does not know and that is not already an integration on
   this computer.
 

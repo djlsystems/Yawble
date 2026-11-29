@@ -133,6 +133,33 @@ const managerFolderAsk = {
   path: 'Z:\\shared\\fixtures', access: 'read', reason: 'read the payment fixtures for card 1', choices: ['read', 'deny'],
 };
 const folder = { on: false, manager: false, answered: new Map<number, string>() };
+/** A request to run a program on this computer, as tasks.asks and integrations.asks send it; listed only with setProgramAsks(true). */
+const programAsk = {
+  id: 31, at: iso(3), integration: 'task:deploy', task: true, taskName: 'deploy', teamId: 1, team: 'payments', member: 'payments/Manager', asker: 'manager',
+  command: 'task deploy', reason: 'Deploy the payments site you asked for.', deliverable: 10, commit: 'abcdef1234567890',
+  detail: {
+    commit: 'abcdef1234567890', program: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', workdir: 'Z:\\work\\payments', args: ['-File', 'scripts/deploy.ps1', '-Target', 'production'],
+    timeout_s: 600, env_names: [], pin_mode: 'files', pinned: ['scripts/deploy.ps1'], warnings: [], standingApproval: false, asker: 'manager', origin: 'request',
+    place: 'repo', repo: 'main', branch: 'main', scripts: ['scripts/deploy.ps1'], secrets: [{ env: 'AZURE_TOKEN', connection: 'Azure', field: 'deploy token' }],
+    env_from_connections: ["AZURE_TOKEN ← Connection 'Azure' (deploy token)"],
+  },
+};
+/** on: the request waits; answered: the answer given (once, always or decline) with the note of a decline. */
+const program = { on: false, answered: null as { answer: string; note?: string } | null };
+const programWaits = () => program.on && !program.answered;
+/** The entry the request made on its team's list (tasks.list): waiting until answered, listed once allowed, gone when not allowed. */
+function programList() {
+  if (!program.on || program.answered?.answer === 'decline') return [];
+  const always = program.answered?.answer === 'always';
+  return [{
+    id: 5, def: { name: 'deploy', repo: 'main', program: 'pwsh', args: programAsk.detail.args, workdir: '.', timeoutSeconds: 600, envNames: [], watch: [], pinMode: 'files', commandLineOnly: false,
+      envFromConnections: [{ name: 'AZURE_TOKEN', connectionId: '4', field: 'deploy token', connectionName: 'Azure' }] },
+    commandLine: 'pwsh -File scripts/deploy.ps1 -Target production', approval: always ? 'always' : 'asks', approvedAt: always ? iso(0) : null, approvedCommit: always ? programAsk.commit : null, approvedBy: null,
+    programResolved: programAsk.detail.program, commit: programAsk.commit, pinned: ['scripts/deploy.ps1'], warnings: [], problem: null, runningRunId: null,
+    pendingAskId: program.answered ? null : programAsk.id, lastRun: null, updatedAt: iso(3), updatedBy: null,
+    origin: 'request', askedBy: 'payments/Manager', reason: programAsk.reason, allowed: !!program.answered,
+  }];
+}
 const integrationAsk = {
   id: 9, at: iso(8), integration: 'gh', teamId: 1, member: 'DeveloperAda', command: 'gh pr create --title "Partial refunds" --body-file pr.md',
   reason: 'open the pull request for card 1', deliverable: 10, repo: 'payments', action: 'pr create', canAlways: true,
@@ -300,7 +327,10 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'tools.asks': () => [toolAsk],
   'folder.asks': () => (folder.on ? [folderAsk, ...(folder.manager ? [managerFolderAsk] : [])] : []).filter((a) => !folder.answered.has(a.id)),
   'folder.answer': (p) => { folder.answered.set(Number(p?.id), String(p?.choice)); return { id: p?.id, state: p?.choice === 'deny' ? 'denied' : 'approved' }; },
-  'integrations.asks': () => (needsYou ? [integrationAsk] : []),
+  'integrations.asks': (p) => [...(needsYou ? [integrationAsk] : []), ...(programWaits() && (p?.teamId === undefined || p?.teamId === 1) ? [programAsk] : [])],
+  'tasks.asks': (p) => (programWaits() && (p?.teamId === undefined || p?.teamId === 1) ? [programAsk] : []),
+  'integrations.approve': (p) => { if (Number(p?.id) === programAsk.id) program.answered = { answer: String(p?.remember ?? 'once') }; return { ok: true, started: true }; },
+  'integrations.decline': (p) => { if (Number(p?.id) === programAsk.id) program.answered = { answer: 'decline', note: p?.note }; return { ok: true }; },
   'integrations.connectionAttention': () => [{ id: 3, name: 'Stripe test key', reason: '401 from the API', where: 'Settings, Connections' }],
   'companion.list': () => ({ clients: [], pairings: [{ id: 'p1', name: 'claude-code', level: 'act', code: 'K7Q2ZD', expires: later(5) }], actions: [] }),
   'companion.status': () => ({ endpoint: null, controlFile: null, binaryPath: null, claudeCommand: null }),
@@ -443,7 +473,9 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'teams.syncToBase': () => (gitPreview.on ? { on: true, note: null, baseBranch: 'main',
     behind: gitPreview.synced || gitPreview.merged ? null : { teamBranch: 'team/payments', count: 1, text: '1 commit behind main', from: COMMIT_MERGE, to: COMMIT_BASE } }
     : syncBehind ? { on: true, note: null, baseBranch: 'main', behind: { teamBranch: 'team/payments', count: 3, text: '3 commits behind main' } } : { on: true, note: null, baseBranch: 'main', behind: null }),
-  'tasks.list': () => [],
+  'tasks.list': () => ({ tasks: programList(), repos: ['main'] }),
+  'tasks.runs': () => [],
+  'tasks.preview': () => ({ problem: null, programResolved: 'C:/Program Files/nodejs/npm.cmd', commit: 'abcdef1234567890', pinned: [], warnings: [], commandLineOnly: true }),
   'members.get': (p) => (agents[1] as any[]).map((a) => a.member).find((m) => m.id === p?.id) ?? (agents[1] as any)[0].member,
 };
 
@@ -631,6 +663,10 @@ export function createFakeCore() {
     setAlerts(list: unknown[] | null) { alerts = list; },
     /** With true, one read-write folder ask is pending (off by default); manager adds the Manager's read-only ask for DeveloperAda; answers are forgotten. */
     setFolderAsks(on: boolean, manager = false) { folder.on = on; folder.manager = manager; folder.answered.clear(); },
+    /** With true, one request to run a program waits for payments (off by default); its answer is forgotten. */
+    setProgramAsks(on: boolean) { program.on = on; program.answered = null; },
+    /** The answer given to the request to run a program (once, always or decline, with a decline's note); null: none yet. */
+    programAnswer() { return program.answered; },
     /** The folder answers given, by ask id (the choice). */
     folderAnswers() { return new Map(folder.answered); },
     /** The team branch behind its base (the team page's sync bar shows). */

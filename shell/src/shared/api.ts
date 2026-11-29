@@ -618,10 +618,10 @@ export type ConnectionKind = 'secret' | 'oauth' | 'website' | 'email';
 export interface Connection {
   id: number; name: string; kind: ConnectionKind; fields: ConnectionField[];
   status: 'untested' | 'works' | 'needs_reconnect'; statusReason: string | null; testedAt: string | null; usedBy: string[];
-  /** The host tasks with an environment variable from this Connection; removing it stops them starting. Absent from an older core. */
+  /** The programs agents may run that take a secret from this Connection; removing it stops them starting. Absent from an older core. */
   usedByTasks?: ConnectionTaskUse[];
 }
-/** A host task that binds a Connection: its team and its name. */
+/** A program agents may run that takes a secret from a Connection: its team and its name. */
 export interface ConnectionTaskUse { teamId: number; taskName: string }
 /** A web service added by its URL (integrations.apiList). `signIn` says what to ask for, from the spec's auth; null when the auth is not known yet. */
 export interface ApiRow {
@@ -664,12 +664,21 @@ export interface WatchInfo {
   id: number; teamId: number; name: string; integration: string; args: string[]; keyField: string; eventName: string; intervalSec: number;
   enabled: boolean; nextDueAt: string | null; lastOutcome: string | null; lastReason: string | null;
 }
-/** What an ask about a host task shows the person. */
+/** A secret a program gets, by where it comes from: the Connection's name and field, and the variable it arrives in. Never a value. */
+export interface TaskAskSecret { env: string; connection: string; field: string }
+/** What a request to run a program shows the person: exactly what would run. */
 export interface TaskAskDetail {
   commit: string; program: string; workdir: string; args: string[]; timeout_s: number; env_names: string[]; pin_mode: 'files' | 'commit';
   pinned: string[]; warnings: string[]; standingApproval: boolean;
   /** Each binding as shown ("GH_TOKEN ← Connection 'Name' (field)"): names only, never a value. */
   env_from_connections?: string[];
+  /** Who asks: concierge, manager, member, script or companion (absent: read from the ask's requester key). */
+  asker?: string | null;
+  /** 'request': an agent asked for this program; 'person': the person set it up and an agent asks to run it. */
+  origin?: 'person' | 'request';
+  /** Where it runs: a repository of the team (repo, branch; scripts: its files the command names) or one of the team's folders. */
+  place?: 'repo' | 'folder'; repo?: string | null; branch?: string | null; scripts?: string[];
+  secrets?: TaskAskSecret[];
   changed?: {
     approvedCommit: string; currentCommit: string; diffAvailable: boolean; definitionHashChanged: boolean; filesHashChanged: boolean;
     definition: { field: string; old: string | null; new: string | null }[];
@@ -677,10 +686,11 @@ export interface TaskAskDetail {
     commits?: string | null; stat?: string | null;
   };
 }
-/** A call waiting for the person's approval (integrations.asks). Host-task asks have task = true and a detail. */
+/** A call waiting for the person's approval (integrations.asks). A request to run a program has task = true, a detail, its team's name and who asks. */
 export interface IntegrationAsk {
   id: number; at: string; integration: string; teamId: number; member: string; command: string; reason: string; deliverable: number;
   repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string; detail?: TaskAskDetail | null;
+  team?: string | null; asker?: string | null;
 }
 export interface HostTaskDef {
   name: string; repo: string; program: string; args: string[]; workdir: string; timeoutSeconds: number; envNames: string[]; watch: string[];
@@ -691,11 +701,13 @@ export interface HostTaskDef {
   description?: string;
   /** What to check once it has run, e.g. a health URL. Omitted when empty. */
   checkAfter?: string;
+  /** The full path of the team's folder it runs in, for a program that runs outside every repository. Omitted otherwise. */
+  folder?: string | null;
 }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
 export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
-/** A host task run record (tasks.runs / integrations.taskRuns). */
+/** The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). */
 export interface TaskRun {
   id: number; task: string; teamId: number; state: 'running' | 'done' | 'interrupted' | 'refused'; startedAt: string; endedAt: string | null; commit: string | null;
   headAfter: string | null; definitionHash: string | null; filesHash: string | null; program: string | null; exitCode: number | null; timedOut: boolean;
@@ -706,6 +718,10 @@ export interface HostTaskInfo {
   id: number; def: HostTaskDef; commandLine: string; approval: 'asks' | 'always' | 'always-but-changed'; approvedAt: string | null; approvedCommit: string | null;
   approvedBy: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; problem: string | null;
   runningRunId: number | null; pendingAskId: number | null; lastRun: TaskRun | null; updatedAt: string; updatedBy: string | null;
+  /** Who made the entry: the person by hand, or a request (askedBy: the requester's key; reason: its sentence). */
+  origin?: 'person' | 'request'; askedBy?: string | null; reason?: string | null;
+  /** False while a request's entry waits for the person's first answer. */
+  allowed?: boolean;
 }
 export interface TaskPreview {
   problem: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; commandLineOnly: boolean;
@@ -725,7 +741,7 @@ export function runningWords(running: number, scripts = 0): string {
 /** newest: the newest question or request waiting for the person, with its team; null or absent when none (or an older core). */
 /**
  * One thing waiting for the person (app.overview's alerts, newest first): a member's open question, an approval, or a
- * network, tool or folder request. kind: question, approval, host, tool or folder. team / teamId: whose it is (null
+ * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder. team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
 export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }

@@ -313,7 +313,7 @@ public static class RemoteAccess
                     return $"adding '{cli}' runs a program on this computer that the app does not know; add it on the computer, or allow host terminals for the Cloud Link";
             }
             if (method == "tasks.save")
-                return "defining a host task runs a program on this computer; do it on the computer, or allow host terminals for the Cloud Link";
+                return "setting up a program agents may run names a program this computer runs; do it on the computer, or allow host terminals for the Cloud Link";
             if (method.StartsWith("hostTerminal.", StringComparison.Ordinal))
                 return "host terminals are off for the Cloud Link; allow them in the app on this computer (Cloud Link)";
             if (method.StartsWith("terminal.", StringComparison.Ordinal)

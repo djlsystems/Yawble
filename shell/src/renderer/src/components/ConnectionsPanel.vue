@@ -94,7 +94,7 @@ async function test(c: Connection) {
   } catch (e) { error.value = errorText(e); }
   finally { end(); }
 }
-/** The host tasks that take a variable from this Connection, as "release (team Ops)"; the team's id when its name is not known. */
+/** The programs agents may run that take a secret from this Connection, as "release (team Ops)"; the team's id when its name is not known. */
 function taskUses(c: Connection): string[] {
   return (c.usedByTasks ?? []).map((u) => `${u.taskName} (team ${props.teams?.find((t) => t.id === u.teamId)?.name ?? u.teamId})`);
 }
@@ -102,7 +102,7 @@ async function remove(c: Connection) {
   const tasks = taskUses(c);
   const parts: string[] = [];
   if (c.usedBy.length) parts.push(`${c.name} is used by ${c.usedBy.join(', ')}: those APIs will need a new connection.`);
-  if (tasks.length) parts.push(`${tasks.length === 1 ? 'The host task' : 'The host tasks'} ${tasks.join(', ')} take a variable from it and will not start without it.`);
+  if (tasks.length) parts.push(`${tasks.length === 1 ? 'The program' : 'The programs'} ${tasks.join(', ')} (Programs agents may run) ${tasks.length === 1 ? 'gets' : 'get'} a secret from it and will not start without it.`);
   const msg = parts.length ? `${parts.join(' ')} Remove it anyway?` : `Remove the connection ${c.name}?`;
   if (busy.value !== null || !(await confirmDialog({ message: msg, okLabel: 'Remove', danger: true })) || busy.value !== null) return;
   if (!begin(c.id, 'remove')) return;
@@ -167,7 +167,7 @@ onBeforeUnmount(() => off?.());
               <template v-if="c.usedBy.length">Used by {{ c.usedBy.join(', ') }}</template>
               <span v-else-if="!taskUses(c).length" class="muted">not used yet</span>
             </div>
-            <div v-if="taskUses(c).length" class="small" :data-test="`connection-usedby-tasks-${c.id}`">Used by host {{ taskUses(c).length === 1 ? 'task' : 'tasks' }} {{ taskUses(c).join(', ') }}: removing it stops {{ taskUses(c).length === 1 ? 'it' : 'them' }} from starting</div>
+            <div v-if="taskUses(c).length" class="small" :data-test="`connection-usedby-tasks-${c.id}`">Used by the {{ taskUses(c).length === 1 ? 'program' : 'programs' }} {{ taskUses(c).join(', ') }} (Programs agents may run): removing it stops {{ taskUses(c).length === 1 ? 'it' : 'them' }} from starting</div>
           </div>
           <template v-if="c.kind === 'website' && !remote">
             <button v-if="signingIn !== c.id" :disabled="busy === c.id" :data-test="`connection-signin-${c.id}`" @click="signIn(c)"><BusyLabel :busy="doing(c.id, 'signin')" text="Opening…">{{ c.status === 'needs_reconnect' ? 'Reconnect' : 'Sign in' }}</BusyLabel></button>

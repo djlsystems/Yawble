@@ -322,7 +322,7 @@ defineExpose({ refresh, openDocuments });
     <TeamSyncBanner v-if="phone" :key="team.id" :api="api" :team="team" />
 
     <LoadingNote v-if="!loaded && !error && !refreshError" text="Loading the team…" />
-    <TaskAskCard v-for="a in asks.filter((x) => x.task)" :key="`task-ask-${a.id}`" :ask="a" :busy="busy.is(`ask-${a.id}`)"
+    <TaskAskCard v-for="a in asks.filter((x) => x.task)" :key="`task-ask-${a.id}`" :ask="a" :team="team.name" :busy="busy.is(`ask-${a.id}`)"
       :pending="busy.is(`ask-${a.id}`, 'once') ? 'once' : busy.is(`ask-${a.id}`, 'always') ? 'always' : busy.is(`ask-${a.id}`, 'decline') ? 'decline' : null"
       @once="approve(a, 'once')" @always="approve(a, 'always')" @decline="(n: string) => declineTask(a, n)" />
     <div v-for="a in asks.filter((x) => !x.task)" :key="`ask-${a.id}`" class="decision ask" data-test="integration-ask">
