@@ -63,7 +63,7 @@ describe('who asked for a host task, in words', () => {
   });
 
   it("an agent's request card still names the agent", () => {
-    expect(mount(TaskAskCard, { props: { ask: ask('ops/DeveloperAda') } }).text()).toContain('DeveloperAda asks to run the host task');
+    expect(mount(TaskAskCard, { props: { ask: ask('ops/DeveloperAda') } }).text()).toContain('DeveloperAda of ops asks to run a program on this computer');
   });
 
   it("the task row's \"asked by\" and the run records do not show the raw requester keys", async () => {
