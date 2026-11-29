@@ -19,6 +19,7 @@ function fake() {
       if (method === 'link.pair') {
         status = { ...status, state: 'pairing', url: params.url, code: 'ABCD-2345', pairUrl: `${params.url}pair?code=ABCD-2345` };
       } else if (method === 'link.cancel') status = { ...base };
+      else if (method === 'link.confirm') status = { ...status, state: 'connecting', confirm: null, instanceId: 'i1', instanceName: 'DESK', org: 'Acme', workgroup: 'Platform' };
       else if (method === 'link.setShowCode') {
         // As the core: refused while this computer is not attached (no link settings to keep it in).
         if (!status.instanceId) throw new Error('bad_state: this computer is not attached to a cloud site');
@@ -112,5 +113,55 @@ describe('the Cloud Link dialog', () => {
     f.push({ ...base });
     await flushPromises();
     expect(w.find('[data-test=link-show-code]').exists()).toBe(false);
+  });
+});
+
+describe('the Cloud Link dialog: an attachment waits for the answer', () => {
+  const waiting: Partial<LinkStatus> = {
+    state: 'confirm', code: null, pairUrl: null, url: 'https://cloud.yawble.ai/',
+    confirm: { account: 'pat@example.com', org: 'Acme', workgroup: 'Platform', instanceName: 'DESK' },
+  };
+
+  it('shows who attached the computer and what that allows, and connects only on Connect', async () => {
+    const f = fake();
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    f.push(waiting);
+    await flushPromises();
+
+    expect(w.get('[data-test=link-phase]').text()).toBe('Connect this computer?');
+    expect(w.find('[data-test=link-code]').exists()).toBe(false);
+    expect(w.get('[data-test=link-confirm-account]').text()).toBe('pat@example.com');
+    expect(w.get('[data-test=link-confirm-org]').text()).toBe('Acme');
+    expect(w.get('[data-test=link-confirm-workgroup]').text()).toBe('Platform');
+    expect(w.get('[data-test=link-confirm-name]').text()).toBe('DESK');
+    expect(w.get('[data-test=link-confirm-site]').text()).toBe('cloud.yawble.ai');
+    const warning = w.get('[data-test=link-confirm-warning]').text();
+    expect(warning).toContain('People with full access in Acme › Platform');
+    expect(warning).toContain('run programs on this computer');
+    expect(f.calls.map((c) => c.method)).toEqual(['link.status']);
+
+    await w.get('[data-test=link-confirm-connect]').trigger('click');
+    await flushPromises();
+    expect(f.calls.map((c) => c.method)).toEqual(['link.status', 'link.confirm']);
+    expect(w.find('[data-test=link-confirm]').exists()).toBe(false);
+    expect(w.get('[data-test=link-phase]').text()).toBe('Attached. Connecting to the cloud…');
+  });
+
+  it('Do not connect declines it: nothing is attached', async () => {
+    const f = fake();
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    f.push({ ...waiting, confirm: { account: null, org: null, workgroup: null, instanceName: null } });
+    await flushPromises();
+    // A site that does not name the account: said plainly, and the warning names the site.
+    expect(w.get('[data-test=link-confirm-account]').text()).toBe('an account the site does not name');
+    expect(w.get('[data-test=link-confirm-warning]').text()).toContain('People with full access in cloud.yawble.ai');
+
+    await w.get('[data-test=link-confirm-decline]').trigger('click');
+    await flushPromises();
+    expect(f.calls.map((c) => c.method)).toEqual(['link.status', 'link.cancel']);
+    expect(w.find('[data-test=link-confirm]').exists()).toBe(false);
+    expect(w.get('[data-test=link-state]').text()).toBe('Not attached');
   });
 });

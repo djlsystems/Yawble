@@ -17,7 +17,16 @@ The app works fully without it. Nothing is attached until you pair.
    browser with the code filled in.
 4. On the site, sign in (or create an account), choose a workgroup and attach the computer. The code works for
    10 minutes.
-5. The app shows **Connected**. You can close the dialog.
+5. Back in the app, the Cloud Link dialog opens by itself and asks **Connect this computer?** It shows the account
+   that attached the computer, its organization and group, the name the computer has there, and the site. Check that
+   it is your account and your group.
+6. Press **Connect this computer**. The app shows **Connected**. You can close the dialog.
+
+The computer does not connect before step 6. People with full access in that group can do from a browser what you can
+do in the window, including run programs on the computer, so the app asks you on the computer itself. **Do not
+connect** declines: nothing is kept, the computer never connects, and the site is told to detach it. Closing the app
+before you answer declines too. Only the app's own window can answer; the Concierge, a paired program and an agent
+cannot.
 
 You never paste anything into the app. If the code expires before it is used, press **Pair again** for a new one.
 **Cancel** stops a pairing in progress.
@@ -37,8 +46,8 @@ and who is viewing.
 - The computer's id and secret from pairing are kept in the app's data folder. They are never shown.
 - When the connection drops, the app reconnects on its own, waiting a little longer each time (up to 30 seconds).
   The status reads **Not connected (retrying)** meanwhile.
-- The app's state reads one of: **Not attached**, **Pairing**, **Connecting…**, **Connected**,
-  **Not connected (retrying)**.
+- The app's state reads one of: **Not attached**, **Pairing**, **Waiting for your answer**, **Connecting…**,
+  **Connected**, **Not connected (retrying)**.
 
 ## What a remote viewer can do
 
