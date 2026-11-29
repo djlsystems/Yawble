@@ -31,6 +31,13 @@ public sealed class UiRpc(
     /// <summary>Other things that need the person, counted in app.overview's needsYou (the doctor's failing checks).</summary>
     public Func<int>? ExtraNeedsYou { get; set; }
 
+    /// <summary>
+    /// Whether this core publishes <see cref="Ui.ChangeEvents"/>. app.overview then says changeEvents: true, and a
+    /// screen that hears it reads on those events and polls slowly; without it a screen polls as fast as it does for a
+    /// core that sends none.
+    /// </summary>
+    public bool ChangeEvents { get; set; }
+
     /// <summary>teams.agents' agentModel per card: the model the member's pill names and where the name comes from.</summary>
     public Agents.MemberModels? Models { get; set; }
 
@@ -317,7 +324,7 @@ public sealed class UiRpc(
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
-        return new JsonObject
+        var overview = new JsonObject
         {
             ["slots"] = S(await bus.RunSlotsForScreenAsync(ct)),
             // The heavy-work lease: who holds it for what since when, and who waits (the Monitor's "Heavy work" line).
@@ -344,6 +351,9 @@ public sealed class UiRpc(
                 ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
                 : null,
         };
+        // This core tells the screens when to read again (teams.changed, overview.changed).
+        if (ChangeEvents) overview["changeEvents"] = true;
+        return overview;
     }
 
     private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team);

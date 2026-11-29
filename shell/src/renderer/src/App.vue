@@ -7,7 +7,7 @@ import {
 } from './lazy';
 import { skillLink } from './skillLink';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { usePoll } from './usePoll';
+import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
 import type { AgentProfileRow, ConversationSummary, DetectedCli, LinkStatus, YawbleApi, Overview, TeamAlert, TeamSummary } from '../../shared/api';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
@@ -170,15 +170,20 @@ const title = computed(() => {
 
 async function refresh() {
   try {
-    overview.value = await api.call<Overview>('app.overview');
+    const next = await api.call<Overview>('app.overview');
+    noteChangeEvents(api, next);
+    setIfChanged(overview, next); // the same answer again draws nothing
     error.value = null;
-    if (selected.value !== null && !overview.value.teams.some((t) => t.id === selected.value)) selected.value = null;
+    if (selected.value !== null && !next.teams.some((t) => t.id === selected.value)) selected.value = null;
   } catch (e) {
     error.value = errorText(e);
   }
 }
 // The first read is the mount's own (below); the poll starts after it, and slows down while the core does not answer.
-const overviewPoll = usePoll(async () => { await refresh(); return error.value === null; }, props.pollMs ?? 1000, { autoStart: false, immediate: false });
+// A core that says so in its answer (changeEvents) tells when to read again: then this reads on its events and every
+// 15 s, not every second. companion.changed: a pairing or a request of yawble-companion is counted here too.
+const overviewPoll = usePoll(async () => { await refresh(); return error.value === null; }, props.pollMs ?? 1000,
+  { autoStart: false, immediate: false, on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED, 'companion.changed'] } });
 
 async function loadConversations() {
   try {
@@ -242,7 +247,8 @@ async function loadOpenDeliverables() {
   try { openDeliverables.value = (await api.call<DeliverablesListAnswer>(DELIVERABLES_LIST, { state: 'open', limit: 1 }))?.counts?.open ?? null; }
   catch { openDeliverables.value = null; return false; }
 }
-usePoll(loadOpenDeliverables, Math.max(5000, props.pollMs ?? 5000));
+// A core that sends change events: read when the bus moves (a deliverable opens or closes there), and every 30 s beside that.
+usePoll(loadOpenDeliverables, Math.max(5000, props.pollMs ?? 5000), { on: { api, events: [TEAMS_CHANGED], slowMs: 30_000 } });
 
 /**
  * A link into the remote view (remoteHash.ts): #team={id} opens that team (an unknown or malformed id leaves the view

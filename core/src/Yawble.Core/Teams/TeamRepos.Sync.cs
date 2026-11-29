@@ -70,8 +70,14 @@ public sealed partial class TeamRepos
         return list;
     }
 
-    private void SetSyncNote(long teamId, string? note) =>
+    private void SetSyncNote(long teamId, string? note)
+    {
         Exec("UPDATE teams SET sync_note = $n WHERE id = $t;", ("$n", (object?)note ?? DBNull.Value), ("$t", teamId));
+        SyncNotesChanged?.Invoke();
+    }
+
+    /// <summary>Called when a team's sync note is written or cleared: a Needs You item came or went. It answers at once.</summary>
+    public Action? SyncNotesChanged { get; set; }
 
     /// <summary>Adds a line to the team's note (a fetch-back that could not bring a clone's work in), once.</summary>
     private void AddSyncNote(long teamId, string line)

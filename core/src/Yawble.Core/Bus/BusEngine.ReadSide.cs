@@ -75,9 +75,49 @@ public sealed partial class BusEngine
     /// </summary>
     private void ReleaseGate()
     {
-        try { _view = BuildView(); }
+        var changed = false;
+        try
+        {
+            var next = BuildView();
+            changed = ScreensSeeAChange(next);
+            _view = next;
+        }
         finally { _gate.Release(); }
+        if (changed) ScreensChanged?.Invoke();
     }
+
+    /// <summary>
+    /// Called after a release of the gate whose hold changed something a screen shows: a row of the bus (a message, a
+    /// delivery, the run queue, a team, a member, a deliverable), the runs, the interactive sessions or the heavy-work
+    /// lease. Called outside the gate, on the holder's thread: it answers at once (the core turns it into a
+    /// "teams.changed" event, a burst into one). A hold that only reads calls nothing.
+    /// </summary>
+    public Action? ScreensChanged { get; set; }
+
+    /// <summary>The bus store's count of changed rows at the last release of the gate. Under the gate.</summary>
+    private long _rowChangesSeen;
+
+    /// <summary>
+    /// Whether the hold that ends changed what a screen shows: the bus store changed a row since the last release, or
+    /// <paramref name="next"/> differs from the view published then. Under the gate.
+    /// </summary>
+    private bool ScreensSeeAChange(EngineView next)
+    {
+        var rows = _store.RowChanges;
+        var changed = rows != _rowChangesSeen || !SameForScreens(_view, next);
+        _rowChangesSeen = rows;
+        return changed;
+    }
+
+    /// <summary>Two views show the same runs, sessions and lease (a run's lease waits change only with the lease's holders or queue).</summary>
+    private static bool SameForScreens(EngineView a, EngineView b) =>
+        ReferenceEquals(a, b)
+        || (a.HeavyAtOnce == b.HeavyAtOnce
+            && a.Runs.Count == b.Runs.Count && a.Runs.Zip(b.Runs).All(p => p.First.RunId == p.Second.RunId)
+            && a.Sessions.SetEquals(b.Sessions) && a.SessionWaiters.SetEquals(b.SessionWaiters)
+            && a.LeaseHolders.SequenceEqual(b.LeaseHolders) && a.LeaseQueue.SequenceEqual(b.LeaseQueue)
+            && a.LeaseWaits.Count == b.LeaseWaits.Count
+            && a.LeaseWaits.All(w => b.LeaseWaits.TryGetValue(w.Key, out var other) && w.Value.SequenceEqual(other)));
 
     /// <summary>
     /// The engine's state for a screen's read: as it is now when the gate comes free within

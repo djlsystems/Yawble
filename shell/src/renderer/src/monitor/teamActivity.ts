@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { usePoll } from '../usePoll';
+import { TEAMS_CHANGED, usePoll } from '../usePoll';
 import type { YawbleApi } from '../../../shared/api';
 import { MonitorModel, type ActivityRow, type FeedRow } from './model';
 import { readStep, type StepRow } from './steps';
@@ -8,12 +8,16 @@ import { timeOf } from './timeline';
 /**
  * One team's activity, for the team board: the lines the Monitor's activity list shows (from monitor.messages and
  * monitor.steps), kept for this team only and handed out per member. Nothing is drawn, so nothing is played live.
+ *
+ * live: whether a member of the team may be writing steps now (one is running). A message moves the bus, which a core
+ * that sends change events tells of; a step is read from a running agent's transcript, which nothing tells of. So the
+ * feed is polled at its interval while live() holds (or when no live is given), and otherwise on teams.changed and slowly.
  */
 export const TeamActivityKeep = 400;
 export const StepMinutes = 240;
 const StartStepPages = 4;
 
-export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () => number | undefined) {
+export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () => number | undefined, live: () => boolean = () => true) {
   let model = new MonitorModel(TeamActivityKeep);
   const rows = shallowRef<ActivityRow[]>([]);
   const loaded = ref(false);
@@ -103,7 +107,7 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
   const of = (member: string): ActivityRow[] => byMember.value.get(member.toLowerCase()) ?? [];
 
   onMounted(() => { void tick(true); });
-  usePoll(() => tick(), () => pollMs() ?? 1500, { immediate: false });
+  usePoll(() => tick(), () => pollMs() ?? 1500, { immediate: false, on: { api, events: [TEAMS_CHANGED], fastWhile: live } });
   watch(team, reset);
   onBeforeUnmount(() => { generation++; });
 

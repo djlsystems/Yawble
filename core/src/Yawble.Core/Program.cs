@@ -120,6 +120,8 @@ foreach (var failed in hostChecks.Where(c => !c.Ok))
 var policies = new Yawble.Core.Policy.PolicyStore(
     $"Data Source={dbPath}", Yawble.Core.Policy.PolicyStore.ThroughSandbox, Yawble.Core.Policy.HostPathCanonicalizer.Canonicalize);
 var events = new Yawble.Core.Ui.AppEvents();
+// "Something a screen shows changed": a burst of changes is one event (Ui/ChangeEvents.cs). The screens read again on it.
+using var changes = new Yawble.Core.Ui.ChangeEvents(name => events.Publish(name, null));
 // Pushes for the app's window on this computer only (website requests): never given to the Cloud Link.
 var hostEvents = new Yawble.Core.Integrations.HostEvents();
 var websiteHost = new Yawble.Core.Integrations.ShellWebsiteHost(hostEvents, Yawble.Core.Integrations.ShellWebsiteHost.WebsiteTimeout);
@@ -336,7 +338,7 @@ var issuedKeys = new Yawble.Core.Credentials.FileIssuedKeyLedger(options.DataDir
 var connections = new Yawble.Core.Connections.ConnectionService(credentialService.Store, $"Data Source={dbPath}", ledger: issuedKeys);
 connectionsForBackup = connections;
 // a saved, removed or re-marked Connection: open Settings screens and Needs You refresh (no names or values in the event)
-connections.Changed = () => events.Publish(Yawble.Core.Connections.ConnectionService.ChangedEvent, null);
+connections.Changed = () => { events.Publish(Yawble.Core.Connections.ConnectionService.ChangedEvent, null); changes.Overview(); };
 await using var integrations = new Yawble.Core.Integrations.IntegrationService($"Data Source={dbPath}", bus,
     connections: connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),
     websites: websiteHost);
@@ -356,7 +358,7 @@ var networkAsks = new Yawble.Core.Integrations.NetworkAskService($"Data Source={
         },
         async ct => layouts.Sample(await bus.AllMemberRowsAsync(ct))),
     (team, member, text, causation, ct) => bus.PersonTellAsync(team, member, text, causation, ct));
-networkAsks.Changed = () => events.Publish(Yawble.Core.Integrations.NetworkAskService.ChangedEvent, null);
+networkAsks.Changed = () => { events.Publish(Yawble.Core.Integrations.NetworkAskService.ChangedEvent, null); changes.Overview(); };
 networkAsks.Resolve = (host, ct) => System.Net.Dns.GetHostAddressesAsync(host, ct);
 bus.NetworkAsks = networkAsks;
 launch.HostRefusals = networkAsks;
@@ -365,7 +367,7 @@ launch.HostRefusals = networkAsks;
 var toolAsks = new Yawble.Core.Integrations.ToolAskService($"Data Source={dbPath}",
     new Yawble.Core.Integrations.SystemToolHost(new Yawble.Core.Teams.SystemGitHost(), layouts.AppDataRoot),
     (team, member, text, causation, ct) => bus.PersonTellAsync(team, member, text, causation, ct));
-toolAsks.Changed = () => events.Publish(Yawble.Core.Integrations.ToolAskService.ChangedEvent, null);
+toolAsks.Changed = () => { events.Publish(Yawble.Core.Integrations.ToolAskService.ChangedEvent, null); changes.Overview(); };
 toolAsks.Progress = e => events.Publish(Yawble.Core.Integrations.ToolAskService.ProgressEvent, e);
 bus.ToolAsks = toolAsks;
 // Folder asks: a folder an agent asked to read or write (request_folder), or the Concierge asked for (folder_request),
@@ -393,7 +395,7 @@ var folderAsks = new Yawble.Core.Integrations.FolderAskService($"Data Source={db
     },
     (team, member, text, causation, ct) => bus.PersonTellAsync(team, member, text, causation, ct),
     canonicalize: Yawble.Core.Policy.HostPathCanonicalizer.Canonicalize);
-folderAsks.Changed = () => events.Publish(Yawble.Core.Integrations.FolderAskService.ChangedEvent, null);
+folderAsks.Changed = () => { events.Publish(Yawble.Core.Integrations.FolderAskService.ChangedEvent, null); changes.Overview(); };
 bus.FolderAsks = folderAsks;
 link.IsIntegration = integrations.HasIntegration; // a remote viewer may detect or discover a CLI that is already added, not a new unknown one
 link.IsRemoteMcp = integrations.IsRemoteMcp;
@@ -438,6 +440,11 @@ var digestTranscripts = new Yawble.Core.Transcripts.TranscriptStore(options.Data
 bus.TranscriptOf = digestTranscripts.Read;
 board.Changed = () => events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
 bus.LeaseChanged = () => events.Publish(Yawble.Core.Bus.BusEngine.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
+// What the screens read again on (Ui/ChangeEvents.cs): the bus moved; a tool call waits for the person's approval; a
+// team's sync note was written or cleared.
+bus.ScreensChanged = changes.Teams;
+integrations.AsksChanged = changes.Overview;
+if (bus.Repos is { } notedRepos) notedRepos.SyncNotesChanged = changes.Overview;
 // Custom agents and the agent/model change log (rows are written by the stores that change things; local only).
 var agentDefaults = launch.AgentDefaults ?? new Yawble.Core.Agents.AgentDefaultsStore($"Data Source={dbPath}");
 concierge.AgentResolver = agentResolver;
@@ -549,6 +556,10 @@ var dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => applied, run
     updates: new Yawble.Core.Updates.UpdateRpc(updateService), networkAsks: networkAsks, toolAsks: toolAsks, orgSummary: orgSummary,
     folderAsks: folderAsks, uploads: new Yawble.Core.Uploads.UploadRpc(uploadStore));
 dispatcherForLink = dispatcher;
+// A change made through a call (this window's, another window's, a cloud viewer's): every screen reads again.
+dispatcher.Changed = () => { changes.Teams(); changes.Overview(); };
+ui.ChangeEvents = true;
+doctorService.FailCountChanged = changes.Overview;
 // A decision option's action (Allow localhost) is applied as the setting's own call, audited as that call.
 ui.Dispatch = (method, p, ct) => dispatcher.DispatchAsAsync(Yawble.Core.Provenance.Actor.Current ?? Yawble.Core.Provenance.Actor.Window, method, p, ct);
 link.Start();

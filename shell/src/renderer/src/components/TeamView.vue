@@ -2,7 +2,7 @@
 import { vChange } from '../remoteAccess';
 import TeamStateChip from './TeamStateChip.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { usePoll } from '../usePoll';
+import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
 import type { AgentCard as Card, Decision, IntegrationAsk, YawbleApi, TeamSummary } from '../../../shared/api';
@@ -37,7 +37,8 @@ const api = resolveApi(props.api);
 const logsFor = ref<string | null>(null);
 const agentOptions = useAgentOptions(api);
 /** Each member's activity, beside its card: the Monitor's lines for that member. */
-const activity = useTeamActivity(api, () => props.team.name, () => props.pollMs);
+// A running member writes steps that no event tells of: the feed keeps its own interval while one runs (or before the cards are read).
+const activity = useTeamActivity(api, () => props.team.name, () => props.pollMs, () => !loaded.value || cards.value.some((c) => c.state === 'running'));
 /** A phone: the members stacked, each one's Activity under its card, no resize handles (nothing to drag). */
 const phone = useNarrow();
 /** On a phone: the actions behind ⋯ (open or not), the Tell box's short placeholder (it fits at 375 px), and how
@@ -81,7 +82,10 @@ async function refresh() {
       api.call<IntegrationAsk[]>('integrations.asks', { teamId: props.team.id }).catch(() => [] as IntegrationAsk[]),
     ]);
     if (id !== props.team.id) return; // the person moved to another team meanwhile
-    [cards.value, decisions.value, asks.value] = got;
+    // An answer that says the same as the last one is not put in: the page is not drawn again for it.
+    setIfChanged(cards, got[0]);
+    setIfChanged(decisions, got[1]);
+    setIfChanged(asks, got[2]);
     loaded.value = true;
     refreshError.value = null;
   } catch (e) {
@@ -224,7 +228,9 @@ watch([() => memberFocus(), () => props.team.name, () => cards.value.map((c) => 
   panes.get(f.member)?.el()?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
 }, { immediate: true });
 
-usePoll(refresh, props.pollMs ?? 1000);
+// Every second, or (a core that sends change events) when the bus moves or a tool call starts to wait for approval,
+// and every 15 s beside that.
+usePoll(refresh, props.pollMs ?? 1000, { on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED] } });
 watch(() => props.team.id, () => {
   cancelAdd();
   told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; asks.value = [];

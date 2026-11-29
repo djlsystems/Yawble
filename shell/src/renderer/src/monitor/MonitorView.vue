@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { usePoll } from '../usePoll';
+import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { deliverableTime, type AgentCard, type NetworkAsk, type ToolAsk, type YawbleApi, type Overview, type DeliverableItem, type DeliverableSummary } from '../../../shared/api';
 import { openDeliverablesPage, deliverableItems } from '../deliverables/page';
 import { groupAsks, hostsLabel } from '../networkAskGroups';
@@ -385,14 +385,19 @@ async function membersInOneCall(teams: Overview['teams']): Promise<TeamSnapshot[
   if (teams.some((t) => !Array.isArray(byId.get(t.id)?.members))) return null;
   return teams.map((t) => teamOf(t.id, t.name, byId.get(t.id)!.members!));
 }
+// Whether an agent may be writing steps or commits now: a run or an interactive session holds a slot. True until the
+// first read, and when the core does not say.
+let agentsBusy = true;
 async function snapshot() {
   const overview = await api.call<Overview>('app.overview');
+  noteChangeEvents(api, overview);
+  agentsBusy = typeof overview.slots?.running !== 'number' || overview.slots.running > 0;
   heavy.value = heavyLine(overview.heavy);
   const next: TeamSnapshot[] = await membersInOneCall(overview.teams) ?? await Promise.all(overview.teams.map(async (t) =>
     teamOf(t.id, t.name, await api.call<AgentCard[]>('teams.agents', { teamId: t.id }).catch(() => [] as AgentCard[]))));
   live.reconcile(next, performance.now());
-  teams.value = next;
-  scene?.setTeams(next);
+  setIfChanged(teams, next); // the same teams and members again draw nothing
+  scene?.setTeams(teams.value);
   // A focused team that is gone (deleted, archived) leaves the focus.
   if (focus.value && !next.some((t) => t.id === focus.value!.id)) leaveFocus();
 }
@@ -585,7 +590,11 @@ async function tick(first = false) {
   return ok; // false slows the poll down
 }
 // The mount reads first (tick(true), then the asks); both polls start after that.
-const wallPoll = usePoll(() => tick(), props.pollMs ?? 1200, { autoStart: false, immediate: false });
+// From a core that sends change events the wall reads when the bus moves or something app.overview counts changes (a
+// new ask among them: its read here plays the ask flying to the You node), and every 15 s beside that. While an agent
+// runs it keeps its interval: steps and commits are told of by no event.
+const wallPoll = usePoll(() => tick(), props.pollMs ?? 1200,
+  { autoStart: false, immediate: false, on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED], fastWhile: () => agentsBusy } });
 // The asks' slow poll (a repeated refusal's count changes without an event), as Needs you polls them.
 const asksPoll = usePoll(() => (Date.now() - asksAt >= AsksPollMs ? loadAsks() : undefined), 1000, { autoStart: false, immediate: false });
 

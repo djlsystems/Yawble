@@ -598,6 +598,12 @@ public sealed partial class BusStore : IDisposable
 
     // ---- plumbing ----
 
+    /// <summary>
+    /// How many rows this store's connection has inserted, updated or deleted since it opened (SQLite's own count, read
+    /// without a statement). It moves only when a statement changes a row, so two equal readings mean nothing was written between them.
+    /// </summary>
+    internal long RowChanges => SQLitePCL.raw.sqlite3_total_changes(_connection.Handle);
+
     /// <summary>How many statements this store has run (tests count a read's queries: the no-N+1 check).</summary>
     public long Queries => Interlocked.Read(ref _queries);
     private long _queries;
