@@ -299,7 +299,7 @@ public sealed class ConciergeActions(
             case "team_archive":
             {
                 var team = await TeamAsync(Required(args, "team"), ct);
-                var text = $"Archive team {team.Name}: {team.Running} running, {team.Queued} queued, {team.Members} agents. It stops taking work and leaves the lists; team_unarchive brings it back.";
+                var text = $"Archive team {team.Name}: {team.Running} running, {team.Queued} queued, {team.MembersText}. It stops taking work and leaves the lists; team_unarchive brings it back.";
                 return await ConfirmedAsync(name, args, text, $"{team.Id}:{team.Name}:{team.Running}:{team.Queued}", false, async token =>
                 {
                     await ui("teams.archive", new JsonObject { ["teamId"] = team.Id }, token);
@@ -315,7 +315,7 @@ public sealed class ConciergeActions(
             case "team_delete":
             {
                 var team = await TeamAsync(Required(args, "team"), ct);
-                var text = $"DELETE team {team.Name} ({team.Members} agents, its messages and cards). This cannot be undone; its repository folder is left on this computer.";
+                var text = $"DELETE team {team.Name} ({team.MembersText}, its messages and cards). This cannot be undone; its repository folder is left on this computer.";
                 return await ConfirmedAsync(name, args, text, $"{team.Id}:{team.Name}", false, async token =>
                 {
                     await ui("teams.delete", new JsonObject { ["teamId"] = team.Id, ["confirm"] = team.Name }, token);

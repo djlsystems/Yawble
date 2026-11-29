@@ -269,7 +269,7 @@ public sealed class ConciergeReadTools(
             var cards = await bus.AgentCardsAsync(t.Id, ct);
             var running = cards.Where(c => c.State == "running").Select(c => c.Member.Name).ToList();
             var queued = cards.Where(c => c.QueuePosition is not null).Select(c => $"{c.Member.Name} ({c.QueuePosition} of {c.QueueLength})").ToList();
-            sb.AppendLine($"- {t.Name}{(t.Paused ? " [paused]" : "")}{(t.Archived ? " [archived]" : "")}: {t.Members} agent(s); " +
+            sb.AppendLine($"- {t.Name}{(t.Paused ? " [paused]" : "")}{(t.Archived ? " [archived]" : "")}: {t.MembersText}; " +
                           $"running: {(running.Count == 0 ? "none" : string.Join(", ", running))}; queued: {(queued.Count == 0 ? "none" : string.Join(", ", queued))}");
             if (bus.Repos is { } repos && await repos.BehindLineAsync(t.Id, t.Name, ct) is { } behind) sb.AppendLine($"  {behind}.");
             foreach (var d in await bus.OpenDecisionsAsync(t.Name, ct))

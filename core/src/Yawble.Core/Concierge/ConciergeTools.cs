@@ -319,7 +319,7 @@ public sealed class ConciergeTools(
         foreach (var t in teams)
         {
             var decisions = (await bus.OpenDecisionsAsync(t.Name, ct)).Count;
-            sb.AppendLine($"- {t.Name}: {t.Members} agents, {t.Running} running, {t.Queued} queued, {decisions} open decision(s); repository {t.RepoPath ?? "(none)"}");
+            sb.AppendLine($"- {t.Name}: {t.MembersText}, {t.Running} running, {t.Queued} queued, {decisions} open decision(s); repository {t.RepoPath ?? "(none)"}");
         }
         return sb.ToString().TrimEnd();
     }

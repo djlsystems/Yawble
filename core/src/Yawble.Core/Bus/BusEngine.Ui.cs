@@ -5,11 +5,17 @@ using Yawble.Core.Scheduling;
 namespace Yawble.Core.Bus;
 
 /// <summary>One team in the team list: its running and queued counts.</summary>
+/// <param name="Members">How many agents the team has: its members that are not a script's.</param>
+/// <param name="Scripts">How many of the team's members are a script's (each script is one member).</param>
 /// <param name="DeliverableExpiryDays">The team's deliverableExpiryDays: an open deliverable nobody works expires after this many days.</param>
 /// <param name="Waiting">How many of the team's members have an open needs_decision (the rule the agent cards use,
 /// OpenDecisionByMember). The team pill says "Waiting on you" while it is above 0 and nothing runs.</param>
 public sealed record TeamSummary(long Id, string Name, string? RepoPath, int Members, int Running, int Queued, bool Paused = false, bool Archived = false,
-    int DeliverableExpiryDays = BusEngine.DefaultDeliverableExpiryDays, int Waiting = 0);
+    int DeliverableExpiryDays = BusEngine.DefaultDeliverableExpiryDays, int Waiting = 0, int Scripts = 0)
+{
+    /// <summary>The counts in words, for the Concierge: "3 agents", or "3 agents and 1 script" when the team has scripts.</summary>
+    public string MembersText => $"{Members} agent{(Members == 1 ? "" : "s")}" + (Scripts > 0 ? $" and {Scripts} script{(Scripts == 1 ? "" : "s")}" : "");
+}
 
 /// <summary>The team list and each team's open questions (needs_decision messages the person has not answered), by team name.</summary>
 public sealed record TeamsOverview(IReadOnlyList<TeamSummary> Teams, IReadOnlyDictionary<string, IReadOnlyList<Message>> OpenDecisions);
@@ -182,6 +188,8 @@ public sealed partial class BusEngine
             var queue = _store.Queue();
             var members = _store.MemberRows();
             var open = _store.OpenDecisionsByTeam();
+            // A script is a member too (it runs and queues like one), but it is not an agent: it is counted apart.
+            var scripts = _store.ScriptMemberIds();
             var teams = _store.Teams().Select(t =>
             {
                 var mine = members.Where(m => m.TeamId == t.Id).ToList();
@@ -189,13 +197,17 @@ public sealed partial class BusEngine
                 // The member cards' rule: a member with an open needs_decision waits on the person.
                 var asking = open.GetValueOrDefault(t.Name)?.Select(m => m.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var waiting = asking is null ? 0 : mine.Count(m => asking.Contains($"{m.Team}/{m.Name}"));
-                return new TeamSummary(t.Id, t.Name, t.RepoPath, ids.Count,
+                var scriptCount = ids.Count(scripts.Contains);
+                return new TeamSummary(t.Id, t.Name, t.RepoPath, ids.Count - scriptCount,
                     // An interactive session holds a run slot, so it counts as running.
                     _active.Values.Count(a => ids.Contains(a.Context.Member.Id)) + _sessions.Keys.Count(ids.Contains),
-                    queue.Count(q => ids.Contains(q.MemberId)), t.Paused, t.Archived, t.DeliverableExpiryDays ?? DefaultDeliverableExpiryDays, waiting);
+                    queue.Count(q => ids.Contains(q.MemberId)), t.Paused, t.Archived, t.DeliverableExpiryDays ?? DefaultDeliverableExpiryDays, waiting, scriptCount);
             }).ToArray();
             return new TeamsOverview(teams, open);
         }, ct);
+
+    /// <summary>The members that are a script's, every team's: counted as scripts, never as agents.</summary>
+    public Task<IReadOnlySet<long>> ScriptMemberIdsAsync(CancellationToken ct = default) => WithGate(() => _store.ScriptMemberIds(), ct);
 
     public Task<RunSlots> RunSlotsAsync(CancellationToken ct = default) =>
         WithGate(() => new RunSlots(SlotsInUse, _options.MaxConcurrentAgents(), _store.Queue().Count), ct);

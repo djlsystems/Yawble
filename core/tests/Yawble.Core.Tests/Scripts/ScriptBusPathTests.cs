@@ -75,6 +75,30 @@ public sealed class ScriptBusPathTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AScriptIsCountedAsAScript_NotAsAnAgent_InTheTeamList_TheConciergesWords_AndTheOrgSummary()
+    {
+        var before = Assert.Single(await _bus.TeamsAsync(Ct));
+        Assert.Equal(0, before.Scripts);
+        Assert.DoesNotContain("script", before.MembersText);
+
+        var script = await SavedScript();
+
+        var team = Assert.Single(await _bus.TeamsAsync(Ct));
+        Assert.Equal((before.Members, 1), (team.Members, team.Scripts)); // the script's member is not one more agent
+        Assert.Equal($"{before.Members} agent{(before.Members == 1 ? "" : "s")} and 1 script", team.MembersText);
+        Assert.Contains(script.MemberId, await _bus.ScriptMemberIdsAsync(Ct));
+
+        var now = DateTimeOffset.UtcNow;
+        var facts = await new Yawble.Core.Link.AppOrgSummarySource(_bus, null, null, null, null, null, () => null, now).ReadAsync(Ct);
+        var org = Assert.Single(facts.Teams);
+        Assert.Equal((before.Members, 1), (org.Agents.Count, org.Scripts));
+        Assert.DoesNotContain(org.Agents, a => a.Member == "Logger");
+        var wire = Assert.Single(Yawble.Core.Link.OrgSummary.Build(facts, now)["teams"]!.AsArray())!;
+        Assert.Equal(1, wire["scripts"]!.GetValue<int>());
+        Assert.Equal(before.Members, wire["agents"]!["total"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task ATellToAScriptsMember_RunsTheScriptWithTheTellsText()
     {
         var script = await SavedScript();

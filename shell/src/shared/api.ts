@@ -393,6 +393,8 @@ export interface TeamSummary {
   id: number; name: string; repoPath: string | null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */
   waiting?: number;
+  /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */
+  scripts?: number;
 }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }

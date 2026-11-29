@@ -207,7 +207,7 @@ still an agent's terminal window.
   },
   "teams": [
     {
-      "name": "web", "paused": false, "archived": false,
+      "name": "web", "paused": false, "archived": false, "scripts": 2,
       "agents": { "total": 5, "running": 1, "queued": 1, "waitsForRun": 1, "held": 0, "pending": 0, "idle": 1, "errored": 1, "stopped": 0, "waitingOnYou": 1 },
       "running": [ { "member": "Manager", "role": "Manager", "doing": "card 7: plan the login page", "since": "2026-11-16T11:55:00Z" } ],
       "waiting": [
@@ -244,7 +244,9 @@ still an agent's terminal window.
 
 - **computer**: the computer's name, `label` (its name on the cloud site; null when not attached), the Yawble version,
   the OS, when the core started and its uptime, the run slots in use and in total, and the runs waiting for a slot.
-- **teams**: every team, by name, paused or archived. `agents` counts its agents: `running`; work not started, by why it waits
+- **teams**: every team, by name, paused or archived. `scripts` counts its scripts; a script is a member of the team
+  but not an agent, so it is in none of the agent counts or lists (older cores leave `scripts` out: read absent as 0).
+  `agents` counts its agents: `running`; work not started, by why it waits
   (`queued` only in the run queue, for a run slot; `waitsForRun` a hand-back held until the run that sent it ends; `held`
   the team is paused or archived; `pending` anything else); `idle`, and
   `errored` (idle, and its last run failed; not also counted as idle), and `stopped` (idle agents whose last run the

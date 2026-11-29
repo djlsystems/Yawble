@@ -891,6 +891,8 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - **Import…** makes a new script of the team you pick from an exported script file. It arrives as working files,
     not saved: nothing runs it until you read it and press Save, and Save checks it like any other script.
 - **A script's tile** on its team's page shows its last run and opens it on the Scripts page.
+- **A script is not counted as an agent.** A team's counts say its agents, and its scripts apart when it has any
+  ("3 agents · 1 script"), in the Teams list, in what the Concierge reads and in the cloud site's summary.
 - **The designer** opens when you pick a script: its files on the left, the open file in the middle, the run's output
   below it, and the code concierge on the right. The header has **← Scripts**, the team and the script's name, **Run**, **Test run**, **Stop**,
   **History**, **Save** and a **⋯** menu with **Settings**, **Copy to another team**, **Export** and **Delete**.
