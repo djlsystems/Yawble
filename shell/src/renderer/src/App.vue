@@ -253,7 +253,8 @@ async function loadOpenDeliverables() {
   try { openDeliverables.value = (await api.call<DeliverablesListAnswer>(DELIVERABLES_LIST, { state: 'open', limit: 1 }))?.counts?.open ?? null; }
   catch { openDeliverables.value = null; return false; }
 }
-usePoll(loadOpenDeliverables, Math.max(5000, props.pollMs ?? 5000));
+// A core that sends change events: read when the bus moves (a deliverable opens or closes there), and every 30 s beside that.
+usePoll(loadOpenDeliverables, Math.max(5000, props.pollMs ?? 5000), { on: { api, events: [TEAMS_CHANGED], slowMs: 30_000 } });
 
 /**
  * A link into the remote view (remoteHash.ts): #team={id} opens that team (an unknown or malformed id leaves the view

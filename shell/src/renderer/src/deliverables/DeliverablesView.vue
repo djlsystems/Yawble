@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { usePoll } from '../usePoll';
+import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { DELIVERABLES_GET, DELIVERABLES_LIST, GOALS_LIST, type Goal, type GoalsListAnswer, type TeamSummary, type DeliverableDetail, type DeliverableRow, type DeliverablesListAnswer, type YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import { ago } from '../board/cards';
@@ -99,10 +99,12 @@ async function load() {
 // ---- the goals every row's picker offers: one goals.list with each load (an older core without goals: none) ----
 const goals = ref<Goal[] | null>(null);
 async function loadGoals() {
-  try { goals.value = (await api.call<GoalsListAnswer>(GOALS_LIST, {}))?.goals ?? []; } catch { goals.value = goals.value ?? []; return; }
+  let got: Goal[];
+  try { got = (await api.call<GoalsListAnswer>(GOALS_LIST, {}))?.goals ?? []; } catch { goals.value = goals.value ?? []; return; }
+  setIfChanged(goals, got); // the same goals again draw nothing
   // The goal the page is filtered to was deleted (another window, the Concierge): the chip goes, the page shows every goal's.
   const g = goalFilter.value;
-  if (g && g.id !== 'none' && !goals.value.some((x) => x.id === g.id)) goalFilter.value = null;
+  if (g && g.id !== 'none' && !got.some((x) => x.id === g.id)) goalFilter.value = null;
 }
 onMounted(loadGoals);
 async function goalChanged() { await Promise.all([load(), loadGoals()]); }
@@ -111,8 +113,10 @@ watch([() => filters.value.teamId, () => filters.value.chip, () => goalFilter.va
 watch(() => filters.value.q, () => { if (typing) clearTimeout(typing); typing = setTimeout(() => { typing = null; void load(); }, 200); });
 watch(filters, (f) => saveFilters(f), { deep: true });
 onMounted(() => { void load(); });
-// Each poll reads the goals too (one small call), so a goal made elsewhere reaches the pickers.
-usePoll(async () => (await Promise.all([load(), loadGoals()]))[0], props.pollMs ?? 3000, { immediate: false });
+// Each poll reads the goals too (one small call), so a goal made elsewhere reaches the pickers. A core that sends
+// change events: the poll runs when the bus moves or a call changes something (a goal saved), and every 15 s beside that.
+usePoll(async () => (await Promise.all([load(), loadGoals()]))[0], props.pollMs ?? 3000,
+  { immediate: false, on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED] } });
 
 // ---- the hash: kept while the page is shown, cleared when it goes ----
 function writeHash() {
