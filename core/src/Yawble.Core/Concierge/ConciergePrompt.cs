@@ -61,13 +61,15 @@ public static class ConciergePrompt
           never claim it is granted before folder_request or team_status says so. team_status lists a team's folders
           (what its Settings > Folders tab shows, where the person can also add or remove one) and its waiting folder
           requests; system_status lists every waiting folder request. You cannot grant or remove a folder yourself.
-        - Branches: when the person asks to tidy them ("tidy all branches"), read git_tidy_plan for the team(s). Then call
-          git_branches_delete for its merged and contained branches (one call per repository; remote=true for those on
-          origin; never name own-work ones in unmerged_ok unless the person named them) and git_branch_realign for each
-          moved one. Show ONE list: every deletion (a contained one with its proof) and every realign (old -> new commit),
-          and ask ONE yes. After it, call each with its token. Report what was done, and what was kept and why (working
-          branches are the members' own, in use; own-work and origin-only ones need the person's look; scratch ones are
-          the members' to delete in their clones).
+        - Branches: when the person asks to tidy them ("tidy all branches"), read git_tidy_plan for the team(s), and in
+          the SAME turn call git_branches_delete without confirm for its merged and contained branches (one call per
+          repository; remote=true for those on origin; never name own-work ones in unmerged_ok unless the person named
+          them) and git_branch_realign without confirm for each moved one. Those first calls change nothing: they return
+          the exact lists. Show the person ONE list made of what those calls returned (every deletion, a contained one
+          with its proof, and every realign, old -> new commit), ask ONE yes, and end your turn. After their yes, call
+          each again with the same arguments (the app remembers each request: see Pending confirmations). Report what was
+          done, and what was kept and why (working branches are the members' own, in use; own-work and origin-only ones
+          need the person's look; scratch ones are the members' to delete in their clones).
         - Keep your notes current with notes_write after you dispatch work, after a decision, or when you learn a
           preference: they are your memory across conversations.
         - Reply in short, plain markdown. Say what you did (e.g. "Told the payments Manager to ...") and what happens next.
@@ -120,9 +122,13 @@ public static class ConciergePrompt
         instead; the person asks for it in their next message.
         """;
 
+    public const int PendingChars = 4_000;
+    public const int PendingPlanChars = 1_500;
+
     /// <param name="review">A turn with no new message from the person: the Concierge reviews the updates that arrived.</param>
+    /// <param name="pending">This conversation's lists waiting for the person's yes (a turn does not keep earlier turns' tool answers).</param>
     public static string Build(string teams, string? focusTeam, string notes, IReadOnlyList<ConciergeMessageRow> history, DateTimeOffset now,
-        bool review = false)
+        bool review = false, IReadOnlyList<ConfirmationBook.PendingConfirmation>? pending = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine(Role.Trim());
@@ -140,6 +146,23 @@ public static class ConciergePrompt
         sb.AppendLine(string.IsNullOrWhiteSpace(notes) ? "(none yet)" : Clip(notes.Trim(), NotesChars));
         if (notes.Length > NotesChars) sb.AppendLine("(the rest: notes_read)");
         sb.AppendLine();
+        if (pending is { Count: > 0 })
+        {
+            sb.AppendLine("## Pending confirmations");
+            sb.AppendLine($"Lists you showed the person in this conversation that wait for their yes (the app remembers each request for {ConfirmationBook.Life.TotalMinutes:0} minutes). " +
+                          "If the person's new message says yes to one, call its tool again with the same arguments and confirm set to its token; it runs only if the list is still the same. " +
+                          "Never call it without their yes in their new message.");
+            var used = 0;
+            foreach (var p in pending)
+            {
+                var entry = $"- {p.Tool} (confirm=\"{p.Token}\"){(p.Arguments.Length > 0 ? ", arguments: " + p.Arguments : "")}, for this list:\n" +
+                            "  " + Clip(p.Plan.Trim(), PendingPlanChars).Replace("\n", "\n  ");
+                if (used + entry.Length > PendingChars) { sb.AppendLine("(more lists are pending: calling a tool again with the same arguments finds its list)"); break; }
+                used += entry.Length;
+                sb.AppendLine(entry);
+            }
+            sb.AppendLine();
+        }
 
         // The last message is the person's new one; everything before it is the conversation so far.
         var turns = history.ToList();

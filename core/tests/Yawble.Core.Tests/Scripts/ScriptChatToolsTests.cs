@@ -304,10 +304,12 @@ public sealed class ScriptChatToolsTests : IAsyncLifetime
         Assert.Empty(_r.Store.List());
         Assert.Equal(0, _r.Count("scripts.create"));
 
-        // The yes is the person's next message: the same turn cannot give it, and a made-up token gives only the plan again.
+        // The yes is the person's next message: the same turn cannot give it, with the token or a made-up one (that shows the same plan and token again).
         var token = Token(shown);
         Assert.Contains("the person has not said yes yet", await Refused("script_create", With(args, "confirm", token), tools));
-        Assert.StartsWith("NOT DONE", await Ok("script_create", With(args, "confirm", "0123456789abcdef")));
+        var madeUp = await Ok("script_create", With(args, "confirm", "0123456789abcdef"), tools);
+        Assert.StartsWith("NOT DONE", madeUp);
+        Assert.Equal(token, Token(madeUp));
         Assert.Empty(_r.Store.List());
 
         var made = await Ok("script_create", With(args, "confirm", token));
