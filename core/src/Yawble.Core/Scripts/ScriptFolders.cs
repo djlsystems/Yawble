@@ -29,6 +29,15 @@ public sealed partial class ScriptFolders(string root, HostGit git)
     public const int MaxFileBytes = 1024 * 1024;
     public const int MaxFiles = 500;
 
+    /// <summary>
+    /// The most files and folders together a script's folder is listed and copied with. A folder that holds more is not
+    /// listed or copied in part: the listing, a run of the working files and a working copy are refused with the reason.
+    /// </summary>
+    public const int MaxEntries = 20_000;
+
+    /// <summary>The limit in use: <see cref="MaxEntries"/>. A test sets a smaller one.</summary>
+    internal int EntryLimit { get; init; } = MaxEntries;
+
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,62}$")]
     private static partial Regex KeyPattern();
 
@@ -62,11 +71,22 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         File.WriteAllText(Path.Combine(folder, manifest.Main), mainSource);
     }
 
-    /// <summary>Every file and folder of the script, folders first within each folder, without .git and without links.</summary>
+    /// <summary>
+    /// Every file and folder of the script, however many and however deep, folders first within each folder, without
+    /// .git and without links. Throws <see cref="ScriptProblem"/> for a folder that holds more than <see cref="MaxEntries"/>:
+    /// a part of a script is never given as the whole.
+    /// </summary>
     public IReadOnlyList<ScriptFile> Files(long teamId, string key)
     {
         var folder = FolderOf(teamId, key);
         var list = new List<ScriptFile>();
+        void Add(ScriptFile entry)
+        {
+            if (list.Count >= EntryLimit)
+                throw new ScriptProblem(string.Create(CultureInfo.InvariantCulture,
+                    $"the script's folder holds more than {EntryLimit:N0} files and folders, which is more than a script is listed, run or copied with; delete the folders it does not need"));
+            list.Add(entry);
+        }
         void Walk(string dir, string prefix)
         {
             foreach (var d in Directory.EnumerateDirectories(dir).Order(StringComparer.OrdinalIgnoreCase))
@@ -74,11 +94,11 @@ public sealed partial class ScriptFolders(string root, HostGit git)
                 var name = Path.GetFileName(d);
                 if (prefix.Length == 0 && name.Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
                 if (PathLinks.IsLink(d)) continue;
-                list.Add(new ScriptFile(prefix + name, 0, true));
-                if (list.Count < MaxFiles * 2) Walk(d, prefix + name + "/");
+                Add(new ScriptFile(prefix + name, 0, true));
+                Walk(d, prefix + name + "/");
             }
             foreach (var f in Directory.EnumerateFiles(dir).Order(StringComparer.OrdinalIgnoreCase))
-                if (!PathLinks.IsLink(f)) list.Add(new ScriptFile(prefix + Path.GetFileName(f), new FileInfo(f).Length, false));
+                if (!PathLinks.IsLink(f)) Add(new ScriptFile(prefix + Path.GetFileName(f), new FileInfo(f).Length, false));
         }
         if (Directory.Exists(folder)) Walk(folder, "");
         return list;
@@ -115,9 +135,13 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         return Path.Combine(root, ".code", teamId.ToString(CultureInfo.InvariantCulture), key);
     }
 
-    /// <summary>Copies every working file and folder into <paramref name="to"/> (emptied first): no .git, no links.</summary>
+    /// <summary>
+    /// Copies every working file and folder into <paramref name="to"/> (emptied first): no .git, no links. A folder over
+    /// <see cref="MaxEntries"/> is refused (<see cref="ScriptProblem"/>) before anything is copied.
+    /// </summary>
     public void CopyWorkingFiles(long teamId, string key, string to)
     {
+        Files(teamId, key);
         ScriptWorkingCopy.Empty(to);
         ScriptWorkingCopy.CopyTree(FolderOf(teamId, key), to);
     }
@@ -217,15 +241,17 @@ public sealed partial class ScriptFolders(string root, HostGit git)
 
     /// <summary>
     /// Copies a version's files into <paramref name="to"/> (made if missing): the saved version <paramref name="commit"/>,
-    /// or with null the working files as they are. No .git, no links.
+    /// or with null the working files as they are, every one of them (a folder over <see cref="MaxEntries"/> is refused
+    /// with a <see cref="ScriptProblem"/> and nothing is copied). No .git, no links.
     /// </summary>
     public async Task ExportAsync(long teamId, string key, string? commit, string to, CancellationToken ct)
     {
         var folder = FolderOf(teamId, key);
-        Directory.CreateDirectory(to);
         if (commit is null)
         {
-            foreach (var f in Files(teamId, key))
+            var files = Files(teamId, key);
+            Directory.CreateDirectory(to);
+            foreach (var f in files)
             {
                 var target = Path.Combine(to, f.Path.Replace('/', Path.DirectorySeparatorChar));
                 if (f.Folder) Directory.CreateDirectory(target);
@@ -238,6 +264,7 @@ public sealed partial class ScriptFolders(string root, HostGit git)
             return;
         }
         var sha = await CommitAsync(folder, commit, ct);
+        Directory.CreateDirectory(to);
         var tar = Path.Combine(to, ".export.tar");
         try
         {

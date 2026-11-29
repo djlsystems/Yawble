@@ -896,7 +896,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   **History**, **Save** and a **⋯** menu with **Settings**, **Copy to another team**, **Export** and **Delete**.
   The header says when the script is not saved yet, has unsaved changes, or is running.
   - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
-    (up to 1 MB each); each row has Rename and Delete. A new file's path starts in the folder of the open file,
+    (up to 1 MB each, at most 500 files); each row has Rename and Delete. A run and the code concierge are given every
+    file and folder, however many folders the script has; a script's folder that holds more than 20,000 files and
+    folders together is not listed, run or copied, and the error says so. A new file's path starts in the folder of the open file,
     and an upload goes there. Renaming to a path in another folder moves the file.
   - **The editor** colours JavaScript and JSON, numbers the lines and finds text with Ctrl+F (Cmd+F on a Mac). What
     you type is written to the script's working files as you go.
