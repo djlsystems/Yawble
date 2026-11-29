@@ -141,8 +141,9 @@ public sealed partial class BusEngine
             _statusLines.TryRemove(memberId, out _);
             return closed;
         }), ct);
-        // Its waiting network asks closed with it: Needs you refreshes.
-        if (closedAsks > 0) NetworkAsks?.Changed?.Invoke();
+        // Its waiting network and folder asks closed with it: Needs you refreshes.
+        if (closedAsks.NetworkAsks > 0) NetworkAsks?.Changed?.Invoke();
+        if (closedAsks.FolderAsks > 0) FolderAsks?.Changed?.Invoke();
     }
 
     public async Task<MemberRow> UpdateMemberAsync(long memberId, string cli, string instructions, string model, string credential, CancellationToken ct = default)

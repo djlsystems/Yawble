@@ -8,10 +8,11 @@ namespace Yawble.Core.Ui;
 /// starting or ending, the heavy-work lease, a question asked or answered, a deliverable, a team or a member added,
 /// changed, paused, archived or removed. The team pages, the Monitor's wall and the lists of deliverables read again.</item>
 /// <item><see cref="OverviewEvent"/>: something else app.overview counts changed: a request waiting for the person
-/// (a tool call's approval, a host, a tool, a folder), a connection, a sync note, the health checks' failures, or a
-/// change the person made through any call.</item>
+/// (a tool call's or a host task's approval, a host, a tool, a folder) that starts to wait, stops waiting by any path
+/// or counts a repeat, a connection, a sync note, the health checks' failures, or a change the person made through
+/// any call.</item>
 /// </list>
-/// The window reads app.overview on either event.
+/// The window reads app.overview on either event, and the lists of waiting requests on the second.
 ///
 /// A burst is one event: the first change of a kind is published at once, and the changes of the next
 /// <see cref="DefaultInterval"/> are published as one event when it ends. So a kind is published at most once per

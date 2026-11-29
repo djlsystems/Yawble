@@ -140,6 +140,13 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
 
     public Action? Changed { get; set; }
 
+    /// <summary>
+    /// Called when a waiting ask's count went up and nothing else of it changed (the gateway refused the same host
+    /// again). It answers at once. Kept apart from <see cref="Changed"/>, which an agent that retries in a loop would
+    /// call on every refusal: the core turns this one into its "something changed" event, a burst of refusals into one.
+    /// </summary>
+    public Action? Repeated { get; set; }
+
     public static bool Handles(string method) => method.StartsWith("network.", StringComparison.Ordinal);
 
     private sealed record Who(long MemberId, long TeamId, string Team, string Name)
@@ -230,8 +237,9 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
             id = r.GetInt64(0);
             count = r.GetInt64(1);
         }
-        // a repeat of the gateway's refusal changes only the count: no push for it (a restore loop would flood the window)
+        // A repeat of the gateway's refusal changes only the count: it is told of apart (a restore loop would flood the window).
         if (count == 1 || reason is not null) Changed?.Invoke();
+        else Repeated?.Invoke();
         return new Raised(count == 1 ? HostAskOutcome.Asked : HostAskOutcome.Pending, id, h);
     }
 

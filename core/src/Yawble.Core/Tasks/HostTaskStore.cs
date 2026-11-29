@@ -104,17 +104,31 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         Query($"SELECT {AskColumns} FROM integration_asks WHERE task_id IS NOT NULL AND state = 'pending' {(teamId is null ? "" : "AND team_id = $t")} ORDER BY id;",
             ReadAsk, ("$t", teamId));
 
-    public long InsertAsk(HostTask task, string member, string reason, long deliverable, long causation, string commit, string defHash, string filesHash, string detailJson) =>
-        Scalar("""
+    /// <summary>
+    /// Called when a task's request for the person's approval starts to wait or stops waiting, whoever closed it (the
+    /// person, a stale closing, a withdrawal): the count in app.overview changed. It answers at once.
+    /// </summary>
+    public Action? AsksChanged { get; set; }
+
+    public long InsertAsk(HostTask task, string member, string reason, long deliverable, long causation, string commit, string defHash, string filesHash, string detailJson)
+    {
+        var id = Scalar("""
             INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, task_id, commit_sha, definition_hash, files_hash, detail_json)
             VALUES ($at, $i, $t, $m, '[]', $r, $w, $c, $task, $commit, $dh, $fh, $d) RETURNING id;
             """, ("$at", Now()), ("$i", "task:" + task.Def.Name), ("$t", task.TeamId), ("$m", member), ("$r", Clip(reason, 500)), ("$w", deliverable), ("$c", causation),
             ("$task", task.Id), ("$commit", commit), ("$dh", defHash), ("$fh", filesHash), ("$d", detailJson));
+        AsksChanged?.Invoke();
+        return id;
+    }
 
     /// <summary>Closes a pending ask. A closed-as-stale ask is 'declined' with a note starting "stale:" (the state column has no other word for it).</summary>
-    public bool CloseAsk(long id, string state, string? note, Provenance.Actor? who) =>
-        Count("UPDATE integration_asks SET state = $s, decided_by = $by, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
+    public bool CloseAsk(long id, string state, string? note, Provenance.Actor? who)
+    {
+        var closed = Count("UPDATE integration_asks SET state = $s, decided_by = $by, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
             ("$s", state), ("$by", who?.User), ("$now", Now()), ("$note", note), ("$id", id)) == 1;
+        if (closed) AsksChanged?.Invoke();
+        return closed;
+    }
 
     /// <summary>When the task's last real decline was, or null (a stale closing is not a decline).</summary>
     public (string At, string? Note)? LastDecline(long taskId) => Query(

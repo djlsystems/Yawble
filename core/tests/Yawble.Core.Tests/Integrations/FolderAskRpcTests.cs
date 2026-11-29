@@ -133,6 +133,21 @@ public sealed class FolderAskRpcTests : IAsyncLifetime
     // ------------------------------------------------------------------ routing
 
     [Fact]
+    public async Task RemovingAMember_ClosesItsWaitingFolderAsk_AndSaysSo()
+    {
+        var (_, _, ada, _) = await Team();
+        await Ask(ada, Sessions);
+        Assert.Single(_asks.Asks());
+        _changed = 0;
+
+        // Removed by the bus itself (as an agent's or the Concierge's tool removes one), through no call of the window.
+        await _bus.RemoveMemberAsync(ada.Id, Ct);
+
+        Assert.Empty(_asks.Asks());
+        Assert.Equal(1, _changed); // Needs you reads again
+    }
+
+    [Fact]
     public async Task FolderMethods_GoThroughRpcDispatcherToFolderAskService_NotUiRpc()
     {
         Assert.DoesNotContain(UiRpc.Prefixes, p => "folder.asks".StartsWith(p, StringComparison.Ordinal));

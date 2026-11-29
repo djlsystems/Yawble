@@ -359,6 +359,7 @@ var networkAsks = new Yawble.Core.Integrations.NetworkAskService($"Data Source={
         async ct => layouts.Sample(await bus.AllMemberRowsAsync(ct))),
     (team, member, text, causation, ct) => bus.PersonTellAsync(team, member, text, causation, ct));
 networkAsks.Changed = () => { events.Publish(Yawble.Core.Integrations.NetworkAskService.ChangedEvent, null); changes.Overview(); };
+networkAsks.Repeated = changes.Overview; // the same host refused again: the ask's count, a burst of refusals as one event
 networkAsks.Resolve = (host, ct) => System.Net.Dns.GetHostAddressesAsync(host, ct);
 bus.NetworkAsks = networkAsks;
 launch.HostRefusals = networkAsks;
@@ -440,10 +441,11 @@ var digestTranscripts = new Yawble.Core.Transcripts.TranscriptStore(options.Data
 bus.TranscriptOf = digestTranscripts.Read;
 board.Changed = () => events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
 bus.LeaseChanged = () => events.Publish(Yawble.Core.Bus.BusEngine.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
-// What the screens read again on (Ui/ChangeEvents.cs): the bus moved; a tool call waits for the person's approval; a
-// team's sync note was written or cleared.
+// What the screens read again on (Ui/ChangeEvents.cs): the bus moved; a tool call or a host task starts or stops
+// waiting for the person's approval; a team's sync note was written or cleared.
 bus.ScreensChanged = changes.Teams;
 integrations.AsksChanged = changes.Overview;
+if (integrations.HostTasks is { } taskAsks) taskAsks.Service.Store.AsksChanged = changes.Overview;
 if (bus.Repos is { } notedRepos) notedRepos.SyncNotesChanged = changes.Overview;
 // Custom agents and the agent/model change log (rows are written by the stores that change things; local only).
 var agentDefaults = launch.AgentDefaults ?? new Yawble.Core.Agents.AgentDefaultsStore($"Data Source={dbPath}");

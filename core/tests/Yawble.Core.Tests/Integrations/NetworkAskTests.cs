@@ -168,6 +168,30 @@ public sealed class NetworkAskTests : IDisposable
     }
 
     [Fact]
+    public void ARepeatThatOnlyCountsUp_IsToldOfApart_AndOneWithAReasonAsAChange()
+    {
+        var repeated = 0;
+        _asks.Repeated = () => repeated++;
+
+        _asks.Refused("Alpha/Priya", "api.nuget.org", "CONNECT", null);
+        Assert.Equal((1, 0), (_changed, repeated)); // a new ask: a change
+
+        _asks.Refused("Alpha/Priya", "api.nuget.org", "CONNECT", null);
+        _asks.Refused("Alpha/Priya", "api.nuget.org", "GET", "/v3/index.json");
+        Assert.Equal((1, 2), (_changed, repeated)); // each repeat says its count went up, and pushes no change
+        Assert.Equal(3, Assert.Single(_asks.Asks()).Count);
+
+        // The agent asks for the same host with a reason: the card gets the reason, so it is a change and no repeat.
+        _asks.RequestFromAgent(Ref(_priya, _alpha, "Alpha", "Priya"), "api.nuget.org", "restore the packages", 7, 8);
+        Assert.Equal((2, 2), (_changed, repeated));
+
+        // A refusal that raises no ask says nothing.
+        _asks.Refused("Alpha/Priya", "localhost", "CONNECT", null);
+        _asks.Refused("Alpha/Nobody", "api.nuget.org", "CONNECT", null);
+        Assert.Equal((2, 2), (_changed, repeated));
+    }
+
+    [Fact]
     public void AtMostFiveHostsWaitPerMember_ARepeatStillCountsUp()
     {
         for (var n = 1; n <= NetworkAskService.MaxWaitingPerMember; n++)

@@ -499,6 +499,25 @@ public class ScriptCallTests
     }
 
     [Fact]
+    public async Task Script_ARequestSaysWhenItWaits_AndWhenItIsWithdrawnWithItsRun()
+    {
+        await using var r = await Rig.Make();
+        var texter = await Texter.Of(r);
+        // What a screen that reads on the call finds: how many requests wait, as counted then.
+        var seen = new List<int>();
+        r.Svc.AsksChanged = () => { lock (seen) seen.Add(r.Svc.PendingCount()); };
+        using var runEnds = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var call = texter.Call("UpdateMessage", Redact, runEnds.Token);
+        await texter.Request();
+        await Wait.UntilAsync(() => { lock (seen) return seen.Contains(1); }, "the waiting request to be told of once it is there");
+
+        runEnds.Cancel(); // the run is over: nobody answers the request
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+        lock (seen) Assert.Equal(0, seen[^1]); // told of again, with nothing waiting
+    }
+
+    [Fact]
     public async Task Script_ARunThatEndsWhileItsRequestWaits_WithdrawsIt_ItCanNoLongerBeApproved()
     {
         await using var r = await Rig.Make();

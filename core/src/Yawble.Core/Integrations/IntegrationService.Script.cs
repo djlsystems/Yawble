@@ -105,6 +105,7 @@ public sealed partial class IntegrationService
         var slash = ask.Member.IndexOf('/');
         Insert(ask.Integration, slash > 0 ? ask.Member[..slash] : null, ask.Member, null, ask.Args, "cancelled", why, null, new Provenance.Actor(ScriptVia, null), c, tx);
         tx.Commit();
+        AsksChanged?.Invoke();
         return true;
     }
 
@@ -146,6 +147,7 @@ public sealed partial class IntegrationService
                 ("$at", Now()), ("$i", integration), ("$t", teamId), ("$m", member), ("$a", JsonSerializer.Serialize(askArgs)), ("$r", reason), ("$action", op.Id));
             _scriptAsks[id] = waiter;
         }
+        AsksChanged?.Invoke(); // the request waits from here: the call's "asked" line is written before it
         var ask = new AskRow(id, "", integration, teamId, member, askArgs, reason, 0, 0, "pending", null, null, null, op.Id);
         try
         {

@@ -188,7 +188,7 @@ and **Remove** with a confirm. The core's refusal is shown as text.
 
 ### Push: `folder.asksChanged`
 
-Sent when an ask is raised (not for a repeat) or answered. Needs you, the You node, the member pane and the Monitor
+Sent when an ask is raised (not for a repeat), answered, or closed with its removed member. Needs you, the You node, the member pane and the Monitor
 reload `folder.asks` / `app.overview`.
 
 ### `app.overview`
