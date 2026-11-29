@@ -16,23 +16,19 @@ public sealed record DeliverableHead(long Id, DateTimeOffset First, DateTimeOffs
 /// <summary>The Deliverables page's reads, each one statement however many deliverables there are.</summary>
 public sealed partial class BusStore
 {
-    /// <summary>Every deliverable's head, newest activity first. One statement.</summary>
+    /// <summary>
+    /// Every deliverable's head, newest activity first. One statement over the deliverables' own rows (deliverable_heads,
+    /// kept by Append), with three messages read by seq for each: its root, its first from a member and its newest end.
+    /// </summary>
     public IReadOnlyList<DeliverableHead> DeliverableHeads()
     {
         using var cmd = Command(
             """
-            WITH g AS (
-                SELECT correlation_id AS id, min(occurred_at) AS first_at, max(occurred_at) AS last_at, count(*) AS n, max(seq) AS max_seq,
-                       max(CASE WHEN type IN ($done, $closed, $expired) THEN seq END) AS last_end,
-                       max(CASE WHEN type LIKE 'agent.instruction.%' THEN seq END) AS last_instr,
-                       min(CASE WHEN instr(source, '/') > 0 THEN seq END) AS first_member
-                FROM messages GROUP BY correlation_id)
             SELECT g.id, g.first_at, g.last_at, g.n, g.max_seq, g.last_end, g.last_instr,
                    r.seq, r.type, r.payload, r.source, r.causation_seq, r.depth, r.occurred_at, f.source, e.type, e.occurred_at, e.payload
-            FROM g LEFT JOIN messages r ON r.seq = g.id LEFT JOIN messages f ON f.seq = g.first_member LEFT JOIN messages e ON e.seq = g.last_end
+            FROM deliverable_heads g LEFT JOIN messages r ON r.seq = g.id LEFT JOIN messages f ON f.seq = g.first_member LEFT JOIN messages e ON e.seq = g.last_end
             ORDER BY g.max_seq DESC;
-            """,
-            ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed), ("$expired", MessageTypes.DeliverableExpired));
+            """);
         using var r = cmd.ExecuteReader();
         var list = new List<DeliverableHead>();
         while (r.Read())
