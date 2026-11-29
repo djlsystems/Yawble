@@ -138,6 +138,8 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
 - "… has no agent member named …": the name in `tell` is not one of the team's agents.
 - "the reply does not have the shape the script asked for": the agent answered in other words; make the instruction
   plainer or the shape looser.
+- "the code concierge is working on …" (from `script_write`): a turn of the script's code concierge is changing its
+  working files; wait for it to end, or ask the person to stop it, then write again.
 - "… is not in a folder this script can read": the attachment is outside the team's documents and the granted folders.
 - A Test run sends no tell and makes no changing integration call, but what the script itself writes to files is
   written for real.

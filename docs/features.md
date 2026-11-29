@@ -995,7 +995,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     lines of its output) and `script_check` (what a save would refuse, with file and line).
   - When you ask from the window on this computer, it writes and deletes working files (`script_write`) and Test runs
     them (`script_test_run`, with a sample trigger input, setting values for that run and made-up tell replies). These
-    need no yes: working files run only in a Test run or your own Run.
+    need no yes: working files run only in a Test run or your own Run. While the code concierge works on a script,
+    `script_write` on that script is refused with that reason, and nothing is changed; it writes again when the turn
+    ends or you stop it.
   - These wait for your yes to the exact plan, in a later message: `script_create` (a new script of a team, with
     unsaved files), `script_save` (checks the working files and saves them as the version triggers, tells and agents
     run), `script_run` (a live run of the saved version), `script_trigger_set` (a trigger aimed at the script; turning

@@ -245,7 +245,11 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
 Func<string, string, bool> scriptIntegrationExists = (_, name) => Yawble.Core.Scripts.ScriptChecks.IntegrationExists($"Data Source={dbPath}", name);
 ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists);
 // The Concierge's and a paired program's script tools work on the same scripts, with the same check.
-bus.ScriptServices = new Yawble.Core.Scripts.ScriptServices(scriptStore, scriptFolders, scriptRunner, scriptIntegrationExists);
+bus.ScriptServices = new Yawble.Core.Scripts.ScriptServices(scriptStore, scriptFolders, scriptRunner, scriptIntegrationExists)
+{
+    // While a turn of a script's code concierge runs, the working files are that turn's: script_write is refused.
+    CodeConciergeWorking = id => ui.Scripts?.Code?.IsWorking(id) == true,
+};
 // The guardrail check (runs a battery of escape attempts in a sandbox under a member's effective policy).
 // It rides on the launcher: the same layout, policy, per-run gateway and backend as the members' runs.
 // A member's check takes a global run slot through the bus, like a terminal session.

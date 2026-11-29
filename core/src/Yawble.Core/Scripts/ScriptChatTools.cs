@@ -14,6 +14,12 @@ public sealed record ScriptServices(ScriptStore Store, ScriptFolders Folders, Sc
 {
     /// <summary>How long script_test_run and script_run wait for the run they started before they answer "still going".</summary>
     public TimeSpan RunWait { get; init; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// Whether a turn of a script's code concierge runs now (by the script's id). While it does, the working files are
+    /// that turn's: script_write is refused, as the window's own file changes are.
+    /// </summary>
+    public Func<long, bool> CodeConciergeWorking { get; init; } = _ => false;
 }
 
 /// <summary>What a script tool does, and so what it needs from the person.</summary>
@@ -382,6 +388,9 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         var files = Files(args, "files");
         var delete = Strings(args, "delete");
         if (files.Count == 0 && delete.Count == 0) throw new ArgumentException("give 'files' (each path with its text) or 'delete' (paths)");
+        if (Services.CodeConciergeWorking(script.Id))
+            throw new ArgumentException($"refused: the code concierge is working on {team.Name}/{script.Name}, and its working files are that turn's until it ends. " +
+                                        "Wait for the turn to end, or ask the person to stop it in the script's Code concierge pane, then call script_write again. Nothing was changed.");
         var folders = Services.Folders;
         var done = new List<string>();
         try
