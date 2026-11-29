@@ -84,7 +84,7 @@ public sealed partial class BusEngine
     public Task<IReadOnlyList<HireListEntry>> HireListAsync(long teamId, CancellationToken ct = default) =>
         WithGate(() =>
         {
-            if (_store.Teams().All(t => t.Id != teamId)) throw new BusRefusal("no_such_team", $"there is no team {teamId}");
+            if (_store.Team(teamId) is null) throw new BusRefusal("no_such_team", $"there is no team {teamId}");
             return (IReadOnlyList<HireListEntry>)_store.HireList(teamId)
                 .Select(r => new HireListEntry(r.Role, _store.Role(r.Role)?.Job ?? "", r.Agent, r.Model)).ToList();
         }, ct);
@@ -94,7 +94,7 @@ public sealed partial class BusEngine
     {
         await WithGate(() => _store.InTransaction(() =>
         {
-            if (_store.Teams().All(t => t.Id != teamId)) throw new BusRefusal("no_such_team", $"there is no team {teamId}");
+            if (_store.Team(teamId) is null) throw new BusRefusal("no_such_team", $"there is no team {teamId}");
             _store.SetHireList(teamId, CheckHireList(rows));
             return true;
         }), ct);

@@ -14,9 +14,18 @@ public sealed record TeamRow(long Id, string Name, string? RepoPath, string Crea
 /// <summary>The UI's reads and edits of teams and members (0002_bus plus 0006_ui).</summary>
 public sealed partial class BusStore
 {
-    public IReadOnlyList<TeamRow> Teams()
+    public IReadOnlyList<TeamRow> Teams() => ReadTeams("");
+
+    /// <summary>One team by id; null when there is none. One row read.</summary>
+    public TeamRow? Team(long id) => ReadTeams("WHERE t.id = $id", ("$id", id)).SingleOrDefault();
+
+    /// <summary>The id of the team of this name that has a member; null when there is none. One row read.</summary>
+    public long? TeamIdOf(string name) =>
+        Scalar<long?>("SELECT t.id FROM teams t WHERE t.name = $n AND EXISTS (SELECT 1 FROM members m WHERE m.team_id = t.id);", ("$n", name));
+
+    private List<TeamRow> ReadTeams(string where, params (string, object?)[] args)
     {
-        using var cmd = Command("SELECT t.id, t.name, s.repo_path, t.created_at, t.paused_at, t.archived_at, s.deliverable_expiry_days FROM teams t LEFT JOIN team_settings s ON s.team_id = t.id ORDER BY t.id;");
+        using var cmd = Command($"SELECT t.id, t.name, s.repo_path, t.created_at, t.paused_at, t.archived_at, s.deliverable_expiry_days FROM teams t LEFT JOIN team_settings s ON s.team_id = t.id {where} ORDER BY t.id;", args);
         using var r = cmd.ExecuteReader();
         var list = new List<TeamRow>();
         while (r.Read())

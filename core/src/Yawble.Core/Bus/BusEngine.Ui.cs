@@ -115,7 +115,7 @@ public sealed partial class BusEngine
     private Task<MemberRow> AddMemberCoreAsync(long teamId, string name, string cli, CancellationToken ct) =>
         WithGate(() => _store.InTransaction(() =>
         {
-            if (_store.Teams().All(t => t.Id != teamId)) throw new BusRefusal("no_such_team", $"there is no team {teamId}");
+            if (_store.Team(teamId) is null) throw new BusRefusal("no_such_team", $"there is no team {teamId}");
             string id;
             try { id = Teams.MemberNames.IdFor(name); }
             catch (ArgumentException e) { throw new BusRefusal("bad_name", e.Message); }
