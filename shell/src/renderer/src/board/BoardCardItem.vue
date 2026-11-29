@@ -78,7 +78,7 @@ const leaseTitle = computed(() => {
 .meta { font-size: 12px; color: var(--ink-soft); }
 /* One line where it fits: the count of updates gives way first (it is cut with an ellipsis; its tip says it whole),
    so the time stays on the status's line whatever the system's font. Badges still wrap on a narrow card. */
-.foot { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; }
+.foot { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .foot .updates { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The overall time stays one line, at the row's end. */
 .foot .time { margin-left: auto; flex: none; }
