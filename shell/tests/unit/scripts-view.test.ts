@@ -119,7 +119,7 @@ function fake() {
 }
 
 let wrappers: VueWrapper[] = [];
-beforeEach(() => { applyRemoteAccess('full'); scriptRequest.value = null; });
+beforeEach(() => { applyRemoteAccess('full'); scriptRequest.value = null; localStorage.removeItem('yawble.scriptOpen'); });
 afterEach(() => { for (const w of wrappers) w.unmount(); wrappers = []; document.body.innerHTML = ''; confirmState.value?.resolve(false); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 async function page(f = fake()) {
@@ -250,6 +250,31 @@ describe('the Scripts page', () => {
     expect(w.find('[data-test=script-editor]').exists()).toBe(false);
     await w.get('[data-test=script-manifest-toggle]').trigger('click');
     expect(editorText(w)).toBe('{ "name": "Logger" }');
+  });
+
+  it('coming back to the page opens the script left with unsaved changes; one with none, or one closed, shows the list', async () => {
+    // Left with nothing changed: the list.
+    let { w, f } = await opened();
+    w.unmount();
+    ({ w } = await page(f));
+    expect(w.find('[data-test=script-back]').exists()).toBe(false);
+    expect(w.find('[data-test=script-logger]').exists()).toBe(true);
+    // Left with unsaved changes: back in the script.
+    await w.get('[data-test=script-logger]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=script-editor]').setValue("log('changed');");
+    await w.get('[data-test="script-file-script.json"]').trigger('click');
+    await flushPromises();
+    w.unmount();
+    ({ w } = await page(f));
+    expect(w.find('[data-test=script-unsaved]').exists()).toBe(true);
+    expect(rows(w)).toEqual(['main.js', 'script.json']);
+    // Closed by the person (← Scripts): the list next time, changes or not.
+    await w.get('[data-test=script-back]').trigger('click');
+    await flushPromises();
+    w.unmount();
+    ({ w } = await page(f));
+    expect(w.find('[data-test=script-back]').exists()).toBe(false);
   });
 
   it('what is typed is written after a short pause', async () => {

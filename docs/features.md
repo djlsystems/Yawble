@@ -940,6 +940,8 @@ the part that needs judgment.
     With one team there is nothing to pick and it is not shown.
   - **An Unassigned script** has Run, Debug and Settings turned off, and a line that says to enable it on a team
     first, with a link to **Teams…**. Everything else works: the files, Save, History, its Concierge.
+  - **Coming back**: leave the page while a script has unsaved changes and the Scripts place opens that script
+    again; with no unsaved changes, or after **← Scripts**, it opens the list.
   - **The panes' widths**: drag the gap beside the files list or the code concierge to make that pane wider or
     narrower (or focus it and use the arrow keys); double-click it for the default width. The widths are remembered,
     and each of the three panes can be made as narrow as a sliver or nearly as wide as the page.

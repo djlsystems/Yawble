@@ -237,6 +237,21 @@ function undecided(): boolean {
   return true;
 }
 
+// The script the person was in, kept for the next visit to the page: it opens again while it has unsaved changes.
+const OPEN_KEY = 'yawble.scriptOpen';
+function keepOpen(id: number | null) { try { if (id == null) localStorage.removeItem(OPEN_KEY); else localStorage.setItem(OPEN_KEY, String(id)); } catch { /* not kept */ } }
+/** Coming to the page with nothing asked for: back into the script left with unsaved changes; otherwise the list. */
+async function reopenUnsaved() {
+  let id = 0;
+  try { id = Number(localStorage.getItem(OPEN_KEY)); } catch { return; }
+  if (!Number.isInteger(id) || id <= 0 || open.value || scriptRequest.value) return;
+  try {
+    const s = await api.call<ScriptDetail>('scripts.get', { id });
+    if (!s.unsaved) { keepOpen(null); return; }
+    if (!open.value && !scriptRequest.value) await openScript(id);
+  } catch { keepOpen(null); }
+}
+
 async function openScript(id: number, teamId?: number) {
   if (undecided()) return;
   await flushWrite();
@@ -244,6 +259,7 @@ async function openScript(id: number, teamId?: number) {
   run.value = null; runs.value = []; log.value = ''; codeWorking.value = false; firstMessage.value = null;
   try {
     open.value = await readScript(id, teamId ?? null);
+    keepOpen(id);
     if (teamId != null && runAs.value === teamId) keepRunAs(id, teamId);
     await pick(open.value.manifest?.main && open.value.files.some((f) => f.path === open.value!.manifest!.main) ? open.value.manifest.main : files.value[0]?.path ?? null);
     await loadRuns();
@@ -257,6 +273,7 @@ async function closeScript() {
   await flushWrite();
   open.value = null; file.value = null; run.value = null; runs.value = []; dialog.value = null; menuOpen.value = false; codeWorking.value = false; firstMessage.value = null;
   forgetDebug();
+  keepOpen(null);
   await loadList();
 }
 
@@ -756,6 +773,7 @@ function stepOut(by: number) { outHeight.value = clampOut(outHeight.value + by);
 let unsubscribe: (() => void) | null = null;
 onMounted(() => {
   void loadList();
+  void reopenUnsaved();
   document.addEventListener('click', closeMenuOutside);
   document.addEventListener('keydown', debugKey);
   unsubscribe = api.onEvent((e) => {
