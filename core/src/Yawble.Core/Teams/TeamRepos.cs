@@ -621,7 +621,6 @@ public sealed partial class TeamRepos
             var fetched = await Git.FetchLocalAsync(repoPath,
                 ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", StrictUploadPack, "--", gitDir, $"+{refName}:{staging}"], ct);
             if (fetched.ExitCode != 0) return Fail("could not fetch the member's branch: " + fetched.Stderr);
-            recordFetched(sha);
             var before = await RevAsync(repoPath, refName, ct);
             var (landed, landedBehind) = await LandFetchedAsync(member, repoPath, branch, sha, ct);
             if (landed is not null)
@@ -629,6 +628,9 @@ public sealed partial class TeamRepos
                 AddSyncNote(member.TeamId, landed);
                 return Fail(landed, landed.Contains("does not merge cleanly", StringComparison.Ordinal) ? "conflict" : "failed");
             }
+            // Recorded only when the clone's commit is on the branch (or the branch is ahead of it): the start-up
+            // fetch-back takes fetched_sha to mean that this commit needs nothing more (NothingNewInClones).
+            recordFetched(sha);
             // What the branch gained is the Monitor's truth about the member's files.
             if (recordEvents && await RevAsync(repoPath, refName, ct) is { } after && after != before)
                 await RecordFetchedAsync(member, repoPath, baseBranch, branch, before, after, deliverableId, ct);
@@ -828,7 +830,7 @@ public sealed partial class TeamRepos
 
     private sealed class StartTally
     {
-        public int Fetched, Behind;
+        public int Fetched, Behind, Unchanged;
     }
 
     /// <summary>
@@ -860,10 +862,12 @@ public sealed partial class TeamRepos
     private readonly ConcurrentDictionary<long, byte> _heldAtStart = new();
 
     /// <summary>
-    /// At start-up: checks and fetches back every clone, so work of runs the last process
+    /// At start-up: checks every clone and fetches back the ones with something new, so work of runs the last process
     /// left open is visible. Writes one summary line ("fetched 23 clones, 7 behind"); each clone's own lines are at debug.
     ///
-    /// <para>Members of archived teams are left out and held for <see cref="FetchBackHeldAsync"/>.</para>
+    /// <para>Members of archived teams are left out and held for <see cref="FetchBackHeldAsync"/>. Every other clone
+    /// gets the git check; its branch is fetched only when the clone's ref files show a commit other than the one
+    /// last brought in (<see cref="NothingNewInClones"/>).</para>
     /// </summary>
     public async Task FetchBackAllAsync(IEnumerable<MemberRef> members, CancellationToken ct = default)
     {
@@ -878,17 +882,18 @@ public sealed partial class TeamRepos
                 if (archived.Contains(member.TeamId)) _heldAtStart[member.Id] = 0;
                 else active.Add(member);
             }
-            await FetchBackEachAsync(active, ct);
+            await FetchBackEachAsync(active, tally, ct);
         }
         finally
         {
             Volatile.Write(ref _startTally, null);
-            Logs.Diag.Info("teams", $"start-up fetch-back: fetched {tally.Fetched} clone{(tally.Fetched == 1 ? "" : "s")}, {tally.Behind} behind",
-                ("fetched", tally.Fetched), ("behind", tally.Behind));
+            var text = $"start-up fetch-back: fetched {tally.Fetched} clone{(tally.Fetched == 1 ? "" : "s")}, {tally.Behind} behind";
+            if (tally.Unchanged > 0) text += $", {tally.Unchanged} unchanged";
+            Logs.Diag.Info("teams", text, ("fetched", tally.Fetched), ("behind", tally.Behind), ("unchanged", tally.Unchanged));
         }
     }
 
-    private async Task FetchBackEachAsync(IEnumerable<MemberRef> members, CancellationToken ct)
+    private async Task FetchBackEachAsync(IEnumerable<MemberRef> members, StartTally? tally, CancellationToken ct)
     {
         foreach (var member in members)
         {
@@ -896,6 +901,15 @@ public sealed partial class TeamRepos
             try
             {
                 await CheckAndScrubAsync(member, ct);
+                // After the check (it removes what would make the clone unreadable), and only at start-up: a run's
+                // own fetch-back always asks git.
+                if (tally is not null && NothingNewInClones(member))
+                {
+                    Interlocked.Increment(ref tally.Unchanged);
+                    Logs.Diag.Debug("teams", $"{member.Qualified}: nothing new in the clone since its last fetch-back",
+                        ("team", member.Team), ("member", member.Qualified));
+                    continue;
+                }
                 await FetchBackAsync(member, ct);
             }
             catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
@@ -914,7 +928,7 @@ public sealed partial class TeamRepos
     public async Task FetchBackHeldAsync(MemberRef member, CancellationToken ct = default)
     {
         if (!_heldAtStart.ContainsKey(member.Id)) return;
-        await FetchBackEachAsync([member], ct);
+        await FetchBackEachAsync([member], null, ct);
         _heldAtStart.TryRemove(member.Id, out _);
     }
 
@@ -928,6 +942,75 @@ public sealed partial class TeamRepos
         while (r.Read()) set.Add(r.GetInt64(0));
         return set;
     }
+
+    /// <summary>
+    /// Whether every clone of the member (its own, and its clones of the team's writable extras) has its branch at the
+    /// commit the last fetch-back brought in, with no error left from it. Reads the clones' ref files; runs no git.
+    /// False whenever that cannot be told for certain, and the caller then asks git.
+    /// </summary>
+    private bool NothingNewInClones(MemberRef member)
+    {
+        if (RepoOf(member.TeamId) is not { } repo || Row(member.Id) is not { } row) return false;
+        var checkout = CheckoutOf(member, repo);
+        if (!AtFetched(checkout.ClonePath, checkout.Branch, row.FetchedSha, row.LastError)) return false;
+        foreach (var extra in ExtrasOf(member.TeamId).Where(e => e.Writable))
+        {
+            if (ExtraRow(member.Id, extra.Name) is not { } x) continue;
+            if (!AtFetched(x.Path, x.Branch, x.FetchedSha, x.LastError)) return false;
+        }
+        return true;
+
+        static bool AtFetched(string clonePath, string branch, string? fetchedSha, string? lastError) =>
+            fetchedSha is not null && lastError is null && string.Equals(CloneBranchTip(clonePath, branch), fetchedSha, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The commit a clone's branch is at, read from the clone's own ref files (the loose ref, else packed-refs), or
+    /// null when it cannot be read with certainty: a .git the host must not read (<see cref="CloneGitDirProblem"/>),
+    /// the reftable format, a link anywhere on the way to the ref, a symbolic ref, or anything that is not one full
+    /// commit id. The host only reads these files; it never runs git in the clone.
+    /// </summary>
+    internal static string? CloneBranchTip(string clonePath, string branch)
+    {
+        try
+        {
+            if (CloneGitDirProblem(clonePath) is not null) return null;
+            var gitDir = Path.Combine(clonePath, ".git");
+            if (Path.Exists(Path.Combine(gitDir, "reftable"))) return null;
+            var path = Path.Combine(gitDir, "refs");
+            foreach (var part in ("heads/" + branch).Split('/'))
+            {
+                if (part.Length == 0 || part is "." or "..") return null;
+                path = Path.Combine(path, part);
+                if (IsLink(new FileInfo(path)) || IsLink(new DirectoryInfo(path))) return null;
+            }
+            if (Directory.Exists(path)) return null;
+            if (File.Exists(path))
+            {
+                if (new FileInfo(path).Length > 100) return null;
+                var loose = File.ReadAllText(path).Trim();
+                return IsCommitId(loose) ? loose : null;
+            }
+            var packed = Path.Combine(gitDir, "packed-refs");
+            if (IsLink(new FileInfo(packed)) || !File.Exists(packed)) return null;
+            var wanted = " refs/heads/" + branch;
+            foreach (var line in File.ReadLines(packed))
+            {
+                if (!line.EndsWith(wanted, StringComparison.Ordinal)) continue;
+                var id = line[..^wanted.Length];
+                return IsCommitId(id) ? id : null;
+            }
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A full object id as git writes it: 40 (SHA-1) or 64 (SHA-256) lower-case hex digits.</summary>
+    private static bool IsCommitId(string text) =>
+        text.Length is 40 or 64 && text.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
     // ------------------------------------------------------------------ publishing
 

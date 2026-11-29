@@ -1,11 +1,13 @@
 using Yawble.Core.Bus;
+using Yawble.Core.Logs;
 using Yawble.Core.Teams;
 using Xunit;
 
 namespace Yawble.Core.Tests.Teams;
 
 /// <summary>
-/// The start-up fetch-back does only the work that is needed: archived teams wait for their next run.
+/// The start-up fetch-back does only the work that is needed: archived teams wait for their next run, and a clone
+/// with nothing new costs no fetch.
 /// </summary>
 public class StartUpFetchBackTests
 {
@@ -115,5 +117,146 @@ public class StartUpFetchBackTests
         Assert.Contains("members/alpha/ada", runner.BranchesAtStart);
         Assert.DoesNotContain("[remote", runner.CloneConfigAtStart);
         await Bus.Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiescent");
+    }
+
+    // ---------------------------------------------------------------- nothing new in a clone
+
+    [Fact]
+    public async Task ACloneWithNothingNew_IsCheckedButNotFetched_AndOneWithNewWorkIs()
+    {
+        SandboxGit.RequireLocalTransport();
+        var seen = new List<DiagEntry>();
+        using var capture = Diag.Capture(e => { lock (seen) seen.Add(e); });
+        using var f = new TeamsFixture();
+        var (_, ada, ben) = f.Team();
+        var adaCheckout = await f.Repos.PrepareAsync(ada, Ct);
+        var benCheckout = await f.Repos.PrepareAsync(ben, Ct);
+        Commit(adaCheckout, "a.txt", "a");
+        Commit(benCheckout, "b.txt", "b");
+        await f.Repos.FetchBackAllAsync([ada, ben], Ct);
+        var team = f.Repos.RepoOf(ada.TeamId)!.Path;
+
+        // The next start: nothing changed. The git check still runs (it removes the remote); no branch is read or fetched.
+        AddRemote(adaCheckout);
+        var calls = GitCalls(f.Repos);
+        lock (seen) seen.Clear();
+        await f.Repos.FetchBackAllAsync([ada, ben], Ct);
+
+        lock (calls) Assert.DoesNotContain(calls, c => c.StartsWith("ls-remote", StringComparison.Ordinal) || c.StartsWith("fetch", StringComparison.Ordinal));
+        Assert.DoesNotContain("[remote", File.ReadAllText(Path.Combine(adaCheckout.ClonePath, ".git", "config")));
+        List<DiagEntry> summaries;
+        lock (seen) summaries = [.. seen.Where(e => e.Text.StartsWith("start-up fetch-back", StringComparison.Ordinal))];
+        var summary = Assert.Single(summaries);
+        Assert.Equal("start-up fetch-back: fetched 0 clones, 0 behind, 2 unchanged", summary.Text);
+        Assert.Equal(("0", "0", "2"), (summary.Field("fetched"), summary.Field("behind"), summary.Field("unchanged")));
+
+        // Ada commits (a run the core did not see end): hers is fetched, Ben's is still left alone.
+        Commit(adaCheckout, "a2.txt", "a2");
+        lock (seen) seen.Clear();
+        await f.Repos.FetchBackAllAsync([ada, ben], Ct);
+
+        Assert.Equal("a2", AgentGit.Host(team, "show", "members/alpha/ada:a2.txt"));
+        lock (seen) Assert.Equal("start-up fetch-back: fetched 1 clone, 0 behind, 1 unchanged",
+            Assert.Single(seen, e => e.Text.StartsWith("start-up fetch-back", StringComparison.Ordinal)).Text);
+    }
+
+    [Fact]
+    public async Task ARunsOwnFetchBack_AlwaysAsksGit()
+    {
+        SandboxGit.RequireLocalTransport();
+        using var f = new TeamsFixture();
+        var (_, ada, _) = f.Team();
+        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        Commit(checkout, "a.txt", "a");
+        Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+        var calls = GitCalls(f.Repos);
+
+        Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+
+        lock (calls) Assert.Contains(calls, c => c.StartsWith("ls-remote", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WorkThatWasFetchedButNotBroughtOntoItsBranch_IsTriedAgainAtTheNextStart()
+    {
+        SandboxGit.RequireLocalTransport();
+        using var f = new TeamsFixture();
+        var (_, ada, _) = f.Team();
+        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        Commit(checkout, "a.txt", "a");
+        Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+        var landed = f.Repos.Row(ada.Id)!.FetchedSha;
+        // A commit the app refuses to bring in: it stays at the staging ref, and the branch stays where it was.
+        File.WriteAllText(Path.Combine(checkout.ClonePath, "b.txt"), "b");
+        AgentGit.Ok(checkout, "add", "b.txt");
+        AgentGit.Ok(checkout, "commit", "-q", "-m", "b\n\nCo-Authored-By: Claude <noreply@anthropic.com>");
+        var refused = await f.Repos.FetchBackAsync(ada, Ct);
+        Assert.NotNull(refused.Error);
+
+        // The commit that is recorded as fetched is the one on the branch, not the refused one.
+        Assert.Equal(landed, f.Repos.Row(ada.Id)!.FetchedSha);
+        Assert.NotEqual(landed, TeamRepos.CloneBranchTip(checkout.ClonePath, checkout.Branch));
+
+        var calls = GitCalls(f.Repos);
+        await f.Repos.FetchBackAllAsync([ada], Ct);
+        lock (calls) Assert.Contains(calls, c => c.StartsWith("ls-remote", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ACloneWithALeftOverError_IsFetchedAgainAtStartUp_EvenAtTheSameCommit()
+    {
+        SandboxGit.RequireLocalTransport();
+        using var f = new TeamsFixture();
+        var (_, ada, _) = f.Team();
+        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        Commit(checkout, "a.txt", "a");
+        Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+        // A later fetch-back failed (the .git was a link for a while, say) and left its error on the clone's row.
+        var gitDir = Path.Combine(checkout.ClonePath, ".git");
+        Directory.Move(gitDir, gitDir + ".aside");
+        Assert.NotNull((await f.Repos.FetchBackAsync(ada, Ct)).Error);
+        Directory.Move(gitDir + ".aside", gitDir);
+        Assert.NotNull(f.Repos.Row(ada.Id)!.LastError);
+
+        var calls = GitCalls(f.Repos);
+        await f.Repos.FetchBackAllAsync([ada], Ct);
+
+        lock (calls) Assert.Contains(calls, c => c.StartsWith("ls-remote", StringComparison.Ordinal));
+        Assert.Null(f.Repos.Row(ada.Id)!.LastError);
+    }
+
+    [Fact]
+    public async Task TheClonesBranchTip_IsReadFromItsRefFiles_LooseOrPacked_AndNeverGuessed()
+    {
+        SandboxGit.RequireLocalTransport();
+        using var f = new TeamsFixture();
+        var (_, ada, _) = f.Team();
+        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        Commit(checkout, "a.txt", "a");
+        var head = AgentGit.Ok(checkout, "rev-parse", "HEAD");
+
+        Assert.Equal(head, TeamRepos.CloneBranchTip(checkout.ClonePath, checkout.Branch));
+
+        AgentGit.Ok(checkout, "pack-refs", "--all");
+        Assert.False(File.Exists(Path.Combine(checkout.ClonePath, ".git", "refs", "heads", "members", "alpha", "ada")));
+        Assert.Equal(head, TeamRepos.CloneBranchTip(checkout.ClonePath, checkout.Branch));
+
+        // A loose ref wins over the packed one, as in git.
+        Commit(checkout, "a2.txt", "a2");
+        var next = AgentGit.Ok(checkout, "rev-parse", "HEAD");
+        Assert.NotEqual(head, next);
+        Assert.Equal(next, TeamRepos.CloneBranchTip(checkout.ClonePath, checkout.Branch));
+
+        // Not a plain commit id (a symbolic ref): unknown, so the caller asks git.
+        var loose = Path.Combine(checkout.ClonePath, ".git", "refs", "heads", "members", "alpha", "ada");
+        File.WriteAllText(loose, "ref: refs/heads/other\n");
+        Assert.Null(TeamRepos.CloneBranchTip(checkout.ClonePath, checkout.Branch));
+        File.WriteAllText(loose, next + "\n");
+
+        // No such branch, an unsafe name, a .git the host must not read: unknown.
+        Assert.Null(TeamRepos.CloneBranchTip(checkout.ClonePath, "members/alpha/nobody"));
+        Assert.Null(TeamRepos.CloneBranchTip(checkout.ClonePath, "members/../../config"));
+        File.WriteAllText(Path.Combine(checkout.ClonePath, ".git", "objects", "info", "alternates"), "/elsewhere\n");
+        Assert.Null(TeamRepos.CloneBranchTip(checkout.ClonePath, checkout.Branch));
     }
 }
