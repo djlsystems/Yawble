@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Agents.Profiles;
 using Yawble.Core.Concierge;
+using Yawble.Core.Gateway;
 using Yawble.Core.Ipc;
 using Yawble.Core.Launch;
 using Yawble.Core.Sandboxing;
@@ -15,8 +16,9 @@ namespace Yawble.Core.Scripts;
 /// builds, fixes and improves the script by editing its files.
 /// <para>
 /// A turn is ONE headless run of the agent's CLI through the same launcher as every run, as a member of the Concierge's
-/// pseudo-team ("s-&lt;script id&gt;"), under the Concierge's policy and with no Yawble tools at all. The run never has the
-/// script's folder: the app copies the working files into that member's own folder (the run's working directory)
+/// pseudo-team ("s-&lt;script id&gt;"), under the Concierge's policy. It has exactly one Yawble tool, served over the run's
+/// own bus endpoint (<see cref="ScriptCodeTools"/>): a Test run of the files it is editing, as the team the designer
+/// runs the script as; refused for a script no team uses. The run never has the script's folder: the app copies the working files into that member's own folder (the run's working directory)
 /// before the turn, and after it writes back only what the agent changed, each file through the script's path rules
 /// (<see cref="ScriptWorkingCopy.Apply"/>). So a turn can reach no other script, no team's folder and no .git, and what
 /// it wrote runs on a trigger only once the person saves it.
@@ -58,6 +60,12 @@ public sealed class ScriptCodeConcierge
     /// its call stack and values from a file. Null: turns are told of no paused run.
     /// </summary>
     public Func<long, ScriptDebugSession?>? DebugOf { get; set; }
+
+    /// <summary>The script runner, for a turn's Test run of its copy; null: turns have no tool (their bus endpoint answers that there is none).</summary>
+    public ScriptRunner? Runner { get; set; }
+
+    /// <summary>How long a turn's script_test_run waits for the run it started before it answers "still going".</summary>
+    public TimeSpan TestRunWait { get; init; } = TimeSpan.FromMinutes(3);
 
     private sealed class Turn(long scriptId, string cli, string? model, string member, ConciergeOutput output)
     {
@@ -223,7 +231,7 @@ public sealed class ScriptCodeConcierge
             var prompt = ScriptCodePrompt.Build(script, runAs?.Team, [.. _scripts.UsesOf(script.Id).Select(u => u.Team)],
                 runAs is null ? new ScriptTeamNames([], [], []) : _store.TeamNames(runAs.TeamId), skillPath, lastRun, lastRunPath, _store.Messages(script.Id), paused, pausedPath);
             Publish(TurnJson(turn, "running", null));
-            _ = Task.Run(() => RunTurnAsync(turn, script, agent, prompt, before, copy));
+            _ = Task.Run(() => RunTurnAsync(turn, script, runAs, agent, prompt, before, copy));
         }
         catch (Exception e)
         {
@@ -234,7 +242,7 @@ public sealed class ScriptCodeConcierge
         return new JsonObject { ["started"] = true, ["agent"] = agentName };
     }
 
-    private async Task RunTurnAsync(Turn turn, ScriptRow script, ResolvedAgent agent, string prompt, string before, string copy)
+    private async Task RunTurnAsync(Turn turn, ScriptRow script, ScriptUse? runAs, ResolvedAgent agent, string prompt, string before, string copy)
     {
         // The model picked for the script goes the way a team member's own model does; without one the agent's default applies.
         var member = new LaunchMember(0, ConciergeService.Team, turn.Member, agent.Cli, Model: turn.Model, Agent: agent.RecordedAgent, Custom: agent.Argv,
@@ -243,10 +251,12 @@ public sealed class ScriptCodeConcierge
         string? error = null;
         try
         {
-            // No bus run and no tools: the run's gateway serves it no Yawble tool, so it acts on no team.
+            // No bus run: the run's gateway serves it the one tool of ScriptCodeTools (a Test run of its copy as the
+            // "Run as" team) and nothing else, so it reaches no other script and acts on no team.
+            IBusEndpoint tools = Runner is { } runner ? new ScriptCodeTools(_scripts, runner, script, runAs, copy, TestRunWait) : new NoBusEndpoint();
             var outcome = turn.StopRequested
                 ? new LaunchOutcome("", RunEnd.Stopped, null, null, [])
-                : await _launch(new LaunchRequest(ConciergeService.Team, member.Name, RunKind.Headless, prompt, null, Subject: member, Tools: new NoBusEndpoint()),
+                : await _launch(new LaunchRequest(ConciergeService.Team, member.Name, RunKind.Headless, prompt, null, Subject: member, Tools: tools),
                     CancellationToken.None);
             turn.Output.Complete();
             text = turn.Output.Text;

@@ -31,11 +31,16 @@ public static class ScriptCodePrompt
         Rules:
         - First read the scripts skill (its path is below): the Yawble module's reference with examples, how a script
           and script.json are structured, restart-safe code, and when to tell an agent or call an integration.
-        - You have no Yawble tools. You cannot run the script, save it, or change its settings or triggers. The person
+        - You have one Yawble tool, script_test_run. It test-runs the script as it is in your working directory now, as
+          the team the person runs it as, and gives you the outcome, the result and the last lines of the output. Tells,
+          host tasks and changing integration calls are simulated; what the script itself writes to files is written
+          for real. Check your changes that way before you end: run it, read the output, fix what failed, run it
+          again. Give it a sample input when the script is started by a folder change, an event or a tell. When no
+          team uses the script the tool is refused: say in your account that the person enables it on a team first.
+        - You cannot save the script, or change its settings or triggers, and you cannot run it for real. The person
           runs it with Run or Debug (both are real runs: tells are sent, integration calls happen) and saves it with
-          Save. The app has no Test run button: the Concierge, the app's main assistant, test-runs a script when the
-          person asks it to, with tells, host tasks and changing integration calls simulated. Do not try to run the
-          script here: the 'yawble' module is not in this folder, and nothing here reaches the team.
+          Save. Do not try to run the script with a shell here: the 'yawble' module is not in this folder, and nothing
+          in this folder reaches the team.
         - Keep to this folder. Only files in it are copied back, each at most 1 MB, at most 500 files; a .git folder
           and links are not copied. Do not install packages.
         - Name only real things: the integrations, agent members and host tasks listed below (those of the team the
@@ -44,7 +49,8 @@ public static class ScriptCodePrompt
           an address) belongs in a setting, not in the code.
         - Keep script.json true to the code: its main file exists, its settings and integrations are the ones the code uses.
         - End with a short account in plain markdown, a few lines: what you changed and why, and what the person should
-          do next (for example ask the Concierge to test-run it, then Save). No file dumps: the editor shows the files.
+          do next (for example Save), and how your Test run went (or why you could not test-run). No file dumps: the
+          editor shows the files.
         """;
 
     /// <param name="skillPath">Where the scripts skill's text is for this run; null when it could not be written.</param>

@@ -40,6 +40,8 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
     private ScriptRunner _runner = null!;
     private ScriptsRpc _rpc = null!;
     private long _team;
+    /// <summary>What a script run is launched through here: it runs nothing and records the request (no Node.js, no sandbox).</summary>
+    private readonly ScriptChatRig.FakeLauncher _scriptRuns = new();
 
     /// <summary>What the agent does in its copy (the run's working directory) before it prints its reply.</summary>
     private Func<string, Task> _agent = _ => Task.CompletedTask;
@@ -53,11 +55,12 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
         _store = new ScriptStore(_db.ConnectionString);
         Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         _folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
-        _runner = new ScriptRunner(_store, _folders, new NoScriptLauncher("no runs here"), new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
+        _runner = new ScriptRunner(_store, _folders, _scriptRuns, new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
         _rpc = new ScriptsRpc(_bus, _store, _folders, _runner, _events, (_, _) => true)
         {
             Code = new ScriptCodeConcierge(_store, new ScriptCodeStore(_db.ConnectionString), _folders, Launch, _registry, _events,
-                member => Path.Combine(_db.Dir, "teams", ConciergeService.Team, "members", member), _ => Task.FromResult(_default), () => "# The scripts skill\nimport { log } from 'yawble';"),
+                member => Path.Combine(_db.Dir, "teams", ConciergeService.Team, "members", member), _ => Task.FromResult(_default), () => "# The scripts skill\nimport { log } from 'yawble';")
+                { Runner = _runner, TestRunWait = TimeSpan.FromSeconds(30) },
         };
     }
 
@@ -172,7 +175,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
     private static string[] Paths(JsonNode? list) => [.. list!.AsArray().Select(x => x!.GetValue<string>())];
 
     [Fact]
-    public async Task ATurn_RunsThePickedAgentInACopyWithNoTools_AndWritesBackWhatItChanged()
+    public async Task ATurn_RunsThePickedAgentInACopyWithOneTool_AndWritesBackWhatItChanged()
     {
         var id = await NewScript();
         await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "notes.md", ["text"] = "old notes\n" });
@@ -208,13 +211,15 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
 
         var chat = await Turn(id, "skip HEIC files");
 
-        // One run, of the default agent, as the script's member of the Concierge's pseudo-team, with no bus run and no tools.
+        // One run, of the default agent, as the script's member of the Concierge's pseudo-team, with no bus run and one tool.
         var request = Assert.Single(_launched);
         Assert.Equal((ConciergeService.Team, "s-" + id, RunKind.Headless), (request.Team, request.Member, request.Kind));
         Assert.Equal((AgentCli.Claude, ConciergeService.Team, 0L), (request.Subject!.Cli, request.Subject.Team, request.Subject.Id));
         Assert.Null(request.Bus);
         Assert.Null(request.Probe);
-        Assert.Equal(404, (await request.Tools!.HandleAsync(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""), Ct)).Status);
+        var listed = await request.Tools!.HandleAsync(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""), Ct);
+        Assert.Equal(["script_test_run"], JsonNode.Parse(listed.Json!)!["result"]!["tools"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()));
+        Assert.Equal(0, _scriptRuns.Count); // this turn did not call it: nothing ran
         // Its copy held the working files and nothing of git.
         Assert.Equal(["main.js", "notes.md", "script.json"], seen);
 
@@ -261,6 +266,157 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
         Assert.False((await Call("scripts.get", new JsonObject { ["id"] = id }))["saved"]!.GetValue<bool>());
         // The agent's copy is gone once the turn is over.
         Assert.False(Directory.Exists(CopyOf("s-" + id)));
+    }
+
+    /// <summary>Calls a tool of the turn that runs now, as its CLI would over the run's own bus endpoint.</summary>
+    private async Task<(string Text, bool IsError)> Tool(string name, JsonObject? args = null)
+    {
+        LaunchRequest request;
+        lock (_launched) request = _launched[^1];
+        var body = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 7, ["method"] = "tools/call", ["params"] = new JsonObject { ["name"] = name, ["arguments"] = args ?? [] } };
+        var reply = JsonNode.Parse((await request.Tools!.HandleAsync(Encoding.UTF8.GetBytes(body.ToJsonString()), Ct)).Json!)!["result"]!;
+        return (reply["content"]![0]!["text"]!.GetValue<string>(), reply["isError"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task ATurn_TestRunsTheCopyItIsEditing_AsTheRunAsTeam_AndGetsTheOutcomeAndLastOutput()
+    {
+        var id = await NewScript();
+        var use = _store.UsesOf(id).Single();
+        var script = Path.Combine(_db.Dir, "scripts", "photo-sorter");
+        string? ranMain = null;
+        JsonNode? start = null;
+        _scriptRuns.Run = async (request, _) =>
+        {
+            // What the run was given: the turn's copy as it was at the call, and a Test run's start.
+            ranMain = File.ReadAllText(Path.Combine(_db.Dir, "exports", _store.RunningRuns().Single().Id.ToString(), "main.js"));
+            var ask = Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":1,"method":"run.start","params":{}}""");
+            start = JsonNode.Parse((await request.Tools!.HandleAsync(ask, Ct)).Json!)!["result"]!.DeepClone();
+            request.Probe!.Output!(Encoding.UTF8.GetBytes("sorting 3 photos\nskipped 1 HEIC\n"));
+            return ScriptChatRig.FakeLauncher.Completed;
+        };
+        (string Text, bool IsError) ran = default, unknown = default;
+        _agent = async copy =>
+        {
+            File.WriteAllText(Path.Combine(copy, "main.js"), "// skips HEIC, not written back yet\n");
+            Directory.CreateDirectory(Path.Combine(copy, ".git"));
+            File.WriteAllText(Path.Combine(copy, ".git", "config"), "x");
+            ran = await Tool("script_test_run", new JsonObject
+            {
+                ["input"] = new JsonObject { ["kind"] = "folder", ["added"] = new JsonArray("a.heic") },
+                ["settings"] = new JsonObject { ["threshold"] = 0.9 },
+                ["tell_replies"] = new JsonObject { ["Dev"] = "fine" },
+            });
+            unknown = await Tool("script_save");
+            // The script itself is untouched while the turn works: its changes land when the turn ends.
+            Assert.Contains("from 'yawble'", File.ReadAllText(Path.Combine(script, "main.js")));
+        };
+
+        await Turn(id, "skip HEIC files, and check it");
+
+        Assert.False(ran.IsError, ran.Text);
+        Assert.Matches(@"^Photo sorter: Test run \d+ as Photos succeeded\. It ran the files in your working directory as they were when it started\. Tells, host tasks and changing integration calls were simulated\.", ran.Text);
+        Assert.EndsWith("Last lines of its output:\nsorting 3 photos\nskipped 1 HEIC", ran.Text);
+        Assert.Equal("// skips HEIC, not written back yet\n", ranMain); // the copy, not the script's working file
+        Assert.Equal((true, "folder", "a.heic"), (start!["test"]!.GetValue<bool>(), start["trigger"]!["kind"]!.GetValue<string>(), start["trigger"]!["added"]![0]!.GetValue<string>()));
+        // It ran as the team's member for the script, in that team's sandbox, once; nothing of git went with it.
+        var launched = Assert.Single(_scriptRuns.Requests);
+        Assert.Equal(("Photos", use.Member, RunKind.Headless), (launched.Team, launched.Member, launched.Kind));
+        // It is that team's run, a Test run of working files, and says who started it.
+        var run = Assert.Single(_store.Runs(use.Id, 10));
+        Assert.Equal((true, true, null, ScriptCodeTools.StartedBy, ScriptRunStatus.Succeeded, "Photos"), (run.Test, run.Working, run.Commit, run.StartedBy, run.Status, run.Team));
+        Assert.Equal("test:script-concierge", (await Call("scripts.runs", new JsonObject { ["id"] = id, ["teamId"] = _team })).AsArray().Single()!["startedBy"]!.GetValue<string>());
+        Assert.False(_store.HasLiveRun(use.Id)); // a Test run is not the script's first real run
+        // The turn has that one tool and no other.
+        Assert.True(unknown.IsError);
+        Assert.Equal("unknown tool: script_save. This turn has one tool, script_test_run.", unknown.Text);
+        Assert.Null(_store.Get(id)!.SavedCommit);
+        // When the turn ended its change landed, as before.
+        Assert.Equal("// skips HEIC, not written back yet\n", await ReadFile(id, "main.js"));
+
+        // The prompt tells it to check its changes that way.
+        var prompt = _launched[0].Prompt!;
+        Assert.Contains("You have one Yawble tool, script_test_run.", prompt);
+        Assert.Contains("Check your changes that way before you end", prompt);
+        Assert.DoesNotContain("You have no Yawble tools", prompt);
+    }
+
+    [Fact]
+    public async Task ATurnOfAScriptNoTeamUses_IsRefusedTheTestRun_WithWhatThePersonHasToDo()
+    {
+        var id = (await Call("scripts.create", new JsonObject { ["name"] = "Draft" }))["id"]!.GetValue<long>();
+        (string Text, bool IsError) ran = default;
+        _agent = async _ => ran = await Tool("script_test_run");
+
+        await Turn(id, "write it and check it");
+
+        Assert.True(ran.IsError);
+        Assert.Equal(ScriptCodeTools.NotEnabled("Draft"), ran.Text);
+        Assert.StartsWith("refused: Draft is not enabled on any team, so it cannot be test-run: a run is always one team's", ran.Text);
+        Assert.Contains("once the person enables it on a team", ran.Text);
+        Assert.Equal(0, _scriptRuns.Count);
+        Assert.Empty(_store.RunsOfScript(id, 10));
+        var prompt = _launched[0].Prompt!.ReplaceLineEndings("\n");
+        Assert.Contains("Used by: no team yet", prompt);
+        Assert.Contains("When no\n  team uses the script the tool is refused", prompt.Replace("        ", "  ").Replace("\n          ", "\n  "));
+    }
+
+    [Fact]
+    public async Task ATurnsTestRun_RunsAsTheTeamTheDesignerRunsTheScriptAs_AndWaitsOnItsOwnRunInsteadOfStartingASecond()
+    {
+        var ops = await _bus.CreateTeamAsync("Ops", ct: Ct);
+        var id = await NewScript();
+        await Call("scripts.enable", new JsonObject { ["id"] = id, ["teamId"] = ops });
+        var opsUse = _store.UseOf(id, ops)!;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scriptRuns.Run = async (_, _) =>
+        {
+            await release.Task;
+            return ScriptChatRig.FakeLauncher.Completed;
+        };
+        // The wait is short here: the first call answers while the run still goes.
+        _rpc.Code = new ScriptCodeConcierge(_store, new ScriptCodeStore(_db.ConnectionString), _folders, Launch, _registry, _events,
+            member => Path.Combine(_db.Dir, "teams", ConciergeService.Team, "members", member), _ => Task.FromResult(_default), () => "skill")
+            { Runner = _runner, TestRunWait = TimeSpan.FromMilliseconds(300) };
+        (string Text, bool IsError) first = default, second = default;
+        _agent = async _ =>
+        {
+            first = await Tool("script_test_run");
+            release.SetResult();
+            await _runner.WhenIdleAsync();
+            second = await Tool("script_test_run"); // its run ended meanwhile: this one starts a new run
+        };
+        var before = (await Chat(id))["messages"]!.AsArray().Count;
+        await Call("scripts.codeSend", new JsonObject { ["id"] = id, ["text"] = "check it on Ops", ["teamId"] = ops });
+        await Ended(id, before + 2);
+
+        Assert.Matches(@"^Photo sorter: Test run \d+ as Ops is still going after the wait\. Call script_test_run again to wait on it; it starts no second run\.", first.Text);
+        Assert.Matches(@"^Photo sorter: Test run \d+ as Ops succeeded\.", second.Text);
+        Assert.All(_scriptRuns.Requests, r => Assert.Equal("Ops", r.Team));
+        Assert.Equal(2, _store.Runs(opsUse.Id, 10).Count);
+        Assert.Empty(_store.Runs(_store.UseOf(id, _team)!.Id, 10)); // Photos has no run of it
+        Assert.Contains("The person runs it as: Ops", _launched[^1].Prompt);
+
+        // While its own run goes, a second call waits on that run and starts none.
+        var tools = new ScriptCodeTools(_store, _runner, _store.Get(id)!, opsUse, CopyOf("s-" + id), TimeSpan.FromMilliseconds(200));
+        Directory.CreateDirectory(CopyOf("s-" + id));
+        File.WriteAllText(Path.Combine(CopyOf("s-" + id), "script.json"), ScriptManifest.New("Photo sorter", "").ToJson());
+        File.WriteAllText(Path.Combine(CopyOf("s-" + id), "main.js"), "// x\n");
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scriptRuns.Run = async (_, _) => { await hold.Task; return ScriptChatRig.FakeLauncher.Completed; };
+        var launchedBefore = _scriptRuns.Count;
+        var going = await tools.CallAsync("script_test_run", [], Ct);
+        var again = await tools.CallAsync("script_test_run", [], Ct);
+        Assert.Contains("is still going after the wait", going.Text);
+        Assert.Contains("is still going after the wait", again.Text);
+        Assert.Equal(launchedBefore + 1, _scriptRuns.Count);
+        // A run someone else started on that team refuses a new Test run with the reason.
+        var other = new ScriptCodeTools(_store, _runner, _store.Get(id)!, opsUse, CopyOf("s-" + id), TimeSpan.FromMilliseconds(200));
+        var busy = await other.CallAsync("script_test_run", [], Ct);
+        Assert.True(busy.IsError);
+        Assert.StartsWith("refused: Photo sorter is running on Ops now (a run someone else started)", busy.Text);
+        hold.SetResult();
+        await _runner.WhenIdleAsync();
     }
 
     [Fact]

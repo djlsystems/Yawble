@@ -74,6 +74,10 @@ checks again, a trigger that wakes an agent only to find nothing to do.
     to a button. The run is in that team's list of the script's runs, marked as a test run.
   - It does not delete a script or answer a Manager's proposal, and over the Cloud Link or in a turn the person did
     not start it only reads.
+- The script's own Concierge (the pane beside the editor on the Scripts page) edits the script's working files for
+  the person and Test runs them itself, as the team the designer runs the script as (Run as). That run is in that
+  team's list of the script's runs as "Test run by the script's Concierge". It has no other tool: it does not save,
+  enable, change settings or run for real, and it cannot test-run a script no team uses.
 - Every agent of a team runs the saved scripts enabled on its team: `scripts_list`, then `script_run` (and
   `script_result` for a run that was still going). An agent never runs a script as another team.
 - The Manager proposes a script with `script_propose`: a name, what it would do, the repeated work it replaces, what

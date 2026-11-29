@@ -21,7 +21,7 @@ public sealed record ScriptUse(long Id, long ScriptId, long TeamId, string Team,
     string Key, string Name, string Description, string? SavedCommit);
 
 /// <summary>One run of a script.</summary>
-/// <param name="StartedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person", "concierge", "program:&lt;name&gt;", or for a Test run "test:concierge" or "test:program:&lt;name&gt;" ("test": one whose starter is not known).</param>
+/// <param name="StartedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person", "concierge", "program:&lt;name&gt;", or for a Test run "test:concierge", "test:script-concierge" (the script's own Concierge) or "test:program:&lt;name&gt;" ("test": one whose starter is not known).</param>
 /// <param name="Commit">The saved version it ran; null with <paramref name="Working"/> (the working files).</param>
 /// <param name="UseId">The team's use of the script that ran (<see cref="ScriptUse"/>).</param>
 public sealed record ScriptRunRow(long Id, long UseId, string StartedBy, JsonNode? Input, string Status, int? ExitCode, string? Reason,

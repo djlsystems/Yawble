@@ -71,7 +71,12 @@ public sealed record ScriptStart(bool Started, long? RunId, string? Reason, bool
 /// <param name="Working">Run the working files, not the saved version.</param>
 /// <param name="Settings">Setting values for this run only (a Test run's).</param>
 /// <param name="Debug">A Debug run: it stops at the script's breakpoints (<see cref="ScriptDebugSession"/>).</param>
-public sealed record ScriptRunOptions(bool Test = false, bool Working = false, JsonObject? Settings = null, JsonObject? TellReplies = null, bool Debug = false);
+/// <param name="Files">
+/// With <paramref name="Working"/>: the folder whose files run instead of the script's working files (the copy a turn of
+/// the script's own Concierge is editing, for its Test run). No .git folder and no link in it is copied.
+/// </param>
+public sealed record ScriptRunOptions(bool Test = false, bool Working = false, JsonObject? Settings = null, JsonObject? TellReplies = null, bool Debug = false,
+    string? Files = null);
 
 /// <summary>
 /// Runs scripts. A run is a team's: it is one Node.js process in the sandbox of the member that stands for the script
@@ -246,7 +251,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     // ------------------------------------------------------------------ starting and stopping
 
     /// <summary>Starts a run in the background and returns at once.</summary>
-    /// <param name="startedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person", "concierge", "program:&lt;name&gt;", or for a Test run "test:concierge" or "test:program:&lt;name&gt;" ("test": one whose starter is not known).</param>
+    /// <param name="startedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person", "concierge", "program:&lt;name&gt;", or for a Test run "test:concierge", "test:script-concierge" (the script's own Concierge) or "test:program:&lt;name&gt;" ("test": one whose starter is not known).</param>
     /// <param name="queueFolderChange">A folder trigger's fire: queued while a run goes, not skipped.</param>
     /// <param name="useId">The team's use of the script (<see cref="ScriptUse.Id"/>): a run is always a team's.</param>
     public ScriptStart Start(long useId, string startedBy, JsonNode? input, ScriptRunOptions? options = null,
@@ -360,7 +365,8 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             haveSlot = await TakeSlotAsync(runId, live);
             live.HasSlot = haveSlot;
             if (options.Test) _store.SavedClearTest(script.Id);
-            await _folders.ExportAsync(script.Key, options.Working ? null : script.SavedCommit, export, live.Token);
+            if (options is { Working: true, Files: { } copy }) ScriptWorkingCopy.CopyTree(copy, export);
+            else await _folders.ExportAsync(script.Key, options.Working ? null : script.SavedCommit, export, live.Token);
             if (Repos is { } clones) await clones.PrepareAsync(script, live.Token);
             prepared = true;
             var manifest = ScriptManifest.Parse(File.ReadAllText(Path.Combine(export, ScriptManifest.File)));
