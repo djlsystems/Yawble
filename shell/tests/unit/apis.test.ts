@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import ConnectionDialog from '../../src/renderer/src/components/ConnectionDialog.vue';
 import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel.vue';
@@ -428,6 +428,8 @@ describe('APIs and Connections', () => {
     expect(w.find('[data-test=team-int-everyone]').exists()).toBe(true);
     expect(w.find('[data-test=team-int-other]').exists()).toBe(false);
     await w.find('[data-test=team-int-edit-pets]').trigger('click');
+    // The dialog's file is fetched when it is first opened.
+    await vi.waitFor(() => expect(w.findComponent(IntegrationDialog).exists()).toBe(true));
     const dlg = w.findComponent(IntegrationDialog);
     expect(dlg.props()).toMatchObject({ kind: 'api', name: 'pets', initialScope: 3 });
   });

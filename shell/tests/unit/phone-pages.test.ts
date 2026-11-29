@@ -415,7 +415,8 @@ describe('no sideways overflow on a phone', () => {
     expect(w.findAll('[data-test=team-more-menu] [role=menuitem]').map((b) => b.attributes('data-test'))).toEqual(['open-documents-menu', 'open-deliverables-menu', 'open-triggers', 'open-git', 'open-manage']);
     await w.get('[data-test=open-git]').trigger('click');
     expect(w.find('[data-test=team-more-menu]').exists()).toBe(false); // the menu closes as the dialog opens
-    expect(w.find('git-dialog-stub').exists()).toBe(true);
+    // The dialog's file is fetched when it is first opened.
+    await vi.waitFor(() => expect(w.find('git-dialog-stub').exists()).toBe(true));
   });
 
   it('Documents: deep in a folder the breadcrumb is "…" (the folder above) and the folder you are in; the + menu holds the toolbar', async () => {

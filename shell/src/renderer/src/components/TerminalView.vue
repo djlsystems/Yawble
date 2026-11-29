@@ -1,4 +1,6 @@
 <script setup lang="ts">
+// xterm's stylesheet comes with the terminal: both are fetched when the first terminal is shown.
+import '@xterm/xterm/css/xterm.css';
 import { readOnly } from '../remoteAccess';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';

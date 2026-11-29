@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
 import type { Connection, EmailIntegration, TeamSummary, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
-import ConnectionDialog from './ConnectionDialog.vue';
+import { ConnectionDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';

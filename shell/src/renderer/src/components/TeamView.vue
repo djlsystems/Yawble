@@ -12,20 +12,15 @@ import { useAgentOptions } from '../agentOptions';
 import MemberPane from './MemberPane.vue';
 import ScriptMemberPane from './ScriptMemberPane.vue';
 import { useTeamActivity } from '../monitor/teamActivity';
-import LogsDialog from './LogsDialog.vue';
+import { LogsDialog, TriggersDialog, GitDialog, TeamManageDialog, DocumentsDialog, CodeDialog } from '../lazy';
 import TileGrip from './TileGrip.vue';
 import { memberAvailableWidth, memberRenderedWidth, memberTileSize, memberTilesStore } from '../memberTileSize';
 import { closePhoneTerminals, memberFocus, takeMemberFocus } from '../memberPaneView';
 import Icon from './Icon.vue';
-import TriggersDialog from './TriggersDialog.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
-import GitDialog from './GitDialog.vue';
-import TeamManageDialog from './TeamManageDialog.vue';
-import DocumentsDialog from './DocumentsDialog.vue';
-import CodeDialog from './CodeDialog.vue';
-import { closeCode, openCode } from '../codeDialog';
+import { closeCode, codeTarget, openCode } from '../codeDialog';
 import { gitRequest } from '../commitView';
 import TeamSyncBanner from './TeamSyncBanner.vue';
 import { renderMarkdown } from '../markdown';
@@ -296,7 +291,7 @@ defineExpose({ refresh, openDocuments });
     <TriggersDialog v-if="showTriggers" :api="api" :team="team" :agents="cards" @close="showTriggers = false" />
     <GitDialog v-if="showGit" :api="api" :team="team" :focus-branch="gitBranch" @close="showGit = false; gitBranch = null" />
     <DocumentsDialog v-if="showDocs" :api="api" :team="team" @close="showDocs = false" />
-    <CodeDialog :api="api" />
+    <CodeDialog v-if="codeTarget" :api="api" />
     <TeamManageDialog v-if="showManage" :api="api" :team="team" @close="showManage = false" @changed="emit('changed')"
       @deleted="showManage = false; emit('deleted')" />
     <p v-if="error || refreshError" class="error" data-test="team-error">{{ error ?? refreshError }}</p>

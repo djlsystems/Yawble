@@ -4,7 +4,7 @@ import { confirmDialog } from '../confirm';
 import { useEscapeClose } from '../escapeClose';
 import type { ApiPeekResult, ApiRow, Connection, IntegrationInfo, McpServerInfo, YawbleApi, TeamSummary } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
-import ConnectionDialog from './ConnectionDialog.vue';
+import { ConnectionDialog } from '../lazy';
 import DiscoverChecklist from './DiscoverChecklist.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
