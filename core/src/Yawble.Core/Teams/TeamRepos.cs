@@ -854,8 +854,16 @@ public sealed partial class TeamRepos
     }
 
     /// <summary>
-    /// At start-up: checks and fetches back every clone, so work of runs the last process left open is visible. Writes one
-    /// summary line ("fetched 23 clones, 7 behind"); each clone's own lines are at debug.
+    /// Members the start-up fetch-back left out because their team is archived (it runs nothing). Each is checked and
+    /// fetched back before its next run (<see cref="FetchBackHeldAsync"/>).
+    /// </summary>
+    private readonly ConcurrentDictionary<long, byte> _heldAtStart = new();
+
+    /// <summary>
+    /// At start-up: checks and fetches back every clone, so work of runs the last process
+    /// left open is visible. Writes one summary line ("fetched 23 clones, 7 behind"); each clone's own lines are at debug.
+    ///
+    /// <para>Members of archived teams are left out and held for <see cref="FetchBackHeldAsync"/>.</para>
     /// </summary>
     public async Task FetchBackAllAsync(IEnumerable<MemberRef> members, CancellationToken ct = default)
     {
@@ -863,7 +871,14 @@ public sealed partial class TeamRepos
         Volatile.Write(ref _startTally, tally);
         try
         {
-            await FetchBackEachAsync(members, ct);
+            var archived = ArchivedTeams();
+            var active = new List<MemberRef>();
+            foreach (var member in members)
+            {
+                if (archived.Contains(member.TeamId)) _heldAtStart[member.Id] = 0;
+                else active.Add(member);
+            }
+            await FetchBackEachAsync(active, ct);
         }
         finally
         {
@@ -888,6 +903,30 @@ public sealed partial class TeamRepos
                 _log?.Invoke($"{member.Qualified}: start-up fetch-back failed: {ex.Message}");
             }
         }
+    }
+
+    /// <summary>
+    /// Before a run of a member the start-up fetch-back left out (its team was archived then): the git check and the
+    /// fetch-back it did not get, so no run starts in a clone that is unchecked or holds work the team repository lacks.
+    /// Does nothing for any other member. A failure is logged, as at start-up, and the member stays held when the
+    /// call is cancelled.
+    /// </summary>
+    public async Task FetchBackHeldAsync(MemberRef member, CancellationToken ct = default)
+    {
+        if (!_heldAtStart.ContainsKey(member.Id)) return;
+        await FetchBackEachAsync([member], ct);
+        _heldAtStart.TryRemove(member.Id, out _);
+    }
+
+    private HashSet<long> ArchivedTeams()
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT id FROM teams WHERE archived_at IS NOT NULL;";
+        using var r = cmd.ExecuteReader();
+        var set = new HashSet<long>();
+        while (r.Read()) set.Add(r.GetInt64(0));
+        return set;
     }
 
     // ------------------------------------------------------------------ publishing
