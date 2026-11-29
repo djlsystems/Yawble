@@ -21,7 +21,7 @@ public sealed partial class BusEngine
         WithGate(() =>
         {
             var now = _store.Clock.GetUtcNow();
-            var team = _store.Teams().FirstOrDefault(t => t.Id == teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}");
+            var team = _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}");
             Publish(new NewMessage(EventPrefix + name, JsonSerializer.Serialize(new { team = team.Name, @event = name, item }), source));
             var fired = 0;
             foreach (var row in _store.Triggers(teamId).Where(t => t.Enabled && t.Schedule.Kind == TriggerKinds.Event && t.EventName is { } p

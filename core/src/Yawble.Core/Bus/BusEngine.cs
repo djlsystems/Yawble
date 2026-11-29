@@ -239,8 +239,13 @@ public sealed partial class BusEngine : IAsyncDisposable
         return m;
     }
 
+    /// <summary>
+    /// The id of the team of this name. One row read; a name the database's own comparison does not match (it folds
+    /// the case of ASCII letters only) is looked for among the members' teams.
+    /// </summary>
     private long TeamId(string team) =>
-        _store.AllMembers().FirstOrDefault(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase))?.TeamId
+        _store.TeamIdOf(team)
+        ?? _store.AllMembers().FirstOrDefault(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase))?.TeamId
         ?? throw new BusRefusal("no_such_team", $"there is no team named '{team}'");
 
     private MemberRef AddMember(long teamId, string name, MemberRole role, string cli, string? givenName = null)
@@ -265,7 +270,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         WithGate(() =>
         {
             var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
-            if (_store.Teams().FirstOrDefault(t => t.Id == target.TeamId) is { Archived: true } archived)
+            if (_store.Team(target.TeamId) is { Archived: true } archived)
                 throw ArchivedRefusal(archived.Name);
             if (causation is { } cause) CheckDepth(cause);
             return Publish(new NewMessage(MessageTypes.Instruction(target), BatchText.InstructionPayload(text, extra), MessageTypes.PersonSource, causation));
@@ -327,7 +332,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     private MemberRef CheckAnswer(string team, string member, long decision)
     {
         var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
-        if (_store.Teams().FirstOrDefault(t => t.Id == target.TeamId) is { Archived: true } archived)
+        if (_store.Team(target.TeamId) is { Archived: true } archived)
             throw ArchivedRefusal(archived.Name);
         CheckDepth(decision);
         if (!_store.OpenDecisions(team).Any(m => m.Seq == decision)) throw new BusRefusal("no_such_decision", AnsweredAlready);
