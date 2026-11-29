@@ -7,6 +7,8 @@ namespace Yawble.Core.Bus;
 /// The bus tables (0002_bus.sql) over one SQLite connection. Not thread-safe: the core opens one store and
 /// <see cref="BusEngine"/> serialises every call through its gate, so the core stays the only writer.
 /// Multi-statement changes go through <see cref="InTransaction{T}"/>, so a crash leaves either all or none.
+/// The screens' reads go through <see cref="Reader"/>: a second store on a read-only connection of its own, which
+/// the engine uses one read at a time without holding the gate.
 /// </summary>
 public sealed partial class BusStore : IDisposable
 {
@@ -14,13 +16,47 @@ public sealed partial class BusStore : IDisposable
     private readonly TimeProvider _clock;
     private SqliteTransaction? _tx;
 
+    /// <summary>Set on a reader: the store it reads beside, which counts the reader's statements as its own.</summary>
+    private readonly BusStore? _primary;
+    private BusStore? _reader;
+    private bool _readerAsked;
+
     public BusStore(string connectionString, TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;
         _connection = Storage.Db.Open(connectionString);
     }
 
-    public void Dispose() => _connection.Dispose();
+    private BusStore(BusStore primary, SqliteConnection connection)
+    {
+        _primary = primary;
+        _clock = primary._clock;
+        _connection = connection;
+    }
+
+    public void Dispose()
+    {
+        _reader?.Dispose();
+        _connection.Dispose();
+    }
+
+    /// <summary>
+    /// This store's reader: a store over the same database file on a read-only connection, opened at the first call and
+    /// closed with this store. It has this store's clock, sees what is committed, and its statements count as this
+    /// store's (<see cref="Queries"/>, <see cref="Statement"/>). Its <see cref="InTransaction{T}"/> is one consistent
+    /// read of the database. Null when the database is not a file a second connection can open (it is in memory, or the
+    /// read-only open fails): the caller then reads through this store. Not thread-safe: one caller at a time.
+    /// </summary>
+    internal BusStore? Reader(Action<string>? log = null)
+    {
+        if (_readerAsked || _primary is not null) return _reader;
+        _readerAsked = true;
+        var cs = new SqliteConnectionStringBuilder(_connection.ConnectionString);
+        if (cs.Mode == SqliteOpenMode.Memory || cs.DataSource is "" or ":memory:") return null;
+        try { _reader = new BusStore(this, Storage.Db.OpenReadOnly(_connection.ConnectionString)); }
+        catch (SqliteException e) { log?.Invoke($"the screens read through the bus connection: a read-only connection could not be opened: {e.Message}"); }
+        return _reader;
+    }
 
     public string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
 
@@ -29,7 +65,8 @@ public sealed partial class BusStore : IDisposable
     public T InTransaction<T>(Func<T> work)
     {
         if (_tx is not null) return work();
-        _tx = _connection.BeginTransaction();
+        // A reader's transaction takes no write lock: it is one snapshot of the committed state.
+        _tx = _primary is null ? _connection.BeginTransaction() : _connection.BeginTransaction(deferred: true);
         try
         {
             var result = work();
@@ -562,15 +599,17 @@ public sealed partial class BusStore : IDisposable
     // ---- plumbing ----
 
     /// <summary>How many statements this store has run (tests count a read's queries: the no-N+1 check).</summary>
-    public long Queries { get; private set; }
+    public long Queries => Interlocked.Read(ref _queries);
+    private long _queries;
 
     /// <summary>Called with the text of each statement this store runs (tests read the plans of a read's statements).</summary>
     internal Action<string>? Statement { get; set; }
 
     private SqliteCommand Command(string sql, params (string Name, object? Value)[] args)
     {
-        Queries++;
-        Statement?.Invoke(sql);
+        var counted = _primary ?? this;
+        Interlocked.Increment(ref counted._queries);
+        counted.Statement?.Invoke(sql);
         var cmd = _connection.CreateCommand();
         cmd.Transaction = _tx;
         cmd.CommandText = sql;

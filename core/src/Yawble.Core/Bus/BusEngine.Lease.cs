@@ -75,26 +75,33 @@ public sealed partial class BusEngine
     /// being given it, leaving the queue or the run's end; one still waiting runs to now. A lease given at once is no wait.
     /// The lease itself is the record, so every run has them, whatever its idle clock keeps.
     /// </summary>
-    private List<ActivitySpan> LeaseWaitsOf(long runId, DateTimeOffset now)
+    private List<ActivitySpan> LeaseWaitsOf(long runId, DateTimeOffset now) =>
+        LeaseWaitSpans(_leaseHistory.Where(u => u.RunId == runId).Select(u => new LeaseWait(u.AskedAt, u.GrantedAt ?? u.EndedAt)), now);
+
+    /// <summary>One wait in the lease's queue: from asking to being given it or leaving (null: still waiting).</summary>
+    private readonly record struct LeaseWait(DateTimeOffset AskedAt, DateTimeOffset? End);
+
+    private static List<ActivitySpan> LeaseWaitSpans(IEnumerable<LeaseWait> waits, DateTimeOffset now)
     {
-        var waits = new List<ActivitySpan>();
-        foreach (var u in _leaseHistory)
+        var spans = new List<ActivitySpan>();
+        foreach (var w in waits)
         {
-            if (u.RunId != runId) continue;
-            var end = u.GrantedAt ?? u.EndedAt ?? now;
-            if (end > u.AskedAt) waits.Add(new ActivitySpan(u.AskedAt, end));
+            var end = w.End ?? now;
+            if (end > w.AskedAt) spans.Add(new ActivitySpan(w.AskedAt, end));
         }
-        return waits;
+        return spans;
     }
 
     /// <summary>
     /// A run's stalls and lease waits for the board's time: what its idle clock keeps, with its waits in the lease's
     /// queue (<see cref="LeaseWaitsOf"/>) added to the holds and overlapping holds joined into one.
     /// </summary>
-    private RunActivitySpans ActivityOf(RunContext run, DateTimeOffset now)
+    private RunActivitySpans ActivityOf(RunContext run, DateTimeOffset now) => ActivityOf(run, LeaseWaitsOf(run.RunId, now), now);
+
+    /// <summary><see cref="ActivityOf(RunContext, DateTimeOffset)"/> with the run's lease waits given.</summary>
+    private static RunActivitySpans ActivityOf(RunContext run, List<ActivitySpan> waits, DateTimeOffset now)
     {
         var spans = run.IdleClock?.Spans(now) ?? RunActivitySpans.None;
-        var waits = LeaseWaitsOf(run.RunId, now);
         return waits.Count == 0 ? spans : new RunActivitySpans(spans.Stalls, JoinSpans([.. spans.Holds, .. waits]));
     }
 
@@ -379,13 +386,15 @@ public sealed partial class BusEngine
         if (_leaseHolders.Any(h => h.Run.RunId == runId) || _leaseQueue.Any(q => q.Run.RunId == runId)) TidyLease(_store.Clock.GetUtcNow());
     }
 
-    /// <summary>The holders and the queue, for the Monitor, the member cards, system_status and the Cloud Link.</summary>
-    public Task<LeaseSnapshot> LeaseSnapshotAsync(CancellationToken ct = default) =>
-        WithGate(() =>
-        {
-            TidyLease(_store.Clock.GetUtcNow());
-            return LeaseSnapshot();
-        }, ct);
+    /// <summary>
+    /// The holders and the queue, for the screens (app.overview's "Heavy work" line). The lease lives in memory: this
+    /// is the engine's view of it, taken as a screen's read takes it, and no statement runs.
+    /// </summary>
+    public async Task<LeaseSnapshot> LeaseSnapshotAsync(CancellationToken ct = default)
+    {
+        var view = await ViewAsync(tidyLease: true, ct);
+        return LeaseSnapshot(view.HeavyAtOnce, view.LeaseHolders, view.LeaseQueue);
+    }
 
     /// <summary>One line for system_status: "free" or who holds it and how many wait.</summary>
     public Task<string> LeaseStatusTextAsync(CancellationToken ct = default) =>
@@ -396,19 +405,23 @@ public sealed partial class BusEngine
             return LeaseStatusText(now);
         }, ct);
 
-    private LeaseSnapshot LeaseSnapshot()
+    private static LeaseSnapshot LeaseSnapshot(int limit, IReadOnlyList<LeaseHold> holders, IReadOnlyList<LeaseHold> queue)
     {
         static string Iso(DateTimeOffset t) => t.ToString("O", CultureInfo.InvariantCulture);
-        return new LeaseSnapshot(HeavyAtOnce,
-            [.. _leaseHolders.Select(h => new LeaseEntry(h.Run.Member.Team, h.Run.Member.Name, h.What, Iso(h.Since)))],
-            [.. _leaseQueue.Select((q, i) => new LeaseEntry(q.Run.Member.Team, q.Run.Member.Name, q.What, Iso(q.Since), i + 1))]);
+        return new LeaseSnapshot(limit,
+            [.. holders.Select(h => new LeaseEntry(h.Run.Member.Team, h.Run.Member.Name, h.What, Iso(h.Since)))],
+            [.. queue.Select((q, i) => new LeaseEntry(q.Run.Member.Team, q.Run.Member.Name, q.What, Iso(q.Since), i + 1))]);
     }
 
     /// <summary>"holding" / "waiting" for a member's card (null: neither), with what for and the queue position.</summary>
-    private (string State, string What, int? Position)? LeaseOf(long memberId)
+    private (string State, string What, int? Position)? LeaseOf(long memberId) => LeaseOf(memberId, _leaseHolders, _leaseQueue);
+
+    /// <summary><see cref="LeaseOf(long)"/> among the holders and the queue given.</summary>
+    private static (string State, string What, int? Position)? LeaseOf(long memberId, IReadOnlyList<LeaseHold> holders, IReadOnlyList<LeaseHold> queue)
     {
-        if (_leaseHolders.FirstOrDefault(h => h.Run.Member.Id == memberId) is { } h) return ("holding", h.What, null);
-        var i = _leaseQueue.FindIndex(q => q.Run.Member.Id == memberId);
-        return i < 0 ? null : ("waiting", _leaseQueue[i].What, i + 1);
+        if (holders.FirstOrDefault(h => h.Run.Member.Id == memberId) is { } h) return ("holding", h.What, null);
+        for (var i = 0; i < queue.Count; i++)
+            if (queue[i].Run.Member.Id == memberId) return ("waiting", queue[i].What, i + 1);
+        return null;
     }
 }

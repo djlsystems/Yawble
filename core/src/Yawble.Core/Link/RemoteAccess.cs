@@ -35,6 +35,8 @@ public static class RemoteAccess
         "code.",
         // The cloud org dashboard: this computer's summary, and its live changes while a viewer watches.
         "org.",
+        // A file sent in pieces, for the calls that take one (docs.upload, a message's images): a full viewer only.
+        Uploads.UploadRpc.Prefix,
     ];
 
     /// <summary>A viewer who may change things: an Owner or a workgroup Member (the site's "full").</summary>
@@ -172,6 +174,8 @@ public static class RemoteAccess
             "tools.notNow", "tools.checkAgain",
             "folder.answer",
             "logs.prune", "logs.setRetention",
+            // The pieces of a file for a call that changes something: as that call, never for a read-only viewer.
+            "uploads.begin", "uploads.chunk", "uploads.cancel",
             .. Ui.ScriptsRpc.Changes,
             // Breakpoints and a Debug run's controls: the window's alone (refused for every viewer below).
             .. Ui.ScriptsRpc.WindowOnly,
