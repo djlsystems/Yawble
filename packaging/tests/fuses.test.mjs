@@ -112,7 +112,7 @@ test('Windows: the record electron-builder writes into the executable is the arc
   assert.equal(checked.fuses.RunAsNode, false);
   assert.equal(checked.fuses.EnableEmbeddedAsarIntegrityValidation, true);
 
-  // Another archive in its place: the record no longer matches, which is what Electron refuses at start.
+  // Another archive in its place: the record differs from its header hash, which is what Electron refuses at start.
   await writeAsar(asar, 'a changed program, longer than the first');
   assert.notEqual(asarHeaderHash(asar), record.hash);
   await assert.rejects(verifyPackagedApp(binary, 'win'), /is not app\.asar's header hash/);
