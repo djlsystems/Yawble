@@ -48,6 +48,12 @@ public sealed class BusOptions
     /// <summary>A hold of the bus gate at least this long is reported in the Diagnostics log, with who held it.</summary>
     public TimeSpan SlowGateHold { get; init; } = TimeSpan.FromMilliseconds(250);
 
+    /// <summary>
+    /// The longest a screen's read waits for the gate to take the engine's state as it is now. A read that meets a
+    /// longer hold answers from the state at the gate's last release.
+    /// </summary>
+    public TimeSpan ScreenGateWait { get; init; } = TimeSpan.FromMilliseconds(250);
+
     /// <summary>At most one slow-hold line is written in this time; the next line says how many it stands for.</summary>
     public TimeSpan SlowGateReportEvery { get; init; } = TimeSpan.FromSeconds(10);
 

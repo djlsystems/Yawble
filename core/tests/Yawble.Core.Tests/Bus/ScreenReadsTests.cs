@@ -6,7 +6,8 @@ using Xunit;
 namespace Yawble.Core.Tests.Bus;
 
 /// <summary>
-/// The screens' reads do not wait for the bus gate: each one answers while something slow holds it. And the store's
+/// The screens' reads do not run under the bus gate: each one answers while something slow holds it, and one that meets
+/// a short hold shows the state that hold leaves. And the store's
 /// reader, the read-only connection those reads use: it sees what is committed, refuses writes, counts its statements
 /// on the store it reads beside, and closes with it. Fakes only: a temp database, a fake clock, and an engine that is
 /// never started. The gate is held by a pump pass that stops inside the app.heavyWorkAtOnce setting's read, which the
@@ -26,14 +27,17 @@ public class ScreenReadsTests
         public DeliverableExpiryTests.ManualClock Clock { get; } = new(Start);
         public BusStore Store { get; private set; } = null!;
         public BusEngine Engine { get; private set; } = null!;
+        public ScriptedRunner Runner { get; } = new();
 
-        public static async Task<Rig> CreateAsync()
+        /// <param name="screenGateWait">How long a screen's read waits for the gate (the engine's own default when null).</param>
+        public static async Task<Rig> CreateAsync(TimeSpan? screenGateWait = null)
         {
             var rig = new Rig();
             rig.Store = new BusStore(rig.Db.ConnectionString, rig.Clock);
-            rig.Engine = new BusEngine(rig.Store, new ScriptedRunner(), new BusOptions
+            rig.Engine = new BusEngine(rig.Store, rig.Runner, new BusOptions
             {
                 IdleOffer = false,
+                ScreenGateWait = screenGateWait ?? new BusOptions().ScreenGateWait,
                 HeavyWorkAtOnce = () =>
                 {
                     if (rig._block)
@@ -62,20 +66,32 @@ public class ScreenReadsTests
         /// </summary>
         public async Task WhileTheGateIsHeld(Func<Task> reads)
         {
-            _block = true;
-            var holder = Task.Run(() => Engine.PumpPassAsync(Ct), Ct);
+            var holder = HoldTheGate();
             try
             {
-                Assert.True(_inside.Wait(Wait.DefaultTimeout, Ct), "the pump pass never took the gate");
                 await reads();
                 Assert.False(holder.IsCompleted, "the gate was not held to the end of the reads");
             }
             finally
             {
-                _block = false;
-                _let.Set();
+                LetTheGateGo();
             }
             await holder;
+        }
+
+        /// <summary>A pump pass that holds the gate at its first step until <see cref="LetTheGateGo"/>, then does its work.</summary>
+        public Task HoldTheGate()
+        {
+            _block = true;
+            var holder = Task.Run(() => Engine.PumpPassAsync(Ct), Ct);
+            Assert.True(_inside.Wait(Wait.DefaultTimeout, Ct), "the pump pass never took the gate");
+            return holder;
+        }
+
+        public void LetTheGateGo()
+        {
+            _block = false;
+            _let.Set();
         }
 
         public async ValueTask DisposeAsync()
@@ -113,6 +129,28 @@ public class ScreenReadsTests
             Assert.Equal(goal.Id, assigned[open]);
             Assert.Equal("Launch", byId[goal.Id].Name);
         });
+    }
+
+    [Fact]
+    public async Task AScreenRead_ThatMeetsAShortHold_ShowsTheStateTheHoldLeaves()
+    {
+        await using var rig = await Rig.CreateAsync(screenGateWait: Wait.DefaultTimeout);
+        var done = new TaskCompletionSource<RunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Runner.On("Alpha/Ada", (_, ct) => done.Task.WaitAsync(ct));
+        var w = (await rig.Engine.PersonTellAsync("Alpha", "Ada", "Fix the login bug", ct: Ct)).Seq;
+
+        // The pass that admits Ada's run holds the gate; the read asked meanwhile waits for it and sees the run.
+        var holder = rig.HoldTheGate();
+        var read = Task.Run(() => rig.Engine.DeliverableRowAsync(w, Ct), Ct);
+        await Task.Delay(100, Ct);
+        Assert.False(read.IsCompleted, "the read did not wait for the gate");
+        rig.LetTheGateGo();
+        await holder;
+
+        var row = await Answer(read);
+        Assert.Equal(BusEngine.DeliverableStatuses.Running, row!.Status);
+        Assert.Equal(["running"], row.Members.Select(m => m.State));
+        done.SetResult(RunResult.Ok);
     }
 
     [Fact]

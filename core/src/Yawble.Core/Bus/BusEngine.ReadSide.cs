@@ -2,13 +2,14 @@ namespace Yawble.Core.Bus;
 
 /// <summary>
 /// The screens' reads. A screen polls (the lists of deliverables every few seconds, the member cards every second), and
-/// its answer changes nothing, so it does not wait for the gate and nothing waits for it: it reads the database on the
-/// store's reader (a read-only connection of its own, one read at a time) and takes the engine's in-memory state from
-/// the view published at the last release of the gate.
+/// its answer changes nothing, so its statements do not run under the gate: it takes the engine's in-memory state as a
+/// view (a few small copies made under the gate), lets the gate go, and reads the database on the store's reader (a
+/// read-only connection of its own, one read at a time). Tool calls, delivery and admission go on beside it.
 ///
-/// The view is as old as the gate's last release and the rows are as new as the last commit, so while the bus is in
-/// the middle of a change a screen can show a member or a deliverable one step behind; its next poll shows it right.
-/// A read whose answer decides a change or a refusal stays under the gate.
+/// A read waits for the gate no longer than <see cref="BusOptions.ScreenGateWait"/>: behind a longer hold it answers
+/// from the view published at the gate's last release. The rows are as new as the last commit, so between the view
+/// and the rows the bus can move on, and a screen can show a member or a deliverable one step behind; its next poll
+/// shows it right. A read whose answer decides a change or a refusal stays under the gate.
 /// </summary>
 public sealed partial class BusEngine
 {
@@ -72,12 +73,28 @@ public sealed partial class BusEngine
     }
 
     /// <summary>
-    /// Runs a screen's read without the gate: <paramref name="read"/> gets the store's reader inside one transaction (one
-    /// consistent state of the database) and the published view. It must touch nothing else of the engine's state.
-    /// When the database has no reader (it is not a file), the read runs under the gate on the bus store.
+    /// Runs a screen's read: <paramref name="read"/> gets the store's reader inside one transaction (one consistent
+    /// state of the database) and the engine's view, and runs without the gate. It must touch nothing else of the
+    /// engine's state. The view is taken under the gate when the gate comes free within
+    /// <see cref="BusOptions.ScreenGateWait"/>, else it is the one published at the last release.
+    /// <paramref name="tidyLease"/>: the read shows the heavy-work lease, so the lease's time limit is applied first
+    /// (a change of state: only under the gate, skipped behind a long hold, whose holder or the next pump pass applies it).
+    /// When the database has no reader (it is not a file), the whole read runs under the gate on the bus store.
     /// </summary>
-    private async Task<T> ReadAsync<T>(Func<BusStore, EngineView, T> read, CancellationToken ct, [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
+    private async Task<T> ReadAsync<T>(Func<BusStore, EngineView, T> read, CancellationToken ct, bool tidyLease = false,
+        [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
+        if (await _gate.WaitAsync(_options.ScreenGateWait, ct))
+        {
+            try
+            {
+                if (tidyLease) TidyLease(_store.Clock.GetUtcNow());
+            }
+            finally
+            {
+                ReleaseGate(); // publishes the state as it is now
+            }
+        }
         await _readGate.WaitAsync(ct);
         try
         {
@@ -92,6 +109,10 @@ public sealed partial class BusEngine
         {
             _readGate.Release();
         }
-        return await WithGate(() => read(_store, BuildView()), ct, caller);
+        return await WithGate(() =>
+        {
+            if (tidyLease) TidyLease(_store.Clock.GetUtcNow());
+            return read(_store, BuildView());
+        }, ct, caller);
     }
 }
