@@ -17,7 +17,7 @@ public sealed record ScriptRunContext(long RunId, ScriptRow Script, JsonNode? Tr
 /// <summary>The app refused a script's call; the message is for the person who reads the run's log.</summary>
 public sealed class ScriptRefusal(string message) : Exception(message);
 
-/// <summary>Marks time a run spends waiting on an agent or on the person, which does not count toward its timeout.</summary>
+/// <summary>Marks time a run spends waiting on an agent, on the person or for the heavy-work lease, which does not count toward its timeout.</summary>
 public interface IScriptWaits
 {
     /// <summary>Waiting from now until the returned object is disposed.</summary>

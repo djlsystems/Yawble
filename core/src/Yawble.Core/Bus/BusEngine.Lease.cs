@@ -6,6 +6,13 @@ namespace Yawble.Core.Bus;
 /// <summary>One holder of the heavy-work lease, or one run waiting for it (Since: when it took it, or when it queued).</summary>
 public sealed record LeaseEntry(string Team, string Member, string What, string Since, int? Position = null);
 
+/// <summary>
+/// What a script run's asking for the lease gave: <paramref name="Held"/> when it holds it now, else its
+/// <paramref name="Position"/> in the queue; <paramref name="Turn"/> completes when the lease is its own (it is cancelled
+/// when the run gives up its place first).
+/// </summary>
+public sealed record ScriptLeaseTicket(bool Held, int? Position, Task Turn);
+
 /// <summary>The heavy-work lease as the Monitor, the member cards and system_status show it.</summary>
 public sealed record LeaseSnapshot(int Limit, IReadOnlyList<LeaseEntry> Holders, IReadOnlyList<LeaseEntry> Queue);
 
@@ -23,6 +30,9 @@ public sealed record LeaseSnapshot(int Limit, IReadOnlyList<LeaseEntry> Holders,
 ///   run), and the lease belongs to the run, so a delivery would arrive after the lease was already gone.
 /// - While a run waits in the queue its idle watchdog is held (<see cref="RunContext.IdleClock"/>): waiting for the
 ///   lease is not being stuck. It gets a full idle window back when it is given the lease or leaves the queue.
+/// - A script run takes the same lease around its heavy work (<see cref="ScriptLeaseAcquireAsync"/>): it holds one of
+///   the same places and waits in the same queue, in order with the agents' runs. It is not told by a notice: its
+///   call waits until the lease is its own. It gives the lease back when its heavy work ends or its run does.
 /// The state lives in memory: runs do not survive a restart either.
 /// </summary>
 public sealed partial class BusEngine
@@ -49,7 +59,8 @@ public sealed partial class BusEngine
 
     private LeaseUse NewLeaseUse(RunContext run, string what, DateTimeOffset now)
     {
-        var use = new LeaseUse(run.RunId, run.Correlation, run.Member.Name, what, now);
+        var use = new LeaseUse(run.RunId, run.Deliverable, run.Member.Name, what, now);
+        if (IsScriptLease(run.RunId)) return use; // a script run is in no deliverable: its uses are not a deliverable's history
         _leaseHistory.Add(use);
         if (_leaseHistory.Count > LeaseHistoryMax) _leaseHistory.RemoveRange(0, _leaseHistory.Count - LeaseHistoryMax);
         return use;
@@ -229,11 +240,11 @@ public sealed partial class BusEngine
     /// </summary>
     private void TidyLease(DateTimeOffset now)
     {
-        foreach (var gone in _leaseQueue.Where(q => !_active.ContainsKey(q.Run.RunId))) gone.Use.EndedAt ??= now;
-        var changed = _leaseQueue.RemoveAll(q => !_active.ContainsKey(q.Run.RunId)) > 0;
+        foreach (var gone in _leaseQueue.Where(q => !LeaseRunGoes(q.Run.RunId))) gone.Use.EndedAt ??= now;
+        var changed = _leaseQueue.RemoveAll(q => !LeaseRunGoes(q.Run.RunId)) > 0;
         foreach (var h in _leaseHolders.ToArray())
         {
-            var ended = !_active.ContainsKey(h.Run.RunId);
+            var ended = !LeaseRunGoes(h.Run.RunId);
             if (!ended && now - h.Since <= LeaseLimit) continue;
             _leaseHolders.Remove(h);
             h.Use.EndedAt ??= now;
@@ -241,7 +252,10 @@ public sealed partial class BusEngine
             if (!ended)
             {
                 var after = _leaseQueue.Count > 0 ? "and went to the next in line" : "and was released";
-                _leaseNotices[h.Run.RunId] = $"Your heavy-work lease for \"{h.What}\" passed its {LeaseLimit.TotalMinutes:0}-minute limit {after}. " +
+                if (_scriptLeases.Remove(h.Run.RunId, out var lapsed))
+                    lapsed.Lapsed?.Invoke($"the heavy-work lease for \"{h.What}\" passed its {LeaseLimit.TotalMinutes:0}-minute limit {after}");
+                else
+                    _leaseNotices[h.Run.RunId] = $"Your heavy-work lease for \"{h.What}\" passed its {LeaseLimit.TotalMinutes:0}-minute limit {after}. " +
                                              "Take it again with lease acquire before any more heavy work.";
                 // Not routine: a holder that kept the lease past its limit is said, as a warning.
                 Logs.Diag.Warning("lease", $"lease: {h.Run.Member.Qualified} passed the {LeaseLimit.TotalMinutes:0}-minute limit",
@@ -256,13 +270,89 @@ public sealed partial class BusEngine
             _leaseHolders.Add(next with { Since = now });
             next.Use.GrantedAt = now;
             next.Run.IdleClock?.Resume(); // a full idle window from now
-            _leaseNotices[next.Run.RunId] = $"You now hold the heavy-work lease for \"{next.What}\"; run it, then release.";
+            // A script run's call waits for its turn; an agent's run is told on its next tool call.
+            if (_scriptLeases.TryGetValue(next.Run.RunId, out var script)) script.Turn.TrySetResult();
+            else _leaseNotices[next.Run.RunId] = $"You now hold the heavy-work lease for \"{next.What}\"; run it, then release.";
             Logs.Diag.Debug("lease", $"lease: handed to {next.Run.Member.Qualified} for \"{next.What}\"",
                 ("team", next.Run.Member.Team), ("member", next.Run.Member.Qualified), ("run", next.Run.RunId), ("step", next.What));
             changed = true;
         }
         if (changed) LeaseChanged?.Invoke();
     }
+
+    // ------------------------------------------------------------------ a script run's lease
+
+    /// <summary>A script run that holds the lease or waits for it: completed when the lease is its own; told when it lapsed.</summary>
+    private sealed record ScriptLeaseParty(TaskCompletionSource Turn, Action<string>? Lapsed);
+
+    /// <summary>The script runs in the lease's holders or queue, by their lease key (<see cref="ScriptLeaseKey"/>).</summary>
+    private readonly Dictionary<long, ScriptLeaseParty> _scriptLeases = [];
+
+    /// <summary>
+    /// A script run's key among the lease's runs: the negative of its script run id, so it is never an agent run's id
+    /// (those count up from 1).
+    /// </summary>
+    private static long ScriptLeaseKey(long scriptRunId) => -scriptRunId;
+
+    private static bool IsScriptLease(long key) => key < 0;
+
+    /// <summary>Whether a holder's or a waiter's run still goes: an agent's run is active, a script run has not given the lease back.</summary>
+    private bool LeaseRunGoes(long key) => IsScriptLease(key) ? _scriptLeases.ContainsKey(key) : _active.ContainsKey(key);
+
+    /// <summary>
+    /// A script run takes the heavy-work lease, as an agent's run does with lease acquire: at once when a place is free
+    /// and nobody waits, else it joins the queue in order. The answer says whether it holds the lease now, its position
+    /// when it waits, and <see cref="ScriptLeaseTicket.Turn"/>, which completes when the lease is its own. A run that
+    /// already holds or waits keeps its place. The lease is given back with <see cref="ScriptLeaseReleaseAsync"/>; a holder
+    /// that keeps it past <see cref="LeaseLimit"/> loses it, and <paramref name="lapsed"/> is told why.
+    /// </summary>
+    public Task<ScriptLeaseTicket> ScriptLeaseAcquireAsync(MemberRef member, long scriptRunId, string? what, Action<string>? lapsed = null, CancellationToken ct = default) =>
+        WithGate(() =>
+        {
+            var key = ScriptLeaseKey(scriptRunId);
+            var now = _store.Clock.GetUtcNow();
+            TidyLease(now);
+            if (_scriptLeases.TryGetValue(key, out var mine))
+            {
+                var at = _leaseQueue.FindIndex(q => q.Run.RunId == key);
+                return new ScriptLeaseTicket(at < 0, at < 0 ? null : at + 1, mine.Turn.Task);
+            }
+            var step = NormalizeWhat(what);
+            var run = new RunContext(this, key, member, []);
+            var party = new ScriptLeaseParty(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), lapsed);
+            _scriptLeases[key] = party;
+            var hold = new LeaseHold(run, step, now, NewLeaseUse(run, step, now));
+            if (_leaseQueue.Count == 0 && _leaseHolders.Count < HeavyAtOnce)
+            {
+                hold.Use.GrantedAt = now;
+                _leaseHolders.Add(hold);
+                party.Turn.TrySetResult();
+                Logs.Diag.Debug("lease", $"lease: the script {member.Qualified} holds it for \"{step}\"",
+                    ("team", member.Team), ("member", member.Qualified), ("scriptRun", scriptRunId), ("step", step));
+                LeaseChanged?.Invoke();
+                return new ScriptLeaseTicket(true, null, party.Turn.Task);
+            }
+            _leaseQueue.Add(hold);
+            Logs.Diag.Debug("lease", $"lease: the script {member.Qualified} queued for \"{step}\" at position {_leaseQueue.Count}",
+                ("team", member.Team), ("member", member.Qualified), ("scriptRun", scriptRunId), ("step", step));
+            LeaseChanged?.Invoke();
+            return new ScriptLeaseTicket(false, _leaseQueue.Count, party.Turn.Task);
+        }, ct);
+
+    /// <summary>
+    /// A script run gives the lease back, or leaves the queue; the next in line gets it. Nothing happens for a run that
+    /// neither holds it nor waits. Never cancelled: a run that ended must not keep its place.
+    /// </summary>
+    public Task ScriptLeaseReleaseAsync(long scriptRunId) =>
+        WithGate(() =>
+        {
+            var key = ScriptLeaseKey(scriptRunId);
+            if (!_scriptLeases.Remove(key, out var party)) return;
+            party.Turn.TrySetCanceled(); // a call still waiting for its turn ends
+            var now = _store.Clock.GetUtcNow();
+            Logs.Diag.Debug("lease", $"lease: script run {scriptRunId} {(_leaseHolders.Any(h => h.Run.RunId == key) ? "released it" : "left the queue")}", ("scriptRun", scriptRunId));
+            TidyLease(now); // drops its hold or its place, and hands the place on
+        }, CancellationToken.None);
 
     /// <summary>The notice a run must read on its next tool call, taken once (no gate: the gateway calls it per tool call).</summary>
     internal string? TakeLeaseNotice(long runId) => _leaseNotices.TryRemove(runId, out var notice) ? notice : null;

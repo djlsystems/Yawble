@@ -959,7 +959,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 16. A run over the
   number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
   going finish.
-- **No timeout** unless the script has one; the time it waits on an agent does not count. No run goes longer than 30
+- **No timeout** unless the script has one; the time it waits on an agent or for the heavy-work lease does not count. No run goes longer than 30
   days.
 - **After the app restarts**, a run a trigger or a tell started begins again from the top (at most three times in a
   row); a run from the editor does not. A script keeps its place with saved values.
@@ -978,6 +978,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
   | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
   | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web APIs, under the team's rule for it, or of a mailbox turned on for the team |
+  | `await heavyWork(fn, what)` | Runs `fn` while holding the heavy-work lease, and returns what `fn` returns |
   | `folders.data`, `folders.documents` | The script's own data folder and the team's documents |
 
   - `reply` is the shape the agent's answer must have, such as `{ tobacco: 'string', confidence: 'number' }`; the
@@ -992,6 +993,12 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     mailbox and a web API share a name, `email:name` or `api:name` says which.
   - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
     second one is made.
+  - `heavyWork` takes the heavy-work lease that the agents take before a full build or a whole test suite, so a
+    script and the agents do not build at the same time. When the lease is taken, the call waits its turn in the
+    same queue as the agents, and the run's output says so. The lease is given back when `fn` ends or throws, and
+    when the run ends for any reason or is stopped. `what` names the step where the lease is shown (the Monitor's
+    heavy-work line). A lease held for 30 minutes goes to the next in line, and the run's output says so. A Test run
+    takes no lease.
 - A script's files and network are plain Node.js, under the team's folders and its network allow list.
 - You change, save, copy, export, import and delete scripts, from the window. A team's agents and a Visitor on the
   Cloud Link cannot; a Visitor can read scripts, their versions and their runs. The Concierge and a paired program

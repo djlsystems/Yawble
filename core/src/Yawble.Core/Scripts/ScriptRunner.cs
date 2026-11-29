@@ -83,7 +83,9 @@ public sealed record ScriptRunOptions(bool Test = false, bool Working = false, J
 /// - At most <c>limit</c> runs go at once (Settings > Scripts, 4 unless set), apart from the agents' run limit; later
 ///   ones wait their turn. A changed limit applies at once: a raised one starts waiting runs, a lowered one lets the
 ///   runs going finish.
-/// - A run has no timeout unless its script has one; time spent waiting on an agent or on the person does not count.
+/// - A run has no timeout unless its script has one; time spent waiting on an agent, on the person or for the
+///   heavy-work lease does not count.
+/// - When a run ends, however it ends, the calls it left waiting end too and the heavy-work lease it held is given back.
 /// - A trigger, tell or agent run cut off by the app closing starts again from the top at the next start, at most
 ///   <see cref="MaxRestarts"/> times in a row; a run from the designer does not.
 /// - Three failed runs in a row open one decision; a success starts the count again.
@@ -320,6 +322,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             using var timeout = WatchTimeout(script, live);
             var outcome = await _launcher.RunAsync(new LaunchRequest(script.Team, script.Member, RunKind.Headless, "script", null, Probe: launch, Tools: bus), live.Token);
             exitCode = outcome.Exit?.ExitCode;
+            live.EndCalls(); // the process is gone: what its calls still wait for or hold (a lease, a request to the person) is let go
             (string Status, string? Reason) ended = live.Ended is { } asked
                 ? (asked, AskedReason(asked, script))
                 : outcome.End switch
@@ -349,6 +352,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         }
         finally
         {
+            live.EndCalls();
             launch?.CleanUp();
             try { if (Directory.Exists(export)) Directory.Delete(export, recursive: true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -601,6 +605,16 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             {
                 if (--_waiting == 0) _waited += clock.GetUtcNow() - _waitBegan;
             }
+        }
+
+        /// <summary>
+        /// The run is over: its token ends, so a call the script left waiting (a tell, a request to the person, the
+        /// lease's queue) ends with it and what it held is given back.
+        /// </summary>
+        public void EndCalls()
+        {
+            try { cancel.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
 
         public void Dispose() => cancel.Dispose();

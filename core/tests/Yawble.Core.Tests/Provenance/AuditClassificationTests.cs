@@ -193,7 +193,7 @@ public class AuditClassificationTests
     {
         "api.nuget.org", "registry.npmjs.org",
         // What a script run asks of its own gateway (Scripts/ScriptBus.cs, ScriptCalls.cs): not calls a person or a client makes.
-        "run.start", "saved.set", "call.poll", "integration.call", "hostTask.run",
+        "run.start", "saved.set", "call.poll", "integration.call", "hostTask.run", "heavyWork.begin", "heavyWork.end",
     };
 
     /// <summary>Every name the core's sources dispatch on: <c>"a.b" =&gt;</c> switch arms and <c>case "a.b":</c> labels.</summary>

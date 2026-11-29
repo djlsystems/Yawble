@@ -236,7 +236,179 @@ public sealed class ScriptCallsTests : IDisposable
         Assert.Equal("[test run] would call Texting send {\"to\":\"+1\"}\n", _store.Run(test.RunId)!.Log);
 
         Assert.Equal("host tasks are not available to scripts yet", (await Assert.ThrowsAsync<ScriptRefusal>(() => calls.CallAsync(run, "hostTask.run", [], _waits, Ct))).Message);
+        // With no lease on this core there is nothing to take: heavy work goes at once.
         Assert.Null(await calls.CallAsync(run, "heavyWork.begin", [], _waits, Ct));
+        Assert.Null(await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct));
+    }
+
+    // ------------------------------------------------------------------ heavy work
+
+    private ScriptCalls CallsWith(FakeLease lease) => new(_bus, _store, _api, _ => _docs, () => _otherTeams, _ => [_photos]) { HeavyWork = lease };
+
+    [Fact]
+    public async Task HeavyWork_TakesTheLeaseForTheRun_NamedByTheStep_AndTheEndGivesItBack()
+    {
+        var lease = new FakeLease();
+        var calls = CallsWith(lease);
+        var run = Run();
+
+        Assert.Null(await calls.CallAsync(run, "heavyWork.begin", new JsonObject { ["what"] = " full build " }, _waits, Ct));
+        Assert.Equal((run.RunId, "Logger", "full build"), lease.Asked.Single());
+        Assert.Equal([run.RunId], lease.Holding);
+        Assert.Equal(0, _waits.Total); // a free lease is no wait
+        Assert.Equal("", _store.Run(run.RunId)!.Log);
+
+        Assert.Null(await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct));
+        Assert.Empty(lease.Holding);
+        Assert.Equal([run.RunId], lease.Released);
+        // An end with nothing begun gives nothing back.
+        await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct);
+        Assert.Single(lease.Released);
+
+        // Without a name the step is the script's.
+        await calls.CallAsync(run, "heavyWork.begin", [], _waits, Ct);
+        Assert.Equal("the script Smoke session logger", lease.Asked[^1].What);
+    }
+
+    [Fact]
+    public async Task HeavyWork_WaitsItsTurnInTheQueue_TheWaitIsNotTheRunsOwnTime_AndTheLogSaysSo()
+    {
+        var lease = new FakeLease { Free = false };
+        var calls = CallsWith(lease);
+        var run = Run();
+
+        var begin = calls.CallAsync(run, "heavyWork.begin", new JsonObject { ["what"] = "build" }, _waits, Ct);
+        await Wait.UntilAsync(() => _waits.Open == 1, "the call to wait");
+        Assert.False(begin.IsCompleted);
+        Assert.Equal("[yawble] waiting for the heavy-work lease (position 3)\n", _store.Run(run.RunId)!.Log);
+
+        lease.Grant(run.RunId);
+        Assert.Null(await begin);
+        Assert.Equal((1, 0), (_waits.Total, _waits.Open));
+        Assert.Equal([run.RunId], lease.Holding);
+
+        // A lease taken back for being held too long is said in the run's log.
+        lease.Lapse(run.RunId, "the heavy-work lease for \"build\" passed its 30-minute limit and went to the next in line");
+        Assert.EndsWith("[yawble] the heavy-work lease for \"build\" passed its 30-minute limit and went to the next in line\n", _store.Run(run.RunId)!.Log);
+    }
+
+    [Fact]
+    public async Task HeavyWorkInsideHeavyWork_HoldsTheOneLease_UntilTheLastEnd()
+    {
+        var lease = new FakeLease();
+        var calls = CallsWith(lease);
+        var run = Run();
+        await calls.CallAsync(run, "heavyWork.begin", new JsonObject { ["what"] = "outer" }, _waits, Ct);
+        await calls.CallAsync(run, "heavyWork.begin", new JsonObject { ["what"] = "inner" }, _waits, Ct);
+        await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct);
+        Assert.Equal([run.RunId], lease.Holding);
+        Assert.Empty(lease.Released);
+        await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct);
+        Assert.Empty(lease.Holding);
+        Assert.Equal([run.RunId], lease.Released);
+    }
+
+    [Fact]
+    public async Task WhenTheRunEnds_TheLeaseItHoldsIsGivenBack_AndACallStillWaitingForItEnds()
+    {
+        var lease = new FakeLease();
+        var calls = CallsWith(lease);
+        var holder = Run();
+        using var holderEnds = new CancellationTokenSource();
+        await calls.CallAsync(holder, "heavyWork.begin", [], _waits, holderEnds.Token);
+        Assert.Equal([holder.RunId], lease.Holding);
+        holderEnds.Cancel(); // the run ended with the lease still held: no heavyWork.end comes
+        await Wait.UntilAsync(() => lease.Holding.Count == 0, "the lease to be given back");
+        Assert.Equal([holder.RunId], lease.Released);
+
+        lease.Free = false;
+        var waiter = Run();
+        using var waiterEnds = new CancellationTokenSource();
+        var begin = calls.CallAsync(waiter, "heavyWork.begin", [], _waits, waiterEnds.Token);
+        await Wait.UntilAsync(() => _waits.Open == 1, "the call to wait");
+        waiterEnds.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => begin);
+        await Wait.UntilAsync(() => lease.Released.Contains(waiter.RunId), "the place in the queue to be given up");
+        Assert.Equal(0, _waits.Open);
+        Assert.Empty(lease.Queued);
+    }
+
+    [Fact]
+    public async Task ATestRun_TakesNoLease()
+    {
+        var lease = new FakeLease { Free = false };
+        var calls = CallsWith(lease);
+        var test = Run(test: true);
+        Assert.Null(await calls.CallAsync(test, "heavyWork.begin", new JsonObject { ["what"] = "build" }, _waits, Ct));
+        Assert.Null(await calls.CallAsync(test, "heavyWork.end", [], _waits, Ct));
+        Assert.Empty(lease.Asked);
+        Assert.Empty(lease.Released);
+        Assert.Equal(0, _waits.Total);
+    }
+
+    /// <summary>The lease as the calls see it: free or taken, with a queue the test moves by hand.</summary>
+    private sealed class FakeLease : IScriptHeavyWork
+    {
+        private readonly Dictionary<long, (TaskCompletionSource Turn, Action<string> Lapsed)> _parties = [];
+        public bool Free { get; set; } = true;
+        public List<(long Run, string Member, string What)> Asked { get; } = [];
+        public List<long> Holding { get; } = [];
+        public List<long> Queued { get; } = [];
+        public List<long> Released { get; } = [];
+
+        public Task<ScriptLeaseTicket> AcquireAsync(ScriptRow script, long runId, string what, Action<string> lapsed, CancellationToken ct)
+        {
+            lock (_parties)
+            {
+                Asked.Add((runId, script.Member, what));
+                if (_parties.TryGetValue(runId, out var mine)) return Task.FromResult(new ScriptLeaseTicket(Holding.Contains(runId), null, mine.Turn.Task));
+                var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _parties[runId] = (turn, lapsed);
+                if (Free)
+                {
+                    Holding.Add(runId);
+                    turn.SetResult();
+                    return Task.FromResult(new ScriptLeaseTicket(true, null, turn.Task));
+                }
+                Queued.Add(runId);
+                return Task.FromResult(new ScriptLeaseTicket(false, 3, turn.Task));
+            }
+        }
+
+        public void Grant(long runId)
+        {
+            lock (_parties)
+            {
+                Queued.Remove(runId);
+                Holding.Add(runId);
+                _parties[runId].Turn.SetResult();
+            }
+        }
+
+        public void Lapse(long runId, string why)
+        {
+            Action<string> told;
+            lock (_parties)
+            {
+                Holding.Remove(runId);
+                told = _parties[runId].Lapsed;
+                _parties.Remove(runId);
+            }
+            told(why);
+        }
+
+        public Task ReleaseAsync(long runId)
+        {
+            lock (_parties)
+            {
+                if (!_parties.Remove(runId, out var party)) return Task.CompletedTask;
+                Released.Add(runId);
+                Holding.Remove(runId);
+                Queued.Remove(runId);
+                party.Turn.TrySetCanceled();
+            }
+            return Task.CompletedTask;
+        }
     }
 
     // ------------------------------------------------------------------ fakes

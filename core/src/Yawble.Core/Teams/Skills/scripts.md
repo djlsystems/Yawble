@@ -68,7 +68,7 @@ checks again, a trigger that wakes an agent only to find nothing to do.
 ## The yawble module
 
 ```js
-import { trigger, settings, saved, log, output, tell, integration, folders, test } from 'yawble';
+import { trigger, settings, saved, log, output, tell, integration, heavyWork, folders, test } from 'yawble';
 ```
 
 | Name | What it is |
@@ -82,6 +82,7 @@ import { trigger, settings, saved, log, output, tell, integration, folders, test
 | `await tell(member, text, options)` | Tells an agent of the team. `options.wait` waits for its closing summary; `options.reply` is the shape the answer must have; `options.attach` is a list of full file paths; `options.timeoutSec` |
 | `await tell({ team }, text, options)` | Tells another team's Manager, where Settings allows it |
 | `await integration(name).call(operation, args)` | Calls an operation of one of the team's integrations: a web API gives `{ status, body }`, a mailbox gives the operation's own result |
+| `await heavyWork(fn, what)` | Runs `fn` while holding the heavy-work lease (a full build, a whole test suite) and returns what `fn` returns; `what` names the step |
 | `folders.data` | The script's own folder for its files |
 | `folders.documents` | The team's documents |
 | `test` | True in a Test run |
@@ -109,6 +110,14 @@ for (const m of mail.messages) log(m.receivedAt, m.from.address, m.subject);
 if (mail.messages.length) await saved.set('lastId', mail.messages.at(-1).id);
 ```
 
+A script that builds or runs a whole test suite does it inside `heavyWork`, so it and the team's agents do not build at
+once. It is the lease agents take with `lease`: the call waits its turn in the same queue, and the lease is given back
+when the work ends or throws and when the run ends. A lease held for 30 minutes goes to the next in line.
+
+```js
+const result = await heavyWork(() => run('dotnet', ['test']), 'full test suite');
+```
+
 A script's files and network are plain Node.js: `node:fs` reaches the team's folders and the folders granted to the
 script or its team, and `fetch` reaches only hosts on the team's network allow list. A service that needs a key is
 called through `integration`, never with a key in the script.
@@ -128,7 +137,8 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
   run over the number waits its turn, and its output starts with "waiting for a script slot".
 - Poll with an every or cron trigger and a short run, not with a loop that sleeps: a loop holds a run slot and starts
   over after a restart.
-- A run has no timeout unless the person sets one; the time it waits on an agent does not count.
+- A run has no timeout unless the person sets one; the time it waits on an agent or for the heavy-work lease does not
+  count.
 
 ## Reading a failed run
 
@@ -141,5 +151,6 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
 - "the code concierge is working on …" (from `script_write`): a turn of the script's code concierge is changing its
   working files; wait for it to end, or ask the person to stop it, then write again.
 - "… is not in a folder this script can read": the attachment is outside the team's documents and the granted folders.
+- A Test run takes no heavy-work lease: `heavyWork` runs its work at once.
 - A Test run sends no tell and makes no changing integration call, but what the script itself writes to files is
   written for real.

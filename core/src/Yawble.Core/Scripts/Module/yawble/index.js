@@ -101,9 +101,14 @@ export function hostTask(name) {
   return Object.freeze({ run: (args = {}) => call('hostTask.run', { name, args }) });
 }
 
-/** Runs fn while holding the heavy-work lease (a build, a test suite), so scripts and agents do not build at once. */
-export async function heavyWork(fn) {
-  await call('heavyWork.begin', {});
+/**
+ * Runs fn while holding the app's heavy-work lease (a build, a test suite), so scripts and agents do not build at once:
+ * heavyWork(() => build(), 'full build'). It waits in the lease's queue when the lease is taken; that wait does not
+ * count toward the script's timeout. The lease is given back when fn ends or throws, and when the run ends. `what`
+ * names the step where the lease is shown. Returns what fn returns. A Test run takes no lease and runs fn at once.
+ */
+export async function heavyWork(fn, what) {
+  await call('heavyWork.begin', { what: typeof what === 'string' ? what : undefined });
   try { return await fn(); }
   finally { await call('heavyWork.end', {}); }
 }

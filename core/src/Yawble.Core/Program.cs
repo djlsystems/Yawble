@@ -196,7 +196,11 @@ scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts
         .. policies.ScriptMemberFolders(script.MemberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(g => g.Path)],
     // A script reads and files mail in the mailboxes turned on for its team.
-    mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(integrationsReady.Task));
+    mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(integrationsReady.Task))
+{
+    // A script's heavyWork takes the heavy-work lease the agents take.
+    HeavyWork = new Yawble.Core.Scripts.BusScriptHeavyWork(bus),
+};
 bus.ScriptMembers = scriptRunner;
 // A team's agents list and run its saved scripts, and its Manager proposes one, through the bus tools.
 var scriptProposals = new Yawble.Core.Scripts.ScriptProposals($"Data Source={dbPath}");
