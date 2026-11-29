@@ -697,7 +697,12 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     hour, across that member's runs. Every other row's Times is 1.
   - **Usage**: **Model usage**, tokens per model request (`usage_events`).
   - **Agent output**: **Transcripts**.
-  - **Work history**: **Team messages** and **Board history**.
+  - **Work history**: **Team messages**, **Board history** and **Script runs**. Script runs has one row for each run
+    of a script, Test runs included: when it started, the team, the script, what started it (`trigger:<id>`, `tell`,
+    `agent:<member>`, `person` or `test`), what ran (a saved version, the working files or a test run), the outcome
+    (`running`, `succeeded`, `failed`, `timed_out`, `stopped`, `interrupted` or `skipped`), the reason of a run that
+    did not succeed, the exit code, the seconds it took and the run's number. The Team, Script, Ran and Outcome
+    columns filter; the Member filter takes a script's member.
   - **Diagnostics**: what the app itself reported (`<data>/logs/`). Each entry has a time, where it came from (core or
     shell), its message, a **Level** and **Fields**:
     - The levels are error, warning, info and debug. The core gives each of its lines its level; an older line and a
@@ -730,7 +735,8 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   from the last 24 hours (for the team and that tool under any of its names, such as dotnet-sdk-10 and dotnet-sdk-lts),
   and a host denial from the last 24 hours are kept even when pruning all of it, so the 24-hour quiet holds. Team
   messages and Board history are never pruned: the team pages, deliverables and the Monitor's replay
-  are built from them. Agent changes are never pruned either: they are the lasting record of which CLI and model
+  are built from them. Script runs are never pruned either: a script's page lists its runs from them, and they go
+  when the script is deleted. Agent changes are never pruned either: they are the lasting record of which CLI and model
   each agent used.
 - **Retention…** sets how long each log is kept (or forever). Once a day the app deletes what is older. Defaults: a
   year for accountability, security and usage, 30 days for transcripts, 14 days for diagnostics.

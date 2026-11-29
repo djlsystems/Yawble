@@ -35,6 +35,9 @@ public static class LogSources
 {
     public const string Activity = "activity";
 
+    /// <summary>The Script runs log's id.</summary>
+    public const string ScriptRuns = "scripts";
+
     /// <summary>The team part and the name part of a "Team/Name" key.</summary>
     private static string TeamOf(string key) => $"substr({key}, 1, instr({key}, '/') - 1)";
     private static string NameOf(string key) => $"substr({key}, instr({key}, '/') + 1)";
@@ -207,6 +210,25 @@ public static class LogSources
             ],
             "tm.name = @team", "t.requested_by = @member",
             new("host_task_runs", "started_at", 365, "the record of those host task runs. Their output files in the team's documents stay.", Where: "ended_at IS NOT NULL")),
+
+        new(ScriptRuns, "Script runs", "Work history",
+            "Each run of a script, and each Test run: its team and script, what started it (a trigger, a tell, an agent, the person, a test), what ran (the saved version, the working files or a Test run), how it ended, why it failed, its exit code and how long it took. A run that did not start because one was going is here as skipped. The script's page shows each run's output.",
+            "script_runs t JOIN scripts s ON s.id = t.script_id JOIN teams tm ON tm.id = s.team_id", "t.id", "t.started_at",
+            [
+                new("at", "Started", "t.started_at", "time"),
+                new("team", "Team", "tm.name", Filter: true),
+                new("script", "Script", "s.name", Filter: true),
+                new("startedBy", "Started by", "t.started_by"),
+                new("ran", "Ran", "CASE WHEN t.test = 1 THEN 'test run' WHEN t.working = 1 THEN 'working files' ELSE 'version ' || substr(COALESCE(t.commit_sha, '?'), 1, 8) END", Filter: true),
+                new("status", "Outcome", "t.status", Filter: true),
+                new("reason", "Reason", "t.reason"),
+                new("exit", "Exit", "t.exit_code", "number"),
+                new("duration", "Seconds", "ROUND((julianday(t.ended_at) - julianday(t.started_at)) * 86400.0, 1)", "number"),
+                new("ended", "Ended", "t.ended_at", "time"),
+                new("run", "Script run", "t.id", "number"),
+            ],
+            "tm.name = @team", "s.member_id = @memberId",
+            null, "a script's page lists its runs from them; they go with the script"),
 
         new("transcripts", "Transcripts", "Agent output",
             "Each run's full terminal output, kept as a file only you can read.",
