@@ -326,7 +326,7 @@ public sealed class ConciergeService
             var scope = new ConciergeTurn(id, byPerson, remote);
             var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
             var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, _store.Notes(), _store.Messages(id), _clock.GetLocalNow(),
-                review: text is null);
+                review: text is null, pending: Actions?.PendingIn(id));
             Publish(TurnJson(turn, "running", null));
             _ = Task.Run(() => RunTurnAsync(turn, prompt, tools));
         }

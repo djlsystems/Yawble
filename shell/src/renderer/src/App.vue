@@ -4,7 +4,7 @@ import TeamManageDialog from './components/TeamManageDialog.vue';
 import { skillLink } from './skillLink';
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { usePoll } from './usePoll';
-import type { AgentProfileRow, ConversationSummary, DetectedCli, LinkStatus, YawbleApi, Overview, TeamSummary } from '../../shared/api';
+import type { AgentProfileRow, ConversationSummary, DetectedCli, LinkStatus, YawbleApi, Overview, TeamAlert, TeamSummary } from '../../shared/api';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
@@ -50,6 +50,8 @@ import { commitTeams, gitRequest, installCommitLinks, teamsFor } from './commitV
 import { installCommitResolve } from './commitResolve';
 import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
+import AlertBell from './components/AlertBell.vue';
+import { alertCounts, alertsOf } from './teamAlerts';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
 import { pushEscape } from './escapeClose';
@@ -217,6 +219,14 @@ function openTeam(id: number) {
   view.value = 'teams';
   selected.value = id;
   focusTeamId.value = id;
+}
+/** What waits for the person (the title bar's bell), and how many per team (the bell on a team's row and tile). */
+const alerts = computed(() => alertsOf(overview.value));
+const teamAlerts = computed(() => alertCounts(alerts.value));
+/** A thing chosen in the bell's list: its team's page; one of no team (or of a team that is gone) opens Needs you on the board. */
+function openAlert(a: TeamAlert) {
+  if (a.teamId != null && teams.value.some((t) => t.id === a.teamId)) openTeam(a.teamId);
+  else { focusTeamId.value = null; go('board'); }
 }
 /** The Teams list's card: the team, or (its deliverables) the Deliverables page at the team, at a deliverable when it names one. */
 function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number) {
@@ -548,7 +558,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       :team-id="selected" :slots="overview?.slots ?? null" :remote="!!api.remote" :loading="{ teams: !overview && !error, chats: !chatsLoaded }" :removing="removingChat"
       @new-chat="newChat" @open-conversation="openConversation" @open-team="openTeam" @go="go"
       @rename="rename" @remove="remove" @new-team="drawerOpen = false; dialog = 'newTeam'" @collapse="phone ? (drawerOpen = false) : (collapsed = true)" @expand="collapsed = false"
-      @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-deliverables="openDeliverables" @team-documents="openTeamDocuments" @team-deliverables="openTeamDeliverables" />
+      @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-deliverables="openDeliverables" :team-alerts="teamAlerts" @team-documents="openTeamDocuments" @team-deliverables="openTeamDeliverables" />
 
     <main class="main">
       <header class="bar">
@@ -568,6 +578,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         </button>
         <!-- Embedded: the cloud page's theme is shown (yawble.theme), so there is no switch here; the gear stays. -->
         <ThemeToggle v-if="!embed" />
+        <!-- The bell sits between the theme switch and the gear, only while something waits for the person. -->
+        <AlertBell :alerts="alerts" @open="openAlert" />
         <!-- Settings is this gear at the top right, just right of the theme switch (desktop window, remote view, phone). -->
         <button class="ghost gear" :class="{ on: view === 'settings' }" type="button" data-testid="settings-gear" data-test="settings-gear" title="Settings" aria-label="Settings"
           :aria-current="view === 'settings' ? 'page' : undefined" @click="go('settings')"><Icon name="settings" :size="18" /></button>
@@ -599,7 +611,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 @changed="refresh" @deleted="selected = null; refresh()"
             @discuss="discuss(team.id, $event)" />
           <TeamsList v-else-if="overview" class="team-grid-wrap" :teams="teams" :archived="archivedTeams" :api="api" :poll-ms="pollMs" :refresh="refresh"
-            @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
+            :team-alerts="teamAlerts" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
           <p v-else-if="error" class="error pad" data-test="teams-error">The teams could not be loaded: {{ error }}</p>
           <div v-else class="pad" data-test="loading"><LoadingNote text="Loading teams (starting the core)…" /></div>
         </section>

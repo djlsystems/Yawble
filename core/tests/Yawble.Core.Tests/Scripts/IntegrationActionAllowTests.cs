@@ -72,7 +72,8 @@ public sealed class IntegrationActionAllowTests : IAsyncLifetime
         var token = Token(await Ok(Allow()));
         Assert.NotEmpty(token);
         Assert.StartsWith("NOT DONE. THE LIST CHANGED", await Ok(With(Allow("ListMessages"), "confirm", token)));
-        Assert.StartsWith("NOT DONE. That confirmation is unknown", await Ok(With(Allow(), "confirm", token)));
+        // The used token is unknown now, and the list remembered since (ListMessages) is not this one: void too.
+        Assert.StartsWith("NOT DONE. THE LIST CHANGED", await Ok(With(Allow(), "confirm", token)));
         Assert.Empty(_r.Rules());
         Assert.Equal(0, _r.Count("integrations.saveChecklist"));
     }
@@ -81,16 +82,17 @@ public sealed class IntegrationActionAllowTests : IAsyncLifetime
     public async Task AllowingAnAction_IsAsked_AndRefusedWithoutTheYes()
     {
         Assert.Equal("ask", _r.Decision("Alpha", "CreateMessage"));
-        var shown = await Ok(Allow());
+        var sameTurn = _r.Tools();
+        var shown = await Ok(Allow(), sameTurn);
         Assert.StartsWith("NOT DONE", shown);
         Assert.Contains("Allow the action CreateMessage of the API sms for team Alpha: POST /messages (Send a message).", shown);
         Assert.Contains("Now it is \"ask\" for Alpha.", shown);
         Assert.Contains("Alpha's scripts, and its agents, may then call CreateMessage without asking each time.", shown);
         Assert.Empty(_r.Rules());
 
-        var sameTurn = _r.Tools();
-        var first = await Ok(Allow(), sameTurn);
-        Assert.Contains("the person has not said yes yet", await Refused(With(Allow(), "confirm", Token(first)), sameTurn));
+        Assert.Contains("the person has not said yes yet", await Refused(With(Allow(), "confirm", Token(shown)), sameTurn));
+        Assert.Equal(Token(shown), Token(await Ok(Allow(), sameTurn))); // asked again in the same turn: the same list and token
+        Assert.Empty(_r.Rules());
         Assert.StartsWith("NOT DONE. THE LIST CHANGED", await Ok(With(Allow("ListMessages"), "confirm", Token(shown))));
         var again = await Ok(Allow());
         Assert.StartsWith("NOT DONE. THE LIST CHANGED", await Ok(With(Allow(team: "Beta"), "confirm", Token(again))));
