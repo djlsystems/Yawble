@@ -167,6 +167,16 @@ const codeWorking = ref(false);
 /** A new script's description, for the code concierge to build it from. */
 const firstMessage = ref<string | null>(null);
 
+/** Why the code concierge takes no message now: a changed file waits for the person's choice (a turn's end reads the files again and would drop the typing). */
+const codeBlocked = computed(() => (conflict.value ? `Choose Reload the file or Overwrite it first: ${conflict.value.path} changed under what you typed.` : null));
+
+/** Before a message to the code concierge goes: what is typed is written. False when a changed file waits for the person's choice: nothing is sent. */
+async function beforeCodeSend(): Promise<boolean> {
+  if (undecided()) return false;
+  await flushWrite();
+  return !undecided();
+}
+
 /** The files changed under the editor (a turn ended or was undone): the list and the open file are read again. */
 async function filesChanged() {
   if (!open.value) return;
@@ -485,21 +495,28 @@ const run = ref<ScriptRun | null>(null);
 const log = ref('');
 const output = ref<HTMLElement | null>(null);
 
-async function loadRuns() {
+async function loadRuns(again = true) {
   if (!open.value) return;
   try {
     runs.value = await api.call<ScriptRun[]>('scripts.runs', { id: open.value.id, limit: 20 });
-    if (!run.value && runs.value[0]) await showRun(runs.value[0].id);
+    if (!run.value && runs.value[0]) await showRun(runs.value[0].id, again);
   } catch (e) { error.value = errorText(e); }
 }
 
-async function showRun(id: number) {
+/** Shows a run and its output. A run that is gone (an old run is deleted) is said, and the list is read again. */
+async function showRun(id: number, again = true) {
   try {
     const r = await api.call<ScriptRun>('scripts.runGet', { runId: id });
     run.value = r;
     log.value = r.log ?? '';
     scrollOutput();
-  } catch (e) { error.value = errorText(e); }
+  } catch (e) {
+    if (errorCode(e) !== 'not_found') { error.value = errorText(e); return; }
+    note.value = `Run ${id} is no longer kept: old runs are deleted, apart from a script's newest ones.`;
+    runs.value = runs.value.filter((r) => r.id !== id);
+    if (run.value?.id === id) { run.value = null; log.value = ''; }
+    if (again) await loadRuns(false);
+  }
 }
 
 function scrollOutput() { requestAnimationFrame(() => { if (output.value) output.value.scrollTop = output.value.scrollHeight; }); }
@@ -752,7 +769,7 @@ const when = (iso: string | null) => {
         </div>
         <div v-show="phone ? pane === 'code' : codeShown" class="side right">
           <ScriptCodePane :api="api" :script="open" :agents="agents ?? []" :agents-loaded="agentsLoaded" :first="firstMessage"
-            :before-send="flushWrite" @working="(on) => (codeWorking = on)" @changed="filesChanged" @open="(path) => pick(path)" @hide="showCode(false); pane = 'editor'"
+            :before-send="beforeCodeSend" :blocked="codeBlocked" @working="(on) => (codeWorking = on)" @changed="filesChanged" @open="(path) => pick(path)" @hide="showCode(false); pane = 'editor'"
             @first-sent="firstMessage = null" />
           <TileGrip v-if="!phone" axis="w" reverse :store="codePaneStore" />
         </div>

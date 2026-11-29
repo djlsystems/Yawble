@@ -20,8 +20,10 @@ public sealed record TeamSummary(long Id, string Name, string? RepoPath, int Mem
 /// <summary>The team list and each team's open questions (needs_decision messages the person has not answered), by team name.</summary>
 public sealed record TeamsOverview(IReadOnlyList<TeamSummary> Teams, IReadOnlyDictionary<string, IReadOnlyList<Message>> OpenDecisions);
 
-/// <summary>The header: global running / limit, and how many wait for a slot across all teams.</summary>
-public sealed record RunSlots(int Running, int Limit, int Queued);
+/// <summary>The header: global running / limit, and how many wait for a slot across all teams. <paramref name="Scripts"/>:
+/// how many of <paramref name="Running"/> are a script's run (one a tell started holds a slot as an agent's run does);
+/// the rest are agents.</summary>
+public sealed record RunSlots(int Running, int Limit, int Queued, int Scripts = 0);
 
 /// <summary>One agent card: the member, its state, queue position and the last run's outcome. Interactive: the
 /// member holds or waits for an interactive terminal session (not a headless run), so the pane's ✕ may end it.
@@ -210,7 +212,11 @@ public sealed partial class BusEngine
     public Task<IReadOnlySet<long>> ScriptMemberIdsAsync(CancellationToken ct = default) => WithGate(() => _store.ScriptMemberIds(), ct);
 
     public Task<RunSlots> RunSlotsAsync(CancellationToken ct = default) =>
-        WithGate(() => new RunSlots(SlotsInUse, _options.MaxConcurrentAgents(), _store.Queue().Count), ct);
+        WithGate(() =>
+        {
+            var scripts = _active.Count == 0 ? 0 : _active.Values.Count(a => _store.ScriptMemberIds().Contains(a.Context.Member.Id));
+            return new RunSlots(SlotsInUse, _options.MaxConcurrentAgents(), _store.Queue().Count, scripts);
+        }, ct);
 
     public Task<IReadOnlyList<AgentCard>> AgentCardsAsync(long teamId, CancellationToken ct = default) =>
         WithGate<IReadOnlyList<AgentCard>>(() =>

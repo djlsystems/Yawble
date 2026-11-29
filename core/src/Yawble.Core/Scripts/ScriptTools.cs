@@ -84,7 +84,7 @@ public sealed class ScriptTools(ScriptStore store, ScriptFolders folders, Script
 
     public string Result(MemberRef caller, long runId)
     {
-        var run = store.Run(runId) ?? throw new BusRefusal("no_such_run", $"there is no script run {runId}");
+        var run = store.Run(runId) ?? throw new BusRefusal("no_such_run", store.NoRunText(runId));
         var script = store.Get(run.ScriptId);
         if (script is null || script.TeamId != caller.TeamId) throw new BusRefusal("no_such_run", $"there is no script run {runId} in {caller.Team}");
         return Outcome(script, run, waited: false);

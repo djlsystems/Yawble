@@ -429,6 +429,33 @@ describe('the Scripts page', () => {
     expect(w.find('[data-test=script-test-form]').exists()).toBe(false);
   });
 
+  it('a run that is gone when it is picked (an old run is deleted) is said, leaves the list, and the newest run is shown', async () => {
+    const f = fake();
+    const run = (id: number): ScriptRun => ({ id, scriptId: 9, startedBy: 'trigger:4', status: 'succeeded', exitCode: 0, reason: null, commit: 'abc', test: false,
+      working: false, restarts: 0, startedAt: '2026-11-28T10:00:00Z', endedAt: '2026-11-28T10:00:02Z', log: `output of ${id}` });
+    f.runs.push(run(502), run(501), run(500));
+    const { w } = await opened(f);
+    expect(w.get('[data-test=script-run-status]').text()).toContain('502');
+    expect(w.findAll('[data-test=script-runs] option')).toHaveLength(3);
+
+    // The daily prune takes run 500 while the page lists it.
+    f.runs.pop();
+    const call = f.api.call;
+    f.api.call = (async (method: string, params: Record<string, any>) => {
+      if (method === 'scripts.runGet' && params.runId === 500) throw Object.assign(new Error('there is no script run 500 any more'), { code: 'not_found' });
+      return call(method, params);
+    }) as typeof f.api.call;
+    await w.get('[data-test=script-runs]').setValue('500');
+    await flushPromises();
+
+    expect(w.find('[data-test=scripts-error]').exists()).toBe(false);
+    expect(w.get('[data-test=script-note]').text()).toContain('Run 500 is no longer kept');
+    expect(w.findAll('[data-test=script-runs] option').map((o) => o.attributes('value'))).toEqual(['502', '501']);
+    // The run on screen stays the one that was shown.
+    expect(w.get('[data-test=script-run-status]').text()).toContain('502');
+    expect(w.get('[data-test=script-log]').text()).toBe('output of 502');
+  });
+
   it('the Test run form says what is real, and sends the sample input, this run\'s settings and the made-up replies', async () => {
     const f = fake();
     f.state.declared = [{ name: 'threshold', type: 'float', label: 'Threshold', default: 0.5 }, { name: 'dryRun', type: 'bool', label: 'Dry run' }];
