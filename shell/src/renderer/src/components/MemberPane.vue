@@ -235,10 +235,12 @@ defineExpose({ el: () => root.value });
 /* A tile in the team page's grid: the pane fills its cell (the grid sets the height) as a column - the
    title bar and the tabs at their own height, the view taking the rest and scrolling inside it - and never wider than
    the cell: what the title bar holds shrinks and ellipsizes. Outside a grid (no set height) it is as tall as its rows. */
-.pane { position: relative; width: 100%; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 14px; padding: 4px 10px 4px;
+.pane { position: relative; width: 100%; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 14px; padding: 12px 10px 4px;
   display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; }
-/* Two rows: the avatar, the name and the ☰ on the first; the pills (role, CLI, state, more waiting) under the name. */
-.title { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: 30px 20px; height: 54px;
+/* Two rows: the avatar, the name and the ☰ on the first; the pills (role, CLI, state, more waiting) under the name.
+   The first row is the avatar's 34 px (a 26 px face, its ring 4 px out), and the pane's top padding puts the ring as far
+   below the card's top edge as it is right of its left edge: 1 + 12 px = 3 + 10 px (a phone: 1 + 5 + 5 px = 3 + 8 px). */
+.title { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: 34px 20px; height: 54px;
   grid-template-areas: "avatar name menu" ". pills pills"; column-gap: 8px; align-items: center; white-space: nowrap; flex: none; min-width: 0; }
 .title > .avatar { flex: none; grid-area: avatar; }
 .title > strong { grid-area: name; }
@@ -311,7 +313,7 @@ defineExpose({ el: () => root.value });
    chosen view at its own height (the page is the one scroller); the terminal is the whole screen over the page. */
 @media (max-width: 759.98px) {
   /* Not a tile: a block as tall as its rows, the view at its own height (the page scrolls). */
-  .pane { padding: 4px 8px 8px; display: block; height: auto; }
+  .pane { padding: 5px 8px 8px; display: block; height: auto; }
   .pane.is-running { padding-left: 10px; }
   .pane > .body { overflow: visible; }
   .title { grid-template-rows: 44px 20px; height: 68px; }
