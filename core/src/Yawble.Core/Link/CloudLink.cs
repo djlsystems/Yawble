@@ -298,6 +298,12 @@ public sealed class CloudLink : IAsyncDisposable
         PublishState();
     }
 
+    /// <summary>Whether a Cloud Link viewer may define a program this computer runs ("allow host terminals").</summary>
+    public bool AllowsHostTerminals
+    {
+        get { lock (_lock) return _settings?.AllowHostTerminals ?? false; }
+    }
+
     public void SetAllowHostTerminals(bool allow)
     {
         lock (_lock)

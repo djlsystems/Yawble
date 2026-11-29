@@ -16,16 +16,19 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     // ------------------------------------------------------------------ definitions
 
-    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after";
+    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed";
 
     private static HostTask ReadTask(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1),
         new HostTaskDef(r.GetString(2), r.GetString(3), r.GetString(4), JsonSerializer.Deserialize<string[]>(r.GetString(5)) ?? [], r.GetString(6), r.GetInt32(7),
             JsonSerializer.Deserialize<string[]>(r.GetString(8)) ?? [], JsonSerializer.Deserialize<string[]>(r.GetString(9)) ?? [], r.GetString(10), r.GetInt64(11) == 1)
         {
             EnvFromConnections = JsonSerializer.Deserialize<EnvBinding[]>(r.GetString(14), BindingJson) ?? [],
-            Description = S(r, 15), CheckAfter = S(r, 16),
+            Description = S(r, 15), CheckAfter = S(r, 16), Folder = S(r, 17),
         },
-        r.GetString(12), r.IsDBNull(13) ? null : r.GetString(13));
+        r.GetString(12), r.IsDBNull(13) ? null : r.GetString(13))
+    {
+        Origin = r.GetString(18), AskedBy = S(r, 19), Reason = S(r, 20), Allowed = r.GetInt64(21) == 1, Confirmed = r.GetInt64(22) == 1,
+    };
 
     /// <summary>env_from_connections: [{name, connectionId, field, connectionName}], never a value.</summary>
     private static readonly JsonSerializerOptions BindingJson = new(JsonSerializerDefaults.Web);
@@ -38,8 +41,13 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     public HostTask? TaskById(long id) => Query($"SELECT {TaskColumns} FROM host_tasks WHERE id = $i;", ReadTask, ("$i", id)).FirstOrDefault();
 
-    /// <summary>Inserts, or replaces the same name's definition. Editing deletes the approval. Returns the task.</summary>
-    public HostTask Save(long teamId, HostTaskDef d, string? by)
+    /// <summary>
+    /// Inserts, or replaces the same name's definition. Editing deletes the approval. Returns the task.
+    /// <paramref name="request"/>: the entry is made by a request (who asked and why) and nothing is allowed until the
+    /// person answers; null: the person's own entry (an entry a request made keeps who asked and why, and counts as
+    /// allowed and set up on this computer from then on).
+    /// </summary>
+    public HostTask Save(long teamId, HostTaskDef d, string? by, (string AskedBy, string Reason)? request = null)
     {
         var existing = Task(teamId, d.Name);
         var args = JsonSerializer.Serialize(d.Args);
@@ -49,26 +57,43 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         if (existing is null)
         {
             Exec("""
-                INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, env_from_connections, description, check_after, created_at, updated_at, updated_by)
-                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by);
+                INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, env_from_connections, description, check_after, created_at, updated_at, updated_by,
+                    folder, origin, asked_by, reason, allowed, confirmed)
+                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by, $folder, $origin, $asked, $reason, $allowed, $allowed);
                 """, ("$t", teamId), ("$n", d.Name), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env),
                 ("$wa", watch), ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
-                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by));
+                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder),
+                ("$origin", request is null ? TaskOrigins.Person : TaskOrigins.Request), ("$asked", request?.AskedBy), ("$reason", request is null ? null : Clip(request.Value.Reason, 500)),
+                ("$allowed", request is null ? 1 : 0));
         }
         else
         {
             Exec("""
                 UPDATE host_tasks SET repo = $repo, program = $p, args = $a, workdir = $w, timeout_s = $s, env_names = $e, watch = $wa, pin_mode = $m,
-                    command_line_only = $c, env_from_connections = $ef, description = $desc, check_after = $chk, updated_at = $now, updated_by = $by WHERE id = $id;
+                    command_line_only = $c, env_from_connections = $ef, description = $desc, check_after = $chk, updated_at = $now, updated_by = $by, folder = $folder,
+                    allowed = 1, confirmed = 1 WHERE id = $id;
                 """, ("$id", existing.Id), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env), ("$wa", watch),
                 ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
-                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by));
+                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder));
             RevokeApproval(existing.Id);
         }
         return Task(teamId, d.Name)!;
     }
 
     public void Delete(long taskId) => Exec("DELETE FROM host_tasks WHERE id = $i;", ("$i", taskId));
+
+    /// <summary>The person allowed the entry (once or always); <paramref name="here"/>: on this computer itself, not over the Cloud Link.</summary>
+    public void MarkAllowed(long taskId, bool here) =>
+        Exec("UPDATE host_tasks SET allowed = 1, confirmed = max(confirmed, $h) WHERE id = $i;", ("$i", taskId), ("$h", here ? 1 : 0));
+
+    /// <summary>
+    /// Removes every entry a request made that the person never allowed and that no request waits for (the app closed
+    /// between the request and its answer being recorded). Returns how many went.
+    /// </summary>
+    public int DeleteUnansweredLeftOver() => Count("""
+        DELETE FROM host_tasks WHERE allowed = 0
+            AND NOT EXISTS (SELECT 1 FROM integration_asks a WHERE a.task_id = host_tasks.id AND a.state = 'pending');
+        """);
 
     // ------------------------------------------------------------------ the standing approval
 
@@ -134,6 +159,14 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     public (string At, string? Note)? LastDecline(long taskId) => Query(
         "SELECT decided_at, note FROM integration_asks WHERE task_id = $i AND state = 'declined' AND (note IS NULL OR note NOT LIKE 'stale:%') ORDER BY id DESC LIMIT 1;",
         r => (r.GetString(0), S(r, 1)), ("$i", taskId)).Select(x => ((string, string?)?)x).FirstOrDefault();
+
+    /// <summary>
+    /// When the person last declined this exact command for the team (by the hash of what the request showed), or null.
+    /// A declined request's entry is gone, so its decline is found by what was asked, not by the entry.
+    /// </summary>
+    public (string At, string? Note)? LastDeclineOf(long teamId, string definitionHash) => Query(
+        "SELECT decided_at, note FROM integration_asks WHERE team_id = $t AND task_id IS NOT NULL AND definition_hash = $h AND state = 'declined' AND (note IS NULL OR note NOT LIKE 'stale:%') ORDER BY id DESC LIMIT 1;",
+        r => (r.GetString(0), S(r, 1)), ("$t", teamId), ("$h", definitionHash)).Select(x => ((string, string?)?)x).FirstOrDefault();
 
     public int AsksSince(long teamId, DateTimeOffset since) => (int)Scalar(
         "SELECT count(*) FROM integration_asks WHERE team_id = $t AND task_id IS NOT NULL AND at >= $s;",

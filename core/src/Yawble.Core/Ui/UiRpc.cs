@@ -368,7 +368,10 @@ public sealed class UiRpc(
         }
         try
         {
-            foreach (var a in bus.Integrations?.Asks(null, pendingOnly: true) ?? [])
+            // A program an agent asks to run on this computer is its own kind, named by its command line.
+            foreach (var a in bus.Integrations?.HostTasks?.Service.Store.PendingAsks() ?? [])
+                Add(a.At, "program", Tasks.HostTaskRpc.AskTitle(a), TeamName(a.TeamId));
+            foreach (var a in (bus.Integrations?.Asks(null, pendingOnly: true) ?? []).Where(a => !a.Integration.StartsWith("task:", StringComparison.Ordinal)))
                 Add(a.At, "approval", $"{a.Integration} {a.Action ?? (a.Args.Count > 0 ? a.Args[0] : "")}".Trim(), TeamName(a.TeamId));
             foreach (var a in bus.NetworkAsks?.Asks() ?? []) Add(a.At, "host", a.Host, a.Team);
             foreach (var a in bus.ToolAsks?.Asks() ?? []) Add(a.At, "tool", a.Tool, a.Team);

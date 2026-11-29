@@ -16,9 +16,9 @@ namespace Yawble.Core.Concierge;
 /// </summary>
 public sealed class ConciergeHostTasks(HostTaskRpc rpc)
 {
-    public const string ListTool = "host_task_list", RunTool = "host_task_run", StatusTool = "host_task_status";
+    public const string ListTool = "host_task_list", RunTool = "host_task_run", StatusTool = "host_task_status", RequestTool = HostTaskRpc.RequestTool;
 
-    public static readonly IReadOnlyList<string> Names = [ListTool, RunTool, StatusTool];
+    public static readonly IReadOnlyList<string> Names = [ListTool, RunTool, StatusTool, RequestTool];
 
     /// <summary>How many lines of output an Update and host_task_status show (the full log is named with them).</summary>
     public const int TailLines = 30;
@@ -108,6 +108,19 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         };
     }
 
+    /// <summary>
+    /// <c>program_request</c>: asks the person to let a program run for a team (<see cref="HostTaskService.RequestProgramAsync"/>).
+    /// It only raises the request: the person answers it on the card. A paired companion client is never offered it.
+    /// </summary>
+    public async Task<string> RequestAsync(long teamId, string team, JsonObject args, ConciergeTurn turn, CancellationToken ct)
+    {
+        if (Actor.Current is { Via: Actor.External }) throw new ArgumentException($"{RequestTool} is not for a paired program: it runs a program already on the team's list with {RunTool}");
+        var requester = Requester(turn, Actor.Current);
+        var result = await Service.RequestProgramAsync(teamId, HostTaskRpc.ReadRequest(args, RequestTool), requester, "concierge", 0, 0, ct);
+        return HostTaskRpc.RequestAnswer(result,
+            $"The app posts an Update in this chat with the answer and, when it is allowed, the result. Tell the person in one sentence that a request for {team} waits for their answer, then end your turn.");
+    }
+
     /// <summary>Where a run stands: its state, exit code, duration and the end of its log (live while it runs).</summary>
     public string Status(JsonObject args, Func<string, long?> teamIdOf)
     {
@@ -184,6 +197,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             ("team", "string", "The team's name.", true),
             ("task", "string", "The task's name (host_task_list).", true),
             ("reason", "string", "Why, in one line, in the person's words (shown to them with the request).", true));
+        yield return HostTaskRpc.RequestToolDefinition(RequestTool, forConcierge: true);
         yield return Tool(StatusTool, "Where a host task run stands: running (with the live end of its log), its exit code and duration, the end of its output and how to check the result. " +
                                       "Give run, or team and task for that task's latest run (or its waiting request).",
             ("run", "integer", "The run's number (from host_task_run or host_task_list).", false),

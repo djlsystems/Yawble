@@ -106,6 +106,64 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
     private IReadOnlyList<ConciergeMessageRow> Updates(string conversation = Conversation) =>
         _store.Messages(conversation).Where(m => m.Role == "update").ToList();
 
+    // ------------------------------------------------------------------ a request for a program the person has not allowed yet
+
+    private static JsonObject RequestArgs() => new()
+    {
+        ["team"] = "Alpha", ["program"] = StandInTask.ProgramName, ["args"] = new JsonArray(StandInTask.ScriptArgument, "scripts/run.task"),
+        ["reason"] = "You asked me to publish the site.", ["name"] = "publish",
+    };
+
+    [Fact]
+    public async Task ProgramRequest_OnlyRaisesTheRequest_AndTheResultComesBackAsAnUpdateInTheChat()
+    {
+        var asked = await Call(ConciergeHostTasks.RequestTool, RequestArgs());
+        Assert.StartsWith("asked (request ", asked);
+        Assert.Contains("the bell", asked);
+        Assert.Contains("a request for Alpha waits for their answer", asked);
+        Assert.DoesNotContain("Settings", asked);
+        var ask = Assert.Single(_f.Svc.Store.PendingAsks(_f.TeamId));
+        Assert.Equal($"_concierge/{Conversation}", ask.Member);
+        Assert.Equal("concierge", HostTaskRpc.AskerKind(ask.Member, JsonNode.Parse(ask.DetailJson!)));
+        Assert.False(Assert.Single(_f.Svc.Store.Tasks(_f.TeamId)).Allowed);
+
+        var run = await ApproveAndFinish();
+        Assert.Equal(0, run.ExitCode);
+        Assert.True(_service.TryPostTaskUpdate(LastWake(), "Alpha"));
+        Assert.Equal("done", Assert.Single(Updates()).Kind);
+    }
+
+    [Fact]
+    public async Task ProgramRequest_NotAllowed_IsSaidInTheChat_AndLeavesNothing()
+    {
+        await Call(ConciergeHostTasks.RequestTool, RequestArgs());
+        var ask = Assert.Single(_f.Svc.Store.PendingAsks(_f.TeamId));
+        using (Actor.Use(Actor.Window)) await _f.Svc.DeclineAsync(ask.Id, null, Ct);
+
+        Assert.Empty(_f.Svc.Store.Tasks(_f.TeamId));
+        Assert.True(_service.TryPostTaskUpdate(LastWake(), "Alpha"));
+        var update = Assert.Single(Updates());
+        Assert.Equal("blocked", update.Kind);
+        Assert.Contains("declined", update.Text);
+    }
+
+    [Fact]
+    public async Task ProgramRequest_IsRefusedOnAReviewTurn_OverTheCloudLink_AndForAPairedProgram()
+    {
+        foreach (var tools in new[] { Tools(byPerson: false), Tools(remote: true), Tools(actingFor: Actor.ExternalClient("claude-code")) })
+        {
+            var (text, isError) = await tools.CallToolAsync(ConciergeHostTasks.RequestTool, RequestArgs(), Ct);
+            Assert.True(isError, text);
+        }
+        Assert.Empty(_f.Svc.Store.Tasks(_f.TeamId));
+        Assert.Empty(_f.Svc.Store.PendingAsks(_f.TeamId));
+
+        var (oneLine, lineError) = await Tools().CallToolAsync(ConciergeHostTasks.RequestTool,
+            new JsonObject { ["team"] = "Alpha", ["command"] = "deploy.cmd --all", ["reason"] = "r" }, Ct);
+        Assert.True(lineError);
+        Assert.Contains("never one command line", oneLine);
+    }
+
     // ------------------------------------------------------------------ list
 
     [Fact]

@@ -413,13 +413,13 @@ public class HostTaskTests
     }
 
     [Fact]
-    public async Task OnlyTheCommandLinePinnedNeedsAnExplicitTick()
+    public async Task AProgramWithNothingToPinButItsCommandLineIsSavedAsSuch()
     {
         using var f = new TaskFixture();
-        // a program on PATH with no script and no watch pins nothing
+        // a program on PATH with no script and no watch pins nothing: the entry itself says only its command line is pinned
         var bare = HostTaskDef.Make("bare", StandInTask.ProgramName, ["--version"]);
-        await Assert.ThrowsAsync<ArgumentException>(() => f.SaveAsync(bare));
-        await f.SaveAsync(bare with { CommandLineOnly = true });
+        Assert.True((await f.SaveAsync(bare)).Def.CommandLineOnly);
+        Assert.False((await f.SaveAsync(f.Def())).Def.CommandLineOnly);
         // a watch glob that matches nothing is a warning
         var p = await f.Svc.PreviewAsync(f.TeamId, f.Def(watch: ["nothing/**"]), Ct);
         Assert.Contains(p.Pins!.Warnings, w => w.Contains("nothing/**"));

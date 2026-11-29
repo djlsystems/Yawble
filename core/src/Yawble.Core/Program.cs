@@ -400,8 +400,8 @@ folderAsks.Changed = () => { events.Publish(Yawble.Core.Integrations.FolderAskSe
 bus.FolderAsks = folderAsks;
 link.IsIntegration = integrations.HasIntegration; // a remote viewer may detect or discover a CLI that is already added, not a new unknown one
 link.IsRemoteMcp = integrations.IsRemoteMcp;
-// Host tasks: the person's named programs, run on this computer on the base branch of their own checkout, under a hash-pinned approval.
-// The Concierge and the companion ask for them as an agent does (host_task_run), through conciergeHostTasks.
+// Host tasks: the programs a team may have run on this computer, outside any sandbox, under the person's approval pinned to what runs.
+// The Concierge and a team's Manager ask the person for one (program_request); the Concierge and the companion run one by its name (host_task_run).
 Yawble.Core.Concierge.ConciergeHostTasks? conciergeHostTasks = null;
 if (bus.Repos is { } taskRepos)
 {
@@ -421,6 +421,12 @@ if (bus.Repos is { } taskRepos)
             await bus.PersonTellAsync(wake.Member[..slash], wake.Member[(slash + 1)..], wake.Text, wake.CausationSeq);
         },
         log: line => Console.Error.WriteLine($"tasks: {line}"), connections: connections);
+    // Where a program may be asked to run: the team's repositories, its documents folder and the folders on its list.
+    hostTasks.RepoNamesOf = teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList();
+    hostTasks.TeamFoldersOf = teamId => hostTasks.Store.TeamName(teamId) is { } teamName
+        ? [Path.Combine(taskRepos.TeamRoot(teamName), Yawble.Core.Teams.TeamDocuments.Folder), .. policies.TeamFolders(teamId).Select(f => f.Path)]
+        : [];
+    hostTasks.CloudMayDefine = () => link.AllowsHostTerminals;
     var interrupted = hostTasks.Recover();
     if (interrupted > 0) Console.Error.WriteLine($"tasks: {interrupted} run(s) were cut off when the app last closed; marked interrupted");
     integrations.HostTasks = new HostTaskRpc(hostTasks,
