@@ -9,10 +9,15 @@
 //
 // --host-ready: also fail if the window shows any failed host check (Linux: the AppArmor profile, bwrap, slirp4netns).
 //
-// Uses Playwright from shell/node_modules (cd shell && npm ci). YAWBLE_E2E_NO_SANDBOX=1 adds --no-sandbox, for
-// hosts where Chromium's sandbox cannot start (containers); the app itself never disables it.
+// Before it starts anything it reads the installed files: the Electron fuses are set and, on Windows and macOS, the
+// integrity record is app.asar's header hash (fuses.mjs; needs packaging/node_modules, cd packaging && npm ci).
+//
+// The installed app opens no Node debugger (its --inspect fuse is off), so the window is reached through Chromium's
+// own --remote-debugging-port, which this script passes, with Playwright from shell/node_modules (cd shell && npm ci).
+// YAWBLE_E2E_NO_SANDBOX=1 adds --no-sandbox, for hosts where Chromium's sandbox cannot start (containers); the app
+// itself never disables it.
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,7 +25,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(here, '..', 'shell', 'package.json'));
-const { _electron: electron } = require('playwright');
+const { chromium } = require('playwright');
+const { verifyPackagedApp } = await import('./fuses.mjs');
 
 const argv = process.argv.slice(2);
 const hostReady = argv[0] === '--host-ready';
@@ -32,19 +38,33 @@ const dataDir = path.join(appRoot, 'data');
 const env = { ...process.env, YAWBLE_DATA_DIR: dataDir };
 // The installed app must use the core it bundles, not a development core from this environment.
 delete env.YAWBLE_CORE_PATH;
-const app = await electron.launch({
-  executablePath,
-  args: process.env.YAWBLE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [],
-  env,
-  timeout: 60_000,
-});
+// The installed files, read before anything starts. macOS: the bundle holding <app>/Contents/MacOS/<executable>.
+const platform = { win32: 'win', darwin: 'osx', linux: 'linux' }[process.platform];
+const installed = platform === 'osx' ? path.resolve(executablePath, '..', '..', '..') : path.resolve(executablePath);
+const resourcesPath = platform === 'osx' ? path.join(installed, 'Contents', 'Resources') : path.join(path.dirname(installed), 'resources');
+const { fuses } = await verifyPackagedApp(installed, platform);
+console.log(`installed fuses: ${Object.entries(fuses).map(([n, v]) => `${n}=${v}`).join(', ')}`);
+
+const child = spawn(executablePath, ['--remote-debugging-port=0', ...(process.env.YAWBLE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [])], { env, stdio: ['ignore', 'ignore', 'pipe'] });
 // The shell forwards the core's stderr as "[core] ...". The core's launcher logs that it is off, and why, when the
-// install layout cannot run agents.
+// install layout cannot run agents. Chromium says where its debugging port listens on the same stream.
 let coreLog = '';
-app.process().stderr?.on('data', (d) => { coreLog += d.toString(); });
+const devtools = new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error('the installed app did not say where its debugging port listens within 60 s')), 60_000);
+  child.stderr.on('data', (d) => {
+    coreLog += d.toString();
+    const said = /DevTools listening on (ws:\/\/\S+)/.exec(coreLog);
+    if (said) { clearTimeout(timer); resolve(said[1]); }
+  });
+  child.once('error', (e) => { clearTimeout(timer); reject(e); });
+  child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the installed app ended (exit ${code}) before its window opened`)); });
+});
+let browser = null;
 let ok = false;
 try {
-  const window = await app.firstWindow({ timeout: 60_000 });
+  browser = await chromium.connectOverCDP(await devtools, { timeout: 60_000 });
+  const pages = browser.contexts()[0];
+  const window = pages.pages()[0] ?? await pages.waitForEvent('page', { timeout: 60_000 });
   // The startup probe's warning is on the main window; the core's identity is on the System panel.
   await window.locator('[data-test=host-checks-probe][data-state=read]').waitFor({ state: 'attached', timeout: 60_000 });
   const hostChecks = (await window.locator('[data-test=host-checks] li').allTextContents()).map((t) => t.trim());
@@ -67,8 +87,7 @@ try {
     backends: await window.locator('[data-test=backends-json]').textContent(),
     hostChecks,
     guardrail,
-    resourcesPath: await app.evaluate(() => process.resourcesPath),
-    packaged: await app.evaluate(({ app }) => app.isPackaged),
+    resourcesPath,
   };
   console.log(JSON.stringify(info, null, 2));
   // The title names the open page: "Yawble", or "<page> · Yawble".
@@ -76,7 +95,6 @@ try {
   if (!/^\d+\.\d+\.\d+/.test(info.coreVersion ?? '')) throw new Error(`no core version in the window: ${info.coreVersion}`);
   if (!info.contract?.includes('1.0.0 · telemetry off')) throw new Error(`unexpected sandbox contract line: ${info.contract}`);
   if (hostReady && info.hostChecks.length > 0) throw new Error(`the startup probe says this host is not ready: ${info.hostChecks.join(' | ')}`);
-  if (!info.packaged) throw new Error('the app does not think it is packaged, so it is not using its bundled core');
   const bridge = path.join(info.resourcesPath, 'bin', process.platform === 'win32' ? 'yawble-bridge.exe' : 'yawble-bridge');
   if (!existsSync(bridge)) throw new Error(`the installed app has no bridge at ${bridge}`);
   // The guardrail check's probe, beside the bridge: it must be there and run from the installed location. An empty plan
@@ -100,7 +118,14 @@ try {
   }
   ok = true;
 } finally {
-  await app.close().catch(() => {});
+  // The window's process is asked to close; whatever still runs after 10 s is ended.
+  const ended = new Promise((resolve) => { if (child.exitCode !== null) resolve(); else child.once('exit', resolve); });
+  if (browser) {
+    await browser.newBrowserCDPSession().then((s) => s.send('Browser.close')).catch(() => {});
+    await browser.close().catch(() => {});
+  }
+  await Promise.race([ended, new Promise((r) => setTimeout(r, 10_000))]);
+  if (child.exitCode === null) child.kill();
   rmSync(appRoot, { recursive: true, force: true });
 }
 console.log(ok ? 'installed app: OK' : 'installed app: FAILED');

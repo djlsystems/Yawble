@@ -1244,8 +1244,8 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own
   `SHA256SUMS-linux`. Linux builds are not signed: the tarball's SHA-256 must match that list, and it must hold one
   app folder with nothing inside that leads outside it. **Restart to update** quits the app, a copy of the install's
-  `apply-update.sh` waits until nothing runs from the install, runs the new `install.sh` over the same folder and starts
-  Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you
+  `apply-update.sh`, in a new temporary folder that only you can open, waits until nothing runs from the install,
+  runs the new `install.sh` over the same folder and starts Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you
   may change (the default `~/.local/opt/yawble`). A system-wide install in `/opt`, or a run from source, gets a link
   to the release page.
 - An older version of Yawble does not open data that a newer version has changed. It says so, changes nothing and
