@@ -93,7 +93,8 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
 - Host tasks (`core/src/Yawble.Core/Tasks/`): definitions, approvals and `host_task_runs`. How to set up a project's
   release and deploy jobs as host tasks: [Release and deploy host tasks](host-tasks-release.md).
 - Backups: a daily automatic copy and on-demand backups in `<data>/backups/`; restore is staged and applied at the
-  next start.
+  next start. A folder in the data folder that the app does not use is moved at start, whole and unchanged, to
+  `<data>/backups/unused-<name>-<date>-<time>` (`Storage/LeftoverDataFolder.cs`); nothing in it is deleted.
 
 The app folder (`%LOCALAPPDATA%\Yawble`, `~/Library/Application Support/Yawble`, `~/.local/share/yawble`) holds
 `data/` (database, credentials fallback, logs, transcripts, backups), `teams/` (team repositories, member clones,
@@ -294,7 +295,7 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
   copies the working files (no `.git`, no links) into that member's own `repo/` folder, the run's working directory,
   and writes the `scripts` skill and the last designer run's output into its `home/code-concierge/`. After the run,
   `ScriptWorkingCopy.Apply` compares the copy with the files as they were given and writes only the differences into
-  the script through `ScriptFolders`' path rules (inside the folder, no `.git`, no link, 1 MB a file, 500 files); what
+  the script through `ScriptFolders`' path rules (inside the folder, no `.git`, no link, 1 MB a file, 500 files; a folder is listed and copied whole, and refused past 20,000 files and folders together); what
   the rules refuse is left out and named in the chat. The working files as they were just before a turn's changes
   landed are kept in `data/scripts/.code/<team id>/<key>/undo`, outside the script's repository, for Undo of the
   latest turn; Undo is refused once `scripts.saved_commit` has moved. While a turn runs, the calls that change the

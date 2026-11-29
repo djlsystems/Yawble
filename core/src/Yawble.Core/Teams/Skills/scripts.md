@@ -41,9 +41,10 @@ checks again, a trigger that wakes an agent only to find nothing to do.
     (`script_run`), turns on a trigger of the script (`script_trigger_set`) and sets its setting values, timeout and
     most tells per run (`script_settings_set`). A version it saves is recorded as saved by the Concierge, with who
     said yes.
-  - When a script's call of a web API fails with `needs approval: allow <action> for <team>`, it offers
-    `integration_action_allow { team, integration, action }` for exactly that action: one team rule, written with
-    the person's yes, after which that team's scripts and agents may call the action. An action that reveals or
+  - When a script calls a web API action that asks the person first, each call waits for their approval. For a
+    script that runs unattended it offers `integration_action_allow { team, integration, action }` for exactly that
+    action: one team rule, written with the person's yes, after which that team's scripts and agents call the action
+    without asking. An action that reveals or
     changes a sign-in is never allowed, and a mailbox's operations need no rule.
   - The order: create, check, Test run, then ask before saving. After creating a script it tells the person the
     script is on the Scripts page.
@@ -68,7 +69,7 @@ checks again, a trigger that wakes an agent only to find nothing to do.
 ## The yawble module
 
 ```js
-import { trigger, settings, saved, log, output, tell, integration, folders, test } from 'yawble';
+import { trigger, settings, saved, log, output, tell, integration, hostTask, heavyWork, folders, test } from 'yawble';
 ```
 
 | Name | What it is |
@@ -82,6 +83,8 @@ import { trigger, settings, saved, log, output, tell, integration, folders, test
 | `await tell(member, text, options)` | Tells an agent of the team. `options.wait` waits for its closing summary; `options.reply` is the shape the answer must have; `options.attach` is a list of full file paths; `options.timeoutSec` |
 | `await tell({ team }, text, options)` | Tells another team's Manager, where Settings allows it |
 | `await integration(name).call(operation, args)` | Calls an operation of one of the team's integrations: a web API gives `{ status, body }`, a mailbox gives the operation's own result |
+| `await hostTask(name).run({ reason })` | Runs one of the team's host tasks (a program the person defined, run on the computer itself) and returns its outcome: `ok`, `exitCode`, `timedOut`, `stoppedBy`, `seconds`, `output` (its last lines), `log` (the file with all of it) |
+| `await heavyWork(fn, what)` | Runs `fn` while holding the heavy-work lease (a full build, a whole test suite) and returns what `fn` returns; `what` names the step |
 | `folders.data` | The script's own folder for its files |
 | `folders.documents` | The team's documents |
 | `test` | True in a Test run |
@@ -96,6 +99,10 @@ const reply = await tell('ImageDetector', `Describe the photo ${file}`, {
 if (reply.confidence < settings.threshold) log('low confidence, left in place:', file);
 ```
 
+A web API action is called under the team's rule for it. Allowed, it is sent at once. One that asks first waits for the
+person's approval in Needs you, as an agent's call does: approved, the call returns its result; declined, it throws
+with the person's note. The wait does not count toward the script's timeout. An action that is off throws at once.
+
 A mailbox turned on for the team is an integration too, by its name. Its operations are `list` (`folder`, and
 `since`, `unreadOnly`, `max`, `after`), `get` (`id`), `search` (`folder`, `query`), `thread` (`threadId`), `markRead`
 (`id`) and `move` (`id`, `folder`); there is no send or delete. `list` gives `{ messages, cursorReset }`, each message
@@ -107,6 +114,25 @@ and pass it as `after`:
 const mail = await integration('Support inbox').call('list', { folder: 'INBOX', after: saved.get('lastId') ?? null, since: settings.since });
 for (const m of mail.messages) log(m.receivedAt, m.from.address, m.subject);
 if (mail.messages.length) await saved.set('lastId', mail.messages.at(-1).id);
+```
+
+A step that must run outside the sandbox (signing, a deploy, a release) is one of the team's host tasks, started with
+`hostTask`. It is asked for as an agent's `task_run` is: under the person's standing approval it starts at once, else
+the call waits for their yes in Needs you. The call then waits for the task to end; none of that time counts toward
+the script's timeout. A task that ran and failed is returned with `ok` false; the call throws only when nothing ran
+(refused, declined). A script gives the task's name and a reason, never arguments or environment.
+
+```js
+const build = await hostTask('Sign the build').run({ reason: `release ${settings.version}` });
+if (!build.ok) await tell('Manager', `Signing failed (exit ${build.exitCode}):\n${build.output}`);
+```
+
+A script that builds or runs a whole test suite does it inside `heavyWork`, so it and the team's agents do not build at
+once. It is the lease agents take with `lease`: the call waits its turn in the same queue, and the lease is given back
+when the work ends or throws and when the run ends. A lease held for 30 minutes goes to the next in line.
+
+```js
+const result = await heavyWork(() => run('dotnet', ['test']), 'full test suite');
 ```
 
 A script's files and network are plain Node.js: `node:fs` reaches the team's folders and the folders granted to the
@@ -122,11 +148,17 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
   attachments) is handed the deliverable already open.
 - A changing integration call (a message sent, a record made) is not: set a `saved` value before or after it so a
   repeat does not send it twice.
+- A host task is not either: a run that starts again starts the task again. Set a `saved` value when it is done.
 - One run of a script goes at a time. A trigger that fires while it runs is skipped; a folder trigger's changes are
   kept and arrive together in the next run.
+- A few script runs go at once on the computer (four unless the person set another number in Settings > Scripts); a
+  run over the number waits its turn, and its output starts with "waiting for a script slot".
 - Poll with an every or cron trigger and a short run, not with a loop that sleeps: a loop holds a run slot and starts
   over after a restart.
-- A run has no timeout unless the person sets one; the time it waits on an agent does not count.
+- A run has no timeout unless the person sets one; the time it waits on an agent, on the person's approval, on a
+  host task or for the heavy-work lease does not count.
+- A request for the person's approval that a run left waiting is withdrawn when the run ends, and when the app
+  restarts; the run that starts again asks again.
 
 ## Reading a failed run
 
@@ -136,6 +168,20 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
 - "… has no agent member named …": the name in `tell` is not one of the team's agents.
 - "the reply does not have the shape the script asked for": the agent answered in other words; make the instruction
   plainer or the shape looser.
+- "the code concierge is working on …" (from `script_write`): a turn of the script's code concierge is changing its
+  working files; wait for it to end, or ask the person to stop it, then write again.
 - "… is not in a folder this script can read": the attachment is outside the team's documents and the granted folders.
+- "declined: the person declined …": an API action that asks first was declined; nothing was sent. Do not work
+  around it.
+- A run whose output ends with "… waits for the person's approval in Needs you" is not stuck: it goes on when the
+  person answers.
+- "the host task …: …": the reason an agent would get from `task_run` (the checkout is not clean or not on its base
+  branch, the task is running, the person declined it a moment ago); the person fixes the checkout or the task.
+- "the person declined the host task …": nothing ran; do not work around it.
+- A Test run starts no host task: its output says `would run the host task <name>` and the call returns `null`, so
+  test for that before reading the outcome.
+- A Test run takes no heavy-work lease: `heavyWork` runs its work at once.
+- A Test run's changing call of an action that asks first is not asked for: its output says "would call … (a live
+  run waits for the person's approval first)".
 - A Test run sends no tell and makes no changing integration call, but what the script itself writes to files is
   written for real.

@@ -108,6 +108,8 @@ catch (DatabaseNewerException e)
 // The space of rows that pruning deleted is given back here, while nothing else has the database open and no run is
 // active: only when much of a large file is free, and only with a recent backup (made first when none is).
 DbCompaction.CompactIfDue(dbPath, backupService.EnsureRecent, line => Console.Error.WriteLine(line));
+// A folder in the data folder that this version does not use is moved, as it is, into the backups folder (never deleted).
+LeftoverDataFolder.MoveAside(options.DataDir!, log: line => Console.Error.WriteLine(line));
 // The agent CLIs are the person's own, found where they are installed, at every launch (no pinned version).
 Yawble.Core.Agents.ICliDetector clis = Yawble.Core.Agents.CliDetectorRegistry.ForThisHost();
 // The startup probe: say clearly, on stderr and in core.getInfo, what this host lacks (Linux: the AppArmor profile).
@@ -170,16 +172,18 @@ await using var bus = await Yawble.Core.Bus.BusHost.StartAsync(
 busForRunner = bus;
 // A script's integration calls go through IntegrationService, which is made further down: a call waits for it.
 var integrationsReady = new TaskCompletionSource<Yawble.Core.Integrations.IntegrationService>(TaskCreationOptions.RunContinuationsAsynchronously);
+// So do a script's host tasks (null: there are none on this computer).
+var scriptHostTasksReady = new TaskCompletionSource<Yawble.Core.Scripts.IScriptHostTasks?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
 // Scripts: each a folder of JavaScript files under <data>/scripts/<team id>/<key>, run by the person's Node.js in the
-// script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once, apart from
-// the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
+// script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once (Settings >
+// Scripts sets another number), apart from the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
 var scriptsRoot = Path.Combine(options.DataDir!, "scripts");
 var scriptStore = new Yawble.Core.Scripts.ScriptStore($"Data Source={dbPath}");
 var scriptFolders = new Yawble.Core.Scripts.ScriptFolders(scriptsRoot, new Yawble.Core.Teams.HostGit(Path.Combine(scriptsRoot, ".gitconfig-empty")));
 scriptRunner = new Yawble.Core.Scripts.ScriptRunner(scriptStore, scriptFolders,
     launch.Launcher is { } scriptLauncher ? new Yawble.Core.Scripts.SandboxScriptLauncher(scriptLauncher) : new Yawble.Core.Scripts.NoScriptLauncher(launch.Problem),
-    new Yawble.Core.Scripts.NodeProgram(), () => 4, Path.Combine(scriptsRoot, ".runs"), log: line => Console.Error.WriteLine($"scripts: {line}"))
+    new Yawble.Core.Scripts.NodeProgram(), scriptStore.RunLimit, Path.Combine(scriptsRoot, ".runs"), log: line => Console.Error.WriteLine($"scripts: {line}"))
 {
     Decisions = new Yawble.Core.Scripts.BusScriptDecisions(bus),
     // A script's member has a clone of its team's repositories, like an agent member.
@@ -194,7 +198,13 @@ scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts
         .. policies.ScriptMemberFolders(script.MemberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(g => g.Path)],
     // A script reads and files mail in the mailboxes turned on for its team.
-    mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(integrationsReady.Task));
+    mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(integrationsReady.Task))
+{
+    // A script's hostTask asks for one of its team's host tasks, as an agent of the team does.
+    HostTasks = scriptHostTasksReady.Task,
+    // A script's heavyWork takes the heavy-work lease the agents take.
+    HeavyWork = new Yawble.Core.Scripts.BusScriptHeavyWork(bus),
+};
 bus.ScriptMembers = scriptRunner;
 // A team's agents list and run its saved scripts, and its Manager proposes one, through the bus tools.
 var scriptProposals = new Yawble.Core.Scripts.ScriptProposals($"Data Source={dbPath}");
@@ -243,7 +253,11 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
 Func<string, string, bool> scriptIntegrationExists = (_, name) => Yawble.Core.Scripts.ScriptChecks.IntegrationExists($"Data Source={dbPath}", name);
 ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists);
 // The Concierge's and a paired program's script tools work on the same scripts, with the same check.
-bus.ScriptServices = new Yawble.Core.Scripts.ScriptServices(scriptStore, scriptFolders, scriptRunner, scriptIntegrationExists);
+bus.ScriptServices = new Yawble.Core.Scripts.ScriptServices(scriptStore, scriptFolders, scriptRunner, scriptIntegrationExists)
+{
+    // While a turn of a script's code concierge runs, the working files are that turn's: script_write is refused.
+    CodeConciergeWorking = id => ui.Scripts?.Code?.IsWorking(id) == true,
+};
 // The guardrail check (runs a battery of escape attempts in a sandbox under a member's effective policy).
 // It rides on the launcher: the same layout, policy, per-run gateway and backend as the members' runs.
 // A member's check takes a global run slot through the bus, like a terminal session.
@@ -318,6 +332,9 @@ await using var integrations = new Yawble.Core.Integrations.IntegrationService($
     connections: connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),
     websites: websiteHost);
 bus.Integrations = integrations;
+// A request a script run left waiting for the person when the app closed is withdrawn before any script calls: its run is gone.
+if (integrations.WithdrawScriptAsks() is > 0 and var scriptAsksGone)
+    Console.Error.WriteLine($"integrations: {scriptAsksGone} request(s) of script runs that are gone were withdrawn");
 integrationsReady.TrySetResult(integrations); // script runs waiting on an integration call go on
 // Network asks: a host a run's gateway refused (or an agent's request_host) waits for the person in Needs you; their answer
 // changes the policy through the policy store, with each member's layout for its checks.
@@ -384,6 +401,8 @@ if (bus.Repos is { } taskRepos)
         teamId => new Yawble.Core.Teams.TeamDocuments(taskRepos).Root(hostTasks!.Store.TeamName(teamId) ?? throw new InvalidOperationException("no such team")),
         async wake =>
         {
+            // A run a script asked for is read by the script's own call: its member is never told (a tell would start the script).
+            if (scriptStore.OfQualifiedMember(wake.Member) is not null) return;
             // A run the Concierge asked for ends as an Update in its chat (a companion client's: nowhere, it checks the status).
             if (concierge.TryPostTaskUpdate(wake, hostTasks!.Store.TeamName(wake.TeamId) ?? $"team {wake.TeamId}")) return;
             var slash = wake.Member.IndexOf('/');
@@ -395,7 +414,13 @@ if (bus.Repos is { } taskRepos)
     integrations.HostTasks = new HostTaskRpc(hostTasks,
         teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList());
     conciergeHostTasks = new Yawble.Core.Concierge.ConciergeHostTasks(integrations.HostTasks);
+    // A request a script run left waiting when the app closed is withdrawn before any script asks: its run is gone.
+    var scriptHostTasks = new Yawble.Core.Scripts.HostTaskScriptRuns(hostTasks, scriptStore);
+    var leftOver = scriptHostTasks.WithdrawLeftOver();
+    if (leftOver > 0) Console.Error.WriteLine($"tasks: {leftOver} request(s) of script runs that are gone were withdrawn");
+    scriptHostTasksReady.SetResult(scriptHostTasks);
 }
+else scriptHostTasksReady.SetResult(null);
 var board = new Yawble.Core.Board.BoardService(new Yawble.Core.Board.BoardStore($"Data Source={dbPath}"), bus,
     line => Console.Error.WriteLine($"board: {line}"));
 bus.Board = board;

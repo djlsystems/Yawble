@@ -274,6 +274,32 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheRunLimit_IsFourUntilThePersonSetsIt_From1To16_AndAVisitorOnlyReadsIt()
+    {
+        Assert.Equal(4, (await Call("scripts.appSettings"))["runLimit"]!.GetValue<int>());
+        Assert.Equal(ScriptStore.DefaultRunLimit, _store.RunLimit());
+
+        Assert.Equal(9, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 9 }))["runLimit"]!.GetValue<int>());
+        Assert.Equal(9, new ScriptStore(_db.ConnectionString).RunLimit()); // kept in the database
+        // The other setting is left as it is, and nothing given changes nothing.
+        Assert.True((await Call("scripts.setAppSettings", []))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.Equal(9, _store.RunLimit());
+
+        foreach (JsonNode bad in new JsonNode[] { 0, 17, -1, "many", 2.5 })
+            Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = bad.DeepClone() }))).Code);
+        Assert.Equal(9, _store.RunLimit());
+        Assert.Throws<ArgumentException>(() => _store.SetRunLimit(17));
+
+        using (Actor.Use(Actor.CloudViewer("visitor@example.test", "read")))
+        {
+            Assert.Equal(9, (await Call("scripts.appSettings"))["runLimit"]!.GetValue<int>());
+            await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 2 }));
+        }
+        Assert.Equal(1, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 1 }))["runLimit"]!.GetValue<int>());
+        Assert.Equal(16, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 16 }))["runLimit"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task OnlyThePerson_ChangesSavesOrRunsAScript_AnyoneReads()
     {
         var id = await NewScript();

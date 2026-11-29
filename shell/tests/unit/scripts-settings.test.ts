@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// Settings > Scripts: the tab on the Settings page and its one setting, "Scripts may tell other teams" (read with
-// scripts.appSettings, set with scripts.setAppSettings). Fakes only: no core; made-up values only.
+// Settings > Scripts: the tab on the Settings page and its settings, "Scripts may tell other teams" and "Script runs
+// at once" (read with scripts.appSettings, set with scripts.setAppSettings). Fakes only: no core; made-up values only.
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { YawbleApi } from '../../src/shared/api';
@@ -66,9 +66,60 @@ describe('Settings > Scripts', () => {
 
   it('a Visitor cannot change it', async () => {
     applyRemoteAccess('read');
-    const w = mount(ScriptsSettings, { props: { api: fakeApi({ 'scripts.appSettings': () => ({ tellOtherTeams: true }) }).api } });
+    const w = mount(ScriptsSettings, { props: { api: fakeApi({ 'scripts.appSettings': () => ({ tellOtherTeams: true, runLimit: 4 }) }).api } });
     await flushPromises();
     expect(w.get('[data-test=scripts-tell-other-teams]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-test=scripts-run-limit]').attributes('disabled')).toBeDefined();
+  });
+
+  it('shows "Script runs at once" and sets it, leaving the other setting alone', async () => {
+    let limit = 4;
+    const f = fakeApi({
+      'scripts.appSettings': () => ({ tellOtherTeams: true, runLimit: limit }),
+      'scripts.setAppSettings': (p) => { limit = p.runLimit; return { tellOtherTeams: true, runLimit: limit }; },
+    });
+    const w = mount(ScriptsSettings, { props: { api: f.api } });
+    await flushPromises();
+    const box = w.get('[data-test=scripts-run-limit]');
+    expect((box.element as HTMLInputElement).value).toBe('4');
+    expect(box.attributes('min')).toBe('1');
+    expect(box.attributes('max')).toBe('16');
+    expect(w.text()).toContain('Script runs at once');
+    expect(w.text()).toContain('A run over the number waits its turn');
+    await box.setValue('9');
+    await flushPromises();
+    expect(f.of('scripts.setAppSettings').map((c) => c.params)).toEqual([{ runLimit: 9 }]);
+    expect((box.element as HTMLInputElement).value).toBe('9');
+    expect((w.get('[data-test=scripts-tell-other-teams]').element as HTMLInputElement).checked).toBe(true);
+    // The same number again asks the core nothing.
+    await box.setValue('9');
+    await flushPromises();
+    expect(f.of('scripts.setAppSettings')).toHaveLength(1);
+  });
+
+  it('a number outside 1 to 16 is not sent, says why, and the box goes back', async () => {
+    const f = fakeApi({ 'scripts.appSettings': () => ({ tellOtherTeams: true, runLimit: 4 }) });
+    const w = mount(ScriptsSettings, { props: { api: f.api } });
+    await flushPromises();
+    const box = w.get('[data-test=scripts-run-limit]');
+    for (const bad of ['0', '17', '2.5', '']) {
+      await box.setValue(bad);
+      await flushPromises();
+      expect(w.get('[data-test=settings-scripts-error]').text()).toContain('a whole number from 1 to 16');
+      expect((box.element as HTMLInputElement).value).toBe('4');
+    }
+    expect(f.of('scripts.setAppSettings')).toHaveLength(0);
+  });
+
+  it('a refused run limit says why and the box goes back', async () => {
+    const f = fakeApi({ 'scripts.appSettings': () => ({ tellOtherTeams: true, runLimit: 4 }), 'scripts.setAppSettings': () => { throw new Error('not allowed here'); } });
+    const w = mount(ScriptsSettings, { props: { api: f.api } });
+    await flushPromises();
+    const box = w.get('[data-test=scripts-run-limit]');
+    await box.setValue('8');
+    await flushPromises();
+    expect(w.get('[data-test=settings-scripts-error]').text()).toContain('not allowed here');
+    expect((box.element as HTMLInputElement).value).toBe('4');
   });
 
   it('is the Scripts tab of the Settings page', async () => {

@@ -1,0 +1,167 @@
+using System.Text.Json.Nodes;
+using Yawble.Core.Logs;
+using Yawble.Core.Scripts;
+using Yawble.Core.Tests.Bus;
+using Yawble.Core.Tests.Scripts;
+using Xunit;
+
+namespace Yawble.Core.Tests.Logs;
+
+/// <summary>
+/// The Script runs log over a real migrated database, its rows written by the script store as a run writes them: one
+/// row per run with its team, script, what started it, what ran, the outcome and the reason; the filters; and that it
+/// is kept, not pruned. Every script and run is made up here.
+/// </summary>
+public sealed class ScriptRunsLogTests : IDisposable
+{
+    private static readonly DateTimeOffset Start = new(2026, 11, 13, 12, 0, 0, TimeSpan.Zero);
+    private readonly TempDb _db = new();
+    private readonly Clock _clock = new(Start);
+    private readonly LogService _logs;
+    private readonly ScriptStore _store;
+    private readonly ScriptRow _sorter, _mail, _report;
+
+    private sealed class Clock(DateTimeOffset now) : TimeProvider
+    {
+        private DateTimeOffset _now = now;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan by) => _now += by;
+    }
+
+    public ScriptRunsLogTests()
+    {
+        _logs = new LogService(_db.Dir, _db.ConnectionString, _clock);
+        _store = new ScriptStore(_db.ConnectionString, _clock);
+        var photos = ScriptTestKit.Team(_db, "Photos");
+        var ops = ScriptTestKit.Team(_db, "Ops");
+        _sorter = _store.Add(photos, "photo-sorter", "Photo sorter", "", ScriptTestKit.Member(_db, photos, "Photo sorter"));
+        _mail = _store.Add(photos, "mail-filer", "Mail filer", "", ScriptTestKit.Member(_db, photos, "Mail filer"));
+        _report = _store.Add(ops, "weekly-report", "Weekly report", "", ScriptTestKit.Member(_db, ops, "Weekly report"));
+    }
+
+    public void Dispose() => _db.Dispose();
+
+    /// <summary>One run as the runner records it: started, <paramref name="seconds"/> later ended (null: still going).</summary>
+    private long Run(ScriptRow script, string startedBy, string? status, int? exit = null, string? reason = null, bool test = false, bool working = false,
+        string? commit = "0123456789abcdef0123", double seconds = 2)
+    {
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var id = _store.StartRun(script.Id, startedBy, new JsonObject { ["kind"] = "person" }, working ? null : commit, test, working);
+        _store.AppendLog(id, "output that stays on the script's page\n");
+        if (status is null) return id;
+        _clock.Advance(TimeSpan.FromSeconds(seconds));
+        _store.EndRun(id, status, exit, reason);
+        return id;
+    }
+
+    private List<JsonObject> Rows(LogQuery q)
+    {
+        _clock.Advance(TimeSpan.FromSeconds(1)); // read a moment after the last run was written
+        return _logs.Query(q)["rows"]!.AsArray().Select(r => r!.AsObject()).ToList();
+    }
+
+    private static string? S(JsonObject row, string key) => row[key]?.GetValue<string>();
+
+    [Fact]
+    public void TheSource_IsListedUnderWorkHistory_WithItsColumns_AndIsKept()
+    {
+        var source = _logs.Sources().Select(s => s!.AsObject()).Single(s => S(s, "id") == LogSources.ScriptRuns);
+        Assert.Equal(("Script runs", "Work history"), (S(source, "title"), S(source, "group")));
+        Assert.Equal(["at", "team", "script", "startedBy", "ran", "status", "reason", "exit", "duration", "ended", "run"],
+            source["columns"]!.AsArray().Select(c => c!["key"]!.GetValue<string>()));
+        Assert.Equal(["team", "script", "ran", "status"],
+            source["columns"]!.AsArray().Where(c => c!["filter"]!.GetValue<bool>()).Select(c => c!["key"]!.GetValue<string>()));
+        Assert.Equal((true, true, false, false), (source["team"]!.GetValue<bool>(), source["member"]!.GetValue<bool>(), source["app"]!.GetValue<bool>(), source["levels"]!.GetValue<bool>()));
+        Assert.False(source["prunable"]!.GetValue<bool>());
+        Assert.Contains("a script's page lists its runs from them", S(source, "keptBecause"));
+        Assert.Contains("why it failed", S(source, "about"));
+    }
+
+    [Fact]
+    public void EachRun_IsOneRow_WithTeamScriptStartOutcomeAndTheReasonOfAFailure()
+    {
+        var ok = Run(_sorter, "trigger:4", ScriptRunStatus.Succeeded, exit: 0, seconds: 3.5);
+        var failed = Run(_sorter, "tell", ScriptRunStatus.Failed, exit: 1, reason: "main.js:14 TypeError: files is not iterable");
+        var skipped = _store.StartRun(_sorter.Id, "trigger:4", null, _sorter.SavedCommit, false, false, status: ScriptRunStatus.Skipped, reason: ScriptRunner.AlreadyRunning);
+        var test = Run(_mail, "test", ScriptRunStatus.TimedOut, reason: "it passed its timeout of 5 min", test: true, working: true);
+        var working = Run(_mail, "person", ScriptRunStatus.Stopped, reason: "stopped", working: true);
+        var going = Run(_report, "agent:Dev", null);
+
+        var rows = Rows(new LogQuery(LogSources.ScriptRuns));
+        // Newest first.
+        Assert.Equal([going, working, test, skipped, failed, ok], rows.Select(r => r["run"]!.GetValue<long>()));
+
+        var row = rows.Single(r => r["run"]!.GetValue<long>() == failed);
+        Assert.Equal(("Photos", "Photo sorter", "tell", "version 01234567", "failed", "main.js:14 TypeError: files is not iterable", 1L, 2.0),
+            (S(row, "team"), S(row, "script"), S(row, "startedBy"), S(row, "ran"), S(row, "status"), S(row, "reason"), row["exit"]!.GetValue<long>(), row["duration"]!.GetValue<double>()));
+        Assert.Equal(failed.ToString(), S(row, "_id"));
+        Assert.NotNull(S(row, "at"));
+        Assert.NotNull(S(row, "ended"));
+        // The run's output is not a column: it is on the script's page.
+        Assert.DoesNotContain(row, kv => kv.Value is JsonValue v && v.TryGetValue<string>(out var s) && s.Contains("output that stays"));
+
+        row = rows.Single(r => r["run"]!.GetValue<long>() == ok);
+        Assert.Equal(("trigger:4", "succeeded", null, 0L, 3.5), (S(row, "startedBy"), S(row, "status"), S(row, "reason"), row["exit"]!.GetValue<long>(), row["duration"]!.GetValue<double>()));
+
+        row = rows.Single(r => r["run"]!.GetValue<long>() == skipped);
+        Assert.Equal(("skipped", ScriptRunner.AlreadyRunning), (S(row, "status"), S(row, "reason")));
+
+        row = rows.Single(r => r["run"]!.GetValue<long>() == test);
+        Assert.Equal(("Mail filer", "test", "test run", "timed_out", "it passed its timeout of 5 min"), (S(row, "script"), S(row, "startedBy"), S(row, "ran"), S(row, "status"), S(row, "reason")));
+        Assert.Equal("working files", S(rows.Single(r => r["run"]!.GetValue<long>() == working), "ran"));
+
+        // A run still going: no end, no seconds yet.
+        row = rows.Single(r => r["run"]!.GetValue<long>() == going);
+        Assert.Equal(("Ops", "Weekly report", "agent:Dev", "running"), (S(row, "team"), S(row, "script"), S(row, "startedBy"), S(row, "status")));
+        Assert.Null(row["ended"]);
+        Assert.Null(row["duration"]);
+        Assert.Null(row["exit"]);
+    }
+
+    [Fact]
+    public void ItFilters_ByTeam_ByAScriptsMember_ByOutcome_AndByText_AndOffersTheValues()
+    {
+        Run(_sorter, "trigger:4", ScriptRunStatus.Succeeded, exit: 0);
+        Run(_sorter, "tell", ScriptRunStatus.Failed, exit: 1, reason: "the mailbox refused the sign-in");
+        Run(_mail, "person", ScriptRunStatus.Failed, exit: 1, reason: "main.js:3 ReferenceError: x is not defined", working: true);
+        Run(_report, "trigger:9", ScriptRunStatus.Succeeded, exit: 0);
+
+        Assert.Equal(["Photos", "Photos", "Photos"], Rows(new LogQuery(LogSources.ScriptRuns, Team: "Photos")).Select(r => S(r, "team")));
+        Assert.Equal(["Weekly report"], Rows(new LogQuery(LogSources.ScriptRuns, Team: "Ops")).Select(r => S(r, "script")));
+        // The Member filter takes a script's member: that script's runs only.
+        Assert.Equal(["Photo sorter", "Photo sorter"], Rows(new LogQuery(LogSources.ScriptRuns, Member: "Photos/Photo sorter")).Select(r => S(r, "script")));
+        Assert.Empty(Rows(new LogQuery(LogSources.ScriptRuns, Member: "Photos/Nobody")));
+
+        var failed = Rows(new LogQuery(LogSources.ScriptRuns, Filters: new Dictionary<string, string> { ["status"] = "failed" }));
+        Assert.Equal(["Mail filer", "Photo sorter"], failed.Select(r => S(r, "script")));
+        Assert.Equal(["Mail filer"], Rows(new LogQuery(LogSources.ScriptRuns, Filters: new Dictionary<string, string> { ["ran"] = "working files" })).Select(r => S(r, "script")));
+        Assert.Equal(["Photo sorter"], Rows(new LogQuery(LogSources.ScriptRuns, Text: "REFUSED the sign-in")).Select(r => S(r, "script")));
+        Assert.Equal(["Weekly report"], Rows(new LogQuery(LogSources.ScriptRuns, Filters: new Dictionary<string, string> { ["script"] = "Weekly report" })).Select(r => S(r, "script")));
+
+        Assert.Equal(["failed", "succeeded"], _logs.Values(LogSources.ScriptRuns, "status").Select(v => v!.GetValue<string>()).Order());
+        Assert.Equal(["Mail filer", "Photo sorter", "Weekly report"], _logs.Values(LogSources.ScriptRuns, "script").Select(v => v!.GetValue<string>()).Order());
+        Assert.Equal(["Ops", "Photos"], _logs.Values(LogSources.ScriptRuns, "team").Select(v => v!.GetValue<string>()).Order());
+
+        // Slowest first, by the Seconds column.
+        var bySeconds = Rows(new LogQuery(LogSources.ScriptRuns, Sort: "duration", Descending: true));
+        Assert.Equal(4, bySeconds.Count);
+    }
+
+    [Fact]
+    public void TheRuns_AreKept_APruneIsRefused_TheDailySweepLeavesThem_AndTheyGoWithTheScript()
+    {
+        var old = Run(_sorter, "trigger:4", ScriptRunStatus.Failed, exit: 1, reason: "old failure");
+        _clock.Advance(TimeSpan.FromDays(800));
+        Run(_sorter, "trigger:4", ScriptRunStatus.Succeeded, exit: 0);
+        Run(_mail, "person", ScriptRunStatus.Succeeded, exit: 0);
+
+        Assert.Contains("is kept", Assert.Throws<ArgumentException>(() => _logs.PrunePreview(LogSources.ScriptRuns, "9999-12-31")).Message);
+        Assert.Throws<ArgumentException>(() => _logs.Prune(LogSources.ScriptRuns, "9999-12-31"));
+        Assert.Throws<ArgumentException>(() => _logs.SetRetention(LogSources.ScriptRuns, 30));
+        Assert.DoesNotContain(LogSources.ScriptRuns, _logs.Sweep().Keys);
+        Assert.Contains(old, Rows(new LogQuery(LogSources.ScriptRuns)).Select(r => r["run"]!.GetValue<long>()));
+
+        _store.Delete(_sorter.Id);
+        Assert.Equal(["Mail filer"], Rows(new LogQuery(LogSources.ScriptRuns)).Select(r => S(r, "script")));
+    }
+}

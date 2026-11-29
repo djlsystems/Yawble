@@ -697,7 +697,12 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     hour, across that member's runs. Every other row's Times is 1.
   - **Usage**: **Model usage**, tokens per model request (`usage_events`).
   - **Agent output**: **Transcripts**.
-  - **Work history**: **Team messages** and **Board history**.
+  - **Work history**: **Team messages**, **Board history** and **Script runs**. Script runs has one row for each run
+    of a script, Test runs included: when it started, the team, the script, what started it (`trigger:<id>`, `tell`,
+    `agent:<member>`, `person` or `test`), what ran (a saved version, the working files or a test run), the outcome
+    (`running`, `succeeded`, `failed`, `timed_out`, `stopped`, `interrupted` or `skipped`), the reason of a run that
+    did not succeed, the exit code, the seconds it took and the run's number. The Team, Script, Ran and Outcome
+    columns filter; the Member filter takes a script's member.
   - **Diagnostics**: what the app itself reported (`<data>/logs/`). Each entry has a time, where it came from (core or
     shell), its message, a **Level** and **Fields**:
     - The levels are error, warning, info and debug. The core gives each of its lines its level; an older line and a
@@ -730,7 +735,8 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   from the last 24 hours (for the team and that tool under any of its names, such as dotnet-sdk-10 and dotnet-sdk-lts),
   and a host denial from the last 24 hours are kept even when pruning all of it, so the 24-hour quiet holds. Team
   messages and Board history are never pruned: the team pages, deliverables and the Monitor's replay
-  are built from them. Agent changes are never pruned either: they are the lasting record of which CLI and model
+  are built from them. Script runs are never pruned either: a script's page lists its runs from them, and they go
+  when the script is deleted. Agent changes are never pruned either: they are the lasting record of which CLI and model
   each agent used.
 - **Retention…** sets how long each log is kept (or forever). Once a day the app deletes what is older. Defaults: a
   year for accountability, security and usage, 30 days for transcripts, 14 days for diagnostics.
@@ -901,7 +907,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     narrower (or focus it and use the arrow keys); double-click it for the default width. The widths are remembered,
     and the editor always keeps room.
   - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
-    (up to 1 MB each); each row has Rename and Delete. A new file's path starts in the folder of the open file,
+    (up to 1 MB each, at most 500 files); each row has Rename and Delete. A run and the code concierge are given every
+    file and folder, however many folders the script has; a script's folder that holds more than 20,000 files and
+    folders together is not listed, run or copied, and the error says so. A new file's path starts in the folder of the open file,
     and an upload goes there. Renaming to a path in another folder moves the file.
   - **The editor** colours JavaScript and JSON, numbers the lines and finds text with Ctrl+F (Cmd+F on a Mac). What
     you type is written to the script's working files as you go. **Tab** indents the line or the selected lines and
@@ -961,11 +969,15 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   last saved version, never the working files, and nothing until the script is saved once.
 - **One run at a time** per script. A trigger that fires while it runs is recorded as skipped; a folder trigger's
   changes are kept and run as one run when the going run ends. At most four scripts run at once, apart from the
-  agents' run limit.
-- **No timeout** unless the script has one; the time it waits on an agent does not count. No run goes longer than 30
+  agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 16. A run over the
+  number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
+  going finish.
+- **No timeout** unless the script has one; the time it waits on an agent, on your approval, on a host task or for
+  the heavy-work lease does not count. No run goes longer than 30
   days.
 - **After the app restarts**, a run a trigger or a tell started begins again from the top (at most three times in a
-  row); a run from the editor does not. A script keeps its place with saved values.
+  row); a run from the editor does not. A request for your approval that a run left waiting is withdrawn; the run
+  that begins again asks again. A script keeps its place with saved values.
 - **Three failed runs in a row** put one decision in Needs you.
 - **`script.json`** names the script, its main file (`main.js` unless it says otherwise), the trigger kinds it
   accepts, the settings it declares and the integrations it calls.
@@ -981,6 +993,8 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
   | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
   | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web APIs, under the team's rule for it, or of a mailbox turned on for the team |
+  | `await hostTask(name).run({ reason })` | Runs one of the team's host tasks and returns its outcome |
+  | `await heavyWork(fn, what)` | Runs `fn` while holding the heavy-work lease, and returns what `fn` returns |
   | `folders.data`, `folders.documents` | The script's own data folder and the team's documents |
 
   - `reply` is the shape the agent's answer must have, such as `{ tobacco: 'string', confidence: 'number' }`; the
@@ -995,6 +1009,34 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     mailbox and a web API share a name, `email:name` or `api:name` says which.
   - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
     second one is made.
+  - A web API operation the team's rule asks first for waits for your approval, as an agent's call does. The request
+    shows in Needs you as asked by the script's member, and the run's output says what it waits for. **Approve**
+    (once, or always for the team) sends the call and the script goes on with the result; **Decline** fails the call
+    with your note. The wait does not count toward the script's timeout. When the run ends first, the request is
+    withdrawn. In a Test run a changing call is not sent and not asked for: its output says `would call`, and that a
+    live run waits for your approval first.
+  - `hostTask(name).run()` asks for one of the team's host tasks (see [Integrations](#integrations)) under the rules an agent of the
+    team has: the same checks of your checkout, the same approval and the same limits. With your standing approval
+    (**Always**) the task starts at once; else the request waits in Needs you for **Run once** or **Always**, shown
+    as asked by the script's member, and the run's output says it waits. The call waits for your answer and for the
+    task to end; that time does not count toward the script's timeout.
+    - It returns `{ ok, exitCode, timedOut, stoppedBy, seconds, output, log, run, task, commit, checkAfter }`: `ok` is
+      true for exit code 0 with no time-out and no stop, `output` is the last 40 lines, and `log` is the file with all
+      of it, in the team's documents. A task that ran and failed is returned with `ok` false, not thrown.
+    - The call fails with the reason when nothing ran: the task is refused (no such task, the checkout is not clean
+      or not on its base branch, the task or its checkout is busy, a request already waits, too many requests) or you
+      decline it.
+    - A script gives the task's name and, optionally, a one-line `reason` shown with the request. It cannot give
+      arguments or environment: you defined those.
+    - When the run ends while its request still waits (stopped, timed out, failed, the app closed), the request is
+      withdrawn. A task that already started runs to its end.
+    - A Test run starts nothing: its output says `would run the host task <name>`, and the call returns `null`.
+  - `heavyWork` takes the heavy-work lease that the agents take before a full build or a whole test suite, so a
+    script and the agents do not build at the same time. When the lease is taken, the call waits its turn in the
+    same queue as the agents, and the run's output says so. The lease is given back when `fn` ends or throws, and
+    when the run ends for any reason or is stopped. `what` names the step where the lease is shown (the Monitor's
+    heavy-work line). A lease held for 30 minutes goes to the next in line, and the run's output says so. A Test run
+    takes no lease.
 - A script's files and network are plain Node.js, under the team's folders and its network allow list.
 - You change, save, copy, export, import and delete scripts, from the window or as a Cloud Link viewer with full
   access: the remote view has the same **Scripts** place, with the designer, the code concierge and the runs' output
@@ -1008,14 +1050,16 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     lines of its output) and `script_check` (what a save would refuse, with file and line).
   - When you ask from the window on this computer, it writes and deletes working files (`script_write`) and Test runs
     them (`script_test_run`, with a sample trigger input, setting values for that run and made-up tell replies). These
-    need no yes: working files run only in a Test run or your own Run.
+    need no yes: working files run only in a Test run or your own Run. While the code concierge works on a script,
+    `script_write` on that script is refused with that reason, and nothing is changed; it writes again when the turn
+    ends or you stop it.
   - These wait for your yes to the exact plan, in a later message: `script_create` (a new script of a team, with
     unsaved files), `script_save` (checks the working files and saves them as the version triggers, tells and agents
     run), `script_run` (a live run of the saved version), `script_trigger_set` (a trigger aimed at the script; turning
     one off needs no yes) and `script_settings_set` (setting values, timeout, most tells per run). A yes to a save
     holds only for the files as they were shown: files changed since are shown again.
   - `integration_action_allow { team, integration, action }` adds a team allow rule for exactly one API action (its
-    operation id), for a script's call that failed with `needs approval: allow <action> for <team>`. It waits for
+    operation id), so a script's call of it no longer waits for your approval each time. It waits for
     your yes too. It is refused for an unknown API or action, an API not turned on for the team, or a sign-in
     action, and answers "already allowed" when the action already is.
   - A version saved this way is listed in the script's versions as saved by the Concierge, with who said yes.
@@ -1145,7 +1189,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit |
 | Integrations | CLIs, APIs, MCP servers, Connections, host tasks |
-| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused |
+| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
 | Health | The doctor |
 | Companion | `yawble-companion`: the line to add it to Claude Code, paired programs |

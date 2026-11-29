@@ -85,7 +85,7 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.hireList",
         // Opening and closing the read-only Code view change nothing (a download is recorded).
         "code.open", "code.close",
-        // Settings > Scripts read-out (tellOtherTeams); scripts.setAppSettings is audited.
+        // Settings > Scripts read-out (tellOtherTeams, runLimit); scripts.setAppSettings is audited.
         "scripts.appSettings",
         // One script run in full, the starters a new script is made from, and a script's saved version read out as one file.
         "scripts.runGet", "scripts.starters", "scripts.export",

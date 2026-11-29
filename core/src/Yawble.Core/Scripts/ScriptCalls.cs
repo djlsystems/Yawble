@@ -46,12 +46,29 @@ public sealed class BusScriptTells(BusEngine bus) : IScriptTellBus
 /// integration.call { name, operation, args }: an operation of one of the team's integrations, made by the app as the
 /// script's member, so no sign-in reaches the run. A Test run makes reads for real and logs a changing call as
 /// "would call".
-/// - a web API: one of its operations under the team's rule for it (an operation that asks first is refused with that
-///   reason); the result is { status, body };
+/// - a web API: one of its operations under the team's rule for it; the result is { status, body }. An operation the
+///   rule asks first for waits for the person's approval in Needs you, as an agent's call does: approved, it is sent
+///   and the call returns; declined, the call fails with the person's note. That wait does not count toward the
+///   script's timeout, and the run's log says what it waits for. A run that ends withdraws its waiting request;
 /// - a mailbox (an Email integration turned on for the team): list, get, search, thread, markRead or move, with the
 ///   arguments of <see cref="Yawble.Core.Email.MailOperations"/>; the result is the operation's own JSON (list:
 ///   { messages, cursorReset }).
 /// A name is a mailbox when one has it; "email:name" and "api:name" say which is meant when both have it.
+///
+/// hostTask.run { name, reason }: one of the team's host tasks (<see cref="IScriptHostTasks"/>), asked for as the
+/// script's member under the rules an agent of the team has. The call waits for the person where the task asks first
+/// and for the run to end, and gives its outcome; that time does not count toward the script's timeout. The script can
+/// give the task's name and a reason, nothing else. A Test run starts nothing: it logs "would run" and returns null.
+///
+/// heavyWork.begin { what } and heavyWork.end: the app's heavy-work lease, the one the agents take before a build or a
+/// test suite (<see cref="HeavyWork"/>).
+/// - begin answers once the run holds the lease: at once when a place is free, else after its turn in the queue. The
+///   time it waits there does not count toward the script's timeout.
+/// - end gives it back. So does the run's end, however it ends (it finished, failed, timed out, was stopped, or the
+///   app closed): the lease is never left held by a run that is gone.
+/// - A begin inside a begin of the same run holds the one lease; it is given back at the last end.
+/// - A lease held past the lease's own limit goes to the next in line, and the run's log says so.
+/// - A Test run takes no lease.
 /// </summary>
 public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptApi? api, Func<string, string?> teamDocuments, Func<bool> tellOtherTeams,
     Func<ScriptRow, IReadOnlyList<string>> readableRoots, TimeProvider? clock = null, ITeamMailboxes? mailboxes = null) : IScriptCalls
@@ -60,6 +77,15 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
 
     /// <summary>How often a waiting tell's deliverable is looked at.</summary>
     public TimeSpan PollEvery { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The team's host tasks. In the app they are made after the script runner, so they come as a task: a call waits for
+    /// them. Null: there are none on this computer, and hostTask.run is refused.
+    /// </summary>
+    public Task<IScriptHostTasks?> HostTasks { get; init; } = Task.FromResult<IScriptHostTasks?>(null);
+
+    /// <summary>The heavy-work lease; null: there is none to take here, and heavyWork runs its work at once.</summary>
+    public IScriptHeavyWork? HeavyWork { get; init; }
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly ConditionalWeakTable<ScriptRunContext, RunState> _runs = [];
@@ -70,6 +96,8 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         public int Tells;
         public int WaitingTells;
         public List<ScriptTellRow>? Earlier;      // the interrupted run's waiting tells not yet handed over
+        public int Heavy;                         // heavyWork calls that began and have not ended
+        public CancellationTokenRegistration HeavyEnds; // gives the lease back when the run ends
         public readonly Lock Lock = new();
     }
 
@@ -78,10 +106,10 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
     public Task<JsonNode?> CallAsync(ScriptRunContext run, string method, JsonObject args, IScriptWaits waits, CancellationToken ct) => method switch
     {
         "tell" => TellAsync(run, args, waits, ct),
-        "integration.call" => IntegrationAsync(run, args, ct),
-        "hostTask.run" => throw new ScriptRefusal("host tasks are not available to scripts yet"),
-        // Nothing to hold yet: a script's build runs beside the agents' until scripts take the heavy-work lease.
-        "heavyWork.begin" or "heavyWork.end" => Task.FromResult<JsonNode?>(null),
+        "integration.call" => IntegrationAsync(run, args, waits, ct),
+        "hostTask.run" => HostTaskAsync(run, args, waits, ct),
+        "heavyWork.begin" => HeavyBeginAsync(run, args, waits, ct),
+        "heavyWork.end" => HeavyEndAsync(run),
         _ => throw new ScriptRefusal($"'{method}' is not a call a script can make"),
     };
 
@@ -293,16 +321,91 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         }
     }
 
+    // ------------------------------------------------------------------ host tasks
+
+    private async Task<JsonNode?> HostTaskAsync(ScriptRunContext run, JsonObject args, IScriptWaits waits, CancellationToken ct)
+    {
+        var name = Text(args, "name")?.Trim() is { Length: > 0 } n ? n : throw new ScriptRefusal("hostTask(name) needs the host task's name");
+        if (args.Select(a => a.Key).FirstOrDefault(k => k is not ("name" or "reason")) is { } extra)
+            throw new ScriptRefusal($"a host task takes only a reason, not '{extra}': the person defined its program, its arguments and its environment");
+        if (args["reason"] is not (null or JsonValue) || (args["reason"] is JsonValue r && !r.TryGetValue<string>(out _)))
+            throw new ScriptRefusal("a host task's reason is one line of text");
+        var tasks = await HostTasks.WaitAsync(ct) ?? throw new ScriptRefusal("host tasks are not available on this computer");
+        if (!run.Test) return await tasks.RunAsync(run, name, Text(args, "reason"), waits, ct);
+        // A Test run starts nothing on the computer: it says what a live run would start.
+        var names = tasks.Names(run.Script.TeamId);
+        if (!names.Contains(name, StringComparer.Ordinal))
+            throw new ScriptRefusal($"there is no host task named '{name}' for {run.Script.Team}. Host tasks: {(names.Count == 0 ? "none" : string.Join(", ", names))}.");
+        store.AppendLog(run.RunId, $"[test run] would run the host task {name}\n");
+        return null;
+    }
+
+    // ------------------------------------------------------------------ heavy work
+
+    private async Task<JsonNode?> HeavyBeginAsync(ScriptRunContext run, JsonObject args, IScriptWaits waits, CancellationToken ct)
+    {
+        if (run.Test || HeavyWork is not { } lease) return null;
+        var what = Text(args, "what")?.Trim() is { Length: > 0 } named ? named : $"the script {run.Script.Name}";
+        var state = _runs.GetValue(run, _ => new RunState());
+        lock (state.Lock)
+        {
+            // The run's end gives the lease back, whatever the script did: registered once, before the lease is asked for.
+            if (state.Heavy++ == 0) state.HeavyEnds = ct.Register(() => _ = lease.ReleaseAsync(run.RunId));
+        }
+        try
+        {
+            var ticket = await lease.AcquireAsync(run.Script, run.RunId, what, why => store.AppendLog(run.RunId, $"[yawble] {why}\n"), ct);
+            ct.ThrowIfCancellationRequested(); // the run ended as the lease was asked for: it is given back below
+            if (ticket.Held) return null;
+            store.AppendLog(run.RunId, $"[yawble] waiting for the heavy-work lease (position {ticket.Position})\n");
+            using (waits.Waiting()) await ticket.Turn.WaitAsync(ct);
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Its place was given up (an end, or another call's failure) before its turn came.
+            await HeavyEndAsync(run);
+            throw new ScriptRefusal("the heavy-work lease was given up before it was this run's turn");
+        }
+        catch
+        {
+            await HeavyEndAsync(run);
+            throw;
+        }
+    }
+
+    private async Task<JsonNode?> HeavyEndAsync(ScriptRunContext run)
+    {
+        if (run.Test || HeavyWork is not { } lease) return null;
+        var state = _runs.GetValue(run, _ => new RunState());
+        CancellationTokenRegistration ends;
+        lock (state.Lock)
+        {
+            if (state.Heavy == 0 || --state.Heavy > 0) return null;
+            ends = state.HeavyEnds;
+            state.HeavyEnds = default;
+        }
+        await ends.DisposeAsync();
+        await lease.ReleaseAsync(run.RunId);
+        return null;
+    }
+
     // ------------------------------------------------------------------ integrations
 
-    private async Task<JsonNode?> IntegrationAsync(ScriptRunContext run, JsonObject args, CancellationToken ct)
+    private async Task<JsonNode?> IntegrationAsync(ScriptRunContext run, JsonObject args, IScriptWaits waits, CancellationToken ct)
     {
         var script = run.Script;
         var name = Text(args, "name") ?? throw new ScriptRefusal("integration(name) needs the integration's name");
         var operation = Text(args, "operation") ?? throw new ScriptRefusal("call(operation, args) needs the operation's name");
         var callArgs = args["args"] as JsonObject ?? [];
         // A Test run is a dry run to the integrations: a read is made, a changing call is not sent.
-        var caller = new Yawble.Core.Integrations.ScriptCaller(script.Team, script.Member, run.RunId, DryRun: run.Test);
+        var caller = new Yawble.Core.Integrations.ScriptCaller(script.Team, script.Member, run.RunId, DryRun: run.Test)
+        {
+            Script = script.Name,
+            // An operation that asks first waits for the person: not the script's own time, and said in the run's log.
+            Waiting = waits.Waiting,
+            Said = what => store.AppendLog(run.RunId, $"[yawble] {what}\n"),
+        };
         if (await IsMailboxAsync(name, ct)) return await MailboxAsync(run, caller, name, operation, callArgs, ct);
         if (api is null) throw new ScriptRefusal("integrations are not available on this computer");
         ScriptApiResult result;
@@ -310,7 +413,8 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         catch (ScriptApiRefusedException e) { throw new ScriptRefusal(e.Message); }
         if (!result.Sent)
         {
-            store.AppendLog(run.RunId, $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}\n");
+            store.AppendLog(run.RunId, $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}"
+                + (result.Asks ? " (a live run waits for the person's approval first)" : "") + "\n");
             return null;
         }
         JsonNode? body = JsonValue.Create(result.Body);

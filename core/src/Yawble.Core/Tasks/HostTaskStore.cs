@@ -154,6 +154,10 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     public IReadOnlyList<TaskRunRow> RecentRuns(long? teamId, int limit) =>
         Query($"SELECT {RunColumns} FROM host_task_runs {(teamId is null ? "" : "WHERE team_id = $t")} ORDER BY id DESC LIMIT $n;", ReadRun, ("$t", teamId), ("$n", limit));
 
+    /// <summary>The run an approved ask started (null: none is recorded).</summary>
+    public TaskRunRow? RunOfAsk(long askId) =>
+        Query($"SELECT {RunColumns} FROM host_task_runs WHERE ask_id = $a ORDER BY id DESC LIMIT 1;", ReadRun, ("$a", askId)).FirstOrDefault();
+
     public TaskRunRow? RunningRun(long taskId) =>
         Query($"SELECT {RunColumns} FROM host_task_runs WHERE task_id = $i AND state = 'running' LIMIT 1;", ReadRun, ("$i", taskId)).FirstOrDefault();
 

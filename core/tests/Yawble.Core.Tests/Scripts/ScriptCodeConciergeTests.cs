@@ -106,6 +106,55 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
         return await Ended(id, before + 2);
     }
 
+    /// <summary>
+    /// The Concierge's script_write works on the same working files: while a turn of the code concierge runs on a script
+    /// it is refused with the reason and changes nothing; on another script, and once the turn ended, it writes.
+    /// </summary>
+    [Fact]
+    public async Task WhileATurnRuns_TheConciergesScriptWrite_IsRefusedForThatScript_AndWritesAgainOnceItEnded()
+    {
+        var id = await NewScript();
+        var other = await NewScript("Mail filer");
+        _bus.ScriptServices = new ScriptServices(_store, _folders, _runner, (_, _) => true) { CodeConciergeWorking = _rpc.Code!.IsWorking };
+        var tools = new ScriptChatTools(_bus, (method, p, ct) => _rpc.DispatchAsync(method, p, ct));
+        JsonObject Write(string script, string text) => new()
+        {
+            ["team"] = "Photos", ["script"] = script, ["files"] = new JsonObject { ["notes.md"] = text },
+        };
+        var main = await ReadFile(id, "main.js");
+        var working = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _agent = async copy =>
+        {
+            File.WriteAllText(Path.Combine(copy, "main.js"), "// from the turn\n");
+            working.SetResult();
+            await release.Task;
+        };
+
+        await Call("scripts.codeSend", new JsonObject { ["id"] = id, ["text"] = "rewrite it" });
+        await working.Task.WaitAsync(Ct);
+
+        var refused = await Assert.ThrowsAsync<ArgumentException>(() => tools.CallAsync(ScriptChatTools.ScriptWrite, Write("Photo sorter", "mine\n"), Ct));
+        Assert.StartsWith("refused: the code concierge is working on Photos/Photo sorter", refused.Message);
+        Assert.Contains("Wait for the turn to end, or ask the person to stop it", refused.Message);
+        Assert.EndsWith("Nothing was changed.", refused.Message);
+        // A delete is a change too.
+        var delete = new JsonObject { ["team"] = "Photos", ["script"] = "Photo sorter", ["delete"] = new JsonArray("main.js") };
+        await Assert.ThrowsAsync<ArgumentException>(() => tools.CallAsync(ScriptChatTools.ScriptWrite, delete, Ct));
+        Assert.DoesNotContain("notes.md", await Files(id));
+        Assert.Equal(main, await ReadFile(id, "main.js"));
+        // Reading it, and writing another script's files, go on.
+        Assert.Contains("main.js", await tools.CallAsync(ScriptChatTools.ScriptGet, new JsonObject { ["team"] = "Photos", ["script"] = "Photo sorter" }, Ct));
+        Assert.StartsWith("ok: wrote notes.md", await tools.CallAsync(ScriptChatTools.ScriptWrite, Write("Mail filer", "theirs\n"), Ct));
+        Assert.Equal("theirs\n", await ReadFile(other, "notes.md"));
+
+        release.SetResult();
+        await Ended(id, 2);
+        Assert.Equal("// from the turn\n", await ReadFile(id, "main.js"));
+        Assert.StartsWith("ok: wrote notes.md", await tools.CallAsync(ScriptChatTools.ScriptWrite, Write("Photo sorter", "mine\n"), Ct));
+        Assert.Equal("mine\n", await ReadFile(id, "notes.md"));
+    }
+
     private Task<JsonNode> Chat(long id) => Call("scripts.codeChat", new JsonObject { ["id"] = id });
 
     private async Task<JsonNode> Ended(long id, int messages)

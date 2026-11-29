@@ -8,7 +8,7 @@ namespace Yawble.Core.Scripts;
 /// <summary>One run as the calls it makes see it.</summary>
 /// <param name="Trigger">What started it ({ kind, ... }).</param>
 /// <param name="Settings">The script's setting values with the manifest's defaults.</param>
-/// <param name="Test">A Test run: tells, host tasks and changing integration calls are simulated; saved values are its own.</param>
+/// <param name="Test">A Test run: tells, host tasks and changing integration calls are simulated, no heavy-work lease is taken; saved values are its own.</param>
 /// <param name="TellReplies">A Test run's made-up replies, by the told member's name.</param>
 /// <param name="RestartOf">The interrupted run this one starts again (after the app restarted); null otherwise.</param>
 public sealed record ScriptRunContext(long RunId, ScriptRow Script, JsonNode? Trigger, JsonObject Settings, bool Test,
@@ -17,7 +17,7 @@ public sealed record ScriptRunContext(long RunId, ScriptRow Script, JsonNode? Tr
 /// <summary>The app refused a script's call; the message is for the person who reads the run's log.</summary>
 public sealed class ScriptRefusal(string message) : Exception(message);
 
-/// <summary>Marks time a run spends waiting on an agent or on the person, which does not count toward its timeout.</summary>
+/// <summary>Marks time a run spends waiting on an agent, on the person or for the heavy-work lease, which does not count toward its timeout.</summary>
 public interface IScriptWaits
 {
     /// <summary>Waiting from now until the returned object is disposed.</summary>

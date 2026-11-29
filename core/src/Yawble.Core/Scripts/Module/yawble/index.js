@@ -52,7 +52,7 @@ export const trigger = Object.freeze(start.trigger ?? { kind: 'person' });
 /** The script's setting values, with the defaults script.json declares. */
 export const settings = Object.freeze(start.settings ?? {});
 
-/** True in a Test run: tells, host tasks and changing integration calls are simulated. */
+/** True in a Test run: tells, host tasks and changing integration calls are simulated, and no heavy-work lease is taken. */
 export const test = start.test === true;
 
 /** Folders this run may use: its own data folder and the team's documents. */
@@ -91,19 +91,37 @@ export async function tell(to, text, options = {}) {
   return call('tell', { ...target, text, wait: options.wait === true || options.reply !== undefined, reply: options.reply, timeoutSec: options.timeoutSec, attach: options.attach });
 }
 
-/** One of the team's integrations, by its name: integration('Support Inbox').call('list', { folder: 'INBOX' }). */
+/**
+ * One of the team's integrations, by its name: integration('Support Inbox').call('list', { folder: 'INBOX' }).
+ * A web API's operation is called under the team's rule for it: allowed, it is sent at once; one that asks first waits
+ * for the person's approval (that wait does not count toward the script's timeout) and rejects when they decline; one
+ * that is off rejects at once. In a Test run a changing call is not sent: it returns null.
+ */
 export function integration(name) {
   return Object.freeze({ call: (operation, args = {}) => call('integration.call', { name, operation, args }) });
 }
 
-/** One of the team's host tasks, by its name: hostTask('Sign the build').run(). */
+/**
+ * One of the team's host tasks, by its name: const r = await hostTask('Sign the build').run({ reason: 'release 1.4' }).
+ * A host task is a program the person defined, run on the computer itself, outside the sandbox. run() asks for it as
+ * an agent of the team does: it starts at once under the person's standing approval, else it waits for their yes in
+ * Needs you. It waits for the task to end and returns { ok, exitCode, timedOut, stoppedBy, seconds, output (its last
+ * lines), log (the file with all of it), run, task, commit, checkAfter }. It rejects when nothing ran (refused,
+ * declined). Only a reason can be given: the person defined the program, its arguments and its environment.
+ * A Test run starts nothing and returns null.
+ */
 export function hostTask(name) {
-  return Object.freeze({ run: (args = {}) => call('hostTask.run', { name, args }) });
+  return Object.freeze({ run: (options = {}) => call('hostTask.run', { ...options, name }) });
 }
 
-/** Runs fn while holding the heavy-work lease (a build, a test suite), so scripts and agents do not build at once. */
-export async function heavyWork(fn) {
-  await call('heavyWork.begin', {});
+/**
+ * Runs fn while holding the app's heavy-work lease (a build, a test suite), so scripts and agents do not build at once:
+ * heavyWork(() => build(), 'full build'). It waits in the lease's queue when the lease is taken; that wait does not
+ * count toward the script's timeout. The lease is given back when fn ends or throws, and when the run ends. `what`
+ * names the step where the lease is shown. Returns what fn returns. A Test run takes no lease and runs fn at once.
+ */
+export async function heavyWork(fn, what) {
+  await call('heavyWork.begin', { what: typeof what === 'string' ? what : undefined });
   try { return await fn(); }
   finally { await call('heavyWork.end', {}); }
 }

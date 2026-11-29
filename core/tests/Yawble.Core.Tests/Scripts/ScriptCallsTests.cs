@@ -224,19 +224,208 @@ public sealed class ScriptCallsTests : IDisposable
         _api.Reply = new ScriptApiResult(200, "text/plain", "sent");
         Assert.Equal("sent", (await calls.CallAsync(run, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send" }, _waits, Ct))!["body"]!.GetValue<string>());
 
-        _api.Refuse = "photos may not call Texting send: it asks first";
+        _api.Refuse = "declined: the person declined Texting's send (request 4): not today; nothing was sent";
         var refused = await Assert.ThrowsAsync<ScriptRefusal>(() => calls.CallAsync(run, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send" }, _waits, Ct));
-        Assert.Equal("photos may not call Texting send: it asks first", refused.Message);
+        Assert.Equal("declined: the person declined Texting's send (request 4): not today; nothing was sent", refused.Message);
         _api.Refuse = null;
+
+        // An operation that asks first: the call tells the integrations who asks, marks its wait, and the run's log says what it waits for.
+        _api.Reply = new ScriptApiResult(200, "text/plain", "sent");
+        _api.WaitsForThePerson = "Texting's send waits for the person's approval in Needs you (request 5)";
+        var before = _waits.Total;
+        await calls.CallAsync(run, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send" }, _waits, Ct);
+        Assert.Equal("Smoke session logger", _api.Calls[^1].Caller.Script);
+        Assert.Equal((before + 1, 0), (_waits.Total, _waits.Open));
+        Assert.Equal("[yawble] Texting's send waits for the person's approval in Needs you (request 5)\n", _store.Run(run.RunId)!.Log);
+        _api.WaitsForThePerson = null;
 
         var test = Run(test: true);
         _api.Reply = new ScriptApiResult(0, "", "") { Sent = false };
         Assert.Null(await calls.CallAsync(test, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send", ["args"] = new JsonObject { ["to"] = "+1" } }, _waits, Ct));
         Assert.True(_api.Calls[^1].Caller.DryRun);
         Assert.Equal("[test run] would call Texting send {\"to\":\"+1\"}\n", _store.Run(test.RunId)!.Log);
+        // A changing call the team's rule asks first for: a Test run says that a live run would wait for the person.
+        var asks = Run(test: true);
+        _api.Reply = new ScriptApiResult(0, "", "") { Sent = false, Asks = true };
+        Assert.Null(await calls.CallAsync(asks, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send" }, _waits, Ct));
+        Assert.Equal("[test run] would call Texting send {} (a live run waits for the person's approval first)\n", _store.Run(asks.RunId)!.Log);
 
-        Assert.Equal("host tasks are not available to scripts yet", (await Assert.ThrowsAsync<ScriptRefusal>(() => calls.CallAsync(run, "hostTask.run", [], _waits, Ct))).Message);
+        // With no host tasks on this core the call says so.
+        Assert.Equal("host tasks are not available on this computer",
+            (await Assert.ThrowsAsync<ScriptRefusal>(() => calls.CallAsync(run, "hostTask.run", new JsonObject { ["name"] = "build" }, _waits, Ct))).Message);
+        // With no lease on this core there is nothing to take: heavy work goes at once.
         Assert.Null(await calls.CallAsync(run, "heavyWork.begin", [], _waits, Ct));
+        Assert.Null(await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct));
+    }
+
+    // ------------------------------------------------------------------ heavy work
+
+    private ScriptCalls CallsWith(FakeLease lease) => new(_bus, _store, _api, _ => _docs, () => _otherTeams, _ => [_photos]) { HeavyWork = lease };
+
+    [Fact]
+    public async Task HeavyWork_TakesTheLeaseForTheRun_NamedByTheStep_AndTheEndGivesItBack()
+    {
+        var lease = new FakeLease();
+        var calls = CallsWith(lease);
+        var run = Run();
+
+        Assert.Null(await calls.CallAsync(run, "heavyWork.begin", new JsonObject { ["what"] = " full build " }, _waits, Ct));
+        Assert.Equal((run.RunId, "Logger", "full build"), lease.Asked.Single());
+        Assert.Equal([run.RunId], lease.Holding);
+        Assert.Equal(0, _waits.Total); // a free lease is no wait
+        Assert.Equal("", _store.Run(run.RunId)!.Log);
+
+        Assert.Null(await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct));
+        Assert.Empty(lease.Holding);
+        Assert.Equal([run.RunId], lease.Released);
+        // An end with nothing begun gives nothing back.
+        await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct);
+        Assert.Single(lease.Released);
+
+        // Without a name the step is the script's.
+        await calls.CallAsync(run, "heavyWork.begin", [], _waits, Ct);
+        Assert.Equal("the script Smoke session logger", lease.Asked[^1].What);
+    }
+
+    [Fact]
+    public async Task HeavyWork_WaitsItsTurnInTheQueue_TheWaitIsNotTheRunsOwnTime_AndTheLogSaysSo()
+    {
+        var lease = new FakeLease { Free = false };
+        var calls = CallsWith(lease);
+        var run = Run();
+
+        var begin = calls.CallAsync(run, "heavyWork.begin", new JsonObject { ["what"] = "build" }, _waits, Ct);
+        await Wait.UntilAsync(() => _waits.Open == 1, "the call to wait");
+        Assert.False(begin.IsCompleted);
+        Assert.Equal("[yawble] waiting for the heavy-work lease (position 3)\n", _store.Run(run.RunId)!.Log);
+
+        lease.Grant(run.RunId);
+        Assert.Null(await begin);
+        Assert.Equal((1, 0), (_waits.Total, _waits.Open));
+        Assert.Equal([run.RunId], lease.Holding);
+
+        // A lease taken back for being held too long is said in the run's log.
+        lease.Lapse(run.RunId, "the heavy-work lease for \"build\" passed its 30-minute limit and went to the next in line");
+        Assert.EndsWith("[yawble] the heavy-work lease for \"build\" passed its 30-minute limit and went to the next in line\n", _store.Run(run.RunId)!.Log);
+    }
+
+    [Fact]
+    public async Task HeavyWorkInsideHeavyWork_HoldsTheOneLease_UntilTheLastEnd()
+    {
+        var lease = new FakeLease();
+        var calls = CallsWith(lease);
+        var run = Run();
+        await calls.CallAsync(run, "heavyWork.begin", new JsonObject { ["what"] = "outer" }, _waits, Ct);
+        await calls.CallAsync(run, "heavyWork.begin", new JsonObject { ["what"] = "inner" }, _waits, Ct);
+        await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct);
+        Assert.Equal([run.RunId], lease.Holding);
+        Assert.Empty(lease.Released);
+        await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct);
+        Assert.Empty(lease.Holding);
+        Assert.Equal([run.RunId], lease.Released);
+    }
+
+    [Fact]
+    public async Task WhenTheRunEnds_TheLeaseItHoldsIsGivenBack_AndACallStillWaitingForItEnds()
+    {
+        var lease = new FakeLease();
+        var calls = CallsWith(lease);
+        var holder = Run();
+        using var holderEnds = new CancellationTokenSource();
+        await calls.CallAsync(holder, "heavyWork.begin", [], _waits, holderEnds.Token);
+        Assert.Equal([holder.RunId], lease.Holding);
+        holderEnds.Cancel(); // the run ended with the lease still held: no heavyWork.end comes
+        await Wait.UntilAsync(() => lease.Holding.Count == 0, "the lease to be given back");
+        Assert.Equal([holder.RunId], lease.Released);
+
+        lease.Free = false;
+        var waiter = Run();
+        using var waiterEnds = new CancellationTokenSource();
+        var begin = calls.CallAsync(waiter, "heavyWork.begin", [], _waits, waiterEnds.Token);
+        await Wait.UntilAsync(() => _waits.Open == 1, "the call to wait");
+        waiterEnds.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => begin);
+        await Wait.UntilAsync(() => lease.Released.Contains(waiter.RunId), "the place in the queue to be given up");
+        Assert.Equal(0, _waits.Open);
+        Assert.Empty(lease.Queued);
+    }
+
+    [Fact]
+    public async Task ATestRun_TakesNoLease()
+    {
+        var lease = new FakeLease { Free = false };
+        var calls = CallsWith(lease);
+        var test = Run(test: true);
+        Assert.Null(await calls.CallAsync(test, "heavyWork.begin", new JsonObject { ["what"] = "build" }, _waits, Ct));
+        Assert.Null(await calls.CallAsync(test, "heavyWork.end", [], _waits, Ct));
+        Assert.Empty(lease.Asked);
+        Assert.Empty(lease.Released);
+        Assert.Equal(0, _waits.Total);
+    }
+
+    /// <summary>The lease as the calls see it: free or taken, with a queue the test moves by hand.</summary>
+    private sealed class FakeLease : IScriptHeavyWork
+    {
+        private readonly Dictionary<long, (TaskCompletionSource Turn, Action<string> Lapsed)> _parties = [];
+        public bool Free { get; set; } = true;
+        public List<(long Run, string Member, string What)> Asked { get; } = [];
+        public List<long> Holding { get; } = [];
+        public List<long> Queued { get; } = [];
+        public List<long> Released { get; } = [];
+
+        public Task<ScriptLeaseTicket> AcquireAsync(ScriptRow script, long runId, string what, Action<string> lapsed, CancellationToken ct)
+        {
+            lock (_parties)
+            {
+                Asked.Add((runId, script.Member, what));
+                if (_parties.TryGetValue(runId, out var mine)) return Task.FromResult(new ScriptLeaseTicket(Holding.Contains(runId), null, mine.Turn.Task));
+                var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _parties[runId] = (turn, lapsed);
+                if (Free)
+                {
+                    Holding.Add(runId);
+                    turn.SetResult();
+                    return Task.FromResult(new ScriptLeaseTicket(true, null, turn.Task));
+                }
+                Queued.Add(runId);
+                return Task.FromResult(new ScriptLeaseTicket(false, 3, turn.Task));
+            }
+        }
+
+        public void Grant(long runId)
+        {
+            lock (_parties)
+            {
+                Queued.Remove(runId);
+                Holding.Add(runId);
+                _parties[runId].Turn.SetResult();
+            }
+        }
+
+        public void Lapse(long runId, string why)
+        {
+            Action<string> told;
+            lock (_parties)
+            {
+                Holding.Remove(runId);
+                told = _parties[runId].Lapsed;
+                _parties.Remove(runId);
+            }
+            told(why);
+        }
+
+        public Task ReleaseAsync(long runId)
+        {
+            lock (_parties)
+            {
+                if (!_parties.Remove(runId, out var party)) return Task.CompletedTask;
+                Released.Add(runId);
+                Holding.Remove(runId);
+                Queued.Remove(runId);
+                party.Turn.TrySetCanceled();
+            }
+            return Task.CompletedTask;
+        }
     }
 
     // ------------------------------------------------------------------ fakes
@@ -274,11 +463,19 @@ public sealed class ScriptCallsTests : IDisposable
     {
         public ScriptApiResult Reply { get; set; } = new(200, "application/json", "{}");
         public string? Refuse { get; set; }
+
+        /// <summary>Set: the call waits for the person as the integrations do it (says what it waits for, marks the wait), then goes on.</summary>
+        public string? WaitsForThePerson { get; set; }
         public List<(ScriptCaller Caller, string Integration, string Action, JsonObject Args)> Calls { get; } = [];
 
         public Task<ScriptApiResult> CallAsync(ScriptCaller caller, string integration, string action, JsonObject args, CancellationToken ct)
         {
             Calls.Add((caller, integration, action, args));
+            if (WaitsForThePerson is { } what)
+            {
+                caller.Said?.Invoke(what);
+                using (caller.Waiting?.Invoke()) { }
+            }
             return Refuse is { } r ? throw new ScriptApiRefusedException(r) : Task.FromResult(Reply);
         }
     }

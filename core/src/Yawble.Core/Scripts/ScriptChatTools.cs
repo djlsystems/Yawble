@@ -14,6 +14,12 @@ public sealed record ScriptServices(ScriptStore Store, ScriptFolders Folders, Sc
 {
     /// <summary>How long script_test_run and script_run wait for the run they started before they answer "still going".</summary>
     public TimeSpan RunWait { get; init; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// Whether a turn of a script's code concierge runs now (by the script's id). While it does, the working files are
+    /// that turn's: script_write is refused, as the window's own file changes are.
+    /// </summary>
+    public Func<long, bool> CodeConciergeWorking { get; init; } = _ => false;
 }
 
 /// <summary>What a script tool does, and so what it needs from the person.</summary>
@@ -156,10 +162,10 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
             P("timeout_min", "integer", "The longest a run may take, in minutes (1 to 43200); 0 for no timeout.", false),
             P("max_tells", "integer", "The most tells one run may send (0 to 1000).", false), Confirm()),
         Tool(IntegrationActionAllow, "Allow one action of an API integration for a team: one team rule for exactly that operation id, as the person's rule " +
-                                     "editor writes it. A script's call of it then no longer stops with \"needs approval\" (the team's agents may call it " +
+                                     "editor writes it. A script's call of it then no longer waits for the person's approval each time (the team's agents may call it " +
                                      "without asking too). An action that is allowed already is answered at once. Not for a mailbox (its operations are not gated by rules). " + YesNote,
             P("team", "string", "The team's name.", true), P("integration", "string", "The API integration's name (\"name\" or \"api:name\").", true),
-            P("action", "string", "The action's operation id, as the refused call names it.", true), Confirm()),
+            P("action", "string", "The action's operation id, as the script's call names it.", true), Confirm()),
     ];
 
     private ScriptServices Services => bus.ScriptServices ?? throw new ArgumentException("refused: scripts are not available here. Nothing was changed.");
@@ -382,6 +388,9 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         var files = Files(args, "files");
         var delete = Strings(args, "delete");
         if (files.Count == 0 && delete.Count == 0) throw new ArgumentException("give 'files' (each path with its text) or 'delete' (paths)");
+        if (Services.CodeConciergeWorking(script.Id))
+            throw new ArgumentException($"refused: the code concierge is working on {team.Name}/{script.Name}, and its working files are that turn's until it ends. " +
+                                        "Wait for the turn to end, or ask the person to stop it in the script's Code concierge pane, then call script_write again. Nothing was changed.");
         var folders = Services.Folders;
         var done = new List<string>();
         try
@@ -606,7 +615,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         if (now != Integrations.Decisions.Allow)
             throw new ArgumentException($"refused: the rule was saved but {op.Api}'s {op.Action} is still \"{now}\" for {op.Team}");
         return $"ok: allowed {op.Api}'s {op.Action} ({op.Method.ToUpperInvariant()} {op.Route}) for {op.Team}: one team rule. " +
-               "A script's call of it no longer needs approval.";
+               "A script's call of it no longer waits for the person's approval.";
     }
 
     // ------------------------------------------------------------------ lookups

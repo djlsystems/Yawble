@@ -102,6 +102,80 @@ public sealed class ScriptFoldersTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(b, ".git")));
     }
 
+    /// <summary>A script of nested folders: <paramref name="folders"/> folders two deep, and a file in every <paramref name="fileEvery"/>th one.</summary>
+    private List<string> Nested(int folders, int fileEvery, string key = "logger")
+    {
+        var root = _folders.FolderOf(Team, key);
+        var files = new List<string>();
+        for (var i = 0; i < folders; i++)
+        {
+            var path = $"data/g{i / 50:000}/d{i:0000}";
+            Directory.CreateDirectory(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar)));
+            if (i % fileEvery != 0) continue;
+            File.WriteAllText(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar), "item.js"), $"export const n = {i};\n");
+            files.Add(path + "/item.js");
+        }
+        return files;
+    }
+
+    [Fact]
+    public async Task AFolderOfMoreThanAThousandEntries_IsListedAndCopiedWhole_ForARunAndForAWorkingCopy()
+    {
+        await New();
+        // 1,300 folders and 260 files in them: every file sits deeper than the first thousand entries reach.
+        var files = Nested(folders: 1300, fileEvery: 5);
+
+        var listed = _folders.Files(Team, "logger");
+        Assert.Equal(1300 + 26 + 1, listed.Count(f => f.Folder));
+        Assert.Equal([.. files.Append("main.js").Append("script.json").Order(StringComparer.Ordinal)], listed.Where(f => !f.Folder).Select(f => f.Path).Order(StringComparer.Ordinal));
+
+        var run = Path.Combine(_dir, "export-working");
+        await _folders.ExportAsync(Team, "logger", null, run, Ct);
+        var copy = Path.Combine(_dir, "copy");
+        _folders.CopyWorkingFiles(Team, "logger", copy);
+        foreach (var to in new[] { run, copy })
+        {
+            Assert.Equal(files.Count + 2, Directory.GetFiles(to, "*", SearchOption.AllDirectories).Length);
+            Assert.Equal(1300 + 26 + 1, Directory.GetDirectories(to, "*", SearchOption.AllDirectories).Length);
+            Assert.Equal("export const n = 1295;\n", File.ReadAllText(Path.Combine(to, "data", "g025", "d1295", "item.js")));
+            Assert.False(Directory.Exists(Path.Combine(to, ".git")));
+        }
+
+        // The saved version holds every file too, and the 500-file limit counts the files past the first thousand entries.
+        var saved = await _folders.SaveAsync(Team, "logger", new ScriptSaver("person", "p"), Ct);
+        var version = Path.Combine(_dir, "export-saved");
+        await _folders.ExportAsync(Team, "logger", saved, version, Ct);
+        Assert.Equal(files.Count + 2, Directory.GetFiles(version, "*", SearchOption.AllDirectories).Length);
+        Directory.CreateDirectory(Path.Combine(_folders.FolderOf(Team, "logger"), "more"));
+        for (var i = files.Count + 2; i < ScriptFolders.MaxFiles; i++) File.WriteAllText(Path.Combine(_folders.FolderOf(Team, "logger"), "more", $"f{i}.js"), "");
+        Assert.Contains("at most 500 files", Assert.Throws<ScriptProblem>(() => _folders.Write(Team, "logger", "one-too-many.js", "")).Message);
+    }
+
+    [Fact]
+    public async Task AFolderPastTheHardLimit_IsRefusedWithTheLimit_AndNothingIsCopied()
+    {
+        Assert.Equal(20_000, ScriptFolders.MaxEntries);
+        Assert.Equal(ScriptFolders.MaxEntries, _folders.EntryLimit);
+        // The limit set to 1,200 for the test: 1,172 folders, the 25 folders above them and three files are 1,200 entries.
+        var limited = new ScriptFolders(Path.Combine(_dir, "scripts"), new HostGit(Path.Combine(_dir, "gitconfig-empty"))) { EntryLimit = 1200 };
+        await New();
+        Nested(folders: 1172, fileEvery: 5000);
+        Assert.Equal(1200, limited.Files(Team, "logger").Count); // at the limit: listed whole
+        Nested(folders: 1173, fileEvery: 5000);
+
+        var listing = Assert.Throws<ScriptProblem>(() => limited.Files(Team, "logger"));
+        Assert.Contains("holds more than 1,200 files and folders", listing.Message);
+
+        var run = Path.Combine(_dir, "export-working");
+        Assert.Equal(listing.Message, (await Assert.ThrowsAsync<ScriptProblem>(() => limited.ExportAsync(Team, "logger", null, run, Ct))).Message);
+        Assert.False(Directory.Exists(run));
+        var copy = Path.Combine(_dir, "copy");
+        Directory.CreateDirectory(copy);
+        File.WriteAllText(Path.Combine(copy, "kept.txt"), "kept");
+        Assert.Throws<ScriptProblem>(() => limited.CopyWorkingFiles(Team, "logger", copy));
+        Assert.Equal(["kept.txt"], Directory.GetFileSystemEntries(copy).Select(Path.GetFileName));
+    }
+
     [Fact]
     public async Task APathOutsideTheFolder_IntoGit_OrThroughALink_IsRefused()
     {

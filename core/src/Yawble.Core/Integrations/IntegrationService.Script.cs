@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Connections;
 using Yawble.Core.Ipc;
@@ -8,7 +9,17 @@ namespace Yawble.Core.Integrations;
 /// Who makes a script's integration call: the team (by name), the script's member (its name, or "team/name"), the script run's id (written to
 /// the call log) and whether the run is a Test run (then only a call that reads is sent).
 /// </summary>
-public sealed record ScriptCaller(string Team, string Member, long RunId, bool DryRun);
+public sealed record ScriptCaller(string Team, string Member, long RunId, bool DryRun)
+{
+    /// <summary>The script's name, for the reason the person reads on a request for their approval.</summary>
+    public string? Script { get; init; }
+
+    /// <summary>Marks the time the call waits for the person (until what it returns is disposed): it does not count toward the script's timeout.</summary>
+    public Func<IDisposable>? Waiting { get; init; }
+
+    /// <summary>Told what the call waits for, for the run's log ("sms's CreateMessage waits for the person's approval in Needs you (request 7)").</summary>
+    public Action<string>? Said { get; init; }
+}
 
 /// <summary>
 /// What a script's API call returned: the HTTP status, the response's media type (without parameters, "" when none) and its body, scrubbed of
@@ -20,6 +31,9 @@ public sealed record ScriptApiResult(int Status, string ContentType, string Body
 {
     public bool Sent { get; init; } = true;
 
+    /// <summary>With <see cref="Sent"/> false: the team's rule asks first, so a live run's call waits for the person's approval before it is sent.</summary>
+    public bool Asks { get; init; }
+
     /// <summary>the request that was sent (method, route template, host) and how long the app waited for an answer; null when unknown.</summary>
     public string? Method { get; init; }
     public string? Route { get; init; }
@@ -29,8 +43,7 @@ public sealed record ScriptApiResult(int Status, string ContentType, string Body
 
 /// <summary>
 /// A script's integration call that was not made, with the reason as the call's error: the API is unknown or not turned on for the team, the
-/// action is not allowed ("deny"), needs the person's approval ("ask": "needs approval: allow &lt;action&gt; for &lt;team&gt;"), or the
-/// parameters or the sign-in do not fit. Nothing was sent.
+/// action is not allowed ("deny"), the person declined it ("ask": "declined: ..."), or the parameters or the sign-in do not fit. Nothing was sent.
 /// </summary>
 public sealed class ScriptApiRefusedException(string message) : Exception(message);
 
@@ -43,11 +56,122 @@ public sealed record ApiActionToAllow(string Api, string Action, string Method, 
 /// <summary>
 /// A script's calls of an API integration: the same rules as an agent's (the API turned on for the team, the action decided by
 /// <see cref="ApiDecide"/>), the same sign-in (<see cref="ResolveSignInAsync"/>, <see cref="SendApiAsync"/>) and the same integration_calls
-/// log, with the script's member as the caller (via "script", the script run's id in the args). No agent RunContext: an "ask" is refused, never
-/// raised as an approval.
+/// log, with the script's member as the caller (via "script", the script run's id in the args).
+///
+/// An action whose rule is "ask" raises the approval an agent's call raises: a request in integration_asks, as the script's member, that the
+/// person answers in Needs you (once, always, keep asking; decline, never). Where an agent is answered "asked" and woken later, the
+/// script's call waits (<see cref="ScriptCaller.Waiting"/>): approved, the request is sent and the call returns its result; declined, the call
+/// fails with the person's note. A script's member is never told about a request (a tell would start the script).
+/// - The script run ends while its request waits: the request is withdrawn (recorded as cancelled), so it cannot be approved for a run that
+///   is gone. At the app's start every request a script run left waiting is withdrawn too (<see cref="WithdrawScriptAsks"/>): a run that
+///   starts again from the top asks again.
+/// - A Test run's changing call is not sent and not asked for; the result says a live run would ask (<see cref="ScriptApiResult.Asks"/>).
 /// </summary>
 public sealed partial class IntegrationService
 {
+    /// <summary>The person's answer to a script's request.</summary>
+    private sealed record ScriptAskAnswer(bool Approved, string? Note, Provenance.Actor Who);
+
+    /// <summary>The script calls that wait for the person, by their request's id. Under <see cref="_scriptAskGate"/> with the request's insert.</summary>
+    private readonly Dictionary<long, TaskCompletionSource<ScriptAskAnswer>> _scriptAsks = [];
+    private readonly Lock _scriptAskGate = new();
+
+    /// <summary>Why a request a script run left waiting is withdrawn.</summary>
+    public const string ScriptRunEnded = "the script run that asked ended", ScriptRunGone = "the app restarted, and the script run that asked is gone";
+
+    /// <summary>The waiting script call a request belongs to; null: none waits for it here.</summary>
+    private TaskCompletionSource<ScriptAskAnswer>? ScriptWaiter(long askId)
+    {
+        lock (_scriptAskGate) return _scriptAsks.GetValueOrDefault(askId);
+    }
+
+    /// <summary>Whether a request was made by a script's member ("Team/Member" names a member of kind script).</summary>
+    private bool IsScriptAsk(AskRow ask)
+    {
+        var slash = ask.Member.IndexOf('/');
+        return slash > 0 && Scalar("SELECT count(*) FROM members WHERE team_id = $t AND name = $n COLLATE NOCASE AND kind = 'script';",
+            ("$t", ask.TeamId), ("$n", ask.Member[(slash + 1)..])) > 0;
+    }
+
+    /// <summary>
+    /// Withdraws a script's waiting request: recorded as cancelled in the call log and removed, so it can no longer be answered. False when
+    /// it no longer waited (the person answered first).
+    /// </summary>
+    private bool WithdrawScriptAsk(AskRow ask, string why)
+    {
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        if (Exec(c, tx, "DELETE FROM integration_asks WHERE id = $id AND state = 'pending';", ("$id", ask.Id)) == 0) return false;
+        var slash = ask.Member.IndexOf('/');
+        Insert(ask.Integration, slash > 0 ? ask.Member[..slash] : null, ask.Member, null, ask.Args, "cancelled", why, null, new Provenance.Actor(ScriptVia, null), c, tx);
+        tx.Commit();
+        return true;
+    }
+
+    /// <summary>
+    /// At the app's start: every request a script run left waiting for the person is withdrawn (a host task's request is its own service's
+    /// to withdraw). The runs that asked are gone; one that starts again from the top asks again. Returns how many were withdrawn.
+    /// </summary>
+    public int WithdrawScriptAsks(string why = ScriptRunGone)
+    {
+        var withdrawn = 0;
+        foreach (var ask in Asks(null, pendingOnly: true))
+        {
+            if (ask.Integration.StartsWith("task:", StringComparison.Ordinal) || ScriptWaiter(ask.Id) is not null || !IsScriptAsk(ask)) continue;
+            if (WithdrawScriptAsk(ask, why)) withdrawn++;
+        }
+        return withdrawn;
+    }
+
+    /// <summary>
+    /// Raises the approval for a script's call of an "ask" action and waits for the person's answer. Returns who approved; throws
+    /// <see cref="ScriptApiRefusedException"/> when the person declined. When <paramref name="ct"/> ends first (the run ended) the request is withdrawn.
+    /// </summary>
+    private async Task<Provenance.Actor> AskForScriptAsync(ScriptCaller caller, ApiRecord api, ApiOp op, long teamId, string member, JsonObject args, CancellationToken ct)
+    {
+        var integration = "api:" + api.Name;
+        string[] askArgs = [op.Id, SecretScrubber.Scrub(args.ToJsonString())];
+        var run = caller.RunId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var reason = caller.Script is { Length: > 0 } script ? $"The script {Clip(script, 100)} calls it (script run {run})." : $"A script calls it (script run {run}).";
+        var waiter = new TaskCompletionSource<ScriptAskAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        long id;
+        // The request and its waiting call appear together: an answer always finds the call it is for.
+        lock (_scriptAskGate)
+        {
+            id = Scalar(
+                """
+                INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, action)
+                VALUES ($at, $i, $t, $m, $a, $r, 0, 0, $action) RETURNING id;
+                """,
+                ("$at", Now()), ("$i", integration), ("$t", teamId), ("$m", member), ("$a", JsonSerializer.Serialize(askArgs)), ("$r", reason), ("$action", op.Id));
+            _scriptAsks[id] = waiter;
+        }
+        var ask = new AskRow(id, "", integration, teamId, member, askArgs, reason, 0, 0, "pending", null, null, null, op.Id);
+        try
+        {
+            caller.Said?.Invoke($"{api.Name}'s {op.Id} waits for the person's approval in Needs you (request {id})");
+            ScriptAskAnswer answer;
+            using (caller.Waiting?.Invoke())
+            {
+                try { answer = await waiter.Task.WaitAsync(ct); }
+                catch (OperationCanceledException)
+                {
+                    // The run is over. Approved in the same instant: nothing is sent for a run that is gone, and the log says so.
+                    if (!WithdrawScriptAsk(ask, ScriptRunEnded) && waiter.Task is { IsCompletedSuccessfully: true, Result.Approved: true })
+                        Insert(integration, caller.Team, member, null, askArgs, "cancelled", "approved, but " + ScriptRunEnded + "; nothing was sent", null, new Provenance.Actor(ScriptVia, null));
+                    throw;
+                }
+            }
+            if (answer.Approved) return answer.Who;
+            throw new ScriptApiRefusedException($"declined: the person declined {api.Name}'s {op.Id} (request {id})" +
+                (string.IsNullOrWhiteSpace(answer.Note) ? "" : ": " + answer.Note.Trim()) + "; nothing was sent");
+        }
+        finally
+        {
+            lock (_scriptAskGate) _scriptAsks.Remove(id);
+        }
+    }
+
     /// <summary>The call log's "via" of a script's call.</summary>
     public const string ScriptVia = "script";
 
@@ -84,14 +208,23 @@ public sealed partial class IntegrationService
         ApiRequest request;
         try { request = PlanApiRequest(api, op, args ?? [], PathFillsOf(api)); }
         catch (ArgumentException e) { throw new ScriptApiRefusedException("refused: " + ApiScrub(e.Message, null)); }
+        // a Test run sends only what reads: anything else is described, not sent (and not logged or asked for: nothing happened)
+        if (caller.DryRun && request.Method != HttpMethod.Get)
+            return new ScriptApiResult(0, "text/plain", $"would {request.Method.Method} {request.Url.PathAndQuery}") { Sent = false, Asks = decision == Decisions.Ask };
+
+        Provenance.Actor? approvedBy = null;
         if (decision == Decisions.Ask)
         {
-            Record(Decisions.Ask, ruleText, null);
-            throw new ScriptApiRefusedException($"needs approval: allow {op.Id} for {teamName}");
+            Record("asked", ruleText, null);
+            approvedBy = await AskForScriptAsync(caller, api, op, teamId, member, args ?? [], ct);
+            // Approved. What is sent is checked again as it stands now: the API or the action may have changed while the request waited.
+            api = ApiRows(api.Name).FirstOrDefault() ?? throw new ScriptApiRefusedException($"refused: {api.Name} is no longer there");
+            op = ApiOps(api.Id).FirstOrDefault(o => o.Id == id && !o.Gone) ?? throw new ScriptApiRefusedException($"refused: {api.Name} has no action '{id}' any more");
+            if (op.Class == CommandClass.Credential)
+                throw new ScriptApiRefusedException($"refused: {api.Name}'s {op.Id} reveals or changes a sign-in and is never allowed");
+            try { request = PlanApiRequest(api, op, args ?? [], PathFillsOf(api)); }
+            catch (ArgumentException e) { throw new ScriptApiRefusedException("refused: " + ApiScrub(e.Message, null)); }
         }
-        // a Test run sends only what reads: anything else is described, not sent (and not logged: nothing happened)
-        if (caller.DryRun && request.Method != HttpMethod.Get)
-            return new ScriptApiResult(0, "text/plain", $"would {request.Method.Method} {request.Url.PathAndQuery}") { Sent = false };
 
         var (sign, view, refusal, refusedFor) = await ResolveSignInAsync(api, op, ct);
         if (refusal is not null)
@@ -100,7 +233,8 @@ public sealed partial class IntegrationService
             throw new ScriptApiRefusedException(refusal);
         }
         var result = await SendApiAsync(api, request, sign, view, teamId, ct);
-        Record(Decisions.Allow, ruleText, result.Output);
+        if (approvedBy is null) Record(Decisions.Allow, ruleText, result.Output);
+        else Insert("api:" + api.Name, teamName, member, null, callArgs, "approved", null, result.Output, approvedBy);
         var answer = result.Status is { } status
             ? new ScriptApiResult(status, result.Media ?? "", result.Body ?? "")
             : new ScriptApiResult(0, "", result.Text);

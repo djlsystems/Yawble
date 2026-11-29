@@ -144,7 +144,7 @@ public class AuditClassificationTests
         // for another team, one made from a file, and the answer to a Manager's proposal.
         "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete",
         "scripts.copy", "scripts.import", "scripts.proposalAnswer",
-        // Settings > Scripts: whether a script's tell may go to another team.
+        // Settings > Scripts: whether a script's tell may go to another team, and how many script runs go at once.
         "scripts.setAppSettings",
         // The code concierge: a message to it (a turn that edits the working files), a stop, an undo, and its agent.
         "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
@@ -193,7 +193,7 @@ public class AuditClassificationTests
     {
         "api.nuget.org", "registry.npmjs.org",
         // What a script run asks of its own gateway (Scripts/ScriptBus.cs, ScriptCalls.cs): not calls a person or a client makes.
-        "run.start", "saved.set", "call.poll", "integration.call", "hostTask.run",
+        "run.start", "saved.set", "call.poll", "integration.call", "hostTask.run", "heavyWork.begin", "heavyWork.end",
     };
 
     /// <summary>Every name the core's sources dispatch on: <c>"a.b" =&gt;</c> switch arms and <c>case "a.b":</c> labels.</summary>

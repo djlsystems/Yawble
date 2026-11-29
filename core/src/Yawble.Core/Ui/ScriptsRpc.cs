@@ -149,8 +149,8 @@ public sealed class ScriptsRpc
     /// by itself. A call of <see cref="WithThePersonsYes"/> by the Concierge or a paired program passes when it carries the
     /// person's yes to it (the actor's ApprovedBy).
     /// </summary>
-    /// <summary>Settings > Scripts: { tellOtherTeams } (whether a script's tell may go to another team).</summary>
-    private JsonObject AppSettings() => new() { ["tellOtherTeams"] = _store.TellOtherTeams() };
+    /// <summary>Settings > Scripts: { tellOtherTeams, runLimit } (whether a script's tell may go to another team; how many script runs go at once).</summary>
+    private JsonObject AppSettings() => new() { ["tellOtherTeams"] = _store.TellOtherTeams(), ["runLimit"] = _store.RunLimit() };
 
     private JsonObject SetAppSettings(JsonObject? p)
     {
@@ -158,6 +158,13 @@ public sealed class ScriptsRpc
         {
             if (p["tellOtherTeams"] is not JsonValue v || !v.TryGetValue<bool>(out var on)) throw new RpcException("bad_params", "tellOtherTeams is true or false");
             _store.SetTellOtherTeams(on);
+        }
+        if (p?["runLimit"] is not null)
+        {
+            if (OptLong(p, "runLimit") is not { } limit || limit is < ScriptStore.MinRunLimit or > ScriptStore.MaxRunLimit)
+                throw new RpcException("bad_params", $"runLimit is a whole number from {ScriptStore.MinRunLimit} to {ScriptStore.MaxRunLimit}");
+            _store.SetRunLimit((int)limit);
+            _runner.LimitChanged();
         }
         return AppSettings();
     }
