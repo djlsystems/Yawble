@@ -108,6 +108,8 @@ catch (DatabaseNewerException e)
 // The space of rows that pruning deleted is given back here, while nothing else has the database open and no run is
 // active: only when much of a large file is free, and only with a recent backup (made first when none is).
 DbCompaction.CompactIfDue(dbPath, backupService.EnsureRecent, line => Console.Error.WriteLine(line));
+// A folder in the data folder that this version does not use is moved, as it is, into the backups folder (never deleted).
+LeftoverDataFolder.MoveAside(options.DataDir!, log: line => Console.Error.WriteLine(line));
 // The agent CLIs are the person's own, found where they are installed, at every launch (no pinned version).
 Yawble.Core.Agents.ICliDetector clis = Yawble.Core.Agents.CliDetectorRegistry.ForThisHost();
 // The startup probe: say clearly, on stderr and in core.getInfo, what this host lacks (Linux: the AppArmor profile).

@@ -93,7 +93,8 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
 - Host tasks (`core/src/Yawble.Core/Tasks/`): definitions, approvals and `host_task_runs`. How to set up a project's
   release and deploy jobs as host tasks: [Release and deploy host tasks](host-tasks-release.md).
 - Backups: a daily automatic copy and on-demand backups in `<data>/backups/`; restore is staged and applied at the
-  next start.
+  next start. A folder in the data folder that the app does not use is moved at start, whole and unchanged, to
+  `<data>/backups/unused-<name>-<date>-<time>` (`Storage/LeftoverDataFolder.cs`); nothing in it is deleted.
 
 The app folder (`%LOCALAPPDATA%\Yawble`, `~/Library/Application Support/Yawble`, `~/.local/share/yawble`) holds
 `data/` (database, credentials fallback, logs, transcripts, backups), `teams/` (team repositories, member clones,
