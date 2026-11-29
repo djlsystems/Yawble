@@ -36,7 +36,8 @@ public sealed class RpcDispatcher(
     Integrations.NetworkAskService? networkAsks = null,
     Integrations.ToolAskService? toolAsks = null,
     Yawble.Core.Link.OrgSummaryService? orgSummary = null,
-    Integrations.FolderAskService? folderAsks = null)
+    Integrations.FolderAskService? folderAsks = null,
+    Uploads.UploadRpc? uploads = null)
 {
     /// <summary>
     /// A call as the person (or a cloud viewer) made it: run as <paramref name="actor"/>, so whatever it records carries
@@ -49,6 +50,9 @@ public sealed class RpcDispatcher(
         var names = audit?.Names(method, parameters);
         try
         {
+            // A file or long text sent in pieces is put into the call here, so the call runs and is recorded as if
+            // it had carried the content itself.
+            uploads?.Resolve(actor, method, parameters);
             var result = await DispatchAsync(method, parameters, ct).ConfigureAwait(false);
             audit?.Record(actor, method, parameters, "done", names);
             return result;
@@ -100,6 +104,8 @@ public sealed class RpcDispatcher(
             // Settings > Cloud Link, "Show members' code to cloud viewers" (the window only: link. is refused remotely).
             "link.setShowCode" => Task.FromResult<JsonNode?>(Then(() => Link().SetShowCode(parameters?["show"]?.GetValue<bool>() ?? true))),
             "runs.stop" => StopRunAsync(parameters, ct),
+            // A file on its way in, in pieces (Uploads/UploadRpc.cs).
+            _ when uploads is not null && Uploads.UploadRpc.Handles(method) => uploads.DispatchAsync(method, parameters, ct),
             // The cloud org dashboard's summary of this computer, and its live changes (Link/OrgSummaryService.cs).
             _ when orgSummary is not null && Yawble.Core.Link.OrgSummaryService.Handles(method) => orgSummary.DispatchAsync(method, parameters, ct),
             // The git on this computer: the check, and installing or updating it (Teams/GitRpc.cs).
