@@ -277,7 +277,7 @@ public sealed class LogTail : IDisposable
     {
         Volatile.Write(ref _tails, [.. tails]);
         var cloud = tails.Any(t => t.Via == Actor.Cloud);
-        if (cloud && _linkWatch is null) _linkWatch = _events.Subscribe(OnEventAsync);
+        if (cloud && _linkWatch is null) _linkWatch = _events.Subscribe(OnEventAsync, follows: _ => false); // the link's state only: no terminal output
         else if (!cloud && _linkWatch is not null) { _linkWatch.Dispose(); _linkWatch = null; }
 
         if (tails.Count > 0 && _poll is null && _readSince is not null)

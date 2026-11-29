@@ -74,7 +74,7 @@ public static class RemoteAccess
     internal static readonly IReadOnlyDictionary<string, Kind> Kinds = Table(
         reads:
         [
-            "app.overview", "app.version", "monitor.messages", "monitor.steps", "monitor.codeEvents",
+            "app.overview", "app.version", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
             "teams.list", "teams.agents", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Settings > Teams and Settings > Concierge as saved (saving them and Generate are changes).
             "teams.defaults", "concierge.defaults",

@@ -84,7 +84,7 @@ public sealed partial class BusEngine
 
     /// <summary>The name of the team whose deliverable this is; null when there is no such deliverable.</summary>
     public Task<string?> DeliverableTeamAsync(long correlation, CancellationToken ct = default) =>
-        WithGate(() => TeamOf(correlation) is { } id ? _store.Teams().FirstOrDefault(t => t.Id == id)?.Name : null, ct);
+        WithGate(() => TeamOf(correlation) is { } id ? _store.Team(id)?.Name : null, ct);
 
     /// <summary>The expiry warnings in force for a team's deliverables, by deliverable (the Needs-you line on the question).</summary>
     public Task<IReadOnlyDictionary<long, DeliverableExpiryWarning>> ExpiryWarningsAsync(string team, CancellationToken ct = default) =>

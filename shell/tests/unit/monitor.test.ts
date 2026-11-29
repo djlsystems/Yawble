@@ -259,6 +259,41 @@ describe('the Monitor view', () => {
     expect(w.findAll('[data-test=monitor-row] [data-test=member-avatar]').map((a) => a.attributes('data-state'))).toEqual(['decision', 'idle']);
     w.unmount();
   });
+  it('reads every team\'s members in one call, and asks for each team\'s cards only when the core does not answer it', async () => {
+    const overview = { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }, { id: 2, name: 'billing', repoPath: null, members: 1, running: 0, queued: 0 }] };
+    const card = (id: number, team: string, attention: string | null) => ({ member: { id, teamId: id, team, name: 'Manager', role: 'manager', cli: 'claude' }, state: 'idle', attention, queuedInstructions: 0, statusLine: null });
+    const run = async (knowsSnapshot: boolean) => {
+      const calls: string[] = [];
+      const api = {
+        call: async (method: string) => {
+          calls.push(method);
+          if (method === 'app.overview') return overview;
+          if (method === 'monitor.snapshot' && knowsSnapshot) return [{ id: 2, name: 'billing', members: [card(2, 'billing', null)] }, { id: 1, name: 'payments', members: [card(1, 'payments', 'decision')] }];
+          if (method === 'teams.agents') return [card(1, 'payments', 'decision')];
+          if (method === 'monitor.messages') return { end: 0, messages: [] };
+          if (method === 'monitor.steps') return { end: 0, pending: false, steps: [] };
+          throw new Error(method);
+        },
+        onEvent: () => () => {},
+      } as unknown as YawbleApi;
+      const w = mount(MonitorView, { props: { api, pollMs: 20 } });
+      for (let i = 0; i < 5; i++) await flushPromises();
+      await new Promise((r) => setTimeout(r, 90));
+      for (let i = 0; i < 5; i++) await flushPromises();
+      const counts = w.get('[data-test=monitor-counts]').text();
+      w.unmount();
+      return { calls, counts };
+    };
+    const one = await run(true);
+    expect(one.counts).toContain('1 need you');
+    expect(one.calls.filter((m) => m === 'monitor.snapshot').length).toBeGreaterThan(1);
+    expect(one.calls).not.toContain('teams.agents');
+    // A core that does not know the call: asked once, then each team's cards on every read.
+    const each = await run(false);
+    expect(each.counts).toContain('2 need you');
+    expect(each.calls.filter((m) => m === 'monitor.snapshot')).toHaveLength(1);
+    expect(each.calls.filter((m) => m === 'teams.agents').length).toBeGreaterThanOrEqual(4);
+  });
   it('an activity row\'s face follows its member\'s state: running turns, idle when the member is unknown', async () => {
     const state = 'running';
     const api = {

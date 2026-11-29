@@ -29,12 +29,15 @@ public sealed partial class BusStore
             ("$c", correlation)) > 0;
 
     /// <summary>The deliverable a retro item is for, when this message is one (its payload's retroOf); null otherwise.</summary>
-    public static long? RetroOf(Message m)
+    public static long? RetroOf(Message m) => RetroOf(m.Type, m.Payload);
+
+    /// <summary><see cref="RetroOf(Message)"/> from a message's type and payload.</summary>
+    public static long? RetroOf(string type, string payload)
     {
-        if (!m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal) || !m.Payload.Contains("\"retroOf\"", StringComparison.Ordinal)) return null;
+        if (!type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal) || !payload.Contains("\"retroOf\"", StringComparison.Ordinal)) return null;
         try
         {
-            using var doc = System.Text.Json.JsonDocument.Parse(m.Payload);
+            using var doc = System.Text.Json.JsonDocument.Parse(payload);
             return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("retroOf", out var v) && v.TryGetInt64(out var id) ? id : null;
         }
         catch (System.Text.Json.JsonException) { return null; }

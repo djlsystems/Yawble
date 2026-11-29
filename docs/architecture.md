@@ -46,6 +46,9 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   secret. It starts the core, relays the renderer's calls, forwards the core's pushes and draws windows.
 - **Transport.** A named pipe `\\.\pipe\yawble-<random>` with `CurrentUserOnly` on Windows; a unix socket in a fresh
   0700 folder (socket 0600) on macOS and Linux. No TCP.
+- **Pushes.** The core sends each event to every connection, except what a terminal prints (`terminal.output`): that
+  goes only to a connection that attached to the terminal's channel (`terminal.attach`), until it says
+  `terminal.detach` or closes. The shell passes it on only to the windows that show that terminal.
 - **Frames.** `[u32 big-endian length][u8 kind][payload]`; kind 1 is JSON, kind 2 carries terminal bytes.
 - **Auth.** The shell starts the core with a 256-bit token in `YAWBLE_IPC_TOKEN`. The first request on every
   connection must be `auth` with that token, or the core closes the connection. The core removes the variable from

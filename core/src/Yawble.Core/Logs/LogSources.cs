@@ -24,11 +24,13 @@ public sealed record LogPrune(string Table, string TimeColumn, int? DefaultDays,
 /// @memberId. <paramref name="Prune"/> null: kept, because <paramref name="KeptBecause"/>. <paramref name="AppWhere"/>: the
 /// rows about no team and no member (the app filter); null: the source has none to offer. <paramref name="LevelSql"/>:
 /// each row's level (<see cref="LogLevels"/>), for the Level filter and the rows' "level"; null: the source has no levels.
+/// <paramref name="ReadsInSpans"/>: a page newest first is read one stretch of time after another (the last day first),
+/// for a source that gathers several tables and so has no index of its own to read its newest rows from.
 /// </summary>
 public sealed record LogSource(
     string Id, string Title, string Group, string About, string From, string RowId, string Time,
     IReadOnlyList<LogColumn> Columns, string? TeamWhere, string? MemberWhere, LogPrune? Prune, string? KeptBecause = null,
-    string? AppWhere = null, string? LevelSql = null);
+    string? AppWhere = null, string? LevelSql = null, bool ReadsInSpans = false);
 
 /// <summary>Every log the app keeps in its database, and the combined view of a member's activity across them.</summary>
 public static class LogSources
@@ -60,7 +62,8 @@ public static class LogSources
             "it is read from the other logs; prune each of them instead",
             AppWhere: $"t.member = '{Provenance.AuditLog.AppKey}'",
             // The level logs.tail gives the same entry (LogLevels.OfActivity).
-            LevelSql: "yawble_log_level(t.source, t.event, t.details)"),
+            LevelSql: "yawble_log_level(t.source, t.event, t.details)",
+            ReadsInSpans: true),
 
         new("audit", "Audit", "Accountability",
             "Every change made from the window, a Cloud Link viewer, the Concierge or a paired program: who, how, which call, what it was about, and whether it worked. Never a key, a token or a message.",

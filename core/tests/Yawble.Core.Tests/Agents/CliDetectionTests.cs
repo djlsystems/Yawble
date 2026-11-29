@@ -531,4 +531,19 @@ public class CliDetectionTests
         Assert.All(f.Probes, p => Assert.Contains("grok", p.FileName));
         Assert.Null(await registry.DetectOneAsync("nobody", Ct));
     }
+
+    [Fact]
+    public void AHostCliPath_ProbesOnlyThatCli()
+    {
+        var f = new FakeHost(TargetOs.Linux, "/home/u").OnPath("/usr/bin");
+        f.File("/usr/bin/claude", FakeHost.Elf).File("/usr/bin/grok", FakeHost.Elf).File("/usr/bin/codex", FakeHost.Elf);
+        var registry = new CliDetectorRegistry(CliDetectorRegistry.Default, f.Host);
+
+        Assert.Equal("/usr/bin/grok", HostCli.Path(registry, "grok"));
+
+        Assert.NotEmpty(f.Probes);
+        Assert.All(f.Probes, p => Assert.Contains("grok", p.FileName));
+        Assert.Null(HostCli.Path(registry, "copilot")); // not installed
+        Assert.Null(HostCli.Path(registry, "nobody"));
+    }
 }

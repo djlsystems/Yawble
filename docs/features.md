@@ -716,8 +716,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     - Fields are `key=value` pairs with the ids the line is about: `level`, `area` (`teams`, `bus`, `lease`, `grok`,
       `logs`, `link`, `doctor`...) and, where known, `team`, `member`, `deliverable`, `run`, `scriptRun`, `trigger`, `step`, `action`,
       `integration`, `status`, `ms` and `attempt`. A value with a space in it is in double quotes.
-    - At start-up one line says how many clones were fetched and how many were behind ("start-up fetch-back: fetched 23
-      clones, 7 behind"). After that, a clone gets a line only when its state changes. A branch whose work does not merge
+    - At start-up one line says how many clones were fetched, how many were behind and, when there are any, how many
+      had nothing new and were not fetched ("start-up fetch-back: fetched 3 clones, 1 behind, 20 unchanged"). The
+      clones of archived teams are not counted: they are checked and fetched before the member's next run. After that, a clone gets a line only when its state changes. A branch whose work does not merge
       cleanly is a warning. A failed push names the branch, git's exit code and the remote. A failed periodic check
       names the check and the error. When the Cloud Link connection ends, the line gives the exception, how long the
       connection lasted, which connection it was and the delay before the next one.
@@ -729,7 +730,7 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   column and a **Level** filter: every level but debug (the default), one level, or all of them, debug included
   (`logs.query` `level`: `default`, `error`, `warning`, `info`, `debug` or `all`). An All activity entry has the level
   the live tail gives it: a team message by its type (failed is an error; blocked and a decision asked are warnings),
-  a run by how it ended, any other by what it says. The other logs have no levels and no Level filter. Every column sorts either way. Pages load as the table scrolls; a row opens to show every field.
+  a run by how it ended, any other by what it says. The other logs have no levels and no Level filter. Every column sorts either way. Pages load as the table scrolls; a row opens to show every field. The line above the table says how many entries match and how many are shown; a list longer than 10,000 entries says `10,000+`, and its exact length once its end is shown.
 - **Prune…** deletes a log's entries older than a chosen age, or all of them. It first says how many entries and files
   go, their date range, and what is lost, and deletes only after **Delete**. Approvals still waiting for an answer are
   never pruned, and an answered one is kept by when it was answered. Pruning Approvals also removes answered host tool
