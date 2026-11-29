@@ -529,7 +529,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         var held = _store.HeldTeams();
         TidyLease(_store.Clock.GetUtcNow());
         var members = _store.TeamMembers(teamId);
-        var asking = members.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(members[0].Team);
+        var asking = members.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(_store, members[0].Team);
         return members.Select(m =>
         {
             var position = RunScheduler.PositionOf(queue, q => q.MemberId == m.Id);
@@ -557,8 +557,8 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// the question (another deliverable, or the Manager declaring) would replace "needs decision" while the person still
     /// owes the answer; the open question wins until it is answered.
     /// </summary>
-    private Dictionary<string, Message> OpenDecisionByMember(string team) =>
-        _store.OpenDecisions(team).GroupBy(m => m.Source, StringComparer.OrdinalIgnoreCase)
+    private static Dictionary<string, Message> OpenDecisionByMember(BusStore store, string team) =>
+        store.OpenDecisions(team).GroupBy(m => m.Source, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.MaxBy(m => m.Seq)!, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>True when nothing is running, queued, undelivered or unpumped. For tests and the UI's "idle".</summary>

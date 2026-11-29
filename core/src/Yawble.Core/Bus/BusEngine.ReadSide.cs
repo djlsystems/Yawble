@@ -20,15 +20,20 @@ public sealed partial class BusEngine
     /// <param name="Sessions">The members that hold an interactive session.</param>
     /// <param name="SessionWaiters">The members whose interactive session waits for a slot.</param>
     /// <param name="LeaseWaits">Each active run's waits in the lease's queue, by run id (a run that never waited has no entry).</param>
+    /// <param name="HeavyAtOnce">app.heavyWorkAtOnce as the lease last read it.</param>
     private sealed record EngineView(
         IReadOnlyList<RunContext> Runs,
         IReadOnlySet<long> Sessions,
         IReadOnlySet<long> SessionWaiters,
         IReadOnlyList<LeaseHold> LeaseHolders,
         IReadOnlyList<LeaseHold> LeaseQueue,
-        IReadOnlyDictionary<long, LeaseWait[]> LeaseWaits)
+        IReadOnlyDictionary<long, LeaseWait[]> LeaseWaits,
+        int HeavyAtOnce)
     {
-        public static readonly EngineView Empty = new([], new HashSet<long>(), new HashSet<long>(), [], [], new Dictionary<long, LeaseWait[]>());
+        public static readonly EngineView Empty = new([], new HashSet<long>(), new HashSet<long>(), [], [], new Dictionary<long, LeaseWait[]>(), 1);
+
+        /// <summary>Nothing runs, no session is open or waits, and nobody holds or waits for the lease.</summary>
+        public bool Idle => Runs.Count == 0 && Sessions.Count == 0 && SessionWaiters.Count == 0 && LeaseHolders.Count == 0 && LeaseQueue.Count == 0;
 
         /// <summary>The member holds or waits for an interactive session.</summary>
         public bool HasSession(long memberId) => Sessions.Contains(memberId) || SessionWaiters.Contains(memberId);
@@ -47,8 +52,9 @@ public sealed partial class BusEngine
     /// <summary>The engine's state now. Under the gate. A few small copies, no statement.</summary>
     private EngineView BuildView()
     {
+        var heavy = Math.Max(1, _heavyAtOnce); // the lease's own cached reading; 0 before its first
         if (_active.Count == 0 && _sessions.Count == 0 && _sessionWaiters.Count == 0 && _leaseHolders.Count == 0 && _leaseQueue.Count == 0)
-            return EngineView.Empty;
+            return _view is { Idle: true } same && same.HeavyAtOnce == heavy ? same : EngineView.Empty with { HeavyAtOnce = heavy };
         var waits = new Dictionary<long, LeaseWait[]>();
         if (_active.Count > 0)
             foreach (var g in _leaseHistory.Where(u => _active.ContainsKey(u.RunId)).GroupBy(u => u.RunId))
@@ -59,7 +65,8 @@ public sealed partial class BusEngine
             _sessionWaiters.Values.Select(w => w.Member.Id).ToHashSet(),
             [.. _leaseHolders],
             [.. _leaseQueue],
-            waits);
+            waits,
+            heavy);
     }
 
     /// <summary>
@@ -70,6 +77,27 @@ public sealed partial class BusEngine
     {
         try { _view = BuildView(); }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>
+    /// The engine's state for a screen's read: as it is now when the gate comes free within
+    /// <see cref="BusOptions.ScreenGateWait"/> (taken under the gate, which is let go at once), else as it was at the
+    /// gate's last release. <paramref name="tidyLease"/>: see <see cref="ReadAsync"/>.
+    /// </summary>
+    private async Task<EngineView> ViewAsync(bool tidyLease, CancellationToken ct)
+    {
+        if (await _gate.WaitAsync(_options.ScreenGateWait, ct))
+        {
+            try
+            {
+                if (tidyLease) TidyLease(_store.Clock.GetUtcNow());
+            }
+            finally
+            {
+                ReleaseGate(); // publishes the state as it is now
+            }
+        }
+        return _view;
     }
 
     /// <summary>
@@ -84,26 +112,12 @@ public sealed partial class BusEngine
     private async Task<T> ReadAsync<T>(Func<BusStore, EngineView, T> read, CancellationToken ct, bool tidyLease = false,
         [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
-        if (await _gate.WaitAsync(_options.ScreenGateWait, ct))
-        {
-            try
-            {
-                if (tidyLease) TidyLease(_store.Clock.GetUtcNow());
-            }
-            finally
-            {
-                ReleaseGate(); // publishes the state as it is now
-            }
-        }
+        // The view first: the rows read after it are never older than it.
+        var view = await ViewAsync(tidyLease, ct);
         await _readGate.WaitAsync(ct);
         try
         {
-            if (_store.Reader(Log) is { } reader)
-            {
-                // The view first: the rows read after it are never older than it.
-                var view = _view;
-                return reader.InTransaction(() => read(reader, view));
-            }
+            if (_store.Reader(Log) is { } reader) return reader.InTransaction(() => read(reader, view));
         }
         finally
         {

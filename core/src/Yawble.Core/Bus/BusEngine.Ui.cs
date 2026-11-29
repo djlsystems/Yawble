@@ -180,98 +180,113 @@ public sealed partial class BusEngine
             return _store.MemberRows(memberId: memberId).Single();
         }), ct);
 
+    /// <summary>The team list, under the gate: what the tools, the Concierge and every change look a team up in.</summary>
     public async Task<IReadOnlyList<TeamSummary>> TeamsAsync(CancellationToken ct = default) =>
-        (await TeamsOverviewAsync(ct)).Teams;
+        (await WithGate(() => TeamsOverview(_store, BuildView()), ct)).Teams;
 
     /// <summary>
-    /// Every team's summary and every team's open questions (by team name; a team with none has no entry), read in one
-    /// gate entry from one open-questions statement however many teams there are.
+    /// Every team's summary and every team's open questions (by team name; a team with none has no entry), from one
+    /// open-questions statement however many teams there are. A screen's read (app.overview): it runs without the gate.
     /// </summary>
-    public Task<TeamsOverview> TeamsOverviewAsync(CancellationToken ct = default) =>
-        WithGate(() =>
+    public Task<TeamsOverview> TeamsOverviewAsync(CancellationToken ct = default) => ReadAsync(TeamsOverview, ct);
+
+    private static TeamsOverview TeamsOverview(BusStore store, EngineView view)
+    {
+        var queue = store.Queue();
+        var members = store.MemberRows();
+        var open = store.OpenDecisionsByTeam();
+        // A script is a member too (it runs and queues like one), but it is not an agent: it is counted apart.
+        var scripts = store.ScriptMemberIds();
+        var teams = store.Teams().Select(t =>
         {
-            var queue = _store.Queue();
-            var members = _store.MemberRows();
-            var open = _store.OpenDecisionsByTeam();
-            // A script is a member too (it runs and queues like one), but it is not an agent: it is counted apart.
-            var scripts = _store.ScriptMemberIds();
-            var teams = _store.Teams().Select(t =>
-            {
-                var mine = members.Where(m => m.TeamId == t.Id).ToList();
-                var ids = mine.Select(m => m.Id).ToHashSet();
-                // The member cards' rule: a member with an open needs_decision waits on the person.
-                var asking = open.GetValueOrDefault(t.Name)?.Select(m => m.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var waiting = asking is null ? 0 : mine.Count(m => asking.Contains($"{m.Team}/{m.Name}"));
-                var scriptCount = ids.Count(scripts.Contains);
-                return new TeamSummary(t.Id, t.Name, t.RepoPath, ids.Count - scriptCount,
-                    // An interactive session holds a run slot, so it counts as running.
-                    _active.Values.Count(a => ids.Contains(a.Context.Member.Id)) + _sessions.Keys.Count(ids.Contains),
-                    queue.Count(q => ids.Contains(q.MemberId)), t.Paused, t.Archived, t.DeliverableExpiryDays ?? DefaultDeliverableExpiryDays, waiting, scriptCount);
-            }).ToArray();
-            return new TeamsOverview(teams, open);
-        }, ct);
+            var mine = members.Where(m => m.TeamId == t.Id).ToList();
+            var ids = mine.Select(m => m.Id).ToHashSet();
+            // The member cards' rule: a member with an open needs_decision waits on the person.
+            var asking = open.GetValueOrDefault(t.Name)?.Select(m => m.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var waiting = asking is null ? 0 : mine.Count(m => asking.Contains($"{m.Team}/{m.Name}"));
+            var scriptCount = ids.Count(scripts.Contains);
+            return new TeamSummary(t.Id, t.Name, t.RepoPath, ids.Count - scriptCount,
+                // An interactive session holds a run slot, so it counts as running.
+                view.Runs.Count(r => ids.Contains(r.Member.Id)) + view.Sessions.Count(ids.Contains),
+                queue.Count(q => ids.Contains(q.MemberId)), t.Paused, t.Archived, t.DeliverableExpiryDays ?? DefaultDeliverableExpiryDays, waiting, scriptCount);
+        }).ToArray();
+        return new TeamsOverview(teams, open);
+    }
 
     /// <summary>The members that are a script's, every team's: counted as scripts, never as agents.</summary>
     public Task<IReadOnlySet<long>> ScriptMemberIdsAsync(CancellationToken ct = default) => WithGate(() => _store.ScriptMemberIds(), ct);
 
-    public Task<RunSlots> RunSlotsAsync(CancellationToken ct = default) =>
-        WithGate(() =>
-        {
-            var scripts = _active.Count == 0 ? 0 : _active.Values.Count(a => _store.ScriptMemberIds().Contains(a.Context.Member.Id));
-            return new RunSlots(SlotsInUse, _options.MaxConcurrentAgents(), _store.Queue().Count, scripts);
-        }, ct);
+    /// <summary>The run slots, under the gate (the tools, the Concierge, the Cloud Link's summary).</summary>
+    public Task<RunSlots> RunSlotsAsync(CancellationToken ct = default) => WithGate(() => RunSlots(_store, BuildView()), ct);
 
+    /// <summary>The run slots for a screen (app.overview): read without the gate.</summary>
+    public Task<RunSlots> RunSlotsForScreenAsync(CancellationToken ct = default) => ReadAsync(RunSlots, ct);
+
+    private RunSlots RunSlots(BusStore store, EngineView view)
+    {
+        var scripts = view.Runs.Count == 0 ? 0 : view.Runs.Count(r => store.ScriptMemberIds().Contains(r.Member.Id));
+        // An interactive session holds a slot as a run does.
+        return new RunSlots(view.Runs.Count + view.Sessions.Count, _options.MaxConcurrentAgents(), store.Queue().Count, scripts);
+    }
+
+    /// <summary>A team's member cards, under the gate: what the tools, the Concierge and every change look a member up in.</summary>
     public Task<IReadOnlyList<AgentCard>> AgentCardsAsync(long teamId, CancellationToken ct = default) =>
         WithGate(() =>
         {
             TidyLease(_store.Clock.GetUtcNow());
-            return CardsOf(teamId, _store.Queue(), _store.Pending(started: false), _store.HeldTeams());
+            return CardsOf(_store, BuildView(), teamId, _store.Queue(), _store.Pending(started: false), _store.HeldTeams());
         }, ct);
+
+    /// <summary>A team's member cards for a screen (teams.agents, polled every second): read without the gate.</summary>
+    public Task<IReadOnlyList<AgentCard>> AgentCardsForScreenAsync(long teamId, CancellationToken ct = default) =>
+        ReadAsync((store, view) => CardsOf(store, view, teamId, store.Queue(), store.Pending(started: false), store.HeldTeams()), ct, tidyLease: true);
 
     /// <summary>
-    /// monitor.snapshot's read: every team with its members' cards and its members' latest reports, in one gate entry.
-    /// The run queue, the work not started and the paused teams are read once for all the teams.
+    /// monitor.snapshot's read: every team with its members' cards and its members' latest reports, in one read without
+    /// the gate. The run queue, the work not started and the paused teams are read once for all the teams.
     /// </summary>
     public Task<IReadOnlyList<MonitorTeam>> MonitorSnapshotAsync(CancellationToken ct = default) =>
-        WithGate<IReadOnlyList<MonitorTeam>>(() =>
+        ReadAsync<IReadOnlyList<MonitorTeam>>((store, view) =>
         {
-            TidyLease(_store.Clock.GetUtcNow());
-            var queue = _store.Queue();
-            var unstarted = _store.Pending(started: false);
-            var held = _store.HeldTeams();
-            return _store.Teams().Select(t => new MonitorTeam(t.Id, t.Name, CardsOf(t.Id, queue, unstarted, held), _store.LatestReports(t.Name))).ToArray();
-        }, ct);
+            var queue = store.Queue();
+            var unstarted = store.Pending(started: false);
+            var held = store.HeldTeams();
+            return store.Teams().Select(t => new MonitorTeam(t.Id, t.Name, CardsOf(store, view, t.Id, queue, unstarted, held), store.LatestReports(t.Name))).ToArray();
+        }, ct, tidyLease: true);
 
-    /// <summary>A team's member cards from what the caller read once (the run queue, the work not started, the paused teams). Under the gate.</summary>
-    private IReadOnlyList<AgentCard> CardsOf(long teamId, IReadOnlyList<BusStore.QueueRow> queue, IReadOnlyList<BusStore.PendingRow> unstarted, IReadOnlySet<long> held)
+    /// <summary>
+    /// A team's member cards from what the caller read once (the run queue, the work not started, the paused teams), from
+    /// the store and the engine's state given: the bus store and the state now under the gate, or a screen's reader and view.
+    /// </summary>
+    private IReadOnlyList<AgentCard> CardsOf(BusStore store, EngineView view, long teamId, IReadOnlyList<BusStore.QueueRow> queue, IReadOnlyList<BusStore.PendingRow> unstarted, IReadOnlySet<long> held)
     {
-        var rows = _store.MemberRows(teamId);
-        var lastRuns = _store.LastRuns(teamId);
+        var rows = store.MemberRows(teamId);
+        var lastRuns = store.LastRuns(teamId);
         // A member with an open needs_decision shows "Waiting on you" (and the decision's id), whatever it said after.
-        var asking = rows.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(rows[0].Team);
+        var asking = rows.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(store, rows[0].Team);
         return rows.Select(m =>
         {
-            var lease = LeaseOf(m.Id);
-            var active = _active.Values.FirstOrDefault(a => a.Context.Member.Id == m.Id);
+            var lease = LeaseOf(m.Id, view.LeaseHolders, view.LeaseQueue);
+            var active = view.Runs.FirstOrDefault(r => r.Member.Id == m.Id);
             var position = RunScheduler.PositionOf(queue, q => q.MemberId == m.Id);
             var qualified = $"{m.Team}/{m.Name}";
             var last = lastRuns.GetValueOrDefault(m.Id);
             var decision = asking.GetValueOrDefault(qualified);
             var mine = unstarted.Where(p => string.Equals(p.Subscriber, qualified, StringComparison.OrdinalIgnoreCase)).ToList();
-            var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held, LiveRuns);
+            var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held, view.Runs);
             return new AgentCard(m,
                 // A live interactive session holds a slot: the card shows it running (and Stop ends it).
                 // Work not started and not in the run queue says why (waits-for-run, held, pending), as WaitOf does.
-                active is not null || _sessions.ContainsKey(m.Id) ? "running" : position is not null ? WaitStates.Queued : waitState ?? "idle",
+                active is not null || view.Sessions.Contains(m.Id) ? "running" : position is not null ? WaitStates.Queued : waitState ?? "idle",
                 position, queue.Count,
                 mine.Count,
                 decision is not null ? WaitingLine(decision) : _statusLines.GetValueOrDefault(m.Id),
-                active?.Context.RunId,
+                active?.RunId,
                 active is null ? null : last?.StartedAt,
                 last?.State, last?.Reason,
                 lease?.State, lease?.What, lease?.Position,
-                HasSession(m.Id), last?.FailureClass, decision?.Seq, waitState, waitsFor,
-                AgentCard.DeliverablesOf(active?.Context.Items));
+                view.HasSession(m.Id), last?.FailureClass, decision?.Seq, waitState, waitsFor,
+                AgentCard.DeliverablesOf(active?.Items));
         }).ToArray();
     }
 

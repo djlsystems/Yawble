@@ -319,7 +319,7 @@ public sealed class UiRpc(
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
         return new JsonObject
         {
-            ["slots"] = S(await bus.RunSlotsAsync(ct)),
+            ["slots"] = S(await bus.RunSlotsForScreenAsync(ct)),
             // The heavy-work lease: who holds it for what since when, and who waits (the Monitor's "Heavy work" line).
             ["heavy"] = S(await bus.LeaseSnapshotAsync(ct)),
             ["teams"] = S(teams),
@@ -450,7 +450,7 @@ public sealed class UiRpc(
 
     private async Task<JsonNode?> AgentsAsync(long teamId, CancellationToken ct)
     {
-        var cards = await bus.AgentCardsAsync(teamId, ct);
+        var cards = await bus.AgentCardsForScreenAsync(teamId, ct);
         var everyone = await bus.AllMemberRowsAsync(ct);
         var team = cards.FirstOrDefault()?.Member.Team;
         // A card carries its member's open question (DecisionId): who is asking needs no second read of the questions.

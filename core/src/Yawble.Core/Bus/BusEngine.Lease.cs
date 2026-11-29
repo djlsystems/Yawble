@@ -386,13 +386,15 @@ public sealed partial class BusEngine
         if (_leaseHolders.Any(h => h.Run.RunId == runId) || _leaseQueue.Any(q => q.Run.RunId == runId)) TidyLease(_store.Clock.GetUtcNow());
     }
 
-    /// <summary>The holders and the queue, for the Monitor, the member cards, system_status and the Cloud Link.</summary>
-    public Task<LeaseSnapshot> LeaseSnapshotAsync(CancellationToken ct = default) =>
-        WithGate(() =>
-        {
-            TidyLease(_store.Clock.GetUtcNow());
-            return LeaseSnapshot();
-        }, ct);
+    /// <summary>
+    /// The holders and the queue, for the screens (app.overview's "Heavy work" line). The lease lives in memory: this
+    /// is the engine's view of it, taken as a screen's read takes it, and no statement runs.
+    /// </summary>
+    public async Task<LeaseSnapshot> LeaseSnapshotAsync(CancellationToken ct = default)
+    {
+        var view = await ViewAsync(tidyLease: true, ct);
+        return LeaseSnapshot(view.HeavyAtOnce, view.LeaseHolders, view.LeaseQueue);
+    }
 
     /// <summary>One line for system_status: "free" or who holds it and how many wait.</summary>
     public Task<string> LeaseStatusTextAsync(CancellationToken ct = default) =>
@@ -403,12 +405,12 @@ public sealed partial class BusEngine
             return LeaseStatusText(now);
         }, ct);
 
-    private LeaseSnapshot LeaseSnapshot()
+    private static LeaseSnapshot LeaseSnapshot(int limit, IReadOnlyList<LeaseHold> holders, IReadOnlyList<LeaseHold> queue)
     {
         static string Iso(DateTimeOffset t) => t.ToString("O", CultureInfo.InvariantCulture);
-        return new LeaseSnapshot(HeavyAtOnce,
-            [.. _leaseHolders.Select(h => new LeaseEntry(h.Run.Member.Team, h.Run.Member.Name, h.What, Iso(h.Since)))],
-            [.. _leaseQueue.Select((q, i) => new LeaseEntry(q.Run.Member.Team, q.Run.Member.Name, q.What, Iso(q.Since), i + 1))]);
+        return new LeaseSnapshot(limit,
+            [.. holders.Select(h => new LeaseEntry(h.Run.Member.Team, h.Run.Member.Name, h.What, Iso(h.Since)))],
+            [.. queue.Select((q, i) => new LeaseEntry(q.Run.Member.Team, q.Run.Member.Name, q.What, Iso(q.Since), i + 1))]);
     }
 
     /// <summary>"holding" / "waiting" for a member's card (null: neither), with what for and the queue position.</summary>

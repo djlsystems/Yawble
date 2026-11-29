@@ -10,8 +10,8 @@ namespace Yawble.Core.Tests.Bus;
 /// a short hold shows the state that hold leaves. And the store's
 /// reader, the read-only connection those reads use: it sees what is committed, refuses writes, counts its statements
 /// on the store it reads beside, and closes with it. Fakes only: a temp database, a fake clock, and an engine that is
-/// never started. The gate is held by a pump pass that stops inside the app.heavyWorkAtOnce setting's read, which the
-/// pass makes under the gate.
+/// never started. The gate is held by a call that stops inside the app.maxConcurrentAgents setting's read, which the
+/// run slots' read under the gate and a pump pass with a member queued both make while they hold it.
 /// </summary>
 public class ScreenReadsTests
 {
@@ -21,7 +21,7 @@ public class ScreenReadsTests
     private sealed class Rig : IAsyncDisposable
     {
         private readonly ManualResetEventSlim _inside = new(), _let = new();
-        private volatile bool _block;
+        private int _block;
 
         public TempDb Db { get; } = new();
         public DeliverableExpiryTests.ManualClock Clock { get; } = new(Start);
@@ -38,14 +38,15 @@ public class ScreenReadsTests
             {
                 IdleOffer = false,
                 ScreenGateWait = screenGateWait ?? new BusOptions().ScreenGateWait,
-                HeavyWorkAtOnce = () =>
+                MaxConcurrentAgents = () =>
                 {
-                    if (rig._block)
+                    // Only the holder stops here: a screen's read of the setting afterwards goes through.
+                    if (Interlocked.Exchange(ref rig._block, 0) == 1)
                     {
                         rig._inside.Set();
                         rig._let.Wait(Ct);
                     }
-                    return 1;
+                    return 4;
                 },
             });
             await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
@@ -61,12 +62,12 @@ public class ScreenReadsTests
         }
 
         /// <summary>
-        /// Runs <paramref name="reads"/> while a pump pass holds the gate, then lets the pass end. A read that waits for
+        /// Runs <paramref name="reads"/> while a call holds the gate, then lets the call end. A read that waits for
         /// the gate never returns inside <paramref name="reads"/>: its own wait there fails the test.
         /// </summary>
         public async Task WhileTheGateIsHeld(Func<Task> reads)
         {
-            var holder = HoldTheGate();
+            var holder = HoldTheGate(() => Engine.RunSlotsAsync(Ct));
             try
             {
                 await reads();
@@ -79,20 +80,16 @@ public class ScreenReadsTests
             await holder;
         }
 
-        /// <summary>A pump pass that holds the gate at its first step until <see cref="LetTheGateGo"/>, then does its work.</summary>
-        public Task HoldTheGate()
+        /// <summary>Starts <paramref name="call"/>, which holds the gate where it reads the setting until <see cref="LetTheGateGo"/>.</summary>
+        public Task HoldTheGate(Func<Task> call)
         {
-            _block = true;
-            var holder = Task.Run(() => Engine.PumpPassAsync(Ct), Ct);
-            Assert.True(_inside.Wait(Wait.DefaultTimeout, Ct), "the pump pass never took the gate");
+            Interlocked.Exchange(ref _block, 1);
+            var holder = Task.Run(call, Ct);
+            Assert.True(_inside.Wait(Wait.DefaultTimeout, Ct), "the call never took the gate");
             return holder;
         }
 
-        public void LetTheGateGo()
-        {
-            _block = false;
-            _let.Set();
-        }
+        public void LetTheGateGo() => _let.Set();
 
         public async ValueTask DisposeAsync()
         {
@@ -105,10 +102,68 @@ public class ScreenReadsTests
     /// <summary>The read's answer; fails when the read is still waiting after the tests' usual wait.</summary>
     private static Task<T> Answer<T>(Task<T> read) => read.WaitAsync(Wait.DefaultTimeout, Ct);
 
+    /// <summary>A screen's read gives up the gate after this long: the held-gate tests wait no longer than they must.</summary>
+    private static readonly TimeSpan ShortWait = TimeSpan.FromMilliseconds(20);
+
+    [Fact]
+    public async Task TheOverviewCardsAndMonitorReads_Answer_WhileTheGateIsHeld()
+    {
+        await using var rig = await Rig.CreateAsync(ShortWait);
+        var team = (await rig.Engine.TeamsAsync(Ct)).Single();
+
+        await rig.WhileTheGateIsHeld(async () =>
+        {
+            var overview = await Answer(rig.Engine.TeamsOverviewAsync(Ct));
+            Assert.Equal(("Alpha", 2), (overview.Teams.Single().Name, overview.Teams.Single().Members));
+
+            var slots = await Answer(rig.Engine.RunSlotsForScreenAsync(Ct));
+            Assert.Equal((0, 4, 0), (slots.Running, slots.Limit, slots.Queued));
+
+            var lease = await Answer(rig.Engine.LeaseSnapshotAsync(Ct));
+            Assert.Empty(lease.Holders);
+
+            var cards = await Answer(rig.Engine.AgentCardsForScreenAsync(team.Id, Ct));
+            Assert.Equal(["Manager", "Ada"], cards.Select(c => c.Member.Name));
+            Assert.All(cards, c => Assert.Equal("idle", c.State));
+
+            var monitor = await Answer(rig.Engine.MonitorSnapshotAsync(Ct));
+            Assert.Equal(["Manager", "Ada"], monitor.Single().Cards.Select(c => c.Member.Name));
+        });
+    }
+
+    [Fact]
+    public async Task TheScreensCards_AreTheCardsReadUnderTheGate()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var team = (await rig.Engine.TeamsAsync(Ct)).Single();
+        var done = new TaskCompletionSource<RunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Runner.On("Alpha/Ada", async (run, ct) =>
+        {
+            await run.LeaseAsync("acquire", "the full test suite", ct);
+            return await done.Task.WaitAsync(ct);
+        });
+        await rig.Engine.PersonTellAsync("Alpha", "Ada", "Fix the login bug", ct: Ct);
+        await rig.Engine.PumpPassAsync(Ct);
+        await Wait.UntilAsync(async () => (await rig.Engine.LeaseSnapshotAsync(Ct)).Holders.Count == 1, "Ada holds the lease");
+
+        var underTheGate = await rig.Engine.AgentCardsAsync(team.Id, Ct);
+        var screen = await rig.Engine.AgentCardsForScreenAsync(team.Id, Ct);
+        var monitor = await rig.Engine.MonitorSnapshotAsync(Ct);
+
+        var ada = screen.Single(c => c.Member.Name == "Ada");
+        Assert.Equal(("running", "holding", "the full test suite"), (ada.State, ada.Lease, ada.LeaseWhat));
+        Assert.NotNull(ada.RunId);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(underTheGate), System.Text.Json.JsonSerializer.Serialize(screen));
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(underTheGate), System.Text.Json.JsonSerializer.Serialize(monitor.Single().Cards));
+        Assert.Equal(1, (await rig.Engine.TeamsOverviewAsync(Ct)).Teams.Single().Running);
+        Assert.Equal((await rig.Engine.RunSlotsAsync(Ct)).Running, (await rig.Engine.RunSlotsForScreenAsync(Ct)).Running);
+        done.SetResult(RunResult.Ok);
+    }
+
     [Fact]
     public async Task TheDeliverablesAndGoalsReads_Answer_WhileTheGateIsHeld()
     {
-        await using var rig = await Rig.CreateAsync();
+        await using var rig = await Rig.CreateAsync(ShortWait);
         var open = rig.Tell("Fix the login bug");
         var goal = (await rig.Engine.SaveGoalAsync(null, "Launch", "the first release", Ct)).Goal;
         await rig.Engine.AssignGoalAsync(open, goal.Id, Ct);
@@ -140,7 +195,7 @@ public class ScreenReadsTests
         var w = (await rig.Engine.PersonTellAsync("Alpha", "Ada", "Fix the login bug", ct: Ct)).Seq;
 
         // The pass that admits Ada's run holds the gate; the read asked meanwhile waits for it and sees the run.
-        var holder = rig.HoldTheGate();
+        var holder = rig.HoldTheGate(() => rig.Engine.PumpPassAsync(Ct));
         var read = Task.Run(() => rig.Engine.DeliverableRowAsync(w, Ct), Ct);
         await Task.Delay(100, Ct);
         Assert.False(read.IsCompleted, "the read did not wait for the gate");
