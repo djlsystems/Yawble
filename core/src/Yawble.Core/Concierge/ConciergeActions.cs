@@ -36,27 +36,68 @@ public sealed class ConciergeTurn(string conversationId, bool byPerson, bool rem
 /// no message from them, so it cannot say yes for them), and not over the Cloud Link. If the list changed meanwhile, or
 /// the token is tried for another tool or in another conversation, it is void and the new list is shown instead.
 /// A token lives <see cref="Life"/>. Shared by every turn of the app (a yes arrives in another turn than the list).
+/// The book also remembers the request itself: a call of the same tool for the same list in the same conversation finds its
+/// pending entry without the token (<see cref="RedeemPending"/>), because an agent may not keep a tool's answer from one turn
+/// to the next; the same rules apply as with the token.
 /// </summary>
 public sealed class ConfirmationBook(TimeProvider? clock = null)
 {
     public static readonly TimeSpan Life = TimeSpan.FromMinutes(10);
     public enum Outcome { Ok, Unknown, SameTurn, Changed, OtherConversation, NotThePerson, Remote }
 
-    private sealed record Pending(string Tool, string Key, ConciergeTurn Turn, DateTimeOffset Expires, string Plan = "");
+    private sealed record Pending(string Tool, string Key, ConciergeTurn Turn, DateTimeOffset Expires, string Plan = "", string Arguments = "");
     private readonly ConcurrentDictionary<string, Pending> _pending = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     /// <summary>A token this book issued, with the tool and the exact list it was shown for.</summary>
     public sealed record IssuedConfirmation(string Token, string Tool, string Plan);
 
+    /// <summary>A list waiting for the person's yes in a conversation: its token, tool, the list and the identifying arguments it was made with.</summary>
+    public sealed record PendingConfirmation(string Token, string Tool, string Plan, string Arguments, DateTimeOffset Expires);
+
     /// <param name="plan">The exact list shown to the person for this token (kept so a caller can show it again).</param>
-    public string Issue(ConciergeTurn turn, string tool, string key, string? plan = null)
+    /// <param name="arguments">The call's identifying arguments, as text (never a secret value), for <see cref="PendingIn"/>.</param>
+    public string Issue(ConciergeTurn turn, string tool, string key, string? plan = null, string? arguments = null)
     {
         var now = _clock.GetUtcNow();
         foreach (var old in _pending.Where(p => p.Value.Expires <= now).Select(p => p.Key).ToList()) _pending.TryRemove(old, out _);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
-        _pending[token] = new Pending(tool, key, turn, now + Life, plan ?? "");
+        _pending[token] = new Pending(tool, key, turn, now + Life, plan ?? "", arguments ?? "");
         return token;
+    }
+
+    /// <summary>The lists of <paramref name="conversationId"/> still waiting for the person's yes (not expired), oldest first.</summary>
+    public IReadOnlyList<PendingConfirmation> PendingIn(string conversationId)
+    {
+        var now = _clock.GetUtcNow();
+        if (conversationId.Length == 0) return [];
+        return _pending.Where(p => p.Value.Turn.ConversationId == conversationId && p.Value.Expires > now)
+            .OrderBy(p => p.Value.Expires).ThenBy(p => p.Value.Turn.Seq)
+            .Select(p => new PendingConfirmation(p.Key, p.Value.Tool, p.Value.Plan, p.Value.Arguments, p.Value.Expires)).ToList();
+    }
+
+    /// <summary>
+    /// A call without a (known) token: the pending entry of this conversation for the same tool and the same list
+    /// (<paramref name="key"/>), redeemed under the rules of <see cref="Redeem"/>. Answers the entry's token too (for SameTurn,
+    /// NotThePerson and Remote, where it is kept, so the same list is shown with the same token). With no entry for this list,
+    /// the entries of this tool from EARLIER turns of the conversation are void (their list is no longer the one asked for:
+    /// Changed); those of this very turn are kept (one call per repository in one turn makes several lists).
+    /// </summary>
+    public (Outcome Outcome, string? Token) RedeemPending(ConciergeTurn turn, string tool, string key)
+    {
+        if (turn.ConversationId.Length == 0) return (Outcome.Unknown, null);
+        var now = _clock.GetUtcNow();
+        var mine = _pending.Where(p => p.Value.Turn.ConversationId == turn.ConversationId && p.Value.Tool == tool).ToList();
+        foreach (var old in mine.Where(p => p.Value.Expires <= now)) _pending.TryRemove(old.Key, out _);
+        mine = mine.Where(p => p.Value.Expires > now).ToList();
+        if (mine.Where(p => p.Value.Key == key).OrderByDescending(p => p.Value.Turn.Seq).Select(p => (KeyValuePair<string, Pending>?)p).FirstOrDefault() is not { } match)
+        {
+            var changed = false;
+            foreach (var old in mine.Where(p => !ReferenceEquals(p.Value.Turn, turn) && p.Value.Turn.Seq < turn.Seq))
+                changed |= _pending.TryRemove(old.Key, out _);
+            return (changed ? Outcome.Changed : Outcome.Unknown, null);
+        }
+        return (Redeem(turn, tool, key, match.Key), match.Key);
     }
 
     /// <summary>The tokens issued in <paramref name="turn"/> (that very turn) that are still pending and not expired.</summary>
@@ -143,6 +184,9 @@ public sealed class ConciergeActions(
     /// <summary>The same actions for a new turn (the person's yes is a later turn than the list); with <paramref name="book"/>,
     /// bound to that book instead of these actions' own (the companion keeps its own, so neither accepts the other's tokens).</summary>
     public ConciergeActions ForTurn(ConciergeTurn turn, ConfirmationBook? book = null) => new(bus, ui, board, git, repos, book ?? _book, gh, audit, turn, cli) { HostTasks = HostTasks };
+
+    /// <summary>The lists of a conversation waiting for the person's yes (for the prompt: a turn does not keep earlier turns' tool answers).</summary>
+    public IReadOnlyList<ConfirmationBook.PendingConfirmation> PendingIn(string conversationId) => _book.PendingIn(conversationId);
 
     /// <summary>The teams' host tasks (host_task_list / run / status), set by the app when this computer has them; null: none.</summary>
     public ConciergeHostTasks? HostTasks { get; set; }
@@ -363,6 +407,8 @@ public sealed class ConciergeActions(
     {
         if (empty) return "nothing to do:\n" + plan;
         key = Hash(key);
+        string Issue() => _book.Issue(_turn, tool, key, plan, ArgumentsText(args));
+        string? why = null;
         if (Optional(args, "confirm") is { } token)
         {
             switch (_book.Redeem(_turn, tool, key, token))
@@ -370,26 +416,58 @@ public sealed class ConciergeActions(
                 case ConfirmationBook.Outcome.Ok:
                     return "ok: " + await run(ct);
                 case ConfirmationBook.Outcome.SameTurn:
-                    throw new ArgumentException("refused: the person has not said yes yet. Show them the list, end your turn, and call again with the token only after they answer yes in chat.");
+                    throw new ArgumentException(NotYet);
                 case ConfirmationBook.Outcome.NotThePerson:
-                    throw new ArgumentException("refused: this turn was not started by a message from the person (it reviews updates that arrived), so it cannot take their yes. " +
-                                                "Show them the list again if needed, and call with the token only after they answer yes in chat.");
+                    throw new ArgumentException(NotThePerson);
                 case ConfirmationBook.Outcome.Remote:
                     throw new ArgumentException(RemoteRefusal(tool));
                 case ConfirmationBook.Outcome.Changed:
-                    return Shown(tool, plan, _book.Issue(_turn, tool, key, plan), "THE LIST CHANGED since it was shown, so the earlier yes does not apply.");
+                    return Shown(tool, plan, Issue(), ListChanged);
                 case ConfirmationBook.Outcome.OtherConversation:
-                    return Shown(tool, plan, _book.Issue(_turn, tool, key, plan), "That confirmation was made in another conversation, so it does not apply here (and is void now).");
-                default:
-                    return Shown(tool, plan, _book.Issue(_turn, tool, key, plan), "That confirmation is unknown or expired.");
+                    return Shown(tool, plan, Issue(), "That confirmation was made in another conversation, so it does not apply here (and is void now).");
             }
+            why = "That confirmation is unknown or expired.";
         }
-        return Shown(tool, plan, _book.Issue(_turn, tool, key, plan), null);
+        // No token, or one the book does not know (an agent may lose a tool's answer between turns): the book remembers the
+        // request, so the same list in this conversation is found by itself, under the same rules as its token.
+        var (outcome, pending) = _book.RedeemPending(_turn, tool, key);
+        switch (outcome)
+        {
+            case ConfirmationBook.Outcome.Ok:
+                return "ok: " + await run(ct);
+            case ConfirmationBook.Outcome.SameTurn:
+                // Shown again with the same token: calls repeated in one turn never pile up lists.
+                return Shown(tool, plan, pending!, null);
+            case ConfirmationBook.Outcome.NotThePerson:
+                throw new ArgumentException(NotThePerson);
+            case ConfirmationBook.Outcome.Remote:
+                throw new ArgumentException(RemoteRefusal(tool));
+            case ConfirmationBook.Outcome.Changed:
+                return Shown(tool, plan, Issue(), ListChanged);
+        }
+        return Shown(tool, plan, Issue(), why);
     }
+
+    private const string NotYet = "refused: the person has not said yes yet. Show them the list, end your turn, and call again only after they answer yes in chat.";
+    private const string NotThePerson = "refused: this turn was not started by a message from the person (it reviews updates that arrived), so it cannot take their yes. " +
+                                        "Show them the list again if needed, and call again only after they answer yes in chat.";
+    private const string ListChanged = "THE LIST CHANGED since it was shown, so the earlier yes does not apply.";
 
     private static string Shown(string tool, string plan, string token, string? why) =>
         $"NOT DONE. {(why is null ? "" : why + " ")}Show the person exactly this and ask them to say yes in chat:\n{plan}\n" +
-        $"Only after they answer yes in their NEXT message, call {tool} again with the same arguments plus confirm=\"{token}\". Do not run it before; do not ask for a yes on a different list.";
+        $"The app remembers this request. Only after they answer yes in their NEXT message, call {tool} again with the same arguments (confirm=\"{token}\" if you have it). " +
+        "Do not run it before; do not ask for a yes on a different list.";
+
+    /// <summary>The arguments that say what a call is for (never a value such as an env variable's), as "name=value" text, for the prompt's pending list.</summary>
+    private static string ArgumentsText(JsonObject args)
+    {
+        string[] keys = ["team", "repo", "branches", "unmerged_ok", "remote", "member", "pr", "fix", "name", "item", "card", "id", "remove"];
+        var parts = new List<string>();
+        foreach (var k in keys)
+            if (args[k] is JsonNode n && n.ToString() is { Length: > 0 } s)
+                parts.Add($"{k}={(s.Length > 300 ? s[..300] + "…" : s)}");
+        return string.Join(", ", parts);
+    }
 
     /// <summary>
     /// Runs one doctor fix (Settings > Health) when the person asks. The first call never runs a fix that removes or archives
@@ -607,14 +685,16 @@ public sealed class ConciergeActions(
         Tool("board_move", "Move a board card to a lane (todo, in-progress, blocked, done); the team's Manager is told.",
             ("card", "integer", "The card's number.", true), ("lane", "string", "todo, in-progress, blocked or done.", true), ("note", "string", "Why (optional).", false)),
         Tool("board_comment", "Comment on a board card; the team's Manager is told.", ("card", "integer", "The card's number.", true), ("text", "string", "The comment.", true)),
-        Tool("git_branches_delete", "Delete branches of a team's repository (local, and on origin with remote). DESTRUCTIVE: the first call only returns the exact list and a token; show the list to the person, and call again with the token only after they say yes in their next message. " +
+        Tool("git_branches_delete", "Delete branches of a team's repository (local, and on origin with remote). DESTRUCTIVE: the first call (no confirm) changes nothing and returns the exact list and a token: make it in the same turn as git_tidy_plan, show that list to the person and end your turn; " +
+                                    "only after they say yes in their next message, call again with the same arguments (and the token). " +
                                     "Each deleted branch's SHA is recorded. Never deletes the base branch, a branch checked out anywhere, or an unmerged branch unless it is named in unmerged_ok. " +
                                     "A branch contained in the base (every commit already has an equivalent there, git_tidy_plan's contained) counts as merged and needs no unmerged_ok; its plan line shows the proof.",
             ("team", "string", "The team.", true), ("repo", "string", "Repository name (default main).", false),
             ("branches", "string", "Branch names, comma separated; omit for every merged branch.", false), ("unmerged_ok", "string", "Unmerged branches the person explicitly named for deletion.", false),
             ("remote", "boolean", "Also delete the same branches on origin.", false), ("confirm", "string", "The token, after the person's yes.", false)),
         Tool("git_branch_realign", "Set the team repository's and origin's copy of a member's branch to what the member's clone has (a forced update, for a branch git_tidy_plan lists as moved: the clone was reset or rebased). " +
-                                   "DESTRUCTIVE: the first call only returns the old and new commit and a token; show it to the person, and call again with the token only after they say yes in their next message. " +
+                                   "DESTRUCTIVE: the first call (no confirm) changes nothing and returns the old and new commit and a token; show it to the person and end your turn; " +
+                                   "only after they say yes in their next message, call again with the same arguments (and the token). " +
                                    "The old commit is recorded so it can be restored. Refused while the member runs.",
             ("team", "string", "The team.", true), ("member", "string", "The member whose clone's branch is the new commit.", true),
             ("repo", "string", "Repository name (default main).", false), ("confirm", "string", "The token, after the person's yes.", false)),

@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { confirmDialog } from '../confirm';
 import type { IntegrationInfo, YawbleApi, TeamSummary } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
-import IntegrationDialog from './IntegrationDialog.vue';
+import { IntegrationDialog } from '../lazy';
 import ApisPanel from './ApisPanel.vue';
 import ConnectionsPanel from './ConnectionsPanel.vue';
 import McpServersPanel from './McpServersPanel.vue';

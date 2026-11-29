@@ -3,8 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
 import type { Connection, McpServerInfo, YawbleApi, TeamSummary } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
-import IntegrationDialog from './IntegrationDialog.vue';
-import McpAddDialog from './McpAddDialog.vue';
+import { IntegrationDialog, McpAddDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 

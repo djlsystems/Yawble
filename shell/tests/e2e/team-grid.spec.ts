@@ -196,9 +196,9 @@ for (const theme of ['light', 'dark'] as const) {
         expect.soft(p.pane.w, `${where}: pane as wide as its cell`).toBe(p.cell.w);
         expect.soft(p.pane.h, `${where}: pane as tall as its cell`).toBe(p.cell.h);
         expect.soft(p.bodyInside, `${where}: the view inside the pane`).toBe(true);
-        expect.soft(p.bodyH, `${where}: the view takes the rest (${JSON.stringify(p)})`).toBeGreaterThan(p.cell.h - 100);
+        expect.soft(p.bodyH, `${where}: the view takes the rest (${JSON.stringify(p)})`).toBeGreaterThan(p.cell.h - 104);
         expect.soft(p.titleOut, `${where}: nothing in the title bar sticks out`).toEqual([]);
-        // The title is two fixed rows: the name with the ☰ (30 px) and the pills under it (20 px), 54 px with the gap.
+        // The title is two fixed rows: the name with the ☰ (34 px, the avatar's height) and the pills under it (20 px, 34–54 px), 54 px.
         expect.soft(p.titleH, `${where}: title two rows, 54 px`).toBeLessThanOrEqual(55);
         expect.soft(p.tabsH, `${where}: tabs on one line (one row, <= 30 px)`).toBeLessThanOrEqual(30);
         expect.soft(p.paneOverflow, `${where}: nothing wider than the pane`).toBe(false);

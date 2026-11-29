@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import TeamsList from './components/TeamsList.vue';
-import TeamManageDialog from './components/TeamManageDialog.vue';
+// Only the Concierge (the place a start opens at), the sidebar and the bars come with the window's first script; every
+// other place and every dialog is fetched when it is first opened (lazy.ts).
+import {
+  BacklogView, BoardView, CommitDialog, DeliverablesView, DocumentsView, GoalsView, LinkDialog, LogsPage, MemberSettingsDialog,
+  MonitorView, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
+} from './lazy';
 import { skillLink } from './skillLink';
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { usePoll } from './usePoll';
 import type { AgentProfileRow, ConversationSummary, DetectedCli, LinkStatus, YawbleApi, Overview, TeamAlert, TeamSummary } from '../../shared/api';
 import { errorText, resolveApi } from './api';
@@ -12,41 +16,24 @@ import CompanionAsks from './components/CompanionAsks.vue';
 import NetworkAsks from './components/NetworkAsks.vue';
 import ToolAsks from './components/ToolAsks.vue';
 import FolderAsks from './components/FolderAsks.vue';
-import MemberSettingsDialog from './components/MemberSettingsDialog.vue';
-import NewTeamDialog from './components/NewTeamDialog.vue';
-import TeamView from './components/TeamView.vue';
-import LinkDialog from './components/LinkDialog.vue';
 import ConciergeView from './components/ConciergeView.vue';
-import MonitorView from './monitor/MonitorView.vue';
-import BoardView from './board/BoardView.vue';
 import { discussRequest } from './conciergeDiscuss';
-import DocumentsView from './components/DocumentsView.vue';
 import MenuBar, { type Menu, type MenuItem as MenuBarItem } from './components/MenuBar.vue';
-import TerminalPane from './components/TerminalPane.vue';
 import { terminalPane } from './terminalPane';
 import { openMemberTerminal, registerTeamPage } from './memberTerminal';
-import BacklogView from './board/BacklogView.vue';
-// The Deliverables page is loaded when first opened: the window's first paint does not wait for it.
-// A page loaded on first use: when its file is gone (the app was rebuilt or updated while this window stayed open), it
-// says so with a Reload button instead of leaving the page blank.
-const DeliverablesView = defineAsyncComponent({ loader: () => import('./deliverables/DeliverablesView.vue'), errorComponent: PageLoadFailed });
-const GoalsView = defineAsyncComponent({ loader: () => import('./goals/GoalsView.vue'), errorComponent: PageLoadFailed });
 import { backlogRequest, isDeliverablesHash, openDeliverablesPage, deliverablesRequest } from './deliverables/page';
 import { DELIVERABLES_GET, DELIVERABLES_LIST, type DeliverableDetail, type DeliverablesListAnswer } from '../../shared/api';
 import Sidebar, { type View } from './components/Sidebar.vue';
-import SettingsView, { type SettingsTab } from './components/SettingsView.vue';
+import type { SettingsTab } from './components/SettingsView.vue';
 import Icon from './components/Icon.vue';
 import LoadingNote from './components/LoadingNote.vue';
 import GitBanner from './components/GitBanner.vue';
-import LogsDialog from './components/LogsDialog.vue';
-import ScriptsView from './scripts/ScriptsView.vue';
 import { scriptRequest } from './scripts/scripts';
 import UpdateBanner from './components/UpdateBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
-import TimelineDialog from './timeline/TimelineDialog.vue';
-import CommitDialog from './components/CommitDialog.vue';
-import { commitTeams, gitRequest, installCommitLinks, teamsFor } from './commitView';
+import { commitTarget, commitTeams, gitRequest, installCommitLinks, teamsFor } from './commitView';
+import { timelineTarget } from './timeline/time';
 import { installCommitResolve } from './commitResolve';
 import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
@@ -60,7 +47,6 @@ import { loadConciergeDefault, newChatAgent, savedConciergeAgent } from './conci
 import { isEmbed, startEmbedBridge, type EmbedNavState } from './embed';
 import { readOnly } from './remoteAccess';
 import EmbedRenameDialog from './components/EmbedRenameDialog.vue';
-import PageLoadFailed from './components/PageLoadFailed.vue';
 
 // The main window: the sidebar (New chat, the places, the teams, the Concierge chats) and one place at a time. The
 // Concierge is home: a chat with an agent that knows every team. The same screens run in a browser through the
@@ -149,11 +135,20 @@ const archivedTeams = computed(() => allTeams.value.filter((t) => t.archived));
 const team = computed(() => allTeams.value.find((t) => t.id === selected.value) ?? null);
 /** The team whose page is open: on a phone the drawer offers its Documents and Deliverables. */
 const openTeamName = computed(() => (view.value === 'teams' && team.value ? team.value.name : null));
-/** The drawer's Documents of the open team: the drawer closes and the team page opens that dialog. */
+/** The drawer's Documents of the open team: the drawer closes and the team page opens that dialog. The team page is
+ *  fetched on first use: asked for before it is there, the dialog opens as soon as the page is. */
+const documentsWanted = ref(false);
 function openTeamDocuments() {
   drawerOpen.value = false;
-  teamView.value?.openDocuments();
+  if (teamView.value) teamView.value.openDocuments();
+  else documentsWanted.value = true;
 }
+watch(teamView, (page) => {
+  if (!page || !documentsWanted.value) return;
+  documentsWanted.value = false;
+  page.openDocuments();
+});
+watch([view, selected], () => { documentsWanted.value = false; });
 /** The drawer's Deliverables of the open team: the drawer closes and the Deliverables page opens, filtered to that team. */
 function openTeamDeliverables() {
   drawerOpen.value = false;
@@ -625,7 +620,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 
         <GoalsView v-else-if="view === 'goals'" :api="api" :poll-ms="pollMs" />
         <DocumentsView v-else-if="view === 'documents'" :teams="teams" :archived="archivedTeams" :api="api" :loading="!overview && !error" />
-        <LogsDialog v-else-if="view === 'logs'" page :api="api" />
+        <LogsPage v-else-if="view === 'logs'" page :api="api" />
         <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" />
         <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
           @open-needs-you="focusTeamId = null; go('board')" />
@@ -646,9 +641,10 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       @deleted="manageTeam = null; refresh()" />
     <LinkDialog v-if="dialog === 'link'" :api="api" @close="dialog = null" @changed="link = $event" />
     <MemberSettingsDialog v-if="settingsFor !== null" :key="`${settingsFor}-${settingsTab}`" :member-id="settingsFor" :initial-tab="settingsTab" :api="api" :poll-ms="pollMs" @close="settingsFor = null" @changed="changed" />
-    <TimelineDialog :api="api" />
+    <!-- Each of these two shows only while it has something to show, so its file is fetched at the first one. -->
+    <TimelineDialog v-if="timelineTarget" :api="api" />
     <!-- Any commit ID clicked anywhere opens here, over whatever dialog showed it. -->
-    <CommitDialog :api="api" />
+    <CommitDialog v-if="commitTarget" :api="api" />
     <CommitChooser />
     <ConfirmDialog />
     <EmbedRenameDialog v-if="embedRename" :title="embedRename.title" @done="embedRename.resolve($event)" />

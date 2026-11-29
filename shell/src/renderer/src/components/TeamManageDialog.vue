@@ -11,7 +11,7 @@ import { openSkill } from '../skillLink';
 import RepoProviderFields from './RepoProviderFields.vue';
 import { errorText, resolveApi } from '../api';
 import Modal from './Modal.vue';
-import IntegrationDialog from './IntegrationDialog.vue';
+import { IntegrationDialog } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
 import TeamFolders from './TeamFolders.vue';
 import TeamScripts from './TeamScripts.vue';

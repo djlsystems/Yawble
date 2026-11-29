@@ -5,7 +5,7 @@ import BusyLabel from './BusyLabel.vue';
 import { useEscapeClose } from '../escapeClose';
 import type { Connection, McpServerInfo, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
-import ConnectionDialog from './ConnectionDialog.vue';
+import { ConnectionDialog } from '../lazy';
 
 /**
  * Add an MCP server: import what Claude Code, Claude Desktop, Cursor or VS Code already have, or fill a simple form (on this computer, or
