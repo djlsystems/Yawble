@@ -9,7 +9,8 @@ import BusyLabel from './BusyLabel.vue';
 // The Cloud Link (optional): attach this computer to yawble.ai (or another cloud site the person chooses) so they can
 // see and drive it from a browser elsewhere. The app works the same without it. Pairing: the app gets a code from the
 // site and opens the site's pair page in the person's browser with the code filled in; there they sign in (or create
-// an account), choose a workgroup and attach. Nothing is pasted into the app.
+// an account), choose a workgroup and attach. Nothing is pasted into the app. The computer does not connect then: the
+// dialog shows who attached it and what people there can do on it, and connects only on the person's Connect here.
 const props = defineProps<{ api?: YawbleApi; inline?: boolean }>();
 const emit = defineEmits<{ close: []; changed: [status: LinkStatus] }>();
 const api = resolveApi(props.api);
@@ -25,7 +26,13 @@ const pairing = ref(false);
 let off: (() => void) | null = null;
 
 const attached = computed(() => !!status.value?.instanceId);
-const showPairing = computed(() => pairing.value || status.value?.state === 'pairing');
+const showPairing = computed(() => pairing.value || status.value?.state === 'pairing' || status.value?.state === 'confirm');
+/** The attachment that waits for the person's answer, as a sentence: who, and where. */
+const attachedWhere = computed(() => {
+  const c = status.value?.confirm;
+  const where = [c?.org, c?.workgroup].filter(Boolean).join(' › ');
+  return where || host.value;
+});
 const host = computed(() => {
   try { return new URL(status.value?.url || url.value).host; } catch { return 'the cloud'; }
 });
@@ -71,6 +78,12 @@ async function cancel() {
   pairing.value = false;
 }
 
+/** Connect: the attachment that waited is kept and the computer connects. */
+async function confirm() {
+  pairing.value = true; // the pairing view stays up through connecting to connected, until Done
+  await run('link.confirm');
+}
+
 onMounted(async () => {
   off = api.onEvent((e) => { if (e.event === 'link.state') set(e.data as LinkStatus); });
   await run('link.status');
@@ -83,6 +96,7 @@ const stateText = computed(() => {
     case 'connecting': return 'Connecting…';
     case 'offline': return 'Not connected (retrying)';
     case 'pairing': return 'Pairing';
+    case 'confirm': return 'Waiting for your answer';
     default: return 'Not attached';
   }
 });
@@ -98,6 +112,7 @@ const phase = computed((): { key: string; text: string; detail: string } => {
         ? { key: 'offline', text: 'Cannot reach the cloud, still trying', detail: s.error }
         : { key: 'pairing', text: 'Waiting for the cloud connection',
             detail: `A browser window opened at ${host.value}. Sign in or create an account, choose a workgroup and attach this computer. The code works for 10 minutes.` };
+    case 'confirm': return { key: 'confirm', text: 'Connect this computer?', detail: '' };
     case 'connecting': return { key: 'connecting', text: 'Attached. Connecting to the cloud…', detail: '' };
     case 'offline': return { key: 'offline', text: 'Attached, not connected yet (retrying)', detail: s.error ?? '' };
     case 'connected':
@@ -112,7 +127,7 @@ const phase = computed((): { key: string; text: string; detail: string } => {
   <Modal :inline="inline" :title="showPairing ? `Pair with ${host}` : 'Cloud Link'" @close="emit('close')">
     <!-- Pairing: the code, where it has got to, and the way back to the browser. -->
     <div v-if="showPairing && status" class="pairing" data-test="link-pairing">
-      <template v-if="!attached">
+      <template v-if="!attached && status.state !== 'confirm'">
         <p class="muted small">This computer's pairing code</p>
         <div class="code" data-test="link-code">{{ status.code ?? '····-····' }}</div>
       </template>
@@ -121,8 +136,27 @@ const phase = computed((): { key: string; text: string; detail: string } => {
         <strong data-test="link-phase" :data-phase="phase.key">{{ phase.text }}</strong>
       </div>
       <p v-if="phase.detail" class="muted small detail" data-test="link-phase-detail">{{ phase.detail }}</p>
+      <!-- The site attached this computer: who did, where, and what that allows. Nothing connects before Connect. -->
+      <div v-if="status.state === 'confirm'" class="confirm" data-test="link-confirm">
+        <dl class="facts">
+          <dt>Attached by</dt><dd data-test="link-confirm-account">{{ status.confirm?.account || 'an account the site does not name' }}</dd>
+          <dt>Organization</dt><dd data-test="link-confirm-org">{{ status.confirm?.org || '—' }}</dd>
+          <dt>Group</dt><dd data-test="link-confirm-workgroup">{{ status.confirm?.workgroup || '—' }}</dd>
+          <dt>Shown there as</dt><dd data-test="link-confirm-name">{{ status.confirm?.instanceName || '—' }}</dd>
+          <dt>Site</dt><dd data-test="link-confirm-site">{{ host }}</dd>
+        </dl>
+        <p class="warn" data-test="link-confirm-warning">
+          People with full access in {{ attachedWhere }} can do from a browser what you can do in this window: tell your teams
+          what to do, approve their requests, merge their work and run programs on this computer. Connect only if you
+          entered the code yourself and this is your account and group.
+        </p>
+      </div>
       <div class="row buttons">
-        <template v-if="status.state === 'pairing'">
+        <template v-if="status.state === 'confirm'">
+          <button class="primary" data-test="link-confirm-connect" :disabled="busy" @click="confirm"><BusyLabel :busy="doing === 'link.confirm'" text="Connecting…">Connect this computer</BusyLabel></button>
+          <button data-test="link-confirm-decline" :disabled="busy" @click="cancel"><BusyLabel :busy="doing === 'link.cancel'" text="Declining…">Do not connect</BusyLabel></button>
+        </template>
+        <template v-else-if="status.state === 'pairing'">
           <button data-test="link-open-site" :disabled="!status.pairUrl" @click="openSite">Open the browser again</button>
           <button data-test="link-cancel" :disabled="busy" @click="cancel"><BusyLabel :busy="doing === 'link.cancel'" text="Cancelling…">Cancel</BusyLabel></button>
         </template>
@@ -197,8 +231,10 @@ const phase = computed((): { key: string; text: string; detail: string } => {
 .state { margin: 6px 0 12px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dot-off); display: inline-block; flex: none; }
 .dot.connected { background: var(--dot-ok); }
-.dot.connecting, .dot.pairing { background: var(--dot-wait); }
+.dot.connecting, .dot.pairing, .dot.confirm { background: var(--dot-wait); }
 .dot.pairing { animation: pulse 1.4s ease-in-out infinite; }
+.confirm { text-align: left; max-width: 480px; margin: 14px auto 0; }
+.confirm .warn { margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 13px; }
 .dot.offline, .dot.failed { background: var(--dot-bad); }
 @keyframes pulse { 50% { opacity: .35; } }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }

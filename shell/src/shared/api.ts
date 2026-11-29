@@ -171,8 +171,13 @@ export interface YawbleApi {
 
 /** The Cloud Link's state (core Link/CloudLink.cs, link.status and the link.state push). */
 export interface LinkStatus {
-  state: 'off' | 'pairing' | 'connecting' | 'connected' | 'offline';
+  state: 'off' | 'pairing' | 'confirm' | 'connecting' | 'connected' | 'offline';
   url: string | null;
+  /**
+   * State confirm: the site attached this computer and the core waits for the person's Connect (link.confirm) or Do not
+   * connect (link.cancel) in this window. Who attached it (account: null when the site does not say) and where.
+   */
+  confirm?: { account: string | null; org: string | null; workgroup: string | null; instanceName: string | null } | null;
   /** The cloud site the dialog offers first (https://cloud.yawble.ai/). */
   defaultUrl?: string;
   /** While pairing: the site's pair page with the code filled in, opened in the person's browser. */

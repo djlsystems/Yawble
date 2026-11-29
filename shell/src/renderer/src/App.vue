@@ -124,6 +124,7 @@ const linkTitle = computed(() => {
     case 'connecting': return 'Cloud Link: connecting…';
     case 'offline': return `Cloud Link: not connected, retrying${l.error ? ` (${l.error})` : ''}`;
     case 'pairing': return 'Cloud Link: waiting for the pairing code to be entered on the site';
+    case 'confirm': return 'Cloud Link: a cloud site attached this computer and waits for your answer here';
     default: return 'Cloud Link: off. Attach this computer to a cloud site to see and drive it from a browser.';
   }
 });
@@ -373,7 +374,13 @@ function changed() {
 
 onMounted(() => {
   if (!api.remote) {
-    offs.push(api.onEvent((e) => { if (e.event === 'link.state') link.value = e.data as LinkStatus; }));
+    offs.push(api.onEvent((e) => {
+      if (e.event !== 'link.state') return;
+      const before = link.value?.state;
+      link.value = e.data as LinkStatus;
+      // An attachment that waits for the person's answer brings the Cloud Link dialog up, wherever they are in the app.
+      if (link.value.state === 'confirm' && before !== 'confirm' && dialog.value === null) dialog.value = 'link';
+    }));
     api.call<LinkStatus>('link.status').then((s) => { link.value = s; }).catch(() => {});
   }
   // A turn that ends, a review turn the core starts for a watch, or an update posted changes the list (its dots, its order).

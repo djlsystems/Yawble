@@ -117,7 +117,10 @@ public sealed class RpcDispatcher(
             // The Cloud Link (optional, generic): attach this instance to a cloud site by a pairing code.
             "link.status" => Task.FromResult<JsonNode?>(Link().Status()),
             "link.pair" => PairAsync(parameters, ct),
-            "link.cancel" => Task.FromResult<JsonNode?>(Then(() => Link().CancelPairing())),
+            "link.cancel" => CancelPairingAsync(ct),
+            // The person's Connect on an attachment that waits: the app's own window only (never the Concierge, a
+            // companion or an agent, and link. is refused remotely).
+            "link.confirm" => Task.FromResult<JsonNode?>(ConfirmPairing()),
             "link.forget" => ForgetAsync(ct),
             "link.setAllowHostTerminals" => Task.FromResult<JsonNode?>(Then(() => Link().SetAllowHostTerminals(parameters?["allow"]?.GetValue<bool>() ?? false))),
             // Settings > Cloud Link, "Show members' code to cloud viewers" (the window only: link. is refused remotely).
@@ -170,6 +173,19 @@ public sealed class RpcDispatcher(
 
     private async Task<JsonNode?> PairAsync(JsonObject? p, CancellationToken ct) =>
         await Link().StartPairingAsync(p?["url"]?.GetValue<string>(), ct);
+
+    private async Task<JsonNode?> CancelPairingAsync(CancellationToken ct)
+    {
+        await Link().CancelPairingAsync(ct);
+        return Link().Status();
+    }
+
+    private JsonNode? ConfirmPairing()
+    {
+        if (Provenance.Actor.Current is { } actor && actor.Via != Provenance.Actor.App)
+            throw new RpcException("person_only", "connecting this computer to a cloud site is confirmed in the app's own window");
+        return Link().ConfirmPairing();
+    }
 
     private async Task<JsonNode?> ForgetAsync(CancellationToken ct)
     {
