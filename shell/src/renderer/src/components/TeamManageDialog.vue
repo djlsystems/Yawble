@@ -515,8 +515,9 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
 </template>
 
 <style scoped>
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
-.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; font-weight: 600; color: var(--ink-soft); }
+/* The tabs stay one row with each label on one line, whatever the system's font: a row wider than the dialog scrolls sideways. */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; overflow-x: auto; scrollbar-width: thin; }
+.tabs button { flex: none; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 8px; font-weight: 600; color: var(--ink-soft); }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
 .pane { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
 .block { border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; }
@@ -556,7 +557,7 @@ label.check input { width: auto; padding: 0; }
 .error { color: var(--bad); }
 /* ---- a phone, like the app's Settings on a phone (SettingsView): the list of sections as full-width 52 px
    rows with a chevron, or one section under a slim sticky Back + title. Nothing is wider than the sheet. */
-.phone .tabs.list { flex-direction: column; flex-wrap: nowrap; gap: 0; border-bottom: 0; border-top: 1px solid var(--line-soft); margin-bottom: 12px; }
+.phone .tabs.list { flex-direction: column; flex-wrap: nowrap; overflow-x: visible; gap: 0; border-bottom: 0; border-top: 1px solid var(--line-soft); margin-bottom: 12px; }
 .phone .tabs.list button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 52px; padding: 0 6px 0 4px;
   border-bottom: 1px solid var(--line-soft); text-align: left; font-weight: 500; color: var(--ink); font-size: 15px; white-space: nowrap; }
 .go-icon { color: var(--muted); font-size: 20px; line-height: 1; }

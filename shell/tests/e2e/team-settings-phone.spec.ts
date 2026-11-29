@@ -154,7 +154,8 @@ test('desktop 1280x800: the tabs are one row, one line each, no list', async ({ 
     expect.soft(Math.round(r.top), `${r.id}: on the one row`).toBe(Math.round(rows[0]!.top));
   }
   const nav = await page.locator('[data-test=manage-tabs]').evaluate((e) => { const cs = getComputedStyle(e); return { dir: cs.flexDirection, ov: cs.overflowX }; });
-  expect(nav).toEqual({ dir: 'row', ov: 'visible' });
+  // One row; a row wider than the dialog (a wider system font) scrolls sideways and no label breaks.
+  expect(nav).toEqual({ dir: 'row', ov: 'auto' });
   await expect(page.locator('[data-test=manage-tab-general]')).toHaveClass(/\bon\b/);
   await page.locator('[data-test=manage-tab-delete]').click();
   await expect(page.locator('[data-test=team-delete-pane]')).toBeVisible();
