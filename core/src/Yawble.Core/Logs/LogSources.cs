@@ -198,8 +198,8 @@ public static class LogSources
             "(t.subject = 'member:' || @member OR (@name = 'Manager' AND t.subject = 'manager:' || @team))",
             null, "it is the lasting record of which CLI and model each agent used (Settings > Agents, History); it is only ever added to"),
 
-        new("tasks", "Host tasks", "Accountability",
-            "Each run of a host task: which program, for which team, who asked, how it ended, and where its output went.",
+        new("tasks", "Programs run on this computer", "Accountability",
+            "Each run of a program you let agents run: which program, for which team, who asked, how it ended, and where its output went.",
             "host_task_runs t LEFT JOIN teams tm ON tm.id = t.team_id", "t.id", "t.started_at",
             [
                 new("at", "Started", "t.started_at", "time"),
@@ -212,7 +212,7 @@ public static class LogSources
                 new("log", "Output", "t.log_path"),
             ],
             "tm.name = @team", "t.requested_by = @member",
-            new("host_task_runs", "started_at", 365, "the record of those host task runs. Their output files in the team's documents stay.", Where: "ended_at IS NOT NULL")),
+            new("host_task_runs", "started_at", 365, "the record of those runs of programs agents may run. Their output files in the team's documents stay.", Where: "ended_at IS NOT NULL")),
 
         new(ScriptRuns, "Script runs", "Work history",
             "Each run of a script, and each Test run: its team and script, what started it (a trigger, a tell, an agent, the person, a test), what ran (the saved version, the working files or a Test run), how it ended, why it failed, its exit code and how long it took. A run that did not start because one was going is here as skipped. The script's page shows each run's output. An old run is deleted with its output; each script's newest runs in a team stay.",

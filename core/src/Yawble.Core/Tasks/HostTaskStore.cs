@@ -102,7 +102,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         r => new ApprovalRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), S(r, 6), S(r, 7), r.GetString(8)),
         ("$i", taskId)).FirstOrDefault();
 
-    /// <summary>Stores "Always for this team" at the shown hashes, replacing any older one.</summary>
+    /// <summary>Stores "Always allow for this team" at the shown hashes, replacing any older one.</summary>
     public void SetApproval(long taskId, string defHash, string filesHash, string defJson, string filesJson, string commit, Provenance.Actor? who) =>
         Exec("""
             INSERT INTO host_task_approvals (task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at)

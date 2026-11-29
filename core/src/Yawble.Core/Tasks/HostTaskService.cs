@@ -413,7 +413,7 @@ public sealed class HostTaskService
     // ------------------------------------------------------------------ the person's decision
 
     /// <summary>
-    /// Approves a waiting ask: "Run once", or with <paramref name="always"/> "Always for this team" (pinned at the hashes shown).
+    /// Approves a waiting ask: "Allow once", or with <paramref name="always"/> "Always allow for this team" (pinned at the hashes shown).
     /// Everything is recomputed first: if the base commit, either hash or the checkout differs from what the ask showed, nothing
     /// runs, the ask is closed as stale and a fresh one (with the new diff) replaces it.
     /// </summary>
@@ -640,11 +640,11 @@ public sealed class HostTaskService
         var def = task.Def;
         var repo = _repoOf(task.TeamId, def.Repo);
         if (repo is null || !Directory.Exists(repo.Path))
-            return (null, new TaskRefusal(2, $"the repository '{def.Repo}' is not available for this team on this computer. The person must fix the task or the team's repositories."));
+            return (null, new TaskRefusal(2, $"the repository '{def.Repo}' is not a repository of this team on this computer."));
         var git = new RepoGit(_git, repo.Path);
         var inside = await git.TryAsync(ct, "rev-parse", "--is-inside-work-tree");
         if (inside.ExitCode != 0 || inside.Stdout != "true")
-            return (null, new TaskRefusal(2, $"{repo.Path} is not a git work tree. The person must fix the repository."));
+            return (null, new TaskRefusal(2, $"{repo.Path} is not a git work tree."));
 
         string? commit;
         if (strict)
@@ -653,7 +653,7 @@ public sealed class HostTaskService
             var onBase = head.ExitCode == 0 && head.Stdout == "refs/heads/" + repo.BaseBranch;
             if (!onBase)
                 return (null, new TaskRefusal(3, $"the checkout {repo.Path} is on {(head.ExitCode == 0 ? head.Stdout.Replace("refs/heads/", "") : "a detached HEAD")}, "
-                    + $"not the base branch {repo.BaseBranch}. Tasks run only on the base branch: the person must switch it."));
+                    + $"not the base branch {repo.BaseBranch}. A program in a repository runs only on its base branch (code the person merged): the person must switch the checkout to it."));
             commit = await git.RevAsync("HEAD", ct);
             var status = await git.TryAsync(ct, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none");
             if (status.ExitCode != 0)
@@ -662,7 +662,7 @@ public sealed class HostTaskService
             {
                 var lines = status.Stdout.Split('\n');
                 return (null, new TaskRefusal(4, $"the checkout {repo.Path} has uncommitted or untracked files ({string.Join("; ", lines.Take(5).Select(l => l.Trim()))}"
-                    + (lines.Length > 5 ? $"; and {lines.Length - 5} more" : "") + "). Tasks run only on a clean checkout: the person must commit, stash or remove them."));
+                    + (lines.Length > 5 ? $"; and {lines.Length - 5} more" : "") + "). A program in a repository runs only on a clean checkout: the person must commit, stash or remove them."));
             }
         }
         else
@@ -679,7 +679,7 @@ public sealed class HostTaskService
         if (!HostTaskRules.IsInsideRelative(def.Workdir) || !IsInside(repo.Path, workdirPath) || !Directory.Exists(workdirPath) || PathHasLink(repo.Path, workdirPath)
             || (workdir.Length > 0 && !tree.HasDirectory(workdir)))
             return (null, new TaskRefusal(5, $"the working folder '{def.Workdir}' is not a tracked folder inside {repo.Path} at {TaskPinning.Short(commit)} "
-                + "(it is missing, outside the repository, or reached through a link). The person must fix the task."));
+                + "(it is missing, outside the repository, or reached through a link)."));
 
         string resolved;
         string? relative = null, outside = null;
@@ -697,16 +697,16 @@ public sealed class HostTaskService
         {
             var full = Path.GetFullPath(Path.Combine(repo.Path, program));
             if (!IsInside(repo.Path, full) || !File.Exists(full) || PathHasLink(repo.Path, full))
-                return (null, new TaskRefusal(6, $"the program '{program}' is not a regular file inside {repo.Path} (or it is reached through a link). The person must fix the task."));
+                return (null, new TaskRefusal(6, $"the program '{program}' is not a regular file inside {repo.Path} (or it is reached through a link)."));
             relative = Path.GetRelativePath(repo.Path, full).Replace('\\', '/');
             if (!tree.Has(relative))
-                return (null, new TaskRefusal(6, $"the program '{relative}' is not tracked at {TaskPinning.Short(commit)}: it cannot be pinned, so it cannot run."));
+                return (null, new TaskRefusal(6, $"the program '{relative}' is not tracked at {TaskPinning.Short(commit)}: commit and merge it first, so that what runs is code the person merged."));
             resolved = full;
         }
         else
         {
             var found = CliRunner.Find(program);
-            if (found is null) return (null, new TaskRefusal(6, $"the program '{program}' was not found on the PATH of this computer. The person must install it or fix the task."));
+            if (found is null) return (null, new TaskRefusal(6, $"the program '{program}' was not found on the PATH of this computer. The person must install it, or give its full path."));
             resolved = Path.GetFullPath(found);
         }
 

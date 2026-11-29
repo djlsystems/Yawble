@@ -24,7 +24,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     /// <summary>Null when the current actor may write host tasks; otherwise why not.</summary>
     public static string? WriteRefusal(Actor? actor) =>
         actor is { Via: Actor.App or Actor.Cloud } ? null
-            : $"host tasks can only be defined, approved and run by the person (through the app's window), not by {(actor?.Via is { } via ? "an actor of kind '" + via + "'" : "an unidentified caller")}";
+            : $"a program agents may run is set up, allowed and run only by the person (through the app's window), not by {(actor?.Via is { } via ? "an actor of kind '" + via + "'" : "an unidentified caller")}";
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
@@ -82,7 +82,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             list.Select(b => (b.Name, b.ConnectionId, b.Field)).OrderBy(k => k.Name, StringComparer.Ordinal);
         return Keys(def.EnvFromConnections).SequenceEqual(Keys(existing?.EnvFromConnections ?? []))
             ? null
-            : "a host task's environment from a Connection can only be defined or changed on the computer itself";
+            : "a secret a program takes from a Connection can only be set or changed on the computer itself";
     }
 
     private async Task<JsonNode> SaveAsync(long teamId, HostTaskDef def, CancellationToken ct)

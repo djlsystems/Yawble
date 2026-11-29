@@ -157,7 +157,7 @@ public sealed class HostTaskScriptRuns(HostTaskService tasks, ScriptStore script
                 : $"the host task {r.TaskName} did not run: its checkout moved to another commit or was no longer clean between the decision and the start");
         if (r.State == "interrupted") throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) was cut off when the app closed");
         if (r.ExitCode is null && !r.TimedOut && r.KilledBy is null)
-            throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) could not start; the Host tasks log has the run");
+            throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) could not start; the log 'Programs run on this computer' has the run");
         var def = r.TaskId is { } id ? tasks.Store.TaskById(id)?.Def : null;
         return new JsonObject
         {

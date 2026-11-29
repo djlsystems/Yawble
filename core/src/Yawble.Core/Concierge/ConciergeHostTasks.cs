@@ -7,10 +7,12 @@ using Yawble.Core.Tasks;
 namespace Yawble.Core.Concierge;
 
 /// <summary>
-/// The Concierge's (and the companion's) view of a team's host tasks: <c>host_task_list</c>, <c>host_task_run</c> and
-/// <c>host_task_status</c>. A run is asked for exactly as an agent asks for one (<see cref="HostTaskService.RequestAsync"/>):
-/// the person's Run once / Always in Needs you, pinned to the files (<see cref="TaskPinning"/>), on the clean base branch,
-/// with the environment from Connections. The Concierge names the task and gives a reason; it can supply nothing else.
+/// The Concierge's (and the companion's) view of the programs a team may have run on this computer:
+/// <c>host_task_list</c>, <c>host_task_run</c> and <c>host_task_status</c>, and for the Concierge alone
+/// <c>program_request</c>, which asks the person to allow a program that is not on the team's list yet. A run by name
+/// is asked for exactly as an agent asks for one (<see cref="HostTaskService.RequestAsync"/>): the person's Allow once /
+/// Always allow on the request, pinned to the files (<see cref="TaskPinning"/>), on the clean base branch, with the
+/// secrets from Connections; the Concierge names the entry and gives a reason and can supply nothing else.
 /// The result comes back as an Update in the conversation the run was asked from (<see cref="UpdateFor"/>); a companion
 /// client has no chat and checks with host_task_status.
 /// </summary>
@@ -56,8 +58,8 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         var store = Service.Store;
         var tasks = store.Tasks(teamId);
         if (tasks.Count == 0)
-            return $"{team} has no host tasks. The person defines them in Settings > Integrations, Host tasks; offer to have the team write a script for it and the person add it as a task.";
-        var sb = new StringBuilder($"Host tasks of {team} (the person's programs, run on this computer on the base branch of their checkout; each run asks the person unless they chose Always):\n");
+            return $"The person lets {team} run no program on this computer yet. When one is needed, ask for it with {RequestTool}: the person answers the request under the bell. Never tell them to set it up in Settings first.";
+        var sb = new StringBuilder($"Programs the person lets {team} run on this computer (outside the sandbox, as the person; each run asks them unless they chose Always allow):\n");
         foreach (var t in tasks)
         {
             var d = t.Def;
@@ -65,12 +67,12 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
                 : store.PendingAsk(t.Id) is { } ask ? $"waiting for the person (request {ask.Id})" : "idle";
             var approval = await Service.ApprovalStateAsync(t, ct) switch
             {
-                "always" => "always (standing approval)",
-                "always-but-changed" => "asks (the standing approval no longer matches the code)",
+                "always" => "always allowed",
+                "always-but-changed" => "asks (it changed since the person chose Always allow)",
                 _ => "asks the person each time",
             };
-            sb.Append($"- {d.Name}: {d.Description ?? "(no description)"}\n");
-            sb.Append($"  program: {HostTaskRpc.CommandLine(d)}; repo {d.Repo}; folder {d.Workdir}; time limit {d.TimeoutSeconds}s\n");
+            sb.Append($"- {d.Name}: {d.Description ?? t.Reason ?? "(no description)"}\n");
+            sb.Append($"  program: {HostTaskRpc.CommandLine(d)}; {(d.Folder is null ? $"repo {d.Repo}; folder {d.Workdir}" : $"folder {d.Folder}")}; time limit {d.TimeoutSeconds}s\n");
             sb.Append($"  check after: {d.CheckAfter ?? "(none given)"}\n");
             sb.Append($"  approval: {approval}; state: {state}");
             if (store.Runs(t.Id, 1).FirstOrDefault() is { } last)
@@ -88,8 +90,8 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
     {
         if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "task" or "reason")) is { } extra)
             throw new ArgumentException(extra == "args"
-                ? $"{RunTool} takes no arguments for the program: no host task declares any (the person defined its command line in Settings > Integrations, Host tasks)"
-                : $"{RunTool} takes only 'team', 'task' and 'reason', not '{extra}': the person defined the program, its arguments and its environment");
+                ? $"{RunTool} takes no arguments for the program: it runs an entry of the team's list exactly as the person allowed it. For other arguments ask with {RequestTool}"
+                : $"{RunTool} takes only 'team', 'task' and 'reason', not '{extra}': the program, its arguments and its environment are the ones the person allowed");
         var name = Str(args, "task") ?? throw new ArgumentException($"'task' is required (see {ListTool})");
         var reason = Str(args, "reason") ?? throw new ArgumentException("'reason' is required: one line, shown to the person");
         var requester = Requester(turn, Actor.Current);
@@ -102,7 +104,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         return result.Kind switch
         {
             RequestKind.Started => $"{result.Text.Replace(" You will be woken with the result.", "", StringComparison.Ordinal)} {where}{after}",
-            RequestKind.Asked => $"asked: task {task?.Def.Name ?? name} of {team} waits for the person's Run once / Always in Needs you (request {result.AskId}). Nothing runs until they approve it. {where}{after}",
+            RequestKind.Asked => $"asked: task {task?.Def.Name ?? name} of {team} waits for the person's answer (Allow once / Always allow) under the bell and in Needs you (request {result.AskId}). Nothing runs until they allow it. {where}{after}",
             RequestKind.AlreadyWaiting => $"{result.Text} {where}",
             _ => result.Text,
         };
@@ -188,17 +190,17 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
 
     public static IEnumerable<JsonObject> Tools()
     {
-        yield return Tool(ListTool, "A team's host tasks: the person's own programs (a release, a deploy, the e2e tests) that run on this computer, on the base branch of " +
-                                    "their checkout. Each with what it is for, its command line, repository, how to check the result after, whether it asks the person or has a standing approval, and its last run. Nothing runs.",
+        yield return Tool(ListTool, "The programs the person lets a team run on this computer (a release, a deploy, the e2e tests): each with what it is for, its command line, where it runs, " +
+                                    "how to check the result after, whether it is always allowed or asks the person, and its last run. Nothing runs.",
             ("team", "string", "The team's name.", true));
-        yield return Tool(RunTool, "Ask for one of a team's host tasks to run, ONLY when the person asked for it in their latest message (never on your own, never a release or deploy they did not ask for). " +
-                                   "The same approval as an agent's request: unless the person chose Always, it waits for their Run once / Always in Needs you. You name the task and give a reason; " +
-                                   "you cannot give arguments or environment. Answers at once (asked, started or refused); the result is posted in this chat as an Update when the run is over.",
+        yield return Tool(RunTool, "Run one of the programs on a team's list (host_task_list) by its name, ONLY when the person asked for it in their latest message (never on your own, never a release or deploy they did not ask for). " +
+                                   "Unless the person chose Always allow, it waits for their answer on a request (the bell, Needs you). You name the entry and give a reason; " +
+                                   "you cannot give arguments or environment (for a program that is not on the list, use program_request). Answers at once (asked, started or refused); the result is posted in this chat as an Update when the run is over.",
             ("team", "string", "The team's name.", true),
-            ("task", "string", "The task's name (host_task_list).", true),
+            ("task", "string", "The entry's name (host_task_list).", true),
             ("reason", "string", "Why, in one line, in the person's words (shown to them with the request).", true));
         yield return HostTaskRpc.RequestToolDefinition(RequestTool, forConcierge: true);
-        yield return Tool(StatusTool, "Where a host task run stands: running (with the live end of its log), its exit code and duration, the end of its output and how to check the result. " +
+        yield return Tool(StatusTool, "Where a run of a team's program stands: running (with the live end of its log), its exit code and duration, the end of its output and how to check the result. " +
                                       "Give run, or team and task for that task's latest run (or its waiting request).",
             ("run", "integer", "The run's number (from host_task_run or host_task_list).", false),
             ("team", "string", "The team's name (with task).", false),
