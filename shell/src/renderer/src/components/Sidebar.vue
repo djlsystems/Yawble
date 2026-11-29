@@ -121,8 +121,7 @@ function finishRename(id: string) {
       <button class="item" :class="{ on: view === 'deliverables' }" data-test="nav-deliverables" @click="emit('go', 'deliverables')"><Icon name="deliverable" />Deliverables<span v-if="openDeliverables" class="badge" :class="{ live: anyRunning }" data-test="nav-deliverables-count" :title="`${openDeliverables} open deliverable${openDeliverables === 1 ? '' : 's'}${anyRunning ? ', work running' : ', nothing running'}`">{{ openDeliverables }}</span></button>
       <button class="item" :class="{ on: view === 'backlog' }" data-test="nav-backlog" @click="emit('go', 'backlog')"><Icon name="backlog" />Backlog</button>
       <button class="item" :class="{ on: view === 'board' }" data-test="nav-board" @click="emit('go', 'board')"><Icon name="board" />Kanban board</button>
-      <!-- The window only: the cloud site's own navigation has no Scripts place. -->
-      <button v-if="!remote" class="item" :class="{ on: view === 'scripts' }" data-test="nav-scripts" @click="emit('go', 'scripts')"><Icon name="terminal" />Scripts</button>
+      <button class="item" :class="{ on: view === 'scripts' }" data-test="nav-scripts" @click="emit('go', 'scripts')"><Icon name="terminal" />Scripts</button>
       <button class="item" :class="{ on: view === 'documents' }" data-test="nav-documents" @click="emit('go', 'documents')"><Icon name="docs" />Documents</button>
       <button class="item" :class="{ on: view === 'monitor' }" data-test="nav-monitor" @click="emit('go', 'monitor')"><Icon name="monitor" />Monitor</button>
       <button class="item" :class="{ on: view === 'logs' }" data-test="nav-logs" @click="emit('logs')"><Icon name="logs" />Logs</button>

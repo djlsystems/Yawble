@@ -4,6 +4,7 @@
 import { onMounted, ref } from 'vue';
 import type { AgentCard, YawbleApi } from '../../../shared/api';
 import Modal from '../components/Modal.vue';
+import { vChange } from '../remoteAccess';
 import ScriptSettingFields from './ScriptSettingFields.vue';
 import { madeUpReply, sampleInput, sampleKinds, settingFields, settingValues, type SampleKind, type ScriptDetail, type TestRunStart } from './scripts';
 
@@ -75,7 +76,7 @@ function start() {
 
       <p v-if="error" class="error" data-test="script-test-error">{{ error }}</p>
       <div class="actions">
-        <button class="primary" type="submit" data-test="script-test-start" :disabled="starting">Start the test run</button>
+        <button v-change class="primary" type="submit" data-test="script-test-start" :disabled="starting">Start the test run</button>
         <button type="button" @click="emit('close')">Cancel</button>
       </div>
     </form>

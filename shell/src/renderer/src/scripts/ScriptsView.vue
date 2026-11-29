@@ -3,6 +3,9 @@
 // (script.json as a form), the run's output below, the code concierge on the right (a chat with an agent that edits
 // the script's files; it can be hidden), and in the header Run, Test run, Stop, History, Save and a menu with
 // Settings, Copy to another team, Export and Delete. A phone shows one pane at a time.
+// The page is the same in a remote view (the Cloud Link): nothing on it needs the computer itself (Import, Export and
+// the upload use the browser's own file picker and download). A read-only viewer reads the scripts, their files, runs,
+// versions and chat; every button that changes something is marked v-change and the editor takes no typing.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { TeamSummary, YawbleApi } from '../../../shared/api';
 import { errorCode, errorText, resolveApi } from '../api';
@@ -722,7 +725,7 @@ const when = (iso: string | null) => {
               <span class="grow" />
               <button class="ghost" data-test="script-manifest-toggle" @click="asText = !asText">{{ asText ? 'Show as a form' : 'Edit as text' }}</button>
             </div>
-            <fieldset v-if="file && showForm" class="lock" :disabled="codeWorking" data-test="script-manifest-lock">
+            <fieldset v-if="file && showForm" class="lock" :disabled="codeWorking || readOnly" data-test="script-manifest-lock">
               <ScriptManifestForm v-model="text" :main-files="files.map((f) => f.path).filter((p) => /\.m?js$/i.test(p))" />
             </fieldset>
             <ScriptEditor v-else-if="file" ref="editor" :key="`${loadSeq}:${codeWorking}`" v-model="text" :path="file" :problem-lines="problemLines" :read-only="readOnly || codeWorking" />

@@ -70,7 +70,7 @@ describe('buildNav: the sidebar as data', () => {
     expect(nav.places.map((p) => [p.id, p.label, p.icon])).toEqual([
       ['newChat', 'New chat', 'newChat'], ['concierge', 'Concierge', 'concierge'], ['teams', 'Teams', 'teams'], ['goals', 'Goals', 'goals'],
       ['deliverables', 'Deliverables', 'deliverables'], ['backlog', 'Backlog', 'backlog'], ['board', 'Kanban board', 'kanban'],
-      ['documents', 'Documents', 'documents'], ['monitor', 'Monitor', 'monitor'], ['logs', 'Logs', 'logs'],
+      ['scripts', 'Scripts', 'scripts'], ['documents', 'Documents', 'documents'], ['monitor', 'Monitor', 'monitor'], ['logs', 'Logs', 'logs'],
 
     ]);
     expect(EMBED_PLACE_IDS).toEqual(nav.places.map((p) => p.id));
@@ -82,6 +82,22 @@ describe('buildNav: the sidebar as data', () => {
     expect(drawn).toEqual(buildNav(base()).places.map((p) => p.label));
     const ids = w.findAll('nav.places button').map((b) => b.attributes('data-test')!.replace(/^nav-/, ''));
     expect(['newChat', ...ids]).toEqual(EMBED_PLACE_IDS);
+  });
+  it('Scripts is a place in a remote view: in the sidebar, in the nav the cloud draws, and where the cloud may ask to go', () => {
+    const w = mount(Sidebar, { props: { ...base(), remote: true, view: 'scripts' } as any });
+    const item = w.get('[data-test=nav-scripts]');
+    expect(item.text()).toBe('Scripts');
+    expect(item.classes()).toContain('on');
+    const place = buildNav({ ...base(), view: 'scripts' }).places.find((p) => p.id === 'scripts')!;
+    expect(place).toEqual({ id: 'scripts', label: 'Scripts', icon: 'scripts', badge: null, active: true, disabled: false });
+    // A Visitor has the place too: reading scripts is a read.
+    expect(buildNav({ ...base(), readOnly: true }).places.some((p) => p.id === 'scripts')).toBe(true);
+    const to = parseNavigate({ type: 'yawble.navigate', to: { kind: 'place', id: 'scripts' } });
+    expect(to).toEqual({ kind: 'place', id: 'scripts' });
+    const went: string[] = [];
+    const handlers = { go: (v: string) => went.push(v) } as unknown as Parameters<typeof dispatchNavigate>[2];
+    void dispatchNavigate(to!, base(), handlers);
+    expect(went).toEqual(['scripts']);
   });
   it('no Terminal and no Help: an agent\'s terminal is in its pane on the team page, Help is in Settings', () => {
     const states: Partial<EmbedNavState>[] = [{}, { readOnly: true }, { view: 'settings' }];

@@ -996,8 +996,10 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
     second one is made.
 - A script's files and network are plain Node.js, under the team's folders and its network allow list.
-- You change, save, copy, export, import and delete scripts, from the window. A team's agents and a Visitor on the
-  Cloud Link cannot; a Visitor can read scripts, their versions and their runs. The Concierge and a paired program
+- You change, save, copy, export, import and delete scripts, from the window or as a Cloud Link viewer with full
+  access: the remote view has the same **Scripts** place, with the designer, the code concierge and the runs' output
+  live. A team's agents and a Visitor on the Cloud Link cannot; a Visitor can read scripts, their files, their
+  versions, their runs and the code concierge's chat, with every changing button turned off. The Concierge and a paired program
   change a script only through their script tools.
 - **The Concierge's script tools** work on any team's scripts, by team and script name:
   - It reads at any time: `scripts_list` (every team's scripts or one team's, with saved or not, running or not and

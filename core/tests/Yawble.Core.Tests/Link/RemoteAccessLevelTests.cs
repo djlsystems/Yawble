@@ -66,6 +66,25 @@ public class RemoteAccessLevelTests
     public void TheScreensData_IsReadable(string method) =>
         Assert.Null(RemoteAccess.Refusal(method, null, allowHostTerminals: false, RemoteAccess.Read));
 
+    /// <summary>The Scripts place in a remote view: a Visitor reads every script read, and no change of a script passes.</summary>
+    [Fact]
+    public void TheScriptsPlace_ReadsForAVisitor_AndChangesOnlyWithFullAccess()
+    {
+        Assert.NotEmpty(Yawble.Core.Ui.ScriptsRpc.Reads);
+        foreach (var read in Yawble.Core.Ui.ScriptsRpc.Reads)
+            Assert.Null(RemoteAccess.Refusal(read, null, allowHostTerminals: false, RemoteAccess.Read));
+        foreach (var change in Yawble.Core.Ui.ScriptsRpc.Changes)
+        {
+            Assert.Equal(Visitor, RemoteAccess.Refusal(change, null, allowHostTerminals: false, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(change, null, allowHostTerminals: false, RemoteAccess.Full));
+        }
+        // What the page hears: a run's state and output, a change to the working files, proposals and the code concierge's turn.
+        string[] pushes = [Yawble.Core.Ui.ScriptsRpc.RunEvent, Yawble.Core.Ui.ScriptsRpc.OutputEvent, Yawble.Core.Ui.ScriptsRpc.FilesEvent,
+            Yawble.Core.Ui.ScriptsRpc.ProposalsEvent, Yawble.Core.Scripts.ScriptCodeConcierge.TurnEvent];
+        Assert.All(pushes, e => Assert.Equal(RemoteAccess.Read, PushAccess.Of(e)));
+        Assert.All(pushes, e => Assert.True(CloudLink.Forwards(e)));
+    }
+
     [Theory]
     [MemberData(nameof(ChangeMethods))]
     public void AChangeCall_IsRefusedForAReadOnlyViewer_WithTheVisitorSentence(string method)

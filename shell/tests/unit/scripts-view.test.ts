@@ -640,6 +640,26 @@ describe('the Scripts page', () => {
     for (const t of ['scripts-new', 'scripts-import']) expect(w.get(`[data-test=${t}]`).attributes('disabled'), t).toBeDefined();
   });
 
+  it('a remote view with full access has the whole page: nothing is hidden, typing is written and Run starts a run', async () => {
+    const f = fake();
+    (f.api as { remote?: boolean }).remote = true;
+    const { w } = await page(f);
+    for (const t of ['scripts-new', 'scripts-import']) expect(w.get(`[data-test=${t}]`).attributes('disabled'), t).toBeUndefined();
+    await w.get('[data-test=script-logger]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=script-more]').trigger('click');
+    for (const t of ['script-run', 'script-test-run', 'script-save', 'script-history-open', 'script-settings-open', 'script-copy-open', 'script-export', 'script-delete',
+      'script-new-file', 'script-new-folder', 'script-upload'])
+      expect(w.get(`[data-test="${t}"]`).attributes('disabled'), t).toBeUndefined();
+    expect(w.get('[data-test=script-editor]').attributes('readonly')).toBeUndefined();
+    await w.get('[data-test=script-run]').trigger('click');
+    await flushPromises();
+    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9, test: false });
+    f.push('scripts.output', { runId: 500, text: 'over the link\n' });
+    await flushPromises();
+    expect(w.get('[data-test=script-log]').text()).toContain('over the link');
+  });
+
   it('a request to open a script (from its tile) opens it; leaving the page stops listening', async () => {
     const f = fake();
     scriptRequest.value = { id: 9, seq: 1 };
