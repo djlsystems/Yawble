@@ -115,6 +115,7 @@ public class AuditClassificationTests
         "integrations.websiteSignIn",
         "integrations.websiteSignInDone",
         "link.cancel",
+        "link.confirm",
         "link.forget",
         "link.pair",
         "link.setAllowHostTerminals",

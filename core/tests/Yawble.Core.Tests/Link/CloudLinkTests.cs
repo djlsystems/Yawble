@@ -291,6 +291,22 @@ public class CloudLinkTests
         Assert.Equal("https://cloud.yawble.ai/", pairing["defaultUrl"]!.GetValue<string>());
 
         site.Claim(); // the person typed the code on the site
+        // The attachment waits for the person: who attached is shown, nothing is kept and nothing connects.
+        await WaitFor(() => link.Status()["state"]!.GetValue<string>() == "confirm");
+        var waiting = link.Status();
+        Assert.Equal("pat@example.com", waiting["confirm"]!["account"]!.GetValue<string>());
+        Assert.Equal("Acme", waiting["confirm"]!["org"]!.GetValue<string>());
+        Assert.Equal("Platform", waiting["confirm"]!["workgroup"]!.GetValue<string>());
+        Assert.Equal("Dev box", waiting["confirm"]!["instanceName"]!.GetValue<string>());
+        Assert.Null(waiting["instanceId"]);
+        Assert.Null(waiting["code"]);
+        await Task.Delay(300, Ct);
+        Assert.False(site.Instance.Task.IsCompleted);
+        Assert.False(File.Exists(Path.Combine(dir.Dir, "cloud-link.json")));
+        await Assert.ThrowsAsync<RpcException>(() => link.StartPairingAsync(site.Url, Ct)); // answer the one that waits first
+
+        Assert.Equal("connecting", link.ConfirmPairing()["state"]!.GetValue<string>()); // Connect in the window
+        Assert.Null(link.Status()["confirm"]);
         var ws = await site.Instance.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         var hello = await site.ReceiveAsync(ws);
         Assert.Equal("hello", hello["type"]!.GetValue<string>());
@@ -349,6 +365,45 @@ public class CloudLinkTests
         Assert.False(File.Exists(Path.Combine(dir.Dir, "cloud-link.json")));
     }
 
+    [Fact]
+    public async Task AnAttachmentDeclinedInTheWindow_KeepsNothing_NeverConnects_AndTellsTheSiteToDetach()
+    {
+        Gateway.GatewayFixture.SkipUnlessRealLoopback("a fake cloud site on a real HttpListener, reached over real HTTP");
+        if (!HttpListener.IsSupported) Assert.Skip("HttpListener is not supported here");
+        using var dir = new TempDb();
+        await using var site = FakeSite.Start();
+        await using var link = new CloudLink(dir.Dir, (_, _, _) => Task.FromResult<JsonNode?>(null), new AppEvents());
+
+        await link.StartPairingAsync(site.Url, Ct);
+        site.Claim();
+        await WaitFor(() => link.Status()["state"]!.GetValue<string>() == "confirm");
+
+        await link.CancelPairingAsync(Ct); // Do not connect
+
+        var after = link.Status();
+        Assert.Equal("off", after["state"]!.GetValue<string>());
+        Assert.Null(after["confirm"]);
+        Assert.Null(after["instanceId"]);
+        Assert.False(File.Exists(Path.Combine(dir.Dir, "cloud-link.json")));
+        Assert.Equal(["Bearer i1.s1"], site.Detached);
+        await Task.Delay(300, Ct);
+        Assert.False(site.Instance.Task.IsCompleted);
+        Assert.Throws<RpcException>(() => link.ConfirmPairing()); // nothing waits any more
+    }
+
+    [Fact]
+    public void Connect_IsRefusedWhenNothingWaits()
+    {
+        using var dir = new TempDb();
+        var link = new CloudLink(dir.Dir, (_, _, _) => Task.FromResult<JsonNode?>(null), new AppEvents());
+
+        var refused = Assert.Throws<RpcException>(() => link.ConfirmPairing());
+
+        Assert.Equal("bad_state", refused.Code);
+        Assert.Equal("off", link.Status()["state"]!.GetValue<string>());
+        Assert.Null(link.Status()["confirm"]);
+    }
+
     private static JsonObject Call(string session, int id, string method, JsonObject? p) => new()
     {
         ["type"] = "call", ["session"] = session, ["id"] = id, ["method"] = method, ["params"] = p, ["user"] = "person@example.com", ["access"] = "full",
@@ -370,6 +425,8 @@ public class CloudLinkTests
         private readonly HttpListener _listener = new();
         private readonly CancellationTokenSource _stop = new();
         private volatile bool _claimed;
+        /// <summary>The Authorization header of each detach the site was told.</summary>
+        public List<string?> Detached { get; } = [];
         public string Url { get; }
         public TaskCompletionSource<WebSocket> Instance { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -413,7 +470,12 @@ public class CloudLinkTests
             {
                 if (c.Request.Headers["X-Poll-Secret"] != "poll") await Json(c, 404, []);
                 else if (!_claimed) await Json(c, 202, []);
-                else await Json(c, 200, new JsonObject { ["instanceId"] = "i1", ["secret"] = "s1", ["instanceName"] = "Dev box", ["org"] = "Acme", ["workgroup"] = "Platform" });
+                else await Json(c, 200, new JsonObject { ["instanceId"] = "i1", ["secret"] = "s1", ["instanceName"] = "Dev box", ["org"] = "Acme", ["workgroup"] = "Platform", ["attachedBy"] = "pat@example.com" });
+            }
+            else if (path == "/api/link/detach" && c.Request.HttpMethod == "POST")
+            {
+                lock (Detached) Detached.Add(c.Request.Headers["Authorization"]);
+                await Json(c, 200, []);
             }
             else if (path == "/api/link/ws" && c.Request.IsWebSocketRequest)
             {
