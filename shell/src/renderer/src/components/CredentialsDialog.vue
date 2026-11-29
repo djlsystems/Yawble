@@ -5,7 +5,7 @@ import { errorText, resolveApi, when } from '../api';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
-import TerminalView from './TerminalView.vue';
+import { TerminalView } from '../lazy';
 
 // Settings → Model credentials. Values go in once and never come back: the core
 // answers only "connected", dates and the switch position.

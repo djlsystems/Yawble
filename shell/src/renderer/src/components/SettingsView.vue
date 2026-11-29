@@ -3,12 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { usePhone } from '../phone';
 import type { YawbleApi, ShellSettings, TeamSummary } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
-import AgentsDialog from './AgentsDialog.vue';
-import SkillsDialog from './SkillsDialog.vue';
-import GlobalPolicyDialog from './GlobalPolicyDialog.vue';
-import LinkDialog from './LinkDialog.vue';
+import { AgentsDialog, SkillsDialog, GlobalPolicyDialog, LinkPanel, IntegrationsPanel } from '../lazy';
 import SystemPanel from './SystemPanel.vue';
-import IntegrationsPanel from './IntegrationsPanel.vue';
 import HealthPanel from './HealthPanel.vue';
 import UpdatesSection from './UpdatesSection.vue';
 import BackupsSection from './BackupsSection.vue';
@@ -131,7 +127,7 @@ async function set(patch: Partial<ShellSettings>) {
       <SkillsDialog v-else-if="tab === 'skills'" inline :fill="fill" :api="api" :teams="teams" />
       <GlobalPolicyDialog v-else-if="tab === 'globalPolicy'" inline :api="api" :poll-ms="pollMs" @changed="emit('changed')" />
       <IntegrationsPanel v-else-if="tab === 'integrations'" :key="integrationsTab ?? 'cli'" :api="api" :teams="teams" :initial-tab="integrationsTab ?? null" />
-      <LinkDialog v-else-if="tab === 'link'" inline :api="api" @changed="emit('link', $event)" />
+      <LinkPanel v-else-if="tab === 'link'" inline :api="api" @changed="emit('link', $event)" />
       <SystemPanel v-else-if="tab === 'system'" :api="api" />
     </div>
   </div>
