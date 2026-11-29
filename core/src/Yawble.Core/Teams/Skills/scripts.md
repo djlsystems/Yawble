@@ -124,6 +124,8 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
   repeat does not send it twice.
 - One run of a script goes at a time. A trigger that fires while it runs is skipped; a folder trigger's changes are
   kept and arrive together in the next run.
+- A few script runs go at once on the computer (four unless the person set another number in Settings > Scripts); a
+  run over the number waits its turn, and its output starts with "waiting for a script slot".
 - Poll with an every or cron trigger and a short run, not with a loop that sleeps: a loop holds a run slot and starts
   over after a restart.
 - A run has no timeout unless the person sets one; the time it waits on an agent does not count.

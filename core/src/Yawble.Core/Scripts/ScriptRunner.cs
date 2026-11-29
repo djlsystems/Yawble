@@ -80,7 +80,9 @@ public sealed record ScriptRunOptions(bool Test = false, bool Working = false, J
 /// - One run per script at a time. A start while one goes is recorded as a skipped run; a folder trigger's fire is
 ///   queued instead, its file lists merged, and one run starts with them when the going run ends. What waits is kept,
 ///   so it runs at the next start when the app closed meanwhile.
-/// - At most <c>limit</c> runs go at once, apart from the agents' run limit; later ones wait their turn.
+/// - At most <c>limit</c> runs go at once (Settings > Scripts, 4 unless set), apart from the agents' run limit; later
+///   ones wait their turn. A changed limit applies at once: a raised one starts waiting runs, a lowered one lets the
+///   runs going finish.
 /// - A run has no timeout unless its script has one; time spent waiting on an agent or on the person does not count.
 /// - A trigger, tell or agent run cut off by the app closing starts again from the top at the next start, at most
 ///   <see cref="MaxRestarts"/> times in a row; a run from the designer does not.
@@ -109,7 +111,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     private readonly LinkedList<TaskCompletionSource> _waitingForSlot = new();
     private int _slotsInUse;
 
-    /// <param name="limit">How many script runs may go at once (the global policy's value, read at each start).</param>
+    /// <param name="limit">How many script runs may go at once (Settings > Scripts), read at each start and each end of a run.</param>
     /// <param name="exportRoot">Where each run's files are laid out before its launch copies them into its sandbox.</param>
     public ScriptRunner(ScriptStore store, ScriptFolders folders, IScriptLauncher launcher, INodeProgram node, Func<int> limit, string exportRoot,
         TimeProvider? clock = null, Action<string>? log = null)
@@ -443,12 +445,28 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     {
         lock (_lock)
         {
-            if (_waitingForSlot.First is { } next)
+            // Over a lowered limit the slot is not passed on: the runs going finish, and the queue moves once fewer go than the limit.
+            if (_slotsInUse <= Math.Max(1, _limit()) && _waitingForSlot.First is { } next)
             {
                 _waitingForSlot.RemoveFirst();
                 next.Value.TrySetResult(); // the slot passes to the next run
             }
             else _slotsInUse--;
+        }
+    }
+
+    /// <summary>The limit changed: runs that wait for a slot start now when a raised limit has room for them.</summary>
+    public void LimitChanged()
+    {
+        lock (_lock)
+        {
+            var limit = Math.Max(1, _limit());
+            while (_slotsInUse < limit && _waitingForSlot.First is { } next)
+            {
+                _waitingForSlot.RemoveFirst();
+                _slotsInUse++;
+                next.Value.TrySetResult();
+            }
         }
     }
 

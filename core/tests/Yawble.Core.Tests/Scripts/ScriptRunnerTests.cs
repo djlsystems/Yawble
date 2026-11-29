@@ -211,6 +211,44 @@ public sealed class ScriptRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task AChangedLimit_AppliesAtOnce_ARaisedOneStartsWaitingRuns_ALoweredOneLetsTheGoingRunsFinish()
+    {
+        _limit = 1;
+        var scripts = new[] { await Script("a"), await Script("b"), await Script("c") };
+        var gates = scripts.ToDictionary(s => s.Member, _ => new TaskCompletionSource());
+        var launched = new List<string>();
+        _launcher.Run = async (request, _) =>
+        {
+            lock (launched) launched.Add(request.Member);
+            await gates[request.Member].Task;
+            return FakeLauncher.Done(RunEnd.Completed);
+        };
+        var runner = Runner();
+        var runs = scripts.Select(s => runner.Start(s.Id, "person", null).RunId!.Value).ToList();
+        await Wait.UntilAsync(() => runs.Skip(1).All(r => _store.Run(r)!.Log.Contains("waiting for a script slot")), "b and c to wait");
+        Assert.Equal(["a"], launched);
+
+        // Raised to 2: the first waiting run starts with no run ending.
+        _limit = 2;
+        runner.LimitChanged();
+        await Wait.UntilAsync(() => launched.Count == 2, "b to launch");
+        Assert.Equal(["a", "b"], launched);
+
+        // Lowered to 1 while two go: both finish; the one that waits starts only when fewer go than the limit.
+        _limit = 1;
+        runner.LimitChanged();
+        gates["a"].SetResult();
+        await Wait.UntilAsync(() => _store.Run(runs[0])!.Status == ScriptRunStatus.Succeeded, "a to end");
+        await Task.Delay(100, Ct);
+        Assert.Equal(["a", "b"], launched);
+        gates["b"].SetResult();
+        await Wait.UntilAsync(() => launched.Count == 3, "c to launch");
+        gates["c"].SetResult();
+        await runner.WhenIdleAsync();
+        Assert.All(runs, r => Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(r)!.Status));
+    }
+
+    [Fact]
     public async Task AScriptsTimeout_EndsARunThatWorksPastIt_AndDoesNotCountTimeSpentWaiting()
     {
         // The clock runs 60 times as fast: a 1 min timeout passes in a second.

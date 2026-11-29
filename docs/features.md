@@ -948,7 +948,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   last saved version, never the working files, and nothing until the script is saved once.
 - **One run at a time** per script. A trigger that fires while it runs is recorded as skipped; a folder trigger's
   changes are kept and run as one run when the going run ends. At most four scripts run at once, apart from the
-  agents' run limit.
+  agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 16. A run over the
+  number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
+  going finish.
 - **No timeout** unless the script has one; the time it waits on an agent does not count. No run goes longer than 30
   days.
 - **After the app restarts**, a run a trigger or a tell started begins again from the top (at most three times in a
@@ -1130,7 +1132,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit |
 | Integrations | CLIs, APIs, MCP servers, Connections, host tasks |
-| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused |
+| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
 | Health | The doctor |
 | Companion | `yawble-companion`: the line to add it to Claude Code, paired programs |

@@ -172,14 +172,14 @@ busForRunner = bus;
 var integrationsReady = new TaskCompletionSource<Yawble.Core.Integrations.IntegrationService>(TaskCreationOptions.RunContinuationsAsynchronously);
 
 // Scripts: each a folder of JavaScript files under <data>/scripts/<team id>/<key>, run by the person's Node.js in the
-// script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once, apart from
-// the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
+// script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once (Settings >
+// Scripts sets another number), apart from the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
 var scriptsRoot = Path.Combine(options.DataDir!, "scripts");
 var scriptStore = new Yawble.Core.Scripts.ScriptStore($"Data Source={dbPath}");
 var scriptFolders = new Yawble.Core.Scripts.ScriptFolders(scriptsRoot, new Yawble.Core.Teams.HostGit(Path.Combine(scriptsRoot, ".gitconfig-empty")));
 scriptRunner = new Yawble.Core.Scripts.ScriptRunner(scriptStore, scriptFolders,
     launch.Launcher is { } scriptLauncher ? new Yawble.Core.Scripts.SandboxScriptLauncher(scriptLauncher) : new Yawble.Core.Scripts.NoScriptLauncher(launch.Problem),
-    new Yawble.Core.Scripts.NodeProgram(), () => 4, Path.Combine(scriptsRoot, ".runs"), log: line => Console.Error.WriteLine($"scripts: {line}"))
+    new Yawble.Core.Scripts.NodeProgram(), scriptStore.RunLimit, Path.Combine(scriptsRoot, ".runs"), log: line => Console.Error.WriteLine($"scripts: {line}"))
 {
     Decisions = new Yawble.Core.Scripts.BusScriptDecisions(bus),
     // A script's member has a clone of its team's repositories, like an agent member.

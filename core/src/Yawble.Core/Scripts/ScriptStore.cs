@@ -214,6 +214,24 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
             """, ("$k", TellOtherTeamsKey), ("$v", on ? "true" : "false"), ("$t", Now()));
 
+    public const string RunLimitKey = "scripts.runLimit";
+    public const int DefaultRunLimit = 4, MinRunLimit = 1, MaxRunLimit = 16;
+
+    /// <summary>Settings > Scripts: how many script runs go at once (4 unless the person set another number from 1 to 16).</summary>
+    public int RunLimit() =>
+        int.TryParse(Scalar<string?>("SELECT value FROM app_defaults WHERE key = $k;", ("$k", RunLimitKey)), NumberStyles.None, CultureInfo.InvariantCulture, out var n)
+            ? Math.Clamp(n, MinRunLimit, MaxRunLimit) : DefaultRunLimit;
+
+    /// <summary>Throws <see cref="ArgumentException"/> outside 1 to 16.</summary>
+    public void SetRunLimit(int limit)
+    {
+        if (limit is < MinRunLimit or > MaxRunLimit) throw new ArgumentException($"the number of script runs at once is between {MinRunLimit} and {MaxRunLimit}");
+        Execute("""
+            INSERT INTO app_defaults (key, value, updated_at) VALUES ($k, $v, $t)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
+            """, ("$k", RunLimitKey), ("$v", limit.ToString(CultureInfo.InvariantCulture)), ("$t", Now()));
+    }
+
     // ------------------------------------------------------------------ folder fires that wait for a run to end (app_defaults)
 
     /// <summary>A script's waiting folder fires are kept under this key and the script's id, so they outlive the app closing.</summary>
