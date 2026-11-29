@@ -130,9 +130,15 @@ public sealed class CompanionActionAllowTests : IAsyncLifetime
         var result = await _r.Svc.CallForScriptAsync(new ScriptCaller("Alpha", "Poller", 7, DryRun: false), "sms", "CreateMessage", args, Ct);
         Assert.True(result.Sent);
         Assert.Equal(1, sent);
-        var refused = await Assert.ThrowsAsync<ScriptApiRefusedException>(() =>
-            _r.Svc.CallForScriptAsync(new ScriptCaller("Beta", "Someone", 8, DryRun: false), "sms", "CreateMessage", args, Ct));
-        Assert.Contains("needs approval", refused.Message);
+        // Beta has no such rule: its script's call is not sent, it waits for the person (and is withdrawn when its run ends).
+        using var betaRunEnds = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var waiting = _r.Svc.CallForScriptAsync(new ScriptCaller("Beta", "Someone", 8, DryRun: false), "sms", "CreateMessage", args, betaRunEnds.Token);
+        await Yawble.Core.Tests.Bus.Wait.UntilAsync(() => _r.Svc.Asks(_r.Beta, pendingOnly: true).Count == 1, "Beta's call to wait for the person");
+        Assert.False(waiting.IsCompleted);
+        Assert.Equal(1, sent);
+        betaRunEnds.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        Assert.Empty(_r.Svc.Asks(_r.Beta, pendingOnly: true));
         Assert.Equal(1, sent);
     }
 

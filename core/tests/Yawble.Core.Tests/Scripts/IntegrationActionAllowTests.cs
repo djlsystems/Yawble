@@ -11,8 +11,8 @@ namespace Yawble.Core.Tests.Scripts;
 /// <summary>
 /// integration_action_allow through the Concierge's dispatcher, onto the API rule editor's save
 /// (<see cref="ActionAllowRig"/>). Allowing an API action needs the person's yes in a later turn
-/// (ConciergeActions.ConfirmAsync); an action already allowed needs none. A script's call of the action then goes past
-/// "needs approval", for that team only.
+/// (ConciergeActions.ConfirmAsync); an action already allowed needs none. A script's call of the action then no longer
+/// waits for the person's approval, for that team only.
 /// </summary>
 public sealed class IntegrationActionAllowTests : IAsyncLifetime
 {
@@ -99,30 +99,29 @@ public sealed class IntegrationActionAllowTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task WithTheYes_OneTeamRule_AScriptsCallGoesPastNeedsApproval_AndAnotherTeamIsStillAsk()
+    public async Task WithTheYes_OneTeamRule_AScriptsCallNoLongerAsks_AndAnotherTeamIsStillAsk()
     {
-        var before = await Assert.ThrowsAsync<ScriptApiRefusedException>(() =>
-            _r.Svc.CallForScriptAsync(new ScriptCaller("Alpha", "Poller", 1, DryRun: true), "sms", "CreateMessage", Message(), Ct));
-        Assert.Equal("needs approval: allow CreateMessage for Alpha", before.Message);
+        // Before the rule a Test run's call says that a live run would wait for the person.
+        var before = await _r.Svc.CallForScriptAsync(new ScriptCaller("Alpha", "Poller", 1, DryRun: true), "sms", "CreateMessage", Message(), Ct);
+        Assert.Equal((false, true), (before.Sent, before.Asks));
 
         var shown = await Ok(Allow());
         var done = await Ok(With(Allow(), "confirm", Token(shown)));
         Assert.Contains("allowed sms's CreateMessage (POST /messages) for Alpha: one team rule.", done);
-        Assert.Contains("A script's call of it no longer needs approval.", done);
+        Assert.Contains("A script's call of it no longer waits for the person's approval.", done);
 
         var rule = Assert.Single(_r.Rules());
         Assert.Equal((_r.Alpha, "CreateMessage", "allow"), (rule.Team, rule.Pattern, rule.Decision));
         Assert.Equal(1, _r.Count("integrations.saveChecklist"));
 
         var after = await _r.Svc.CallForScriptAsync(new ScriptCaller("Alpha", "Poller", 2, DryRun: true), "sms", "CreateMessage", Message(), Ct);
-        Assert.False(after.Sent);
+        Assert.Equal((false, false), (after.Sent, after.Asks));
         Assert.StartsWith("would POST", after.Body);
         Assert.Equal("allow", _r.Decision("Alpha", "CreateMessage"));
 
         Assert.Equal("ask", _r.Decision("Beta", "CreateMessage"));
-        var beta = await Assert.ThrowsAsync<ScriptApiRefusedException>(() =>
-            _r.Svc.CallForScriptAsync(new ScriptCaller("Beta", "Someone", 3, DryRun: true), "sms", "CreateMessage", Message(), Ct));
-        Assert.Equal("needs approval: allow CreateMessage for Beta", beta.Message);
+        var beta = await _r.Svc.CallForScriptAsync(new ScriptCaller("Beta", "Someone", 3, DryRun: true), "sms", "CreateMessage", Message(), Ct);
+        Assert.Equal((false, true), (beta.Sent, beta.Asks));
 
         // Now it is allowed: answered without a yes, nothing written.
         Assert.StartsWith("already allowed: sms's CreateMessage is already allowed for Alpha", await Ok(Allow(integration: "api:sms")));

@@ -91,7 +91,12 @@ export async function tell(to, text, options = {}) {
   return call('tell', { ...target, text, wait: options.wait === true || options.reply !== undefined, reply: options.reply, timeoutSec: options.timeoutSec, attach: options.attach });
 }
 
-/** One of the team's integrations, by its name: integration('Support Inbox').call('list', { folder: 'INBOX' }). */
+/**
+ * One of the team's integrations, by its name: integration('Support Inbox').call('list', { folder: 'INBOX' }).
+ * A web API's operation is called under the team's rule for it: allowed, it is sent at once; one that asks first waits
+ * for the person's approval (that wait does not count toward the script's timeout) and rejects when they decline; one
+ * that is off rejects at once. In a Test run a changing call is not sent: it returns null.
+ */
 export function integration(name) {
   return Object.freeze({ call: (operation, args = {}) => call('integration.call', { name, operation, args }) });
 }

@@ -178,6 +178,19 @@ public class ScriptCallTests
             return list;
         }
 
+        /// <summary>Each call's decision and the rule or reason written with it, oldest first.</summary>
+        public List<(string Decision, string? Rule)> CallRules()
+        {
+            using var c = new Microsoft.Data.Sqlite.SqliteConnection(Db.ConnectionString);
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT decision, rule FROM integration_calls WHERE integration = 'api:sms' ORDER BY id;";
+            using var rd = cmd.ExecuteReader();
+            var list = new List<(string, string?)>();
+            while (rd.Read()) list.Add((rd.GetString(0), rd.IsDBNull(1) ? null : rd.GetString(1)));
+            return list;
+        }
+
         public async ValueTask DisposeAsync()
         {
             await Svc.DisposeAsync();
@@ -350,21 +363,210 @@ public class ScriptCallTests
     }
 
     [Fact]
-    public async Task Script_AskAndDeny_AreRefused_AndNothingIsSent()
+    public async Task Script_ADeniedAction_IsRefused_NothingIsSentAndNobodyIsAsked()
     {
         await using var r = await Rig.Make();
-        var ask = await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Script("UpdateMessage", new JsonObject { ["Sid"] = "SM1", ["Body"] = "" }));
-        Assert.Equal("needs approval: allow UpdateMessage for Alpha", ask.Message);
         var deny = await Assert.ThrowsAsync<ScriptApiRefusedException>(() => r.Script("DeleteMessage", new JsonObject { ["Sid"] = "SM1" }));
         Assert.Contains("not allowed", deny.Message);
         Assert.Empty(r.Sent);
-        Assert.Equal(["ask", "deny"], r.Calls().Select(c => c.Decision));
-        // no approval was raised for the person
-        using var c = new Microsoft.Data.Sqlite.SqliteConnection(r.Db.ConnectionString);
-        c.Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT count(*) FROM integration_asks;";
-        Assert.Equal(0L, Convert.ToInt64(cmd.ExecuteScalar()));
+        Assert.Equal(["deny"], r.Calls().Select(c => c.Decision));
+        Assert.Empty(r.Svc.Asks(null, pendingOnly: false));
+    }
+
+    // ---- a script's call of an action that asks first ------------------------------------------------------------------------
+
+    private const string Updated = Host + "/2010-04-01/Accounts/" + Sid + "/Messages/SM1.json";
+
+    private static JsonObject Redact => new() { ["Sid"] = "SM1", ["body"] = new JsonObject { ["Body"] = "" } };
+
+    /// <summary>The script's member Texter of Alpha, as the app has it: a member of kind script. The script's call, with what it waits on.</summary>
+    private sealed class Texter(Rig r)
+    {
+        public int Waits, Waiting;
+        public readonly List<string> Said = [];
+
+        public static async Task<Texter> Of(Rig r)
+        {
+            var member = await r.Engine.AddScriptMemberAsync(r.Alpha, "Texter", Ct);
+            new Yawble.Core.Scripts.ScriptStore(r.Db.ConnectionString).Add(r.Alpha, "texter", "Texter", "", member.Id);
+            r.Answer(Updated, HttpStatusCode.OK, """{"sid":"SM1","body":""}""");
+            return new Texter(r);
+        }
+
+        public Task<ScriptApiResult> Call(string action, JsonObject args, CancellationToken? ct = null, bool dryRun = false, IntegrationService? service = null) =>
+            (service ?? r.Svc).CallForScriptAsync(new ScriptCaller("Alpha", "Texter", 42, dryRun)
+            {
+                Script = "Message redactor",
+                Waiting = () => { Interlocked.Increment(ref Waits); Interlocked.Increment(ref Waiting); return new End(this); },
+                Said = text => { lock (Said) Said.Add(text); },
+            }, "sms", action, args, ct ?? Ct);
+
+        private sealed class End(Texter owner) : IDisposable
+        {
+            public void Dispose() => Interlocked.Decrement(ref owner.Waiting);
+        }
+
+        /// <summary>The request waiting for the person, as the window lists it (integrations.asks).</summary>
+        public async Task<JsonObject> Request()
+        {
+            JsonArray asks = [];
+            await Wait.UntilAsync(async () => (asks = (JsonArray)(await r.Rpc("integrations.asks", new JsonObject { ["teamId"] = r.Alpha }))!).Count > 0, "the script's request to wait for the person");
+            return Assert.Single(asks)!.AsObject();
+        }
+
+        /// <summary>How many instructions the bus holds for the script's member: a tell to it would start the script.</summary>
+        public long Told()
+        {
+            using var c = new Microsoft.Data.Sqlite.SqliteConnection(r.Db.ConnectionString);
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT count(*) FROM messages WHERE type = 'agent.instruction.Alpha/Texter';";
+            return Convert.ToInt64(cmd.ExecuteScalar());
+        }
+    }
+
+    [Fact]
+    public async Task Script_AnActionThatAsksFirst_RaisesTheApprovalAnAgentsCallRaises_Waits_AndApprovedIsSentAndReturned()
+    {
+        await using var r = await Rig.Make();
+        var texter = await Texter.Of(r);
+
+        var call = texter.Call("UpdateMessage", Redact);
+        var request = await texter.Request();
+
+        Assert.False(call.IsCompleted);
+        Assert.Empty(r.Sent); // nothing is sent before the yes
+        var id = request["id"]!.GetValue<long>();
+        Assert.Equal(("api:sms", "Alpha/Texter", "UpdateMessage", "The script Message redactor calls it (script run 42)."),
+            (request["integration"]!.GetValue<string>(), request["member"]!.GetValue<string>(), request["action"]!.GetValue<string>(), request["reason"]!.GetValue<string>()));
+        Assert.StartsWith("sms › UpdateMessage ", request["command"]!.GetValue<string>());
+        Assert.True(request["canAlways"]!.GetValue<bool>());
+        Assert.Equal((1, 1), (texter.Waits, texter.Waiting)); // waiting on the person, not the script's own time
+        Assert.Equal([$"sms's UpdateMessage waits for the person's approval in Needs you (request {id})"], texter.Said);
+
+        var approved = await r.Rpc("integrations.approve", new JsonObject { ["id"] = id });
+        Assert.True(approved!["ok"]!.GetValue<bool>());
+        var result = await call.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.Equal((true, 200, """{"sid":"SM1","body":""}"""), (result.Sent, result.Status, result.Body));
+        var sent = Assert.Single(r.Sent);
+        Assert.Equal((Updated, BasicHeader), (sent.Url, sent.Auth));
+        Assert.Equal(0, texter.Waiting);
+        Assert.Equal(["asked", "approved"], r.Calls().Select(c => c.Decision));
+        Assert.All(r.Calls(), c => Assert.Equal("Alpha/Texter", c.Member));
+        Assert.Equal("approved", Assert.Single(r.Svc.Asks(null, pendingOnly: false)).State);
+        // The answer went to the script's waiting call: its member is told nothing (a tell would start the script).
+        Assert.Equal(0, texter.Told());
+
+        // Approved once: the next call asks again.
+        var again = texter.Call("UpdateMessage", Redact);
+        var second = await texter.Request();
+        Assert.NotEqual(id, second["id"]!.GetValue<long>());
+        // "Always" writes the team's rule, as for an agent's request: the call is sent, and the one after it does not ask.
+        await r.Rpc("integrations.approve", new JsonObject { ["id"] = second["id"]!.GetValue<long>(), ["remember"] = "always" });
+        Assert.Equal(200, (await again.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Status);
+        Assert.Equal(200, (await texter.Call("UpdateMessage", Redact)).Status);
+        Assert.Equal(3, r.Sent.Count);
+        Assert.Empty(r.Svc.Asks(null, pendingOnly: true));
+        Assert.Equal(["asked", "approved", "asked", "approved", "allow"], r.Calls().Select(c => c.Decision));
+    }
+
+    [Fact]
+    public async Task Script_ADeclinedRequest_FailsTheCallWithThePersonsNote_AndNothingIsSent()
+    {
+        await using var r = await Rig.Make();
+        var texter = await Texter.Of(r);
+        var call = texter.Call("UpdateMessage", Redact);
+        var id = (await texter.Request())["id"]!.GetValue<long>();
+
+        await r.Rpc("integrations.decline", new JsonObject { ["id"] = id, ["note"] = "not on a Friday" });
+
+        var declined = await Assert.ThrowsAsync<ScriptApiRefusedException>(() => call.WaitAsync(TimeSpan.FromSeconds(30), Ct));
+        Assert.Equal($"declined: the person declined sms's UpdateMessage (request {id}): not on a Friday; nothing was sent", declined.Message);
+        Assert.Empty(r.Sent);
+        Assert.Equal(0, texter.Waiting);
+        Assert.Equal(["asked", "declined"], r.Calls().Select(c => c.Decision));
+        Assert.Equal(0, texter.Told());
+
+        // Declined with "never": the team's rule turns the action off, and the next call is refused without asking.
+        var second = texter.Call("UpdateMessage", Redact);
+        var next = (await texter.Request())["id"]!.GetValue<long>();
+        await r.Rpc("integrations.decline", new JsonObject { ["id"] = next, ["remember"] = "never" });
+        Assert.StartsWith("declined: the person declined sms's UpdateMessage", (await Assert.ThrowsAsync<ScriptApiRefusedException>(() => second.WaitAsync(TimeSpan.FromSeconds(30), Ct))).Message);
+        Assert.Contains("not allowed", (await Assert.ThrowsAsync<ScriptApiRefusedException>(() => texter.Call("UpdateMessage", Redact))).Message);
+        Assert.Empty(r.Svc.Asks(null, pendingOnly: true));
+        Assert.Empty(r.Sent);
+    }
+
+    [Fact]
+    public async Task Script_ARunThatEndsWhileItsRequestWaits_WithdrawsIt_ItCanNoLongerBeApproved()
+    {
+        await using var r = await Rig.Make();
+        var texter = await Texter.Of(r);
+        using var runEnds = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var call = texter.Call("UpdateMessage", Redact, runEnds.Token);
+        var id = (await texter.Request())["id"]!.GetValue<long>();
+
+        runEnds.Cancel(); // stopped, timed out or failed: the run is over
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+        Assert.Empty(r.Svc.Asks(null, pendingOnly: false));
+        Assert.Equal(0, texter.Waiting);
+        Assert.Equal(["asked", "cancelled"], r.Calls().Select(c => c.Decision));
+        await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => r.Rpc("integrations.approve", new JsonObject { ["id"] = id }));
+        Assert.Empty(r.Sent);
+        Assert.Equal(0, texter.Told());
+    }
+
+    [Fact]
+    public async Task Script_AtTheAppsStart_RequestsOfScriptRunsThatAreGone_AreWithdrawn_AnAgentsStay()
+    {
+        await using var r = await Rig.Make();
+        var texter = await Texter.Of(r);
+        // The app closes while a script's request and an agent's wait: both are in the database.
+        using var appCloses = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        _ = texter.Call("UpdateMessage", Redact, CancellationToken.None);
+        var scripts = (await texter.Request())["id"]!.GetValue<long>();
+        Assert.StartsWith("asked: ", await r.Ada(new { action = "UpdateMessage", @params = new { Sid = "SM1", body = new { Body = "" } }, _reason = "the customer asked" }));
+        Assert.Equal(2, r.Svc.Asks(null, pendingOnly: true).Count);
+
+        // The app as it starts again: a service that holds no waiting call.
+        await using var restarted = new IntegrationService(r.Db.ConnectionString, r.Engine, connections: r.Conns, httpHandler: () => r.Http, apiCallHandler: () => r.Http);
+        // Answered before the start-up sweep, a script's request with no run behind it is not run and tells nobody: it is withdrawn.
+        var gone = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => restarted.DispatchAsync("integrations.approve", new JsonObject { ["id"] = scripts }, Ct));
+        Assert.Contains("the script run that asked ended", gone.Message);
+        Assert.Empty(r.Sent);
+        Assert.Equal(0, texter.Told());
+
+        _ = texter.Call("UpdateMessage", Redact, CancellationToken.None); // another one left waiting by the old process
+        await Wait.UntilAsync(() => r.Svc.Asks(null, pendingOnly: true).Count == 2, "the second request to wait");
+
+        Assert.Equal(1, restarted.WithdrawScriptAsks());
+
+        var left = Assert.Single(restarted.Asks(null, pendingOnly: true));
+        Assert.Equal("Alpha/Ada", left.Member);
+        Assert.Equal(0, restarted.WithdrawScriptAsks());
+        Assert.Equal(IntegrationService.ScriptRunGone, r.CallRules().Last(c => c.Decision == "cancelled").Rule);
+        Assert.Empty(r.Sent);
+    }
+
+    [Fact]
+    public async Task Script_ATestRun_DoesNotSendOrAskForAChangingCall_AndSaysALiveRunWouldAsk()
+    {
+        await using var r = await Rig.Make();
+        var texter = await Texter.Of(r);
+
+        var would = await texter.Call("UpdateMessage", Redact, dryRun: true);
+
+        Assert.Equal((false, true), (would.Sent, would.Asks));
+        Assert.StartsWith("would POST ", would.Body);
+        Assert.Empty(r.Sent);
+        Assert.Empty(r.Svc.Asks(null, pendingOnly: false));
+        Assert.Empty(r.Calls());
+        Assert.Equal(0, texter.Waits);
+        // An allowed changing call in a Test run is not sent either, and would not ask.
+        Assert.Equal((false, false), ((await texter.Call("CreateMessage", new JsonObject { ["body"] = new JsonObject { ["To"] = "+1555" } }, dryRun: true)).Sent,
+            (await texter.Call("CreateMessage", new JsonObject { ["body"] = new JsonObject { ["To"] = "+1555" } }, dryRun: true)).Asks));
     }
 
     [Fact]

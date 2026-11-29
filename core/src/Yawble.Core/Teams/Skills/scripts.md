@@ -41,9 +41,10 @@ checks again, a trigger that wakes an agent only to find nothing to do.
     (`script_run`), turns on a trigger of the script (`script_trigger_set`) and sets its setting values, timeout and
     most tells per run (`script_settings_set`). A version it saves is recorded as saved by the Concierge, with who
     said yes.
-  - When a script's call of a web API fails with `needs approval: allow <action> for <team>`, it offers
-    `integration_action_allow { team, integration, action }` for exactly that action: one team rule, written with
-    the person's yes, after which that team's scripts and agents may call the action. An action that reveals or
+  - When a script calls a web API action that asks the person first, each call waits for their approval. For a
+    script that runs unattended it offers `integration_action_allow { team, integration, action }` for exactly that
+    action: one team rule, written with the person's yes, after which that team's scripts and agents call the action
+    without asking. An action that reveals or
     changes a sign-in is never allowed, and a mailbox's operations need no rule.
   - The order: create, check, Test run, then ask before saving. After creating a script it tells the person the
     script is on the Scripts page.
@@ -98,6 +99,10 @@ const reply = await tell('ImageDetector', `Describe the photo ${file}`, {
 if (reply.confidence < settings.threshold) log('low confidence, left in place:', file);
 ```
 
+A web API action is called under the team's rule for it. Allowed, it is sent at once. One that asks first waits for the
+person's approval in Needs you, as an agent's call does: approved, the call returns its result; declined, it throws
+with the person's note. The wait does not count toward the script's timeout. An action that is off throws at once.
+
 A mailbox turned on for the team is an integration too, by its name. Its operations are `list` (`folder`, and
 `since`, `unreadOnly`, `max`, `after`), `get` (`id`), `search` (`folder`, `query`), `thread` (`threadId`), `markRead`
 (`id`) and `move` (`id`, `folder`); there is no send or delete. `list` gives `{ messages, cursorReset }`, each message
@@ -150,8 +155,10 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
   run over the number waits its turn, and its output starts with "waiting for a script slot".
 - Poll with an every or cron trigger and a short run, not with a loop that sleeps: a loop holds a run slot and starts
   over after a restart.
-- A run has no timeout unless the person sets one; the time it waits on an agent or for the heavy-work lease does not
-  count.
+- A run has no timeout unless the person sets one; the time it waits on an agent, on the person's approval, on a
+  host task or for the heavy-work lease does not count.
+- A request for the person's approval that a run left waiting is withdrawn when the run ends, and when the app
+  restarts; the run that starts again asks again.
 
 ## Reading a failed run
 
@@ -164,11 +171,17 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
 - "the code concierge is working on …" (from `script_write`): a turn of the script's code concierge is changing its
   working files; wait for it to end, or ask the person to stop it, then write again.
 - "… is not in a folder this script can read": the attachment is outside the team's documents and the granted folders.
+- "declined: the person declined …": an API action that asks first was declined; nothing was sent. Do not work
+  around it.
+- A run whose output ends with "… waits for the person's approval in Needs you" is not stuck: it goes on when the
+  person answers.
 - "the host task …: …": the reason an agent would get from `task_run` (the checkout is not clean or not on its base
   branch, the task is running, the person declined it a moment ago); the person fixes the checkout or the task.
 - "the person declined the host task …": nothing ran; do not work around it.
 - A Test run starts no host task: its output says `would run the host task <name>` and the call returns `null`, so
   test for that before reading the outcome.
 - A Test run takes no heavy-work lease: `heavyWork` runs its work at once.
+- A Test run's changing call of an action that asks first is not asked for: its output says "would call … (a live
+  run waits for the person's approval first)".
 - A Test run sends no tell and makes no changing integration call, but what the script itself writes to files is
   written for real.

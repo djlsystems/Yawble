@@ -959,10 +959,12 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 16. A run over the
   number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
   going finish.
-- **No timeout** unless the script has one; the time it waits on an agent or for the heavy-work lease does not count. No run goes longer than 30
+- **No timeout** unless the script has one; the time it waits on an agent, on your approval, on a host task or for
+  the heavy-work lease does not count. No run goes longer than 30
   days.
 - **After the app restarts**, a run a trigger or a tell started begins again from the top (at most three times in a
-  row); a run from the editor does not. A script keeps its place with saved values.
+  row); a run from the editor does not. A request for your approval that a run left waiting is withdrawn; the run
+  that begins again asks again. A script keeps its place with saved values.
 - **Three failed runs in a row** put one decision in Needs you.
 - **`script.json`** names the script, its main file (`main.js` unless it says otherwise), the trigger kinds it
   accepts, the settings it declares and the integrations it calls.
@@ -994,6 +996,12 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     mailbox and a web API share a name, `email:name` or `api:name` says which.
   - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
     second one is made.
+  - A web API operation the team's rule asks first for waits for your approval, as an agent's call does. The request
+    shows in Needs you as asked by the script's member, and the run's output says what it waits for. **Approve**
+    (once, or always for the team) sends the call and the script goes on with the result; **Decline** fails the call
+    with your note. The wait does not count toward the script's timeout. When the run ends first, the request is
+    withdrawn. In a Test run a changing call is not sent and not asked for: its output says `would call`, and that a
+    live run waits for your approval first.
   - `hostTask(name).run()` asks for one of the team's host tasks (see [Integrations](#integrations)) under the rules an agent of the
     team has: the same checks of your checkout, the same approval and the same limits. With your standing approval
     (**Always**) the task starts at once; else the request waits in Needs you for **Run once** or **Always**, shown
@@ -1036,7 +1044,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     one off needs no yes) and `script_settings_set` (setting values, timeout, most tells per run). A yes to a save
     holds only for the files as they were shown: files changed since are shown again.
   - `integration_action_allow { team, integration, action }` adds a team allow rule for exactly one API action (its
-    operation id), for a script's call that failed with `needs approval: allow <action> for <team>`. It waits for
+    operation id), so a script's call of it no longer waits for your approval each time. It waits for
     your yes too. It is refused for an unknown API or action, an API not turned on for the team, or a sign-in
     action, and answers "already allowed" when the action already is.
   - A version saved this way is listed in the script's versions as saved by the Concierge, with who said yes.

@@ -224,16 +224,31 @@ public sealed class ScriptCallsTests : IDisposable
         _api.Reply = new ScriptApiResult(200, "text/plain", "sent");
         Assert.Equal("sent", (await calls.CallAsync(run, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send" }, _waits, Ct))!["body"]!.GetValue<string>());
 
-        _api.Refuse = "photos may not call Texting send: it asks first";
+        _api.Refuse = "declined: the person declined Texting's send (request 4): not today; nothing was sent";
         var refused = await Assert.ThrowsAsync<ScriptRefusal>(() => calls.CallAsync(run, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send" }, _waits, Ct));
-        Assert.Equal("photos may not call Texting send: it asks first", refused.Message);
+        Assert.Equal("declined: the person declined Texting's send (request 4): not today; nothing was sent", refused.Message);
         _api.Refuse = null;
+
+        // An operation that asks first: the call tells the integrations who asks, marks its wait, and the run's log says what it waits for.
+        _api.Reply = new ScriptApiResult(200, "text/plain", "sent");
+        _api.WaitsForThePerson = "Texting's send waits for the person's approval in Needs you (request 5)";
+        var before = _waits.Total;
+        await calls.CallAsync(run, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send" }, _waits, Ct);
+        Assert.Equal("Smoke session logger", _api.Calls[^1].Caller.Script);
+        Assert.Equal((before + 1, 0), (_waits.Total, _waits.Open));
+        Assert.Equal("[yawble] Texting's send waits for the person's approval in Needs you (request 5)\n", _store.Run(run.RunId)!.Log);
+        _api.WaitsForThePerson = null;
 
         var test = Run(test: true);
         _api.Reply = new ScriptApiResult(0, "", "") { Sent = false };
         Assert.Null(await calls.CallAsync(test, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send", ["args"] = new JsonObject { ["to"] = "+1" } }, _waits, Ct));
         Assert.True(_api.Calls[^1].Caller.DryRun);
         Assert.Equal("[test run] would call Texting send {\"to\":\"+1\"}\n", _store.Run(test.RunId)!.Log);
+        // A changing call the team's rule asks first for: a Test run says that a live run would wait for the person.
+        var asks = Run(test: true);
+        _api.Reply = new ScriptApiResult(0, "", "") { Sent = false, Asks = true };
+        Assert.Null(await calls.CallAsync(asks, "integration.call", new JsonObject { ["name"] = "Texting", ["operation"] = "send" }, _waits, Ct));
+        Assert.Equal("[test run] would call Texting send {} (a live run waits for the person's approval first)\n", _store.Run(asks.RunId)!.Log);
 
         // With no host tasks on this core the call says so.
         Assert.Equal("host tasks are not available on this computer",
@@ -448,11 +463,19 @@ public sealed class ScriptCallsTests : IDisposable
     {
         public ScriptApiResult Reply { get; set; } = new(200, "application/json", "{}");
         public string? Refuse { get; set; }
+
+        /// <summary>Set: the call waits for the person as the integrations do it (says what it waits for, marks the wait), then goes on.</summary>
+        public string? WaitsForThePerson { get; set; }
         public List<(ScriptCaller Caller, string Integration, string Action, JsonObject Args)> Calls { get; } = [];
 
         public Task<ScriptApiResult> CallAsync(ScriptCaller caller, string integration, string action, JsonObject args, CancellationToken ct)
         {
             Calls.Add((caller, integration, action, args));
+            if (WaitsForThePerson is { } what)
+            {
+                caller.Said?.Invoke(what);
+                using (caller.Waiting?.Invoke()) { }
+            }
             return Refuse is { } r ? throw new ScriptApiRefusedException(r) : Task.FromResult(Reply);
         }
     }

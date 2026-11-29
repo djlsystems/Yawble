@@ -329,9 +329,14 @@ matches `pr merge 12 --squash`. API actions and MCP tools are matched by their e
 
 ### A team allow rule from the Concierge or the companion
 
-A script's run has nobody to ask, so an API action whose rule asks first fails the script's call with
-`needs approval: allow <action> for <team>`. The Concierge, or a program paired through the companion, can then ask
-for that action with `integration_action_allow { team, integration, action }`:
+A script's call of an API action whose rule asks first waits for your approval, like an agent's: the request shows
+on the team's page as asked by the script's member, with the script's name and its run, and the script's run output
+says what it waits for. Approved, the call is sent and the script goes on with its result; declined, the call fails
+with your note. The wait does not count toward the script's timeout. A request is withdrawn when the script's run ends
+before you answer, and when the app starts again.
+
+A script that runs unattended should not wait for you each time. The Concierge, or a program paired through the
+companion, can ask to allow the action with `integration_action_allow { team, integration, action }`:
 
 - It adds one **team** allow rule for exactly that API operation id (for example `CreateMessage`), the same rule
   **Always allow** for this team saves. It never allows a whole API or a pattern.

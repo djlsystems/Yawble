@@ -46,8 +46,10 @@ public sealed class BusScriptTells(BusEngine bus) : IScriptTellBus
 /// integration.call { name, operation, args }: an operation of one of the team's integrations, made by the app as the
 /// script's member, so no sign-in reaches the run. A Test run makes reads for real and logs a changing call as
 /// "would call".
-/// - a web API: one of its operations under the team's rule for it (an operation that asks first is refused with that
-///   reason); the result is { status, body };
+/// - a web API: one of its operations under the team's rule for it; the result is { status, body }. An operation the
+///   rule asks first for waits for the person's approval in Needs you, as an agent's call does: approved, it is sent
+///   and the call returns; declined, the call fails with the person's note. That wait does not count toward the
+///   script's timeout, and the run's log says what it waits for. A run that ends withdraws its waiting request;
 /// - a mailbox (an Email integration turned on for the team): list, get, search, thread, markRead or move, with the
 ///   arguments of <see cref="Yawble.Core.Email.MailOperations"/>; the result is the operation's own JSON (list:
 ///   { messages, cursorReset }).
@@ -104,7 +106,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
     public Task<JsonNode?> CallAsync(ScriptRunContext run, string method, JsonObject args, IScriptWaits waits, CancellationToken ct) => method switch
     {
         "tell" => TellAsync(run, args, waits, ct),
-        "integration.call" => IntegrationAsync(run, args, ct),
+        "integration.call" => IntegrationAsync(run, args, waits, ct),
         "hostTask.run" => HostTaskAsync(run, args, waits, ct),
         "heavyWork.begin" => HeavyBeginAsync(run, args, waits, ct),
         "heavyWork.end" => HeavyEndAsync(run),
@@ -390,14 +392,20 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
 
     // ------------------------------------------------------------------ integrations
 
-    private async Task<JsonNode?> IntegrationAsync(ScriptRunContext run, JsonObject args, CancellationToken ct)
+    private async Task<JsonNode?> IntegrationAsync(ScriptRunContext run, JsonObject args, IScriptWaits waits, CancellationToken ct)
     {
         var script = run.Script;
         var name = Text(args, "name") ?? throw new ScriptRefusal("integration(name) needs the integration's name");
         var operation = Text(args, "operation") ?? throw new ScriptRefusal("call(operation, args) needs the operation's name");
         var callArgs = args["args"] as JsonObject ?? [];
         // A Test run is a dry run to the integrations: a read is made, a changing call is not sent.
-        var caller = new Yawble.Core.Integrations.ScriptCaller(script.Team, script.Member, run.RunId, DryRun: run.Test);
+        var caller = new Yawble.Core.Integrations.ScriptCaller(script.Team, script.Member, run.RunId, DryRun: run.Test)
+        {
+            Script = script.Name,
+            // An operation that asks first waits for the person: not the script's own time, and said in the run's log.
+            Waiting = waits.Waiting,
+            Said = what => store.AppendLog(run.RunId, $"[yawble] {what}\n"),
+        };
         if (await IsMailboxAsync(name, ct)) return await MailboxAsync(run, caller, name, operation, callArgs, ct);
         if (api is null) throw new ScriptRefusal("integrations are not available on this computer");
         ScriptApiResult result;
@@ -405,7 +413,8 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         catch (ScriptApiRefusedException e) { throw new ScriptRefusal(e.Message); }
         if (!result.Sent)
         {
-            store.AppendLog(run.RunId, $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}\n");
+            store.AppendLog(run.RunId, $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}"
+                + (result.Asks ? " (a live run waits for the person's approval first)" : "") + "\n");
             return null;
         }
         JsonNode? body = JsonValue.Create(result.Body);

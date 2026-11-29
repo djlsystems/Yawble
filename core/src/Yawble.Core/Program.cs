@@ -332,6 +332,9 @@ await using var integrations = new Yawble.Core.Integrations.IntegrationService($
     connections: connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),
     websites: websiteHost);
 bus.Integrations = integrations;
+// A request a script run left waiting for the person when the app closed is withdrawn before any script calls: its run is gone.
+if (integrations.WithdrawScriptAsks() is > 0 and var scriptAsksGone)
+    Console.Error.WriteLine($"integrations: {scriptAsksGone} request(s) of script runs that are gone were withdrawn");
 integrationsReady.TrySetResult(integrations); // script runs waiting on an integration call go on
 // Network asks: a host a run's gateway refused (or an agent's request_host) waits for the person in Needs you; their answer
 // changes the policy through the policy store, with each member's layout for its checks.
