@@ -885,7 +885,7 @@ public sealed class ConciergeReadTools(
         yield return Tool("git_tidy_plan", "The tidy plan of a team's branches (or every team's): every branch of each writable repository, here, on origin (as of the last fetch) and in member clones, in exactly one class: " +
                                            "merged; contained (not merged, but every commit already has an equivalent in the base, e.g. cherry-picked: the proof is git cherry's answer; deletes like a merged one, no unmerged_ok); " +
                                            "working (a member's working branch, in use: kept); moved (the team's copy has commits the member's clone no longer has: the clone was reset or rebased; git_branch_realign fixes it); " +
-                                           "own-work (commits of its own: needs a look); origin-only (only on origin, not in the base); scratch (a member clone's local-only branch). Reads only; use it for 'tidy branches'.",
+                                           "own-work (commits of its own: needs a look); origin-only (only on origin, not in the base); scratch (a member clone's local-only branch). Reads only; use it for 'tidy branches', then in the same turn call git_branches_delete and git_branch_realign without confirm for the lists the person says yes to.",
             ("team", "string", "Only this team (optional).", false));
         yield return Tool("git_merge_preview", "What the Git dialog's Merge to main would do for a team now, in the dialog's own words: fast-forward, a merge commit, or a conflict " +
                                                "(nothing changes); the commits that would land and the files they change. Reads only (origin as of the last fetch). " +
