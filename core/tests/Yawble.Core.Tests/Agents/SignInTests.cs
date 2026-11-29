@@ -219,6 +219,27 @@ public class SignInTests
         }
     }
 
+    /// <summary>The agent's card says where each CLI's sign-in is during a run, as it is: with the gateway, or inside the agent's own folder.</summary>
+    [Fact]
+    public void TheCardSaysWhichRunsHaveTheSignInItselfInTheAgentsFolder()
+    {
+        const string file = "/home/alice/.codex/auth.json";
+        var codex = SignInCatalog.Codex(new FakeHost(TargetOs.Linux, "/home/alice").File(file, "{}").Host());
+        Assert.Equal(SignInStatus.SignedIn, codex.Status);
+        Assert.Contains("agents never see it, and your own codex renews it.", codex.Detail);
+        Assert.EndsWith(SignInCatalog.CodexTerminalCopy, codex.Detail);
+        Assert.Contains("A terminal session is different: it gets a copy of this sign-in", codex.Detail);
+
+        var none = new Dictionary<string, string>();
+        // Held by the gateway (GitHub Copilot): never inside, and nothing is said about a renewal.
+        var held = SignInCatalog.Make([new CliSignInFile("https://github.com:alice.copilot-cli", SignInAccess.HostStore, true, "GitHub Copilot")], none, "copilot", "", gatewayHeld: true, renews: false);
+        Assert.EndsWith("through the app's gateway, which adds it to each model request: agents never see it.", held.Detail);
+        // Read from the credential store and written into the member's home (Antigravity): the agent can read it.
+        var written = SignInCatalog.Make([new CliSignInFile(SignInCatalog.AntigravityTarget, SignInAccess.HostStore, true, "Antigravity")], none, "antigravity", "");
+        Assert.EndsWith("which the app reads at each launch and writes into the agent's own folder, where the agent can read it.", written.Detail);
+        Assert.DoesNotContain("never see it", written.Detail);
+    }
+
     [Fact]
     public async Task Grok_TheGatewaysLastRefusal_ShowsOnTheTile_UntilASuccessOrANewSignIn()
     {
