@@ -493,6 +493,25 @@ const save = (disableBroken = false) => busy.run('save', async () => {
   } catch (e) { error.value = errorText(e); }
 }, disableBroken ? 'disable' : 'save');
 
+/** Discard changes: the working files go back to the saved version, after asking once. Only a saved script has one to go back to. */
+const discard = () => busy.run('discard', async () => {
+  const s = open.value;
+  if (!s || !s.saved || !s.savedCommit || !s.unsaved) return;
+  if (!(await confirmDialog({
+    message: `Discard every change to ${s.name} since it was last saved? Its working files go back to the saved version; what was changed is lost.`,
+    okLabel: 'Discard changes', danger: true,
+  }))) return;
+  try {
+    const was = file.value;
+    clearFile(); // what the editor holds is dropped, not written over the files
+    await api.call('scripts.restore', { id: s.id, commit: s.savedCommit });
+    problems.value = [];
+    await refreshOpen();
+    await pick(was && files.value.some((f) => f.path === was) ? was : files.value[0]?.path ?? null);
+    note.value = 'The changes are discarded: the working files are the saved version.';
+  } catch (e) { error.value = errorText(e); }
+});
+
 async function restored(v: ScriptVersion) {
   dialog.value = null;
   problems.value = [];
@@ -899,6 +918,7 @@ const when = (iso: string | null) => {
         </span>
         <span v-if="!open.saved" class="chip" data-test="script-never-saved">not saved yet</span>
         <span v-else-if="open.unsaved" class="chip" data-test="script-unsaved">unsaved changes</span>
+        <button v-if="open.saved && open.unsaved" v-change type="button" class="ghost" data-test="script-discard" title="Put the working files back as the saved version" :disabled="going || codeWorking || busy.is('discard')" @click="discard">Discard changes</button>
         <span v-if="going" class="chip on" data-test="script-running">running</span>
         <span v-if="debug?.paused" class="chip paused" data-test="script-paused">{{ pausedText(debug.paused).toLowerCase() }}</span>
         <span class="grow" />

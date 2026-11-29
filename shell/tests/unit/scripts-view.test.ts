@@ -29,6 +29,8 @@ function fake() {
   const state = { declared: [] as ScriptSetting[], stored: {} as Record<string, unknown>, copy: { saved: true, problems: [] as { message: string }[] },
     /** Whether the script ever ran for real, as scripts.get says it. */
     ranLive: true,
+    /** Whether a restore leaves the working files equal to the saved version (a restore of the saved version itself). */
+    restoreCleans: false,
     /** The teams a Save would break, as scripts.save says them until the person saves and disables. */
     breaks: [] as { teamId: number; team: string; integrations: string[] }[],
     /** What scripts.enable is refused with, when set. */
@@ -75,7 +77,7 @@ function fake() {
           { commit: 'def', at: '2026-11-28T10:00:00Z', saverKind: 'cloud', who: 'dana@example.test', summary: 'main.js changed' },
           { commit: 'abc', at: '2026-11-27T09:00:00Z', saverKind: 'person', who: 'dana', summary: 'Created' },
         ];
-        case 'scripts.restore': files['main.js'] = '// as it was\n'; unsaved = true; return { ok: true };
+        case 'scripts.restore': files['main.js'] = '// as it was\n'; unsaved = !state.restoreCleans; return { ok: true };
         case 'scripts.settings': {
           const u = script.teams.find((t) => t.teamId === params.teamId)!;
           state.stored = params.values; u.timeoutMin = params.timeoutMin; u.maxTells = params.maxTells;
@@ -275,6 +277,28 @@ describe('the Scripts page', () => {
     w.unmount();
     ({ w } = await page(f));
     expect(w.find('[data-test=script-back]').exists()).toBe(false);
+  });
+
+  it('Discard changes asks once, puts the working files back as the saved version and drops what the editor holds', async () => {
+    const { w, f } = await opened();
+    f.state.restoreCleans = true;
+    expect(w.find('[data-test=script-discard]').exists()).toBe(false); // nothing to discard
+    await w.get('[data-test=script-editor]').setValue("log('changed');");
+    await w.get('[data-test="script-file-script.json"]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test="script-file-main.js"]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=script-editor]').setValue("log('typed and not written yet');");
+    await w.get('[data-test=script-discard]').trigger('click');
+    expect(await answer(false)).toContain('Discard every change to Logger');
+    expect(f.of('scripts.restore')).toHaveLength(0);
+    await w.get('[data-test=script-discard]').trigger('click');
+    await answer(true);
+    expect(f.of('scripts.restore').at(-1)!.params).toEqual({ id: 9, commit: 'abc' });
+    expect(f.of('scripts.write')).toHaveLength(1); // the unwritten typing was dropped, not written
+    expect(editorText(w)).toContain('// as it was');
+    expect(w.find('[data-test=script-unsaved]').exists()).toBe(false);
+    expect(w.find('[data-test=script-discard]').exists()).toBe(false);
   });
 
   it('what is typed is written after a short pause', async () => {
