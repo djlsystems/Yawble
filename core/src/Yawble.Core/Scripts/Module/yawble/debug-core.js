@@ -12,8 +12,12 @@ export const MAX_FRAMES = 50;
 /** The groups of variables a frame shows: not the global object, and not the names every script shares. */
 const SCOPES = new Set(['local', 'block', 'closure', 'module', 'catch', 'with', 'eval']);
 
-/** Code the person did not write: Node.js itself and the Yawble module. Stepping passes over it. */
-export const NOT_THE_SCRIPT = ['^node:', '/node_modules/yawble/'];
+/**
+ * Code the inspector passes over when stepping: the Yawble module. Node.js itself is not in the list: the inspector
+ * says an error is uncaught from inside Node.js, and a pause inside code it passes over is never sent. A step or a
+ * pause that lands inside Node.js is handled in onPaused (the script goes on until it is back in its own code).
+ */
+export const NOT_THE_SCRIPT = ['/node_modules/yawble/'];
 
 const cut = (text, max = MAX_TEXT) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
