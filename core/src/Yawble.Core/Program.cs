@@ -313,7 +313,7 @@ if (ui.Scripts is { } scriptsRpc)
         bus.Repos is { } codeRepos ? member => codeRepos.MemberRoot(Yawble.Core.Concierge.ConciergeService.Team, member) : null,
         concierge.DefaultAgentAsync,
         () => skillCatalog.OfferedToConcierge().FirstOrDefault(s => s.Name == "scripts")?.Body ?? "")
-    { AgentResolver = agentResolver };
+    { AgentResolver = agentResolver, DebugOf = scriptRunner.DebugOfScript };
 // Settings > Teams' Generate: one headless run of the Concierge's default agent with no Yawble tools.
 bus.NameGenerator = concierge.GenerateNamesAsync;
 // A deliverable that waits on the person's answer and will expire tomorrow is posted once as a Concierge Update.

@@ -427,6 +427,53 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ATurnWhileTheScriptsDebugRunIsPaused_IsToldWhere_AndReadsItsStackAndValuesFromAFile()
+    {
+        var id = await NewScript();
+        using var session = new ScriptDebugSession(44, id, [], new FakeWaits(), TimeProvider.System, () => { });
+        session.OnPaused(new JsonObject
+        {
+            ["reason"] = "breakpoint",
+            ["frames"] = new JsonArray(new JsonObject { ["id"] = "f0", ["function"] = "sort", ["file"] = "main.js", ["line"] = 3, ["column"] = 1,
+                ["scopes"] = new JsonArray(new JsonObject { ["type"] = "local", ["name"] = "sort", ["ref"] = "o1" }) }),
+        });
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var given = new List<string>();
+        var helper = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+                if ((await session.NextAsync(TimeSpan.FromMilliseconds(100), Ct))["command"] is JsonObject c)
+                {
+                    lock (given) given.Add(c["kind"]!.GetValue<string>());
+                    session.OnResult(new JsonObject { ["id"] = c["id"]!.GetValue<string>(), ["value"] = new JsonObject
+                        { ["properties"] = new JsonArray(new JsonObject { ["name"] = "count", ["value"] = new JsonObject { ["type"] = "number", ["text"] = "3" } }), ["more"] = 0 } });
+                }
+        }, Ct);
+        _rpc.Code!.DebugOf = script => script == id ? session : null;
+        string? pausedFile = null;
+        _agent = copy => { pausedFile = File.ReadAllText(Path.Combine(copy, "..", "home", ScriptCodeConcierge.ContextFolder, "paused-run.txt")); return Task.CompletedTask; };
+
+        await Turn(id, "why is count 3 here?");
+
+        var prompt = _launched[^1].Prompt!.ReplaceLineEndings("\n");
+        Assert.Contains("## The paused Debug run\nDebug run 44 is paused at main.js:3 on a breakpoint.\nIts call stack and the values of its variables", prompt);
+        Assert.Contains("paused-run.txt", prompt);
+        Assert.Contains("  0 sort main.js:3", pausedFile);
+        Assert.Contains("local (sort) variables:\n  count = 3", pausedFile!.ReplaceLineEndings("\n"));
+        // It read; it gave the run no move, and the run is paused where it was.
+        lock (given) Assert.All(given, kind => Assert.Equal("properties", kind));
+        Assert.Equal(3, session.Paused!.Line);
+
+        // With no run paused, a turn is told of none.
+        _rpc.Code.DebugOf = _ => null;
+        _agent = _ => Task.CompletedTask;
+        await Turn(id, "and now?");
+        Assert.DoesNotContain("paused Debug run", _launched[^1].Prompt!);
+        stop.Cancel();
+        await helper;
+    }
+
+    [Fact]
     public async Task DeletingAScript_DeletesItsChat_ItsKeptFiles_AndItsMembersFolder()
     {
         var id = await NewScript();

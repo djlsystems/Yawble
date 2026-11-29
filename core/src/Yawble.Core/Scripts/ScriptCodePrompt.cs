@@ -45,8 +45,10 @@ public static class ScriptCodePrompt
     /// <param name="skillPath">Where the scripts skill's text is for this run; null when it could not be written.</param>
     /// <param name="lastRun">One line on the last run from the designer, or null when there is none.</param>
     /// <param name="lastRunPath">Where that run's output is for this run.</param>
+    /// <param name="paused">One line on the script's paused Debug run, or null when none is paused.</param>
+    /// <param name="pausedPath">Where that pause's call stack and values are for this run.</param>
     public static string Build(ScriptRow script, ScriptTeamNames names, string? skillPath, string? lastRun, string? lastRunPath,
-        IReadOnlyList<ScriptCodeMessage> history)
+        IReadOnlyList<ScriptCodeMessage> history, string? paused = null, string? pausedPath = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine(Role.Trim());
@@ -66,6 +68,14 @@ public static class ScriptCodePrompt
         sb.AppendLine("## The last run from the designer");
         sb.AppendLine(lastRun is null ? "None yet." : lastRun + (lastRunPath is null ? "" : $"\nIts output is in this file: {lastRunPath}"));
         sb.AppendLine();
+        if (paused is not null)
+        {
+            // The person is at a breakpoint: what they see there is what they are asking about.
+            sb.AppendLine("## The paused Debug run");
+            sb.AppendLine(paused + (pausedPath is null ? "" : $"\nIts call stack and the values of its variables, as they were when this turn began, are in this file: {pausedPath}"));
+            sb.AppendLine("You can read them; only the person continues, steps or stops the run.");
+            sb.AppendLine();
+        }
 
         // The last message is the person's new one; everything before it is the chat so far.
         var turns = history.ToList();

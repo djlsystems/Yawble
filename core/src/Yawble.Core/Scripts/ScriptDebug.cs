@@ -192,7 +192,8 @@ public sealed class ScriptDebugSession : IDisposable
     /// evaluate { frame, expression } (a value), properties { ref } ({ properties, more }). Throws
     /// <see cref="ScriptProblem"/> when the run is not paused, did not answer in time, or refused.
     /// </summary>
-    public async Task<JsonObject> CommandAsync(string kind, JsonObject? args, CancellationToken ct)
+    /// <param name="byPerson">False for a reader that is not the person (a tool, the code concierge): the wait of a run left paused does not start again.</param>
+    public async Task<JsonObject> CommandAsync(string kind, JsonObject? args, CancellationToken ct, bool byPerson = true)
     {
         var command = args is null ? [] : (JsonObject)args.DeepClone();
         var id = "d" + Interlocked.Increment(ref _nextCommand).ToString(CultureInfo.InvariantCulture);
@@ -203,7 +204,7 @@ public sealed class ScriptDebugSession : IDisposable
         {
             if (_over) throw new ScriptProblem(Ended);
             if (_paused is null) throw new ScriptProblem(NotPaused);
-            RestartIdleLocked(); // the person did something
+            if (byPerson) RestartIdleLocked(); // the person did something
             _answers[id] = answer;
         }
         _commands.Writer.TryWrite(command);
@@ -231,10 +232,10 @@ public sealed class ScriptDebugSession : IDisposable
     }
 
     /// <summary>What an object (or a frame's group of variables) holds, one level: { properties: [{ name, value }], more }.</summary>
-    public async Task<JsonObject> PropertiesAsync(string reference, CancellationToken ct)
+    public async Task<JsonObject> PropertiesAsync(string reference, CancellationToken ct, bool byPerson = true)
     {
         if (reference.Length is 0 or > 400) throw new ScriptProblem("there is no such object");
-        var answer = await CommandAsync("properties", new JsonObject { ["ref"] = reference }, ct);
+        var answer = await CommandAsync("properties", new JsonObject { ["ref"] = reference }, ct, byPerson);
         var all = answer["properties"] as JsonArray ?? [];
         var properties = new JsonArray();
         foreach (var node in all.Take(MaxProperties))

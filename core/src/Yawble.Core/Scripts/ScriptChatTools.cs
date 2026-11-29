@@ -54,7 +54,7 @@ public sealed record ScriptToolYes(string Plan, string Key);
 public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, CancellationToken, Task<JsonNode?>> ui)
 {
     public const string ScriptsList = "scripts_list", ScriptGet = "script_get", ScriptRuns = "script_runs", ScriptRunGet = "script_run_get",
-        ScriptCheck = "script_check", ScriptWrite = "script_write", ScriptTestRun = "script_test_run", ScriptCreate = "script_create",
+        ScriptCheck = "script_check", ScriptPaused = "script_paused", ScriptWrite = "script_write", ScriptTestRun = "script_test_run", ScriptCreate = "script_create",
         ScriptSave = "script_save", ScriptRun = "script_run", ScriptTriggerSet = "script_trigger_set", ScriptSettingsSet = "script_settings_set",
         IntegrationActionAllow = "integration_action_allow";
 
@@ -72,6 +72,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         new(ScriptRuns, ScriptToolClass.Read),
         new(ScriptRunGet, ScriptToolClass.Read),
         new(ScriptCheck, ScriptToolClass.Read),
+        new(ScriptPaused, ScriptToolClass.Read),
         new(ScriptWrite, ScriptToolClass.Change),
         new(ScriptTestRun, ScriptToolClass.Change),
         new(ScriptCreate, ScriptToolClass.NeedsYes),
@@ -122,6 +123,12 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         Tool(ScriptCheck, "Check a script's working files as a save does, without saving: a script.json that does not read, a main file that is not there, " +
                           "a JavaScript file that does not parse and an integration the team does not have, each with its file and line.",
             P("team", "string", "The team's name.", true), P("script", "string", "The script's name or key.", true)),
+        Tool(ScriptPaused, "A script's breakpoints, and its Debug run when it is paused: where and why (a breakpoint, a step, an uncaught error at the throw), " +
+                           "what the run holds meanwhile, the call stack, and the variables of one frame, one level deep. It only reads: the person " +
+                           "starts a Debug run and continues, steps and stops it on the Scripts page.",
+            P("team", "string", "The team's name.", true), P("script", "string", "The script's name or key.", true),
+            P("frame", "integer", "The frame whose variables are wanted, by its number in the call stack (default: the script's own innermost frame).", false),
+            P("open", "string", "An object to open one level instead: the text script_paused gave beside it.", false)),
         Tool(ScriptWrite, "Write or delete working files of a script. Nothing runs working files except a Test run or the person's own Run; triggers, tells " +
                           "and agents run the saved version, which this does not change. Paths are inside the script (lib/x.js).",
             P("team", "string", "The team's name.", true), P("script", "string", "The script's name or key.", true),
@@ -256,12 +263,14 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     /// <see cref="YesNeededAsync"/> (and its own refusals) first, and calls a tool that needs a yes as an actor that carries
     /// it. A refused RPC surfaces as its <c>RpcException</c>; a bad argument or a script problem as an <see cref="ArgumentException"/>.
     /// </summary>
-    public async Task<string> CallAsync(string name, JsonObject args, CancellationToken ct)
+    /// <param name="placeOnly">For script_paused: only where the run is paused, not its stack or values (a turn that did not start at this computer).</param>
+    public async Task<string> CallAsync(string name, JsonObject args, CancellationToken ct, bool placeOnly = false)
     {
         try
         {
             return name switch
             {
+                ScriptPaused => await PausedAsync(args, placeOnly, ct),
                 ScriptsList => await ListAsync(args, ct),
                 ScriptGet => await GetAsync(args, ct),
                 ScriptRuns => await RunsAsync(args, ct),
@@ -364,6 +373,22 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         var run = Services.Store.Run(id) ?? throw new ArgumentException($"there is no script run {id}");
         var script = Services.Store.Get(run.ScriptId);
         return Outcome(script?.Name ?? "a deleted script", run, waited: false);
+    }
+
+    /// <summary>The script's breakpoints and, when its Debug run is paused, the pause (<see cref="ScriptDebugText"/>).</summary>
+    private async Task<string> PausedAsync(JsonObject args, bool placeOnly, CancellationToken ct)
+    {
+        var (_, script) = await ScriptAsync(args, ct);
+        var breakpoints = ScriptDebugText.Breakpoints(Services.Store.Breakpoints(script.Id));
+        if (Services.Runner.DebugOfScript(script.Id) is not { } session)
+            return $"{script.Name} has no Debug run going{(Services.Runner.IsRunning(script.Id) ? " (the run that goes now is not a Debug run)" : "")}. " +
+                   $"The person starts one with Debug on the Scripts page.\n{breakpoints}";
+        if (session.Paused is not { } paused)
+            return string.Create(CultureInfo.InvariantCulture, $"{script.Name}'s Debug run {session.RunId} is going, not paused.\n{breakpoints}");
+        if (placeOnly)
+            return $"{script.Name}: {ScriptDebugText.Place(session, paused)}\nIts call stack and values are read at the computer itself.\n{breakpoints}";
+        var frame = Long(args, "frame") is { } f ? (int?)f : null;
+        return $"{script.Name}: {await ScriptDebugText.PausedAsync(session, paused, frame, Optional(args, "open"), ct)}\n{breakpoints}";
     }
 
     private async Task<string> CheckAsync(JsonObject args, CancellationToken ct)

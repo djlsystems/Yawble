@@ -77,7 +77,7 @@ public sealed class ScriptChatToolsTests : IAsyncLifetime
         var reply = await _r.Tools().HandleAsync(body, Ct);
         var offered = JsonNode.Parse(reply.Json!)!["result"]!["tools"]!.AsArray().OfType<JsonObject>().ToDictionary(t => t["name"]!.GetValue<string>());
 
-        string[] reads = ["scripts_list", "script_get", "script_runs", "script_run_get", "script_check"];
+        string[] reads = ["scripts_list", "script_get", "script_runs", "script_run_get", "script_check", "script_paused"];
         string[] changes = ["script_write", "script_test_run"];
         string[] needYes = ["script_create", "script_save", "script_run", "script_trigger_set", "script_settings_set", "integration_action_allow"];
         Assert.Equal(reads, ScriptChatTools.Reads);

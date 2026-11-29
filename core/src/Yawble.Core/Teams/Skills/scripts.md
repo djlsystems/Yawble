@@ -32,7 +32,9 @@ checks again, a trigger that wakes an agent only to find nothing to do.
 - The person creates, changes, saves and deletes scripts, on the Scripts page.
 - The Concierge works on any team's scripts with its script tools, for the person:
   - It reads at any time: `scripts_list`, `script_get` (script.json, the file list, the text of the files asked for),
-    `script_runs`, `script_run_get` and `script_check` (what a save would refuse, with file and line).
+    `script_runs`, `script_run_get`, `script_check` (what a save would refuse, with file and line) and
+    `script_paused` (the script's breakpoints and, when its Debug run is paused, where, the call stack and a frame's
+    variables).
   - When the person asks at this computer, it writes and deletes working files (`script_write`) and Test runs them
     (`script_test_run`, with a sample trigger input, setting values and made-up tell replies). Working files run only
     in a Test run or the person's own Run, so these need no yes.
@@ -185,3 +187,18 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
   run waits for the person's approval first)".
 - A Test run sends no tell and makes no changing integration call, but what the script itself writes to files is
   written for real.
+
+## A paused Debug run
+
+- The person sets breakpoints in the editor and starts a Debug run with Debug on the Scripts page. Only that run
+  stops at them; no other run does, and a `debugger` statement does nothing outside a Debug run.
+- `script_paused { team, script }` reads the script's breakpoints and, while its Debug run is paused, where and why
+  (a breakpoint, a step, an uncaught error at the throw), the call stack and the variables of the script's own
+  innermost frame. `frame` picks another frame; `open` opens one object a level.
+- It only reads. The person continues, steps and stops the run. Say what the values show and what to change; do
+  not ask for a tool that steps.
+- A run paused on an uncaught error shows the values as they were when it was thrown. It fails when the person
+  continues.
+- "this Debug run cannot hold breakpoints: ...": the Node.js on the computer has no built-in inspector; the
+  person installs a current Node.js.
+- "it was paused for 30 minutes with nothing done": a Debug run left at a breakpoint was stopped.

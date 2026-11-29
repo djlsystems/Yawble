@@ -900,9 +900,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
 - **A script is not counted as an agent.** A team's counts say its agents, and its scripts apart when it has any
   ("3 agents · 1 script"), in the Teams list, in what the Concierge reads and in the cloud site's summary.
 - **The designer** opens when you pick a script: its files on the left, the open file in the middle, the run's output
-  below it, and the code concierge on the right. The header has **← Scripts**, the team and the script's name, **Run**, **Test run**, **Stop**,
+  below it, and the code concierge on the right. The header has **← Scripts**, the team and the script's name, **Run**, **Test run**, **Debug**, **Stop**,
   **History**, **Save** and a **⋯** menu with **Settings**, **Copy to another team**, **Export** and **Delete**.
-  The header says when the script is not saved yet, has unsaved changes, or is running.
+  The header says when the script is not saved yet, has unsaved changes, is running, or is paused and where.
   - **The panes' widths**: drag the gap beside the files list or the code concierge to make that pane wider or
     narrower (or focus it and use the arrow keys); double-click it for the default width. The widths are remembered,
     and each of the three panes can be made as narrow as a sliver or nearly as wide as the page.
@@ -935,6 +935,42 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     tell with its text, a timed trigger, or your own JSON), setting values for this run only, and a made-up reply for
     each agent of the team. Tells and integration calls that change something are simulated; what the script itself
     writes to files or runs as commands is real.
+  - **Breakpoints**: click left of a line's number in a JavaScript file to set a breakpoint on that line, and again
+    to clear it; **F9** does the same for the line the cursor is on. A breakpoint moves with its line as you type.
+    - Breakpoints are kept with the script in the app, not in its files or its saved versions. They follow a file
+      that is renamed and go with one that is deleted. A script keeps at most 200.
+    - A breakpoint on a line that cannot hold one (a blank line, a comment, an `import`) moves to the next line that
+      can when a Debug run starts, and stays there.
+    - Only a Debug run stops at them. Run, Test run, a trigger, a tell, an agent and the Concierge never do, and a
+      `debugger` statement does nothing in those runs.
+  - **Debug** runs the working files and stops at the breakpoints. It is a run for real, like Run, and asks once
+    before a script's first real run. Tick **Test run** in the menu beside Debug (**▾**) to debug a Test run
+    instead: Debug then asks what to run it on, as Test run does. The tick is remembered.
+    - **When the run pauses** the editor opens the file and marks the line, the header says where, and a panel
+      opens under the editor.
+    - **Call stack** lists the script's own functions, innermost first. Frames inside Node.js and the Yawble module
+      are folded into one row. Click a frame to see its line and its variables.
+    - **Variables** shows the selected frame's local, closure and module variables. An object opens one level at a
+      time.
+    - **Expression** evaluates what you type in the selected frame and keeps the answers, newest first.
+    - **Continue** (F5) runs to the next breakpoint or the end. **Step over** (F10) runs the line. **Step into**
+      (F11) goes into a function of the script the line calls. **Step out** (Shift+F11) runs to where the current
+      function returns. **Stop** ends the run at once. A step never stops inside Node.js or the Yawble module.
+    - **An uncaught error** pauses the run before it fails, on the line that threw, with the variables as they were
+      at the throw. Continue lets the run fail. An error the script catches does not pause it.
+    - **A `debugger` statement** pauses a Debug run like a breakpoint.
+    - **Time**: the time a run is paused does not count toward the script's timeout. A run left paused for 30
+      minutes with nothing done is stopped, and its reason says so.
+    - **What a paused run holds**: its place among the script runs, the heavy-work lease if it took it, and any
+      tell or approval it waits for. The panel lists them. The heavy-work lease still goes to the next in line after
+      its own 30 minutes.
+    - A breakpoint set or cleared while the run goes applies at once.
+    - Closing the app ends a Debug run; it is not started again.
+    - Debug needs a Node.js with its built-in inspector. A Debug run on one without it fails with that reason; it
+      never runs the script without breakpoints.
+    - Breakpoints and Debug are in the app's own window. A Cloud Link viewer sees the breakpoints, that the run is
+      paused and on which line; it cannot set breakpoints, start a Debug run, step or read the values.
+    - Where the editor is the plain text box, there are no breakpoints.
   - **The output** arrives as the script prints. A failed run names its error, with a link to the file and line. A
     list shows earlier runs. Drag the bar between the editor and the output to resize it.
   - **Settings** holds a value for each setting the script declares, a timeout in minutes (empty: none) and the most
@@ -951,7 +987,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     - **A turn** is one sandboxed run of that agent on a copy of the script's working files. It can reach no other
       script and no team's folders, and it has no Yawble tools: it cannot tell an agent, run the script, save it or
       change its settings or triggers. It is given the `scripts` skill, the names of the team's integrations, agent
-      members and host tasks, the last run from the designer with its output, and the chat so far.
+      members and host tasks, the last run from the designer with its output, and the chat so far. When the
+      script's Debug run is paused as the turn starts, it is also given where the run is paused and its call stack
+      and variables as they were then. It cannot continue, step or stop the run.
     - **While a turn runs** the editor is read-only and a note says the code concierge is working. **Stop** ends the
       turn. When it ends, the files are read again.
     - **After a turn** the chat shows the agent's short account and the files it added, changed and deleted; click a
@@ -1047,7 +1085,11 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - It reads at any time: `scripts_list` (every team's scripts or one team's, with saved or not, running or not and
     the last run), `script_get` (`script.json` as the app reads it, the file list and the text of the files asked for,
     at most 60,000 characters a call), `script_runs`, `script_run_get` (a run's status, reason, result and the last
-    lines of its output) and `script_check` (what a save would refuse, with file and line).
+    lines of its output), `script_check` (what a save would refuse, with file and line) and `script_paused` (the
+    script's breakpoints and, when its Debug run is paused, where and why, what the run holds, the call stack and one
+    frame's variables, one level deep; `frame` picks another frame and `open` opens one object). It cannot start a
+    Debug run, set a breakpoint, continue, step or stop. Over the Cloud Link `script_paused` says where the run is
+    paused, without the stack or the values.
   - When you ask from the window on this computer, it writes and deletes working files (`script_write`) and Test runs
     them (`script_test_run`, with a sample trigger input, setting values for that run and made-up tell replies). These
     need no yes: working files run only in a Test run or your own Run. While the code concierge works on a script,

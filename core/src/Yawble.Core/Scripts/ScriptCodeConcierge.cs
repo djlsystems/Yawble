@@ -53,6 +53,12 @@ public sealed class ScriptCodeConcierge
     /// <summary>Resolves an agent: a built-in's id or a custom agent's name (null: built-ins only).</summary>
     public IAgentResolver? AgentResolver { get; set; }
 
+    /// <summary>
+    /// A script's going Debug run (by the script's id): a turn that starts while it is paused is told where, and reads
+    /// its call stack and values from a file. Null: turns are told of no paused run.
+    /// </summary>
+    public Func<long, ScriptDebugSession?>? DebugOf { get; set; }
+
     private sealed class Turn(long scriptId, string cli, string member, ConciergeOutput output)
     {
         public long ScriptId { get; } = scriptId;
@@ -172,9 +178,23 @@ public sealed class ScriptCodeConcierge
                 File.WriteAllText(lastRunPath, $"{lastRun}\n\n{_scripts.Run(last.Id)?.Log ?? last.Log}");
             }
 
+            // The script's Debug run, when it is paused: where, and its call stack and values as they are now.
+            string? paused = null, pausedPath = null;
+            if (DebugOf?.Invoke(script.Id) is { Paused: { } pause } session)
+            {
+                paused = ScriptDebugText.Place(session, pause);
+                try
+                {
+                    var read = await ScriptDebugText.PausedAsync(session, pause, frame: null, open: null, ct);
+                    pausedPath = Path.Combine(context, "paused-run.txt");
+                    File.WriteAllText(pausedPath, read + "\n");
+                }
+                catch (ScriptProblem) { pausedPath = null; } // the run went on meanwhile: the place alone is told
+            }
+
             _store.ClearUndo(script.Id);
             _store.AddUser(script.Id, text);
-            var prompt = ScriptCodePrompt.Build(script, _store.TeamNames(script.TeamId), skillPath, lastRun, lastRunPath, _store.Messages(script.Id));
+            var prompt = ScriptCodePrompt.Build(script, _store.TeamNames(script.TeamId), skillPath, lastRun, lastRunPath, _store.Messages(script.Id), paused, pausedPath);
             Publish(TurnJson(turn, "running", null));
             _ = Task.Run(() => RunTurnAsync(turn, script, agent, prompt, before, copy));
         }
