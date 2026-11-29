@@ -116,6 +116,27 @@ public class OverviewReadCountTests
     }
 
     [Fact]
+    public async Task Overview_NamesEachOpenQuestionWithItsTeam_NewestFirst()
+    {
+        await using var rig = await Rig.CreateAsync(2);
+        rig.Ask("Team1", "Cy", "the newest one?");
+
+        var overview = await rig.Rpc.DispatchAsync("app.overview", null, Ct);
+
+        var alerts = overview!["alerts"]!.AsArray();
+        Assert.Equal(overview["needsYou"]!.GetValue<int>(), alerts.Count);
+        Assert.All(alerts, a => Assert.Equal("question", a!["kind"]!.GetValue<string>()));
+        Assert.Equal("Team1", alerts[0]!["team"]!.GetValue<string>());
+        Assert.Contains("the newest one?", alerts[0]!["title"]!.GetValue<string>());
+        // Each names its team by id too, and they come newest first.
+        var ids = overview["teams"]!.AsArray().ToDictionary(t => t!["name"]!.GetValue<string>(), t => t!["id"]!.GetValue<long>());
+        Assert.All(alerts, a => Assert.Equal(ids[a!["team"]!.GetValue<string>()], a["teamId"]!.GetValue<long>()));
+        var times = alerts.Select(a => DateTimeOffset.Parse(a!["at"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        Assert.Equal(times.OrderByDescending(t => t), times);
+        Assert.Equal(alerts[0]!["title"]!.GetValue<string>(), overview["newest"]!["title"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Overview_CountsWhatThePerTeamReadsCount()
     {
         await using var rig = await Rig.CreateAsync(4);
