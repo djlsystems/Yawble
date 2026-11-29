@@ -1,4 +1,4 @@
-import { getCurrentInstance, onBeforeUnmount, onMounted } from 'vue';
+import { getCurrentInstance, onBeforeUnmount, onMounted, toRaw } from 'vue';
 
 /**
  * One way to ask the core again and again. A poll runs its function at once and then every interval, never two at a
@@ -8,7 +8,8 @@ import { getCurrentInstance, onBeforeUnmount, onMounted } from 'vue';
  *
  * A poll can follow the core's "read again" events (PollOptions.on). While the core is not known to send them, it is
  * the poll above and nothing else. Once it is known (sendsChangeEvents), the poll runs when one of its events arrives
- * and otherwise only every slowMs: a missed event shows that much later, never not at all. Its runs stay as far
+ * and otherwise only every slowMs: a missed event shows that much later, never not at all. A poll that also reads
+ * what no event tells of says when (fastWhile), and keeps its interval for that time. Its runs stay as far
  * apart as its interval, so a burst of events asks no more often than the timer did: an event runs it at once when
  * no run started since the last tick, else at the next tick. Everything else holds: one run at a time, none on a
  * hidden page, one at once when the page shows again, the back-off while runs fail.
@@ -29,17 +30,18 @@ interface EventApi {
 }
 
 // Whether the core behind an API sends the change events, as its last app.overview said (changeEvents: true). Never
-// guessed from a version: a core that does not say so is polled as fast as ever.
+// guessed from a version: a core that does not say so is polled as fast as ever. Kept by the API object itself
+// (toRaw): a component that got the API as a prop may hold it wrapped.
 const sends = new WeakMap<object, boolean>();
 
 /** Notes what an app.overview answer says about the core behind this API: whether it sends the change events. */
 export function noteChangeEvents(api: object, overview: unknown): void {
-  sends.set(api, (overview as { changeEvents?: unknown } | null | undefined)?.changeEvents === true);
+  sends.set(toRaw(api), (overview as { changeEvents?: unknown } | null | undefined)?.changeEvents === true);
 }
 
 /** Whether the core behind this API is known to send the change events. */
 export function sendsChangeEvents(api: object): boolean {
-  return sends.get(api) === true;
+  return sends.get(toRaw(api)) === true;
 }
 
 /**
@@ -60,6 +62,11 @@ export interface PollEvents {
   events: readonly string[];
   /** How often the poll still runs with no event, once the core is known to send them. Default SLOW_POLL_MS. */
   slowMs?: number;
+  /**
+   * True while the screen shows something no event tells of (the steps of an agent that is running): the poll then
+   * keeps its interval, as if the core sent no events.
+   */
+  fastWhile?: () => boolean;
 }
 
 export interface PollOptions {
@@ -101,7 +108,7 @@ export function createPoll(fn: PollFn, intervalMs: number | (() => number), opti
   let ranThisTick = false;
   let off: (() => void) | null = null;
   // Only an API that takes a listener can tell of a change.
-  const followsEvents = () => off !== null && sendsChangeEvents(on!.api);
+  const followsEvents = () => off !== null && sendsChangeEvents(on!.api) && on!.fastWhile?.() !== true;
 
   const run = async () => {
     if (!running || inFlight) return;
