@@ -157,7 +157,7 @@ public sealed partial class BusEngine
         finally
         {
             session.Cancel.Dispose();
-            _gate.Release();
+            ReleaseGate();
             waiter.Ticket.Ended();
         }
     }

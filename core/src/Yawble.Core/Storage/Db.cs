@@ -3,7 +3,8 @@ using Microsoft.Data.Sqlite;
 namespace Yawble.Core.Storage;
 
 /// <summary>
-/// Opens every connection to the app's database with the same settings. The settings belong to a connection, not to
+/// Opens every connection to the app's database with the same settings (a read-only one takes the reader's part of
+/// them, see <see cref="OpenReadOnly"/>). The settings belong to a connection, not to
 /// the file, and a pooled connection is handed from one store to the next, so each open sets all of them.
 /// <list type="bullet">
 /// <item>foreign_keys ON: a row never points at a parent that is gone.</item>
@@ -34,6 +35,17 @@ public static class Db
     /// the last log rows.
     /// </summary>
     public static SqliteConnection OpenLog(string connectionString) => Open(connectionString, LogSettings);
+
+    /// <summary>The settings of <see cref="OpenReadOnly"/>, as one statement batch.</summary>
+    public const string ReadOnlySettings = "PRAGMA busy_timeout=5000; PRAGMA mmap_size=268435456; PRAGMA query_only=ON;";
+
+    /// <summary>
+    /// An open connection that only reads the app's state. The database is in write-ahead mode, so it reads the last
+    /// committed state while another connection writes, and neither waits for the other. It takes the settings that
+    /// matter to a reader (the wait on a busy file, mapped memory) and refuses every write.
+    /// </summary>
+    public static SqliteConnection OpenReadOnly(string connectionString) =>
+        Open(new SqliteConnectionStringBuilder(connectionString) { Mode = SqliteOpenMode.ReadOnly }.ToString(), ReadOnlySettings);
 
     /// <summary>
     /// An open connection with no settings applied: for the migrator (which sets its own before the schema exists), for

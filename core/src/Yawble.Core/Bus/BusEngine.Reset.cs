@@ -51,7 +51,7 @@ public sealed partial class BusEngine
                 var dropped = _store.InTransaction(() => picked.Sum(m => _store.DropWaiting(m.Id, m.Qualified)));
                 done.Add($"dropped {dropped} waiting instruction{(dropped == 1 ? "" : "s")}");
             }
-            foreach (var m in picked) _statusLines.Remove(m.Id);
+            foreach (var m in picked) _statusLines.TryRemove(m.Id, out _);
             if (Repos is not null && folders)
                 foreach (var m in picked) _membersResetting.Add(m.Id);
             return (row.Name, picked, Repos);
