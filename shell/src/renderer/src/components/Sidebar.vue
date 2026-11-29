@@ -7,6 +7,7 @@ import mark from '../assets/yawble-mark.png';
 import { computed, nextTick, ref } from 'vue';
 import { runningWords, type ConversationSummary, type RunSlots, type TeamSummary } from '../../../shared/api';
 import Icon from './Icon.vue';
+import AlertMark from './AlertMark.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import type { MenuItem as MenuBarItem } from './MenuBar.vue';
@@ -44,6 +45,8 @@ const props = defineProps<{
   openTeamName?: string | null;
   /** How many deliverables are open across the teams (the Deliverables badge); null: not known. */
   openDeliverables?: number | null;
+  /** How many things wait for the person in each team, by team id (the bell on a team's row). */
+  teamAlerts?: Record<number, number>;
 }>();
 /** Any team with work running now: the Teams and Deliverables badges turn green and pulse until every team is idle. */
 const runningTeams = computed(() => props.teams.filter((t) => (t.running ?? 0) > 0).length);
@@ -133,6 +136,7 @@ function finishRename(id: string) {
       <button v-for="t in teams" :key="t.id" class="item small" :class="{ on: view === 'teams' && teamId === t.id }" data-test="team-item" @click="emit('openTeam', t.id)">
         <span class="dot" :class="{ busy: t.running > 0 }" :data-state="teamState(t)" :title="teamStateLabel[teamState(t)]" />
         <span class="label">{{ t.name }}</span>
+        <AlertMark :count="teamAlerts?.[t.id] ?? 0" :size="12" />
         <span v-if="t.running || t.queued" class="team-pills" data-test="team-counts">
           <span v-if="t.running" class="tpill running" data-test="team-running" :title="`${t.running} running`">{{ t.running }}</span>
           <span v-if="t.queued" class="tpill queued" data-test="team-queued" :title="`${t.queued} queued`">{{ t.queued }}</span>

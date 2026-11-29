@@ -225,6 +225,7 @@ public class AuditClassificationTests
     }
 
     [Theory]
+    [InlineData("monitor.snapshot")]
     [InlineData("monitor.codeEvents")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]
@@ -238,6 +239,9 @@ public class AuditClassificationTests
     [InlineData("agents.resolveModel")]
     [InlineData("deliverables.list")]
     [InlineData("deliverables.get")]
+    [InlineData("uploads.begin")]
+    [InlineData("uploads.chunk")]
+    [InlineData("uploads.cancel")]
     public void TheScreensPollsAndLookups_AreNotAudited(string method)
     {
         var dir = Directory.CreateTempSubdirectory("yawble-audit-").FullName;

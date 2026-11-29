@@ -41,7 +41,10 @@ public sealed record Actor(string Via, string? User)
     /// <summary>A read-only viewer (a workgroup Visitor, Link.RemoteAccess.Read).</summary>
     public bool ReadOnly => Access == "read";
 
-    public static Actor CloudViewer(string user, string access = "full") => new(Cloud, user) { Access = access };
+    /// <summary>For Via Cloud: the viewer's connection, as the site names it (every open view has its own). A file sent in pieces belongs to it.</summary>
+    public string? Session { get; init; }
+
+    public static Actor CloudViewer(string user, string access = "full", string? session = null) => new(Cloud, user) { Access = access, Session = session };
 
     /// <summary>A paired companion client (e.g. Claude Code) acting through the control endpoint, on behalf of the local account.</summary>
     public static Actor ExternalClient(string client) => new(External, LocalUser) { Client = client };

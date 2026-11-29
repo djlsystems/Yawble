@@ -114,6 +114,20 @@ describe('the code concierge pane', () => {
     expect(w.get('[data-test=script-code-send]').attributes('disabled')).toBeDefined();
   });
 
+  it('the agent and model pickers sit on their own row below the title, not in the title row with the hide button', async () => {
+    const { w } = await pane();
+    const head = w.get('header.head');
+    expect(head.text()).toContain('Concierge');
+    expect(head.find('[data-test=script-code-hide]').exists()).toBe(true);
+    expect(head.find('[data-test=script-code-agent]').exists()).toBe(false);
+    expect(head.find('[data-test=script-code-model]').exists()).toBe(false);
+    const pickers = w.get('[data-test=script-code-pickers]');
+    expect(pickers.find('[data-test=script-code-agent]').exists()).toBe(true);
+    expect(pickers.find('[data-test=script-code-model]').exists()).toBe(true);
+    expect(head.element.contains(pickers.element)).toBe(false);
+    expect(head.element.compareDocumentPosition(pickers.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('the model picker beside the agent lists that agent\'s models and its default; a pick is kept for the next turn, and another agent starts on its default', async () => {
     const { w, f } = await pane();
     const options = () => w.get('[data-test=script-code-model]').findAll('option').map((o) => [o.attributes('value'), o.text()]);

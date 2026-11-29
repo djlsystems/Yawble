@@ -38,7 +38,11 @@ const descending = ref(true);
 
 const rows = ref<LogPage['rows']>([]);
 const total = ref<number | null>(null);
+/** A list too long to count to its end: it has at least this many entries (the count line says "10,000+"). */
+const atLeast = ref<number | null>(null);
 const next = ref<number | null>(null);
+/** Where the last page ended (a list newest first by time): the next page is read from there. */
+const after = ref<string | null>(null);
 const asOf = ref<string | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
@@ -108,8 +112,20 @@ function query(offset: number) {
     offset,
     limit: pageSize,
     asOf: offset > 0 ? asOf.value ?? undefined : undefined,
+    after: offset > 0 ? after.value ?? undefined : undefined,
   };
 }
+
+/** The count line: the list's length, "10,000+" for one too long to count, and how many of them are shown. */
+const countText = computed(() => {
+  const shown = rows.value.length;
+  const entries = (n: number, plus = '') => `${n.toLocaleString()}${plus} ${n === 1 && !plus ? 'entry' : 'entries'}`;
+  // The whole list is on the screen: its length is known, counted or not.
+  const whole = total.value ?? (next.value === null && (atLeast.value !== null || shown > 0) && !loading.value && !error.value ? shown : null);
+  if (whole !== null) return entries(whole) + (shown < whole ? `, ${shown.toLocaleString()} shown` : '');
+  if (atLeast.value !== null) return `${entries(Math.max(atLeast.value, shown), '+')}, ${shown.toLocaleString()} shown`;
+  return '';
+});
 
 /** The first page again, for the current source, filters and sort. */
 async function reload() {
@@ -118,19 +134,33 @@ async function reload() {
   error.value = null;
   open.value = null;
   try {
-    const page = await props.api.call<LogPage>('logs.query', query(0));
+    // The page alone: it is shown at once, and a list longer than the page is counted by a call of its own.
+    const page = await props.api.call<LogPage>('logs.query', { ...query(0), part: 'rows' });
     if (mine !== seq) return;
     rows.value = page.rows;
     total.value = page.total;
+    atLeast.value = page.totalAtLeast ?? null;
     next.value = page.next;
+    after.value = page.after ?? null;
     asOf.value = page.asOf;
+    if (page.next !== null && total.value === null && atLeast.value === null) void count(mine);
     await nextTick();
     void fill();
   } catch (e) {
-    if (mine === seq) { error.value = errorText(e); rows.value = []; total.value = null; next.value = null; }
+    if (mine === seq) { error.value = errorText(e); rows.value = []; total.value = null; atLeast.value = null; next.value = null; after.value = null; }
   } finally {
     if (mine === seq) loading.value = false;
   }
+}
+
+/** How long the list is, as of its first page. The count line stays empty when this fails. */
+async function count(mine: number) {
+  try {
+    const page = await props.api.call<LogPage>('logs.query', { ...query(0), asOf: asOf.value ?? undefined, part: 'total' });
+    if (mine !== seq) return;
+    total.value = page.total;
+    atLeast.value = page.totalAtLeast ?? null;
+  } catch { /* the entries are shown; only their number is missing */ }
 }
 
 /** The next page, if there is one and none is loading. */
@@ -143,6 +173,7 @@ async function more() {
     if (mine !== seq) return;
     rows.value = [...rows.value, ...page.rows];
     next.value = page.next;
+    after.value = page.after ?? null;
   } catch (e) {
     if (mine === seq) error.value = errorText(e);
   } finally {
@@ -414,9 +445,7 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
 
       <p v-if="pruneDone" class="ok small" data-test="logs-pruned">{{ pruneDone }}</p>
       <p v-if="error" class="error small" data-test="logs-error">{{ error }}</p>
-      <p class="count muted small" data-test="logs-count">
-        <template v-if="total !== null">{{ total.toLocaleString() }} {{ total === 1 ? 'entry' : 'entries' }}<template v-if="rows.length < total">, {{ rows.length.toLocaleString() }} shown</template></template>
-      </p>
+      <p class="count muted small" data-test="logs-count">{{ countText }}</p>
 
       <div ref="scroller" class="scroll" data-test="logs-scroll" @scroll.passive="onScroll">
         <div :id="phoneToolsId" class="phone-tools" data-test="logs-phone-tools"></div>

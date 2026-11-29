@@ -60,8 +60,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     /// </summary>
     private static readonly HashSet<string> ReadMethods = new(StringComparer.Ordinal)
     {
-        // The Monitor's code map, polled about once a second.
-        "monitor.codeEvents",
+        // The Monitor's wall and its code map, each polled about once a second.
+        "monitor.snapshot", "monitor.codeEvents",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.
@@ -94,6 +94,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // A script's working files as the editor writes them while the person types: nothing runs them until scripts.save,
         // which is recorded (as are a run from the editor, a restore and a delete).
         "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.newFolder",
+        // The pieces of a file on its way in: the call the file is for (docs.upload, a message with images) is recorded.
+        "uploads.begin", "uploads.chunk", "uploads.cancel",
         // A script's chat with its code concierge (a message to it, a stop, an undo and its agent are recorded).
         "scripts.codeChat",
         // A script's breakpoints as the person clicks them, where a Debug run is paused, and what the person does in a

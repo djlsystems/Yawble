@@ -11,6 +11,9 @@ namespace Yawble.Core.Ui;
 /// A queue holds at most <see cref="QueueLimit"/> events. A subscriber that far behind loses its oldest waiting
 /// events (a warning says so, at most every ten seconds per subscriber) and keeps the newest: the core's memory does
 /// not grow with a connection that has stopped reading. A subscriber whose send fails is taken off at once.
+///
+/// An event published for a key (a terminal channel's output) goes only to the subscribers that follow that key: a
+/// connection with no terminal open gets none of what the terminals print.
 /// </summary>
 public sealed class AppEvents
 {
@@ -18,7 +21,10 @@ public sealed class AppEvents
     public const int QueueLimit = 2048;
 
     private readonly Lock _lock = new();
-    private readonly List<Channel<JsonObject>> _subscribers = [];
+    private readonly List<Subscriber> _subscribers = [];
+
+    /// <summary>A subscriber's queue, and which keys it follows (null: every key).</summary>
+    private sealed record Subscriber(Channel<JsonObject> Queue, Func<string, bool>? Follows);
 
     /// <summary>How many subscribers get events now (tests read it).</summary>
     internal int Subscribers
@@ -28,17 +34,42 @@ public sealed class AppEvents
 
     public void Publish(string name, JsonNode? data)
     {
-        Channel<JsonObject>[] targets;
+        Subscriber[] targets;
         lock (_lock) targets = [.. _subscribers];
         foreach (var target in targets)
         {
             // Each subscriber gets its own copy: a JsonNode has one parent.
-            target.Writer.TryWrite(new JsonObject { ["event"] = name, ["data"] = data?.DeepClone() });
+            target.Queue.Writer.TryWrite(new JsonObject { ["event"] = name, ["data"] = data?.DeepClone() });
         }
     }
 
-    /// <summary>Delivers events to <paramref name="send"/> one at a time until the returned handle is disposed.</summary>
-    public IDisposable Subscribe(Func<JsonObject, Task> send)
+    /// <summary>Whether any subscriber follows <paramref name="key"/>: a publisher asks before it builds an event nobody would get.</summary>
+    public bool HasFollower(string key) => Followers(key).Length > 0;
+
+    /// <summary>
+    /// Publishes an event to the subscribers that follow <paramref name="key"/> only. <paramref name="data"/> is handed
+    /// over: the caller does not use it afterwards (one follower gets it as it is, the others get copies).
+    /// </summary>
+    public void PublishTo(string key, string name, JsonNode data)
+    {
+        var targets = Followers(key);
+        for (var i = 0; i < targets.Length; i++)
+            targets[i].Queue.Writer.TryWrite(new JsonObject { ["event"] = name, ["data"] = i == targets.Length - 1 ? data : data.DeepClone() });
+    }
+
+    private Subscriber[] Followers(string key)
+    {
+        Subscriber[] all;
+        lock (_lock) all = [.. _subscribers];
+        return all.Length == 0 ? all : [.. all.Where(s => s.Follows is null || s.Follows(key))];
+    }
+
+    /// <summary>
+    /// Delivers events to <paramref name="send"/> one at a time until the returned handle is disposed.
+    /// <paramref name="follows"/> says which keys' events (<see cref="PublishTo"/>) the subscriber gets; it is asked on
+    /// each such event, on the publisher's thread, so it answers at once. Null: every key.
+    /// </summary>
+    public IDisposable Subscribe(Func<JsonObject, Task> send, Func<string, bool>? follows = null)
     {
         long dropped = 0, warnedAt = 0;
         var channel = Channel.CreateBounded<JsonObject>(
@@ -53,7 +84,8 @@ public sealed class AppEvents
                 Logs.Diag.Warning("events", $"a connection is not keeping up with the core's events: {n} of the oldest waiting ones were dropped so far",
                     ("dropped", n), ("limit", QueueLimit));
             });
-        lock (_lock) _subscribers.Add(channel);
+        var subscriber = new Subscriber(channel, follows);
+        lock (_lock) _subscribers.Add(subscriber);
         _ = Task.Run(async () =>
         {
             await foreach (var message in channel.Reader.ReadAllAsync().ConfigureAwait(false))
@@ -65,7 +97,7 @@ public sealed class AppEvents
                 catch (Exception)
                 {
                     // The connection is gone: nothing more is queued for it (Dispose finds it already off).
-                    lock (_lock) _subscribers.Remove(channel);
+                    lock (_lock) _subscribers.Remove(subscriber);
                     channel.Writer.TryComplete();
                     break;
                 }
@@ -73,7 +105,7 @@ public sealed class AppEvents
         });
         return new Subscription(() =>
         {
-            lock (_lock) _subscribers.Remove(channel);
+            lock (_lock) _subscribers.Remove(subscriber);
             channel.Writer.TryComplete();
         });
     }

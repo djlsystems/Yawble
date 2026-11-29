@@ -33,7 +33,8 @@ public sealed record LinkSettings(
 ///   desktop window, after <see cref="RemoteAccess"/>. "access" is the viewer's: "full", or "read" (a workgroup Visitor), who may only
 ///   call reads; a call with any other value, or none, is refused. While anyone is viewing, the core's pushes (terminal output,
 ///   state) go up as {type:"event", event, data, access}: "access" is the least access a viewer needs to receive that
-///   push (<see cref="PushAccess"/>), "read" or "full", for the site to deliver it by.</item>
+///   push (<see cref="PushAccess"/>), "read" or "full", for the site to deliver it by. A terminal's output goes up only
+///   for the channels a viewer attached to (a terminal.attach call that was not refused), until nobody is viewing.</item>
 /// <item>Every remote call that changes something is written to cloud-link-audit.log with who made it.</item>
 /// </list>
 /// </summary>
@@ -58,6 +59,9 @@ public sealed class CloudLink : IAsyncDisposable
     private string? _error;
     private (string Url, string Code, string ExpiresAt)? _pairing;
     private string[] _viewers = [];
+    // The terminal channels viewers attached to: their output goes up. Emptied when the site says nobody is viewing; kept
+    // over a reconnect, so a terminal a viewer still has open goes on printing.
+    private readonly HashSet<string> _terminalsViewed = new(StringComparer.Ordinal);
     private string? _cloudVersion;
     private CancellationTokenSource? _work;
     private Task _running = Task.CompletedTask;
@@ -416,7 +420,7 @@ public sealed class CloudLink : IAsyncDisposable
         {
             if (Volatile.Read(ref watching) == 0 || ws.State != WebSocketState.Open) return;
             if (PushMessage(message, ShowCode) is { } push) await Send(push).ConfigureAwait(false);
-        });
+        }, ViewsTerminal);
         try
         {
             await Send(Hello()).ConfigureAwait(false);
@@ -436,6 +440,7 @@ public sealed class CloudLink : IAsyncDisposable
                     case "viewers":
                         var users = (message["users"] as JsonArray ?? []).Select(u => u?.GetValue<string>() ?? "?").ToArray();
                         Volatile.Write(ref watching, users.Length);
+                        if (users.Length == 0) NobodyViews();
                         lock (_lock) _viewers = users;
                         PublishState();
                         ViewersNow(users);
@@ -529,6 +534,18 @@ public sealed class CloudLink : IAsyncDisposable
     internal string? SessionAccess(string session) => _sessionAccess.TryGetValue(session, out var a) ? a : null;
 
     /// <summary>One relayed call: checked against <see cref="RemoteAccess"/> for this viewer's access, run, audited and answered.</summary>
+    /// <summary>Whether a viewer attached to this terminal channel since somebody began viewing: its output goes up.</summary>
+    internal bool ViewsTerminal(string channel)
+    {
+        lock (_terminalsViewed) return _terminalsViewed.Contains(channel);
+    }
+
+    /// <summary>The site says nobody is viewing: no terminal's output goes up until a viewer attaches again.</summary>
+    internal void NobodyViews()
+    {
+        lock (_terminalsViewed) _terminalsViewed.Clear();
+    }
+
     internal async Task AnswerAsync(JsonObject call, Func<JsonObject, Task> send, CancellationToken ct)
     {
         var method = call["method"]?.GetValue<string>() ?? "";
@@ -544,7 +561,8 @@ public sealed class CloudLink : IAsyncDisposable
             try { await send(reply).ConfigureAwait(false); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
             return;
         }
-        if ((call["session"] as JsonValue)?.TryGetValue<string>(out var session) == true) _sessionAccess[session] = access;
+        var session = (call["session"] as JsonValue)?.TryGetValue<string>(out var named) == true ? named : null;
+        if (session is not null) _sessionAccess[session] = access;
         bool allowHost, showCode;
         lock (_lock)
         {
@@ -558,11 +576,17 @@ public sealed class CloudLink : IAsyncDisposable
         }
         else
         {
+            // An attach that is allowed: the channel's output goes up from here on (before the replay is read, so
+            // nothing printed after it is missed).
+            if (method == "terminal.attach" && Ipc.IpcServer.LaneOf(method, parameters) is { } channel)
+            {
+                lock (_terminalsViewed) _terminalsViewed.Add(channel);
+            }
             try
             {
                 parameters?.Parent?.AsObject().Remove("params");
                 // The call runs as this viewer: what it records says the cloud, and who.
-                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access));
+                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access, session));
                 var result = await _dispatch(method, parameters, ct).ConfigureAwait(false);
                 // The remote view learns its access from the app info it already asks for (the window never sees this field).
                 if (method == "core.getInfo" && result is JsonObject info) info["remoteAccess"] = access;

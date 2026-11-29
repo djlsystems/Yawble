@@ -229,8 +229,15 @@ export interface LogSourceInfo {
   /** Whether its rows carry a level and it offers the Level filter (logs.query level; debug hidden by default). */
   levels?: boolean;
 }
-/** A page of a log (logs.query). total: on the first page only. next: the offset of the next page, null at the end. */
-export interface LogPage { rows: Record<string, string | number | null>[]; total: number | null; asOf: string; next: number | null }
+/**
+ * A page of a log (logs.query). total: how many entries the list has, on the first page, when it was counted; null
+ * otherwise. totalAtLeast: set in place of total for a list too long to count to its end ("10,000+"). next: the offset
+ * of the next page, null at the end. after: where this page ended, sent back with the next page's query (a list newest
+ * first by time); a core that does not page this way gives none.
+ */
+export interface LogPage {
+  rows: Record<string, string | number | null>[]; total: number | null; totalAtLeast?: number | null; asOf: string; next: number | null; after?: string | null;
+}
 /** The teams and members for the filters (logs.who). key: "Team/Name". */
 export interface LogWho { teams: string[]; members: { team: string; name: string; key: string }[] }
 /** What pruning would delete (logs.prunePreview). */
@@ -711,7 +718,13 @@ export function runningWords(running: number, scripts = 0): string {
 }
 /** folderAsks: folder asks waiting for the person (folder.asks), already counted in needsYou. Older cores omit it. */
 /** newest: the newest question or request waiting for the person, with its team; null or absent when none (or an older core). */
-export interface Overview { slots: RunSlots; teams: TeamSummary[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
+/**
+ * One thing waiting for the person (app.overview's alerts, newest first): a member's open question, an approval, or a
+ * network, tool or folder request. kind: question, approval, host, tool or folder. team / teamId: whose it is (null
+ * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
+ */
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
+export interface Overview { slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
 /**

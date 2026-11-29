@@ -32,7 +32,8 @@ and who is viewing.
 - The site relays each viewer's calls over that connection. The app answers them with the same handlers as the
   desktop window, after the checks below.
 - While someone is viewing, the app sends its live updates (terminal output, state changes) up the same connection.
-  Each one says the least access a viewer needs to receive it (below).
+  Each one says the least access a viewer needs to receive it (below). A terminal's output goes up only for the
+  terminals a viewer has opened, until nobody is viewing.
 - The computer's id and secret from pairing are kept in the app's data folder. They are never shown.
 - When the connection drops, the app reconnects on its own, waiting a little longer each time (up to 30 seconds).
   The status reads **Not connected (retrying)** meanwhile.
@@ -55,6 +56,32 @@ computer) reads **enter this value again** instead; a full viewer can type it ag
 
 Calls from a viewer run as that viewer. Every remote call that changes something, and every refused call, is
 written to `cloud-link-audit.log` in the app's data folder, with the time, the viewer and the method.
+
+### Files and long texts
+
+A remote view sends a large file or a long text to the computer in pieces, so no message on the connection is large.
+This covers a document added or edited in Documents, images attached to a message (to the Concierge, to a Manager,
+with an answer), a script's file, a script made from a file, and a backlog item's text. Anything up to about 256 KB
+goes in one message.
+
+- The view begins with `uploads.begin { size }`; the app answers `{ id, chunkBytes }`. The size is at most 25 MB,
+  the largest document.
+- It sends the pieces in order with `uploads.chunk { id, index, base64 }`. A piece holds at most `chunkBytes`
+  (512 KiB).
+- It then makes the call the content is for, with `uploadId` in place of the content: `docs.upload` (in place of
+  `base64`), `docs.write` and `scripts.write` (`text`), `scripts.import` (`file`), `backlog.add` and `backlog.edit`
+  (`body`), and each image of `images` in `concierge.send`, `bus.tellManager` and `bus.answer` (`base64`). The app
+  puts the content into the call before it runs, so the call is checked, refused and recorded exactly as one that
+  carries the content. `uploads.cancel { id }` drops an upload.
+
+An upload belongs to the view that began it: another view, another person and the app's own window are told it does
+not exist. Only a full viewer can send pieces. A piece out of order, too large or past the size the upload began with
+ends the upload. The pieces wait in `uploads/` in the app's data folder, which no team, member or agent can reach,
+under a name the app makes; an upload nobody adds to for ten minutes is removed, and so is everything there when the
+app starts. One view has at most 8 uploads open, and all views together 32. The pieces are not written to the audit
+log; the call that uses them is.
+
+A view of a computer whose app does not know these calls sends the content in one message.
 
 ## Read-only viewers (Visitors)
 
@@ -333,6 +360,13 @@ The event carries the sections that changed, each in full:
   the `level` the tail gives the same entry, and `logs.query` takes `level` (`default`: every level but debug, `all`,
   or one of `error`, `warning`, `info`, `debug`) for each source whose `logs.sources` entry says `levels: true`
   (All activity and Diagnostics).
+- `logs.query` answers one page of a log: `rows`, `asOf` (the time the list is of; send it back with later pages so
+  they are of the same list), `next` (the `offset` of the next page, null at the end) and, for a list newest first by
+  time, `after`: send it back as `after` with the next page's query and the page is read from where the last one
+  ended, however long the log is. A later page asked for by `offset` alone still works. The first page carries
+  `total`, the list's length; for a list longer than 10,000 entries `total` is null and `totalAtLeast` is 10,000.
+  `part: "rows"` asks for the page without counting the list (it still carries `total` when the page is the whole
+  list) and `part: "total"` for the count alone.
 - Each entry that passes the filter is pushed as the event `logs.tailEntry`, carrying one entry. `logs.query` rows
   and `logs.tailEntry` entries are redacted the same way, by the same code as the window's Logs page: known secrets
   and token-shaped text become `[redacted]`.
