@@ -1,0 +1,327 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Yawble.Core.Agents.Profiles;
+using Yawble.Core.Concierge;
+using Yawble.Core.Ipc;
+using Yawble.Core.Launch;
+using Yawble.Core.Sandboxing;
+using Yawble.Core.Ui;
+
+namespace Yawble.Core.Scripts;
+
+/// <summary>
+/// The code concierge: a chat beside the designer's editor, scoped to one script, with an agent the person picks, that
+/// builds, fixes and improves the script by editing its files.
+/// <para>
+/// A turn is ONE headless run of the agent's CLI through the same launcher as every run, as a member of the Concierge's
+/// pseudo-team ("s-&lt;script id&gt;"), under the Concierge's policy and with no Yawble tools at all. The run never has the
+/// script's folder: the app copies the working files into that member's own folder (the run's working directory)
+/// before the turn, and after it writes back only what the agent changed, each file through the script's path rules
+/// (<see cref="ScriptWorkingCopy.Apply"/>). So a turn can reach no other script, no team's folder and no .git, and what
+/// it wrote runs on a trigger only once the person saves it.
+/// </para>
+/// <para>
+/// The working files as they were just before a turn's changes landed are kept beside the scripts
+/// (<see cref="ScriptFolders.CodeFolderOf"/>), not in the script's versions: Undo puts them back, for the latest turn
+/// only and not once the person saved since. One turn per script at a time; while it runs the script's files are not
+/// changed by anyone else through the designer.
+/// </para>
+/// </summary>
+public sealed class ScriptCodeConcierge
+{
+    public const string TurnEvent = "scripts.codeTurn";
+    public static readonly TimeSpan PushEvery = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>In the pseudo-member's home folder: the scripts skill and the last run's output, for the run to read.</summary>
+    public const string ContextFolder = "code-concierge";
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private readonly ScriptStore _scripts;
+    private readonly ScriptCodeStore _store;
+    private readonly ScriptFolders _folders;
+    private readonly Func<LaunchRequest, CancellationToken, Task<LaunchOutcome>> _launch;
+    private readonly RunRegistry _registry;
+    private readonly AppEvents? _events;
+    private readonly Func<string, string>? _memberRoot;
+    private readonly Func<CancellationToken, Task<string>> _defaultAgent;
+    private readonly Func<string> _skill;
+    private readonly TimeProvider _clock;
+    private readonly ConcurrentDictionary<long, Turn> _turns = new();
+
+    /// <summary>Resolves an agent: a built-in's id or a custom agent's name (null: built-ins only).</summary>
+    public IAgentResolver? AgentResolver { get; set; }
+
+    private sealed class Turn(long scriptId, string cli, string member, ConciergeOutput output)
+    {
+        public long ScriptId { get; } = scriptId;
+        public string Cli { get; } = cli;
+        public string Member { get; } = member;
+        public ConciergeOutput Output { get; } = output;
+        public volatile bool StopRequested;
+        public long LastPush;
+    }
+
+    /// <param name="memberRoot">The folder of a member of the Concierge's pseudo-team, by its name; null: agents have no folders here.</param>
+    /// <param name="defaultAgent">The agent a script's chat starts on (the Concierge's default).</param>
+    /// <param name="skill">The scripts skill's text as it is now.</param>
+    public ScriptCodeConcierge(ScriptStore scripts, ScriptCodeStore store, ScriptFolders folders,
+        Func<LaunchRequest, CancellationToken, Task<LaunchOutcome>> launch, RunRegistry registry, AppEvents? events,
+        Func<string, string>? memberRoot, Func<CancellationToken, Task<string>> defaultAgent, Func<string> skill, TimeProvider? clock = null)
+    {
+        _scripts = scripts;
+        _store = store;
+        _folders = folders;
+        _launch = launch;
+        _registry = registry;
+        _events = events;
+        _memberRoot = memberRoot;
+        _defaultAgent = defaultAgent;
+        _skill = skill;
+        _clock = clock ?? TimeProvider.System;
+        _registry.Added += Attach;
+    }
+
+    /// <summary>The script's member of the Concierge's pseudo-team: its own sandbox folder.</summary>
+    public static string MemberOf(long scriptId) => "s-" + scriptId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Whether a turn runs on the script: its files are the turn's until it ends.</summary>
+    public bool IsWorking(long scriptId) => _turns.ContainsKey(scriptId);
+
+    // ---------------------------------------------------------------- reading
+
+    /// <summary>The script's chat: the agent picked for it, its messages, and the turn that runs (or null).</summary>
+    public async Task<JsonObject> ChatAsync(ScriptRow script, CancellationToken ct) => new()
+    {
+        ["scriptId"] = script.Id,
+        ["agent"] = await AgentAsync(script, ct),
+        ["messages"] = new JsonArray([.. _store.Messages(script.Id).Select(m => (JsonNode?)MessageJson(m))]),
+        ["turn"] = _turns.TryGetValue(script.Id, out var turn) ? TurnJson(turn, "running", null) : null,
+    };
+
+    /// <summary>The agent picked for the script when it still resolves, else the default.</summary>
+    private async Task<string> AgentAsync(ScriptRow script, CancellationToken ct) =>
+        _store.Agent(script.Id) is { Length: > 0 } picked && AgentResolver.Canonical(picked) is { } agent ? agent : await _defaultAgent(ct);
+
+    public JsonObject SetAgent(ScriptRow script, string cli)
+    {
+        var agent = AgentResolver.Canonical(cli) ?? throw new RpcException("bad_params", $"no agent named '{cli}'");
+        _store.SetAgent(script.Id, agent);
+        return new JsonObject { ["agent"] = agent };
+    }
+
+    private static JsonObject MessageJson(ScriptCodeMessage m) => new()
+    {
+        ["id"] = m.Id, ["role"] = m.Role, ["text"] = m.Text, ["at"] = m.At, ["state"] = m.State, ["error"] = m.Error, ["cli"] = m.Cli,
+        ["tools"] = JsonSerializer.SerializeToNode(m.Tools, Json),
+        ["changes"] = m.Changes is null ? null : ChangesJson(m.Changes),
+        ["undo"] = m.Undo,
+    };
+
+    private static JsonObject ChangesJson(ScriptChanges c) => new()
+    {
+        ["added"] = Paths(c.Added), ["changed"] = Paths(c.Changed), ["deleted"] = Paths(c.Deleted),
+        ["leftOut"] = new JsonArray([.. c.LeftOut.Select(x => (JsonNode?)new JsonObject { ["path"] = x.Path, ["why"] = x.Why })]),
+    };
+
+    private static JsonArray Paths(IEnumerable<string> paths) => new([.. paths.Select(p => (JsonNode?)JsonValue.Create(p))]);
+
+    // ---------------------------------------------------------------- a turn
+
+    /// <summary>
+    /// The person's message starts a turn: the working files are copied for the agent, and its run starts. Returns once
+    /// the turn runs; its reply streams as <see cref="TurnEvent"/> pushes.
+    /// </summary>
+    public async Task<JsonObject> SendAsync(ScriptRow script, string text, string? cli, CancellationToken ct)
+    {
+        text = text.Trim();
+        if (text.Length == 0) throw new RpcException("empty", "write a message");
+        if (text.Length > 20_000) throw new RpcException("too_long", "a message is at most 20,000 characters");
+        var memberRoot = _memberRoot ?? throw new RpcException("unavailable", "agents cannot run on this computer");
+        if (cli is not null)
+        {
+            cli = AgentResolver.Canonical(cli) ?? throw new RpcException("bad_params", $"no agent named '{cli}'");
+            _store.SetAgent(script.Id, cli);
+        }
+        var agentName = cli ?? await AgentAsync(script, ct);
+        var agent = AgentResolver.Resolve(agentName);
+        var turn = new Turn(script.Id, agentName, MemberOf(script.Id), new ConciergeOutput(agent.Cli));
+        if (!_turns.TryAdd(script.Id, turn)) throw new RpcException("busy", "the code concierge is still working on this script: wait, or stop it");
+        try
+        {
+            // The files as they are now, kept as the base of this turn's changes, and the agent's own copy of them.
+            var root = memberRoot(turn.Member);
+            var before = Path.Combine(_folders.CodeFolderOf(script.TeamId, script.Key), "before");
+            var copy = Path.Combine(root, "repo");
+            _folders.CopyWorkingFiles(script.TeamId, script.Key, before);
+            ScriptWorkingCopy.Empty(copy);
+            ScriptWorkingCopy.CopyTree(before, copy);
+
+            var context = Path.Combine(root, "home", ContextFolder);
+            ScriptWorkingCopy.Empty(context);
+            var skillPath = Path.Combine(context, "scripts-skill.md");
+            File.WriteAllText(skillPath, _skill());
+            var last = _scripts.Runs(script.Id, 20).FirstOrDefault(r => r.Working && r.Status != ScriptRunStatus.Running);
+            string? lastRun = null, lastRunPath = null;
+            if (last is not null)
+            {
+                lastRun = $"Run {last.Id} ({(last.Test ? "a Test run" : "a run")} of the working files): {last.Status}"
+                    + (last.ExitCode is { } code ? $", exit code {code}" : "") + (last.Reason is { Length: > 0 } reason ? $". {reason}" : "");
+                lastRunPath = Path.Combine(context, "last-run.txt");
+                File.WriteAllText(lastRunPath, $"{lastRun}\n\n{_scripts.Run(last.Id)?.Log ?? last.Log}");
+            }
+
+            _store.ClearUndo(script.Id);
+            _store.AddUser(script.Id, text);
+            var prompt = ScriptCodePrompt.Build(script, _store.TeamNames(script.TeamId), skillPath, lastRun, lastRunPath, _store.Messages(script.Id));
+            Publish(TurnJson(turn, "running", null));
+            _ = Task.Run(() => RunTurnAsync(turn, script, agent, prompt, before, copy));
+        }
+        catch (Exception e)
+        {
+            _turns.TryRemove(script.Id, out _);
+            if (e is IOException or UnauthorizedAccessException) throw new RpcException("failed", $"the script's files could not be copied for the turn: {e.Message}");
+            throw;
+        }
+        return new JsonObject { ["started"] = true, ["agent"] = agentName };
+    }
+
+    private async Task RunTurnAsync(Turn turn, ScriptRow script, ResolvedAgent agent, string prompt, string before, string copy)
+    {
+        var member = new LaunchMember(0, ConciergeService.Team, turn.Member, agent.Cli, Agent: agent.RecordedAgent, Custom: agent.Argv,
+            AgentModel: agent.Custom ? agent.DefaultModel : null);
+        string state, text;
+        string? error = null;
+        try
+        {
+            // No bus run and no tools: the run's gateway serves it no Yawble tool, so it acts on no team.
+            var outcome = turn.StopRequested
+                ? new LaunchOutcome("", RunEnd.Stopped, null, null, [])
+                : await _launch(new LaunchRequest(ConciergeService.Team, member.Name, RunKind.Headless, prompt, null, Subject: member, Tools: new NoBusEndpoint()),
+                    CancellationToken.None);
+            turn.Output.Complete();
+            text = turn.Output.Text;
+            (state, error) = outcome.End switch
+            {
+                RunEnd.Completed when turn.Output.Error is { } e => ("failed", e),
+                RunEnd.Completed => ("done", null),
+                RunEnd.Stopped => ("stopped", null),
+                _ => ("failed", outcome.Reason ?? RunEnds.Code(outcome.End)),
+            };
+            if (turn.StopRequested && state != "done") (state, error) = ("stopped", null);
+        }
+        catch (Exception e)
+        {
+            text = turn.Output.Text;
+            (state, error) = ("failed", e.Message);
+        }
+
+        // What the agent changed in its copy goes into the script, however the run ended: the person sees the list and can undo it.
+        var changes = ScriptChanges.None;
+        var undo = false;
+        string? savedCommit = null;
+        try
+        {
+            if (_scripts.Get(script.Id) is { } current)
+            {
+                savedCommit = current.SavedCommit;
+                var kept = Path.Combine(_folders.CodeFolderOf(script.TeamId, script.Key), "undo");
+                _folders.CopyWorkingFiles(script.TeamId, script.Key, kept);
+                changes = ScriptWorkingCopy.Apply(_folders, script.TeamId, script.Key, before, copy);
+                undo = changes.Any;
+                if (!undo) ScriptWorkingCopy.Remove(kept);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ScriptProblem)
+        {
+            (state, error) = ("failed", $"the turn's files could not be copied back: {e.Message}");
+        }
+        try
+        {
+            ScriptWorkingCopy.Remove(before);
+            ScriptWorkingCopy.Remove(copy);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next turn empties them first */ }
+
+        long? id = null;
+        try
+        {
+            if (_scripts.Get(script.Id) is not null)
+                id = _store.AddAssistant(script.Id, text, state, error, turn.Cli, turn.Output.Tools, changes, savedCommit, undo);
+        }
+        finally
+        {
+            _turns.TryRemove(script.Id, out _);
+            var done = TurnJson(turn, state, error, text);
+            if (id is { } message && _store.Message(message) is { } row) done["message"] = MessageJson(row);
+            Publish(done);
+        }
+    }
+
+    /// <summary>Streams a turn's output into its pushes: the launcher adds the run before its output starts.</summary>
+    private void Attach(LiveRun run)
+    {
+        if (run.Team != ConciergeService.Team) return;
+        var turn = _turns.Values.FirstOrDefault(t => t.Member == run.Member);
+        if (turn is null) return;
+        // Stop pressed while the run was still starting.
+        if (turn.StopRequested) run.Stop();
+        run.Output.Data += data =>
+        {
+            turn.Output.Write(data);
+            var now = _clock.GetTimestamp();
+            if (_clock.GetElapsedTime(Interlocked.Read(ref turn.LastPush), now) < PushEvery) return;
+            Interlocked.Exchange(ref turn.LastPush, now);
+            Publish(TurnJson(turn, "running", null));
+        };
+    }
+
+    public bool Stop(long scriptId)
+    {
+        if (!_turns.TryGetValue(scriptId, out var turn)) return false;
+        turn.StopRequested = true;
+        _registry.Stop(ConciergeService.Team, turn.Member);
+        return true;
+    }
+
+    private static JsonObject TurnJson(Turn turn, string state, string? error, string? text = null) => new()
+    {
+        ["scriptId"] = turn.ScriptId,
+        ["state"] = state,
+        ["text"] = text ?? turn.Output.Text,
+        ["tools"] = JsonSerializer.SerializeToNode(turn.Output.Tools, Json),
+        ["error"] = error,
+        ["cli"] = turn.Cli,
+    };
+
+    private void Publish(JsonObject e) => _events?.Publish(TurnEvent, e);
+
+    // ---------------------------------------------------------------- undo, and a deleted script
+
+    /// <summary>
+    /// Puts the working files back exactly as they were before the latest turn's changes landed. Refused for any other
+    /// turn, while a turn runs, and once the person saved since (the saved versions are in History).
+    /// </summary>
+    public JsonObject Undo(ScriptRow script)
+    {
+        if (IsWorking(script.Id)) throw new RpcException("busy", "the code concierge is still working on this script: wait, or stop it");
+        if (_store.LatestTurn(script.Id) is not { Undo: ScriptCodeMessage.UndoReady } last)
+            throw new RpcException("refused", "there is no turn to undo: Undo is for the latest turn only");
+        if (!string.Equals(script.SavedCommit, last.SavedCommit, StringComparison.Ordinal))
+            throw new RpcException("refused", "you saved the script since that turn, so it is not undone here. History has the earlier versions: Restore one.");
+        var kept = Path.Combine(_folders.CodeFolderOf(script.TeamId, script.Key), "undo");
+        _folders.PutBackWorkingFiles(script.TeamId, script.Key, kept);
+        _store.Undone(last.Id);
+        ScriptWorkingCopy.Remove(kept);
+        return new JsonObject { ["undone"] = true, ["message"] = MessageJson(_store.Message(last.Id)!) };
+    }
+
+    /// <summary>A script was deleted: its member's sandbox folder goes too (its chat goes with its row, its kept files with its folder).</summary>
+    public void Forget(ScriptRow script)
+    {
+        if (_memberRoot is null) return;
+        try { ScriptWorkingCopy.Remove(_memberRoot(MemberOf(script.Id))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* an empty leftover folder of a member nobody runs */ }
+    }
+}

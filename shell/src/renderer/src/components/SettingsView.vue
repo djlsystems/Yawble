@@ -22,7 +22,7 @@ import LoadingNote from './LoadingNote.vue';
 /**
  * Settings, one page with tabs: General (how the app runs on this computer), Agents, Concierge (its default agent), Teams
  * (New Team defaults and the member-name list), Skills, Guardrails (the global
- * policy), Integrations, Scripts (what applies to every script member), Cloud Link, Health, Companion (yawble-companion; this computer only), System. Each tab shows its screen in place.
+ * policy), Integrations, Scripts (what applies to every script), Cloud Link, Health, Companion (yawble-companion; this computer only), System. Each tab shows its screen in place.
  */
 export type SettingsTab = 'general' | 'health' | 'companion' | 'concierge' | 'teams' | 'scripts' | MenuItem;
 
@@ -55,7 +55,7 @@ const tabs = computed(() => [
   { id: 'skills' as const, label: 'Skills', test: 'open-skills' },
   { id: 'globalPolicy' as const, label: 'Guardrails', test: 'open-global-policy' },
   { id: 'integrations' as const, label: 'Integrations', test: 'open-integrations' },
-  { id: 'scripts' as const, label: 'Scripts', test: 'open-scripts' },
+  { id: 'scripts' as const, label: 'Scripts', test: 'open-scripts-settings' },
   ...(api.remote ? [] : [{ id: 'link' as const, label: 'Cloud Link', test: 'open-link' }]),
   ...(api.remote ? [] : [{ id: 'health' as const, label: 'Health', test: 'open-health' }]),
   ...(api.remote ? [] : [{ id: 'companion' as const, label: 'Companion', test: 'open-companion' }]),

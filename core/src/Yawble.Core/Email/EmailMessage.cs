@@ -7,14 +7,14 @@ using MimeKit.Text;
 
 namespace Yawble.Core.Email;
 
-/// <summary>A mailbox as a message names it: the display name (null when none) and the address. The built-in schema EmailAddress.</summary>
+/// <summary>A mailbox as a message names it: the display name (null when none) and the address.</summary>
 public sealed record EmailAddress(string? Name, string Address)
 {
     public JsonObject ToJson() => new() { ["name"] = Name, ["address"] = Address };
 }
 
 /// <summary>
-/// One message as a script sees it (the built-in schema EmailMessage). <see cref="Id"/> is opaque to scripts and is
+/// One message as a script sees it. <see cref="Id"/> is opaque to scripts and is
 /// list's polling cursor (<see cref="EmailMessageId"/>): it carries <see cref="Folder"/>'s UIDVALIDITY and the message's UID there, "UIDVALIDITY:UID",
 /// on Gmail "gm:X-GM-MSGID:UIDVALIDITY:UID"; it is stable while the message stays in that folder or label. <see cref="ThreadId"/>: Gmail's
 /// X-GM-THRID in decimal, otherwise the thread's first Message-ID (References, else In-Reply-To, else its own), else <see cref="Id"/>.
@@ -89,7 +89,7 @@ public sealed record EmailMessage(
 }
 
 
-/// <summary>The result of list (the built-in schema EmailList): the messages, and whether the after it was given no longer applied.</summary>
+/// <summary>The result of list: the messages, and whether the after it was given no longer applied.</summary>
 public sealed record EmailList(IReadOnlyList<EmailMessage> Messages, bool CursorReset)
 {
     public JsonObject ToJson() => new()

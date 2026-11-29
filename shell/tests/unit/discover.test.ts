@@ -302,9 +302,8 @@ describe('discover checklist', () => {
 
   it('runs a walk with progress and Cancel, then loads the checklist', async () => {
     let state = 'running';
-    let loaded = false;
     const f = fakeApi({
-      'integrations.checklist': () => { if (!loaded) throw new Error('gh is not set up yet: detect or enable it first'); return checklist(); },
+      'integrations.checklist': () => { throw new Error('gh is not set up yet: detect or enable it first'); },
       'integrations.discoverStatus': () => (state === 'running' ? { state, found: 12, seconds: 4 } : { state }),
       'integrations.discover': () => ({ state: 'running', started: true, found: 0 }),
       'integrations.discoverCancel': () => { state = 'cancelled'; return { ok: true }; },
@@ -334,7 +333,7 @@ describe('discover checklist', () => {
   });
 
   it('lists every other rule with a Remove button that deletes it and reloads', async () => {
-    let rules = [{ id: 7, teamId: 3, pattern: 'pr*', decision: 'allow' }, { id: 8, teamId: null, pattern: '*--force*', decision: 'deny' }];
+    let rules = [{ id: 7, teamId: 3, pattern: 'pr*', decision: 'allow' as const }, { id: 8, teamId: null, pattern: '*--force*', decision: 'deny' as const }];
     const f = fakeApi({ 'integrations.checklist': () => checklist({ otherRules: rules }), 'integrations.discoverStatus': idle,
       'integrations.deleteRule': (p) => { rules = rules.filter((r) => r.id !== p.id); return { ok: true }; } });
     const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3] } });

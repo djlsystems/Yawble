@@ -658,13 +658,13 @@ public sealed partial class IntegrationService
             if (reason is null) throw new ArgumentException($"this call asks the person first: give a reason ({ReasonProperty}, one line)");
             var id = Scalar(
                 """
-                INSERT INTO integration_asks (at, integration, team_id, member, args, reason, workflow, causation_seq, action)
+                INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, action)
                 VALUES ($at, $i, $t, $m, $a, $r, $w, $c, $action) RETURNING id;
                 """,
                 ("$at", Now()), ("$i", integration), ("$t", run.Member.TeamId), ("$m", run.Member.Qualified), ("$a", JsonSerializer.Serialize(callArgs)),
                 ("$r", Clip(SecretScrubber.Scrub(reason), 500)), ("$w", run.Correlation), ("$c", run.Causation), ("$action", op.Id));
             Record("asked", ruleText, null);
-            return $"asked: {api.Name}'s {op.Id} waits for the person's approval (request {id}). You will be woken with the result in this workflow. Do other work or end your turn; do not ask again.";
+            return $"asked: {api.Name}'s {op.Id} waits for the person's approval (request {id}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.";
         }
         var result = await SendApiAsync(api, request, sign, view, run.Member.TeamId, ct);
         Record(Decisions.Allow, ruleText, result.Output);

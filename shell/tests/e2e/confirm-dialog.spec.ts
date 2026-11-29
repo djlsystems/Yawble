@@ -103,7 +103,6 @@ for (const [label, w, h] of [['phone 390x844', 390, 844], ['iPad 820x1180', 820,
       // Escape: the confirm closes, the trigger stays, and the Triggers dialog under it stays open.
       await row.locator('[data-test=trigger-delete]').click();
       await expectConfirm(page, 'Delete the trigger nightly-check?', 'Delete', phone);
-      await page.screenshot({ path: test.info().outputPath(`confirm-trigger-${w}.png`) });
       await page.keyboard.press('Escape');
       await expect(confirmBox(page)).toHaveCount(0);
       await expect(page.locator('[data-test=triggers-table]')).toBeVisible();
@@ -114,7 +113,7 @@ for (const [label, w, h] of [['phone 390x844', 390, 844], ['iPad 820x1180', 820,
       await expectConfirm(page, 'Delete the trigger nightly-check?', 'Delete', phone);
       await page.locator('[data-test=confirm-cancel]').click();
       await expect(confirmBox(page)).toHaveCount(0);
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(300); // nothing may be sent: the time a stray call would take to reach the fake core
       expect(calls).not.toContain('triggers.delete');
       await expect(row).toBeVisible();
 
@@ -143,7 +142,6 @@ for (const [label, w, h] of [['phone 390x844', 390, 844], ['iPad 820x1180', 820,
       };
 
       await ask();
-      await page.screenshot({ path: test.info().outputPath(`confirm-member-${w}.png`) });
       await page.locator('[data-test=confirm-cancel]').click();
       await expect(confirmBox(page)).toHaveCount(0);
       // The ⋯ menu (v-if) went before the confirm opened: the focus is back on the ⋯ button, not <body>.
@@ -152,7 +150,10 @@ for (const [label, w, h] of [['phone 390x844', 390, 844], ['iPad 820x1180', 820,
       await page.keyboard.press('Escape');
       await expect(confirmBox(page)).toHaveCount(0);
       await expect(pane.locator('[data-test=member-more]')).toBeFocused();
-      await page.waitForTimeout(1500); // a refresh or two: still there
+      // A refresh or two of the team (TeamView polls teams.agents): the member is still there.
+      const refreshes = () => calls.filter((c) => c === 'teams.agents').length;
+      const seen = refreshes();
+      await expect.poll(() => refreshes() - seen, { message: 'two team refreshes after Escape' }).toBeGreaterThanOrEqual(2);
       expect(calls).not.toContain('members.remove');
       await expect(pane).toBeVisible();
 

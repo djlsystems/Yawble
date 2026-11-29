@@ -388,6 +388,116 @@ public class HeavyLeaseTests
         Assert.Contains("heavy-work lease", offered.Single(s => s.Name == "testing-a-web-app").Body);
     }
 
+    // ------------------------------------------------------------------ a script run's lease
+
+    private static async Task<Yawble.Core.Bus.MemberRef> ScriptMember(Kit kit, string name)
+    {
+        var row = await kit.Engine.AddScriptMemberAsync(1, name, Ct);
+        return new Yawble.Core.Bus.MemberRef(row.Id, 1, "Alpha", name, MemberRole.Member);
+    }
+
+    [Fact]
+    public async Task AScriptRun_TakesAFreeLease_ShowsAsItsHolder_AndGivesItBack()
+    {
+        await using var kit = await Kit.StartAsync();
+        var build = await ScriptMember(kit, "BuildCheck");
+        var before = kit.Changes;
+
+        var ticket = await kit.Engine.ScriptLeaseAcquireAsync(build, 7, "  full\n build ", ct: Ct);
+
+        Assert.Equal((true, null), (ticket.Held, ticket.Position));
+        Assert.True(ticket.Turn.IsCompletedSuccessfully);
+        Assert.True(kit.Changes > before, "a change event");
+        var holder = Assert.Single((await kit.Engine.LeaseSnapshotAsync(Ct)).Holders);
+        Assert.Equal(("Alpha", "BuildCheck", "full build"), (holder.Team, holder.Member, holder.What));
+        Assert.Equal("holds the heavy-work lease for \"full build\"", (await kit.Engine.TeamStatusAsync("Alpha", Ct)).Single(m => m.Name == "BuildCheck").HeavyLease);
+        // Asking again keeps what it has; another run of another script waits.
+        Assert.True((await kit.Engine.ScriptLeaseAcquireAsync(build, 7, "again", ct: Ct)).Held);
+        Assert.Equal("full build", (await kit.Engine.LeaseSnapshotAsync(Ct)).Holders.Single().What);
+
+        await kit.Engine.ScriptLeaseReleaseAsync(7);
+        Assert.Empty(await Holders(kit.Engine));
+        await kit.Engine.ScriptLeaseReleaseAsync(7); // nothing to give back: nothing happens
+        await kit.Engine.ScriptLeaseReleaseAsync(99);
+        Assert.Equal("free (1 at once); nobody waiting.", await kit.Engine.LeaseStatusTextAsync(Ct));
+    }
+
+    [Fact]
+    public async Task AScriptRun_WaitsInTheSameQueueAsTheAgents_InOrder_AndItsTurnComesWhenTheHolderReleases()
+    {
+        await using var kit = await Kit.StartAsync();
+        var build = await ScriptMember(kit, "BuildCheck");
+        var ada = await kit.RunAsync("Ada");
+        var ben = await kit.RunAsync("Ben");
+        await Lease(ada, "acquire", "full test suite");
+
+        var ticket = await kit.Engine.ScriptLeaseAcquireAsync(build, 7, "build", ct: Ct);
+        Assert.Equal((false, 1), (ticket.Held, ticket.Position));
+        Assert.False(ticket.Turn.IsCompleted);
+        Assert.StartsWith("queued, position 2; ", await Lease(ben, "acquire", "image build"));
+        Assert.Equal(["BuildCheck", "Ben"], await Queue(kit.Engine));
+        Assert.Equal((false, 1), ((await kit.Engine.ScriptLeaseAcquireAsync(build, 7, "build", ct: Ct)).Held, (await kit.Engine.ScriptLeaseAcquireAsync(build, 7, "build", ct: Ct)).Position)); // keeps its place
+        Assert.Equal("waiting for the heavy-work lease (position 1)", (await kit.Engine.TeamStatusAsync("Alpha", Ct)).Single(m => m.Name == "BuildCheck").HeavyLease);
+
+        // The agent releases: the script run is next, and its waiting call goes on.
+        await Lease(ada, "release");
+        await ticket.Turn.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        Assert.Equal(["BuildCheck"], await Holders(kit.Engine));
+        Assert.Equal(["Ben"], await Queue(kit.Engine));
+
+        // The script run gives it back: the agent behind it is told in its run, as after any release.
+        await kit.Engine.ScriptLeaseReleaseAsync(7);
+        Assert.Equal(["Ben"], await Holders(kit.Engine));
+        Assert.StartsWith("[heavy-work lease] You now hold the heavy-work lease for \"image build\"", (await Call(ben, "progress", new { status = "working" })).Text);
+    }
+
+    [Fact]
+    public async Task AScriptRunThatLeavesTheQueue_LosesItsPlace_AndItsWaitingCallEnds()
+    {
+        await using var kit = await Kit.StartAsync();
+        var build = await ScriptMember(kit, "BuildCheck");
+        var ada = await kit.RunAsync("Ada");
+        var ben = await kit.RunAsync("Ben");
+        await Lease(ada, "acquire", "full test suite");
+        var ticket = await kit.Engine.ScriptLeaseAcquireAsync(build, 7, "build", ct: Ct);
+        await Lease(ben, "acquire", "image build");
+
+        await kit.Engine.ScriptLeaseReleaseAsync(7);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ticket.Turn);
+        Assert.Equal(["Ada"], await Holders(kit.Engine));
+        Assert.Equal(["Ben"], await Queue(kit.Engine));
+        await Lease(ada, "release");
+        Assert.Equal(["Ben"], await Holders(kit.Engine));
+    }
+
+    [Fact]
+    public async Task TwoPlaces_HoldAScriptRunAndAnAgent_AndAScriptRunPastThe30MinuteLimit_LosesItAndIsTold()
+    {
+        await using var kit = await Kit.StartAsync(atOnce: 2);
+        var build = await ScriptMember(kit, "BuildCheck");
+        var report = await ScriptMember(kit, "WeeklyReport");
+        var ada = await kit.RunAsync("Ada");
+        var lapsed = new List<string>();
+        Assert.True((await kit.Engine.ScriptLeaseAcquireAsync(build, 7, "build", why => { lock (lapsed) lapsed.Add(why); }, Ct)).Held);
+        Assert.StartsWith("ok: you hold", await Lease(ada, "acquire", "full test suite"));
+        var waiting = await kit.Engine.ScriptLeaseAcquireAsync(report, 8, "charts", ct: Ct);
+        Assert.Equal((false, 1), (waiting.Held, waiting.Position));
+
+        kit.Clock.Advance(TimeSpan.FromMinutes(29));
+        await Lease(ada, "release"); // the free place goes to the waiting script run
+        await waiting.Turn.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        Assert.Equal(["BuildCheck", "WeeklyReport"], await Holders(kit.Engine));
+        lock (lapsed) Assert.Empty(lapsed);
+
+        kit.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(["WeeklyReport"], await Holders(kit.Engine));
+        lock (lapsed) Assert.Equal("the heavy-work lease for \"build\" passed its 30-minute limit and was released", Assert.Single(lapsed));
+        // Its late release changes nothing for the run that holds the lease now.
+        await kit.Engine.ScriptLeaseReleaseAsync(7);
+        Assert.Equal(["WeeklyReport"], await Holders(kit.Engine));
+    }
+
     [Fact]
     public void HeavyWorkAtOnce_IsAGlobalPolicySetting_DefaultOne_OneToEight()
     {

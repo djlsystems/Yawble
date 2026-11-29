@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import TeamStateChip from './TeamStateChip.vue';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
 import type { AgentCard as Card, Decision, IntegrationAsk, YawbleApi, TeamSummary } from '../../../shared/api';
@@ -10,7 +11,6 @@ import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import MemberPane from './MemberPane.vue';
 import ScriptMemberPane from './ScriptMemberPane.vue';
-import ScriptMemberAdd from './ScriptMemberAdd.vue';
 import { useTeamActivity } from '../monitor/teamActivity';
 import LogsDialog from './LogsDialog.vue';
 import TileGrip from './TileGrip.vue';
@@ -22,7 +22,6 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
 import GitDialog from './GitDialog.vue';
-import WorkflowsDialog from './WorkflowsDialog.vue';
 import TeamManageDialog from './TeamManageDialog.vue';
 import DocumentsDialog from './DocumentsDialog.vue';
 import CodeDialog from './CodeDialog.vue';
@@ -33,6 +32,7 @@ import { renderMarkdown } from '../markdown';
 import { decisionLayout, questionMarkdown, type DecisionButton } from '../questionFormat';
 import { useImageAttachments } from '../imageAttachments';
 import { useNarrow } from '../narrowScreen';
+import { openDeliverablesPage } from '../deliverables/page';
 
 // A team's agent list: the Tell Manager box, open needs_decision questions, the cards, and Add agent.
 const props = defineProps<{ team: TeamSummary; api?: YawbleApi; pollMs?: number }>();
@@ -62,8 +62,6 @@ const error = ref<string | null>(null);
 /** The last refresh failed (cleared by the next one that works); action errors stay in `error`. */
 const refreshError = ref<string | null>(null);
 const showTriggers = ref(false);
-/** A script member's Triggers pill with one trigger opens the dialog on it. */
-const triggerToEdit = ref<number | null>(null);
 const showGit = ref(false);
 // The Commit view's Compare with main / Show its branch open this team's Git dialog (at the commit's branch).
 const gitBranch = ref<string | null>(null);
@@ -73,13 +71,9 @@ watch(gitRequest, (r) => {
   showGit.value = true;
   gitRequest.value = null;
 }, { immediate: true });
-const showWorkflows = ref(false);
 const showManage = ref(false);
 const showDocs = ref(false);
-/** The Add form's CLI choice also offers a script member (its own form: script, version, settings, bindings). */
-const ScriptMemberChoice = 'script' as const;
-const newAgent = ref({ name: '', cli: 'claude' as AgentCliId | typeof ScriptMemberChoice });
-let timer: ReturnType<typeof setInterval> | null = null;
+const newAgent = ref({ name: '', cli: 'claude' as AgentCliId });
 
 // The first answer for this team has arrived (later polls keep what is shown: no loading flash).
 const loaded = ref(false);
@@ -98,6 +92,7 @@ async function refresh() {
   } catch (e) {
     if (id !== props.team.id) return;
     refreshError.value = errorText(e);
+    return false; // the poll slows down while the core does not answer
   }
 }
 
@@ -121,8 +116,8 @@ const tellImages = useImageAttachments();
 const tellPicker = ref<HTMLInputElement | null>(null);
 const sendTell = busyFor('tell', async () => {
   const images = tellImages.payload();
-  const r = await api.call<{ workflow: number }>('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}) });
-  told.value = `Sent to the Manager · workflow ${r.workflow}${images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`;
+  const r = await api.call<{ deliverable: number }>('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}) });
+  told.value = `Sent to the Manager · deliverable ${r.deliverable}${images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`;
   tell.value = '';
   tellImages.clear();
 });
@@ -194,19 +189,11 @@ function cancelAdd() {
   newAgent.value = { name: '', cli: 'claude' };
 }
 const addAgent = busyFor('add-agent', async () => {
-  if (newAgent.value.cli === ScriptMemberChoice) return; // the script member form adds it
   await api.call('members.add', { teamId: props.team.id, name: newAgent.value.name.trim(), cli: newAgent.value.cli });
   newAgent.value = { name: '', cli: 'claude' };
   adding.value = false;
 });
-const canAdd = computed(() => newAgent.value.cli !== ScriptMemberChoice && !!newAgent.value.name.trim() && !busy.is('add-agent'));
-/** A script member was added by its form (scripts.memberAdd): close the form and show it. */
-function scriptAdded() {
-  newAgent.value = { name: '', cli: 'claude' };
-  adding.value = false;
-  void refresh();
-  emit('changed');
-}
+const canAdd = computed(() => !!newAgent.value.name.trim() && !busy.is('add-agent'));
 
 // The member grid: equal tiles that wrap, the shared size (memberTileSize.ts) as --tile-w / --tile-h, never
 // wider than the grid (measured, so a drag starts from the width the tiles really have).
@@ -242,10 +229,7 @@ watch([() => memberFocus(), () => props.team.name, () => cards.value.map((c) => 
   panes.get(f.member)?.el()?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
 }, { immediate: true });
 
-onMounted(() => {
-  void refresh();
-  timer = setInterval(refresh, props.pollMs ?? 1000);
-});
+usePoll(refresh, props.pollMs ?? 1000);
 watch(() => props.team.id, () => {
   cancelAdd();
   told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; asks.value = [];
@@ -254,22 +238,16 @@ watch(() => props.team.id, () => {
 // A phone: the page opens with every member on Activity, so leaving it (or its team) closes that team's terminal.
 watch(() => props.team.name, (_now, before) => closePhoneTerminals(before));
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer);
   closeCode();
   closePhoneTerminals(props.team.name);
   gridObserver?.disconnect();
   memberAvailableWidth.value = Infinity;
 });
 
-/** Opens the Workflows dialog (the Monitor opens a team here when a workflow node is clicked). */
-const workflowFocus = ref<number | null>(null);
-/** Opens the team's workflows, with one of them selected when given (a workflow clicked on the Monitor). */
-function openWorkflows(workflow?: number) { workflowFocus.value = workflow ?? null; showWorkflows.value = true; }
-
 /** Opens the team's documents (on a phone the drawer's Documents item does: the header has no button for it). */
 function openDocuments() { showDocs.value = true; }
 
-defineExpose({ refresh, openWorkflows, openDocuments });
+defineExpose({ refresh, openDocuments });
 </script>
 
 <template>
@@ -284,7 +262,7 @@ defineExpose({ refresh, openWorkflows, openDocuments });
         <span class="kpi" :class="{ live: team.running > 0 }" data-test="kpi-running"><span class="sep"> · </span><b>{{ team.running }}</b> running</span>
         <span class="kpi" data-test="kpi-queued"><span class="sep"> · </span><b>{{ team.queued }}</b> queued</span>
       </div>
-      <!-- A phone: the title and the actions are one row, the actions behind ⋯. Documents and Workflows are in the
+      <!-- A phone: the title and the actions are one row, the actions behind ⋯. Documents and Deliverables are in the
            ⋯ menu first and in the drawer, under the team's name (App.vue, Sidebar.vue). Every item
            has an icon of the same size, as the drawer has. -->
       <div v-if="phone" class="actions phone-actions" data-test="team-phone-actions">
@@ -292,7 +270,7 @@ defineExpose({ refresh, openWorkflows, openDocuments });
           <button class="hbtn" data-test="team-more" title="More" aria-label="More team actions" aria-haspopup="menu" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen"><Icon name="more" :size="18" /></button>
           <span v-if="moreOpen" class="menu" role="menu" data-test="team-more-menu">
             <button role="menuitem" data-test="open-documents-menu" @click="moreOpen = false; openDocuments()"><Icon name="docs" :size="18" />Documents</button>
-            <button role="menuitem" data-test="open-workflows-menu" @click="moreOpen = false; openWorkflows()"><Icon name="workflow" :size="18" />Workflows</button>
+            <button role="menuitem" data-test="open-deliverables-menu" title="Opens the Deliverables page with this team's deliverables" @click="moreOpen = false; openDeliverablesPage({ teamId: team.id })"><Icon name="deliverable" :size="18" />Deliverables</button>
             <button role="menuitem" data-test="open-triggers" @click="moreOpen = false; showTriggers = true"><Icon name="clock" :size="18" />Triggers</button>
             <button role="menuitem" data-test="open-git" @click="moreOpen = false; showGit = true"><Icon name="branch" :size="18" />Git</button>
             <button role="menuitem" data-test="open-manage" @click="moreOpen = false; showManage = true"><Icon name="settings" :size="18" />Settings</button>
@@ -301,7 +279,7 @@ defineExpose({ refresh, openWorkflows, openDocuments });
       </div>
       <div v-else class="actions">
         <button data-test="open-documents" title="What the team writes for you, and what you add" @click="openDocuments"><Icon name="docs" :size="14" /> Documents</button>
-        <button data-test="open-workflows" title="The team's pieces of work: nudge, stop or close one" @click="openWorkflows()"><Icon name="workflow" :size="14" /> Workflows</button>
+        <button data-test="open-deliverables" title="Opens the Deliverables page with this team's deliverables" @click="openDeliverablesPage({ teamId: team.id })"><Icon name="deliverable" :size="14" /> Deliverables</button>
         <button data-test="open-triggers" title="Work on a schedule" @click="showTriggers = true">⏰ Triggers</button>
         <button data-test="open-git" title="The team's branches, merge to main" @click="showGit = true">⎇ Git</button>
         <button data-test="open-manage" title="The team's repositories, pause and archive, environment, reset, delete" @click="showManage = true">
@@ -315,9 +293,8 @@ defineExpose({ refresh, openWorkflows, openDocuments });
     </p>
     <!-- A phone: the "commits behind" bar goes under Tell the Manager, so Tell stays the first row. -->
     <TeamSyncBanner v-if="!phone" :key="team.id" :api="api" :team="team" />
-    <TriggersDialog v-if="showTriggers" :api="api" :team="team" :agents="cards" :edit-id="triggerToEdit" @close="showTriggers = false; triggerToEdit = null" />
+    <TriggersDialog v-if="showTriggers" :api="api" :team="team" :agents="cards" @close="showTriggers = false" />
     <GitDialog v-if="showGit" :api="api" :team="team" :focus-branch="gitBranch" @close="showGit = false; gitBranch = null" />
-    <WorkflowsDialog v-if="showWorkflows" :key="workflowFocus ?? 0" :api="api" :team="team" :poll-ms="pollMs" :focus="workflowFocus" @close="showWorkflows = false" />
     <DocumentsDialog v-if="showDocs" :api="api" :team="team" @close="showDocs = false" />
     <CodeDialog :api="api" />
     <TeamManageDialog v-if="showManage" :api="api" :team="team" @close="showManage = false" @changed="emit('changed')"
@@ -400,9 +377,7 @@ defineExpose({ refresh, openWorkflows, openDocuments });
          one full-width tile per row, as tall as its content, no handles. -->
     <div ref="grid" class="member-grid" :style="phone ? undefined : gridStyle" data-test="member-grid">
       <div v-for="c in cards" :key="c.member.id" class="member-cell" data-test="member-cell">
-        <ScriptMemberPane v-if="c.kind === 'script'" :card="c" :api="api" :poll-ms="pollMs"
-          :pending="busy.is(`member-${c.member.id}`, 'remove') ? 'remove' : null" @remove="remove(c)"
-          @triggers="(id) => { triggerToEdit = id; showTriggers = true; }" />
+        <ScriptMemberPane v-if="c.kind === 'script'" :card="c" :api="api" />
         <MemberPane v-else :ref="(p) => setPaneRef(c.member.name, p)" :card="c" :api="api" :poll-ms="pollMs"
           :pending="busy.is(`member-${c.member.id}`, 'stop') ? 'stop' : busy.is(`member-${c.member.id}`, 'remove') ? 'remove' : null"
           :rows="activity.of(c.member.name)" :loaded="activity.loaded.value" :now="activity.now.value" :activity-limit="phone ? PhoneActivityRows : undefined"
@@ -419,11 +394,9 @@ defineExpose({ refresh, openWorkflows, openDocuments });
               <input ref="addName" v-model="newAgent.name" placeholder="e.g. Developer Priya" title="Named for the job, a space, then a first name. Its id is the name without the space (DeveloperPriya)." maxlength="60" data-test="add-agent-name" />
             </label>
             <label>CLI
-              <select v-model="newAgent.cli" data-test="add-agent-cli"><option v-for="o in agentOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
-                <option :value="ScriptMemberChoice" data-test="add-agent-cli-script">Script member</option></select>
+              <select v-model="newAgent.cli" data-test="add-agent-cli"><option v-for="o in agentOptions" :key="o.id" :value="o.id">{{ o.label }}</option></select>
             </label>
-            <ScriptMemberAdd v-if="newAgent.cli === ScriptMemberChoice" :api="api" :team-id="team.id" :name="newAgent.name" @added="scriptAdded" @cancel="cancelAdd" />
-            <div v-else class="add-buttons">
+            <div class="add-buttons">
               <button type="submit" class="primary" v-change data-test="add-agent" :disabled="!canAdd" :aria-busy="busy.is('add-agent')"><BusyLabel :busy="busy.is('add-agent')" text="Adding…">Add</BusyLabel></button>
               <button type="button" data-test="add-agent-cancel" :disabled="busy.is('add-agent')" @click="cancelAdd">Cancel</button>
             </div>

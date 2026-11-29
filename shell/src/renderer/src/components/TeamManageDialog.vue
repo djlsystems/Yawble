@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import type { AgentCard, ApiRow, GitProvider, IntegrationInfo, McpServerInfo, RepoProviderInfo, YawbleApi, TeamQuiet, TeamSummary } from '../../../shared/api';
-import { TEAM_WORKFLOW_EXPIRY, TEAMS_SET_REPO, WorkflowExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/api';
+import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/api';
 import { TEAM_LOCALHOST, TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/api';
 import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/api';
 import HireListEditor from './HireListEditor.vue';
@@ -13,21 +13,23 @@ import { errorText, resolveApi } from '../api';
 import Modal from './Modal.vue';
 import IntegrationDialog from './IntegrationDialog.vue';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
+import TeamFolders from './TeamFolders.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
 import { usePhone } from '../phone';
 import { vChange } from '../remoteAccess';
+import { envEntries, envHint, envRows, type EnvRow } from '../teamEnv';
 
 /**
- * A team's housekeeping: pause or resume it, who its Manager may hire, its repositories, its environment variables, archive it, delete it. Archive and delete need
+ * A team's housekeeping: pause or resume it, who its Manager may hire, its repositories, its environment variables, its network allows, its folders, archive it, delete it. Archive and delete need
  * a quiet team (nothing running, nothing waiting) and say what is still working when it is not.
  */
 const props = defineProps<{ team: TeamSummary; api?: YawbleApi }>();
 const emit = defineEmits<{ close: []; changed: []; deleted: [] }>();
 const api = resolveApi(props.api);
 
-type Tab = 'general' | 'hiring' | 'state' | 'repos' | 'env' | 'network' | 'integrations' | 'reset' | 'delete';
+type Tab = 'general' | 'hiring' | 'state' | 'repos' | 'env' | 'network' | 'folders' | 'integrations' | 'reset' | 'delete';
 const tab = ref<Tab>('general');
 const tabs: { id: Tab; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -36,6 +38,7 @@ const tabs: { id: Tab; label: string }[] = [
   { id: 'repos', label: 'Repositories' },
   { id: 'env', label: 'Environment' },
   { id: 'network', label: 'Network' },
+  { id: 'folders', label: 'Folders' },
   { id: 'integrations', label: 'Integrations' },
   { id: 'reset', label: 'Reset' },
   { id: 'delete', label: 'Delete' },
@@ -124,19 +127,19 @@ const setLocalhost = (on: boolean) => act(TEAM_LOCALHOST, { on }, (r: { on: bool
 // The warning's `code` spans (the text is kept word for word in TEAM_LOCALHOST_WARNING).
 const localhostWarning = TEAM_LOCALHOST_WARNING.split('`').map((text, i) => ({ text, code: i % 2 === 1 }));
 
-// ---- Expire idle workflows after N days (workflowExpiryDays, default 3). An older core without it: the field is not shown.
+// ---- Expire idle deliverables after N days (deliverableExpiryDays, default 3). An older core without it: the field is not shown.
 const expiry = ref<number | null>(null);
-const expiryDraft = ref<number>(WorkflowExpiryDefaultDays);
+const expiryDraft = ref<number>(DeliverableExpiryDefaultDays);
 const expirySaved = ref(false);
 async function loadExpiry() {
   try {
-    const r = await api.call<{ days: number }>(TEAM_WORKFLOW_EXPIRY, { teamId: props.team.id });
-    expiry.value = r?.days ?? WorkflowExpiryDefaultDays;
+    const r = await api.call<{ days: number }>(TEAM_DELIVERABLE_EXPIRY, { teamId: props.team.id });
+    expiry.value = r?.days ?? DeliverableExpiryDefaultDays;
     expiryDraft.value = expiry.value;
   } catch { expiry.value = null; } finally { ready.expiry = true; }
 }
 const expiryValid = computed(() => Number.isInteger(expiryDraft.value) && expiryDraft.value >= 1 && expiryDraft.value <= 365);
-const saveExpiry = () => act(TEAM_WORKFLOW_EXPIRY, { days: expiryDraft.value }, (r: { days?: number }) => {
+const saveExpiry = () => act(TEAM_DELIVERABLE_EXPIRY, { days: expiryDraft.value }, (r: { days?: number }) => {
   expiry.value = r?.days ?? expiryDraft.value;
   expiryDraft.value = expiry.value;
   expirySaved.value = true;
@@ -148,8 +151,8 @@ async function loadLessons() { try { lessons.value = await api.call<TeamLessons>
 const day = (iso: string | null) => { if (!iso) return ''; const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(); };
 const lessonsText = computed(() => {
   const l = lessons.value;
-  if (!l || l.version === 0 && l.skillId === null) return 'Lessons: none yet. The Manager keeps them after each completed workflow.';
-  const by = l.writer === PERSON_WRITER ? 'by you' : l.workflow !== null ? `by the retro of workflow ${l.workflow}` : l.writer ? `by ${l.writer}` : '';
+  if (!l || l.version === 0 && l.skillId === null) return 'Lessons: none yet. The Manager keeps them after each completed deliverable.';
+  const by = l.writer === PERSON_WRITER ? 'by you' : l.deliverable !== null ? `by the retro of deliverable ${l.deliverable}` : l.writer ? `by ${l.writer}` : '';
   return `Lessons: ${l.count}` + (l.updatedAt ? `, last updated ${day(l.updatedAt)}${by ? ' ' + by : ''}` : '');
 });
 function showLessons() { openSkill(props.team.id, TEAM_RETROS); emit('close'); }
@@ -190,16 +193,15 @@ async function loadApprovals() { try { approvals.value = await api.call<Approval
 const removeApproval = (id: number) => act('teams.removeApproval', { id }, () => { void loadApprovals(); void loadIntegrations(); });
 
 // ---- environment variables
-interface Row { name: string; value: string }
-const rows = ref<Row[]>([]);
+const rows = ref<EnvRow[]>([]);
 const envSaved = ref(false);
 async function loadEnv() {
   try {
     const env = await api.call<Record<string, string>>('teams.env', { teamId: props.team.id });
-    rows.value = Object.entries(env).map(([name, value]) => ({ name, value }));
+    rows.value = envRows(env);
   } catch (e) { error.value = errorText(e); } finally { ready.env = true; }
 }
-const saveEnv = () => act('teams.setEnv', { entries: rows.value.filter((r) => r.name.trim()).map((r) => ({ name: r.name, value: r.value })) }, () => { envSaved.value = true; void loadEnv(); });
+const saveEnv = () => act('teams.setEnv', { entries: envEntries(rows.value) }, () => { envSaved.value = true; void loadEnv(); });
 
 // ---- integrations offered to this team (CLIs and MCP servers), each opening the shared dialog scoped to the team
 interface OfferedInt { kind: 'cli' | 'mcp' | 'api'; website?: boolean; name: string; label: string; counts: string | null }
@@ -285,18 +287,18 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
           <template v-if="lessons.skillId !== null"> · <a href="#" data-test="team-lessons-link" @click.prevent="showLessons">Read or edit them in Settings &gt; Skills</a></template></p>
         <p class="muted small">Every run of the team gets its lessons (the team_retros skill) in its prompt, at once.</p>
       </div>
-      <div v-if="!ready.expiry || expiry !== null" class="block" data-test="team-workflow-expiry">
-        <h4>Idle workflows</h4>
+      <div v-if="!ready.expiry || expiry !== null" class="block" data-test="team-deliverable-expiry">
+        <h4>Idle deliverables</h4>
         <LoadingNote v-if="!ready.expiry" text="Loading…" />
         <template v-else>
-          <label class="inline">Expire idle workflows after
-            <input v-model.number="expiryDraft" type="number" min="1" max="365" step="1" class="days" data-test="team-workflow-expiry-days" @input="expirySaved = false" />
+          <label class="inline">Expire idle deliverables after
+            <input v-model.number="expiryDraft" type="number" min="1" max="365" step="1" class="days" data-test="team-deliverable-expiry-days" @input="expirySaved = false" />
             days</label>
-          <p class="muted small">An open workflow with no message, run, hand-back or status change for this long is closed by the app as expired.
+          <p class="muted small">An open deliverable with no message, run, hand-back or status change for this long is closed by the app as expired.
             One that waits on your answer is shown in Needs you the day before, with Extend. Nothing expires while a run, a wake or a trigger is pending.</p>
           <div class="buttons"><span v-if="!expiryValid" class="warn small">A whole number of days, 1 to 365.</span><span class="grow" />
-            <span v-if="expirySaved" class="ok" data-test="team-workflow-expiry-saved">Saved.</span>
-            <button class="primary" data-test="team-workflow-expiry-save" :disabled="busy || !expiryValid || expiryDraft === expiry" @click="saveExpiry"><BusyLabel :busy="doing(TEAM_WORKFLOW_EXPIRY)" text="Saving…">Save</BusyLabel></button></div>
+            <span v-if="expirySaved" class="ok" data-test="team-deliverable-expiry-saved">Saved.</span>
+            <button class="primary" data-test="team-deliverable-expiry-save" :disabled="busy || !expiryValid || expiryDraft === expiry" @click="saveExpiry"><BusyLabel :busy="doing(TEAM_DELIVERABLE_EXPIRY)" text="Saving…">Save</BusyLabel></button></div>
         </template>
       </div>
     </section>
@@ -349,7 +351,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
         <template v-if="!team.archived">
           <LoadingNote v-if="!ready.quiet" text="Checking whether the team is quiet…" />
           <p v-if="quiet && !quiet.quiet" class="warn" data-test="archive-not-quiet">Not quiet yet: {{ quiet.working.join('; ') }}. Wait for that work, or stop it.</p>
-          <p v-if="quiet?.openWorkflows.length" class="muted small">{{ quiet.openWorkflows.length }} open workflow{{ quiet.openWorkflows.length === 1 ? '' : 's' }} stay open.</p>
+          <p v-if="quiet?.openDeliverables.length" class="muted small">{{ quiet.openDeliverables.length }} open deliverable{{ quiet.openDeliverables.length === 1 ? '' : 's' }} stay open.</p>
           <button data-test="team-archive" :disabled="busy || !quiet?.quiet" @click="act('teams.archive', {}, () => emit('close'))"><BusyLabel :busy="doing('teams.archive')" text="Archiving…">Archive the team</BusyLabel></button>
           <button class="link" data-test="team-check-quiet" :disabled="work.is('quiet')" @click="checkAgain"><BusyLabel :busy="work.is('quiet')" text="Checking…">Check again</BusyLabel></button>
         </template>
@@ -379,7 +381,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
         <h4>Keeping up with {{ baseName }}</h4>
         <label class="check"><input type="checkbox" :checked="sync.on" data-test="team-sync-to-base" :disabled="busy" @change="setSync(($event.target as HTMLInputElement).checked)" />
           Bring branches up to {{ baseName }} before new work</label>
-        <p class="muted small">Before a workflow's first run the app merges {{ baseName }} into the team branch and the members' branches, in the team's
+        <p class="muted small">Before a deliverable's first run the app merges {{ baseName }} into the team branch and the members' branches, in the team's
           repository (never a rebase, never forced; a merge that would conflict changes nothing and is reported). Off: you are only told when the
           team branch falls behind.</p>
       </div>
@@ -407,19 +409,23 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
 
     <section v-else-if="tab === 'env'" class="pane">
       <p class="note">
-        Coordination, not confinement: these are kept in plain text and every agent on the team can read them. Use test
-        accounts and local addresses, never a production key.
+        Coordination, not confinement: every agent on the team can read these. Use test accounts and local addresses,
+        never a production key. The values are stored encrypted on the computer.
+      </p>
+      <p v-if="ready.env && rows.some((r) => r.unreadable && r.value === '')" class="warn" data-test="env-unreadable">
+        Some values cannot be read on the computer. They were saved on another computer, or the key that protects them is
+        gone from its credential store. Enter them again and save. Until then the team's runs do not get them.
       </p>
       <LoadingNote v-if="!ready.env" text="Loading the environment…" />
       <table v-else class="env" data-test="env-rows">
         <tr v-for="(r, i) in rows" :key="i">
           <td><input v-model="r.name" placeholder="NAME" class="mono" :data-test="`env-name-${i}`" @input="envSaved = false" /></td>
-          <td class="grow"><input v-model="r.value" placeholder="value" class="mono" :data-test="`env-value-${i}`" @input="envSaved = false" /></td>
+          <td class="grow"><input v-model="r.value" :placeholder="envHint(r)" :title="r.hidden ? 'The value stays on the computer. Type a new one to replace it.' : r.unreadable ? 'The computer cannot read the saved value. Type it again.' : undefined" class="mono" :data-test="`env-value-${i}`" @input="envSaved = false" /></td>
           <td><button class="icon" title="Remove" @click="rows.splice(i, 1); envSaved = false">✕</button></td>
         </tr>
       </table>
       <div class="buttons">
-        <button data-test="env-add" @click="rows.push({ name: '', value: '' }); envSaved = false">+ Add a variable</button>
+        <button data-test="env-add" @click="rows.push({ name: '', value: '', hidden: false }); envSaved = false">+ Add a variable</button>
         <span class="grow" />
         <span v-if="envSaved" class="ok" data-test="env-saved">Saved: the next runs get them.</span>
         <button class="primary" data-test="env-save" :disabled="busy" @click="saveEnv"><BusyLabel :busy="doing('teams.setEnv')" text="Saving…">Save</BusyLabel></button>
@@ -440,6 +446,11 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
         </template>
       </div>
       <p class="muted small">Each member's own policy (its override and Loosen…) is in the member's settings, on its Policy tab, next to this list.</p>
+    </section>
+
+    <section v-else-if="tab === 'folders'" class="pane" data-test="team-folders-tab">
+      <div class="block"><TeamFolders :team-id="team.id" :team-name="team.name" :api="api" @changed="emit('changed')" /></div>
+      <p class="muted small">A folder for one member only is in that member's settings, on its Policy tab. An agent, or the Concierge for you, can also ask for a folder: you approve it in Needs you, for the member, this team or all teams.</p>
     </section>
 
     <section v-else-if="tab === 'integrations'" class="pane" data-test="team-integrations">

@@ -11,7 +11,7 @@ import Icon from './Icon.vue';
 import MemberActivity from './MemberActivity.vue';
 import FolderAsks from './FolderAsks.vue';
 import TerminalApp from '../TerminalApp.vue';
-import { displayName, memberStateOf, MemberStateLabel } from '../faces/faces';
+import { displayName, memberStateOf, memberStateLabel, NotBroughtIn } from '../faces/faces';
 import { renderMarkdown } from '../markdown';
 import { memberReport, WaitingLabel } from '../reportFormat';
 import { leaseText } from '../heavyLease';
@@ -20,16 +20,12 @@ import { outputHeight } from '../agentOutputHeight';
 import { errorText, resolveApi } from '../api';
 import { getMemberView, MemberViews, setMemberView, type MemberView } from '../memberPaneView';
 import { useNarrow } from '../narrowScreen';
+import { openDeliverablesPage } from '../deliverables/page';
 
-// One member on the team page, in one frame: a title bar (face, name, role and CLI chips, state, "more waiting", and a
-// ☰ menu with every action), a row of tabs - Report (what the member last said), Activity, Terminal - with the run's
-// details beside them, and one view: the chosen tab's. The tab is per member and remembered (memberPaneView.ts); the
-// terminal is mounted only while its tab shows, so only a shown terminal polls. The view's height is shared by every
-// member (the gaps between members set it, TeamView).
-// The terminal here is never interactive: it shows the member's runs (and mirrors a session opened elsewhere) with no
-// input. Open interactive CLI opens the agent's own terminal window, where the session runs; the remote view has no
-// such window, so it has no Open interactive CLI.
-// A phone stacks it the same way; its terminal is the whole screen with one header row.
+// One member on the team page, in one frame: a title bar (face, name, chips, state, a ☰ menu with every action), the
+// tabs Report | Activity | Terminal with the run's details beside them, and the chosen tab's view. The tab is kept per
+// member (memberPaneView.ts); the terminal is mounted only while its tab shows, and is never interactive here (Open
+// interactive CLI opens the agent's own terminal window; the remote view has none).
 /** pending: Stop or Remove was clicked and the core has not answered yet (that menu item is held). */
 const props = withDefaults(defineProps<{
   card: AgentCard; pending?: 'stop' | 'remove' | null; api?: YawbleApi; pollMs?: number;
@@ -56,6 +52,8 @@ const stateLine = computed(() => {
   if (c.state === 'running') return '';
   // A run the person stopped (class "stopped", recorded failed) is no failure: it says who stopped it.
   if (c.lastRunState !== 'completed' && c.lastRunState !== 'interrupted' && isStoppedRun({ state: c.lastRunState, failureClass: c.lastRunFailureClass, attention: c.attention })) return 'last run stopped by you';
+  // The agent finished; the app could not bring its branch into the team repository (the reason says why).
+  if (c.lastRunState === 'failed' && c.lastRunFailureClass === NotBroughtIn) return `last run finished, but ${c.lastRunReason ?? 'its branch was not brought into the team repository'}`;
   if (c.lastRunState === 'failed' || c.lastRunState === 'interrupted') return `last run ${c.lastRunState}: ${c.lastRunReason ?? ''}`;
   if (c.lastRunState === 'completed') return 'last run completed';
   return '';
@@ -63,8 +61,12 @@ const stateLine = computed(() => {
 const lease = computed(() => leaseText(props.card));
 // Tells that arrived while the member runs wait behind this run (the core counts undelivered work for every state).
 const moreWaiting = computed(() => (props.card.state === 'running' && props.card.queuedInstructions > 0 ? props.card.queuedInstructions : 0));
+// The deliverables this run works on: a "#N" link each, to that deliverable on the Deliverables page (read only, so a Visitor too).
+const runDeliverables = computed(() => (props.card.state === 'running'
+  ? (props.card.runDeliverables ?? []).filter((n) => Number.isInteger(n) && n > 0) : []));
+function openRunDeliverable(n: number) { openDeliverablesPage({ teamId: m.value.teamId, deliverable: n }); }
 const moreWaitingTitle = computed(() =>
-  `${moreWaiting.value} instruction${moreWaiting.value === 1 ? '' : 's'} waiting; they run after this one (oldest workflow first)`);
+  `${moreWaiting.value} instruction${moreWaiting.value === 1 ? '' : 's'} waiting; they run after this one (oldest deliverable first)`);
 // While the member has an open decision its report is "Waiting on you" (memberReport), never an earlier
 // "Declared complete"; the chip and the Report link to the decision card on the team page.
 const report = computed(() => memberReport(props.card));
@@ -72,7 +74,7 @@ const waiting = computed(() => report.value.kind === 'waiting');
 const said = computed(() => (waiting.value ? report.value.body : props.card.statusLine?.trim() || ''));
 const saidHtml = computed(() => (said.value ? renderMarkdown(report.value.body) : ''));
 /** The title's state word: "Waiting on you" while a decision is open. */
-const stateLabel = computed(() => (waiting.value ? WaitingLabel : MemberStateLabel[face.value]));
+const stateLabel = computed(() => (waiting.value ? WaitingLabel : memberStateLabel(props.card)));
 /** Scrolls the team page to the decision this member waits on (its card, or the first decision card). */
 function openDecision() {
   const id = report.value.decisionId;
@@ -158,6 +160,9 @@ defineExpose({ el: () => root.value });
         <span class="chip" data-test="agent-role" :title="hireRoleOf(m) ? `${m.role}, hired as ${hireRoleOf(m)}` : undefined">{{ hireRoleOf(m) ?? m.role }}</span>
         <span class="chip" :class="`cli-${m.cli}`" data-test="agent-cli" :title="agentPillTitle(m.cli, card.agentModel)">{{ agentPillText(m.cli, card.agentModel) }}</span>
         <span class="label" data-test="agent-face-state">{{ stateLabel }}</span>
+        <span v-if="runDeliverables.length" class="runs" data-test="agent-run-deliverables"><template v-for="(n, i) in runDeliverables" :key="n"><template v-if="i">, </template><a
+          href="#" class="run-link" data-test="agent-run-deliverable" :data-id="n" :title="`Open deliverable #${n} on the Deliverables page`"
+          @click.prevent="openRunDeliverable(n)">#{{ n }}</a></template></span>
         <span v-if="moreWaiting" class="more" data-test="agent-more-waiting" :title="moreWaitingTitle">· {{ moreWaiting }} more waiting</span>
       </span>
       <span ref="menuWrap" class="menu-wrap">
@@ -240,7 +245,10 @@ defineExpose({ el: () => root.value });
 .title > .menu-wrap { grid-area: menu; justify-self: end; }
 .title strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
 .pills { grid-area: pills; display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; overflow: hidden; }
-.title strong, .title .chip, .title .label, .title .more { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runs { font-size: 12px; color: var(--muted); margin-left: -4px; }
+.run-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.run-link:hover { color: var(--ink); }
+.title strong, .title .chip, .title .label, .title .runs, .title .more { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .label { font-weight: 600; font-size: 12px; color: var(--card-state); }
 .more { font-size: 12px; color: var(--muted); }
 .menu-wrap { position: relative; display: inline-flex; flex: none; }

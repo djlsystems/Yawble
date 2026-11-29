@@ -11,7 +11,7 @@ import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
 
 // Triggers: tell a member an instruction on a schedule (every N, cron, once), each fire a
-// new workflow. Fires missed while the app was closed are recorded, not caught up. "Only when idle" skips a fire
+// new deliverable. Fires missed while the app was closed are recorded, not caught up. "Only when idle" skips a fire
 // while the member is busy.
 const props = defineProps<{ api?: YawbleApi; team: TeamSummary; agents: AgentCard[]; /** Open straight on this trigger's form. */ editId?: number | null }>();
 const emit = defineEmits<{ close: [] }>();
@@ -167,7 +167,7 @@ onMounted(async () => {
 
 <template>
   <Modal :title="`Triggers · ${team.name}`" wide @close="emit('close')">
-    <p class="muted small">A trigger tells one agent an instruction on a schedule; each fire starts a new workflow. Every fire of an
+    <p class="muted small">A trigger tells one agent an instruction on a schedule; each fire starts a new deliverable. Every fire of an
       agent is a paid model run: prefer the longest schedule that does the job. Fires that pass while the app is closed are
       recorded as missed, not caught up.</p>
     <p v-if="error" class="error" data-test="triggers-error">{{ error }}</p>
@@ -255,7 +255,7 @@ onMounted(async () => {
         <template v-if="preview.error">{{ preview.error }}</template>
         <template v-else-if="preview.next.length">Next: {{ preview.next.map(when).join(' · ') }}</template>
       </p>
-      <p v-if="isScript" class="muted small" data-test="trigger-script-note">{{ nameOf(form.memberId) }} runs its script on each fire, with the trigger's details as its input. It needs no instruction, and a fire is not a paid model run.</p>
+      <p v-if="isScript" class="muted small" data-test="trigger-script-note">{{ nameOf(form.memberId) }} runs its script on each fire, with the trigger's details as its input. It needs no instruction, and a fire is not an agent run.</p>
       <label v-if="!isScript">Instruction <textarea v-model="form.instruction" rows="6" class="wide" data-test="trigger-instruction"
         placeholder="What the agent should do each time (it is told this as a new piece of work)." /></label>
       <template v-if="!isScript">
@@ -266,7 +266,7 @@ onMounted(async () => {
             <option value="never">Never (a hand-back still wakes it)</option>
           </select>
         </label>
-        <p class="muted small">Each Manager wake is a paid run. When it is not woken, a run that ends without handing back closes its own workflow.</p>
+        <p class="muted small">Each Manager wake is a paid run. When it is not woken, a run that ends without handing back closes its own deliverable.</p>
       </template>
       <label class="check"><input v-model="form.onlyWhenIdle" type="checkbox" data-test="trigger-idle" /> Only when {{ isScript ? 'it' : 'the agent' }} is idle (skip a fire while it is busy)</label>
       <label class="check"><input v-model="form.enabled" type="checkbox" data-test="trigger-enabled" /> Enabled</label>

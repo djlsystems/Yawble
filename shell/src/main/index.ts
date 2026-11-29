@@ -4,7 +4,8 @@ import { wheelZoom, zoom } from './zoom';
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { copyFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { documentPath, inside, runsWhenOpened } from './open-document';
 import { linuxUpdatePlan } from './linux-update';
 import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine } from './diagnostic-log';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
@@ -380,6 +381,23 @@ app.whenReady().then(async () => {
     const r = await (await requireClient()).call<{ path: string }>('docs.folder', { teamId });
     const failed = await shell.openPath(r.path);
     if (failed) throw new Error(failed);
+  });
+  // One document with the system's default program. The folder comes from the core; the page gives only the path
+  // inside it, which must stay inside (links resolved too). A file that would run is shown in its folder instead.
+  ipcMain.handle(Channels.openDocument, async (_e, teamId: unknown, relative: unknown) => {
+    if (typeof teamId !== 'number' || !Number.isInteger(teamId) || teamId <= 0) throw new Error('bad team id');
+    const r = await (await requireClient()).call<{ path: string }>('docs.folder', { teamId });
+    const full = documentPath(r.path, relative);
+    if (!full) throw new Error('that is not a document of this team');
+    let real: string;
+    try {
+      real = realpathSync(full);
+      if (!inside(realpathSync(r.path), real) || !statSync(real).isFile()) throw new Error('outside');
+    } catch { throw new Error('that is not a document of this team'); }
+    if (runsWhenOpened(real)) { shell.showItemInFolder(real); return 'shown'; }
+    const failed = await shell.openPath(real);
+    if (failed) throw new Error(failed);
+    return 'opened';
   });
   ipcMain.handle(Channels.pickFolder, async (e) => {
     const owner = BrowserWindow.fromWebContents(e.sender) ?? undefined;

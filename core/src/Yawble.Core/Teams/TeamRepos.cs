@@ -504,9 +504,9 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// Fetches the member's branch into the team repository (merging is the person's). Never pushes. What lands is
-    /// recorded as the Monitor's code events, with <paramref name="workflowId"/> (the run's workflow) when known.
+    /// recorded as the Monitor's code events, with <paramref name="deliverableId"/> (the run's deliverable) when known.
     /// </summary>
-    public async Task<FetchResult> FetchBackAsync(MemberRef member, CancellationToken ct = default, long? workflowId = null)
+    public async Task<FetchResult> FetchBackAsync(MemberRef member, CancellationToken ct = default, long? deliverableId = null)
     {
         var repo = RepoOf(member.TeamId);
         if (repo is null || Row(member.Id) is null) return FetchResult.Nothing;
@@ -514,7 +514,7 @@ public sealed partial class TeamRepos
         var result = await FetchBranchAsync(member, repo.Path, repo.BaseBranch, checkout.ClonePath, checkout.Branch, SharedRepoPath(member.Team),
             error => UpdateClone(member.Id, "last_error = $e", ("$e", error)),
             sha => UpdateClone(member.Id, "fetched_at = $t, fetched_sha = $s, last_error = NULL", ("$t", Now()), ("$s", sha)), ct,
-            recordEvents: true, workflowId);
+            recordEvents: true, deliverableId);
         if (result.Error is not null) return result;
         // The team's other writable repositories: their branches come back the same way. A failure is reported with
         // the repository's name; it never hides the primary's result.
@@ -579,7 +579,7 @@ public sealed partial class TeamRepos
     /// that repository's shared view up to date. Never pushes; never runs git inside the clone.
     /// </summary>
     private async Task<FetchResult> FetchBranchAsync(MemberRef member, string repoPath, string baseBranch, string clonePath, string branch,
-        string sharedPath, Action<string> recordError, Action<string> recordFetched, CancellationToken ct, bool recordEvents = false, long? workflowId = null)
+        string sharedPath, Action<string> recordError, Action<string> recordFetched, CancellationToken ct, bool recordEvents = false, long? deliverableId = null)
     {
         var gitDir = Path.Combine(clonePath, ".git");
         var error = CloneGitDirProblem(clonePath);
@@ -631,7 +631,7 @@ public sealed partial class TeamRepos
             }
             // What the branch gained is the Monitor's truth about the member's files.
             if (recordEvents && await RevAsync(repoPath, refName, ct) is { } after && after != before)
-                await RecordFetchedAsync(member, repoPath, baseBranch, branch, before, after, workflowId, ct);
+                await RecordFetchedAsync(member, repoPath, baseBranch, branch, before, after, deliverableId, ct);
             Logs.Diag.Debug("teams", $"{member.Qualified}: fetched {branch} at {sha[..Math.Min(12, sha.Length)]} into {repoPath}",
                 ("team", member.Team), ("member", member.Qualified), ("branch", branch), ("sha", Short(sha)));
             NoteCloneState(member, repoPath, branch, landedBehind ? CloneBehind : CloneCurrent, sha, null);
@@ -639,8 +639,9 @@ public sealed partial class TeamRepos
             {
                 await UpdateSharedAtAsync(sharedPath, repoPath, baseBranch, ct);
             }
-            catch (GitException e)
+            catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
             {
+                // The branch is in the team repository; only the members' copy of it is stale, until the next update.
                 _log?.Invoke($"team {member.Team}: the shared view of {repoPath} was not updated: {e.Message}");
             }
             return new FetchResult(true, sha, null);
@@ -792,13 +793,19 @@ public sealed partial class TeamRepos
                 File.Move(temp, bundle, overwrite: true);
                 return;
             }
-            catch (IOException) when (attempt < 20)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < BundleSwapAttempts)
             {
-                // A member may be reading the old bundle right now (Windows will not replace an open file).
-                await Task.Delay(250, ct);
+                // A member may be reading the old bundle right now. Windows will not replace an open file, and says so
+                // with either a sharing violation (IOException) or "Access to the path is denied"
+                // (UnauthorizedAccessException), depending on how the reader opened it.
+                await Task.Delay(BundleSwapDelay, ct);
             }
         }
     }
+
+    /// <summary>How often, and how far apart, the new bundle is moved over one a member is still reading.</summary>
+    internal int BundleSwapAttempts = 20;
+    internal TimeSpan BundleSwapDelay = TimeSpan.FromMilliseconds(250);
 
     /// <summary>The bundle of every branch in the shared view, in the shared view's folder (so it is granted with it).</summary>
     public const string SharedBundleFile = "team.bundle";
@@ -894,11 +901,13 @@ public sealed partial class TeamRepos
     /// Pushes every branch of the member's team repository that origin does not have yet: members' branches and the
     /// team branch, never the base branch or main/master. A member branch origin has behind the team's copy (its commits
     /// reached origin through another branch, a merge into main) is fast-forwarded too. Called after each run's fetch-back (and so after the
-    /// Manager's run in which it declared the workflow complete). Never forced; a refused branch does not stop the
+    /// Manager's run in which it declared the deliverable complete). The team's own branches that add nothing to origin's
+    /// base branch any more (their work is merged) are not pushed, and are deleted on origin
+    /// (<see cref="DeleteMergedOnOriginLockedAsync"/>). Never forced; a refused branch does not stop the
     /// others; the first transport failure stops the push and names what did not go. Never throws for git: a failed
     /// push is reported, never the run's failure (a transport problem, not an agent fault).
     /// </summary>
-    public async Task<TeamPublishReport> PublishAsync(MemberRef member, CancellationToken ct = default, long? workflowId = null)
+    public async Task<TeamPublishReport> PublishAsync(MemberRef member, CancellationToken ct = default, long? deliverableId = null)
     {
         var repo = RepoOf(member.TeamId);
         if (repo is null || !Directory.Exists(repo.Path)) return TeamPublishReport.None;
@@ -906,7 +915,7 @@ public sealed partial class TeamRepos
         var report = await PublishRepoAsync(member, repo.Path, repo.BaseBranch, ct);
         // What reached origin is a Monitor code event (the primary repository's branches).
         if (report.Result is TeamPublishResult.Published or TeamPublishResult.Rejected or TeamPublishResult.PushFailed)
-            await RecordPushedAsync(member, repo.Path, report.Result == TeamPublishResult.Published ? report.Branches : report.Published ?? [], workflowId, ct);
+            await RecordPushedAsync(member, repo.Path, report.Result == TeamPublishResult.Published ? report.Branches : report.Published ?? [], deliverableId, ct);
         // The team's other writable repositories are pushed the same way; their outcome is folded into the report.
         foreach (var extra in ExtrasOf(member.TeamId).Where(e => e.Writable && Directory.Exists(e.Path)))
             report = TeamPublishReport.Combine(report, extra.Name, await PublishRepoAsync(member, extra.Path, extra.BaseBranch, ct));
@@ -949,8 +958,16 @@ public sealed partial class TeamRepos
                         && (await Git.TryRunAsync(repo.Path, ["merge-base", "--is-ancestor", "refs/heads/" + branch, "refs/remotes/origin/" + repo.BaseBranch], ct)).ExitCode == 0)
                         isAhead = false;
                 }
+                // The team's own branch whose work is all in origin's base (merged, or only the app's sync merges on top)
+                // says nothing on origin: it is not pushed, and its copy there is deleted below.
+                if (isAhead && IsTeamsOwnBranch(member.Team, branch)
+                    && await RevAsync(repo.Path, "refs/remotes/origin/" + repo.BaseBranch, ct) is { } originBase
+                    && await RevAsync(repo.Path, "refs/heads/" + branch, ct) is { } tip
+                    && await AddsNothingToAsync(repo.Path, tip, originBase, ct))
+                    isAhead = false;
                 if (isAhead) unpublished.Add(branch);
             }
+            await DeleteMergedOnOriginLockedAsync(member.Team, repo.Path, repo.BaseBranch, ct);
             if (unpublished.Count == 0) return TeamPublishReport.Nothing;
 
             var published = new List<string>();
@@ -1050,11 +1067,7 @@ public sealed partial class TeamRepos
 
     private SqliteConnection Open()
     {
-        var c = new SqliteConnection(_connectionString);
-        c.Open();
-        using var pragma = c.CreateCommand();
-        pragma.CommandText = "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;";
-        pragma.ExecuteNonQuery();
+        var c = Storage.Db.Open(_connectionString);
         return c;
     }
 

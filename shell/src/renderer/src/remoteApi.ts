@@ -7,10 +7,10 @@ interface Pending {
 }
 
 /**
- * The same window API as the desktop's preload bridge, over a WebSocket: the transport of a REMOTE view of an
- * instance. The page that serves this bundle also serves the socket, at "rpc" next to the page; whatever is behind it
- * relays the instance core's JSON-RPC unchanged: send {id, method, params}; receive {id, result} or {id, error:{code,
- * message}}, and pushes {event, data}. Nothing here names or assumes a particular server.
+ * The same window API as the desktop's preload bridge, over a WebSocket at "rpc" next to the page: whatever is behind
+ * it relays the core's JSON-RPC unchanged ({id, method, params} out; {id, result} or {id, error} and pushes {event,
+ * data} in). A call is sent at once or it fails: calls made while the first connection opens wait for it; when a
+ * connection closes every waiting call fails, and until the next one is open a new call fails at once.
  */
 export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleApi {
   const pending = new Map<number, Pending>();
@@ -19,11 +19,15 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleA
   let nextId = 0;
   let socket: WebSocket | null = null;
   let retry = 500;
+  // True only while the page's first connection is opening: the one time a call waits for a socket.
+  let starting = true;
+  const CLOSED = 'the connection to the instance closed';
 
   const connect = () => {
     const ws = new WebSocket(socketUrl);
     socket = ws;
     ws.onopen = () => {
+      starting = false;
       retry = 500;
       for (const text of queue.splice(0)) ws.send(text);
       for (const l of listeners) l({ event: 'remote.connected', data: null });
@@ -43,7 +47,10 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleA
     };
     ws.onclose = (e) => {
       socket = null;
-      const why = e.reason || 'the connection to the instance closed';
+      starting = false;
+      const why = e.reason || CLOSED;
+      // Every call that waits has failed for its caller, the ones not sent yet too: none of them is sent later.
+      queue.length = 0;
       for (const w of pending.values()) w.reject(new Error(why));
       pending.clear();
       for (const l of listeners) l({ event: 'remote.disconnected', data: { reason: why } });
@@ -55,10 +62,12 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleA
 
   const call = <T>(method: string, params?: Record<string, unknown>): Promise<T> =>
     new Promise<T>((resolve, reject) => {
+      const open = socket?.readyState === WebSocket.OPEN;
+      if (!open && !starting) { reject(new Error(CLOSED)); return; }
       const id = ++nextId;
       pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
       const text = JSON.stringify({ id, method, params: params ? JSON.parse(JSON.stringify(params)) : null });
-      if (socket?.readyState === WebSocket.OPEN) socket.send(text);
+      if (open) socket!.send(text);
       else queue.push(text);
     });
 
@@ -72,7 +81,7 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleA
       return () => listeners.delete(listener);
     },
     // An agent's terminal: in this page, on its team's page in that member's pane (memberTerminal.ts), not in a
-    // browser window of its own. (A #terminal/<id> link still opens the bare terminal page, as before.)
+    // browser window of its own. (A #terminal/<id> link opens the bare terminal page.)
     openTerminal: async (memberId) => { await openMemberTerminalById(memberId); },
     // No OS folder picker in a browser: the person types the folder's path on the instance.
     pickFolder: async () => null,

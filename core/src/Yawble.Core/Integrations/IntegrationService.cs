@@ -13,7 +13,7 @@ public sealed record IntegrationRow(long Id, string Kind, string Name, string? P
 
 /// <summary>A call waiting for the person, or decided.</summary>
 public sealed record AskRow(long Id, string At, string Integration, long TeamId, string Member, IReadOnlyList<string> Args, string Reason,
-    long Workflow, long CausationSeq, string State, string? DecidedBy, string? Note, string? Repo = null, string? Action = null);
+    long Deliverable, long CausationSeq, string State, string? DecidedBy, string? Note, string? Repo = null, string? Action = null);
 
 /// <summary>What an agent's tool call returned: the text it reads and, for a website screenshot, a PNG.</summary>
 public sealed record ToolReply(string Text, byte[]? Png);
@@ -22,7 +22,7 @@ public sealed record ToolReply(string Text, byte[]? Png);
 /// Integrations: the person's own CLIs, enabled for every team or
 /// some, offered to those teams' agents as tools of the app's MCP server, and run on this computer under rules -
 /// allowed calls run at once; asking ones wait for the person, who approves (once, or always for the team) or declines,
-/// and the agent is woken with the result in its workflow; denied ones never run. Every call is logged with who
+/// and the agent is woken with the result in its deliverable; denied ones never run. Every call is logged with who
 /// started the work.
 /// </summary>
 public sealed partial class IntegrationService(string connectionString, BusEngine bus, TimeProvider? clock = null,
@@ -418,9 +418,10 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 ("repo", "string", RepoParameter, false)));
         }
         tools.AddRange(mcp);
-        tools.Add(Tool("cli_help", "Read the help of an integration's command (always allowed, nothing changes): cli_help(cli: \"gh\", args: [\"pr\", \"create\"]).",
+        tools.Add(Tool("cli_help", "Read the help of an integration's command: cli_help(cli: \"gh\", args: [\"pr\", \"create\"]). " +
+            "It takes the command's words only (letters, digits and dashes; no options, no values), and a command the rules refuse has no help.",
             ("cli", "string", $"One of: {string.Join(", ", enabled.Select(r => r.Name))}.", true),
-            ("args", "array", "The command to read the help of (empty for the top level).", false)));
+            ("args", "array", $"The command's words, one per item, at most {CliRules.HelpPathMax} (empty for the top level). No options: the help flag is added for you.", false)));
         tools.Add(Tool("cli_commands", "List the commands of an integration the person has discovered (their checklist), and what each does for YOUR team right now: " +
             "run (runs at once), ask (asks the person first, give a reason), refused (never allowed; do not try), or never (reveals a sign-in; never allowed). Read this before guessing a command. " +
             "Empty when the CLI was not discovered yet; then use cli_help. cli_commands(cli: \"gh\", prefix: [\"pr\"]).",
@@ -455,7 +456,22 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         {
             var cli = enabled.FirstOrDefault(r => string.Equals(r.Name, args["cli"]?.GetValue<string>(), StringComparison.OrdinalIgnoreCase))
                 ?? throw new ArgumentException($"no integration named '{args["cli"]}' is enabled for your team");
-            var helpArgs = Strings(args["args"]).Append((CliCatalog.Of(cli.Name) ?? CliCatalog.Generic(cli.Name)).HelpFlag).ToList();
+            // Only a command path is accepted, and the program gets that path plus its help flag: an option, a "--" or any
+            // other text could make the program do something else than print help.
+            var path = Strings(args["args"]);
+            if (CliRules.HelpPathProblem(path) is { } problem)
+            {
+                Log(cli.Name, run, path, Decisions.Deny, null, null);
+                return $"refused: {problem}";
+            }
+            var entry = CliCatalog.Of(cli.Name) ?? CliCatalog.Generic(cli.Name);
+            // A command the floors or a rule refuse has no help run either.
+            if (CliRules.Decide(path, entry, Rules(cli.Id, run.Member.TeamId), Rules(cli.Id, null)) is { Decision: Decisions.Deny } refused)
+            {
+                Log(cli.Name, run, path, Decisions.Deny, refused.Rule, null);
+                return $"refused: `{cli.Name} {CliRules.Join(path)}` is not allowed, so its help is not read. Do not try to work around it.";
+            }
+            var helpArgs = path.Append(entry.HelpFlag).ToList();
             var help = await RunAsync(cli, helpArgs, run.Member.TeamId, ct);
             Log(cli.Name, run, helpArgs, "help", null, help);
             return Show(help);
@@ -547,14 +563,14 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 if (reason is null) throw new ArgumentException("this call asks the person first: give a reason (one line) for it");
                 var id = Scalar(
                     """
-                    INSERT INTO integration_asks (at, integration, team_id, member, args, reason, workflow, causation_seq, repo, action)
+                    INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, repo, action)
                     VALUES ($at, $i, $t, $m, $a, $r, $w, $c, $repo, $action) RETURNING id;
                     """,
                     ("$at", Now()), ("$i", row.Name), ("$t", run.Member.TeamId), ("$m", run.Member.Qualified), ("$a", JsonSerializer.Serialize(list)),
                     ("$r", Clip(reason, 500)), ("$w", run.Correlation), ("$c", run.Causation), ("$repo", (object?)repo ?? DBNull.Value),
                     ("$action", action ?? Discover.FoundPathOf(row.Name, list)));
                 Log(row.Name, run, list, "asked", rule, null);
-                return $"asked: `{line}` waits for the person's approval (request {id}). You will be woken with the result in this workflow. Do other work or end your turn; do not ask again.";
+                return $"asked: `{line}` waits for the person's approval (request {id}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.";
             default:
                 var output = await RunAsync(row, list, run.Member.TeamId, ct, repo);
                 Log(row.Name, run, list, Decisions.Allow, rule, output);
@@ -643,10 +659,23 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 CheckRememberScope(scope);
                 if (ApiRememberProblem(api, action) is { } problem) throw new ArgumentException(problem);
             }
+            // A script's request is answered to its waiting call. One whose run is gone has nothing to answer: it is withdrawn, not run.
+            var scriptCall = ScriptWaiter(id);
+            if (scriptCall is null && IsScriptAsk(ask))
+            {
+                WithdrawScriptAsk(ask, ScriptRunEnded);
+                throw new ArgumentException($"request {id} is not waiting any more: {ScriptRunEnded}");
+            }
             if (Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
                 ("$by", who.User), ("$now", Now()), ("$id", id)) == 0)
                 throw new ArgumentException($"request {id} is not waiting");
             var remembered = decision is not null && api is not null ? RememberAfterApproval(() => Discover.RememberApi(api.Name, scope, action, decision)) : null;
+            if (scriptCall is not null)
+            {
+                // The script's own call sends the request and gets the result; nobody is told.
+                scriptCall.TrySetResult(new ScriptAskAnswer(true, null, who));
+                return new JsonObject { ["ok"] = true, ["started"] = true, ["remembered"] = remembered };
+            }
             // The decision is recorded; the request is sent in the background on the app's lifetime (never the RPC's token), so the
             // person's click returns at once and a closed window cannot leave the agent unwoken.
             _ = RunApprovedApiInBackgroundAsync(ask, RememberedText(decision, remembered, all), who);
@@ -660,7 +689,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             ("$by", who.User), ("$now", Now()), ("$id", id));
         var note = decision is null ? "" : RememberedText(decision, path ?? CliRules.Join(ask.Args), all);
         // The decision is recorded; the call itself runs in the background (an image build takes minutes), so the person's
-        // click returns at once. The agent is told the result in its workflow when it ends.
+        // click returns at once. The agent is told the result in its deliverable when it ends.
         _ = RunApprovedAsync(row, ask, note, who);
         return new JsonObject { ["ok"] = true, ["started"] = true, ["remembered"] = path };
     }
@@ -735,6 +764,12 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         Exec("UPDATE integration_asks SET state = 'declined', decided_by = $by, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
             ("$by", who.User), ("$now", Now()), ("$note", note), ("$id", id));
         LogFor(ask, "declined", null, who);
+        if (ScriptWaiter(id) is { } scriptCall)
+        {
+            // A script's call fails with the person's note; nobody is told.
+            scriptCall.TrySetResult(new ScriptAskAnswer(false, note, who));
+            return new JsonObject { ["ok"] = true, ["remembered"] = remembered };
+        }
         var what = mcp || isApi ? $"to {ask.Integration[4..]}'s {ask.Args[0]}" : $"`{ask.Integration} {CliRules.Join(ask.Args)}`";
         await Tell(ask, $"The person declined your call {what} (request {id}){RememberedText(Decisions.Deny, remembered, all)}" +
             (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try it another way; carry on without it or say what you need.", ct);
@@ -743,6 +778,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
 
     private async Task Tell(AskRow ask, string text, CancellationToken ct)
     {
+        if (IsScriptAsk(ask)) return; // a tell to a script's member would start the script: its own call has the answer
         var slash = ask.Member.IndexOf('/');
         try { await bus.PersonTellAsync(ask.Member[..slash], ask.Member[(slash + 1)..], text, ask.CausationSeq, ct); }
         catch (BusRefusal) { /* the member or team is gone or archived: the decision is still recorded */ }
@@ -752,7 +788,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     {
         using var c = Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, at, integration, team_id, member, args, reason, workflow, causation_seq, state, decided_by, note, repo, action FROM integration_asks " +
+        cmd.CommandText = "SELECT id, at, integration, team_id, member, args, reason, deliverable, causation_seq, state, decided_by, note, repo, action FROM integration_asks " +
             $"WHERE 1 = 1 {(pendingOnly ? "AND state = 'pending'" : "")} {(teamId is null ? "" : "AND team_id = $t")} ORDER BY id;";
         if (teamId is not null) cmd.Parameters.AddWithValue("$t", teamId);
         using var r = cmd.ExecuteReader();
@@ -768,7 +804,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         ? HostTasks.AskJson(t) : new JsonObject
     {
         ["id"] = a.Id, ["at"] = a.At, ["integration"] = a.Integration, ["teamId"] = a.TeamId, ["member"] = a.Member,
-        ["command"] = a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal) ? $"{a.Integration[4..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}" : $"{a.Integration} {CliRules.Join(a.Args)}", ["reason"] = a.Reason, ["workflow"] = a.Workflow, ["repo"] = a.Repo,
+        ["command"] = a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal) ? $"{a.Integration[4..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}" : $"{a.Integration} {CliRules.Join(a.Args)}", ["reason"] = a.Reason, ["deliverable"] = a.Deliverable, ["repo"] = a.Repo,
         ["action"] = ShownAction(a), ["canAlways"] = CanAlways(a),
     }).ToArray());
 
@@ -820,17 +856,17 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             output, Provenance.Actor.Current);
 
     private void LogFor(AskRow ask, string decision, CliOutput? output, Provenance.Actor who) =>
-        Insert(ask.Integration, ask.Member[..ask.Member.IndexOf('/')], ask.Member, ask.Workflow, ask.Args, decision, null, output, who);
+        Insert(ask.Integration, ask.Member[..ask.Member.IndexOf('/')], ask.Member, ask.Deliverable, ask.Args, decision, null, output, who);
 
-    private void Insert(string integration, string? team, string? member, long? workflow, IReadOnlyList<string> args, string decision, string? rule,
+    private void Insert(string integration, string? team, string? member, long? deliverable, IReadOnlyList<string> args, string decision, string? rule,
         CliOutput? output, Provenance.Actor? who, SqliteConnection? within = null, SqliteTransaction? tx = null) =>
         Exec(within, tx,
             """
-            INSERT INTO integration_calls (at, integration, team, member, workflow, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name)
+            INSERT INTO integration_calls (at, integration, team, member, deliverable, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name)
             VALUES ($at, $i, $team, $m, $w, $a, $d, $r, $x, $ms, $b, $via, $u);
             """,
             // every call's arguments keep their names and only the values that are not message content (CallArgsRedaction)
-            ("$at", Now()), ("$i", integration), ("$team", team), ("$m", member), ("$w", workflow),
+            ("$at", Now()), ("$i", integration), ("$team", team), ("$m", member), ("$w", deliverable),
             ("$a", CliRunner.Redact(JsonSerializer.Serialize(CallArgsRedaction.ForLog(integration, args)))),
             ("$d", decision), ("$r", rule), ("$x", output?.ExitCode), ("$ms", output is null ? null : (long)output.Duration.TotalMilliseconds),
             ("$b", output?.Bytes), ("$via", who?.Via), ("$u", who?.User));
@@ -979,11 +1015,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
 
     private SqliteConnection Open()
     {
-        var c = new SqliteConnection(connectionString);
-        c.Open();
-        using var fk = c.CreateCommand();
-        fk.CommandText = "PRAGMA foreign_keys=ON;";
-        fk.ExecuteNonQuery();
+        var c = Storage.Db.Open(connectionString);
         return c;
     }
 

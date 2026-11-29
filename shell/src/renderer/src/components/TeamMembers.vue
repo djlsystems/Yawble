@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { ref } from 'vue';
+import { usePoll } from '../usePoll';
 import type { AgentCard, YawbleApi } from '../../../shared/api';
 import MemberAvatar from '../faces/MemberAvatar.vue';
-import { displayName, memberStateOf, MemberStateLabel } from '../faces/faces';
+import { displayName, memberStateLabel, memberStateOf } from '../faces/faces';
 import { cardState, waitSays } from '../waiting';
 import { hireRoleOf } from '../agentModels';
 
@@ -11,13 +12,12 @@ import { hireRoleOf } from '../agentModels';
 const props = defineProps<{ teamId: number; api: YawbleApi; pollMs?: number; fallback: string }>();
 
 const cards = ref<AgentCard[] | null>(null);
-let timer: ReturnType<typeof setInterval> | null = null;
 
 async function load() {
   try {
     const got = await props.api.call<AgentCard[]>('teams.agents', { teamId: props.teamId });
     cards.value = Array.isArray(got) ? got : [];
-  } catch { /* keeps what it showed; the text fallback until the first answer */ }
+  } catch { return false; /* keeps what it showed; the text fallback until the first answer */ }
 }
 
 function tip(card: AgentCard): string {
@@ -28,11 +28,10 @@ function tip(card: AgentCard): string {
   const line = doing ? `\n${doing.length > 160 ? `${doing.slice(0, 159)}…` : doing}` : '';
   const role = hireRoleOf(c.member);
   const kind = c.member.role === 'manager' ? 'manager' : 'member';
-  return `${displayName(c.member.name)} · ${kind}${role ? ` · ${role}` : ''}\n${MemberStateLabel[memberStateOf(c)]}${queued}${line}`;
+  return `${displayName(c.member.name)} · ${kind}${role ? ` · ${role}` : ''}\n${memberStateLabel(c)}${queued}${line}`;
 }
 
-onMounted(() => { void load(); timer = setInterval(load, Math.max(5000, props.pollMs ?? 5000)); });
-onBeforeUnmount(() => { if (timer) clearInterval(timer); });
+usePoll(load, Math.max(5000, props.pollMs ?? 5000));
 </script>
 
 <template>

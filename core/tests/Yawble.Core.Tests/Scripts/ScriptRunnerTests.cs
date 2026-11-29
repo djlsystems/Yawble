@@ -1,464 +1,520 @@
+using System.Text;
 using System.Text.Json.Nodes;
-using Xunit;
 using Yawble.Core.Bus;
 using Yawble.Core.Launch;
-using Yawble.Core.Scripts.Library;
-using Yawble.Core.Scripts.Running;
+using Yawble.Core.Scripts;
+using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
-using Yawble.Core.Triggers;
+using Yawble.Core.Tests.Launch;
+using Xunit;
 
 namespace Yawble.Core.Tests.Scripts;
 
 /// <summary>
-/// Running script members. Dispatch (agents untouched), structured trigger payloads with no workflow per
-/// fire, one run at a time, saved variables only on success, three failures one decision, resume after a restart, Test runs.
+/// The script runner: what starts a run, one run per script, the run limit, stop, the timeout, restart after the app
+/// closed, and the failure decision. A temporary database, a local git and a fake launcher: no Node.js, no sandbox.
 /// </summary>
-public class ScriptRunnerTests
+public sealed class ScriptRunnerTests : IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private readonly TempDb _db = new();
+    private readonly ScriptStore _store;
+    private readonly ScriptFolders _folders;
+    private readonly FakeLauncher _launcher = new();
+    private readonly long _team;
+    private int _limit = 4;
 
-    private sealed class World : IAsyncDisposable
+    public ScriptRunnerTests()
     {
-        public required TempDb Db { get; init; }
-        public required BusEngine Bus { get; init; }
-        public required ScriptLibrary Library { get; init; }
-        public required ScriptRunStore Store { get; init; }
-        public required ScriptRunner Runner { get; set; }
-        public required FakeEngine Engine { get; init; }
-        public required FakeDecisions Decisions { get; init; }
-        public required FakeActionCatalog Actions { get; init; }
-        public required ScriptedRunner Agents { get; init; }
-        public long TeamId { get; init; }
-        public long ScriptId { get; set; }
-
-        public ScriptRunner NewRunner() => new(Store, Library, Actions, Engine, Path.Combine(Db.Dir, "scripts")) { Decisions = Decisions };
-
-        public async Task<long> ScriptMemberAsync(string name, JsonObject? settings = null)
-        {
-            var row = await Bus.AddScriptMemberAsync(TeamId, name, Ct);
-            Store.SetScriptMember(row.Id, ScriptId, null, settings ?? [], [], null);
-            return row.Id;
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await Runner.StopAsync();
-            await Bus.DisposeAsync();
-            Db.Dispose();
-        }
+        _store = new ScriptStore(_db.ConnectionString);
+        _folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
+        _team = ScriptTestKit.Team(_db, "ops");
     }
 
-    private static async Task<World> WorldAsync(bool start = true)
+    public void Dispose() => _db.Dispose();
+
+    private ScriptRunner Runner(TimeProvider? clock = null) =>
+        new(_store, _folders, _launcher, new FakeNode("/usr/bin/node", new Version(22, 0)), () => _limit, Path.Combine(_db.Dir, "exports"), clock);
+
+    private async Task<ScriptRow> Script(string key, bool saved = true, int? timeoutMin = null)
     {
-        var db = new TempDb();
-        var agents = new ScriptedRunner();
-        ScriptRunner? runner = null;
-        var bus = new BusEngine(db.OpenStore(), new ScriptDispatchRunner(agents, () => runner), new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(200) });
-        var teamId = await bus.CreateTeamAsync("Alpha", ct: Ct);
-        await bus.AddMemberAsync("Alpha", "Ada", ct: Ct);
-        var library = new ScriptLibrary(db.ConnectionString, () => new FakeActionCatalog(), FakeChecker.Check);
-        var store = new ScriptRunStore(db.ConnectionString);
-        var engine = new FakeEngine();
-        var decisions = new FakeDecisions();
-        var actions = new FakeActionCatalog();
-        runner = new ScriptRunner(store, library, actions, engine, Path.Combine(db.Dir, "scripts")) { Decisions = decisions };
-        bus.ScriptMembers = runner;
-        var world = new World
+        var member = ScriptTestKit.Member(_db, _team, key);
+        var manifest = ScriptManifest.New(key, "") with { Settings = [new ScriptSetting("threshold", "float", "Confidence", JsonValue.Create(0.6))] };
+        await _folders.CreateAsync(_team, key, manifest, "// " + key + "\n", Ct);
+        var row = _store.Add(_team, key, key, "", member);
+        if (saved) _store.Saved(row.Id, await _folders.SaveAsync(_team, key, new ScriptSaver("person", "test"), Ct));
+        if (timeoutMin is not null) _store.Limits(row.Id, timeoutMin, 20);
+        return _store.Get(row.Id)!;
+    }
+
+    private MemberRef Member(ScriptRow s) => new(s.MemberId, s.TeamId, s.Team, s.Member, MemberRole.Member);
+
+    private static async Task<JsonNode> Ask(LaunchRequest request, string method, JsonObject? args = null)
+    {
+        var body = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = method, ["params"] = args }.ToJsonString();
+        var reply = await request.Tools!.HandleAsync(Encoding.UTF8.GetBytes(body), Ct);
+        return JsonNode.Parse(reply.Json!)!["result"]!;
+    }
+
+    private static void Print(LaunchRequest request, string text) => request.Probe!.Output!(Encoding.UTF8.GetBytes(text));
+
+    [Fact]
+    public async Task ATrigger_StartsARunOfTheSavedVersion_AsTheScriptsMember_WithItsTriggerAndSettings()
+    {
+        var script = await Script("logger");
+        _folders.Write(_team, "logger", "main.js", "// unsaved edit\n");
+        JsonNode? start = null;
+        string? mainAtLaunch = null;
+        _launcher.Run = async (request, _) =>
         {
-            Db = db, Bus = bus, Library = library, Store = store, Runner = runner, Engine = engine, Decisions = decisions, Actions = actions,
-            Agents = agents, TeamId = teamId,
+            start = await Ask(request, "run.start");
+            mainAtLaunch = File.ReadAllText(Path.Combine(_db.Dir, "exports", _store.RunningRuns().Single().Id.ToString(), "main.js"));
+            Print(request, "checking 1 file\n");
+            Print(request, "done\n");
+            return FakeLauncher.Done(RunEnd.Completed);
         };
-        world.ScriptId = library.Save(Docs.Clean()).Id;
-        if (start) await bus.StartAsync(Ct);
-        return world;
-    }
+        var runner = Runner();
+        var changed = new List<long>();
+        var printed = new StringBuilder();
+        runner.RunChanged += id => { lock (changed) changed.Add(id); };
+        runner.Output += (_, text) => { lock (printed) printed.Append(text); };
 
-    private static TriggerDraft Every(long member) =>
-        new(null, member, "poll", new TriggerSchedule(TriggerKinds.Every, 60, null, null, null), "Poll.", true, true);
+        var fire = runner.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\photos", ["a.jpg"], [], []));
+        await runner.WhenIdleAsync();
 
-    // ------------------------------------------------------------------ dispatch and triggers
-
-    [Fact]
-    public async Task ATriggerForAScriptMember_NeedsNoInstruction_ButOneForAnAgentStillDoes()
-    {
-        await using var w = await WorldAsync();
-        var bot = await w.ScriptMemberAsync("Poller");
-        var t = await w.Bus.SaveTriggerAsync(Every(bot) with { Instruction = "" }, Ct);
-        Assert.Equal("", t.Instruction);
-        var ada = await w.Bus.AddScriptMemberAsync(w.TeamId, "Bea", Ct); // a member with no script columns: an agent
-        var e = await Assert.ThrowsAsync<ArgumentException>(() => w.Bus.SaveTriggerAsync(Every(ada.Id) with { Instruction = " " }, Ct));
-        Assert.Equal("a trigger needs an instruction", e.Message);
-    }
-
-    [Fact]
-    public async Task ATriggerAimedAtAScriptMember_RunsItsScriptWithTriggerFired_AndStartsNoWorkflow()
-    {
-        await using var w = await WorldAsync();
-        var bot = await w.ScriptMemberAsync("Poller");
-        var t = await w.Bus.SaveTriggerAsync(Every(bot), Ct);
-        var before = w.Db.OpenStore().AllMessages().Count;
-        await w.Bus.SweepTriggersAsync(t.NextDueAt!.Value.AddSeconds(1), Ct);
-        await w.Runner.WhenIdleAsync();
-
-        var run = Assert.Single(w.Store.RecentRuns(w.TeamId, bot, 10));
-        Assert.Equal((ScriptRunStatus.Succeeded, $"trigger:{t.Id}", false), (run.Status, run.Trigger, run.Test));
-        Assert.Equal(t.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), run.Input!["triggerId"]!.GetValue<string>()); // TriggerFired declares a string
-        Assert.Equal("every", run.Input["kind"]!.GetValue<string>());
-        Assert.NotNull(run.Input["firedAt"]);
-        Assert.Equal(["a", "b", "c"], w.Store.Steps(run.Id).Select(s => s.StepId));
-        Assert.Equal("INBOX", w.Engine.Requests.Single().Settings!["folder"]!.GetValue<string>()); // the declared default
-
-        using var store = w.Db.OpenStore();
-        Assert.Equal(before, store.AllMessages().Count); // no instruction, no workflow, no Manager woken
-        Assert.Equal("fired", store.Trigger(t.Id)!.LastOutcome);
-        Assert.Empty(w.Agents.Admitted);
-        Assert.Contains(new Yawble.Core.Launch.RunRecordStore(w.Db.ConnectionString).All(), r => r.Kind == "script" && r.Member == "Poller" && r.EndClass == "completed");
+        Assert.Equal("fired", fire.Outcome);
+        var run = _store.Run(fire.ScriptRunId!.Value)!;
+        Assert.Equal((ScriptRunStatus.Succeeded, "trigger:4", script.SavedCommit, false, false), (run.Status, run.StartedBy, run.Commit, run.Test, run.Working));
+        Assert.Equal("checking 1 file\ndone\n", run.Log);
+        Assert.Equal("checking 1 file\ndone\n", printed.ToString());
+        Assert.Equal([run.Id, run.Id], changed);
+        Assert.Equal("// logger\n", mainAtLaunch); // the saved version, not the unsaved edit
+        Assert.Equal(("folder", "a.jpg", 0.6), (start!["trigger"]!["kind"]!.GetValue<string>(), start["trigger"]!["added"]![0]!.GetValue<string>(), start["settings"]!["threshold"]!.GetValue<double>()));
+        var request = _launcher.Requests.Single();
+        Assert.Equal(("ops", "logger", Yawble.Core.Sandboxing.RunKind.Headless), (request.Team, request.Member, request.Kind));
+        Assert.IsType<ScriptLaunch>(request.Probe);
+        Assert.False(Directory.Exists(Path.Combine(_db.Dir, "exports", run.Id.ToString())));
+        Assert.False(runner.IsRunning(script.Id));
     }
 
     [Fact]
-    public async Task AnAgentsTriggerIsToldExactlyAsBefore_AndItsRunGoesToTheAgentRunner()
+    public async Task AScriptWithNoSavedVersion_FailsWithThatReason_ARunOfItsWorkingFilesGoes_WithThatRunsOwnSettings()
     {
-        await using var w = await WorldAsync();
-        await w.ScriptMemberAsync("Poller");
-        using var s0 = w.Db.OpenStore();
-        var ada = s0.Member("Alpha", "Ada")!;
-        var t = await w.Bus.SaveTriggerAsync(Every(ada.Id), Ct);
-        await w.Bus.SweepTriggersAsync(t.NextDueAt!.Value.AddSeconds(1), Ct);
-        using var store = w.Db.OpenStore();
-        var m = store.Find(store.Trigger(t.Id)!.LastSeq!.Value)!;
-        Assert.Equal(MessageTypes.Instruction(ada), m.Type);
-        Assert.StartsWith("Scheduled work (trigger \"poll\"", Payload.Field(m, "text"));
-        await Wait.UntilAsync(() => w.Agents.Admitted.Count == 1, "Ada's run on the agent runner");
-        Assert.Empty(w.Store.RecentRuns(null, null, 10));
+        var script = await Script("draft", saved: false);
+        var runner = Runner();
+        var none = runner.Start(script.Id, "trigger:1", null);
+        Assert.Equal((false, ScriptRunner.NoSavedVersion), (none.Started, none.Reason));
+        Assert.Equal((ScriptRunStatus.Failed, ScriptRunner.NoSavedVersion), (_store.Run(none.RunId!.Value)!.Status, _store.Run(none.RunId.Value)!.Reason));
+        Assert.Empty(_launcher.Requests);
+
+        JsonNode? start = null;
+        _launcher.Run = async (request, _) => { start = await Ask(request, "run.start"); return FakeLauncher.Done(RunEnd.Completed); };
+        var test = runner.Start(script.Id, "test", new JsonObject { ["kind"] = "person" },
+            new ScriptRunOptions(Test: true, Working: true, Settings: new JsonObject { ["threshold"] = 0.9 }));
+        await runner.WhenIdleAsync();
+        var run = _store.Run(test.RunId!.Value)!;
+        Assert.Equal((ScriptRunStatus.Succeeded, true, true, null), (run.Status, run.Test, run.Working, run.Commit));
+        Assert.Equal((0.9, true), (start!["settings"]!["threshold"]!.GetValue<double>(), start["test"]!.GetValue<bool>()));
     }
 
     [Fact]
-    public async Task AnEventTriggerGivesTheScriptMemberEventItem_Unflattened()
+    public async Task WhileARunGoes_AnotherStartIsRecordedAsSkipped_AndFolderFiresAreQueuedAndMergedIntoOneRun()
     {
-        await using var w = await WorldAsync();
-        var bot = await w.ScriptMemberAsync("Poller");
-        await w.Bus.SaveTriggerAsync(new TriggerDraft(null, bot, "on pr", new TriggerSchedule(TriggerKinds.Event, null, null, null, null), "Look.", true, true,
-            EventName: "web.pr"), Ct);
-        var item = new JsonObject { ["number"] = 7, ["author"] = new JsonObject { ["login"] = "someone" } };
-        Assert.Equal(1, await w.Bus.PublishEventAsync(w.TeamId, "web.pr", item, "watch", Ct));
-        await w.Runner.WhenIdleAsync();
-        var run = Assert.Single(w.Store.RecentRuns(w.TeamId, bot, 10));
-        Assert.Equal("web.pr", run.Input!["event"]!.GetValue<string>());
-        Assert.Equal("someone", run.Input["item"]!["author"]!["login"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public void FolderChangePayloadHasRootAndTheThreeLists()
-    {
-        var p = ScriptPayloads.FolderChange("C:/in", ["a.pdf"], [], ["b.pdf"]);
-        Assert.Equal("""{"root":"C:/in","added":["a.pdf"],"removed":[],"changed":["b.pdf"]}""", p.ToJsonString());
-        Assert.Equal("""{"text":"hi"}""", ScriptPayloads.Tell("hi").ToJsonString());
-    }
-
-    [Fact]
-    public async Task ATellToAScriptMemberRunsItsScriptWithText_ThroughTheDispatchingRunner()
-    {
-        await using var w = await WorldAsync();
-        var bot = await w.ScriptMemberAsync("Poller");
-        await w.Bus.PersonTellAsync("Alpha", "Poller", "run once please", ct: Ct);
-        await Wait.UntilAsync(() => w.Store.RecentRuns(null, bot, 1).FirstOrDefault()?.Status == ScriptRunStatus.Succeeded, "the tell's script run");
-        var run = w.Store.RecentRuns(null, bot, 1).Single();
-        Assert.Equal("tell", run.Trigger);
-        Assert.Contains("run once please", run.Input!["text"]!.GetValue<string>());
-        Assert.DoesNotContain(w.Agents.Admitted, a => a.Member.Id == bot); // never an agent CLI (Ada's own runs may race in)
-    }
-
-    // ------------------------------------------------------------------ one at a time, saved variables, failures
-
-    [Fact]
-    public async Task AFireWhileARunIsGoingIsSkipped_AndNoted()
-    {
-        await using var w = await WorldAsync();
-        var bot = await w.ScriptMemberAsync("Poller");
-        w.Engine.HoldAt = "b";
-        var t = await w.Bus.SaveTriggerAsync(Every(bot), Ct);
-        await w.Bus.SweepTriggersAsync(t.NextDueAt!.Value.AddSeconds(1), Ct);
-        await w.Engine.Holding.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
-        Assert.True(w.Runner.IsRunning(bot));
-
-        await w.Bus.RunTriggerNowAsync(t.Id, Ct);
-        using (var store = w.Db.OpenStore())
+        var script = await Script("logger");
+        var gate = new TaskCompletionSource();
+        var triggers = new List<JsonNode>();
+        _launcher.Run = async (request, _) =>
         {
-            var row = store.Trigger(t.Id)!;
-            Assert.Equal("skipped", row.LastOutcome);
-            Assert.Contains("one run at a time", row.LastReason);
-        }
-        var skipped = w.Store.RecentRuns(null, bot, 10).First();
-        Assert.Equal((ScriptRunStatus.Skipped, $"trigger:{t.Id}"), (skipped.Status, skipped.Trigger));
+            var start = await Ask(request, "run.start");
+            lock (triggers) triggers.Add(start["trigger"]!.DeepClone());
+            if (triggers.Count == 1) await gate.Task;
+            return FakeLauncher.Done(RunEnd.Completed);
+        };
+        var runner = Runner();
+        Assert.Equal("fired", runner.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["a.jpg"], [], []), queueWhileBusy: true).Outcome);
+        await Wait.UntilAsync(() => triggers.Count == 1, "the first run to start");
 
-        w.Engine.Gate.SetResult();
-        await w.Runner.WhenIdleAsync();
-        Assert.Equal([ScriptRunStatus.Skipped, ScriptRunStatus.Succeeded], w.Store.RecentRuns(null, bot, 10).Select(r => r.Status));
-        Assert.Single(w.Engine.Requests);
+        var skipped = runner.FireScript(Member(script), "trigger:9", ScriptPayloads.TriggerFired(9, "every", DateTimeOffset.UnixEpoch));
+        Assert.Equal(("skipped", ScriptRunner.AlreadyRunning), (skipped.Outcome, skipped.Reason));
+        Assert.Equal(ScriptRunStatus.Skipped, _store.Run(skipped.ScriptRunId!.Value)!.Status);
+        Assert.Equal("queued", runner.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["b.jpg"], [], []), queueWhileBusy: true).Outcome);
+        Assert.Equal("queued", runner.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["c.jpg"], [], []), queueWhileBusy: true).Outcome);
+
+        gate.SetResult();
+        await runner.WhenIdleAsync();
+        Assert.Equal(2, triggers.Count);
+        Assert.Equal(["b.jpg", "c.jpg"], triggers[1]["added"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Equal("folder", triggers[1]["kind"]!.GetValue<string>());
+        Assert.Equal(2, _store.Runs(script.Id, 10).Count(r => r.Status == ScriptRunStatus.Succeeded));
     }
 
     [Fact]
-    public async Task TheSameScriptRunsAtOnceAsMembersOfTwoTeams_EachWithItsOwnState_AndASaveDuringTheRunsChangesNone()
+    public async Task StopEndsTheRunAsStopped_AndAnExitCodeThatIsNotZeroIsFailedWithItsLastErrorLine()
     {
-        await using var w = await WorldAsync(start: false);
-        var betaId = await w.Bus.CreateTeamAsync("Beta", ct: Ct);
-        async Task<long> Add(long team, string name, string folder, string binding)
+        var script = await Script("logger");
+        var started = new TaskCompletionSource();
+        _launcher.Run = async (_, ct) =>
         {
-            var row = await w.Bus.AddScriptMemberAsync(team, name, Ct);
-            w.Store.SetScriptMember(row.Id, w.ScriptId, null, new JsonObject { ["folder"] = folder }, new JsonObject { ["mail"] = binding }, null);
-            return row.Id;
-        }
-        // The same script as a member of Alpha, a second member of Alpha, and a member (same name) of Beta.
-        var a1 = await Add(w.TeamId, "Poller", "A1", "alpha-mail");
-        var a2 = await Add(w.TeamId, "Poller2", "A2", "alpha-mail-2");
-        var b1 = await Add(betaId, "Poller", "B1", "beta-mail");
-        (long Id, long Team, string Folder, string Binding)[] members = [(a1, w.TeamId, "A1", "alpha-mail"), (a2, w.TeamId, "A2", "alpha-mail-2"), (b1, betaId, "B1", "beta-mail")];
+            started.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return FakeLauncher.Done(RunEnd.Completed);
+        };
+        var runner = Runner();
+        var start = runner.Start(script.Id, "person", null);
+        await started.Task.WaitAsync(Ct);
+        Assert.True(runner.Stop(start.RunId!.Value));
+        await runner.WhenIdleAsync();
+        Assert.Equal((ScriptRunStatus.Stopped, "stopped"), (_store.Run(start.RunId.Value)!.Status, _store.Run(start.RunId.Value)!.Reason));
+        Assert.False(runner.Stop(start.RunId.Value));
 
-        // First: all three overlap at step b; none is skipped.
-        w.Engine.KeepsLastSeen = true;
-        w.Engine.HoldAt = "b";
-        var started = members.Select(m => w.Runner.Start(m.Id, "trigger:1", null)).ToList();
-        Assert.All(started, s => Assert.True(s.Started, s.Reason));
-        await Wait.UntilAsync(() => w.Engine.Held == 3, "all three runs going at once");
-        Assert.All(members, m => Assert.True(w.Runner.IsRunning(m.Id)));
-
-        // A save of a new version while they run, and a second fire at one member: only that member's fire is skipped.
-        Assert.Equal(2, w.Library.Save(Docs.Clean(description: "Version two.")).Version);
-        var again = w.Runner.Start(a1, "trigger:2", null);
-        Assert.False(again.Started);
-        Assert.Equal(3, w.Engine.Held);
-
-        w.Engine.Gate.SetResult();
-        await w.Runner.WhenIdleAsync();
-        foreach (var (m, s) in members.Zip(started))
+        _launcher.Run = (request, _) =>
         {
-            var run = w.Store.Run(s.RunId!.Value)!;
-            Assert.Equal((ScriptRunStatus.Succeeded, m.Team, (long?)m.Id, 1), (run.Status, run.TeamId, run.MemberId, run.Version));
-            Assert.Equal(m.Folder, run.Settings!["folder"]!.GetValue<string>());
-            Assert.Equal(m.Binding, run.Bindings!["mail"]!.GetValue<string>());
-            Assert.Equal($"{m.Folder}:1", w.Store.State(m.Id).Variables["lastSeen"]!.GetValue<string>());
-            Assert.Equal([$"{m.Folder} Polls and logs."], File.ReadAllLines(Path.Combine(w.Runner.MemberFolder(m.Id), "run.log")));
-            var caller = w.Actions.Callers.Single(c => c.RunId == run.Id);
-            Assert.Equal((m.Team, (long?)m.Id, m.Binding), (caller.TeamId, caller.MemberId, caller.Bindings["mail"]));
-            Assert.Equal(ScriptRunStatus.Succeeded, w.Store.RecentRuns(null, m.Id, 10).Single(r => r.Id == run.Id).Status);
-        }
-        Assert.Equal(3, members.Select(m => w.Runner.MemberFolder(m.Id)).Distinct().Count());
-        Assert.All(w.Engine.Requests, r => Assert.Equal("Polls and logs.", FakeEngine.DocDescription(r.Document)));
-        Assert.Equal([ScriptRunStatus.Skipped, ScriptRunStatus.Succeeded], w.Store.RecentRuns(null, a1, 10).Select(r => r.Status));
-        Assert.Single(w.Store.RecentRuns(null, a2, 10));
-        Assert.Single(w.Store.RecentRuns(betaId, b1, 10));
+            Print(request, "file:///x/main.js:14\n    pipes.forEach(p => p.name.trim());\nTypeError: Cannot read properties of undefined (reading 'trim')\n    at main.js:14:30\n\nNode.js v22.11.0\n");
+            return Task.FromResult(FakeLauncher.Done(RunEnd.Failed, exit: 1));
+        };
+        var failed = runner.Start(script.Id, "person", null);
+        await runner.WhenIdleAsync();
+        var run = _store.Run(failed.RunId!.Value)!;
+        Assert.Equal((ScriptRunStatus.Failed, 1, "TypeError: Cannot read properties of undefined (reading 'trim')"), (run.Status, run.ExitCode, run.Reason));
 
-        // Then: runs on version 2 are cut off by a restart, version 3 is saved meanwhile (and a2 is pinned to 1); the
-        // resumed runs use the version each started with, not the newest one nor the member's new pin.
-        w.Engine.HoldAt = "c";
-        w.Engine.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        w.Engine.Holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var cut = members.Select(m => w.Runner.Start(m.Id, "trigger:3", null).RunId!.Value).ToList();
-        await Wait.UntilAsync(() => w.Engine.Held == 3, "all three version 2 runs going");
-        await w.Runner.StopAsync();
-        Assert.Equal(3, w.Library.Save(Docs.Clean(description: "Version three.")).Version);
-        w.Store.SetScriptMember(a2, w.ScriptId, 1, new JsonObject { ["folder"] = "A2" }, new JsonObject { ["mail"] = "alpha-mail-2" }, null);
-        Assert.All(cut, id => Assert.Equal((ScriptRunStatus.Running, 2), (w.Store.Run(id)!.Status, w.Store.Run(id)!.Version)));
+        _launcher.Run = (_, _) => Task.FromResult(FakeLauncher.Done(RunEnd.StartFailed, exit: null, reason: NodeProgram.MissingMessage));
+        var noNode = runner.Start(script.Id, "person", null);
+        await runner.WhenIdleAsync();
+        Assert.Equal((ScriptRunStatus.Failed, NodeProgram.MissingMessage), (_store.Run(noNode.RunId!.Value)!.Status, _store.Run(noNode.RunId.Value)!.Reason));
+    }
 
-        w.Engine.HoldAt = null;
-        var before = w.Engine.Requests.Count;
-        w.Runner = w.NewRunner();
-        Assert.Equal(cut.Order(), w.Runner.ResumeInterrupted().Order());
-        await w.Runner.WhenIdleAsync();
-        var resumed = w.Engine.Requests.Skip(before).ToList();
-        Assert.Equal(3, resumed.Count);
-        Assert.All(resumed, r => Assert.Equal("Version two.", FakeEngine.DocDescription(r.Document)));
-        foreach (var (m, id) in members.Zip(cut))
+    [Fact]
+    public async Task PastTheLimit_ARunWaitsItsTurn()
+    {
+        _limit = 1;
+        var a = await Script("a");
+        var b = await Script("b");
+        var gate = new TaskCompletionSource();
+        var launched = new List<string>();
+        _launcher.Run = async (request, _) =>
         {
-            Assert.Equal((ScriptRunStatus.Succeeded, 2), (w.Store.Run(id)!.Status, w.Store.Run(id)!.Version));
-            Assert.Equal($"{m.Folder}:2", w.Store.State(m.Id).Variables["lastSeen"]!.GetValue<string>());
-            Assert.Equal([$"{m.Folder} Polls and logs.", $"{m.Folder} Version two."], File.ReadAllLines(Path.Combine(w.Runner.MemberFolder(m.Id), "run.log")));
+            lock (launched) launched.Add(request.Member);
+            if (request.Member == "a") await gate.Task;
+            return FakeLauncher.Done(RunEnd.Completed);
+        };
+        var runner = Runner();
+        runner.Start(a.Id, "person", null);
+        await Wait.UntilAsync(() => launched.Count == 1, "a to launch");
+        var second = runner.Start(b.Id, "person", null);
+        await Wait.UntilAsync(() => _store.Run(second.RunId!.Value)!.Log.Contains("waiting for a script slot") || launched.Count == 2, "b to wait");
+        Assert.Equal(["a"], launched);
+        gate.SetResult();
+        await runner.WhenIdleAsync();
+        Assert.Equal(["a", "b"], launched);
+        Assert.StartsWith("waiting for a script slot\n", _store.Run(second.RunId!.Value)!.Log);
+        Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(second.RunId.Value)!.Status);
+    }
+
+    [Fact]
+    public async Task AChangedLimit_AppliesAtOnce_ARaisedOneStartsWaitingRuns_ALoweredOneLetsTheGoingRunsFinish()
+    {
+        _limit = 1;
+        var scripts = new[] { await Script("a"), await Script("b"), await Script("c") };
+        var gates = scripts.ToDictionary(s => s.Member, _ => new TaskCompletionSource());
+        var launched = new List<string>();
+        _launcher.Run = async (request, _) =>
+        {
+            lock (launched) launched.Add(request.Member);
+            await gates[request.Member].Task;
+            return FakeLauncher.Done(RunEnd.Completed);
+        };
+        var runner = Runner();
+        var runs = scripts.Select(s => runner.Start(s.Id, "person", null).RunId!.Value).ToList();
+        await Wait.UntilAsync(() => runs.Skip(1).All(r => _store.Run(r)!.Log.Contains("waiting for a script slot")), "b and c to wait");
+        Assert.Equal(["a"], launched);
+
+        // Raised to 2: the first waiting run starts with no run ending.
+        _limit = 2;
+        runner.LimitChanged();
+        await Wait.UntilAsync(() => launched.Count == 2, "b to launch");
+        Assert.Equal(["a", "b"], launched);
+
+        // Lowered to 1 while two go: both finish; the one that waits starts only when fewer go than the limit.
+        _limit = 1;
+        runner.LimitChanged();
+        gates["a"].SetResult();
+        await Wait.UntilAsync(() => _store.Run(runs[0])!.Status == ScriptRunStatus.Succeeded, "a to end");
+        await Task.Delay(100, Ct);
+        Assert.Equal(["a", "b"], launched);
+        gates["b"].SetResult();
+        await Wait.UntilAsync(() => launched.Count == 3, "c to launch");
+        gates["c"].SetResult();
+        await runner.WhenIdleAsync();
+        Assert.All(runs, r => Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(r)!.Status));
+    }
+
+    [Fact]
+    public async Task AScriptsTimeout_EndsARunThatWorksPastIt_AndDoesNotCountTimeSpentWaiting()
+    {
+        // The clock runs 60 times as fast: a 1 min timeout passes in a second.
+        var clock = new ScaledTimeProvider(60);
+        var script = await Script("logger", timeoutMin: 1);
+        var runner = Runner(clock);
+        runner.Calls = new WaitingCalls(TimeSpan.FromSeconds(3));
+
+        _launcher.Run = async (request, _) => { await Ask(request, "tell", new JsonObject { ["text"] = "hi" }); return FakeLauncher.Done(RunEnd.Completed); };
+        var waited = runner.Start(script.Id, "person", null);
+        await runner.WhenIdleAsync();
+        Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(waited.RunId!.Value)!.Status);
+
+        _launcher.Run = async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return FakeLauncher.Done(RunEnd.Completed); };
+        var worked = runner.Start(script.Id, "person", null);
+        await runner.WhenIdleAsync();
+        var run = _store.Run(worked.RunId!.Value)!;
+        Assert.Equal((ScriptRunStatus.TimedOut, "it passed its timeout of 1 min"), (run.Status, run.Reason));
+    }
+
+    [Fact]
+    public async Task AfterTheAppClosed_ATriggerRunStartsAgainFromTheTop_ARunFromTheDesignerDoesNot_AndAFourthRestartInARowFails()
+    {
+        var script = await Script("logger");
+        var other = await Script("other");
+        var input = new JsonObject { ["kind"] = "every", ["triggerId"] = "4" };
+        var cut = _store.StartRun(script.Id, "trigger:4", input, script.SavedCommit, false, false, restarts: 1);
+        var designer = _store.StartRun(other.Id, "person", null, null, false, true);
+
+        var runner = Runner();
+        var restarted = runner.ResumeInterrupted();
+        await runner.WhenIdleAsync();
+
+        Assert.Equal(ScriptRunStatus.Interrupted, _store.Run(cut)!.Status);
+        Assert.Contains("starts again from the top", _store.Run(cut)!.Reason);
+        Assert.Equal(ScriptRunStatus.Interrupted, _store.Run(designer)!.Status);
+        var again = _store.Run(Assert.Single(restarted))!;
+        Assert.Equal((script.Id, "trigger:4", 2, ScriptRunStatus.Succeeded, "every"), (again.ScriptId, again.StartedBy, again.Restarts, again.Status, again.Input!["kind"]!.GetValue<string>()));
+
+        var tired = _store.StartRun(script.Id, "tell", null, script.SavedCommit, false, false, restarts: ScriptRunner.MaxRestarts);
+        Assert.Empty(runner.ResumeInterrupted());
+        Assert.Equal(ScriptRunStatus.Failed, _store.Run(tired)!.Status);
+        Assert.Contains("4 times in a row", _store.Run(tired)!.Reason);
+    }
+
+    [Fact]
+    public async Task WhenTheAppCloses_AGoingRunStaysRecordedAsGoing()
+    {
+        var script = await Script("logger");
+        var started = new TaskCompletionSource();
+        _launcher.Run = async (_, ct) =>
+        {
+            started.SetResult();
+            try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
+            return FakeLauncher.Done(RunEnd.Interrupted, exit: null, reason: "interrupted: the core stopped while this run was running");
+        };
+        var runner = Runner();
+        var start = runner.Start(script.Id, "trigger:4", null);
+        await started.Task.WaitAsync(Ct);
+        await runner.StopAsync();
+        Assert.Equal(ScriptRunStatus.Running, _store.Run(start.RunId!.Value)!.Status);
+    }
+
+    [Fact]
+    public async Task FolderFiresThatWaitedWhenTheAppClosed_RunAtTheNextStart()
+    {
+        var script = await Script("logger");
+        var started = new TaskCompletionSource();
+        _launcher.Run = async (_, ct) =>
+        {
+            started.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
+            return FakeLauncher.Done(RunEnd.Interrupted, exit: null, reason: "interrupted");
+        };
+        var closing = Runner();
+        closing.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["a.jpg"], [], []), queueWhileBusy: true);
+        await started.Task.WaitAsync(Ct);
+        Assert.Equal("queued", closing.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["b.jpg"], [], []), queueWhileBusy: true).Outcome);
+        Assert.Equal("queued", closing.FireScript(Member(script), "trigger:4", ScriptPayloads.FolderChange(@"C:\p", ["c.jpg"], [], []), queueWhileBusy: true).Outcome);
+        await closing.StopAsync();
+        Assert.NotNull(_store.FolderQueue(script.Id));
+
+        // The next start: the cut-off run starts again, and the waiting changes follow as one run.
+        var added = new List<string[]>();
+        _launcher.Run = async (request, _) =>
+        {
+            var trigger = (await Ask(request, "run.start"))["trigger"]!;
+            lock (added) added.Add([.. trigger["added"]!.AsArray().Select(n => n!.GetValue<string>())]);
+            return FakeLauncher.Done(RunEnd.Completed);
+        };
+        var next = Runner();
+        next.ResumeInterrupted();
+        await next.WhenIdleAsync();
+        Assert.Equal([["a.jpg"], ["b.jpg", "c.jpg"]], added);
+        Assert.Null(_store.FolderQueue(script.Id));
+        Assert.Empty(_store.ScriptsWithFolderQueue());
+    }
+
+    [Fact]
+    public async Task ThreeFailuresInARow_OpenOneDecision_AndASuccessStartsTheCountAgain()
+    {
+        var script = await Script("logger");
+        var decisions = new FakeDecisions();
+        var runner = Runner();
+        runner.Decisions = decisions;
+        _launcher.Run = (_, _) => Task.FromResult(FakeLauncher.Done(RunEnd.Failed, exit: 2));
+        for (var i = 0; i < 4; i++)
+        {
+            runner.Start(script.Id, "trigger:1", null);
+            await runner.WhenIdleAsync();
+        }
+        var asked = Assert.Single(decisions.Asked);
+        Assert.Equal((script.MemberId, "The script logger failed 3 times in a row"), (asked.Member, asked.Summary));
+        Assert.Equal(decisions.Seq, _store.FailureDecision(script.Id));
+
+        // A failed run from the designer neither counts nor asks.
+        runner.Start(script.Id, "person", null, new ScriptRunOptions(Working: true));
+        await runner.WhenIdleAsync();
+        Assert.Single(decisions.Asked);
+
+        _launcher.Run = (_, _) => Task.FromResult(FakeLauncher.Done(RunEnd.Completed));
+        runner.Start(script.Id, "trigger:1", null);
+        await runner.WhenIdleAsync();
+        Assert.Null(_store.FailureDecision(script.Id));
+    }
+
+    [Fact]
+    public async Task TheRunnerIsTheBussSeam_ForAScriptsMember_AndForNoOtherMember()
+    {
+        var script = await Script("logger");
+        var runner = Runner();
+        Assert.True(runner.IsScriptMember(script.MemberId));
+        Assert.False(runner.IsScriptMember(12345));
+        Assert.Equal("fired", runner.FireScript(Member(script), "trigger:1", ScriptPayloads.TriggerFired(1, "every", DateTimeOffset.UnixEpoch)).Outcome);
+        await runner.WhenIdleAsync();
+        Assert.Equal("trigger", ScriptRunner.TriggerInput(new JsonObject { ["x"] = 1 })["kind"]!.GetValue<string>());
+        Assert.Equal("event", ScriptRunner.TriggerInput(ScriptPayloads.EventItem("mail", []))["kind"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ARunHasItsMembersCloneOfTheTeamsRepositories_AndItsCommitsAreBroughtBack()
+    {
+        var script = await Script("build-check");
+        var steps = new List<string>();
+        var repos = new FakeRepos(steps);
+        _launcher.Run = (_, _) => { lock (steps) steps.Add("run"); return Task.FromResult(FakeLauncher.Done(RunEnd.Completed)); };
+        var runner = Runner();
+        runner.Repos = repos;
+
+        var ok = runner.Start(script.Id, "trigger:1", null);
+        await runner.WhenIdleAsync();
+        Assert.Equal(["prepare build-check", "run", "bring back build-check"], steps);
+        Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(ok.RunId!.Value)!.Status);
+
+        // Work that could not be brought in fails a run that otherwise succeeded, and says so in its log.
+        repos.NotBroughtIn = "the member's branch has diverged";
+        var kept = runner.Start(script.Id, "trigger:1", null);
+        await runner.WhenIdleAsync();
+        var run = _store.Run(kept.RunId!.Value)!;
+        Assert.Equal((ScriptRunStatus.Failed, "its branch was not brought into the team repository: the member's branch has diverged"), (run.Status, run.Reason));
+        Assert.Contains("[yawble] the script's branch was not brought into the team repository: the member's branch has diverged", run.Log);
+
+        // A clone that cannot be made ready: the run fails with the reason and nothing is launched or brought back.
+        steps.Clear();
+        repos.NotBroughtIn = null;
+        repos.CannotPrepare = new GitException("the team repository is locked");
+        var none = runner.Start(script.Id, "trigger:1", null);
+        await runner.WhenIdleAsync();
+        Assert.Equal((ScriptRunStatus.Failed, "the run could not be prepared: the team repository is locked"), (_store.Run(none.RunId!.Value)!.Status, _store.Run(none.RunId.Value)!.Reason));
+        Assert.Equal(["prepare build-check"], steps);
+
+        // A launch that never started (no Node.js) has nothing to bring back.
+        steps.Clear();
+        repos.CannotPrepare = null;
+        _launcher.Run = (_, _) => Task.FromResult(FakeLauncher.Done(RunEnd.StartFailed, exit: null, reason: NodeProgram.MissingMessage));
+        runner.Start(script.Id, "trigger:1", null);
+        await runner.WhenIdleAsync();
+        Assert.Equal(["prepare build-check"], steps);
+    }
+
+    [Fact]
+    public async Task AStartOfAKindTheScriptDoesNotAccept_FailsWithThatReason_ThePersonsOwnRunAlwaysGoes()
+    {
+        var script = await Script("logger", saved: false);
+        var manifest = ScriptManifest.New("logger", "") with { Triggers = ["folder", "tell"] };
+        _folders.Write(_team, "logger", ScriptManifest.File, manifest.ToJson());
+        _store.Saved(script.Id, await _folders.SaveAsync(_team, "logger", new ScriptSaver("person", "test"), Ct));
+        var runner = Runner();
+
+        var every = runner.Start(script.Id, "trigger:4", new JsonObject { ["kind"] = "every" });
+        var agent = runner.Start(script.Id, "agent:Tester", new JsonObject { ["kind"] = "agent" });
+        await runner.WhenIdleAsync();
+        Assert.Equal((ScriptRunStatus.Failed, "logger does not accept a start by every: its script.json accepts folder, tell"),
+            (_store.Run(every.RunId!.Value)!.Status, _store.Run(every.RunId.Value)!.Reason));
+        Assert.Equal(ScriptRunStatus.Skipped, _store.Run(agent.RunId!.Value)!.Status); // the first was still going
+        Assert.Empty(_launcher.Requests);
+
+        foreach (var (by, input) in new[] { ("trigger:4", new JsonObject { ["kind"] = "folder" }), ("tell", new JsonObject { ["kind"] = "tell" }), ("person", new JsonObject { ["kind"] = "person" }) })
+        {
+            var ok = runner.Start(script.Id, by, input);
+            await runner.WhenIdleAsync();
+            Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(ok.RunId!.Value)!.Status);
+        }
+        Assert.Equal(["tell", "agent", "folder", null, null],
+            new[] { ("tell", "x"), ("agent:Dev", "agent"), ("trigger:1", "folder"), ("trigger:1", "odd"), ("concierge", "every") }
+                .Select(p => ScriptRunner.StartKind(p.Item1, new JsonObject { ["kind"] = p.Item2 })));
+    }
+
+    // ------------------------------------------------------------------ fakes
+
+    private sealed class FakeRepos(List<string> steps) : IScriptRepos
+    {
+        public string? NotBroughtIn { get; set; }
+        public Exception? CannotPrepare { get; set; }
+
+        public Task PrepareAsync(ScriptRow script, CancellationToken ct)
+        {
+            lock (steps) steps.Add("prepare " + script.Key);
+            return CannotPrepare is { } e ? Task.FromException(e) : Task.CompletedTask;
+        }
+
+        public Task<string?> BringBackAsync(ScriptRow script, CancellationToken ct)
+        {
+            lock (steps) steps.Add("bring back " + script.Key);
+            return Task.FromResult(NotBroughtIn);
         }
     }
 
-    [Fact]
-    public async Task SavedVariablesMoveOnlyWhenARunSucceeds()
+    private sealed class FakeLauncher : IScriptLauncher
     {
-        await using var w = await WorldAsync(start: false);
-        var bot = await w.ScriptMemberAsync("Poller");
-        Assert.True((await w.Runner.RunMemberAsync(bot, "test-ok", null, Ct)).Succeeded);
-        Assert.Equal(1, w.Store.State(bot).Variables["runs"]!.GetValue<int>());
+        public Func<LaunchRequest, CancellationToken, Task<LaunchOutcome>> Run { get; set; } = (_, _) => Task.FromResult(Done(RunEnd.Completed));
+        public List<LaunchRequest> Requests { get; } = [];
 
-        w.Engine.FailAt = "b";
-        var failed = await w.Runner.RunMemberAsync(bot, "test-fail", null, Ct);
-        Assert.Equal((ScriptRunStatus.Failed, "b"), (failed.Run.Status, failed.Run.FailedStepId));
-        Assert.Contains("step b failed", failed.Run.Reason);
-        Assert.Equal(1, w.Store.State(bot).Variables["runs"]!.GetValue<int>()); // untouched by the failed run
-        Assert.Equal(1, w.Engine.Requests[1].SavedVariables!["runs"]!.GetValue<int>());
+        public static LaunchOutcome Done(RunEnd end, int? exit = 0, string? reason = null) =>
+            new("r-test", end, reason, exit is null ? null : new SupervisedExit(end, exit, false, TimeSpan.Zero, null, false), []);
 
-        Assert.True(w.Store.ResetVariable(bot, "runs"));
-        Assert.False(w.Store.ResetVariable(bot, "runs"));
-        Assert.False(w.Store.State(bot).Variables.ContainsKey("runs"));
+        public Task<LaunchOutcome> RunAsync(LaunchRequest request, CancellationToken ct)
+        {
+            lock (Requests) Requests.Add(request);
+            return Run(request, ct);
+        }
+
+        public bool Stop(string runKey) => false;
     }
 
-    [Fact]
-    public async Task ThreeFailuresInARowRaiseOneDecision_NotOnePerRun_AndASuccessStartsTheCountAgain()
+    /// <summary>A tell that waits for a while, marked as waiting.</summary>
+    private sealed class WaitingCalls(TimeSpan wait) : IScriptCalls
     {
-        await using var w = await WorldAsync(start: false);
-        var bot = await w.ScriptMemberAsync("Poller");
-        w.Engine.FailAt = "a";
-        for (var i = 0; i < 2; i++) await w.Runner.RunMemberAsync(bot, "t", null, Ct);
-        Assert.Empty(w.Decisions.Opened);
-        for (var i = 0; i < 4; i++) await w.Runner.RunMemberAsync(bot, "t", null, Ct);
-        var (member, summary) = Assert.Single(w.Decisions.Opened);
-        Assert.Equal(bot, member);
-        Assert.Contains("failed 3 runs in a row", summary);
-        Assert.Equal(6, w.Store.State(bot).ConsecutiveFailures);
+        public bool Knows(string method) => method == "tell";
 
-        w.Engine.FailAt = null;
-        await w.Runner.RunMemberAsync(bot, "t", null, Ct);
-        Assert.Equal((0, (long?)null), (w.Store.State(bot).ConsecutiveFailures, w.Store.State(bot).FailureDecisionSeq));
-        w.Engine.FailAt = "a";
-        for (var i = 0; i < 3; i++) await w.Runner.RunMemberAsync(bot, "t", null, Ct);
-        Assert.Equal(2, w.Decisions.Opened.Count);
+        public async Task<JsonNode?> CallAsync(ScriptRunContext run, string method, JsonObject args, IScriptWaits waits, CancellationToken ct)
+        {
+            using (waits.Waiting()) await Task.Delay(wait, ct);
+            return JsonValue.Create("done");
+        }
     }
 
-    [Fact]
-    public async Task TheBusDecisionComesFromTheMember_InNeedsYou_AndItsAnswerRunsNoScript()
+    private sealed class FakeDecisions : IScriptDecisions
     {
-        await using var w = await WorldAsync();
-        var bot = await w.ScriptMemberAsync("Poller");
-        w.Runner.Decisions = new BusScriptDecisions(w.Bus);
-        w.Engine.FailAt = "a";
-        for (var i = 0; i < 3; i++) await w.Runner.RunMemberAsync(bot, "t", null, Ct);
-        var open = Assert.Single(await w.Bus.OpenDecisionsAsync("Alpha", Ct));
-        Assert.Equal("Alpha/Poller", open.Source);
-        Assert.Equal(open.Seq, w.Store.State(bot).FailureDecisionSeq);
-        var runs = w.Engine.Requests.Count;
+        public long Seq => 77;
+        public List<(long Member, string Summary)> Asked { get; } = [];
 
-        await w.Bus.PersonTellAsync("Alpha", "Poller", "Keep running", open.Seq, Ct);
-        await Wait.UntilAsync(() => w.Store.State(bot).ConsecutiveFailures == 0, "the answer clears the count");
-        Assert.Equal(runs, w.Engine.Requests.Count);
-    }
-
-    [Fact]
-    public async Task AMemberOnLatestRunsTheNewestCleanVersion_NeverADraft()
-    {
-        await using var w = await WorldAsync(start: false);
-        var bot = await w.ScriptMemberAsync("Poller");
-        w.Library.Save(Docs.Draft());
-        var outcome = await w.Runner.RunMemberAsync(bot, "t", null, Ct);
-        Assert.Equal(1, outcome.Run.Version);
-        Assert.True(outcome.Succeeded);
-
-        // Pinned to the draft: refused at run time too.
-        w.Store.SetScriptMember(bot, w.ScriptId, 2, [], [], null);
-        var pinned = await w.Runner.RunMemberAsync(bot, "t", null, Ct);
-        Assert.Equal(ScriptRunStatus.Failed, pinned.Run.Status);
-        Assert.Contains("draft", pinned.Run.Reason);
-    }
-
-    [Fact]
-    public async Task TheMembersTimeoutAndLimitsReachTheEngine()
-    {
-        await using var w = await WorldAsync(start: false);
-        var bot = await w.ScriptMemberAsync("Poller");
-        await w.Runner.RunMemberAsync(bot, "t", null, Ct);
-        w.Store.SetScriptMember(bot, w.ScriptId, null, [], [], 3);
-        await w.Runner.RunMemberAsync(bot, "t", null, Ct);
-        Assert.Equal(TimeSpan.FromMinutes(10), w.Engine.Requests[0].Timeout);
-        Assert.Equal(TimeSpan.FromMinutes(3), w.Engine.Requests[1].Timeout);
-        Assert.Equal(10_000, w.Engine.Requests[0].StepBudget);
-        Assert.False(w.Engine.Requests[0].DryRun);
-        Assert.Equal(w.Runner.MemberFolder(bot), w.Engine.Requests[0].DataFolder);
-        var caller = w.Actions.Callers.Last();
-        Assert.Equal((w.TeamId, (long?)bot, "Poller"), (caller.TeamId, caller.MemberId, caller.Member));
-    }
-
-    // ------------------------------------------------------------------ restart
-
-    [Fact]
-    public async Task ARunCutOffByARestartResumesFromTheLastCompletedStep_InTheSameRun()
-    {
-        await using var w = await WorldAsync(start: false);
-        var bot = await w.ScriptMemberAsync("Poller");
-        w.Engine.HoldAt = "c";
-        var started = w.Runner.Start(bot, "trigger:1", new JsonObject { ["triggerId"] = 1 });
-        await w.Engine.Holding.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
-        await w.Runner.StopAsync(); // the app stops: the run is left running, a and b journaled
-        var cut = w.Store.Run(started.RunId!.Value)!;
-        Assert.Equal(ScriptRunStatus.Running, cut.Status);
-        Assert.NotNull(cut.Checkpoint);
-
-        // The next start: a new runner over the same database.
-        w.Engine.HoldAt = null;
-        w.Runner = w.NewRunner();
-        Assert.Equal([cut.Id], w.Runner.ResumeInterrupted());
-        await w.Runner.WhenIdleAsync();
-        var done = w.Store.Run(cut.Id)!;
-        Assert.Equal(ScriptRunStatus.Succeeded, done.Status);
-        Assert.Equal("c", Seam.NextOf(w.Engine.Requests.Last().ResumeFrom!));
-        Assert.Equal(1, w.Engine.Requests.Last().Input!["triggerId"]!.GetValue<int>());
-        Assert.Equal(["a", "b", "c"], w.Store.Steps(cut.Id).Where(s => s.Status == "succeeded").Select(s => s.StepId));
-        Assert.Contains(w.Store.LogLines(cut.Id), l => l.Line.Contains("resumed after a restart"));
-        Assert.Equal(1, w.Store.State(bot).Variables["runs"]!.GetValue<int>());
-    }
-
-    [Fact]
-    public async Task ATestRunLeftByARestartIsInterrupted_NotResumed()
-    {
-        await using var w = await WorldAsync(start: false);
-        w.Engine.HoldAt = "b";
-        var test = w.Runner.TestRunAsync(new ScriptTestRun(w.ScriptId, null, null, null, null, w.TeamId), Ct);
-        await w.Engine.Holding.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
-        await w.Runner.StopAsync();
-        Assert.Equal(ScriptRunStatus.Running, (await test).Run.Status); // cut off, left for the next start
-        w.Runner = w.NewRunner();
-        Assert.Empty(w.Runner.ResumeInterrupted());
-        Assert.Equal(ScriptRunStatus.Interrupted, w.Store.RecentRuns(null, null, 1).Single().Status);
-    }
-
-    // ------------------------------------------------------------------ Test run
-
-    [Fact]
-    public async Task ATestRunIsADryRunByDefault_RecordedAsATest_WithNoSavedVariables()
-    {
-        await using var w = await WorldAsync(start: false);
-        var bot = await w.ScriptMemberAsync("Poller");
-        var o = await w.Runner.TestRunAsync(new ScriptTestRun(w.ScriptId, null, new JsonObject { ["text"] = "x" }, new JsonObject { ["folder"] = "Sent" }, null, w.TeamId), Ct);
-        Assert.True(o.Succeeded);
-        Assert.True(o.Run.Test);
-        Assert.True(o.Run.DryRun);
-        Assert.Null(o.Run.MemberId);
-        Assert.Equal(3, o.Steps.Count);
-        Assert.Equal(["did a", "did b", "did c"], o.Log.Select(l => l.Line));
-        var req = w.Engine.Requests.Single();
-        Assert.True(req.DryRun);
-        Assert.NotNull(req.DryRunFolder);
-        Assert.Equal("Sent", req.Settings!["folder"]!.GetValue<string>());
-        Assert.Empty(req.SavedVariables!);
-        Assert.False(w.Store.State(bot).Variables.ContainsKey("runs"));
-
-        // A draft can be tried in a Test run.
-        var draft = w.Library.Save(Docs.Draft());
-        Assert.Equal(draft.Version, (await w.Runner.TestRunAsync(new ScriptTestRun(w.ScriptId, draft.Version, null, null, null, w.TeamId), Ct)).Run.Version);
-    }
-
-    [Fact]
-    public void StepFieldsAreScrubbedAndTruncated()
-    {
-        var big = new JsonObject { ["text"] = new string('x', ScriptRunStore.MaxField + 10) };
-        var (text, truncated) = ScriptRunStore.Field(big);
-        Assert.True(truncated);
-        Assert.True(text!.Length <= ScriptRunStore.MaxField + 32); // the cut text as a JSON string
-        Assert.Equal((null, false), ScriptRunStore.Field(null));
-        Assert.Equal(("""{"a":1}""", false), ScriptRunStore.Field(new JsonObject { ["a"] = 1 }));
-    }
-
-    [Fact]
-    public void SettingsAndBindingsAreCheckedAgainstTheScript()
-    {
-        var doc = JsonNode.Parse(Docs.Clean(requires: new JsonArray(new JsonObject { ["name"] = "mail", ["kind"] = "email", ["actions"] = new JsonArray("list") })))!.AsObject();
-        Assert.Empty(ScriptSettings.Problems(doc, [], new JsonObject { ["mail"] = "Gmail" }));
-        var problems = ScriptSettings.Problems(doc, new JsonObject { ["folder"] = 3, ["nope"] = "x" }, new JsonObject { ["sms"] = "Twilio" });
-        Assert.Contains("setting 'folder' must be a string", problems);
-        Assert.Contains("the script has no setting 'nope'", problems);
-        Assert.Contains("the script requires no 'sms' to bind", problems);
-        Assert.Contains("'mail' needs a binding to one of the team's integrations", problems);
+        public Task<long?> OpenFailureDecisionAsync(long memberId, string summary, string details, CancellationToken ct)
+        {
+            Asked.Add((memberId, summary));
+            return Task.FromResult<long?>(Seq);
+        }
     }
 }

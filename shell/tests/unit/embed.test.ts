@@ -2,8 +2,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, reactive } from 'vue';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import type { ConversationSummary, TeamSummary } from '../../src/shared/api';
 import type { EmbedNav } from '../../src/shared/embedContract';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
@@ -35,7 +33,7 @@ const base = (): EmbedNavState => ({
   slots: { running: 2, limit: 4, queued: 1 },
   readOnly: false,
   removing: null,
-  openWorkflows: 3,
+  openDeliverables: 3,
 });
 
 function fakeHandlers() {
@@ -70,9 +68,9 @@ describe('buildNav: the sidebar as data', () => {
   it('the places: ids, labels, icon keys and order', () => {
     const nav = buildNav(base());
     expect(nav.places.map((p) => [p.id, p.label, p.icon])).toEqual([
-      ['newChat', 'New chat', 'newChat'], ['concierge', 'Concierge', 'concierge'], ['teams', 'Teams', 'teams'],
-      ['backlog', 'Backlog', 'backlog'], ['workflows', 'Workflows', 'workflows'], ['board', 'Kanban board', 'kanban'],
-      ['documents', 'Documents', 'documents'], ['monitor', 'Monitor', 'monitor'], ['scripts', 'Scripts', 'scripts'], ['logs', 'Logs', 'logs'],
+      ['newChat', 'New chat', 'newChat'], ['concierge', 'Concierge', 'concierge'], ['teams', 'Teams', 'teams'], ['goals', 'Goals', 'goals'],
+      ['deliverables', 'Deliverables', 'deliverables'], ['backlog', 'Backlog', 'backlog'], ['board', 'Kanban board', 'kanban'],
+      ['scripts', 'Scripts', 'scripts'], ['documents', 'Documents', 'documents'], ['monitor', 'Monitor', 'monitor'], ['logs', 'Logs', 'logs'],
 
     ]);
     expect(EMBED_PLACE_IDS).toEqual(nav.places.map((p) => p.id));
@@ -85,6 +83,22 @@ describe('buildNav: the sidebar as data', () => {
     const ids = w.findAll('nav.places button').map((b) => b.attributes('data-test')!.replace(/^nav-/, ''));
     expect(['newChat', ...ids]).toEqual(EMBED_PLACE_IDS);
   });
+  it('Scripts is a place in a remote view: in the sidebar, in the nav the cloud draws, and where the cloud may ask to go', () => {
+    const w = mount(Sidebar, { props: { ...base(), remote: true, view: 'scripts' } as any });
+    const item = w.get('[data-test=nav-scripts]');
+    expect(item.text()).toBe('Scripts');
+    expect(item.classes()).toContain('on');
+    const place = buildNav({ ...base(), view: 'scripts' }).places.find((p) => p.id === 'scripts')!;
+    expect(place).toEqual({ id: 'scripts', label: 'Scripts', icon: 'scripts', badge: null, active: true, disabled: false });
+    // A Visitor has the place too: reading scripts is a read.
+    expect(buildNav({ ...base(), readOnly: true }).places.some((p) => p.id === 'scripts')).toBe(true);
+    const to = parseNavigate({ type: 'yawble.navigate', to: { kind: 'place', id: 'scripts' } });
+    expect(to).toEqual({ kind: 'place', id: 'scripts' });
+    const went: string[] = [];
+    const handlers = { go: (v: string) => went.push(v) } as unknown as Parameters<typeof dispatchNavigate>[2];
+    void dispatchNavigate(to!, base(), handlers);
+    expect(went).toEqual(['scripts']);
+  });
   it('no Terminal and no Help: an agent\'s terminal is in its pane on the team page, Help is in Settings', () => {
     const states: Partial<EmbedNavState>[] = [{}, { readOnly: true }, { view: 'settings' }];
     for (const st of states) {
@@ -92,24 +106,21 @@ describe('buildNav: the sidebar as data', () => {
       expect(ids).not.toContain('terminal');
       expect(ids).not.toContain('help');
     }
-    const app = readFileSync(resolve(__dirname, '../../src/renderer/src/App.vue'), 'utf8');
-    expect(app).not.toContain("terminal: () => command('terminal')");
-    expect(app).not.toContain("help: () => command('about')");
   });
-  it('badges: Teams counts the teams, Workflows the open ones; none when 0 or not known', () => {
+  it('badges: Teams counts the teams, Deliverables the open ones; none when 0 or not known', () => {
     const nav = buildNav(base());
     const badge = (n: EmbedNav, id: string) => n.places.find((p) => p.id === id)!.badge;
     expect(badge(nav, 'teams')).toBe(4);
-    expect(badge(nav, 'workflows')).toBe(3);
-    expect(nav.places.filter((p) => p.id !== 'teams' && p.id !== 'workflows').every((p) => p.badge === null)).toBe(true);
-    const none = buildNav({ ...base(), teams: [], openWorkflows: 0 });
+    expect(badge(nav, 'deliverables')).toBe(3);
+    expect(nav.places.filter((p) => p.id !== 'teams' && p.id !== 'deliverables').every((p) => p.badge === null)).toBe(true);
+    const none = buildNav({ ...base(), teams: [], openDeliverables: 0 });
     expect(badge(none, 'teams')).toBeNull();
-    expect(badge(none, 'workflows')).toBeNull();
-    expect(badge(buildNav({ ...base(), openWorkflows: null }), 'workflows')).toBeNull();
-    expect(badge(buildNav({ ...base(), openWorkflows: undefined }), 'workflows')).toBeNull();
+    expect(badge(none, 'deliverables')).toBeNull();
+    expect(badge(buildNav({ ...base(), openDeliverables: null }), 'deliverables')).toBeNull();
+    expect(badge(buildNav({ ...base(), openDeliverables: undefined }), 'deliverables')).toBeNull();
   });
   it('the active place is the view; New chat, Logs and Settings never light a place', () => {
-    for (const v of ['concierge', 'teams', 'backlog', 'workflows', 'board', 'documents', 'monitor', 'scripts']) {
+    for (const v of ['concierge', 'teams', 'goals', 'backlog', 'deliverables', 'board', 'documents', 'monitor']) {
       expect(buildNav({ ...base(), view: v }).places.filter((p) => p.active).map((p) => p.id)).toEqual([v]);
     }
     expect(buildNav({ ...base(), view: 'settings' }).places.some((p) => p.active)).toBe(false);
@@ -210,7 +221,7 @@ describe('navigate does what the same sidebar click does', () => {
   const s = base();
   const cases: [string, unknown, (w: ReturnType<typeof mount>) => Promise<void>][] = [
     ['newChat', { kind: 'place', id: 'newChat' }, async (w) => { await w.get('[data-test=new-chat]').trigger('click'); }],
-    ...(['concierge', 'teams', 'backlog', 'workflows', 'board', 'documents', 'monitor', 'scripts'] as const).map((v) =>
+    ...(['concierge', 'teams', 'goals', 'backlog', 'deliverables', 'board', 'documents', 'monitor'] as const).map((v) =>
       [v, { kind: 'place', id: v }, async (w: ReturnType<typeof mount>) => { await w.get(`[data-test=nav-${v}]`).trigger('click'); }] as [string, unknown, (w: ReturnType<typeof mount>) => Promise<void>]),
     ['logs', { kind: 'place', id: 'logs' }, async (w) => { await w.get('[data-test=nav-logs]').trigger('click'); }],
     ['team', { kind: 'team', id: 2 }, async (w) => { await w.findAll('[data-test=team-item]')[1].trigger('click'); }],
@@ -457,10 +468,5 @@ describe('embed mode never reads or writes the remote theme key', () => {
     // The fake is the page's storage (so the checks above would catch a read or a write).
     expect(window.localStorage.getItem(REMOTE_THEME_KEY)).toBe('light');
     expect(get).toHaveBeenCalledWith(REMOTE_THEME_KEY);
-  });
-  it('embed.ts does not import theme.ts or use localStorage', () => {
-    const src = readFileSync(resolve(__dirname, '../../src/renderer/src/embed.ts'), 'utf8');
-    expect(src).not.toMatch(/from '\.\/theme'/);
-    expect(src).not.toMatch(/localStorage|sessionStorage|REMOTE_THEME_KEY|yawble\.remoteTheme/);
   });
 });

@@ -5,11 +5,20 @@ using Yawble.Core.Scheduling;
 namespace Yawble.Core.Bus;
 
 /// <summary>One team in the team list: its running and queued counts.</summary>
-/// <param name="WorkflowExpiryDays">The team's workflowExpiryDays: an open workflow nobody works expires after this many days.</param>
+/// <param name="Members">How many agents the team has: its members that are not a script's.</param>
+/// <param name="Scripts">How many of the team's members are a script's (each script is one member).</param>
+/// <param name="DeliverableExpiryDays">The team's deliverableExpiryDays: an open deliverable nobody works expires after this many days.</param>
 /// <param name="Waiting">How many of the team's members have an open needs_decision (the rule the agent cards use,
 /// OpenDecisionByMember). The team pill says "Waiting on you" while it is above 0 and nothing runs.</param>
 public sealed record TeamSummary(long Id, string Name, string? RepoPath, int Members, int Running, int Queued, bool Paused = false, bool Archived = false,
-    int WorkflowExpiryDays = BusEngine.DefaultWorkflowExpiryDays, int Waiting = 0);
+    int DeliverableExpiryDays = BusEngine.DefaultDeliverableExpiryDays, int Waiting = 0, int Scripts = 0)
+{
+    /// <summary>The counts in words, for the Concierge: "3 agents", or "3 agents and 1 script" when the team has scripts.</summary>
+    public string MembersText => $"{Members} agent{(Members == 1 ? "" : "s")}" + (Scripts > 0 ? $" and {Scripts} script{(Scripts == 1 ? "" : "s")}" : "");
+}
+
+/// <summary>The team list and each team's open questions (needs_decision messages the person has not answered), by team name.</summary>
+public sealed record TeamsOverview(IReadOnlyList<TeamSummary> Teams, IReadOnlyDictionary<string, IReadOnlyList<Message>> OpenDecisions);
 
 /// <summary>The header: global running / limit, and how many wait for a slot across all teams.</summary>
 public sealed record RunSlots(int Running, int Limit, int Queued);
@@ -22,14 +31,24 @@ public sealed record RunSlots(int Running, int Limit, int Queued);
 /// "Waiting on you: ..." (BusEngine.WaitingOnYou), not whatever the member reported after it.
 /// WaitState / WaitsFor: with QueuedInstructions, why they have not started (WaitStates: queued, waits-for-run with
 /// the sender's name, held, pending); null when none waits. State: running | idle | one of WaitStates: queued while
-/// the member is in the run queue, else its WaitState when work waits (waits-for-run, held, pending), else idle.</summary>
+/// the member is in the run queue, else its WaitState when work waits (waits-for-run, held, pending), else idle.
+/// RunDeliverables: the deliverables (CorrelationIds) the active run's items belong to, distinct, oldest first; empty when
+/// the member has no run (idle, queued, or an interactive session, which has no run items). Always on the wire as
+/// runDeliverables, an array of numbers.</summary>
 public sealed record AgentCard(
     MemberRow Member, string State, int? QueuePosition, int QueueLength, int QueuedInstructions, string? StatusLine,
     long? RunId, string? RunStartedAt, string? LastRunState, string? LastRunReason,
     string? Lease = null, string? LeaseWhat = null, int? LeasePosition = null,
     bool Interactive = false, string? LastRunFailureClass = null, long? DecisionId = null,
-    string? WaitState = null, string? WaitsFor = null)
+    string? WaitState = null, string? WaitsFor = null, IReadOnlyList<long>? RunDeliverables = null)
 {
+    /// <summary>Never null: a card built without it lists no deliverables.</summary>
+    public IReadOnlyList<long> RunDeliverables { get; init; } = RunDeliverables ?? [];
+
+    /// <summary>The distinct deliverables of a run's items, in the order they first appear (items are oldest first).</summary>
+    internal static IReadOnlyList<long> DeliverablesOf(IReadOnlyList<Message>? items) =>
+        items is null ? [] : [.. items.Select(i => i.CorrelationId).Distinct()];
+
     /// <summary>The last run ended because the person (or the app on their behalf) stopped it: not a failure to flag.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool LastRunStopped => LastRunState == "failed" && LastRunFailureClass == FailureClasses.Stopped;
@@ -156,24 +175,39 @@ public sealed partial class BusEngine
             return _store.MemberRows(memberId: memberId).Single();
         }), ct);
 
-    public Task<IReadOnlyList<TeamSummary>> TeamsAsync(CancellationToken ct = default) =>
-        WithGate<IReadOnlyList<TeamSummary>>(() =>
+    public async Task<IReadOnlyList<TeamSummary>> TeamsAsync(CancellationToken ct = default) =>
+        (await TeamsOverviewAsync(ct)).Teams;
+
+    /// <summary>
+    /// Every team's summary and every team's open questions (by team name; a team with none has no entry), read in one
+    /// gate entry from one open-questions statement however many teams there are.
+    /// </summary>
+    public Task<TeamsOverview> TeamsOverviewAsync(CancellationToken ct = default) =>
+        WithGate(() =>
         {
             var queue = _store.Queue();
             var members = _store.MemberRows();
-            return _store.Teams().Select(t =>
+            var open = _store.OpenDecisionsByTeam();
+            // A script is a member too (it runs and queues like one), but it is not an agent: it is counted apart.
+            var scripts = _store.ScriptMemberIds();
+            var teams = _store.Teams().Select(t =>
             {
                 var mine = members.Where(m => m.TeamId == t.Id).ToList();
                 var ids = mine.Select(m => m.Id).ToHashSet();
                 // The member cards' rule: a member with an open needs_decision waits on the person.
-                var asking = mine.Count == 0 ? null : OpenDecisionByMember(t.Name);
-                var waiting = asking is null ? 0 : mine.Count(m => asking.ContainsKey($"{m.Team}/{m.Name}"));
-                return new TeamSummary(t.Id, t.Name, t.RepoPath, ids.Count,
+                var asking = open.GetValueOrDefault(t.Name)?.Select(m => m.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var waiting = asking is null ? 0 : mine.Count(m => asking.Contains($"{m.Team}/{m.Name}"));
+                var scriptCount = ids.Count(scripts.Contains);
+                return new TeamSummary(t.Id, t.Name, t.RepoPath, ids.Count - scriptCount,
                     // An interactive session holds a run slot, so it counts as running.
                     _active.Values.Count(a => ids.Contains(a.Context.Member.Id)) + _sessions.Keys.Count(ids.Contains),
-                    queue.Count(q => ids.Contains(q.MemberId)), t.Paused, t.Archived, t.WorkflowExpiryDays ?? DefaultWorkflowExpiryDays, waiting);
+                    queue.Count(q => ids.Contains(q.MemberId)), t.Paused, t.Archived, t.DeliverableExpiryDays ?? DefaultDeliverableExpiryDays, waiting, scriptCount);
             }).ToArray();
+            return new TeamsOverview(teams, open);
         }, ct);
+
+    /// <summary>The members that are a script's, every team's: counted as scripts, never as agents.</summary>
+    public Task<IReadOnlySet<long>> ScriptMemberIdsAsync(CancellationToken ct = default) => WithGate(() => _store.ScriptMemberIds(), ct);
 
     public Task<RunSlots> RunSlotsAsync(CancellationToken ct = default) =>
         WithGate(() => new RunSlots(SlotsInUse, _options.MaxConcurrentAgents(), _store.Queue().Count), ct);
@@ -183,10 +217,10 @@ public sealed partial class BusEngine
         {
             var queue = _store.Queue();
             var unstarted = _store.Pending(started: false);
-            var runs = _store.Runs();
             var held = _store.HeldTeams();
             TidyLease(_store.Clock.GetUtcNow());
             var rows = _store.MemberRows(teamId);
+            var lastRuns = _store.LastRuns(teamId);
             // A member with an open needs_decision shows "Waiting on you" (and the decision's id), whatever it said after.
             var asking = rows.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(rows[0].Team);
             return rows.Select(m =>
@@ -195,7 +229,7 @@ public sealed partial class BusEngine
                 var active = _active.Values.FirstOrDefault(a => a.Context.Member.Id == m.Id);
                 var position = RunScheduler.PositionOf(queue, q => q.MemberId == m.Id);
                 var qualified = $"{m.Team}/{m.Name}";
-                var last = runs.Where(r => r.MemberId == m.Id).MaxBy(r => r.Id);
+                var last = lastRuns.GetValueOrDefault(m.Id);
                 var decision = asking.GetValueOrDefault(qualified);
                 var mine = unstarted.Where(p => string.Equals(p.Subscriber, qualified, StringComparison.OrdinalIgnoreCase)).ToList();
                 var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held);
@@ -210,7 +244,8 @@ public sealed partial class BusEngine
                     active is null ? null : last?.StartedAt,
                     last?.State, last?.Reason,
                     lease?.State, lease?.What, lease?.Position,
-                    HasSession(m.Id), last?.FailureClass, decision?.Seq, waitState, waitsFor);
+                    HasSession(m.Id), last?.FailureClass, decision?.Seq, waitState, waitsFor,
+                    AgentCard.DeliverablesOf(active?.Context.Items));
             }).ToArray();
         }, ct);
 
@@ -243,16 +278,16 @@ public sealed partial class BusEngine
             return (end, end <= after ? (IReadOnlyList<Message>)[] : _store.MessagesAfter(after, end, types));
         }, ct);
 
-    /// <summary>One message by seq (a workflow's root instruction names the team it was given to).</summary>
+    /// <summary>One message by seq (a deliverable's root instruction names the team it was given to).</summary>
     public Task<Message?> FindMessageAsync(long seq, CancellationToken ct = default) => WithGate(() => _store.Find(seq), ct);
 
     /// <summary>A team's latest messages, oldest first (the Concierge's team_activity).</summary>
     public Task<IReadOnlyList<Message>> RecentTeamMessagesAsync(string team, int limit, CancellationToken ct = default) =>
         WithGate(() => _store.RecentTeamMessages(team, limit), ct);
 
-    /// <summary>One workflow's messages, oldest first (the board's timeline of a workflow).</summary>
-    public Task<IReadOnlyList<Message>> WorkflowThreadAsync(long correlation, CancellationToken ct = default) =>
-        WithGate(() => _store.Workflow(correlation), ct);
+    /// <summary>One deliverable's messages, oldest first (the board's timeline of a deliverable).</summary>
+    public Task<IReadOnlyList<Message>> DeliverableThreadAsync(long correlation, CancellationToken ct = default) =>
+        WithGate(() => _store.Deliverable(correlation), ct);
 
     /// <summary>The runs working now and their quiet stretches so far (live Stalled and Waiting-for-a-slot time).</summary>
     public Task<IReadOnlyList<LiveRunActivity>> LiveActivityAsync(CancellationToken ct = default) =>
@@ -260,7 +295,7 @@ public sealed partial class BusEngine
 
     /// <summary>Under the gate.</summary>
     /// <remarks>Every active run, with its lease waits from the lease's own queue (not only a run with an idle clock).
-    /// And every member in the run queue, once per workflow of its ripe undelivered work, since it joined.</remarks>
+    /// And every member in the run queue, once per deliverable of its ripe undelivered work, since it joined.</remarks>
     private IReadOnlyList<LiveRunActivity> LiveActivity(DateTimeOffset now)
     {
         List<LiveRunActivity> live = [.. _active.Values.Select(a => (a.Context, Spans: ActivityOf(a.Context, now)))

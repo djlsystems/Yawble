@@ -10,11 +10,14 @@ namespace Yawble.Core.Integrations;
 /// <summary>An Email integration as the app lists it: its name, the email Connection it signs in with (null when removed), and who it is offered to.</summary>
 public sealed record EmailIntegrationView(long Id, string Name, long? ConnectionId, string? Connection, bool EnabledAll, IReadOnlyList<long> TeamIds);
 
+/// <summary>What a mailbox operation gave: its result as JSON, or <see cref="Sent"/> false for a dry run's changing operation, which is not performed.</summary>
+public sealed record MailboxResult(bool Sent, JsonNode? Value);
+
 /// <summary>
 /// The built-in Email integration: a mailbox, an email Connection, offered to teams like the other integrations
-/// (to every team, or to some), whose scripts read it through the actions in <see cref="Scripts.Actions.EmailScriptActions"/>. The password
-/// stays in the credential store under the Connection; nothing here reads or writes it except to sign in. Every script call is logged to
-/// integration_calls as "email:&lt;name&gt;" with the script member as the caller, the action and its arguments (no message content).
+/// (to every team, or to some), whose scripts read it through the operations in <see cref="MailOperations"/>. The password
+/// stays in the credential store under the Connection; nothing here reads or writes it except to sign in. Every script's call is logged to
+/// integration_calls as "email:&lt;name&gt;" with the script's member as the caller, the action and its arguments (no message content).
 /// RPCs: integrations.emailList, integrations.emailSave {id?, name, connectionId}, integrations.emailEnable {name, all?, teamId?, on?},
 /// integrations.emailRemove {name}.
 /// </summary>
@@ -151,7 +154,7 @@ public sealed partial class IntegrationService
     /// <summary>
     /// Runs one Email action for a script: the integration <paramref name="integration"/> ("name" or "email:name") must exist and be turned on
     /// for the caller's team, and its email Connection be there with its password. Logs the call (the action and its arguments, never message
-    /// content) with the script member as the caller after it opened a signed-in IMAP session and ran <paramref name="work"/> on its mailbox.
+    /// content) with the script's member as the caller after it opened a signed-in IMAP session and ran <paramref name="work"/> on its mailbox.
     /// Refusals throw <see cref="ScriptApiRefusedException"/>; a mail failure throws <see cref="MailException"/>; a bad argument
     /// <see cref="ArgumentException"/>. There is no send or delete action.
     /// </summary>
@@ -160,10 +163,7 @@ public sealed partial class IntegrationService
     {
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(work);
-        var (teamId, teamName) = ScriptTeam(caller.Team);
-        var email = EmailIntegrationNamed(integration)
-            ?? throw new ScriptApiRefusedException($"refused: no Email integration named '{Clip(SecretScrubber.Scrub(integration ?? ""), 60)}'");
-        if (!email.EnabledAll && !email.TeamIds.Contains(teamId)) throw new ScriptApiRefusedException($"refused: {email.Name} is not turned on for {teamName}");
+        var (email, teamName) = EmailTurnedOnFor(caller.Team, integration);
         if (email.ConnectionId is not { } cid) throw new ScriptApiRefusedException($"refused: {email.Name} has no email account; choose one in Integrations");
 
         EmailAccount account;
@@ -194,9 +194,41 @@ public sealed partial class IntegrationService
         finally
         {
             watch.Stop();
-            try { LogEmailCall(integrationName, teamName, member, action, args ?? [], caller.ScriptRunId, host, messages, failure, watch.Elapsed); }
+            try { LogEmailCall(integrationName, teamName, member, action, args ?? [], caller.RunId, host, messages, failure, watch.Elapsed); }
             catch (SqliteException) { /* the call log is best effort here: the work's own outcome stands */ }
         }
+    }
+
+    /// <summary>The Email integration <paramref name="integration"/> ("name" or "email:name"), turned on for the team; else a <see cref="ScriptApiRefusedException"/>.</summary>
+    private (EmailIntegrationView Email, string TeamName) EmailTurnedOnFor(string team, string integration)
+    {
+        var (teamId, teamName) = ScriptTeam(team);
+        var email = EmailIntegrationNamed(integration)
+            ?? throw new ScriptApiRefusedException($"refused: no Email integration named '{Clip(SecretScrubber.Scrub(integration ?? ""), 60)}'");
+        if (!email.EnabledAll && !email.TeamIds.Contains(teamId)) throw new ScriptApiRefusedException($"refused: {email.Name} is not turned on for {teamName}");
+        return (email, teamName);
+    }
+
+    /// <summary>Whether there is an Email integration of that name ("name" or "email:name", any case), turned on for a team or not.</summary>
+    public bool HasEmailIntegration(string name) => EmailIntegrationNamed(name) is not null;
+
+    /// <summary>
+    /// One operation of <see cref="MailOperations"/> on the Email integration <paramref name="integration"/> for a member of a team, with its
+    /// arguments by name: the integration must be turned on for the caller's team and the arguments fit the operation before anything is
+    /// opened. A dry run makes a read for real and does not perform a changing operation (<see cref="MailboxResult.Sent"/> is false). The
+    /// password is used here to sign in and goes nowhere else. Refusals throw <see cref="ScriptApiRefusedException"/>, a bad argument
+    /// <see cref="ArgumentException"/>, a mail failure <see cref="MailException"/>.
+    /// </summary>
+    public async Task<MailboxResult> CallMailboxAsync(ScriptCaller caller, string integration, string operation, JsonObject args, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        var (email, _) = EmailTurnedOnFor(caller.Team, integration);
+        var op = MailOperations.Find(operation?.Trim() ?? "")
+            ?? throw new ScriptApiRefusedException($"refused: {email.Name} has no operation '{Clip(SecretScrubber.Scrub(operation ?? ""), 100)}' (a mailbox has {string.Join(", ", MailOperations.All.Select(o => o.Name))})");
+        var given = args ?? [];
+        MailOperations.Check(op, given);
+        if (caller.DryRun && op.Changes) return new MailboxResult(false, null);
+        return new MailboxResult(true, await UseEmailForScriptAsync(caller, integration, op.Name, given, mailbox => MailOperations.RunAsync(mailbox, op, given, ct), ct));
     }
 
     /// <summary>How many messages an Email action's result holds: a list's messages, a list of messages, or one message; null when unknown.</summary>
@@ -210,19 +242,19 @@ public sealed partial class IntegrationService
 
     /// <summary>
     /// One Email action's Tool-call row: args [action, argument names and plain values, "script run N", "host H", "N messages" or "failed: why"].
-    /// A script member's routine list (it succeeded) is folded into the member's list row of this hour when there is one: its args then say
+    /// A script's routine list (it succeeded) is folded into the member's list row of this hour when there is one: its args then say
     /// "N calls", the messages they returned in all and the first and last script run, and its duration is the sum. A failure is always its own row.
     /// </summary>
-    private void LogEmailCall(string integration, string team, string member, string action, JsonObject args, string scriptRunId, string host,
+    private void LogEmailCall(string integration, string team, string member, string action, JsonObject args, long runId, string host,
         int? messages, string? failure, TimeSpan duration)
     {
         var who = new Provenance.Actor(ScriptVia, null);
-        var run = Clip(scriptRunId, 100);
+        var run = runId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var hostText = "host " + Clip(SecretScrubber.Scrub(host ?? ""), 200);
         var argsText = SecretScrubber.Scrub(args.ToJsonString());
         var ms = (long)duration.TotalMilliseconds;
         string Outcome(int? count) => count is { } n ? $"{n} message{(n == 1 ? "" : "s")}" : "done";
-        if (failure is null && action == Scripts.Actions.EmailActions.List)
+        if (failure is null && action == MailOperations.List)
         {
             var now = _clock.GetUtcNow();
             var hourStart = new DateTimeOffset(now.Year, now.Month, now.Day, now.Hour, 0, 0, TimeSpan.Zero).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
@@ -240,7 +272,7 @@ public sealed partial class IntegrationService
                 find.Parameters.AddWithValue("$m", member);
                 find.Parameters.AddWithValue("$via", ScriptVia);
                 find.Parameters.AddWithValue("$hour", hourStart);
-                find.Parameters.AddWithValue("$list", Scripts.Actions.EmailActions.List);
+                find.Parameters.AddWithValue("$list", MailOperations.List);
                 using var r = find.ExecuteReader();
                 if (r.Read())
                 {
@@ -278,7 +310,7 @@ public sealed partial class IntegrationService
         {
             if (System.Text.RegularExpressions.Regex.Match(p, @"^(\d+) calls this hour$") is { Success: true } mc) calls = int.Parse(mc.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
             else if (System.Text.RegularExpressions.Regex.Match(p, @"^(\d+) messages?$") is { Success: true } mm) messages = int.Parse(mm.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-            else if (System.Text.RegularExpressions.Regex.Match(p, @"^script runs? (\S+)") is { Success: true } mr) firstRun = mr.Groups[1].Value;
+            else if (System.Text.RegularExpressions.Regex.Match(p, @"^script runs? (.+?)(?: to .+)?$") is { Success: true } mr) firstRun = mr.Groups[1].Value;
         }
         return (calls, messages, firstRun);
     }

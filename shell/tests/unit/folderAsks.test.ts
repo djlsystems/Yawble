@@ -1,27 +1,30 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
+import App from '../../src/renderer/src/App.vue';
 import FolderAskCard from '../../src/renderer/src/components/FolderAskCard.vue';
 import FolderAsks from '../../src/renderer/src/components/FolderAsks.vue';
 import MemberPane from '../../src/renderer/src/components/MemberPane.vue';
 import BoardView from '../../src/renderer/src/board/BoardView.vue';
-import { folderAnswerText, folderAskAskedBy, folderAskChoices, folderAskHeadText, type FolderAsk } from '../../src/renderer/src/folderAsks';
+import {
+  folderAnswerText, folderAskAskedBy, folderAskChoices, folderAskFromConcierge, folderAskHeadText, folderAskScopes, folderGrantText, folderScopeLabel,
+  type FolderAsk,
+} from '../../src/renderer/src/folderAsks';
 import { MonitorModel, needYouSummary } from '../../src/renderer/src/monitor/model';
 import type { AgentCard, YawbleApi } from '../../src/shared/api';
 
 /**
  * Folder asks - an agent asks for a folder outside its clone - shown wherever network and tool
- * asks show: Needs you (the window's banner, the Board's lane), the member's pane, and the Monitor's You node. Fakes
+ * asks show: Needs you (the window's banner, the Board's lane), the member's pane, and the Monitor's You node. The card
+ * says whom an approval covers (the member, the whole team, all teams) and who asked (the member, its Manager, the Concierge). Fakes
  * only: no core. The FolderAsk shape is shared/api.ts's, re-exported by folderAsks.ts.
  */
 
 vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
   const real = await orig<typeof import('../../src/renderer/src/monitor/scene')>();
   class FakeScene {
-    model: unknown; onHover?: unknown; onPick?: unknown; onOpenWorkflow?: unknown; effects: unknown[] = [];
+    model: unknown; onHover?: unknown; onPick?: unknown; onOpenDeliverable?: unknown; effects: unknown[] = [];
     setPinned() {} setLayout() {} setTeams() {} setPicked() {} destroy() {} fit() {} clearFiles() {}
   }
   return { ...real, MonitorScene: FakeScene };
@@ -32,7 +35,7 @@ const ask = (o: Partial<Omit<FolderAsk, 'reason' | 'choices'>> & { reason?: stri
   id: 9, at: '2026-11-19T10:00:00Z', teamId: 1, team: 'Smoke-sessions', memberId: 7, member: 'Smoke-sessions/OperatorClifford', memberName: 'OperatorClifford',
   askedBy: 'Smoke-sessions/OperatorClifford', path: 'Z:\\smokesessions', access: 'readwrite', reason: 'write the smoke results next to the recordings',
   exists: true, existedWhenAsked: true, state: 'pending', grantedAccess: null, decidedBy: null, decidedVia: null, decidedAt: null, note: null,
-  workflow: 40, choices: [], ...o,
+  deliverable: 40, choices: [], ...o,
 } as FolderAsk);
 
 type Call = { method: string; params: any };
@@ -137,14 +140,6 @@ describe('FolderAskCard: when the Manager asked for the member', () => {
   });
 });
 
-describe('folderAsks.ts re-exports the shared/api.ts types', () => {
-  it('declares no FolderAsk / FolderAskChoice of its own', () => {
-    const src = readFileSync(resolve(__dirname, '../../src/renderer/src/folderAsks.ts'), 'utf8');
-    expect(src).toContain("export type { FolderAsk, FolderAskChoice } from '../../shared/api';");
-    expect(src).not.toMatch(/export (interface|type) FolderAsk\b\s*[={]/);
-    expect(src).not.toMatch(/export type FolderAskChoice\s*=/);
-  });
-});
 describe('FolderAskCard: the answers', () => {
   it('a read-write ask offers Approve, Approve read-only and Deny', () => {
     const { api } = fakeApi(() => []);
@@ -203,6 +198,136 @@ describe('FolderAskCard: the answers', () => {
   });
 });
 
+describe('FolderAskCard: whom an approval covers', () => {
+  const scoped = (o: Parameters<typeof ask>[0] = {}) => ask({ scopes: ['member', 'team', 'everywhere'], ...o });
+  const picked = (w: VueWrapper) => w.get('[data-test=folder-ask-scope]').attributes('data-scope');
+
+  it('offers this member (picked), the whole team and all teams, in plain words, and says what an approval grants', () => {
+    const { api } = fakeApi(() => []);
+    const w = keep(mount(FolderAskCard, { props: { ask: scoped(), api } }));
+    expect(w.findAll('[data-test=folder-ask-scope] label').map((l) => l.text())).toEqual(['Only OperatorClifford', 'Everyone on Smoke-sessions', 'All teams']);
+    expect(picked(w)).toBe('member');
+    expect((w.get('[data-test=folder-ask-scope-member]').element as HTMLInputElement).checked).toBe(true);
+    expect(w.get('[data-test=folder-ask-grants]').text())
+      .toBe('Gives OperatorClifford read-write access to Z:\\smokesessions, from its next run. It is listed on the member\'s Policy tab.');
+    expect(buttons(w)).toEqual(['Approve', 'Approve read-only', 'Deny']);
+    expect(w.get('[data-test=folder-ask-read]').attributes('title')).toContain('Gives OperatorClifford read-only access to Z:\\smokesessions');
+  });
+
+  it('picking the whole team changes the line, the buttons and their titles; Approve sends scope team', async () => {
+    const { api, calls } = fakeApi(() => []);
+    const w = keep(mount(FolderAskCard, { props: { ask: scoped(), api } }));
+    await w.get('[data-test=folder-ask-scope-team]').setValue(true);
+    expect(picked(w)).toBe('team');
+    expect(w.get('[data-test=folder-ask-grants]').text()).toBe(
+      'Gives every member of Smoke-sessions read-write access to Z:\\smokesessions, from their next runs. Members hired later get it too. It is listed in the team\'s Settings > Folders.');
+    expect(buttons(w)).toEqual(['Approve for the team', 'Approve read-only for the team', 'Deny']);
+    expect(w.get('[data-test=folder-ask-read]').attributes('title')).toContain('Gives every member of Smoke-sessions read-only access');
+
+    await w.get('[data-test=folder-ask-readwrite]').trigger('click');
+    await flushPromises();
+    expect(calls.filter((c) => c.method === 'folder.answer').map((c) => c.params)).toEqual([{ id: 9, choice: 'readwrite', scope: 'team' }]);
+    expect(w.emitted('answered')![0].slice(1)).toEqual(['readwrite', 'team']);
+    expect(w.get('[data-test=folder-ask-done]').text()).toBe('Approved read-write for every member of Smoke-sessions on Z:\\smokesessions: applies from their next runs.');
+  });
+
+  it('all teams: says it is the global policy; Approve read-only sends read and scope everywhere', async () => {
+    const { api, calls } = fakeApi(() => []);
+    const w = keep(mount(FolderAskCard, { props: { ask: scoped(), api } }));
+    await w.get('[data-test=folder-ask-scope-everywhere]').setValue(true);
+    expect(w.get('[data-test=folder-ask-grants]').text()).toBe(
+      'Gives every agent of every team read-write access to Z:\\smokesessions, from their next runs. It goes into the global policy (Settings > Guardrails), for teams made later too.');
+    expect(buttons(w)).toEqual(['Approve for all teams', 'Approve read-only for all teams', 'Deny']);
+    await w.get('[data-test=folder-ask-read]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'folder.answer')!.params).toEqual({ id: 9, choice: 'read', scope: 'everywhere' });
+    expect(w.get('[data-test=folder-ask-done]').text()).toBe('Approved read-only for every agent of every team on Z:\\smokesessions: applies from their next runs.');
+  });
+
+  it('a read-only ask is never wider at any scope, and a Deny carries no scope', async () => {
+    const { api, calls } = fakeApi(() => []);
+    const w = keep(mount(FolderAskCard, { props: { ask: scoped({ access: 'read' }), api } }));
+    await w.get('[data-test=folder-ask-scope-team]').setValue(true);
+    expect(buttons(w)).toEqual(['Approve for the team', 'Deny']);
+    expect(w.find('[data-test=folder-ask-readwrite]').exists()).toBe(false);
+    expect(w.get('[data-test=folder-ask-grants]').text()).toContain('read-only access');
+    await w.get('[data-test=folder-ask-deny]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'folder.answer')!.params).toEqual({ id: 9, choice: 'deny' });
+    expect(w.get('[data-test=folder-ask-done]').text()).toBe('Denied OperatorClifford read-only on Z:\\smokesessions; the agent is told.');
+  });
+
+  it('a core that offers no scopes has no picker and grants the member only; it offers only what the core lists', () => {
+    const { api } = fakeApi(() => []);
+    const w = keep(mount(FolderAskCard, { props: { ask: ask(), api } }));
+    expect(w.find('[data-test=folder-ask-scope]').exists()).toBe(false);
+    expect(w.get('[data-test=folder-ask-grants]').text()).toContain('Gives OperatorClifford read-write access');
+    expect(folderAskScopes({})).toEqual(['member']);
+    expect(folderAskScopes({ scopes: [] })).toEqual(['member']);
+    expect(folderAskScopes({ scopes: ['everywhere', 'member'] })).toEqual(['member', 'everywhere']);
+    expect(folderAskScopes({ scopes: ['team'] })).toEqual(['member']); // never a wider default than the member
+    const two = keep(mount(FolderAskCard, { props: { ask: ask({ scopes: ['member', 'team'] }), api } }));
+    expect(two.findAll('[data-test=folder-ask-scope] label').map((l) => l.text())).toEqual(['Only OperatorClifford', 'Everyone on Smoke-sessions']);
+  });
+
+  it('an answered ask shows no picker', () => {
+    const { api } = fakeApi(() => []);
+    const w = keep(mount(FolderAskCard, { props: { ask: scoped({ state: 'approved', grantedAccess: 'read', scopes: [] }), api } }));
+    expect(w.find('[data-test=folder-ask-scope]').exists()).toBe(false);
+    expect(w.find('[data-test=folder-ask-grants]').exists()).toBe(false);
+  });
+
+  it('the words for each scope', () => {
+    expect(folderScopeLabel(ask(), 'member')).toBe('Only OperatorClifford');
+    expect(folderGrantText(ask(), 'read', 'team')).toContain('Gives every member of Smoke-sessions read-only access to Z:\\smokesessions');
+    expect(folderAnswerText(ask(), 'readwrite', 'member')).toBe('Approved read-write for OperatorClifford on Z:\\smokesessions: applies from its next run.');
+    expect(folderAnswerText(ask(), 'deny', 'everywhere')).toBe('Denied OperatorClifford read-write on Z:\\smokesessions; the agent is told.');
+  });
+});
+
+describe('FolderAskCard: when the Concierge asked for the person', () => {
+  const conciergeAsk = (o: Parameters<typeof ask>[0] = {}) => ask({ askedBy: 'Concierge', scopes: ['member', 'team', 'everywhere'], ...o });
+
+  it('says the Concierge asks, for the member, never "Concierge (Manager)"', () => {
+    const { api } = fakeApi(() => []);
+    const w = keep(mount(FolderAskCard, { props: { ask: conciergeAsk(), api } }));
+    const head = w.get('[data-test=folder-ask-head]').text().replace(/\s+/g, ' ');
+    expect(head).toBe('Smoke-sessions / The Concierge asks, for OperatorClifford, read-write on Z:\\smokesessions - write the smoke results next to the recordings');
+    expect(head).not.toContain('(Manager)');
+    expect(w.get('[data-test=folder-ask-asked-by]').attributes('data-asked-by')).toBe('Concierge');
+    expect(folderAskHeadText(conciergeAsk())).toBe(head);
+    expect(folderAskFromConcierge(conciergeAsk())).toBe(true);
+    // A member that happens to be named Concierge is a member ("Team/Name"), and a Manager when it asks for another.
+    expect(folderAskFromConcierge(ask({ askedBy: 'Smoke-sessions/Concierge' }))).toBe(false);
+    expect(folderAskHeadText(ask({ askedBy: 'Smoke-sessions/Concierge' }))).toContain('Concierge (Manager) asks, for OperatorClifford,');
+  });
+
+  it('a Deny says no agent is told; an approval for the team reads as any other', async () => {
+    expect(folderAnswerText(conciergeAsk(), 'deny')).toBe('Denied OperatorClifford read-write on Z:\\smokesessions.');
+    const { api, calls } = fakeApi(() => []);
+    const w = keep(mount(FolderAskCard, { props: { ask: conciergeAsk(), api } }));
+    expect(w.get('[data-test=folder-ask-deny]').attributes('title')).toBe('Closes it; nothing is granted');
+    await w.get('[data-test=folder-ask-scope-team]').setValue(true);
+    await w.get('[data-test=folder-ask-read]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'folder.answer')!.params).toEqual({ id: 9, choice: 'read', scope: 'team' });
+    expect(w.get('[data-test=folder-ask-done]').text()).toBe('Approved read-only for every member of Smoke-sessions on Z:\\smokesessions: applies from their next runs.');
+  });
+
+  it('Needs you titles the strip "folder request" when the Concierge raised one, and its line after the answer names the scope', async () => {
+    let list = [conciergeAsk()];
+    const { api } = fakeApi(() => list);
+    const w = keep(mount(FolderAsks, { props: { api, pollMs: 60_000, banner: true } }));
+    await flushPromises();
+    expect(w.get('.title').text()).toBe('Needs you: a folder request waits for your answer');
+    list = [];
+    await w.get('[data-test=folder-ask-scope-everywhere]').setValue(true);
+    await w.get('[data-test=folder-ask-readwrite]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=folder-ask-answered]').text()).toContain('Approved read-write for every agent of every team on Z:\\smokesessions: applies from their next runs.');
+  });
+});
+
 describe('FolderAsks: Needs you', () => {
   it('lists the pending ones only, counts them, follows team and member, reloads on folder.asksChanged', async () => {
     let list = [ask(), ask({ id: 10, state: 'approved' }), ask({ id: 11, team: 'payments', member: 'payments/DeveloperAda' })];
@@ -251,12 +376,27 @@ describe('FolderAsks: Needs you', () => {
     }
   });
 
-  it('App shows the banner over every view but the Board (whose Needs You lane lists them)', () => {
-    const app = readFileSync(resolve(__dirname, '../../src/renderer/src/App.vue'), 'utf8');
-    expect(app).toMatch(/<FolderAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" \/>/);
-    // Inside the one banners box (the phone's 40% cap), after the tool asks.
-    const box = app.slice(app.indexOf('<div class="banners"'), app.indexOf('</div>', app.indexOf('<div class="banners"')));
-    expect(box).toContain('<FolderAsks');
+  it('App shows the banner, in its banners box, over every view but the Board (whose Needs You lane lists them)', async () => {
+    const api = {
+      getInfo: async () => { throw new Error('no'); },
+      getAvailableBackends: async () => [],
+      call: async (method: string) => {
+        if (method === 'folder.asks') return [ask()];
+        if (method === 'app.overview') return { slots: { running: 0, limit: 8, queued: 0 }, teams: [] };
+        if (method === 'link.status') return { state: 'off', viewers: [] };
+        return [];
+      },
+      onEvent: () => () => {},
+      openTerminal: async () => {},
+    } as unknown as YawbleApi;
+    const w = keep(mount(App, { props: { api, pollMs: 60_000 } }));
+    await flushPromises();
+    await w.get('[data-test=nav-teams]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=banners] [data-test=folder-asks]').exists()).toBe(true);
+    await w.get('[data-test=nav-board]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=banners] [data-test=folder-asks]').exists()).toBe(false);
   });
 });
 
@@ -297,7 +437,7 @@ describe('the Board\'s Needs You lane counts folder asks', () => {
 
 describe('the member\'s pane shows its own folder asks', () => {
   const member = { id: 7, teamId: 1, team: 'Smoke-sessions', name: 'OperatorClifford', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
-  const card = (name = member.name): AgentCard => ({
+  const card = (name: string = member.name): AgentCard => ({
     member: { ...member, name }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
     runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
   } as AgentCard);
@@ -356,14 +496,5 @@ describe('the Monitor\'s You node counts folder asks', () => {
     spy.mockRestore();
     w.unmount();
     mounted.pop();
-  });
-});
-
-describe('on a phone', () => {
-  it('the card takes the full width and its buttons stack, as the other ask cards', () => {
-    const css = readFileSync(resolve(__dirname, '../../src/renderer/src/components/FolderAskCard.vue'), 'utf8');
-    expect(css).toMatch(/\.phone \.buttons \{ flex-direction: column; align-items: stretch;/);
-    expect(css).toMatch(/\.phone[^{]*\{[^}]*width: 100%/);
-    expect(readFileSync(resolve(__dirname, '../../src/renderer/src/components/FolderAsks.vue'), 'utf8')).toContain('.banner.phone { padding: 8px 8px; }');
   });
 });

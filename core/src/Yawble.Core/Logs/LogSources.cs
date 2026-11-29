@@ -35,6 +35,9 @@ public static class LogSources
 {
     public const string Activity = "activity";
 
+    /// <summary>The Script runs log's id.</summary>
+    public const string ScriptRuns = "scripts";
+
     /// <summary>The team part and the name part of a "Team/Name" key.</summary>
     private static string TeamOf(string key) => $"substr({key}, 1, instr({key}, '/') - 1)";
     private static string NameOf(string key) => $"substr({key}, instr({key}, '/') + 1)";
@@ -93,8 +96,8 @@ public static class LogSources
             new("gateway_events", "at", 365, "the record of which hosts each run reached or was refused. The guardrail check's report of its own run is kept.")),
 
         new("runs", "Runs", "Security",
-            "One row per sandboxed run: who, which CLI and model, how it ended, its exit code and duration, whether anything outlived it, the policy in force, and the commit it started from. A script member's run also says its script (key@version), what started it, the step it failed at and its script run, which the Script runs log shows step by step.",
-            RunsFrom, "t.id", "t.started_at",
+            "One row per sandboxed run: who, which CLI and model, how it ended, its exit code and duration, whether anything outlived it, the policy in force, and the commit it started from.",
+            "run_records t", "t.id", "t.started_at",
             [
                 new("at", "Started", "t.started_at", "time"),
                 new("team", "Team", "t.team", Filter: true),
@@ -106,16 +109,12 @@ public static class LogSources
                 new("exit", "Exit", "t.exit_code", "number"),
                 new("duration", "Seconds", "ROUND(t.duration_ms / 1000.0, 1)", "number"),
                 new("reason", "Reason", "t.reason"),
-                new("script", "Script", "sc.script_key || '@' || sr.script_version", Filter: true),
-                new("trigger", "Started by", "sr.trigger"),
-                new("failedStep", "Failed step", "sr.failed_step_id"),
-                new("scriptRun", "Script run", "sr.id", "number"),
             ],
             "t.team = @team", "t.team = @team AND t.member = @name",
             new("run_records", "started_at", 365, "how each run before the cutoff ended. The agent's last run and the Settings > Agents run history lose those runs.")),
 
         new("tools", "Tool calls", "Accountability",
-            "Each tool call an agent or a script member made through an integration: the program, its action and arguments (the argument names and only the values that are not message content; a phone number to its last 4 digits), the rule that decided, how it ended (a program's exit code, a web API's HTTP status), how long it took, how much it returned, how it was made and in which workflow. A script member's routine email list calls are one row per member per hour, unless one failed.",
+            "Each tool call an agent or a script made through an integration: the program, its action and arguments (the argument names and only the values that are not message content; a phone number to its last 4 digits), the rule that decided, how it ended (a program's exit code, a web API's HTTP status), how long it took, how much it returned, how it was made and in which deliverable. A script's routine mailbox list calls are one row per member per hour, unless one failed.",
             "integration_calls t", "t.id", "t.at",
             [
                 new("at", "Time", "t.at", "time"),
@@ -129,7 +128,7 @@ public static class LogSources
                 new("duration", "Ms", "t.duration_ms", "number"),
                 new("bytes", "Bytes", "t.output_bytes", "number"),
                 new("via", "Via", "t.via", Filter: true),
-                new("workflow", "Workflow", "t.workflow", "number"),
+                new("deliverable", "Deliverable", "t.deliverable", "number"),
             ],
             "t.team = @team", "t.member = @member",
             new("integration_calls", "at", 365, "the record of which tool calls agents made and which rule allowed or refused each.")),
@@ -194,7 +193,7 @@ public static class LogSources
             ],
             "(t.subject LIKE 'member:%' AND substr(t.subject, 8, length(@team) + 1) = @team || '/' OR t.subject = 'manager:' || @team)",
             "(t.subject = 'member:' || @member OR (@name = 'Manager' AND t.subject = 'manager:' || @team))",
-            new("agent_changes", "at", 365, "the history of which CLI and model each agent used before the cutoff (Settings > Agents, History).")),
+            null, "it is the lasting record of which CLI and model each agent used (Settings > Agents, History); it is only ever added to"),
 
         new("tasks", "Host tasks", "Accountability",
             "Each run of a host task: which program, for which team, who asked, how it ended, and where its output went.",
@@ -212,23 +211,24 @@ public static class LogSources
             "tm.name = @team", "t.requested_by = @member",
             new("host_task_runs", "started_at", 365, "the record of those host task runs. Their output files in the team's documents stay.", Where: "ended_at IS NOT NULL")),
 
-        new("scripts", "Script runs", "Work history",
-            "Each run of a script member, and each Test run: its script (key@version), what started it (a trigger, a tell, a test), how it ended, the step it failed at and why, and how long it took. The member's Runs tab shows each run step by step.",
-            "script_runs t JOIN teams tm ON tm.id = t.team_id JOIN scripts sc ON sc.id = t.script_id LEFT JOIN members m ON m.id = t.member_id", "t.id", "t.started_at",
+        new(ScriptRuns, "Script runs", "Work history",
+            "Each run of a script, and each Test run: its team and script, what started it (a trigger, a tell, an agent, the person, a test), what ran (the saved version, the working files or a Test run), how it ended, why it failed, its exit code and how long it took. A run that did not start because one was going is here as skipped. The script's page shows each run's output.",
+            "script_runs t JOIN scripts s ON s.id = t.script_id JOIN teams tm ON tm.id = s.team_id", "t.id", "t.started_at",
             [
                 new("at", "Started", "t.started_at", "time"),
                 new("team", "Team", "tm.name", Filter: true),
-                new("member", "Member", "COALESCE(m.name, CASE WHEN t.test = 1 THEN '(test run)' END)"),
-                new("script", "Script", "sc.script_key || '@' || t.script_version", Filter: true),
-                new("trigger", "Started by", "t.trigger"),
-                new("status", "Status", "t.status", Filter: true),
-                new("failedStep", "Failed step", "t.failed_step_id"),
+                new("script", "Script", "s.name", Filter: true),
+                new("startedBy", "Started by", "t.started_by"),
+                new("ran", "Ran", "CASE WHEN t.test = 1 THEN 'test run' WHEN t.working = 1 THEN 'working files' ELSE 'version ' || substr(COALESCE(t.commit_sha, '?'), 1, 8) END", Filter: true),
+                new("status", "Outcome", "t.status", Filter: true),
                 new("reason", "Reason", "t.reason"),
+                new("exit", "Exit", "t.exit_code", "number"),
                 new("duration", "Seconds", "ROUND((julianday(t.ended_at) - julianday(t.started_at)) * 86400.0, 1)", "number"),
+                new("ended", "Ended", "t.ended_at", "time"),
                 new("run", "Script run", "t.id", "number"),
             ],
-            "tm.name = @team", "t.member_id = @memberId",
-            null, "a script member's Runs tab is read from them; they go with the member or the script"),
+            "tm.name = @team", "s.member_id = @memberId",
+            null, "a script's page lists its runs from them; they go with the script"),
 
         new("transcripts", "Transcripts", "Agent output",
             "Each run's full terminal output, kept as a file only you can read.",
@@ -246,7 +246,7 @@ public static class LogSources
             new("transcripts", "started_at", 30, "the full terminal output of those runs: their files are deleted. The runs' records, messages and usage stay.", Where: "ended_at IS NOT NULL", FileColumn: "path")),
 
         new("messages", "Team messages", "Work history",
-            "The teams' messages: instructions, hand-backs, questions, progress and workflow events.",
+            "The teams' messages: instructions, hand-backs, questions, progress and deliverable events.",
             "messages t", "t.seq", "t.occurred_at",
             [
                 new("at", "Time", "t.occurred_at", "time"),
@@ -258,7 +258,7 @@ public static class LogSources
             ],
             $"({IsTeamOf("t.source")} OR substr(t.type, 1, 18 + length(@team) + 1) = 'agent.instruction.' || @team || '/' OR json_extract(t.payload, '$.team') = @team)",
             "(t.source = @member OR t.type = 'agent.instruction.' || @member)",
-            null, "the team pages, workflows and the Monitor's replay are built from them"),
+            null, "the team pages, deliverables and the Monitor's replay are built from them"),
 
         new("board", "Board history", "Work history",
             "What happened to each card on the board: who moved it, comments, and what the team said about it.",
@@ -274,16 +274,6 @@ public static class LogSources
             "c.team = @team", "c.team = @team AND t.source = @name",
             null, "each card's history on the board is built from it"),
     ];
-
-    /// <summary>
-    /// The Runs log: run_records, and for a script member's run (kind 'script', run_key "script:&lt;id&gt;", ScriptRunStore.RunKey) its
-    /// script run (sr) and script (sc), read by the run's id.
-    /// </summary>
-    private const string RunsFrom = """
-        run_records t
-          LEFT JOIN script_runs sr ON t.kind = 'script' AND sr.id = CAST(substr(t.run_key, 8) AS INTEGER)
-          LEFT JOIN scripts sc ON sc.id = sr.script_id
-        """;
 
     /// <summary>The prune time of an ask: when it was answered, or when it was raised if no answer time was kept.</summary>
     private const string AnsweredAt = "COALESCE(decided_at, at)";
@@ -338,12 +328,9 @@ public static class LogSources
         (
           SELECT COALESCE(r.ended_at, r.started_at) AS at, 'Runs' AS source, r.team || '/' || r.member AS member, 'run ' || COALESCE(r.end_class, 'running') AS event,
                  trim(COALESCE(r.cli, '') || ' ' || COALESCE(r.model, '') || ' ' || COALESCE(r.kind, '') || COALESCE(' exit ' || r.exit_code, '')
-                      || COALESCE(' ' || rsc.script_key || '@' || rsr.script_version || ' (script run ' || rsr.id || ', ' || rsr.trigger || ')', '')
-                      || COALESCE(' at step ' || rsr.failed_step_id, '') || COALESCE(' ' || r.reason, '')) AS details,
+                      || COALESCE(' ' || r.reason, '')) AS details,
                  'r' || r.id AS rid
             FROM run_records r
-              LEFT JOIN script_runs rsr ON r.kind = 'script' AND rsr.id = CAST(substr(r.run_key, 8) AS INTEGER)
-              LEFT JOIN scripts rsc ON rsc.id = rsr.script_id
           UNION ALL
           SELECT g.at, 'Network', g.member, g.kind, trim(COALESCE(g.method, '') || ' ' || COALESCE(g.target, g.vhost, '') || COALESCE(' ' || g.status, '') || COALESCE(' ' || g.detail, '') || CASE WHEN g.count > 1 THEN ' (' || g.count || 'x)' ELSE '' END), 'g' || g.id
             FROM gateway_events g

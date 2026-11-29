@@ -82,13 +82,11 @@ public class EmailMailboxTests
         Assert.Equal("777:2", json["id"]!.GetValue<string>());
         Assert.False(json.ContainsKey("cursor"));
         Assert.False(json.ContainsKey("body"));
-        Assert.Empty(Yawble.Core.Scripts.Language.BuiltInSchemas.EmailMessage.Validate(json));
 
         var result = await With(mail, m => m.ListAsync("INBOX", null, false, null, Ct));
         var resultJson = result.ToJson();
         Assert.False(resultJson["cursorReset"]!.GetValue<bool>());
         Assert.Equal(2, resultJson["messages"]!.AsArray().Count);
-        Assert.Empty(Yawble.Core.Scripts.Language.BuiltInSchemas.EmailList.Validate(resultJson, Yawble.Core.Scripts.Language.BuiltInSchemas.Find));
     }
 
     [Fact]

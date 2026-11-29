@@ -110,7 +110,7 @@ test('embedded: yawble.ready, then yawble.nav once and again on every change', a
   expect(all[0]).toEqual({ type: 'yawble.ready', version: 1 });
   expect(all.filter((m) => m.type === 'yawble.ready')).toHaveLength(1);
   const nav = await lastNav(page);
-  expect(nav.places.map((p: any) => p.id)).toEqual(['newChat', 'concierge', 'teams', 'backlog', 'workflows', 'board', 'documents', 'monitor', 'scripts', 'logs']);
+  expect(nav.places.map((p: any) => p.id)).toEqual(['newChat', 'concierge', 'teams', 'goals', 'deliverables', 'backlog', 'board', 'documents', 'monitor', 'logs']);
   expect(nav.teams.map((t: any) => t.name)).toContain('payments');
   expect(nav.chats.map((c: any) => c.title)).toContain('Payments today');
   const before = (await got(page)).length;
@@ -181,9 +181,12 @@ test('embedded: theme messages set data-theme; the kept yawble.remoteTheme is ne
   await send(page, { type: 'yawble.theme', theme: 'dark' });
   await expect.poll(theme).toBe('dark');
   await send(page, { type: 'yawble.theme', theme: 'purple' });
-  // A message from the frame itself, not its parent: ignored.
-  await f.evaluate(() => window.postMessage({ type: 'yawble.theme', theme: 'light' }, location.origin));
-  await page.waitForTimeout(200);
+  // A message from the frame itself, not its parent: ignored. Resolved once a listener added after the app's has seen
+  // it, so the app's listener has had it (and the parent's 'purple' before it) by then.
+  await f.evaluate(() => new Promise<void>((done) => {
+    addEventListener('message', function seen(e) { if (e.source === window) { removeEventListener('message', seen); done(); } });
+    window.postMessage({ type: 'yawble.theme', theme: 'light' }, location.origin);
+  }));
   expect(await theme()).toBe('dark');
   // The counter is read before this check's own getItem (object literal order), so it counts the page's uses only.
   const kept = await f.evaluate(() => ({ use: (window as any).__remoteThemeUse, value: localStorage.getItem('yawble.remoteTheme') }));
@@ -206,7 +209,7 @@ for (const [w, h] of [[1280, 800], [375, 740]] as const) {
     await expect(page.locator('.app')).not.toHaveClass(/\bembed\b/);
     await expect(page.locator('[data-test=theme-toggle]')).toBeVisible();
     await expect(page.getByTestId('settings-gear')).toBeVisible();
-    // ?theme= alone (no embed=1) changes nothing: the light OS; the switch keeps the viewer's choice as before.
+    // ?theme= alone (no embed=1) changes nothing: the light OS; the switch keeps the viewer's choice.
     expect(await page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe('light');
     await page.locator('[data-test=theme-toggle]').click();
     await expect.poll(() => page.evaluate(() => localStorage.getItem('yawble.remoteTheme'))).toBe('dark');

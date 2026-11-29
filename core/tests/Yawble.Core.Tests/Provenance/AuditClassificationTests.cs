@@ -40,9 +40,10 @@ public class AuditClassificationTests
         "board.move",
         "board.restore",
         "bus.answer",
-        "bus.closeWorkflow",
-        "bus.nudgeWorkflow",
-        "bus.stopWorkflow",
+        "bus.closeDeliverable",
+        "goals.save", "goals.delete", "goals.assign",
+        "bus.nudgeDeliverable",
+        "bus.stopDeliverable",
         "bus.tellManager",
         "companion.decideAction",
         "companion.decidePairing",
@@ -63,6 +64,7 @@ public class AuditClassificationTests
         "docs.delete",
         "docs.folder",
         "docs.mkdir",
+        "docs.moveToBacklog",
         "docs.rename",
         "docs.upload",
         "docs.write",
@@ -126,6 +128,8 @@ public class AuditClassificationTests
         "ops.backupNow",
         "ops.restore",
         "ops.setKeepDaily",
+        "policy.addTeamFolder",
+        "policy.removeTeamFolder",
         "policy.removeTeamHost",
         "policy.saveGlobal",
         "policy.saveLoosen",
@@ -136,9 +140,14 @@ public class AuditClassificationTests
         "skills.delete",
         "skills.restore",
         "skills.save",
-        // The script library, schemas, Test run and script members.
-        "schemas.import", "schemas.save", "scripts.delete", "scripts.import", "scripts.memberAdd", "scripts.memberResetVariable", "scripts.memberUpdate",
-        "scripts.save", "scripts.testRun", "scripts.setSettings", "scripts.cancelRun",
+        // Scripts: a new one, a saved version, a restore, a run from the editor, a stop, its settings, a delete, a copy
+        // for another team, one made from a file, and the answer to a Manager's proposal.
+        "scripts.create", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop", "scripts.settings", "scripts.delete",
+        "scripts.copy", "scripts.import", "scripts.proposalAnswer",
+        // Settings > Scripts: whether a script's tell may go to another team, and how many script runs go at once.
+        "scripts.setAppSettings",
+        // The code concierge: a message to it (a turn that edits the working files), a stop, an undo, and its agent.
+        "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
         "tasks.approve",
         "tasks.cancel",
         "tasks.decline",
@@ -165,7 +174,7 @@ public class AuditClassificationTests
         "teams.setRepo",
         "teams.syncToBase",
         "teams.unarchive",
-        "teams.workflowExpiry",
+        "teams.deliverableExpiry",
         "terminal.openInteractive",
         "terminal.stop",
         "tools.checkAgain",
@@ -180,7 +189,12 @@ public class AuditClassificationTests
     };
 
     /// <summary>Quoted dotted strings in a dispatch switch that are not calls (hosts in a lookup).</summary>
-    private static readonly HashSet<string> NotCalls = new(StringComparer.Ordinal) { "api.nuget.org", "registry.npmjs.org" };
+    private static readonly HashSet<string> NotCalls = new(StringComparer.Ordinal)
+    {
+        "api.nuget.org", "registry.npmjs.org",
+        // What a script run asks of its own gateway (Scripts/ScriptBus.cs, ScriptCalls.cs): not calls a person or a client makes.
+        "run.start", "saved.set", "call.poll", "integration.call", "hostTask.run", "heavyWork.begin", "heavyWork.end",
+    };
 
     /// <summary>Every name the core's sources dispatch on: <c>"a.b" =&gt;</c> switch arms and <c>case "a.b":</c> labels.</summary>
     private static IReadOnlyList<string> DispatchedCalls()
@@ -218,8 +232,8 @@ public class AuditClassificationTests
     [InlineData("integrations.mcpImportScan")]
     [InlineData("integrations.mcpCheck")]
     [InlineData("agents.resolveModel")]
-    [InlineData("workflows.list")]
-    [InlineData("workflows.get")]
+    [InlineData("deliverables.list")]
+    [InlineData("deliverables.get")]
     public void TheScreensPollsAndLookups_AreNotAudited(string method)
     {
         var dir = Directory.CreateTempSubdirectory("yawble-audit-").FullName;

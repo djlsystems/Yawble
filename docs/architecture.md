@@ -48,7 +48,13 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   0700 folder (socket 0600) on macOS and Linux. No TCP.
 - **Frames.** `[u32 big-endian length][u8 kind][payload]`; kind 1 is JSON, kind 2 carries terminal bytes.
 - **Auth.** The shell starts the core with a 256-bit token in `YAWBLE_IPC_TOKEN`. The first request on every
-  connection must be `auth` with that token, or the core closes the connection.
+  connection must be `auth` with that token, or the core closes the connection. The core removes the variable from
+  its own environment as soon as it has read it, so no program it starts (a CLI integration, an MCP server, a host
+  task, a terminal) inherits the token.
+- **Requests.** The core runs the requests of a connection side by side and answers each when it is done; a reply
+  carries its request's id, so replies can come in another order than the requests. The calls of one terminal
+  (`terminal.*` with the same `channel`) take effect in the order sent. At most 32 requests of a connection run at
+  once; the next one is read when one of them is answered.
 - **Lifetime.** The core prints `YAWBLE-READY <address>` when it listens and exits when its stdin closes, so it never
   outlives the shell.
 - **One core per data folder.** First the core takes `<data>/core.lock` with FileShare.None (flock `LOCK_EX|LOCK_NB` on
@@ -80,10 +86,15 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   filters, sorts and prunes them all; a member's activity is one query across them. Retention is per log, in
   `app_meta` (`logs.retention.<log>`), applied by a daily sweep, which also forgets transcripts whose file is gone.
 - Secrets never go into the database or a log (see [Connections and integrations](connections-and-integrations.md)).
+- A team's environment values are in the database encrypted (`teams.env`: the names readable, each value sealed with
+  AES-256-GCM by `Teams/TeamEnvVault.cs`). The key is one entry in the credential store (`team-env.key`). Values found
+  unencrypted are encrypted at each start. Without the key a value reads as unset: no run gets it, and Team settings >
+  Environment asks for it again.
 - Host tasks (`core/src/Yawble.Core/Tasks/`): definitions, approvals and `host_task_runs`. How to set up a project's
   release and deploy jobs as host tasks: [Release and deploy host tasks](host-tasks-release.md).
 - Backups: a daily automatic copy and on-demand backups in `<data>/backups/`; restore is staged and applied at the
-  next start.
+  next start. A folder in the data folder that the app does not use is moved at start, whole and unchanged, to
+  `<data>/backups/unused-<name>-<date>-<time>` (`Storage/LeftoverDataFolder.cs`); nothing in it is deleted.
 
 The app folder (`%LOCALAPPDATA%\Yawble`, `~/Library/Application Support/Yawble`, `~/.local/share/yawble`) holds
 `data/` (database, credentials fallback, logs, transcripts, backups), `teams/` (team repositories, member clones,
@@ -98,14 +109,14 @@ homes and temp folders) and `grok-home/`.
 - **Runs.** A member with undelivered work joins the global run queue. The scheduler admits the oldest entry whenever
   fewer than `app.maxConcurrentAgents` sandboxes are open. Member runs, Manager runs and interactive terminal sessions
   all share that one limit, first come, first served across teams. One admission takes up to 16 deliveries of the
-  oldest workflow as one numbered batch.
+  oldest deliverable as one numbered batch.
 - **A run that cannot start.** When the host cannot get a run ready (the member's clone, the team's shared view), the
   agent never starts. The batch goes back to the member's queue and is tried again 20 seconds later, up to 3 tries in
   all. Nobody is told about a try; only the last failure is reported. Reading or fetching branches from a repository
   path on this computer is also tried again, up to 3 times, when only git's transport failed ("Could not read from
   remote repository").
 - **Tools.** Agents act on the bus through MCP tools (tell, progress, handback, blocked, needs_decision,
-  workflow_complete, status and more). Identity and causation come from the run, never from arguments. Members tell
+  deliverable_complete, status and more). Identity and causation come from the run, never from arguments. Members tell
   only their Manager; a chain of tells deeper than the limit is refused.
 - **Restart.** A run left open by a stopped core is recorded as interrupted and reported once; it is never re-run.
   Queued entries keep their order.
@@ -119,6 +130,10 @@ native library.
 - **Policy.** A global policy plus a per-member override. An override only tightens: hosts are intersected, timeouts
   and caps take the minimum, denials are a union, grants must lie inside the grantable roots. Only a separate
   **loosen** block widens, and saving it needs a confirmation that matches the exact list of what it loosens.
+  Two per-team lists are applied to every member of the team as the loosen block is: the team's network allow list
+  (`team_network_allows`) and the team's folder list (`team_folders`, read-only or read-write folders outside the
+  members' own; [folder-asks.md](folder-asks.md)). Each entry is checked against every member before it is written,
+  and a member hired later has both lists from its first run. A denial still wins over a team folder.
 - **Floor rules** nobody can loosen: no model-vendor API or sign-in host, no `*.yawble.internal`, no IP literals, no
   wildcard other than one domain allow (below), no grant that equals, contains or lies inside an implicit denial or the
   app folder.
@@ -132,6 +147,18 @@ native library.
   `com.apple.system.opendirectoryd.libinfo` (user and group lookups). SecurityServer serves only keychains whose files
   the run can read, and `~/Library/Keychains` is always denied (the invariants require it), so no login-keychain item
   reaches a run; the data-protection keychain service stays closed.
+- **Linux name lookups.** The sandbox binds `/run/systemd/resolve`, `/run/NetworkManager` and `/run/resolvconf`
+  read-only so that a symlinked `/etc/resolv.conf` resolves. A read-only bind does not stop a connect on a socket, and
+  with `hosts: ... resolve` in `nsswitch.conf` a lookup asks systemd-resolved over its socket, which answers from the
+  host without the gateway seeing it. The system bus, Avahi's socket and nscd's socket are the same kind of path.
+  Every such path that is on the host is an implicit denial in every Linux request (`LinuxResolverMasks`), which the
+  sandbox turns into a mask: an empty tmpfs over a folder, `/dev/null` over a file. With `/etc/nsswitch.conf` masked,
+  glibc uses its built-in `hosts: dns files` and loads no lookup module; with `/etc/resolv.conf` masked it asks
+  `127.0.0.1:53`, the sandbox's own loopback. Plain DNS to any nameserver is closed by the proxy-only firewall, and the
+  guardrail check proves it. One cost: with `nsswitch.conf` empty, users are looked up in `/etc/passwd` only, so a user
+  who exists only in sssd or LDAP has no passwd entry inside (`id -un` prints the number). The launcher writes no
+  passwd file: the request can only grant a host path at its own place or mask it, and `passwd: sss` would reopen a
+  host route through sssd's socket. `HOME` is set, git takes its identity from config, and nothing inside logs in.
 - **macOS run temp folder.** Each macOS run gets its own folder, `<DARWIN_USER_TEMP_DIR>yr-<8 hex>` (the hex is from
   the SHA-256 of the run id). It is granted read-write to that run only, which also lets a Unix socket bind in it.
   `TMPDIR` points at it and `TMPPREFIX` is `<folder>/zsh`; `CLAUDE_CODE_TMPDIR` stays the member's `tmp/`. The point is
@@ -174,7 +201,29 @@ gate fails because the check could no longer tell the difference.
 
 ## Gateway, credentials and bridge
 
-No model credential ever enters a sandbox.
+A run uses the person's own sign-in to its CLI on this computer. For most runs the gateway holds it and the sandbox
+gets only the run token; two cases place the sign-in itself inside the sandbox.
+
+- **Where a sign-in is.** The launcher picks one credential mode per run (`SandboxLauncher.ModeFor`):
+  - **Held by the gateway, nothing inside:** Claude Code, Grok, GitHub Copilot, and Codex on a headless run (a member's
+    ordinary run). The sandbox gets the run token in the CLI's credential variable or a placeholder file (Codex: an
+    `auth.json` whose tokens are the run token; Grok: a command that prints it). The gateway reads the person's
+    sign-in on the host at each model request and puts it on the request. No sign-in file is granted.
+  - **Codex in a terminal session (interactive):** Codex's terminal UI needs an HTTPS backend, which the gateway's
+    plain-HTTP host is not. The person's `~/.codex/auth.json` is copied into the member's `home/.codex/` before the
+    session, and Codex talks to OpenAI's hosts by `CONNECT`. The copy holds the real access and refresh tokens and the
+    agent can read it. After the session a copy the CLI refreshed is written back over the host's file; the copy
+    itself stays in the member's folder until the member's next headless run writes its placeholder over it. A session
+    that starts from a sign-in more than 7 days old (one the CLI may refresh) holds a lease until it ends, and other
+    Codex sessions wait for it, so two never refresh the same token (`SignInCopy`).
+  - **Antigravity (Windows):** its sign-in is in Windows Credential Manager, which a sandbox cannot read. The launcher
+    reads the entry at each launch and writes it to the member's `home/.gemini/antigravity-cli/antigravity-oauth-token`,
+    where the CLI reads it. It holds the real tokens, the agent can read it, and it is not removed after the run. On
+    Linux and macOS Antigravity and GitHub Copilot keep the sign-in in the system keychain and their runs are refused.
+  - The compiler also knows host sign-in modes for Claude Code and Grok (the host's `.credentials.json` or `auth.json`
+    granted read-only as that one file, never its folder: a folder grant would also show files the host writes during
+    the run) and for GitHub Copilot (the token in `COPILOT_GITHUB_TOKEN`). The app's wiring (`HostSignInModes`) never
+    selects them.
 
 - **Per-run gateway.** Each run gets its own gateway on `127.0.0.1:<ephemeral>`, handed to the sandbox as its only
   network proxy, and a random run token (`YAWBLE_RUN_TOKEN`, also every CLI's credential placeholder). The token
@@ -220,6 +269,38 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
 - After a run, a CLI credential file that is not the expected placeholder for that run is deleted and recorded as a
   guardrail event.
 - Credential failures come from the gateway log, not the exit code, so the card shows the real reason.
+
+## Scripts
+
+- **On disk.** A script is `data/scripts/<team id>/<key>/`, a git repository the core alone makes and uses (no
+  remote). The working files are what the editor writes; a Save is a commit whose author is the saver (`person`,
+  `cloud`), and `scripts.saved_commit` is the version a trigger or a tell runs. The `scripts` table is an index of
+  the folders; `script_runs`, `script_saved` and `script_tells` hold the runs with the last 256 KB of their output,
+  the saved values, and each run's waiting tells.
+- **A run is a launch.** `ScriptRunner` exports the version, and `ScriptLaunch` rides the launcher's probe path: the
+  script member's own layout, effective policy, gateway, run token and compiled request, with only the command line
+  swapped for `node <main>` on a copy of the files in the member's workspace (`.yawble-script/<run key>/`, removed
+  after the run). The `yawble` module is copied to `node_modules/yawble` beside them. The launch has its own wall
+  clock (30 days) in place of the agents' limit, and no idle watchdog.
+- **The module's calls.** The module posts JSON-RPC to `bus.yawble.internal/mcp` through the run's proxy with the run
+  token; `ScriptBus` is that run's bus endpoint. Who is calling is the run, never an argument. A call that waits (a
+  tell with `wait`) is answered `pending` and polled, so no request stays open.
+- **The bus's seams.** A script's member is a member of kind `script`. The bus hands a trigger's fire aimed at one
+  to the script runner (`IScriptMemberHost`), and `ScriptDispatchRunner` hands it a tell to one
+  (`IScriptMemberRuns`); every other member's run goes to the sandbox launcher.
+- **The code concierge.** A script's chat with an agent (`ScriptCodeConcierge`, `scripts.code*`). A turn is one
+  headless launch through the same launcher, as the member `s-<script id>` of the Concierge's pseudo-team
+  `_concierge`, under the Concierge's policy, with no bus run and no tools (`bus.yawble.internal` answers 404). The run
+  is never granted the script's folder, which lies under `data/` and is denied to every run. Before a turn the core
+  copies the working files (no `.git`, no links) into that member's own `repo/` folder, the run's working directory,
+  and writes the `scripts` skill and the last designer run's output into its `home/code-concierge/`. After the run,
+  `ScriptWorkingCopy.Apply` compares the copy with the files as they were given and writes only the differences into
+  the script through `ScriptFolders`' path rules (inside the folder, no `.git`, no link, 1 MB a file, 500 files; a folder is listed and copied whole, and refused past 20,000 files and folders together); what
+  the rules refuse is left out and named in the chat. The working files as they were just before a turn's changes
+  landed are kept in `data/scripts/.code/<team id>/<key>/undo`, outside the script's repository, for Undo of the
+  latest turn; Undo is refused once `scripts.saved_commit` has moved. While a turn runs, the calls that change the
+  script's files are refused. The chat is `script_code_messages`, deleted with its script; the picked agent is
+  `scripts.code_agent`. The turn streams as `scripts.codeTurn` pushes.
 
 ## Team repositories and git
 

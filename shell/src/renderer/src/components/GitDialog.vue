@@ -193,7 +193,7 @@ async function openRange(kind: CountKind, branch?: string, source: string = kind
   }
 }
 
-// ---- Merge to <base>… reads git.mergePreview first; Merge is offered under it (an older core: no preview, as before).
+// ---- Merge to <base>… reads git.mergePreview first; Merge is offered under it (an older core: no preview).
 const preview = ref<{ data: MergePreview | null; error: string | null } | null>(null);
 const previewView = computed(() => (preview.value?.data ? mergePreviewView(preview.value.data) : null));
 function startMerge() {
@@ -246,8 +246,8 @@ async function askTeam() {
   busy.value = 'ask';
   error.value = null;
   try {
-    const r = await api.call<{ seq: number; workflow: number }>('git.askTeam', which());
-    result.value = { outcome: 'asked', message: `Told the Manager to bring ${status.value?.teamBranch} current (workflow ${r.workflow}).`, changed: false, sha: null, files: null, status: null };
+    const r = await api.call<{ seq: number; deliverable: number }>('git.askTeam', which());
+    result.value = { outcome: 'asked', message: `Told the Manager to bring ${status.value?.teamBranch} current (deliverable ${r.deliverable}).`, changed: false, sha: null, files: null, status: null };
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -261,7 +261,7 @@ async function askTeam() {
 // confirmed. A stale answer (the branches changed since the plan) is shown and planned again.
 interface DeleteTarget { branch: string; remote: boolean; unmerged: boolean; mergeUnknown?: boolean }
 // Beside the plan, git.deletePreview lists the branch's commits not in the base, each "already in main" or "work of
-// its own", so the person sees what is lost (an older core: the plan alone, as before).
+// its own", so the person sees what is lost (an older core: the plan alone).
 const deleting = ref<(DeleteTarget & {
   unmergedOk: boolean; plan: GitDeletePlan | null; note: string | null; error: string | null;
   preview: DeletePreview | null; previewError: string | null;
@@ -460,6 +460,7 @@ onMounted(() => { void loadChoices(); void load(); });
         <button v-if="canMerge && !confirming" class="primary" data-test="git-merge" :disabled="!!busy" @click="startMerge">Merge to {{ status.baseBranch }}…</button>
         <span v-if="confirming" class="confirm" data-test="git-merge-confirm">
           Merge {{ status.teamBranch }} into {{ status.baseBranch }}<template v-if="status.origin"> and push {{ status.baseBranch }} to origin</template>?
+          <span v-if="status.origin" class="muted" data-test="git-merge-tidies">The team's merged branches are then deleted on origin; they stay on this computer.</span>
           <button class="primary" data-test="git-merge-yes" :disabled="!!busy || (!!preview && !preview.data && !preview.error) || (!!previewView && !previewView.canMerge)"
             @click="act('git.merge', 'merge')"><BusyLabel :busy="busy === 'merge'" text="Merging…">Merge</BusyLabel></button>
           <button data-test="git-merge-cancel" @click="cancelMerge">Cancel</button>

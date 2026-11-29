@@ -253,7 +253,7 @@ describe('New team: role picker and who the Manager may hire', () => {
     expect(of('teams.create')[0].params.hireList).toEqual([]);
   });
 
-  it('an older core without roles: no role picker, members sent as before', async () => {
+  it('an older core without roles: no role picker, members sent without a role', async () => {
     const { w, of } = await dialog({ 'roles.list': () => { throw new Error('unknown method'); } });
     await w.get('[data-test=add-member-row]').trigger('click');
     await flushPromises();
@@ -271,9 +271,9 @@ describe('Team settings > Hiring', () => {
   function api(list: TeamHireRow[] | null) {
     let rows = list;
     return fakeApi({
-      'teams.quiet': () => ({ quiet: true, working: [], openWorkflows: [] }), 'teams.env': () => ({}), 'teams.agents': () => [],
+      'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [],
       'teams.push': () => ({ on: false, origin: null }), 'teams.approvals': () => [], 'teams.syncToBase': () => ({ on: true, note: null }),
-      'teams.repos': () => ({ main: null, extras: [] }), 'teams.workflowExpiry': () => ({ days: 3 }),
+      'teams.repos': () => ({ main: null, extras: [] }), 'teams.deliverableExpiry': () => ({ days: 3 }),
       'integrations.list': () => ({ integrations: [] }), 'integrations.mcpList': () => [], 'integrations.apiList': () => [],
       'agentProfiles.list': () => [], 'agents.models': models, 'roles.list': () => ROLES,
       'teams.hireList': () => { if (!rows) throw new Error('unknown method teams.hireList'); return rows; },

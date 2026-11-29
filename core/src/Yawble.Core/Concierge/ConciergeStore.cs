@@ -12,9 +12,9 @@ public sealed record ConciergeMessageRow(
     long Id, string ConversationId, string Role, string Text, string At, string? State, string? Error,
     IReadOnlyList<ConciergeToolUse> Tools, string? Cli, string? RunKey, string? Team = null, string? Kind = null, long? Seq = null);
 
-/// <summary>A follow-up the Concierge keeps in a conversation: a workflow it dispatched, or a whole team (0013).</summary>
+/// <summary>A follow-up the Concierge keeps in a conversation: a deliverable it dispatched, or a whole team (0013).</summary>
 public sealed record WatchRow(
-    long Id, string ConversationId, string Team, long? Workflow, string What, bool FollowUp, long SinceSeq,
+    long Id, string ConversationId, string Team, long? Deliverable, string What, bool FollowUp, long SinceSeq,
     string CreatedAt, string ExpiresAt, string State, string? EndedAt);
 
 /// <summary>The Concierge's conversations, their messages, its notes (0012_concierge.sql) and its watches (0013).</summary>
@@ -46,25 +46,60 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
 
     public void SetCli(string id, string cli) => Exec("UPDATE concierge_conversations SET cli = $c WHERE id = $id;", ("$c", cli), ("$id", id));
 
+    /// <summary>Deletes a conversation with its messages and watches: all of them, or none.</summary>
     public bool Delete(string id)
     {
-        Exec("DELETE FROM concierge_watches WHERE conversation_id = $id;", ("$id", id));
-        Exec("DELETE FROM concierge_messages WHERE conversation_id = $id;", ("$id", id));
-        return Exec("DELETE FROM concierge_conversations WHERE id = $id;", ("$id", id)) > 0;
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        var deleted = 0;
+        foreach (var sql in new[]
+                 {
+                     "DELETE FROM concierge_watches WHERE conversation_id = $id;",
+                     "DELETE FROM concierge_messages WHERE conversation_id = $id;",
+                     "DELETE FROM concierge_conversations WHERE id = $id;",
+                 })
+        {
+            using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("$id", id);
+            deleted = cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+        return deleted > 0;
     }
 
     public long AddMessage(string conversationId, string role, string text, string? state = null, string? error = null,
         IReadOnlyList<ConciergeToolUse>? tools = null, string? cli = null, string? runKey = null)
     {
+        // The message and its conversation's "last updated" time are written together: both, or neither.
         var now = Now();
-        Exec("UPDATE concierge_conversations SET updated_at = $now WHERE id = $id;", ("$now", now), ("$id", conversationId));
-        return Scalar("""
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        using (var touch = c.CreateCommand())
+        {
+            touch.Transaction = tx;
+            touch.CommandText = "UPDATE concierge_conversations SET updated_at = $now WHERE id = $id;";
+            touch.Parameters.AddWithValue("$now", now);
+            touch.Parameters.AddWithValue("$id", conversationId);
+            touch.ExecuteNonQuery();
+        }
+        using var add = c.CreateCommand();
+        add.Transaction = tx;
+        add.CommandText = """
             INSERT INTO concierge_messages (conversation_id, role, text, at, state, error, tools, cli, run_key)
             VALUES ($c, $r, $t, $at, $s, $e, $tools, $cli, $rk) RETURNING id;
-            """,
-            ("$c", conversationId), ("$r", role), ("$t", text), ("$at", now), ("$s", (object?)state ?? DBNull.Value),
-            ("$e", (object?)error ?? DBNull.Value), ("$tools", JsonSerializer.Serialize(tools ?? [], Json)),
-            ("$cli", (object?)cli ?? DBNull.Value), ("$rk", (object?)runKey ?? DBNull.Value));
+            """;
+        foreach (var (n, v) in new (string, object)[]
+                 {
+                     ("$c", conversationId), ("$r", role), ("$t", text), ("$at", now), ("$s", (object?)state ?? DBNull.Value),
+                     ("$e", (object?)error ?? DBNull.Value), ("$tools", JsonSerializer.Serialize(tools ?? [], Json)),
+                     ("$cli", (object?)cli ?? DBNull.Value), ("$rk", (object?)runKey ?? DBNull.Value),
+                 })
+            add.Parameters.AddWithValue(n, v);
+        var id = Convert.ToInt64(add.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        tx.Commit();
+        return id;
     }
 
     public IReadOnlyList<ConciergeMessageRow> Messages(string conversationId)
@@ -105,12 +140,12 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
 
     // ---------------------------------------------------------------- watches
 
-    public WatchRow AddWatch(string conversationId, string team, long? workflow, string what, bool followUp, long sinceSeq, DateTimeOffset expires) =>
+    public WatchRow AddWatch(string conversationId, string team, long? deliverable, string what, bool followUp, long sinceSeq, DateTimeOffset expires) =>
         Watches("WHERE id = $id", ("$id", Scalar("""
-            INSERT INTO concierge_watches (conversation_id, team, workflow, what, follow_up, since_seq, created_at, expires_at, state)
+            INSERT INTO concierge_watches (conversation_id, team, deliverable, what, follow_up, since_seq, created_at, expires_at, state)
             VALUES ($c, $team, $wf, $what, $fu, $since, $now, $exp, 'active') RETURNING id;
             """,
-            ("$c", conversationId), ("$team", team), ("$wf", (object?)workflow ?? DBNull.Value), ("$what", what), ("$fu", followUp ? 1 : 0),
+            ("$c", conversationId), ("$team", team), ("$wf", (object?)deliverable ?? DBNull.Value), ("$what", what), ("$fu", followUp ? 1 : 0),
             ("$since", sinceSeq), ("$now", Now()), ("$exp", expires.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))))).Single();
 
     public WatchRow? Watch(long id) => Watches("WHERE id = $id", ("$id", id)).SingleOrDefault();
@@ -134,7 +169,7 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
     {
         using var c = Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT id, conversation_id, team, workflow, what, follow_up, since_seq, created_at, expires_at, state, ended_at FROM concierge_watches {where};";
+        cmd.CommandText = $"SELECT id, conversation_id, team, deliverable, what, follow_up, since_seq, created_at, expires_at, state, ended_at FROM concierge_watches {where};";
         foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
         using var r = cmd.ExecuteReader();
         var list = new List<WatchRow>();
@@ -173,8 +208,7 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
 
     private SqliteConnection Open()
     {
-        var c = new SqliteConnection(connectionString);
-        c.Open();
+        var c = Storage.Db.Open(connectionString);
         return c;
     }
 

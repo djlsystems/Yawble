@@ -1,479 +1,511 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
-using Yawble.Core.Scripts.Language;
-using Yawble.Core.Scripts.Library;
-using Yawble.Core.Scripts.Running;
+using Yawble.Core.Scripts;
+using Yawble.Core.Teams;
 
 namespace Yawble.Core.Ui;
 
 /// <summary>
-/// The script library, schemas, script runs and script members over IPC (UiRpc hands every "scripts." and "schemas."
-/// method here). The names and shapes are in the team documents' scripts-rpc.md. A Visitor (Cloud Link, read-only) may call
-/// only the reads (<see cref="Reads"/>, listed in Link.RemoteAccess); everything else is refused there for a Visitor.
+/// Scripts over IPC (UiRpc hands every "scripts." method here): the list, a script's files, Save and its versions,
+/// runs and their output, the starters a new script is made from, a copy for another team, and a script as one file
+/// (export, import), and the script's chat with its code concierge. A script is changed, saved, run, stopped, copied, exported and imported only by the person (the
+/// window, or a full-access Cloud Link viewer): never by an agent, a trigger, or the Concierge or a paired program by
+/// itself. A Visitor may call the other reads. The Concierge's and a paired program's script tools call
+/// <see cref="WithThePersonsYes"/> for the person, each call after the person's yes to it.
 /// </summary>
-public sealed class ScriptsRpc(BusEngine bus, ScriptLibrary library, ScriptRunStore store, ScriptRunner runner)
+public sealed class ScriptsRpc
 {
     public static readonly string[] Reads =
-    [
-        "scripts.list", "scripts.get", "scripts.check", "scripts.versions", "scripts.export", "scripts.runs", "scripts.run",
-        "scripts.memberGet", "scripts.memberState", "scripts.memberFiles", "scripts.catalog", "scripts.useRealNames", "scripts.settings",
-        "schemas.list", "schemas.get", "schemas.check", "schemas.versions", "schemas.export", "schemas.usage",
-    ];
+        ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet", "scripts.starters", "scripts.export", "scripts.proposals",
+            "scripts.codeChat", "scripts.appSettings"];
 
     public static readonly string[] Changes =
     [
-        "scripts.save", "scripts.import", "scripts.delete", "scripts.testRun", "scripts.memberAdd", "scripts.memberUpdate", "scripts.memberResetVariable",
-        "scripts.setSettings", "scripts.cancelRun",
-        "schemas.save", "schemas.import",
+        "scripts.create", "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.save", "scripts.restore", "scripts.run", "scripts.stop",
+        "scripts.settings", "scripts.delete", "scripts.newFolder", "scripts.copy", "scripts.import", "scripts.proposalAnswer",
+        "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent", "scripts.setAppSettings",
     ];
 
-    public static bool Handles(string method) =>
-        method.StartsWith("scripts.", StringComparison.Ordinal) || method.StartsWith("schemas.", StringComparison.Ordinal);
+    /// <summary>Calls that change a script's working files: refused while a turn of its code concierge runs (the files are the turn's).</summary>
+    private static readonly string[] FileChanges = ["scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.newFolder", "scripts.restore"];
+
+    /// <summary>What a script exported as one file says it is (<c>yawbleScript</c> in the file).</summary>
+    public const int FileFormat = 1;
+
+    public const string OutputEvent = "scripts.output";
+    public const string RunEvent = "scripts.runChanged";
+    public const string ProposalsEvent = "scripts.proposalsChanged";
+    /// <summary>A script's working files changed, whoever changed them: { id, path, hash } (path and hash null when more than one file may have).</summary>
+    public const string FilesEvent = "scripts.filesChanged";
+    /// <summary>The code scripts.write is refused with when the file is not as the caller's baseHash says.</summary>
+    public const string ChangedCode = "changed";
+
+    public static bool Handles(string method) => method.StartsWith("scripts.", StringComparison.Ordinal);
+
+    /// <summary>Whether a member is a script's member (its tile on the team's page is the script's).</summary>
+    public bool IsScriptMember(long memberId) => _store.IsScriptMember(memberId);
+
+    private readonly BusEngine _bus;
+    private readonly ScriptStore _store;
+    private readonly ScriptFolders _folders;
+    private readonly ScriptRunner _runner;
+    private readonly Func<string, string, bool> _teamHasIntegration;
+    private readonly ScriptProposals? _proposals;
+    private readonly ScriptTools? _tools;
+    private readonly AppEvents? _events;
+
+    /// <summary>The code concierge (a script's chat with an agent that edits its working files); null: not in this core.</summary>
+    public ScriptCodeConcierge? Code { get; set; }
+
+    /// <param name="teamHasIntegration">Whether a team (by name) has an integration of a name: a Save refuses one it lacks.</param>
+    public ScriptsRpc(BusEngine bus, ScriptStore store, ScriptFolders folders, ScriptRunner runner, AppEvents? events, Func<string, string, bool> teamHasIntegration)
+        : this(bus, store, folders, runner, events, null, null, teamHasIntegration) { }
+
+    /// <param name="proposals">The Managers' proposals of scripts; null: there are none to answer.</param>
+    public ScriptsRpc(BusEngine bus, ScriptStore store, ScriptFolders folders, ScriptRunner runner, AppEvents? events, ScriptProposals? proposals, ScriptTools? tools,
+        Func<string, string, bool> teamHasIntegration)
+    {
+        _proposals = proposals;
+        _tools = tools;
+        _events = events;
+        if (tools is not null && events is not null) tools.Proposed += _ => events.Publish(ProposalsEvent, null);
+        _bus = bus;
+        _store = store;
+        _folders = folders;
+        _runner = runner;
+        _teamHasIntegration = teamHasIntegration;
+        // An open editor hears of every change to its script's working files (the Concierge's, a code concierge turn's, another window's).
+        if (events is not null)
+            folders.WorkingFilesChanged += (teamId, key, path, hash) =>
+            {
+                if (_store.Find(teamId, key) is { } s) events.Publish(FilesEvent, new JsonObject { ["id"] = s.Id, ["path"] = path, ["hash"] = hash });
+            };
+        if (events is not null)
+        {
+            runner.Output += (runId, text) => events.Publish(OutputEvent, new JsonObject { ["runId"] = runId, ["text"] = text });
+            runner.RunChanged += runId => events.Publish(RunEvent, _store.Run(runId) is { } run ? RunJson(run, withLog: false) : new JsonObject { ["id"] = runId });
+        }
+    }
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
         try
         {
+            if (Changes.Contains(method) || method == "scripts.export") PersonOnly(method);
+            if (FileChanges.Contains(method) && Code?.IsWorking(Long(p, "id")) == true)
+                throw new ScriptProblem("the code concierge is working on this script: wait for it, or stop it");
             return method switch
             {
-                "scripts.list" => new JsonArray(library.Scripts().Select(s => (JsonNode?)Summary(s)).ToArray()),
-                "scripts.get" => Version(library.Get(ScriptOf(p), OptInt(p, "version"))),
-                "scripts.save" => Saved(library.Save(DocumentText(p, "document"))),
-                "scripts.check" => library.Check(DocumentText(p, "document")),
-                "scripts.versions" => new JsonArray(library.Versions(ScriptOf(p)).Select(v => (JsonNode?)new JsonObject
-                    { ["version"] = v.Version, ["ok"] = v.Ok, ["createdAt"] = v.CreatedAt }).ToArray()),
-                "scripts.export" => File(library.Export(ScriptOf(p), OptInt(p, "version"))),
-                "scripts.import" => Saved(library.Import(Str(p, "json"))),
-                "scripts.delete" => Deleted(ScriptOf(p)),
-                "scripts.catalog" => await CatalogAsync(OptLong(p, "teamId"), ct),
-                "scripts.settings" => ScriptAppSettings(),
-                "scripts.setSettings" => SetScriptAppSettings(p),
-                "scripts.cancelRun" => new JsonObject { ["cancelled"] = runner.CancelWaiting(Long(p, "id")) },
-                "scripts.useRealNames" => RealNames(p),
+                "scripts.list" => new JsonArray([.. _store.List(OptLong(p, "teamId")).Select(s => (JsonNode?)ScriptJson(s))]),
+                "scripts.get" => await GetAsync(Script(p), ct),
+                "scripts.read" => Read(Script(p), Str(p, "path")),
+                "scripts.history" => new JsonArray([.. (await _folders.HistoryAsync(Script(p).TeamId, Script(p).Key, 100, ct)).Select(v => (JsonNode?)new JsonObject
+                    { ["commit"] = v.Commit, ["at"] = v.At, ["saverKind"] = v.SaverKind, ["who"] = v.Who, ["summary"] = v.Summary })]),
+                "scripts.runs" => new JsonArray([.. _store.Runs(OptLong(p, "id"), (int)Math.Clamp(OptLong(p, "limit") ?? 50, 1, 500)).Select(r => (JsonNode?)RunJson(r, withLog: false))]),
+                "scripts.runGet" => RunJson(_store.Run(Long(p, "runId")) ?? throw new RpcException("not_found", "there is no such run"), withLog: true),
+                "scripts.starters" => new JsonArray([.. ScriptStarters.All.Select(s => (JsonNode?)new JsonObject { ["id"] = s.Id, ["name"] = s.Name, ["description"] = s.Description })]),
+                "scripts.export" => await ExportAsync(Script(p), ct),
 
-                "schemas.list" => new JsonArray(library.Schemas().Select(s => (JsonNode?)new JsonObject
-                    { ["name"] = s.Name, ["description"] = s.Description, ["latestVersion"] = s.LatestVersion, ["builtIn"] = s.BuiltIn, ["updatedAt"] = s.UpdatedAt }).ToArray()),
-                "schemas.get" => Schema(library.GetSchema(Str(p, "name"), OptInt(p, "version"))),
-                "schemas.save" => SchemaSaved(library.SaveSchema(Str(p, "name"), OptStr(p, "description"), DocumentText(p, "schema"))),
-                "schemas.check" => SchemaCheck(library.CheckSchema(Str(p, "name"), DocumentText(p, "schema"))),
-                "schemas.versions" => new JsonArray(library.SchemaVersions(Str(p, "name")).Select(v => (JsonNode?)new JsonObject
-                    { ["version"] = v.Version, ["createdAt"] = v.CreatedAt }).ToArray()),
-                "schemas.export" => File(library.ExportSchema(Str(p, "name"), OptInt(p, "version"))),
-                "schemas.import" => SchemaSaved(library.ImportSchema(Str(p, "json"))),
-                "schemas.usage" => Usage(Str(p, "name")),
-
-                "scripts.testRun" => TestRun(await runner.TestRunAsync(new ScriptTestRun(ScriptOf(p), OptInt(p, "version"), p?["input"]?.DeepClone(),
-                    OptObject(p, "settings"), OptObject(p, "bindings"), Long(p, "teamId"), p?["dryRun"] is JsonValue d && d.TryGetValue<bool>(out var dry) ? dry : true,
-                    OptObject(p, "tellReplies")), ct)),
-                "scripts.runs" => new JsonArray(store.RecentRuns(OptLong(p, "teamId"), OptLong(p, "memberId"), (int)(OptLong(p, "limit") ?? 100))
-                    .Select(r => (JsonNode?)Run(r)).ToArray()),
-                "scripts.run" => RunInFull(Long(p, "id")),
-
-                "scripts.memberAdd" => await MemberAddAsync(p, ct),
-                "scripts.memberUpdate" => MemberUpdate(p),
-                "scripts.memberGet" => Member(MemberOf(p)),
-                "scripts.memberState" => State(MemberOf(p).MemberId),
-                "scripts.memberFiles" => Files(MemberOf(p).MemberId, (int)Math.Clamp(OptLong(p, "lines") ?? 30, 1, 200)),
-                "scripts.memberResetVariable" => new JsonObject { ["reset"] = store.ResetVariable(MemberOf(p).MemberId, Str(p, "name")) },
-                _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
+                "scripts.create" => await CreateAsync(p, ct),
+                "scripts.write" => Write(Script(p), Str(p, "path"), p?["text"]?.GetValue<string>() ?? "", p?["baseHash"] is JsonValue b && b.TryGetValue<string>(out var seen) ? seen : null),
+                "scripts.renameFile" => Changed(s => _folders.Rename(s.TeamId, s.Key, Str(p, "path"), Str(p, "to")), p),
+                "scripts.deleteFile" => Changed(s => _folders.DeleteFile(s.TeamId, s.Key, Str(p, "path")), p),
+                "scripts.save" => await SaveAsync(Script(p), ct),
+                "scripts.restore" => await RestoreAsync(Script(p), Str(p, "commit"), ct),
+                "scripts.run" => Run(Script(p), p),
+                "scripts.stop" => new JsonObject { ["stopped"] = _runner.Stop(Long(p, "runId")) },
+                "scripts.settings" => Settings(Script(p), p),
+                "scripts.delete" => await DeleteAsync(Script(p), ct),
+                "scripts.newFolder" => Changed(s => _folders.MakeFolder(s.TeamId, s.Key, Str(p, "path")), p),
+                "scripts.copy" => await CopyAsync(Script(p), Long(p, "teamId"), ct),
+                "scripts.import" => await ImportAsync(p, ct),
+                "scripts.proposals" => new JsonArray([.. (_proposals?.Open() ?? []).Select(x => (JsonNode?)ProposalJson(x))]),
+                "scripts.proposalAnswer" => await AnswerProposalAsync(Long(p, "id"), Str(p, "answer"), ct),
+                "scripts.codeChat" => await TheCode.ChatAsync(Script(p), ct),
+                "scripts.codeSend" => await TheCode.SendAsync(Script(p), Str(p, "text"), OptStr(p, "cli") is { Length: > 0 } cli ? cli : null, ct),
+                "scripts.codeStop" => new JsonObject { ["stopped"] = TheCode.Stop(Long(p, "id")) },
+                "scripts.codeUndo" => TheCode.Undo(Script(p)),
+                "scripts.codeAgent" => TheCode.SetAgent(Script(p), Str(p, "cli")),
+                "scripts.appSettings" => AppSettings(),
+                "scripts.setAppSettings" => SetAppSettings(p),
+                _ => throw new RpcException("unknown_method", $"there is no method {method}"),
             };
         }
-        catch (ScriptLibraryException e)
-        {
-            throw new RpcException(e.Code is "schema_breaks" or "not_found" or "read_only" or "in_use" ? e.Code : "bad_script", e.Message);
-        }
-        catch (ScriptRunRefused e)
-        {
-            throw new RpcException(e.Code, e.Message);
-        }
-        catch (BusRefusal e)
-        {
-            throw new RpcException(e.Code, e.Message);
-        }
+        catch (ScriptProblem e) { throw new RpcException("refused", e.Message); }
+        catch (BusRefusal e) { throw new RpcException(e.Code, e.Message); }
+        catch (GitException e) { throw new RpcException("failed", e.Message); }
+        catch (ArgumentException e) { throw new RpcException("refused", e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new RpcException("failed", e.Message); }
     }
 
-    private JsonObject Deleted(long scriptId)
-    {
-        library.Delete(scriptId);
-        return new JsonObject { ["deleted"] = true };
-    }
+    private ScriptCodeConcierge TheCode => Code ?? throw new RpcException("unavailable", "the code concierge is not available in this core");
 
-    // ------------------------------------------------------------------ script members
-
-    private async Task<JsonNode?> MemberAddAsync(JsonObject? p, CancellationToken ct)
-    {
-        var teamId = Long(p, "teamId");
-        var scriptId = ScriptOf(p);
-        var version = OptInt(p, "version");
-        var settings = OptObject(p, "settings") ?? [];
-        var bindings = OptObject(p, "bindings") ?? [];
-        var timeout = OptInt(p, "timeoutMinutes");
-        var maxTells = OptInt(p, "maxTells");
-        CheckMember(scriptId, version, settings, bindings, timeout, teamId, maxTells);
-        var row = await bus.AddScriptMemberAsync(teamId, Str(p, "name"), ct);
-        try
-        {
-            store.SetScriptMember(row.Id, scriptId, version, settings, bindings, timeout, maxTells);
-        }
-        catch
-        {
-            await bus.RemoveMemberAsync(row.Id, ct);
-            throw;
-        }
-        return Member(store.Member(row.Id)!);
-    }
-
-    private JsonNode? MemberUpdate(JsonObject? p)
-    {
-        var member = MemberOf(p);
-        var version = p is not null && p.ContainsKey("version") ? OptInt(p, "version") : member.Version;
-        var settings = p is not null && p.ContainsKey("settings") ? OptObject(p, "settings") ?? [] : member.Settings;
-        var bindings = p is not null && p.ContainsKey("bindings") ? OptObject(p, "bindings") ?? [] : member.Bindings;
-        var timeout = p is not null && p.ContainsKey("timeoutMinutes") ? OptInt(p, "timeoutMinutes") : member.TimeoutMinutes;
-        var maxTells = p is not null && p.ContainsKey("maxTells") ? OptInt(p, "maxTells") : member.MaxTells;
-        CheckMember(member.ScriptId, version, settings, bindings, timeout, member.TeamId, maxTells);
-        store.SetScriptMember(member.MemberId, member.ScriptId, version, settings, bindings, timeout, maxTells);
-        return Member(store.Member(member.MemberId)!);
-    }
+    /// <summary>What a script tool of the Concierge or of a paired program calls once the person said yes to that exact call (Scripts/ScriptChatTools.cs).</summary>
+    public static readonly string[] WithThePersonsYes = ["scripts.create", "scripts.save", "scripts.settings"];
 
     /// <summary>
-    /// A member runs only a version that passes its check; its settings and bindings must fit the script, and each integration it uses (the
-    /// one the steps name, or the member's override) must be turned on for its team (an override also of the same kind).
+    /// The person at the window or a full Cloud Link viewer: never an agent, a trigger, or the Concierge or a paired program
+    /// by itself. A call of <see cref="WithThePersonsYes"/> by the Concierge or a paired program passes when it carries the
+    /// person's yes to it (the actor's ApprovedBy).
     /// </summary>
-    private void CheckMember(long scriptId, int? version, JsonObject settings, JsonObject bindings, int? timeout, long teamId, int? maxTells = null)
-    {
-        if (timeout is < 1 or > 24 * 60) throw new RpcException("bad_script", "timeoutMinutes is 1 to 1440");
-        if (maxTells is < 0 or > ScriptTell.MaxTellsLimit) throw new RpcException("bad_script", $"maxTells is 0 to {ScriptTell.MaxTellsLimit}");
-        var runs = version ?? library.RunnableVersion(scriptId)
-            ?? throw new ScriptRunRefused("not_runnable", $"the script {library.Get(scriptId).Key} has no version that passes its check (only drafts)");
-        var row = library.Get(scriptId, runs);
-        if (!row.Ok) throw new ScriptRunRefused("not_runnable", $"version {runs} of {row.Key} is a draft: it does not pass its check");
-        var team = store.TeamName(teamId) ?? $"team {teamId}";
-        var problems = ScriptSettings.Problems(row.Document, settings, bindings, teamId, team, library.Integrations);
-        if (problems.Count > 0) throw new RpcException("bad_script", string.Join("\n", problems));
-    }
+    /// <summary>Settings > Scripts: { tellOtherTeams, runLimit } (whether a script's tell may go to another team; how many script runs go at once).</summary>
+    private JsonObject AppSettings() => new() { ["tellOtherTeams"] = _store.TellOtherTeams(), ["runLimit"] = _store.RunLimit() };
 
-    // ------------------------------------------------------------------ the designer's catalog
-
-    /// <summary>
-    /// What a script can call and use: each of the person's integrations with its actions (Email: the fixed actions with their typed
-    /// parameters; an API: its allowed and ask operations), turned on for the team or not (null without a team), and every function of the
-    /// expression language.
-    /// </summary>
-    /// <summary>
-    /// The catalog, and with a team where its tell steps can go: <c>tellTargets</c> [{ teamId, team, members }] (agent members only,
-    /// the Manager first), the team itself first and other teams only while Settings > Scripts lets scripts tell them
-    /// (<c>tellOtherTeams</c>).
-    /// </summary>
-    private async Task<JsonObject> CatalogAsync(long? teamId, CancellationToken ct)
-    {
-        var catalog = Catalog(teamId);
-        if (teamId is not { } own) return catalog;
-        var others = store.TellOtherTeams();
-        var targets = (await bus.ScriptTellTargetsAsync(ct)).Where(t => t.TeamId == own || others).OrderBy(t => t.TeamId == own ? 0 : 1)
-            .ThenBy(t => t.Team, StringComparer.OrdinalIgnoreCase);
-        catalog["tellTargets"] = new JsonArray(targets.Select(t => (JsonNode?)new JsonObject
-        {
-            ["teamId"] = t.TeamId, ["team"] = t.Team, ["members"] = new JsonArray(t.Members.Select(m => (JsonNode?)m).ToArray()),
-        }).ToArray());
-        catalog["tellOtherTeams"] = others;
-        return catalog;
-    }
-
-    /// <summary>Settings > Scripts: { tellOtherTeams } (app_defaults key scripts.tellOtherTeams, on by default).</summary>
-    private JsonObject ScriptAppSettings() => new() { ["tellOtherTeams"] = store.TellOtherTeams() };
-
-    private JsonObject SetScriptAppSettings(JsonObject? p)
+    private JsonObject SetAppSettings(JsonObject? p)
     {
         if (p?["tellOtherTeams"] is not null)
         {
             if (p["tellOtherTeams"] is not JsonValue v || !v.TryGetValue<bool>(out var on)) throw new RpcException("bad_params", "tellOtherTeams is true or false");
-            store.SetTellOtherTeams(on);
+            _store.SetTellOtherTeams(on);
         }
-        return ScriptAppSettings();
-    }
-
-    private JsonObject Catalog(long? teamId)
-    {
-        var integrations = new JsonArray();
-        foreach (var i in library.Integrations.Integrations())
+        if (p?["runLimit"] is not null)
         {
-            var actions = i.Kind == Scripts.Actions.EmailActions.Kind ? EmailCatalogActions() : ApiCatalogActions(i.Name, teamId);
-            integrations.Add(new JsonObject
-            {
-                ["name"] = i.Name, ["kind"] = i.Kind, ["enabledForTeam"] = teamId is { } t ? i.IsOnFor(t) : null, ["actions"] = actions,
-            });
+            if (OptLong(p, "runLimit") is not { } limit || limit is < ScriptStore.MinRunLimit or > ScriptStore.MaxRunLimit)
+                throw new RpcException("bad_params", $"runLimit is a whole number from {ScriptStore.MinRunLimit} to {ScriptStore.MaxRunLimit}");
+            _store.SetRunLimit((int)limit);
+            _runner.LimitChanged();
         }
-        return new JsonObject
-        {
-            ["integrations"] = integrations,
-            ["functions"] = new JsonArray(ScriptFunctions.All.Select(f => (JsonNode?)new JsonObject
-                { ["name"] = f.Name, ["signature"] = f.Signature, ["description"] = f.Description }).ToArray()),
-        };
+        return AppSettings();
     }
 
-    private static JsonArray EmailCatalogActions() => new(Scripts.Actions.EmailActions.All.Select(a =>
+    private static Provenance.Actor PersonOnly(string method)
     {
-        var props = a.Signature.Args["properties"] as JsonObject ?? [];
-        var required = (a.Signature.Args["required"] as JsonArray ?? []).Select(r => (string?)r).ToHashSet();
-        var parameters = new JsonArray(props.Select(pr => (JsonNode?)Param(pr.Key,
-            Scripts.Language.ScriptType.FromJsonSchema(pr.Value, BuiltInFind).ToString(), required.Contains(pr.Key),
-            pr.Value?["description"] is JsonValue d && d.TryGetValue<string>(out var text) ? text : null)).ToArray());
-        return (JsonNode?)new JsonObject
-        {
-            ["name"] = a.Name, ["description"] = EmailActionText(a.Name), ["params"] = parameters, ["result"] = a.Signature.Result,
-        };
-    }).ToArray());
-
-    private static Scripts.Language.ScriptSchema? BuiltInFind(string name) => Scripts.Language.BuiltInSchemas.Find(name);
-
-    private static string EmailActionText(string action) => action switch
-    {
-        "list" => "Lists a folder's messages (for polling: after the last id you saved).",
-        "get" => "Reads one message by its id.",
-        "search" => "Searches a folder.",
-        "thread" => "Reads a conversation's messages.",
-        "markRead" => "Marks a message read (a change: a dry run does not do it).",
-        "move" => "Moves a message to another folder (a change: a dry run does not do it).",
-        _ => "",
-    };
-
-    private JsonArray ApiCatalogActions(string api, long? teamId) => new(library.Integrations.ApiOperations(api, teamId).Select(o =>
-    {
-        var action = new JsonObject
-        {
-            ["name"] = o.Action,
-            ["description"] = o.Summary.Length > 0 ? o.Summary : $"{o.Method} {o.Route}",
-            ["params"] = new JsonArray(o.Parameters.Select(x => (JsonNode?)Param(x.Name, ApiType(x.Type), x.Required, x.Description)).ToArray()),
-            ["result"] = "ApiResponse",
-        };
-        if (o.Decision == "ask") action["ask"] = true;
-        return (JsonNode?)action;
-    }).ToArray());
-
-    /// <summary>An API parameter's JSON type as a script type.</summary>
-    private static string ApiType(string? jsonType) => jsonType switch
-    {
-        "integer" => "int",
-        "number" => "float",
-        "boolean" => "bool",
-        "array" => "list<any>",
-        "object" => "object",
-        _ => "string",
-    };
-
-    private static JsonObject Param(string name, string type, bool required, string? description)
-    {
-        var o = new JsonObject { ["name"] = name, ["type"] = type, ["required"] = required };
-        if (!string.IsNullOrWhiteSpace(description)) o["description"] = description;
-        return o;
+        var who = Provenance.Actor.Current ?? Provenance.Actor.Window;
+        if (who is { Via: Provenance.Actor.Concierge or Provenance.Actor.External, ApprovedBy: not null } && WithThePersonsYes.Contains(method)) return who;
+        if (who.Via is not (Provenance.Actor.App or Provenance.Actor.Cloud) || who.ReadOnly)
+            throw new RpcException("refused", "a script is changed, saved and run by the person, on the Scripts page");
+        return who;
     }
 
-    private JsonObject RealNames(JsonObject? p)
+    /// <summary>Who saves, for the version's record: the person at this computer, the cloud account, or the Concierge (or a paired program) with who said yes.</summary>
+    private static ScriptSaver Saver()
     {
-        var bindings = OptObject(p, "bindings")?.Where(kv => kv.Value is JsonValue v && v.TryGetValue<string>(out _))
-            .ToDictionary(kv => kv.Key, kv => kv.Value!.GetValue<string>(), StringComparer.Ordinal);
-        var (document, renamed, unresolved) = library.UseRealNames(DocumentText(p, "document"), bindings);
-        var map = new JsonObject();
-        foreach (var (alias, real) in renamed) map[alias] = real;
-        return new JsonObject
-        {
-            ["document"] = document, ["renamed"] = map, ["unresolved"] = new JsonArray(unresolved.Select(u => (JsonNode?)u).ToArray()),
-        };
+        var who = Provenance.Actor.Current ?? Provenance.Actor.Window;
+        if (who is { Via: Provenance.Actor.Concierge or Provenance.Actor.External, ApprovedBy: { } yes })
+            return new ScriptSaver("concierge", who.Client is { } program ? $"{yes} (asked by {program})" : yes);
+        return who.Via == Provenance.Actor.Cloud ? new ScriptSaver("cloud", who.User ?? "a cloud viewer") : new ScriptSaver("person", who.User ?? Provenance.Actor.LocalUser);
     }
 
-    private JsonObject Usage(string name) => new()
-    {
-        ["scripts"] = new JsonArray(library.SchemaUsage(name).Select(u => (JsonNode?)new JsonObject
-        {
-            ["id"] = u.Id, ["name"] = u.Name, ["version"] = u.Version,
-            ["variables"] = new JsonArray(u.Variables.Select(v => (JsonNode?)v).ToArray()),
-            ["steps"] = new JsonArray(u.Steps.Select(s => (JsonNode?)s).ToArray()),
-        }).ToArray()),
-    };
+    // ------------------------------------------------------------------ scripts
 
-    private ScriptMemberRow MemberOf(JsonObject? p) =>
-        store.Member(Long(p, "memberId")) ?? throw new RpcException("not_found", "that member is not a script member");
-
-    private JsonObject Member(ScriptMemberRow m)
+    private async Task<JsonNode?> CreateAsync(JsonObject? p, CancellationToken ct)
     {
-        var state = store.State(m.MemberId);
-        var last = store.RecentRuns(null, m.MemberId, 1).FirstOrDefault();
-        var runsVersion = m.Version ?? library.RunnableVersion(m.ScriptId);
-        var document = library.Get(m.ScriptId, runsVersion).Document;
-        var integrations = new JsonArray(ScriptSettings.MemberIntegrations(document, m.Bindings, library.Integrations).Select(i => (JsonNode?)new JsonObject
-            { ["name"] = i.Name, ["kind"] = i.Kind, ["uses"] = i.Uses, ["overridden"] = i.Overridden }).ToArray());
-        return new JsonObject
-        {
-            ["memberId"] = m.MemberId,
-            ["teamId"] = m.TeamId,
-            ["team"] = m.Team,
-            ["name"] = m.Name,
-            ["scriptId"] = m.ScriptId,
-            ["script"] = library.Get(m.ScriptId).Key,
-            ["version"] = m.Version,
-            ["runsVersion"] = runsVersion,
-            ["settings"] = m.Settings.DeepClone(),
-            ["bindings"] = m.Bindings.DeepClone(),
-            ["integrations"] = integrations,
-            ["timeoutMinutes"] = m.TimeoutMinutes,
-            ["maxTells"] = m.MaxTells,
-            ["consecutiveFailures"] = state.ConsecutiveFailures,
-            ["running"] = runner.IsRunning(m.MemberId),
-            ["lastRun"] = last is null ? null : Run(last),
-            ["nextTriggerAt"] = store.NextTriggerAt(m.MemberId),
-        };
+        var name = Str(p, "name").Trim();
+        var description = (p?["description"]?.GetValue<string>() ?? "").Trim();
+        var starter = OptStr(p, "starter") is { Length: > 0 } id
+            ? ScriptStarters.Find(id) ?? throw new ScriptProblem($"there is no starter '{id}'")
+            : ScriptStarters.Blank;
+        return ScriptJson(await MakeAsync(Long(p, "teamId"), name, description, starter.Manifest(name, description), starter.Main, fill: null, ct));
     }
-
-    private static readonly HashSet<string> TextFiles = new(StringComparer.OrdinalIgnoreCase) { ".log", ".txt", ".csv", ".md", ".jsonl", ".json" };
-    private const int MaxListedFiles = 50, MaxTailBytes = 16 * 1024;
 
     /// <summary>
-    /// The files a script member wrote in its data folder (newest first, at most 50): path inside the folder, size and time, and
-    /// for a text file (.log, .txt, .csv, .md, .json, .jsonl) its last lines, read from at most its last 16 KB. Reads only.
+    /// Makes a script of a team with its member and its folder (script.json and the main file as unsaved working files),
+    /// then lets <paramref name="fill"/> put more into the folder (it is given the script's key). Whatever fails, nothing
+    /// is left behind.
     /// </summary>
-    private JsonObject Files(long memberId, int lines)
+    private async Task<ScriptRow> MakeAsync(long teamId, string name, string description, ScriptManifest manifest, string main, Func<string, Task>? fill, CancellationToken ct)
     {
-        var root = runner.MemberFolder(memberId);
-        var list = new JsonArray();
-        if (Directory.Exists(root))
-            foreach (var f in new DirectoryInfo(root).EnumerateFiles("*", SearchOption.AllDirectories).OrderByDescending(f => f.LastWriteTimeUtc).Take(MaxListedFiles))
-            {
-                var rel = Path.GetRelativePath(root, f.FullName).Replace(Path.DirectorySeparatorChar, '/');
-                var item = new JsonObject { ["path"] = rel, ["bytes"] = f.Length, ["modifiedAt"] = f.LastWriteTimeUtc.ToString("O") };
-                if (TextFiles.Contains(f.Extension)) item["tail"] = new JsonArray(Tail(f.FullName, lines).Select(l => (JsonNode?)l).ToArray());
-                list.Add(item);
-            }
-        return new JsonObject { ["memberId"] = memberId, ["files"] = list };
-    }
-
-    private static List<string> Tail(string path, int lines)
-    {
+        if (name.Length == 0 || name.Length > 80) throw new ScriptProblem("a script needs a name of at most 80 characters");
+        var key = ScriptFolders.KeyFrom(name);
+        for (var n = 2; _store.Find(teamId, key) is not null || Directory.Exists(_folders.FolderOf(teamId, key)); n++)
+            key = ScriptFolders.KeyFrom(name) is { Length: > 58 } k ? $"{k[..58]}-{n}" : $"{ScriptFolders.KeyFrom(name)}-{n}";
+        // The member first: a name the team already uses is refused before anything is made on disk.
+        var member = await _bus.AddScriptMemberAsync(teamId, name, ct);
         try
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var start = Math.Max(0, fs.Length - MaxTailBytes);
-            fs.Seek(start, SeekOrigin.Begin);
-            using var reader = new StreamReader(fs, System.Text.Encoding.UTF8);
-            var all = reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n').ToList();
-            if (start > 0 && all.Count > 0) all.RemoveAt(0); // a cut first line
-            while (all.Count > 0 && all[^1].Length == 0) all.RemoveAt(all.Count - 1);
-            return all.Skip(Math.Max(0, all.Count - lines)).ToList();
+            await _folders.CreateAsync(teamId, key, manifest, main, ct);
+            if (fill is not null) await fill(key);
+            return _store.Add(teamId, key, name, description, member.Id);
         }
-        catch (IOException) { return []; }
-        catch (UnauthorizedAccessException) { return []; }
+        catch
+        {
+            _folders.Delete(teamId, key);
+            try { await _bus.RemoveMemberAsync(member.Id, CancellationToken.None); } catch (BusRefusal) { }
+            throw;
+        }
     }
 
-    private JsonObject State(long memberId)
+    /// <summary>
+    /// Copies a script's saved version into a new script and member of another team; nothing links the two afterwards.
+    /// The copy is saved at once when it passes that team's Save checks; a copy that does not (it names an integration
+    /// the team lacks) stays as unsaved working files, and the answer says what is wrong.
+    /// </summary>
+    private async Task<JsonNode?> CopyAsync(ScriptRow s, long teamId, CancellationToken ct)
     {
-        var s = store.State(memberId);
+        if (s.SavedCommit is not { } commit) throw new ScriptProblem($"{s.Name} has no saved version to copy; save it first");
+        if (teamId == s.TeamId) throw new ScriptProblem($"{s.Name} is already a script of {s.Team}; pick another team");
+        var made = await MakeAsync(teamId, s.Name, s.Description, ScriptManifest.New(s.Name, s.Description), "", async key =>
+        {
+            _folders.DeleteFile(teamId, key, ScriptManifest.DefaultMain);
+            await _folders.ExportAsync(s.TeamId, s.Key, commit, _folders.FolderOf(teamId, key), ct);
+        }, ct);
+        var problems = ScriptChecks.Check(_folders.FolderOf(made.TeamId, made.Key), made.Team, name => _teamHasIntegration(made.Team, name));
+        if (problems.Count == 0) _store.Saved(made.Id, await _folders.SaveAsync(made.TeamId, made.Key, Saver(), ct));
+        return new JsonObject { ["script"] = ScriptJson(_store.Get(made.Id)!), ["saved"] = problems.Count == 0, ["problems"] = ProblemsJson(problems) };
+    }
+
+    /// <summary>
+    /// A script's saved version as one file's content: its text files by path. A file that is not text (it holds a zero
+    /// byte, or is larger than a script file may be) is left out and named in <c>skipped</c>.
+    /// </summary>
+    private async Task<JsonNode?> ExportAsync(ScriptRow s, CancellationToken ct)
+    {
+        if (s.SavedCommit is not { } commit) throw new ScriptProblem($"{s.Name} has no saved version to export; save it first");
+        var folder = Path.Combine(Path.GetDirectoryName(_folders.FolderOf(s.TeamId, s.Key))!, ".export-" + Guid.NewGuid().ToString("N"));
+        var files = new JsonArray();
+        var skipped = new JsonArray();
+        try
+        {
+            await _folders.ExportAsync(s.TeamId, s.Key, commit, folder, ct);
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase))
+            {
+                var path = Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/');
+                var bytes = new FileInfo(file).Length <= ScriptFolders.MaxFileBytes ? File.ReadAllBytes(file) : null;
+                if (bytes is null || Array.IndexOf(bytes, (byte)0) >= 0) skipped.Add(path);
+                else files.Add(new JsonObject { ["path"] = path, ["text"] = new System.Text.UTF8Encoding(false).GetString(bytes) });
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
         return new JsonObject
         {
-            ["memberId"] = memberId, ["variables"] = s.Variables.DeepClone(), ["consecutiveFailures"] = s.ConsecutiveFailures, ["updatedAt"] = s.UpdatedAt,
+            ["yawbleScript"] = FileFormat, ["name"] = s.Name, ["description"] = s.Description, ["fileName"] = s.Key + ".yawble-script.json",
+            ["files"] = files, ["skipped"] = skipped,
         };
     }
+
+    /// <summary>
+    /// Makes a new script of a team from an exported file, as unsaved working files: the person reads it and saves it
+    /// like any other, under the same path rules and Save checks.
+    /// </summary>
+    private async Task<JsonNode?> ImportAsync(JsonObject? p, CancellationToken ct)
+    {
+        var teamId = Long(p, "teamId");
+        JsonObject file;
+        try
+        {
+            file = (p?["file"] is JsonValue v && v.TryGetValue<string>(out var text) ? JsonNode.Parse(text) : p?["file"]) as JsonObject
+                ?? throw new ScriptProblem("that is not a script file");
+        }
+        catch (System.Text.Json.JsonException) { throw new ScriptProblem("that is not a script file: it is not JSON"); }
+        if (OptLong(file, "yawbleScript") is not { } format) throw new ScriptProblem("that is not a script file");
+        if (format > FileFormat) throw new ScriptProblem("that script file needs a newer Yawble");
+        if (file["files"] is not JsonArray list || list.Count == 0) throw new ScriptProblem("that script file holds no files");
+        if (list.Count > ScriptFolders.MaxFiles) throw new ScriptProblem($"a script holds at most {ScriptFolders.MaxFiles} files");
+        var entries = list.Select(item => (Path: OptStr(item as JsonObject, "path"), Text: OptStr(item as JsonObject, "text"))).ToList();
+        if (entries.Any(e => e.Path is null || e.Text is null)) throw new ScriptProblem("that script file is damaged: each file needs its path and its text");
+
+        // The name its own script.json gives, when that reads; else the name the file carries.
+        var name = OptStr(file, "name")?.Trim() ?? "";
+        var description = OptStr(file, "description")?.Trim() ?? "";
+        if (entries.LastOrDefault(e => e.Path == ScriptManifest.File).Text is { } json)
+        {
+            try
+            {
+                var manifest = ScriptManifest.Parse(json);
+                (name, description) = (manifest.Name, manifest.Description);
+            }
+            catch (ScriptProblem) { }
+        }
+        if (name.Length == 0) throw new ScriptProblem("that script file does not name its script");
+
+        var made = await MakeAsync(teamId, name, description, ScriptManifest.New(name, description), "", key =>
+        {
+            _folders.DeleteFile(teamId, key, ScriptManifest.DefaultMain);
+            foreach (var (path, text) in entries) _folders.Write(teamId, key, path!, text!);
+            return Task.CompletedTask;
+        }, ct);
+        return ScriptJson(made);
+    }
+
+    private async Task<JsonNode?> GetAsync(ScriptRow s, CancellationToken ct)
+    {
+        var json = ScriptJson(s);
+        json["files"] = new JsonArray([.. _folders.Files(s.TeamId, s.Key).Select(f => (JsonNode?)new JsonObject { ["path"] = f.Path, ["size"] = f.Size, ["folder"] = f.Folder })]);
+        json["unsaved"] = await _folders.HasUnsavedAsync(s.TeamId, s.Key, ct);
+        json["settings"] = _store.Settings(s.MemberId);
+        // False until the script ran for real once: the designer asks before that first Run.
+        json["ranLive"] = _store.HasLiveRun(s.Id);
+        try
+        {
+            var manifest = ScriptManifest.Parse(_folders.Read(s.TeamId, s.Key, ScriptManifest.File));
+            json["manifest"] = JsonNode.Parse(manifest.ToJson());
+        }
+        catch (ScriptProblem e) { json["manifestProblem"] = e.Message; }
+        return json;
+    }
+
+    private JsonObject Read(ScriptRow s, string path)
+    {
+        var (text, hash) = _folders.ReadWithHash(s.TeamId, s.Key, path);
+        return new JsonObject { ["path"] = path, ["text"] = text, ["hash"] = hash };
+    }
+
+    /// <summary>
+    /// Writes a working file. With <paramref name="baseHash"/> (the hash scripts.read or the last scripts.write gave; ""
+    /// for a file that was not there) the write is refused, code <see cref="ChangedCode"/>, when the file changed since:
+    /// the caller reloads it, or writes again without a baseHash to overwrite. Without one the file is written as it is.
+    /// </summary>
+    private JsonObject Write(ScriptRow s, string path, string text, string? baseHash)
+    {
+        if (baseHash is null) _folders.Write(s.TeamId, s.Key, path, text);
+        else if (!_folders.WriteUnchanged(s.TeamId, s.Key, path, text, baseHash, out _))
+            throw new RpcException(ChangedCode, $"{path} changed since it was read: reload it, or overwrite it with what you have");
+        return new JsonObject { ["ok"] = true, ["hash"] = _folders.Hash(s.TeamId, s.Key, path) };
+    }
+
+    private JsonObject Changed(Action<ScriptRow> change, JsonObject? p)
+    {
+        var s = Script(p);
+        change(s);
+        return new JsonObject { ["ok"] = true };
+    }
+
+    /// <summary>Checks the working files and saves them as a version: from then on triggers, tells and agents run it.</summary>
+    private async Task<JsonNode?> SaveAsync(ScriptRow s, CancellationToken ct)
+    {
+        var problems = ScriptChecks.Check(_folders.FolderOf(s.TeamId, s.Key), s.Team, name => _teamHasIntegration(s.Team, name));
+        if (problems.Count > 0)
+            return new JsonObject
+            {
+                ["saved"] = false,
+                ["problems"] = ProblemsJson(problems),
+            };
+        var commit = await _folders.SaveAsync(s.TeamId, s.Key, Saver(), ct);
+        _store.Saved(s.Id, commit);
+        var manifest = ScriptManifest.Parse(_folders.Read(s.TeamId, s.Key, ScriptManifest.File));
+        _store.Describe(s.Id, manifest.Name, manifest.Description);
+        return new JsonObject { ["saved"] = true, ["commit"] = commit, ["script"] = ScriptJson(_store.Get(s.Id)!) };
+    }
+
+    private async Task<JsonNode?> RestoreAsync(ScriptRow s, string commit, CancellationToken ct)
+    {
+        await _folders.RestoreAsync(s.TeamId, s.Key, commit, ct);
+        return new JsonObject { ["ok"] = true };
+    }
+
+    /// <summary>A run of the working files from the designer; with test: tells and changing calls are simulated.</summary>
+    private JsonObject Run(ScriptRow s, JsonObject? p)
+    {
+        var test = p?["test"] is JsonValue t && t.TryGetValue<bool>(out var b) && b;
+        var input = p?["input"]?.DeepClone() ?? new JsonObject { ["kind"] = "person" };
+        var start = _runner.Start(s.Id, test ? "test" : "person", input,
+            new ScriptRunOptions(Test: test, Working: true, Settings: p?["settings"] as JsonObject is { } v ? (JsonObject)v.DeepClone() : null,
+                TellReplies: p?["tellReplies"] as JsonObject is { } r ? (JsonObject)r.DeepClone() : null));
+        return new JsonObject { ["started"] = start.Started, ["runId"] = start.RunId, ["reason"] = start.Reason };
+    }
+
+    private JsonObject Settings(ScriptRow s, JsonObject? p)
+    {
+        if (p?["values"] is JsonObject values) _store.SetSettings(s.MemberId, (JsonObject)values.DeepClone());
+        if (p is not null && (p.ContainsKey("timeoutMin") || p.ContainsKey("maxTells")))
+        {
+            var timeout = p.ContainsKey("timeoutMin") ? (int?)OptLong(p, "timeoutMin") : s.TimeoutMin;
+            if (timeout is < 1 or > 60 * 24 * 30) throw new ScriptProblem("a timeout is between 1 minute and 30 days, or none");
+            var maxTells = (int)(OptLong(p, "maxTells") ?? s.MaxTells);
+            if (maxTells is < 0 or > 1000) throw new ScriptProblem("the most tells a run may send is between 0 and 1000");
+            _store.Limits(s.Id, timeout, maxTells);
+        }
+        return ScriptJson(_store.Get(s.Id)!);
+    }
+
+    private async Task<JsonNode?> DeleteAsync(ScriptRow s, CancellationToken ct)
+    {
+        if (_runner.IsRunning(s.Id)) throw new ScriptProblem($"{s.Name} is running; stop it first");
+        if (Code?.IsWorking(s.Id) == true) throw new ScriptProblem($"the code concierge is working on {s.Name}; stop it first");
+        await _bus.RemoveMemberAsync(s.MemberId, ct); // its script, runs, saved values and chat go with the member
+        _folders.Delete(s.TeamId, s.Key);
+        Code?.Forget(s);
+        return new JsonObject { ["deleted"] = true };
+    }
+
+    // ------------------------------------------------------------------ a Manager's proposals
+
+    /// <summary>
+    /// The person's answer to a Manager's proposal: "create" makes a script of that team with the Manager's draft files as
+    /// unsaved working files (nothing runs until it is saved), "later" closes it, "never" closes it and the Manager is told
+    /// not to suggest it again.
+    /// </summary>
+    private async Task<JsonNode?> AnswerProposalAsync(long id, string answer, CancellationToken ct)
+    {
+        var proposals = _proposals ?? throw new RpcException("unavailable", "there are no proposals here");
+        var proposal = proposals.Get(id) ?? throw new RpcException("not_found", "there is no such proposal");
+        if (proposal.State != ScriptProposalState.Open) throw new ScriptProblem("that proposal was already answered");
+        var result = new JsonObject { ["answer"] = answer };
+        switch (answer)
+        {
+            case "create":
+            {
+                var created = (JsonObject)(await CreateAsync(new JsonObject { ["teamId"] = proposal.TeamId, ["name"] = proposal.Name, ["description"] = proposal.Does }, ct))!;
+                var script = _store.Get(created["id"]!.GetValue<long>())!;
+                var skipped = _tools?.WriteDraft(proposal, script) ?? [];
+                proposals.Answer(id, ScriptProposalState.Created, script.Id);
+                result["script"] = ScriptJson(script);
+                result["skipped"] = new JsonArray([.. skipped.Select(x => (JsonNode?)JsonValue.Create(x))]);
+                break;
+            }
+            case "later": proposals.Answer(id, ScriptProposalState.Later); break;
+            case "never": proposals.Answer(id, ScriptProposalState.Never); break;
+            default: throw new RpcException("invalid_params", "answer is create, later or never");
+        }
+        _events?.Publish(ProposalsEvent, null);
+        return result;
+    }
+
+    private static JsonObject ProposalJson(ScriptProposal x) => new()
+    {
+        ["id"] = x.Id, ["teamId"] = x.TeamId, ["team"] = x.Team, ["name"] = x.Name, ["does"] = x.Does, ["replaces"] = x.Replaces, ["trigger"] = x.Trigger,
+        ["files"] = new JsonArray([.. (x.Files ?? []).Select(f => (JsonNode?)JsonValue.Create(f.Key))]), ["proposedBy"] = x.ProposedBy, ["createdAt"] = x.CreatedAt,
+    };
 
     // ------------------------------------------------------------------ shapes
 
-    private static JsonObject Summary(ScriptSummary s) => new()
+    private JsonObject ScriptJson(ScriptRow s)
     {
-        ["id"] = s.Id, ["key"] = s.Key, ["name"] = s.Name, ["description"] = s.Description, ["latestVersion"] = s.LatestVersion,
-        ["runnableVersion"] = s.RunnableVersion, ["draft"] = s.Draft, ["updatedAt"] = s.UpdatedAt,
-        ["usedBy"] = new JsonArray(s.UsedBy.Select(u => (JsonNode?)new JsonObject
-            { ["teamId"] = u.TeamId, ["team"] = u.Team, ["memberId"] = u.MemberId, ["member"] = u.Member, ["version"] = u.Version }).ToArray()),
-    };
-
-    private static JsonObject Version(ScriptVersionRow v) => new()
-    {
-        ["id"] = v.Id, ["key"] = v.Key, ["name"] = v.Name, ["description"] = v.Description, ["version"] = v.Version, ["ok"] = v.Ok,
-        ["document"] = v.Document.DeepClone(), ["check"] = v.Check.DeepClone(), ["createdAt"] = v.CreatedAt,
-    };
-
-    private static JsonObject Saved(ScriptSaveResult s) => new()
-    {
-        ["id"] = s.Id, ["key"] = s.Key, ["version"] = s.Version, ["ok"] = s.Ok, ["draft"] = s.Draft, ["check"] = s.Check.DeepClone(),
-    };
-
-    private static JsonObject Schema(SchemaVersionRow s) => new()
-    {
-        ["name"] = s.Name, ["description"] = s.Description, ["version"] = s.Version, ["builtIn"] = s.BuiltIn, ["schema"] = s.Schema.DeepClone(),
-        ["createdAt"] = s.CreatedAt,
-    };
-
-    private static JsonObject SchemaSaved(SchemaSaveResult s) => new() { ["name"] = s.Name, ["version"] = s.Version, ["breaks"] = Breaks(s.Breaks) };
-
-    private static JsonObject SchemaCheck(IReadOnlyList<SchemaBreak> breaks) => new() { ["ok"] = breaks.Count == 0, ["breaks"] = Breaks(breaks) };
-
-    private static JsonArray Breaks(IReadOnlyList<SchemaBreak> breaks) => new(breaks.Select(b => (JsonNode?)new JsonObject
-        { ["scriptId"] = b.ScriptId, ["script"] = b.Script, ["version"] = b.Version, ["stepId"] = b.StepId, ["fieldPath"] = b.FieldPath }).ToArray());
-
-    private static JsonObject File(ExportFile f) => new() { ["fileName"] = f.FileName, ["json"] = f.Json };
-
-    public static JsonObject Run(ScriptRunRow r) => new()
-    {
-        ["id"] = r.Id, ["teamId"] = r.TeamId, ["team"] = r.Team, ["memberId"] = r.MemberId, ["member"] = r.Member, ["scriptId"] = r.ScriptId,
-        ["script"] = r.Script, ["version"] = r.Version, ["trigger"] = r.Trigger, ["status"] = r.Status, ["dryRun"] = r.DryRun, ["test"] = r.Test,
-        ["input"] = r.Input?.DeepClone(), ["outputs"] = r.Outputs?.DeepClone(), ["failedStepId"] = r.FailedStepId, ["reason"] = r.Reason,
-        ["startedAt"] = r.StartedAt, ["endedAt"] = r.EndedAt, ["waitWorkflowId"] = r.WaitWorkflowId,
-    };
-
-    private static JsonArray Steps(IReadOnlyList<ScriptStepRow> steps) => new(steps.Select(s => (JsonNode?)new JsonObject
-    {
-        ["seq"] = s.Seq, ["stepId"] = s.StepId, ["type"] = s.Type, ["input"] = s.Input?.DeepClone(), ["output"] = s.Output?.DeepClone(),
-        ["status"] = s.Status, ["truncated"] = s.Truncated, ["startedAt"] = s.StartedAt, ["endedAt"] = s.EndedAt,
-    }).ToArray());
-
-    private static JsonObject TestRun(ScriptRunOutcome o) => new()
-    {
-        ["runId"] = o.Run.Id, ["status"] = o.Run.Status, ["failedStepId"] = o.Run.FailedStepId, ["reason"] = o.Run.Reason,
-        ["outputs"] = o.Run.Outputs?.DeepClone(), ["steps"] = Steps(o.Steps),
-        ["log"] = new JsonArray(o.Log.Select(l => (JsonNode?)JsonValue.Create(l.Line)).ToArray()),
-    };
-
-    private JsonObject RunInFull(long id)
-    {
-        var run = store.Run(id) ?? throw new RpcException("not_found", $"there is no script run {id}");
-        var o = Run(run);
-        o["steps"] = Steps(store.Steps(id));
-        o["log"] = new JsonArray(store.LogLines(id).Select(l => (JsonNode?)new JsonObject { ["at"] = l.At, ["line"] = l.Line }).ToArray());
-        return o;
+        var last = _store.Runs(s.Id, 1).FirstOrDefault();
+        return new JsonObject
+        {
+            ["id"] = s.Id, ["teamId"] = s.TeamId, ["team"] = s.Team, ["key"] = s.Key, ["name"] = s.Name, ["description"] = s.Description,
+            ["memberId"] = s.MemberId, ["member"] = s.Member, ["saved"] = s.SavedCommit is not null, ["savedCommit"] = s.SavedCommit,
+            ["timeoutMin"] = s.TimeoutMin, ["maxTells"] = s.MaxTells, ["updatedAt"] = s.UpdatedAt,
+            ["running"] = _runner.IsRunning(s.Id),
+            ["lastRun"] = last is null ? null : RunJson(last, withLog: false),
+        };
     }
 
-    // ------------------------------------------------------------------ params
+    private static JsonArray ProblemsJson(IEnumerable<ScriptProblem> problems) =>
+        new([.. problems.Select(x => (JsonNode?)new JsonObject { ["message"] = x.Message, ["file"] = x.File, ["line"] = x.Line })]);
 
-    private long ScriptOf(JsonObject? p) => p?["script"] switch
+    private static JsonObject RunJson(ScriptRunRow r, bool withLog)
     {
-        JsonValue v when UiRpc.WholeNumber(v, out var id) => library.ScriptId(id.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-        JsonValue v when v.TryGetValue<string>(out var s) && s.Length > 0 => library.ScriptId(s),
-        _ => throw new RpcException("bad_params", "script (its id or key) is required"),
-    };
+        var json = new JsonObject
+        {
+            ["id"] = r.Id, ["scriptId"] = r.ScriptId, ["startedBy"] = r.StartedBy, ["status"] = r.Status, ["exitCode"] = r.ExitCode, ["reason"] = r.Reason,
+            ["commit"] = r.Commit, ["test"] = r.Test, ["working"] = r.Working, ["restarts"] = r.Restarts, ["startedAt"] = r.StartedAt, ["endedAt"] = r.EndedAt,
+        };
+        if (withLog)
+        {
+            json["log"] = r.Log;
+            json["input"] = r.Input?.DeepClone();
+            json["result"] = r.Result?.DeepClone();
+        }
+        return json;
+    }
 
-    /// <summary>A document given as an object or as JSON text.</summary>
-    private static string DocumentText(JsonObject? p, string key) => p?[key] switch
-    {
-        JsonObject o => o.ToJsonString(),
-        JsonValue v when v.TryGetValue<string>(out var s) => s,
-        _ => throw new RpcException("bad_params", $"{key} is required (an object or JSON text)"),
-    };
+    // ------------------------------------------------------------------ parameters
 
-    private static JsonObject? OptObject(JsonObject? p, string key) => p?[key] switch
-    {
-        null => null,
-        JsonObject o => (JsonObject)o.DeepClone(),
-        _ => throw new RpcException("bad_params", $"{key} must be an object"),
-    };
+    private ScriptRow Script(JsonObject? p) => _store.Get(Long(p, "id")) ?? throw new RpcException("not_found", "there is no such script");
 
-    private static string Str(JsonObject? p, string key) =>
-        OptStr(p, key) ?? throw new RpcException("bad_params", $"{key} is required");
+    private static long Long(JsonObject? p, string key) => OptLong(p, key) ?? throw new RpcException("invalid_params", $"{key} is needed");
+
+    private static long? OptLong(JsonObject? p, string key) =>
+        p?[key] is JsonValue v ? v.TryGetValue<long>(out var n) ? n : v.TryGetValue<int>(out var i) ? i : null : null;
 
     private static string? OptStr(JsonObject? p, string key) => p?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    private static long? OptLong(JsonObject? p, string key) => p?[key] is JsonValue v && UiRpc.WholeNumber(v, out var l) ? l : null;
-
-    private static int? OptInt(JsonObject? p, string key) => OptLong(p, key) is { } l ? checked((int)l) : null;
-
-    private static long Long(JsonObject? p, string key) =>
-        OptLong(p, key) ?? throw new RpcException("bad_params", $"{key} must be a number");
+    private static string Str(JsonObject? p, string key) =>
+        p?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new RpcException("invalid_params", $"{key} is needed");
 }

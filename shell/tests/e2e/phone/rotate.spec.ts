@@ -1,6 +1,6 @@
 // The remote view (remote.html, the fake core of phone-remote.spec.ts) follows a rotation in WebKit with the
 // iPad and iPhone device descriptors: iPad landscape -> portrait, phone portrait -> landscape, rotated mid-test by
-// setViewportSize, on the home page, a team page (#team=1) and a workflow (#workflow=10). After the rotation: no
+// setViewportSize, on the home page, a team page (#team=1) and a deliverable (#deliverable=10: the Deliverables page with its pane open). After the rotation: no
 // horizontal overflow, the app root is exactly as tall as the visible viewport (no gap, nothing cut off at the bottom),
 // and the layout (the phone's drawer below 760 px, the desktop sidebar from 760 px) is the one for the new width.
 //
@@ -10,9 +10,11 @@
 // the same in the sources.
 //
 //   npx playwright test rotate      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
+// Needs Playwright's WebKit browser on the computer: npx playwright install webkit
 import { devices, expect, test, type Page } from './fixtures';
 import { PHONE_BREAKPOINT } from '../../../src/renderer/src/phone';
 import { buildRenderer, builtDir, fakeRemote } from './server';
+import { resized, settled } from '../settle';
 
 test.use({ browserName: 'webkit', headless: true, actionTimeout: 8_000 });
 test.setTimeout(60_000);
@@ -31,7 +33,7 @@ const ROTATIONS = [
 const PLACES = [
   { place: 'home', hash: '', ready: '.app' },
   { place: 'team page', hash: '#team=1', ready: '[data-test=agent-DeveloperAda]' },
-  { place: 'workflow', hash: '#workflow=10', ready: '[data-test=workflow-10]' },
+  { place: 'deliverable', hash: '#deliverable=10', ready: '[data-test=deliverable-pane][data-id="10"]' },
 ] as const;
 
 async function measure(page: Page) {
@@ -81,13 +83,11 @@ for (const r of ROTATIONS) for (const p of PLACES) {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${s.url}${p.hash}`);
     await expect(page.locator(p.ready).first()).toBeVisible({ timeout: 30_000 });
-    await page.waitForTimeout(300);
+    await settled(page);
     const before = await measure(page);
     expect(before.phone, `before: ${JSON.stringify(before)}`).toBe(from.width < PHONE_BREAKPOINT);
 
-    await page.setViewportSize(to);
-    await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
-    await page.waitForTimeout(300);
+    await resized(page, to.width, to.height);
     const after = await measure(page);
     const info = JSON.stringify({ before, after });
     expect(after.innerWidth, info).toBe(to.width);

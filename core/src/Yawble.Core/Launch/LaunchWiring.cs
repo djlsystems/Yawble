@@ -137,7 +137,7 @@ public sealed class LaunchWiring : IAsyncDisposable
         // Paths are canonicalised (symlinks resolved) before they are compared or handed to the sandbox.
         var agentDefaults = new Agents.AgentDefaultsStore(connectionString);
         var modelSettings = Agents.CliModelSettings.ForThisComputer();
-        var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(connectionString),
+        var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(connectionString, envVault: new Teams.TeamEnvVault(credentials.Store, log)),
             new PolicyStore(connectionString, canonicalize: HostPathCanonicalizer.Canonicalize),
             // Each CLI's own sign-in on this host; the app's credential store is not a source for runs.
             new HostSignInModes(), new GatewayRunFactory(gatewayHost), backend,
@@ -170,7 +170,7 @@ public sealed class LaunchWiring : IAsyncDisposable
     }
 }
 
-/// <summary>What runs a script member's bus run (a tell to it): the script runner.</summary>
+/// <summary>What runs a script's member's bus run (a tell to it): the script runner.</summary>
 public interface IScriptMemberRuns
 {
     bool IsScriptMember(long memberId);
@@ -178,8 +178,8 @@ public interface IScriptMemberRuns
 }
 
 /// <summary>
-/// The bus's runner, dispatching by member kind: a script member's run goes to the script engine (through
-/// <see cref="IScriptMemberRuns"/>), an agent's to the runner it always had (the sandbox launcher, wrapped as before),
+/// The bus's runner, dispatching by member kind: a script's member's run goes to the script runner (through
+/// <see cref="IScriptMemberRuns"/>), an agent's to the wrapped sandbox launcher,
 /// unchanged. With no script runner set every run is an agent's.
 /// </summary>
 public sealed class ScriptDispatchRunner(IAgentRunner agents, Func<IScriptMemberRuns?> scripts) : IAgentRunner

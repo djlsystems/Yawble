@@ -1,19 +1,29 @@
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
+using Yawble.Core.Connections;
 using Yawble.Core.Credentials;
+using Yawble.Core.Email;
 using Yawble.Core.Gateway;
+using Yawble.Core.Integrations;
+using Yawble.Core.Launch;
 using Yawble.Core.Logs;
 using Yawble.Core.Tests.Bus;
+using Yawble.Core.Tests.Connections;
+using Yawble.Core.Tests.Email;
 using Yawble.Core.Tests.Gateway;
 using Yawble.Core.Tests.Teams;
 using Xunit;
+using FakeClock = Yawble.Core.Tests.Gateway.FakeClock;
+using IntegrationCaller = Yawble.Core.Integrations.ScriptCaller;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Tests.Logs;
 
 /// <summary>
 /// Structured Diagnostics lines (a level from the call, key=value fields in a fourth
 /// column), debug hidden by default and shown with the Level filter, the team and member filters on the fields, and the
-/// routine lines at debug or summed up once. Fakes only: temp folders, a temp database, a fake grok, scripted runs.
+/// routine lines at debug or summed up once. End to end: an email login failure as the Tool calls log shows it.
+/// Fakes only: temp folders, a temp database, a fake grok, scripted runs, a fake mail server.
 /// </summary>
 public sealed class StructuredLogTests : IDisposable
 {
@@ -22,13 +32,22 @@ public sealed class StructuredLogTests : IDisposable
     private readonly TempDb _db = new();
     private readonly FakeClock _clock = new(Now);
 
-    public StructuredLogTests() => _db.OpenStore().Dispose(); // the schema
-
     public void Dispose() => _db.Dispose();
 
     private LogService Logs() => new(_db.Dir, _db.ConnectionString, _clock);
 
-    private static List<JsonObject> Rows(JsonObject page) => [.. page["rows"]!.AsArray().Select(r => r!.AsObject())];
+    private static List<JsonObject> Rows(JsonNode? page) => [.. page!["rows"]!.AsArray().Select(r => r!.AsObject())];
+
+    private async Task<List<JsonObject>> RpcQuery(string? level = null, string? team = null, string? member = null)
+    {
+        var p = new JsonObject { ["source"] = "diagnostics", ["asOf"] = "9999", ["limit"] = 500 };
+        if (level is not null) p["level"] = level;
+        if (team is not null) p["team"] = team;
+        if (member is not null) p["member"] = member;
+        return Rows(await new LogRpc(Logs()).DispatchAsync("logs.query", p, Ct));
+    }
+
+    private static string T(JsonObject r) => r["text"]!.GetValue<string>();
 
     private List<JsonObject> Query(string? level = null, string? team = null, string? member = null) =>
         Rows(Logs().Query(new LogQuery("diagnostics", Team: team, Member: member, AsOf: "9999", Level: level)));
@@ -64,7 +83,7 @@ public sealed class StructuredLogTests : IDisposable
 
         var lines = Lines(_db.Dir);
         Assert.Equal(4, lines[0].Split('\t').Length);
-        Assert.Equal(3, lines[1].Split('\t').Length); // the old format, unchanged
+        Assert.Equal(3, lines[1].Split('\t').Length); // an untagged line has three
         var rows = Query();
         var fetched = Assert.Single(rows, r => r["text"]!.GetValue<string>().StartsWith("Alpha/Ada", StringComparison.Ordinal));
         Assert.Equal("Alpha/Ada: could not fetch the branch", fetched["text"]!.GetValue<string>());
@@ -80,11 +99,16 @@ public sealed class StructuredLogTests : IDisposable
         log.Write("info", "teams", "merge failed? no: the clone is fine"); // says "failed", is info
         log.Write("warning", "teams", "the branch was left as it was"); // says nothing, is a warning
         log.Write("push to origin failed: exit 128"); // untagged: the regex reads it
+        log.Write("warning: the shell went away");
+        log.Write("the core started on port 5000");
 
         var levels = Query("all").ToDictionary(r => r["text"]!.GetValue<string>(), r => r["level"]!.GetValue<string>());
         Assert.Equal("info", levels["merge failed? no: the clone is fine"]);
         Assert.Equal("warning", levels["the branch was left as it was"]);
         Assert.Equal("error", levels["push to origin failed: exit 128"]);
+        Assert.Equal("warning", levels["warning: the shell went away"]);
+        Assert.Equal("info", levels["the core started on port 5000"]);
+        Assert.Equal(["the branch was left as it was", "warning: the shell went away"], Query("warning").Select(T).Order(StringComparer.Ordinal));
     }
 
     // ---------------------------------------------------------------- debug and the Level filter
@@ -124,13 +148,17 @@ public sealed class StructuredLogTests : IDisposable
         log.Write("info", "teams", "Alpha/DeveloperInes: fetched", [("team", "Alpha"), ("member", "Alpha/DeveloperInes")]);
         log.Write("info", "teams", "Beta/DeveloperInes: fetched", [("team", "Beta"), ("member", "DeveloperInes")]);
         log.Write("info", "teams", "a note that names DeveloperInes and Alpha in passing", [("team", "Gamma")]);
-        log.Write("Alpha/DeveloperInes: an untagged line"); // the old lines: by their text, as before
+        log.Write("Alpha/DeveloperInes: an untagged line"); // an untagged line: by its text
+        log.Write("debug", "bus", "Beta/DeveloperInes: run 4 admitted", [("member", "Beta/DeveloperInes"), ("run", 4)]);
 
         Assert.Equal(["Alpha/DeveloperInes: an untagged line", "Alpha/DeveloperInes: fetched"],
             Query(member: "Alpha/DeveloperInes").Select(r => r["text"]!.GetValue<string>()).Order(StringComparer.Ordinal));
         Assert.Equal("Beta/DeveloperInes: fetched", Assert.Single(Query(member: "Beta/DeveloperInes"))["text"]!.GetValue<string>());
         Assert.Equal("a note that names DeveloperInes and Alpha in passing", Assert.Single(Query(team: "Gamma"))["text"]!.GetValue<string>());
         Assert.Equal(2, Query(team: "Alpha").Count);
+        // The Level filter and the member filter together: debug only when asked for.
+        Assert.Equal(2, Query("all", member: "Beta/DeveloperInes").Count);
+        Assert.Equal("Beta/DeveloperInes: run 4 admitted", T(Assert.Single(Query("debug", member: "Beta/DeveloperInes"))));
     }
 
     [Fact]
@@ -154,6 +182,33 @@ public sealed class StructuredLogTests : IDisposable
         Assert.Equal("Beta/DeveloperInes: fetch failed", entry["text"]!.GetValue<string>());
         Assert.Equal("Beta", entry["team"]!.GetValue<string>());
         Assert.Equal("warning", entry["level"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task TheTailRpc_HidesDebugUnlessAskedFor()
+    {
+        var events = new Yawble.Core.Ui.AppEvents();
+        using var tail = new LogTail(events, interval: TimeSpan.FromHours(1));
+        var rpc = new LogRpc(new LogService(_db.Dir, _db.ConnectionString, _clock), tail);
+        var all = (await rpc.DispatchAsync("logs.tail", new JsonObject { ["level"] = "all" }, Ct))!;
+        var debug = (await rpc.DispatchAsync("logs.tail", new JsonObject { ["level"] = "debug" }, Ct))!;
+        await Assert.ThrowsAnyAsync<Exception>(() => rpc.DispatchAsync("logs.tail", new JsonObject { ["level"] = "loud" }, Ct));
+        var log = new DiagnosticLog(_db.Dir, "core", _clock) { Tail = tail };
+        var got = new System.Collections.Concurrent.ConcurrentQueue<JsonObject>();
+        using var sub = events.Subscribe(m => { got.Enqueue(m); return Task.CompletedTask; });
+
+        log.Write("debug", "lease", "lease: Alpha/Ada holds it", [("member", "Alpha/Ada")]);
+        log.Write("info", "teams", "start-up fetch-back: fetched 2 clones, 0 behind");
+
+        events.Publish("test.mark", "structured-log-tail");
+        await Wait.UntilAsync(() => Task.FromResult(got.Any(m => m["event"]?.GetValue<string>() == "test.mark")), "the events to be delivered");
+        var entries = got.Where(m => m["event"]?.GetValue<string>() == LogTail.EntryEvent).Select(m => m["data"]!).ToList();
+        string Of(JsonNode t) => t.ToJsonString();
+        var allId = Of(all["tail"]!);
+        var debugId = Of(debug["tail"]!);
+        Assert.Equal(["start-up fetch-back: fetched 2 clones, 0 behind"],
+            entries.Where(e => Of(e["tail"]!) == allId).Select(e => e["entry"]!["text"]!.GetValue<string>()));
+        Assert.Equal(2, entries.Count(e => Of(e["tail"]!) == debugId));
     }
 
     // ---------------------------------------------------------------- Diag
@@ -204,6 +259,7 @@ public sealed class StructuredLogTests : IDisposable
     [Fact]
     public async Task TheStartUpFetchBack_WritesOneSummaryLine_AndEachCloneAtDebug()
     {
+        SandboxGit.RequireLocalTransport();
         var seen = new List<DiagEntry>();
         using var capture = Diag.Capture(e => { lock (seen) seen.Add(e); });
         using var f = new TeamsFixture();
@@ -335,10 +391,94 @@ public sealed class StructuredLogTests : IDisposable
         var rows = log.Read();
         Assert.Equal(6, Assert.Single(rows, e => e.Target!.Contains("analytics-events", StringComparison.Ordinal)).Count);
         Assert.Equal(6, Assert.Single(rows, e => e.Target == "/backend-api/ps/mcp").Count);
-        Assert.Equal(1, Assert.Single(rows, e => e.Target == "/v1/files").Count); // any other refusal: its own row, as before
+        Assert.Equal(1, Assert.Single(rows, e => e.Target == "/v1/files").Count); // any other refusal: its own row
 
         _clock.Advance(GatewayLog.RoutineWindow); // a new hour: a new row
         log.Write(Analytics(7));
         Assert.Equal(2, log.Read().Count(e => e.Target!.Contains("analytics-events", StringComparison.Ordinal)));
+    }
+
+    // ---------------------------------------------------------------- the start-up fetch-back, twice
+
+    [Fact]
+    public async Task TwoStartUps_EachWriteOneSummaryLine_AndTheSecondWritesNoPerCloneLineAboveDebug()
+    {
+        SandboxGit.RequireLocalTransport();
+        var seen = new List<DiagEntry>();
+        using var capture = Diag.Capture(e => { lock (seen) seen.Add(e); });
+        using var f = new TeamsFixture();
+        var (_, ada, ben) = f.Team();
+        // STRUCTURED_LOG_APPROOT: a shorter folder for the app root where the temp folder is too deep for git ("Filename too long").
+        var appRoot = Environment.GetEnvironmentVariable("STRUCTURED_LOG_APPROOT") is { Length: > 0 } shortRoot
+            ? Directory.CreateDirectory(Path.Combine(shortRoot, Guid.NewGuid().ToString("N")[..8])).FullName
+            : f.AppRoot;
+        var emptyGlobal = Path.Combine(f.Db.Dir, "empty.gitconfig");
+        File.WriteAllText(emptyGlobal, "");
+        var first = new Yawble.Core.Teams.TeamRepos(appRoot, f.Db.ConnectionString) { Pusher = new Yawble.Core.Teams.PersonGitPush(globalConfig: emptyGlobal) };
+        foreach (var m in new[] { ada, ben })
+        {
+            var checkout = await first.PrepareAsync(m, Ct);
+            File.WriteAllText(Path.Combine(checkout.ClonePath, $"{m.Name}.txt"), m.Name);
+            AgentGit.Ok(checkout, "add", ".");
+            AgentGit.Ok(checkout, "commit", "-q", "-m", m.Name);
+        }
+        await first.FetchBackAllAsync([ada, ben], Ct);
+        int mark;
+        lock (seen)
+        {
+            mark = seen.Count;
+            Assert.Equal("start-up fetch-back: fetched 2 clones, 0 behind", Assert.Single(seen, e => e.Level != LogLevels.Debug && e.Area == "teams").Text);
+        }
+
+        // The second start: a new TeamRepos (a new process) over the same folders, nothing changed.
+        var again = new Yawble.Core.Teams.TeamRepos(appRoot, f.Db.ConnectionString) { Pusher = first.Pusher };
+        await again.FetchBackAllAsync([ada, ben], Ct);
+
+        List<DiagEntry> second;
+        lock (seen) second = [.. seen.Skip(mark)];
+        var summary = Assert.Single(second, e => e.Level != LogLevels.Debug);
+        Assert.Equal("start-up fetch-back: fetched 2 clones, 0 behind", summary.Text);
+        Assert.Equal((LogLevels.Info, "2", "0"), (summary.Level, summary.Field("fetched"), summary.Field("behind")));
+        Assert.All(second.Where(e => e.Text.Contains(": fetched members/", StringComparison.Ordinal)), e => Assert.Equal(LogLevels.Debug, e.Level));
+    }
+
+    // ---------------------------------------------------------------- the email login failure in the Tool calls log
+
+    [Fact]
+    public async Task AFailedEmailLogin_ShowsInTheToolCallsLog_WithExitDurationHostAndTheError()
+    {
+        const string me = "pat@example.test", password = "test-password";
+        await using var mail = new FakeMailServer(me, password);
+        mail.Imap.WithMailbox();
+        mail.Imap.Folder("INBOX").Put(new FakeMessage(FakeImapMailbox.Plain("Lee Client <lee@example.test>", me, "Private subject 31", "Private body."),
+            new DateTimeOffset(2026, 11, 20, 9, 0, 0, TimeSpan.Zero)));
+        await using var engine = new BusEngine(_db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
+        var conns = new ConnectionService(new MemoryCredentialStore(), _db.ConnectionString);
+        await using var svc = new IntegrationService(_db.ConnectionString, engine, clock: new Yawble.Core.Tests.Gateway.FakeClock(Now), connections: conns, mail: mail.Factory());
+        engine.Integrations = svc;
+        var alpha = await engine.CreateTeamAsync("Alpha", ct: Ct);
+        var conn = (await svc.DispatchAsync("integrations.connectionSave", new JsonObject
+        {
+            ["kind"] = "email", ["address"] = me, ["imapHost"] = "127.0.0.1", ["imapPort"] = mail.Imap.Port,
+            ["smtpHost"] = "127.0.0.1", ["smtpPort"] = mail.Smtp.Port, ["password"] = password,
+        }, Ct))!;
+        await svc.DispatchAsync("integrations.emailSave", new JsonObject { ["name"] = "Sales inbox", ["connectionId"] = conn["id"]!.GetValue<long>() }, Ct);
+        await svc.DispatchAsync("integrations.emailEnable", new JsonObject { ["name"] = "Sales inbox", ["teamId"] = alpha }, Ct);
+
+        mail.Imap.Password = "a-different-password";
+        var e = await Assert.ThrowsAsync<MailException>(() => svc.UseEmailForScriptAsync<JsonNode?>(new IntegrationCaller("Alpha", "Reader", 77, false), "Sales inbox", "list",
+            new JsonObject { ["folder"] = "INBOX", ["max"] = 5 }, async m => (await m.ListAsync("INBOX", null, false, 5, null, Ct)).ToJson(), Ct));
+
+        var tools = Rows(new LogService(_db.Dir, _db.ConnectionString).Query(new LogQuery("tools", Team: "Alpha")));
+        var row = Assert.Single(tools, r => ((string?)r["integration"])?.Contains("Sales inbox", StringComparison.Ordinal) == true);
+        var text = row.ToJsonString();
+        Assert.Equal("1", row["exit"]?.ToString());
+        Assert.False(string.IsNullOrEmpty(row["duration"]?.ToString()), text);
+        Assert.Contains("host 127.0.0.1", text);
+        Assert.Contains("failed: ", text);
+        Assert.Contains("refused the user name or password", e.Message);
+        Assert.Equal("script", row["via"]?.ToString());
+        foreach (var leak in new[] { password, "a-different-password", "Private subject 31", "Private body" })
+            Assert.DoesNotContain(leak, text);
     }
 }

@@ -1,245 +1,486 @@
+using System.Text;
 using System.Text.Json.Nodes;
-using Xunit;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
-using Yawble.Core.Link;
-using Yawble.Core.Scripts.Library;
-using Yawble.Core.Scripts.Running;
+using Yawble.Core.Launch;
+using Yawble.Core.Provenance;
+using Yawble.Core.Scripts;
+using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
+using Xunit;
 
 namespace Yawble.Core.Tests.Scripts;
 
-/// <summary>Every scripts. and schemas. RPC method, and a Visitor's refusal of every change.</summary>
-public class ScriptsRpcTests
+/// <summary>
+/// Scripts over IPC: create, edit, Save (with what it refuses), versions, a run from the designer with its pushed
+/// output, settings, delete; and who may do it. A temporary database, a real bus with a scripted runner, a local git
+/// and a fake launcher: no Node.js, no sandbox.
+/// </summary>
+public sealed class ScriptsRpcTests : IAsyncLifetime
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private readonly TempDb _db = new();
+    private readonly Launcher _launcher = new();
+    private readonly AppEvents _events = new();
+    private BusEngine _bus = null!;
+    private ScriptStore _store = null!;
+    private ScriptRunner _runner = null!;
+    private ScriptsRpc _rpc = null!;
+    private long _team;
 
-    private sealed class Rig : IAsyncDisposable
+    public async ValueTask InitializeAsync()
     {
-        public required TempDb Db { get; init; }
-        public required BusEngine Bus { get; init; }
-        public required ScriptsRpc Rpc { get; init; }
-        public required ScriptRunner Runner { get; init; }
-        public long TeamId { get; init; }
-
-        public Task<JsonNode?> CallAsync(string method, JsonObject? p = null) => Rpc.DispatchAsync(method, p, Ct);
-
-        public async ValueTask DisposeAsync()
-        {
-            await Runner.StopAsync();
-            await Bus.DisposeAsync();
-            Db.Dispose();
-        }
+        _bus = new BusEngine(_db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
+        _team = await _bus.CreateTeamAsync("Photos", ct: Ct);
+        _store = new ScriptStore(_db.ConnectionString);
+        var folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
+        _runner = new ScriptRunner(_store, folders, _launcher, new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
+        _rpc = new ScriptsRpc(_bus, _store, folders, _runner, _events, (team, name) => team == "Photos" && name == "Support Inbox");
     }
 
-    private static async Task<Rig> RigAsync()
+    public async ValueTask DisposeAsync()
     {
-        var db = new TempDb();
-        var bus = new BusEngine(db.OpenStore(), new ScriptedRunner(), new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(200) });
-        var teamId = await bus.CreateTeamAsync("Alpha", ct: Ct);
-        var catalog = new FakeActionCatalog(("email", "list"));
-        var library = new ScriptLibrary(db.ConnectionString, () => catalog, FakeChecker.Check);
-        var store = new ScriptRunStore(db.ConnectionString);
-        var runner = new ScriptRunner(store, library, catalog, new FakeEngine(), Path.Combine(db.Dir, "scripts"));
-        bus.ScriptMembers = runner;
-        return new Rig { Db = db, Bus = bus, Rpc = new ScriptsRpc(bus, library, store, runner), Runner = runner, TeamId = teamId };
+        await _runner.StopAsync();
+        await _bus.DisposeAsync();
+        _db.Dispose();
     }
 
-    private static JsonObject Doc(bool withMail = false) => JsonNode.Parse(withMail
-        ? Docs.Clean(requires: new JsonArray(new JsonObject { ["name"] = "mail", ["kind"] = "email", ["actions"] = new JsonArray("list") }))
-        : Docs.Clean())!.AsObject();
+    private async Task<JsonNode> Call(string method, JsonObject? p = null) => (await _rpc.DispatchAsync(method, p, Ct))!;
+
+    private async Task<long> NewScript(string name = "Smoke session logger") =>
+        (await Call("scripts.create", new JsonObject { ["teamId"] = _team, ["name"] = name, ["description"] = "Logs sessions." }))["id"]!.GetValue<long>();
 
     [Fact]
-    public async Task TheDocumentsLayoutSection_SurvivesSaveGetExportAndImport_Unchanged()
+    public async Task ANewScript_IsAMemberOfItsTeam_WithAStarterMain_AndIsListed()
     {
-        await using var r = await RigAsync();
-        // The script editor keeps Vue Flow node positions in a top-level layout section the library does not interpret.
-        var layout = new JsonObject
+        var id = await NewScript();
+        var script = await Call("scripts.get", new JsonObject { ["id"] = id });
+        Assert.Equal(("smoke-session-logger", "Photos", false, true, false), (script["key"]!.GetValue<string>(), script["team"]!.GetValue<string>(),
+            script["saved"]!.GetValue<bool>(), script["unsaved"]!.GetValue<bool>(), script["running"]!.GetValue<bool>()));
+        Assert.Equal(["main.js", "script.json"], script["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
+        Assert.Equal("Smoke session logger", script["manifest"]!["name"]!.GetValue<string>());
+        Assert.Contains("from 'yawble'", (await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "main.js" }))["text"]!.GetValue<string>());
+        Assert.True(_store.IsScriptMember(script["memberId"]!.GetValue<long>()));
+        Assert.Single((await Call("scripts.list")).AsArray());
+        Assert.Single((await Call("scripts.list", new JsonObject { ["teamId"] = _team })).AsArray());
+
+        // A second script of the same name is refused by the team (the member's name is taken), and nothing is left behind.
+        await Assert.ThrowsAsync<RpcException>(() => NewScript());
+        Assert.Single((await Call("scripts.list")).AsArray());
+        Assert.False(Directory.Exists(Path.Combine(_db.Dir, "scripts", _team.ToString(), "smoke-session-logger-2")));
+    }
+
+    [Fact]
+    public async Task AWriteThatSaysWhatItRead_IsRefusedWhenTheFileChangedSince_AndOverwritesOnlyWithoutIt()
+    {
+        var id = await NewScript();
+        JsonObject File(string text, string? baseHash = null)
         {
-            ["nodes"] = new JsonObject
-            {
-                ["a"] = new JsonObject { ["x"] = 120.5, ["y"] = -40, ["collapsed"] = false },
-                ["c"] = new JsonObject { ["x"] = 0, ["y"] = 300, ["note"] = "end here", ["extra"] = new JsonArray(1, "two", null) },
-            },
-            ["viewport"] = new JsonObject { ["x"] = 10, ["y"] = 20, ["zoom"] = 0.75 },
+            var p = new JsonObject { ["id"] = id, ["path"] = "main.js", ["text"] = text };
+            if (baseHash is not null) p["baseHash"] = baseHash;
+            return p;
+        }
+        async Task<JsonNode> Read() => await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "main.js" });
+
+        // The editor reads the file, and writes on what it read: the answer carries the hash to write on next.
+        var read = await Read();
+        var seen = read["hash"]!.GetValue<string>();
+        Assert.Equal(64, seen.Length);
+        var first = await Call("scripts.write", File("// mine 1\n", seen));
+        var mine = first["hash"]!.GetValue<string>();
+        Assert.NotEqual(seen, mine);
+        Assert.Equal(mine, (await Read())["hash"]!.GetValue<string>());
+
+        // Someone else writes the file (a tool caller passes no check value, and is never refused).
+        var theirs = (await Call("scripts.write", File("// theirs\n")))["hash"]!.GetValue<string>();
+
+        // The editor's next write is on what it last saw: refused, and nothing is written.
+        var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.write", File("// mine 2\n", mine)));
+        Assert.Equal(ScriptsRpc.ChangedCode, refused.Code);
+        Assert.Contains("main.js changed since it was read", refused.Message);
+        Assert.Equal(("// theirs\n", theirs), ((await Read())["text"]!.GetValue<string>(), (await Read())["hash"]!.GetValue<string>()));
+
+        // The person's choice: overwrite (a write without the check value), or reload and write on what is there.
+        await Call("scripts.write", File("// mine 2\n"));
+        Assert.Equal("// mine 2\n", (await Read())["text"]!.GetValue<string>());
+        var reloaded = (await Read())["hash"]!.GetValue<string>();
+        await Call("scripts.write", File("// mine 3\n", reloaded.ToUpperInvariant())); // the hash's case does not matter
+        Assert.Equal("// mine 3\n", (await Read())["text"]!.GetValue<string>());
+
+        // A file that was not there has the empty hash: a new file is written on it, and refused once it exists.
+        JsonObject Fresh(string text) => new() { ["id"] = id, ["path"] = "lib/new.js", ["text"] = text, ["baseHash"] = "" };
+        await Call("scripts.write", Fresh("export const a = 1;\n"));
+        Assert.Equal(ScriptsRpc.ChangedCode, (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.write", Fresh("export const a = 2;\n")))).Code);
+        // A file deleted under the editor is a change too.
+        await Call("scripts.deleteFile", new JsonObject { ["id"] = id, ["path"] = "main.js" });
+        Assert.Equal(ScriptsRpc.ChangedCode, (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.write", File("// mine 4\n", reloaded)))).Code);
+    }
+
+    [Fact]
+    public async Task EveryChangeToAScriptsWorkingFiles_IsPushed_WithTheFilesHashWhenItIsOneFile()
+    {
+        var id = await NewScript();
+        var pushed = new List<(string Name, JsonNode? Data)>();
+        using var subscription = Subscribe(pushed);
+        List<(string? Path, string? Hash)> Files()
+        {
+            lock (pushed) return [.. pushed.Where(e => e.Name == ScriptsRpc.FilesEvent && e.Data!["id"]!.GetValue<long>() == id)
+                .Select(e => (e.Data!["path"]?.GetValue<string>(), e.Data!["hash"]?.GetValue<string>()))];
+        }
+
+        var written = (await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "main.js", ["text"] = "// one\n" }))["hash"]!.GetValue<string>();
+        await Wait.UntilAsync(() => Files().Count == 1, "the write's event");
+        Assert.Equal(("main.js", written), Files()[0]);
+
+        await Call("scripts.newFolder", new JsonObject { ["id"] = id, ["path"] = "lib" });
+        await Call("scripts.renameFile", new JsonObject { ["id"] = id, ["path"] = "main.js", ["to"] = "lib/main.js" });
+        await Call("scripts.deleteFile", new JsonObject { ["id"] = id, ["path"] = "lib/main.js" });
+        await Wait.UntilAsync(() => Files().Count == 4, "the folder's, the rename's and the delete's events");
+        Assert.All(Files().Skip(1), f => Assert.Equal((null, null), f));
+
+        // A refused write changes nothing, so nothing is pushed.
+        await Assert.ThrowsAsync<RpcException>(() => Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "script.json", ["text"] = "{}", ["baseHash"] = "not-it" }));
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "b.js", ["text"] = "" });
+        await Wait.UntilAsync(() => Files().Count == 5, "the last write's event");
+        Assert.Equal("b.js", Files()[4].Path);
+    }
+
+    [Fact]
+    public async Task AScriptSaysWhetherItEverRanForReal_ATestRunAndASkippedRunDoNotCount()
+    {
+        var id = await NewScript();
+        async Task<bool> RanLive() => (await Call("scripts.get", new JsonObject { ["id"] = id }))["ranLive"]!.GetValue<bool>();
+        Assert.False(await RanLive());
+
+        await Call("scripts.run", new JsonObject { ["id"] = id, ["test"] = true });
+        await _runner.WhenIdleAsync();
+        Assert.False(await RanLive());
+        Assert.False(_store.HasLiveRun(id));
+
+        // A run that was skipped never ran: it does not count either.
+        var skipped = _store.StartRun(id, "trigger:1", null, null, test: false, working: false);
+        _store.EndRun(skipped, ScriptRunStatus.Skipped, null, "it was already running");
+        Assert.False(_store.HasLiveRun(id));
+
+        await Call("scripts.run", new JsonObject { ["id"] = id });
+        Assert.True(await RanLive()); // from the moment it starts
+        await _runner.WhenIdleAsync();
+        Assert.True(await RanLive());
+    }
+
+    [Fact]
+    public async Task Save_RefusesWhatDoesNotCheck_ThenSavesAVersion_WithWhoSavedIt()
+    {
+        var id = await NewScript();
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "main.js", ["text"] = "const = 1;\n" });
+        var refused = await Call("scripts.save", new JsonObject { ["id"] = id });
+        Assert.False(refused["saved"]!.GetValue<bool>());
+        var problem = refused["problems"]!.AsArray().Single()!;
+        Assert.Equal(("main.js", 1), (problem["file"]!.GetValue<string>(), problem["line"]!.GetValue<int>()));
+        Assert.False((await Call("scripts.get", new JsonObject { ["id"] = id }))["saved"]!.GetValue<bool>());
+
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "main.js", ["text"] = "import { log } from 'yawble';\nlog('hi');\n" });
+        JsonNode saved;
+        using (Actor.Use(Actor.CloudViewer("dana@example.test")))
+            saved = await Call("scripts.save", new JsonObject { ["id"] = id });
+        Assert.True(saved["saved"]!.GetValue<bool>());
+        Assert.Equal(saved["commit"]!.GetValue<string>(), saved["script"]!["savedCommit"]!.GetValue<string>());
+        var history = (await Call("scripts.history", new JsonObject { ["id"] = id })).AsArray();
+        Assert.Equal(("cloud", "dana@example.test"), (history[0]!["saverKind"]!.GetValue<string>(), history[0]!["who"]!.GetValue<string>()));
+        Assert.False((await Call("scripts.get", new JsonObject { ["id"] = id }))["unsaved"]!.GetValue<bool>());
+
+        // Restore brings the files back and saves nothing.
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "main.js", ["text"] = "// changed\n" });
+        await Call("scripts.restore", new JsonObject { ["id"] = id, ["commit"] = saved["commit"]!.GetValue<string>() });
+        Assert.Contains("log('hi')", (await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "main.js" }))["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ARunFromTheDesigner_RunsTheWorkingFiles_PushesItsOutput_AndIsListedWithItsLog()
+    {
+        var id = await NewScript();
+        var pushed = new List<(string Name, JsonNode? Data)>();
+        using var subscription = Subscribe(pushed);
+        _launcher.Run = (request, _) =>
+        {
+            request.Probe!.Output!(Encoding.UTF8.GetBytes("started by person\nthis is run 1\n"));
+            return Task.FromResult(new LaunchOutcome("r-test", RunEnd.Completed, null, new SupervisedExit(RunEnd.Completed, 0, false, TimeSpan.Zero, null, false), []));
         };
-        var doc = Doc();
-        doc["layout"] = layout.DeepClone();
-        await r.CallAsync("scripts.save", new JsonObject { ["document"] = doc });
+        var start = await Call("scripts.run", new JsonObject { ["id"] = id });
+        Assert.True(start["started"]!.GetValue<bool>());
+        await _runner.WhenIdleAsync();
+        var run = await Call("scripts.runGet", new JsonObject { ["runId"] = start["runId"]!.GetValue<long>() });
+        Assert.Equal(("succeeded", "person", true, false, "started by person\nthis is run 1\n"), (run["status"]!.GetValue<string>(), run["startedBy"]!.GetValue<string>(),
+            run["working"]!.GetValue<bool>(), run["test"]!.GetValue<bool>(), run["log"]!.GetValue<string>()));
+        Assert.Single((await Call("scripts.runs", new JsonObject { ["id"] = id })).AsArray());
+        Assert.Equal("succeeded", (await Call("scripts.list")).AsArray()[0]!["lastRun"]!["status"]!.GetValue<string>());
 
-        var get = (await r.CallAsync("scripts.get", new JsonObject { ["script"] = "poller" }))!.AsObject();
-        Assert.True(JsonNode.DeepEquals(layout, get["document"]!["layout"]));
-        Assert.True(JsonNode.DeepEquals(doc, get["document"]));
-
-        var export = (await r.CallAsync("scripts.export", new JsonObject { ["script"] = "poller" }))!.AsObject();
-        await r.CallAsync("scripts.import", new JsonObject { ["json"] = export["json"]!.GetValue<string>() });
-        var v2 = (await r.CallAsync("scripts.get", new JsonObject { ["script"] = "poller", ["version"] = 2 }))!.AsObject();
-        Assert.True(JsonNode.DeepEquals(layout, v2["document"]!["layout"]));
-    }
-
-    [Fact]
-    public async Task TheLibraryMethods_SaveListGetCheckVersionsExportImport()
-    {
-        await using var r = await RigAsync();
-        var saved = (await r.CallAsync("scripts.save", new JsonObject { ["document"] = Doc() }))!.AsObject();
-        Assert.Equal((1, true, false), (saved["version"]!.GetValue<int>(), saved["ok"]!.GetValue<bool>(), saved["draft"]!.GetValue<bool>()));
-        var draft = (await r.CallAsync("scripts.save", new JsonObject { ["document"] = Docs.Draft() }))!.AsObject(); // JSON text works too
-        Assert.True(draft["draft"]!.GetValue<bool>());
-
-        var list = (await r.CallAsync("scripts.list"))!.AsArray();
-        var item = Assert.Single(list)!.AsObject();
-        Assert.Equal(("poller", 2, 1), (item["key"]!.GetValue<string>(), item["latestVersion"]!.GetValue<int>(), item["runnableVersion"]!.GetValue<int>()));
-
-        var get = (await r.CallAsync("scripts.get", new JsonObject { ["script"] = "poller", ["version"] = 1 }))!.AsObject();
-        Assert.Equal("Poller", get["document"]!["name"]!.GetValue<string>());
-        Assert.True(get["check"]!["ok"]!.GetValue<bool>());
-        var check = (await r.CallAsync("scripts.check", new JsonObject { ["document"] = Docs.Draft() }))!.AsObject();
-        Assert.False(check["ok"]!.GetValue<bool>());
-        Assert.Equal(2, (await r.CallAsync("scripts.versions", new JsonObject { ["script"] = saved["id"]!.GetValue<long>() }))!.AsArray().Count);
-
-        var export = (await r.CallAsync("scripts.export", new JsonObject { ["script"] = "poller", ["version"] = 1 }))!.AsObject();
-        Assert.Equal("poller.json", export["fileName"]!.GetValue<string>());
-        var imported = (await r.CallAsync("scripts.import", new JsonObject { ["json"] = export["json"]!.GetValue<string>() }))!.AsObject();
-        Assert.Equal(3, imported["version"]!.GetValue<int>());
-
-        var e = await Assert.ThrowsAsync<RpcException>(() => r.CallAsync("scripts.get", new JsonObject { ["script"] = "nope" }));
-        Assert.Equal("not_found", e.Code);
-        Assert.Equal("bad_script", (await Assert.ThrowsAsync<RpcException>(() => r.CallAsync("scripts.save", new JsonObject { ["document"] = "nope" }))).Code);
-    }
-
-    [Fact]
-    public async Task TheSchemaMethods_AndABreakingSaveIsRefused()
-    {
-        await using var r = await RigAsync();
-        var schema = JsonNode.Parse("""{"type":"object","properties":{"label":{"type":"string"}}}""")!.AsObject();
-        Assert.Equal(1, (await r.CallAsync("schemas.save", new JsonObject { ["name"] = "Thing", ["description"] = "a thing", ["schema"] = schema }))!["version"]!.GetValue<int>());
-        var doc = Doc();
-        doc["_refs"] = new JsonArray(new JsonObject { ["schema"] = "Thing", ["fieldPath"] = "label", ["stepId"] = "b" });
-        await r.CallAsync("scripts.save", new JsonObject { ["document"] = doc });
-
-        var empty = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() };
-        var check = (await r.CallAsync("schemas.check", new JsonObject { ["name"] = "Thing", ["schema"] = empty }))!.AsObject();
-        Assert.False(check["ok"]!.GetValue<bool>());
-        Assert.Equal("b", check["breaks"]![0]!["stepId"]!.GetValue<string>());
-        var e = await Assert.ThrowsAsync<RpcException>(() => r.CallAsync("schemas.save", new JsonObject { ["name"] = "Thing", ["schema"] = empty.DeepClone() }));
-        Assert.Equal("schema_breaks", e.Code);
-        Assert.Contains("poller v1, step b", e.Message);
-
-        var names = (await r.CallAsync("schemas.list"))!.AsArray().Select(n => n!["name"]!.GetValue<string>()).ToList();
-        Assert.Contains("Thing", names);
-        Assert.Contains("EmailMessage", names);
-        Assert.Equal("a thing", (await r.CallAsync("schemas.get", new JsonObject { ["name"] = "Thing" }))!["description"]!.GetValue<string>());
-        Assert.Single((await r.CallAsync("schemas.versions", new JsonObject { ["name"] = "Thing" }))!.AsArray());
-        var export = (await r.CallAsync("schemas.export", new JsonObject { ["name"] = "Thing" }))!.AsObject();
-        Assert.Equal(2, (await r.CallAsync("schemas.import", new JsonObject { ["json"] = export["json"]!.GetValue<string>() }))!["version"]!.GetValue<int>());
-        Assert.Equal("read_only", (await Assert.ThrowsAsync<RpcException>(() =>
-            r.CallAsync("schemas.save", new JsonObject { ["name"] = "TriggerFired", ["schema"] = schema.DeepClone() }))).Code);
-    }
-
-    [Fact]
-    public async Task ScriptMembers_AddGetUpdateState_ResetAVariable_AndRuns()
-    {
-        await using var r = await RigAsync();
-        await r.CallAsync("scripts.save", new JsonObject { ["document"] = Doc(withMail: true) });
-
-        // Bindings are required for every requires entry; a draft-only script is refused.
-        var missing = await Assert.ThrowsAsync<RpcException>(() =>
-            r.CallAsync("scripts.memberAdd", new JsonObject { ["teamId"] = r.TeamId, ["name"] = "Poller", ["script"] = "poller" }));
-        Assert.Contains("'mail' needs a binding", missing.Message);
-
-        var added = (await r.CallAsync("scripts.memberAdd", new JsonObject
+        await Wait.UntilAsync(() => { lock (pushed) return pushed.Count(e => e.Name == ScriptsRpc.RunEvent) >= 2; }, "the run's events");
+        lock (pushed)
         {
-            ["teamId"] = r.TeamId, ["name"] = "Poller", ["script"] = "poller", ["settings"] = new JsonObject { ["folder"] = "Sent" },
-            ["bindings"] = new JsonObject { ["mail"] = "Gmail" }, ["timeoutMinutes"] = 5,
-        }))!.AsObject();
-        var memberId = added["memberId"]!.GetValue<long>();
-        Assert.Equal(("poller", 5, 1), (added["script"]!.GetValue<string>(), added["timeoutMinutes"]!.GetValue<int>(), added["runsVersion"]!.GetValue<int>()));
-        Assert.Null(added["version"]);
-        Assert.Equal("Gmail", added["bindings"]!["mail"]!.GetValue<string>());
-
-        var listed = Assert.Single((await r.CallAsync("scripts.list"))!.AsArray())!["usedBy"]!.AsArray();
-        Assert.Equal("Poller", listed.Single()!["member"]!.GetValue<string>());
-
-        var updated = (await r.CallAsync("scripts.memberUpdate", new JsonObject { ["memberId"] = memberId, ["version"] = 1, ["timeoutMinutes"] = 7 }))!.AsObject();
-        Assert.Equal((1, 7, "Sent"), (updated["version"]!.GetValue<int>(), updated["timeoutMinutes"]!.GetValue<int>(), updated["settings"]!["folder"]!.GetValue<string>()));
-        Assert.Equal(7, (await r.CallAsync("scripts.memberGet", new JsonObject { ["memberId"] = memberId }))!["timeoutMinutes"]!.GetValue<int>());
-
-        // Pinning a draft is refused.
-        var draftDoc = Doc(withMail: true);
-        draftDoc["requires"]![0]!["actions"] = new JsonArray("teleport");
-        await r.CallAsync("scripts.save", new JsonObject { ["document"] = draftDoc });
-        Assert.Equal("not_runnable", (await Assert.ThrowsAsync<RpcException>(() =>
-            r.CallAsync("scripts.memberUpdate", new JsonObject { ["memberId"] = memberId, ["version"] = 2 }))).Code);
-
-        // A run, then its state, the run list and one run in full.
-        await r.Runner.RunMemberAsync(memberId, "tell", null, Ct);
-        var state = (await r.CallAsync("scripts.memberState", new JsonObject { ["memberId"] = memberId }))!.AsObject();
-        Assert.Equal(1, state["variables"]!["runs"]!.GetValue<int>());
-        Assert.True((await r.CallAsync("scripts.memberResetVariable", new JsonObject { ["memberId"] = memberId, ["name"] = "runs" }))!["reset"]!.GetValue<bool>());
-        Assert.Empty((await r.CallAsync("scripts.memberState", new JsonObject { ["memberId"] = memberId }))!["variables"]!.AsObject());
-
-        // The member's files: newest first, a text file with its last lines, a binary one without.
-        var folder = r.Runner.MemberFolder(memberId);
-        Directory.CreateDirectory(Path.Combine(folder, "out"));
-        await File.WriteAllTextAsync(Path.Combine(folder, "out", "data.bin"), "x", Ct);
-        File.SetLastWriteTimeUtc(Path.Combine(folder, "out", "data.bin"), DateTime.UtcNow.AddMinutes(-5));
-        await File.WriteAllLinesAsync(Path.Combine(folder, "run.log"), Enumerable.Range(1, 40).Select(i => $"line {i}"), Ct);
-        var files = (await r.CallAsync("scripts.memberFiles", new JsonObject { ["memberId"] = memberId, ["lines"] = 3 }))!["files"]!.AsArray();
-        Assert.Equal(["run.log", "out/data.bin"], files.Select(f => f!["path"]!.GetValue<string>()));
-        Assert.Equal(["line 38", "line 39", "line 40"], files[0]!["tail"]!.AsArray().Select(l => l!.GetValue<string>()));
-        Assert.Null(files[1]!["tail"]);
-
-        var runs = (await r.CallAsync("scripts.runs", new JsonObject { ["teamId"] = r.TeamId }))!.AsArray();
-        var run = Assert.Single(runs)!.AsObject();
-        Assert.Equal(("succeeded", "Poller"), (run["status"]!.GetValue<string>(), run["member"]!.GetValue<string>()));
-        var full = (await r.CallAsync("scripts.run", new JsonObject { ["id"] = run["id"]!.GetValue<long>() }))!.AsObject();
-        Assert.Equal(3, full["steps"]!.AsArray().Count);
-        Assert.Equal("did a", full["log"]![0]!["line"]!.GetValue<string>());
-        Assert.Equal("not_found", (await Assert.ThrowsAsync<RpcException>(() => r.CallAsync("scripts.memberGet", new JsonObject { ["memberId"] = 9999 }))).Code);
-    }
-
-    [Fact]
-    public async Task TestRun_ReturnsTheRunIdStepsAndLog_DryRunByDefault()
-    {
-        await using var r = await RigAsync();
-        await r.CallAsync("scripts.save", new JsonObject { ["document"] = Doc() });
-        var o = (await r.CallAsync("scripts.testRun", new JsonObject
-        {
-            ["script"] = "poller", ["input"] = new JsonObject { ["triggerId"] = 1 }, ["settings"] = new JsonObject(), ["teamId"] = r.TeamId,
-        }))!.AsObject();
-        Assert.Equal("succeeded", o["status"]!.GetValue<string>());
-        Assert.Equal(3, o["steps"]!.AsArray().Count);
-        Assert.Equal("did c", o["log"]![2]!.GetValue<string>());
-        var run = (await r.CallAsync("scripts.run", new JsonObject { ["id"] = o["runId"]!.GetValue<long>() }))!.AsObject();
-        Assert.True(run["dryRun"]!.GetValue<bool>());
-        Assert.True(run["test"]!.GetValue<bool>());
-        Assert.Equal("not_found", (await Assert.ThrowsAsync<RpcException>(() =>
-            r.CallAsync("scripts.testRun", new JsonObject { ["script"] = "poller", ["teamId"] = 999 }))).Code);
-    }
-
-    [Fact]
-    public void AVisitorMayReadButNeverChangeOrRun()
-    {
-        foreach (var method in ScriptsRpc.Reads)
-            Assert.Null(RemoteAccess.Refusal(method, new JsonObject(), allowHostTerminals: false, RemoteAccess.Read));
-        foreach (var method in ScriptsRpc.Changes)
-        {
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, new JsonObject(), allowHostTerminals: false, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal(method, new JsonObject(), allowHostTerminals: false, RemoteAccess.Full)); // a full viewer may
+            Assert.Equal("started by person\nthis is run 1\n", string.Concat(pushed.Where(e => e.Name == ScriptsRpc.OutputEvent).Select(e => e.Data!["text"]!.GetValue<string>())));
+            Assert.Equal(["running", "succeeded"], pushed.Where(e => e.Name == ScriptsRpc.RunEvent).Select(e => e.Data!["status"]!.GetValue<string>()));
         }
-        Assert.Contains("scripts.", UiRpc.Prefixes);
-        Assert.Contains("schemas.", UiRpc.Prefixes);
+
+        var test = await Call("scripts.run", new JsonObject { ["id"] = id, ["test"] = true, ["input"] = new JsonObject { ["kind"] = "folder" } });
+        await _runner.WhenIdleAsync();
+        var testRun = await Call("scripts.runGet", new JsonObject { ["runId"] = test["runId"]!.GetValue<long>() });
+        Assert.Equal((true, "test", "folder"), (testRun["test"]!.GetValue<bool>(), testRun["startedBy"]!.GetValue<string>(), testRun["input"]!["kind"]!.GetValue<string>()));
+        Assert.False((await Call("scripts.stop", new JsonObject { ["runId"] = test["runId"]!.GetValue<long>() }))["stopped"]!.GetValue<bool>());
     }
 
     [Fact]
-    public async Task UiRpcHandsScriptsMethodsToScriptsRpc()
+    public async Task SettingsAndLimitsAreKept_AndDeleteRemovesTheScriptItsMemberAndItsFolder()
     {
-        await using var r = await RigAsync();
-        var ui = new UiRpc(r.Bus, new Yawble.Core.Policy.PolicyStore(r.Db.ConnectionString), null!, null!, null!, null!, null!);
-        Assert.Equal("unavailable", (await Assert.ThrowsAsync<RpcException>(() => ui.DispatchAsync("scripts.list", null, Ct))).Code);
-        ui.Scripts = r.Rpc;
-        Assert.Empty((await ui.DispatchAsync("scripts.list", null, Ct))!.AsArray());
-        Assert.True(UiRpc.Handles("schemas.list"));
+        var id = await NewScript();
+        var changed = await Call("scripts.settings", new JsonObject { ["id"] = id, ["values"] = new JsonObject { ["threshold"] = 0.6 }, ["timeoutMin"] = 30, ["maxTells"] = 5 });
+        Assert.Equal((30, 5), (changed["timeoutMin"]!.GetValue<int>(), changed["maxTells"]!.GetValue<int>()));
+        Assert.Equal(0.6, (await Call("scripts.get", new JsonObject { ["id"] = id }))["settings"]!["threshold"]!.GetValue<double>());
+        var none = await Call("scripts.settings", new JsonObject { ["id"] = id, ["timeoutMin"] = null });
+        Assert.Null(none["timeoutMin"]);
+        await Assert.ThrowsAsync<RpcException>(() => Call("scripts.settings", new JsonObject { ["id"] = id, ["timeoutMin"] = 0 }));
+
+        var member = changed["memberId"]!.GetValue<long>();
+        Assert.True((await Call("scripts.delete", new JsonObject { ["id"] = id }))["deleted"]!.GetValue<bool>());
+        Assert.Empty((await Call("scripts.list")).AsArray());
+        Assert.False(_store.IsScriptMember(member));
+        Assert.False(Directory.Exists(Path.Combine(_db.Dir, "scripts", _team.ToString(), "smoke-session-logger")));
+        await Assert.ThrowsAsync<RpcException>(() => Call("scripts.get", new JsonObject { ["id"] = id }));
+    }
+
+    [Fact]
+    public async Task TellingOtherTeams_IsOnUntilThePersonTurnsItOff_AndAVisitorOnlyReadsIt()
+    {
+        Assert.True((await Call("scripts.appSettings"))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.True(_store.TellOtherTeams());
+
+        Assert.False((await Call("scripts.setAppSettings", new JsonObject { ["tellOtherTeams"] = false }))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.False(_store.TellOtherTeams());
+        Assert.False(new ScriptStore(_db.ConnectionString).TellOtherTeams()); // kept in the database
+        Assert.False((await Call("scripts.appSettings"))["tellOtherTeams"]!.GetValue<bool>());
+
+        // Nothing given changes nothing; a value that is not true or false is refused.
+        Assert.False((await Call("scripts.setAppSettings", []))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["tellOtherTeams"] = "yes" }))).Code);
+
+        using (Actor.Use(Actor.CloudViewer("visitor@example.test", "read")))
+        {
+            Assert.False((await Call("scripts.appSettings"))["tellOtherTeams"]!.GetValue<bool>());
+            await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["tellOtherTeams"] = true }));
+        }
+        Assert.True((await Call("scripts.setAppSettings", new JsonObject { ["tellOtherTeams"] = true }))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.True(_store.TellOtherTeams());
+    }
+
+    [Fact]
+    public async Task TheRunLimit_IsFourUntilThePersonSetsIt_From1To16_AndAVisitorOnlyReadsIt()
+    {
+        Assert.Equal(4, (await Call("scripts.appSettings"))["runLimit"]!.GetValue<int>());
+        Assert.Equal(ScriptStore.DefaultRunLimit, _store.RunLimit());
+
+        Assert.Equal(9, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 9 }))["runLimit"]!.GetValue<int>());
+        Assert.Equal(9, new ScriptStore(_db.ConnectionString).RunLimit()); // kept in the database
+        // The other setting is left as it is, and nothing given changes nothing.
+        Assert.True((await Call("scripts.setAppSettings", []))["tellOtherTeams"]!.GetValue<bool>());
+        Assert.Equal(9, _store.RunLimit());
+
+        foreach (JsonNode bad in new JsonNode[] { 0, 17, -1, "many", 2.5 })
+            Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = bad.DeepClone() }))).Code);
+        Assert.Equal(9, _store.RunLimit());
+        Assert.Throws<ArgumentException>(() => _store.SetRunLimit(17));
+
+        using (Actor.Use(Actor.CloudViewer("visitor@example.test", "read")))
+        {
+            Assert.Equal(9, (await Call("scripts.appSettings"))["runLimit"]!.GetValue<int>());
+            await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 2 }));
+        }
+        Assert.Equal(1, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 1 }))["runLimit"]!.GetValue<int>());
+        Assert.Equal(16, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 16 }))["runLimit"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task OnlyThePerson_ChangesSavesOrRunsAScript_AnyoneReads()
+    {
+        var id = await NewScript();
+        foreach (var actor in new[] { new Actor(Actor.Agent, "Photos/Dev"), new Actor(Actor.Concierge, null), new Actor(Actor.Trigger, null), Actor.ExternalClient("a paired program"),
+                     Actor.CloudViewer("visitor@example.test", "read") })
+        {
+            using var _ = Actor.Use(actor);
+            foreach (var method in ScriptsRpc.Changes)
+            {
+                var refused = await Assert.ThrowsAsync<RpcException>(() => Call(method, new JsonObject { ["id"] = id, ["teamId"] = _team, ["name"] = "x", ["path"] = "main.js", ["text"] = "x" }));
+                Assert.Equal("a script is changed, saved and run by the person, on the Scripts page", refused.Message);
+            }
+            Assert.Equal("a script is changed, saved and run by the person, on the Scripts page",
+                (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.export", new JsonObject { ["id"] = id }))).Message);
+            Assert.Single((await Call("scripts.list")).AsArray());
+            Assert.Contains("from 'yawble'", (await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "main.js" }))["text"]!.GetValue<string>());
+            Assert.NotEmpty((await Call("scripts.starters")).AsArray());
+        }
+        Assert.Empty(_launcher.Requests);
+        using (Actor.Use(Actor.CloudViewer("owner@example.test")))
+            await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "notes.md", ["text"] = "x" });
+    }
+
+    [Fact]
+    public async Task EachStarter_MakesAScriptThatSaves_AndUsesOnlyWhatTheYawbleModuleHas()
+    {
+        var starters = (await Call("scripts.starters")).AsArray();
+        Assert.Equal(["blank", "watch-folder", "poll-page", "ask-agent", "daily-report"], starters.Select(s => s!["id"]!.GetValue<string>()));
+        Assert.All(starters, s => Assert.True(s!["name"]!.GetValue<string>().Length > 0 && s["description"]!.GetValue<string>().Length > 0));
+
+        var module = File.ReadAllText(Path.Combine(Yawble.Core.Tests.Gateway.Binaries.RepoRoot, "core", "src", "Yawble.Core", "Scripts", "Module", "yawble", "index.js"));
+        var exported = System.Text.RegularExpressions.Regex.Matches(module, @"^export (?:const|function|async function) (\w+)", System.Text.RegularExpressions.RegexOptions.Multiline)
+            .Select(m => m.Groups[1].Value).ToHashSet();
+        Assert.Contains("tell", exported);
+
+        foreach (var starter in ScriptStarters.All)
+        {
+            var id = (await Call("scripts.create", new JsonObject { ["teamId"] = _team, ["name"] = "From " + starter.Id, ["starter"] = starter.Id }))["id"]!.GetValue<long>();
+            var main = (await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "main.js" }))["text"]!.GetValue<string>();
+            Assert.Equal(starter.Main, main);
+            var saved = await Call("scripts.save", new JsonObject { ["id"] = id });
+            Assert.True(saved["saved"]!.GetValue<bool>(), starter.Id + ": " + saved["problems"]?.ToJsonString());
+
+            var imports = System.Text.RegularExpressions.Regex.Matches(main, @"import \{([^}]*)\} from '([^']+)'");
+            Assert.All(imports, m => Assert.True(m.Groups[2].Value == "yawble" || m.Groups[2].Value.StartsWith("node:", StringComparison.Ordinal), starter.Id + " imports " + m.Groups[2].Value));
+            var used = imports.Where(m => m.Groups[2].Value == "yawble").SelectMany(m => m.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+            Assert.All(used, name => Assert.True(exported.Contains(name), $"{starter.Id} imports {name}, which the yawble module does not have"));
+
+            // What the starter's settings and triggers declare is in its script.json.
+            var manifest = (await Call("scripts.get", new JsonObject { ["id"] = id }))["manifest"]!;
+            Assert.Equal(starter.Settings.Select(x => x.Name), manifest["settings"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()));
+            Assert.Equal(starter.Triggers, manifest["triggers"]!.AsArray().Select(x => x!.GetValue<string>()));
+            // Each setting a starter reads is one it declares.
+            var read = System.Text.RegularExpressions.Regex.Matches(main, @"settings\.(\w+)").Select(m => m.Groups[1].Value).Distinct();
+            Assert.All(read, name => Assert.Contains(name, starter.Settings.Select(x => x.Name)));
+        }
+
+        var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.create", new JsonObject { ["teamId"] = _team, ["name"] = "Other", ["starter"] = "no-such" }));
+        Assert.Equal("there is no starter 'no-such'", refused.Message);
+    }
+
+    [Fact]
+    public async Task ANewFolder_IsListedAmongTheFiles()
+    {
+        var id = await NewScript();
+        await Call("scripts.newFolder", new JsonObject { ["id"] = id, ["path"] = "lib/parts" });
+        var files = (await Call("scripts.get", new JsonObject { ["id"] = id }))["files"]!.AsArray();
+        Assert.Equal([("lib", true), ("lib/parts", true), ("main.js", false), ("script.json", false)], files.Select(f => (f!["path"]!.GetValue<string>(), f["folder"]!.GetValue<bool>())));
+        await Assert.ThrowsAsync<RpcException>(() => Call("scripts.newFolder", new JsonObject { ["id"] = id, ["path"] = "../out" }));
+    }
+
+    [Fact]
+    public async Task ACopyForAnotherTeam_IsItsOwnSavedScriptAndMember_AndSaysWhatThatTeamLacks()
+    {
+        var ops = await _bus.CreateTeamAsync("Ops", ct: Ct);
+        var id = await NewScript();
+        Assert.Contains("no saved version", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.copy", new JsonObject { ["id"] = id, ["teamId"] = ops }))).Message);
+
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "lib/pipes.js", ["text"] = "export const pipes = 3;\n" });
+        await Call("scripts.save", new JsonObject { ["id"] = id });
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "unsaved.js", ["text"] = "// not saved\n" });
+        Assert.Contains("pick another team", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.copy", new JsonObject { ["id"] = id, ["teamId"] = _team }))).Message);
+
+        var copied = await Call("scripts.copy", new JsonObject { ["id"] = id, ["teamId"] = ops });
+        Assert.True(copied["saved"]!.GetValue<bool>());
+        Assert.Empty(copied["problems"]!.AsArray());
+        var copy = copied["script"]!;
+        Assert.Equal(("Ops", "Smoke session logger", true), (copy["team"]!.GetValue<string>(), copy["name"]!.GetValue<string>(), copy["saved"]!.GetValue<bool>()));
+        var copyId = copy["id"]!.GetValue<long>();
+        Assert.NotEqual(id, copyId);
+        Assert.True(_store.IsScriptMember(copy["memberId"]!.GetValue<long>()));
+        var got = await Call("scripts.get", new JsonObject { ["id"] = copyId });
+        // The saved version only: the unsaved working file is not copied.
+        Assert.Equal(["lib", "lib/pipes.js", "main.js", "script.json"], got["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
+        Assert.False(got["unsaved"]!.GetValue<bool>());
+        Assert.Single((await Call("scripts.history", new JsonObject { ["id"] = copyId })).AsArray());
+
+        // Nothing links the two: a change to the copy leaves the first as it is.
+        await Call("scripts.write", new JsonObject { ["id"] = copyId, ["path"] = "lib/pipes.js", ["text"] = "export const pipes = 4;\n" });
+        Assert.Contains("= 3", (await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "lib/pipes.js" }))["text"]!.GetValue<string>());
+
+        // A script that names an integration the other team lacks is copied as unsaved working files, and the copy says so.
+        var second = await NewScript("Inbox sorter");
+        var manifest = ScriptManifest.New("Inbox sorter", "") with { Integrations = ["Support Inbox"] };
+        await Call("scripts.write", new JsonObject { ["id"] = second, ["path"] = "script.json", ["text"] = manifest.ToJson() });
+        Assert.True((await Call("scripts.save", new JsonObject { ["id"] = second }))["saved"]!.GetValue<bool>());
+        var lacking = await Call("scripts.copy", new JsonObject { ["id"] = second, ["teamId"] = ops });
+        Assert.False(lacking["saved"]!.GetValue<bool>());
+        Assert.Equal("Ops has no integration 'Support Inbox'", lacking["problems"]!.AsArray().Single()!["message"]!.GetValue<string>());
+        Assert.False(lacking["script"]!["saved"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task AScriptExportedAsAFile_IsImportedAsUnsavedWorkingFiles_UnderTheSamePathRules()
+    {
+        var ops = await _bus.CreateTeamAsync("Ops", ct: Ct);
+        var id = await NewScript();
+        Assert.Contains("no saved version", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.export", new JsonObject { ["id"] = id }))).Message);
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "lib/pipes.js", ["text"] = "export const pipes = 3;\n" });
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "data.bin", ["text"] = "a\0b" });
+        await Call("scripts.save", new JsonObject { ["id"] = id });
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "unsaved.js", ["text"] = "// not saved\n" });
+
+        var file = (JsonObject)await Call("scripts.export", new JsonObject { ["id"] = id });
+        Assert.Equal((ScriptsRpc.FileFormat, "Smoke session logger", "smoke-session-logger.yawble-script.json"),
+            (file["yawbleScript"]!.GetValue<int>(), file["name"]!.GetValue<string>(), file["fileName"]!.GetValue<string>()));
+        Assert.Equal(["lib/pipes.js", "main.js", "script.json"], file["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
+        Assert.Equal("export const pipes = 3;\n", file["files"]![0]!["text"]!.GetValue<string>());
+        Assert.Equal(["data.bin"], file["skipped"]!.AsArray().Select(f => f!.GetValue<string>()));
+        // The export leaves nothing beside the team's script folders.
+        Assert.Equal(["smoke-session-logger"], Directory.EnumerateDirectories(Path.Combine(_db.Dir, "scripts", _team.ToString())).Select(Path.GetFileName));
+
+        // Imported from the file's text, as a browser reads it.
+        var made = await Call("scripts.import", new JsonObject { ["teamId"] = ops, ["file"] = file.ToJsonString() });
+        Assert.Equal(("Ops", "Smoke session logger", false), (made["team"]!.GetValue<string>(), made["name"]!.GetValue<string>(), made["saved"]!.GetValue<bool>()));
+        var got = await Call("scripts.get", new JsonObject { ["id"] = made["id"]!.GetValue<long>() });
+        Assert.Equal(["lib", "lib/pipes.js", "main.js", "script.json"], got["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
+        Assert.True(got["unsaved"]!.GetValue<bool>());
+        Assert.Empty((await Call("scripts.history", new JsonObject { ["id"] = made["id"]!.GetValue<long>() })).AsArray());
+        Assert.True(_store.IsScriptMember(made["memberId"]!.GetValue<long>()));
+
+        // A path that leaves the script is refused, and nothing of the import is left behind.
+        var outside = (JsonObject)file.DeepClone();
+        outside["name"] = "Escaper";
+        outside["files"]!.AsArray().Remove(outside["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == "script.json"));
+        outside["files"]!.AsArray().Add(new JsonObject { ["path"] = "../escaped.js", ["text"] = "x" });
+        var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.import", new JsonObject { ["teamId"] = ops, ["file"] = outside }));
+        Assert.Contains("not a path inside the script", refused.Message);
+        Assert.Single((await Call("scripts.list", new JsonObject { ["teamId"] = ops })).AsArray());
+        Assert.False(Directory.Exists(Path.Combine(_db.Dir, "scripts", ops.ToString(), "escaper")));
+        Assert.False(File.Exists(Path.Combine(_db.Dir, "scripts", ops.ToString(), "escaped.js")));
+
+        // What is not a script file is refused in plain words.
+        foreach (var (bad, says) in new (JsonNode, string)[]
+                 {
+                     (JsonValue.Create("not json"), "not JSON"), (new JsonObject { ["name"] = "x" }, "not a script file"),
+                     (new JsonObject { ["yawbleScript"] = 1, ["name"] = "x", ["files"] = new JsonArray() }, "holds no files"),
+                     (new JsonObject { ["yawbleScript"] = 99, ["name"] = "x", ["files"] = new JsonArray(new JsonObject { ["path"] = "main.js", ["text"] = "" }) }, "newer Yawble"),
+                     (new JsonObject { ["yawbleScript"] = 1, ["files"] = new JsonArray(new JsonObject { ["path"] = "main.js", ["text"] = "" }) }, "does not name its script"),
+                 })
+            Assert.Contains(says, (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.import", new JsonObject { ["teamId"] = ops, ["file"] = bad }))).Message);
+    }
+
+    private IDisposable Subscribe(List<(string, JsonNode?)> into) => _events.Subscribe(e =>
+    {
+        lock (into) into.Add((e["event"]!.GetValue<string>(), e["data"]?.DeepClone()));
+        return Task.CompletedTask;
+    });
+
+    private sealed class Launcher : IScriptLauncher
+    {
+        public Func<LaunchRequest, CancellationToken, Task<LaunchOutcome>> Run { get; set; } = (_, _) =>
+            Task.FromResult(new LaunchOutcome("r-test", RunEnd.Completed, null, new SupervisedExit(RunEnd.Completed, 0, false, TimeSpan.Zero, null, false), []));
+        public List<LaunchRequest> Requests { get; } = [];
+
+        public Task<LaunchOutcome> RunAsync(LaunchRequest request, CancellationToken ct)
+        {
+            lock (Requests) Requests.Add(request);
+            return Run(request, ct);
+        }
+
+        public bool Stop(string runKey) => false;
     }
 }

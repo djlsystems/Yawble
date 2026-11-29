@@ -4,6 +4,7 @@ using Yawble.Core.Guardrail;
 using Yawble.Core.Ipc;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Storage;
+using Yawble.Core.Scripts;
 
 // The guardrail check from the command line (also the test harness):
 //   yawble-core guardrail-check --data-dir <app root>/data [--install-dir <install>] [--team T --member M] [--json]
@@ -23,7 +24,8 @@ if (args.Length > 0 && args[0] == "detect-agents")
 // The core sidecar. Electron main starts it with:
 //   yawble-core --ipc <socket path | pipe name> --data-dir <dir> [--install-dir <dir>]
 // and the IPC token in YAWBLE_IPC_TOKEN. The core exits when its stdin closes, so it never outlives the shell.
-var options = CoreOptions.Parse(args, Environment.GetEnvironmentVariable);
+// The token's variable is removed from this process as it is read: the programs the core starts do not inherit it.
+var options = CoreOptions.Parse(args, Environment.GetEnvironmentVariable, Environment.SetEnvironmentVariable);
 if (options.PrintVersion)
 {
     Console.WriteLine(CoreInfo.Version);
@@ -97,6 +99,17 @@ catch (MigrationBackupException e)
     Console.Error.WriteLine("fatal: " + e.Message);
     return 3;
 }
+catch (DatabaseNewerException e)
+{
+    // The data was written by a newer version of the app: this one leaves it alone and says so.
+    Console.Error.WriteLine("fatal: " + e.Message);
+    return 6;
+}
+// The space of rows that pruning deleted is given back here, while nothing else has the database open and no run is
+// active: only when much of a large file is free, and only with a recent backup (made first when none is).
+DbCompaction.CompactIfDue(dbPath, backupService.EnsureRecent, line => Console.Error.WriteLine(line));
+// A folder in the data folder that this version does not use is moved, as it is, into the backups folder (never deleted).
+LeftoverDataFolder.MoveAside(options.DataDir!, log: line => Console.Error.WriteLine(line));
 // The agent CLIs are the person's own, found where they are installed, at every launch (no pinned version).
 Yawble.Core.Agents.ICliDetector clis = Yawble.Core.Agents.CliDetectorRegistry.ForThisHost();
 // The startup probe: say clearly, on stderr and in core.getInfo, what this host lacks (Linux: the AppArmor profile).
@@ -121,15 +134,23 @@ Yawble.Core.Teams.GitProgram.EnsureOnPath();
 await using var launch = Yawble.Core.Launch.LaunchWiring.Create(
     options.DataDir!, $"Data Source={dbPath}", clis, options.InstallDir, runs, Environment.GetEnvironmentVariable,
     line => Console.Error.WriteLine($"launch: {line}"));
+// The credential service (OS store, or the 0600 file in data/credentials/): the launcher's own when it is on.
+var credentialService = launch.Credentials ?? Yawble.Core.Credentials.CredentialService.ForThisMachine(
+    Path.Combine(options.DataDir!, "credentials"), $"Data Source={dbPath}", line => Console.Error.WriteLine(line));
+// The teams' environment values are encrypted in the database under a key in the credential store. A value stored
+// unencrypted (a database from a version that kept them so, or a restored backup of one) is encrypted here, before
+// the bus or a run reads any.
+var teamEnvVault = new Yawble.Core.Teams.TeamEnvVault(credentialService.Store, line => Console.Error.WriteLine(line));
+teamEnvVault.SealStored($"Data Source={dbPath}");
 // Every sandbox the launcher registers streams into its member's terminal channel (live output and replay).
-var memberDirectory = new Yawble.Core.Launch.SqliteMemberDirectory($"Data Source={dbPath}");
+var memberDirectory = new Yawble.Core.Launch.SqliteMemberDirectory($"Data Source={dbPath}", envVault: teamEnvVault);
 using var runTerminals = new Yawble.Core.Ui.RunTerminalBridge(runs, terminals, (team, member) => memberDirectory.Find(team, member)?.Id,
     Yawble.Core.Agents.AgentTestSessions.ChannelFor);
 // The skills agents load over the bus (built-in, plus the person's own in the database).
 var skillCatalog = new Yawble.Core.Skills.SkillCatalog($"Data Source={dbPath}");
 var fakePty = Environment.GetEnvironmentVariable(Yawble.Core.Bus.BusHost.RunnerVariable) == "fake-pty";
 Yawble.Core.Bus.BusEngine? busForRunner = null;
-Yawble.Core.Scripts.Running.ScriptRunner? scriptRunner = null;
+Yawble.Core.Scripts.ScriptRunner? scriptRunner = null;
 Yawble.Core.Bus.IAgentRunner? uiRunner = fakePty
     ? new Yawble.Core.Ui.FakePtyRunner(terminals,
         id => busForRunner?.MemberAsync(id).GetAwaiter().GetResult()?.Cli ?? "claude",
@@ -145,39 +166,51 @@ await using var bus = await Yawble.Core.Bus.BusHost.StartAsync(
     appDataRoot: Yawble.Core.Bus.BusHost.AppRootFor(options.DataDir!),
     skills: skillCatalog,
     availableAgents: ct => Yawble.Core.Agents.AgentReadiness.ChoicesAsync(clis, ct),
-    // Script members' runs go to the script engine, agents' to the launcher as before.
-    wrapRunner: r => new Yawble.Core.Launch.ScriptDispatchRunner(r, () => scriptRunner));
+    // A script's member's runs go to the script runner, agents' to the launcher.
+    wrapRunner: r => new Yawble.Core.Launch.ScriptDispatchRunner(r, () => scriptRunner),
+    envVault: teamEnvVault);
 busForRunner = bus;
-// The global script and schema libraries and the script runner (members' data folders under <data>/scripts). Runs the
-// old core left going resume from their last completed step. SC-2: a script's integration steps are the team's web API operations
-// (kind "api"), through IntegrationService, which is made further down: its calls wait for it (integrationsReady).
+// A script's integration calls go through IntegrationService, which is made further down: a call waits for it.
 var integrationsReady = new TaskCompletionSource<Yawble.Core.Integrations.IntegrationService>(TaskCreationOptions.RunContinuationsAsynchronously);
-var scriptActions = new Yawble.Core.Scripts.Actions.ScriptActionKinds(new Dictionary<string, Yawble.Core.Scripts.Running.IScriptActionsProvider>
+// So do a script's host tasks (null: there are none on this computer).
+var scriptHostTasksReady = new TaskCompletionSource<Yawble.Core.Scripts.IScriptHostTasks?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+// Scripts: each a folder of JavaScript files under <data>/scripts/<team id>/<key>, run by the person's Node.js in the
+// script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once (Settings >
+// Scripts sets another number), apart from the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
+var scriptsRoot = Path.Combine(options.DataDir!, "scripts");
+var scriptStore = new Yawble.Core.Scripts.ScriptStore($"Data Source={dbPath}");
+var scriptFolders = new Yawble.Core.Scripts.ScriptFolders(scriptsRoot, new Yawble.Core.Teams.HostGit(Path.Combine(scriptsRoot, ".gitconfig-empty")));
+scriptRunner = new Yawble.Core.Scripts.ScriptRunner(scriptStore, scriptFolders,
+    launch.Launcher is { } scriptLauncher ? new Yawble.Core.Scripts.SandboxScriptLauncher(scriptLauncher) : new Yawble.Core.Scripts.NoScriptLauncher(launch.Problem),
+    new Yawble.Core.Scripts.NodeProgram(), scriptStore.RunLimit, Path.Combine(scriptsRoot, ".runs"), log: line => Console.Error.WriteLine($"scripts: {line}"))
 {
-    [Yawble.Core.Scripts.Actions.ApiScriptActionsProvider.Kind] = new Yawble.Core.Scripts.Actions.ApiScriptActionsProvider(
-        new Yawble.Core.Scripts.Actions.IntegrationScriptApi($"Data Source={dbPath}", integrationsReady.Task)),
-    // SC-3: the built-in Email integration's read actions (kind "email")
-    [Yawble.Core.Scripts.Actions.EmailActions.Kind] = new Yawble.Core.Scripts.Actions.EmailScriptActionsProvider(
-        new Yawble.Core.Scripts.Actions.IntegrationScriptEmail(integrationsReady.Task)),
-});
-// A script's steps name the person's integrations (Email integrations, web APIs) by their real names: the directory reads them.
-var scriptLibrary = new Yawble.Core.Scripts.Library.ScriptLibrary($"Data Source={dbPath}", () => scriptActions.Catalog,
-    integrations: new Yawble.Core.Scripts.Library.IntegrationScriptDirectory($"Data Source={dbPath}", integrationsReady.Task));
-var scriptRuns = new Yawble.Core.Scripts.Running.ScriptRunStore($"Data Source={dbPath}");
-scriptRunner = new Yawble.Core.Scripts.Running.ScriptRunner(scriptRuns, scriptLibrary, scriptActions,
-    Yawble.Core.Scripts.Running.SeamScriptEngine.Instance, Path.Combine(options.DataDir!, "scripts"),
-    grantedFolders: memberId => policies.GetMember(memberId).Loosen.Filesystem?.Readwrite ?? [],
-    log: line => Console.Error.WriteLine($"scripts: {line}"))
-{
-    Decisions = new Yawble.Core.Scripts.Running.BusScriptDecisions(bus),
+    Decisions = new Yawble.Core.Scripts.BusScriptDecisions(bus),
+    // A script's member has a clone of its team's repositories, like an agent member.
+    Repos = bus.Repos is { } scriptRepos ? new Yawble.Core.Scripts.TeamScriptRepos(scriptRepos) : null,
 };
-// A script's tell steps give work to the team's agents through the bus, and a run that waits on one goes on when its workflow ends.
-var scriptTells = new Yawble.Core.Scripts.Running.BusScriptTells(bus, scriptRuns);
-scriptRunner.Tellers = scriptTells;
-scriptRunner.WaitSources = [scriptTells];
+string? TeamDocumentsOf(string team) => bus.Repos is { } docsOf ? new Yawble.Core.Teams.TeamDocuments(docsOf).Root(team) : null;
+scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts.BusScriptTells(bus), scriptStore,
+    new Yawble.Core.Scripts.IntegrationScriptApi(integrationsReady.Task),
+    TeamDocumentsOf, scriptStore.TellOtherTeams,
+    // What a run may attach to a tell: files in its team's documents and in the folders granted to its member or its team.
+    script => [.. new[] { TeamDocumentsOf(script.Team) }.OfType<string>(),
+        .. policies.ScriptMemberFolders(script.MemberId, new Yawble.Core.Policy.PolicyPaths(Yawble.Core.Policy.TargetOsExtensions.Host,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(g => g.Path)],
+    // A script reads and files mail in the mailboxes turned on for its team.
+    mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(integrationsReady.Task))
+{
+    // A script's hostTask asks for one of its team's host tasks, as an agent of the team does.
+    HostTasks = scriptHostTasksReady.Task,
+    // A script's heavyWork takes the heavy-work lease the agents take.
+    HeavyWork = new Yawble.Core.Scripts.BusScriptHeavyWork(bus),
+};
 bus.ScriptMembers = scriptRunner;
+// A team's agents list and run its saved scripts, and its Manager proposes one, through the bus tools.
+var scriptProposals = new Yawble.Core.Scripts.ScriptProposals($"Data Source={dbPath}");
+var scriptTools = new Yawble.Core.Scripts.ScriptTools(scriptStore, scriptFolders, scriptRunner, scriptProposals);
+bus.Scripts = scriptTools;
 scriptRunner.ResumeInterrupted();
-scriptRunner.StartWaitSweep();
 
 // A member's cli is a built-in's id or a custom agent's name: every site resolves it through this (base CLI, argv changes, default model).
 var agentResolver = Yawble.Core.Agents.Profiles.AgentProfileStore.ForReading($"Data Source={dbPath}");
@@ -185,12 +218,9 @@ bus.AgentResolver = agentResolver;
 var layouts = new Yawble.Core.Ui.MemberLayouts(options.DataDir!,
     Yawble.Core.Launch.LaunchWiring.ResolveInstallDir(options.InstallDir, Environment.GetEnvironmentVariable) ?? AppContext.BaseDirectory,
     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: agentResolver);
-// The credential service (OS store, or the 0600 file in data/credentials/), the app-private host Grok
-// home and its keeper: the launcher's own when it is on, so there is one keeper per Grok home. The host panes and the
-// keeper run the person's own CLI by the absolute path detection found, never through PATH.
+// The app-private host Grok home and its keeper: the launcher's own when it is on, so there is one keeper per Grok
+// home. The host panes and the keeper run the person's own CLI by the absolute path detection found, never through PATH.
 string? HostCliPath(string name) => Yawble.Core.Agents.HostCli.Path(clis, name);
-var credentialService = launch.Credentials ?? Yawble.Core.Credentials.CredentialService.ForThisMachine(
-    Path.Combine(options.DataDir!, "credentials"), $"Data Source={dbPath}", line => Console.Error.WriteLine(line));
 var grokHome = launch.GrokHome ?? Yawble.Core.Credentials.GrokHome.InDataDir(layouts.AppDataRoot).EnsureCreated();
 await using var ownKeeper = launch.Keeper is null
     ? new Yawble.Core.Credentials.GrokKeeper(grokHome, new Yawble.Core.Credentials.GrokKeeperOptions
@@ -219,7 +249,15 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
     new Yawble.Core.Monitor.StepFeed($"Data Source={dbPath}"),
     // The Monitor's code events: commits, merges and pushes the host recorded in the team repositories.
     new Yawble.Core.Monitor.CodeEvents($"Data Source={dbPath}"));
-ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptLibrary, scriptRuns, scriptRunner);
+// A Save refuses an integration no web API and no mailbox of that name exists for.
+Func<string, string, bool> scriptIntegrationExists = (_, name) => Yawble.Core.Scripts.ScriptChecks.IntegrationExists($"Data Source={dbPath}", name);
+ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists);
+// The Concierge's and a paired program's script tools work on the same scripts, with the same check.
+bus.ScriptServices = new Yawble.Core.Scripts.ScriptServices(scriptStore, scriptFolders, scriptRunner, scriptIntegrationExists)
+{
+    // While a turn of a script's code concierge runs, the working files are that turn's: script_write is refused.
+    CodeConciergeWorking = id => ui.Scripts?.Code?.IsWorking(id) == true,
+};
 // The guardrail check (runs a battery of escape attempts in a sandbox under a member's effective policy).
 // It rides on the launcher: the same layout, policy, per-run gateway and backend as the members' runs.
 // A member's check takes a global run slot through the bus, like a terminal session.
@@ -263,9 +301,22 @@ var concierge = new Yawble.Core.Concierge.ConciergeService(
         return "claude";
     });
 // (The saved default agent, Settings > Concierge, comes first when it still resolves: ConciergeService.DefaultAgentAsync.)
+// The code concierge: a script's chat with an agent that edits a copy of its working files. A turn is one headless run
+// through the same launcher, as a member of the Concierge's pseudo-team, with no Yawble tools.
+if (ui.Scripts is { } scriptsRpc)
+    scriptsRpc.Code = new Yawble.Core.Scripts.ScriptCodeConcierge(scriptStore, new Yawble.Core.Scripts.ScriptCodeStore($"Data Source={dbPath}"), scriptFolders,
+        (request, ct) => launch.Launcher is { } l
+            ? l.RunAsync(request, ct)
+            : Task.FromResult(new Yawble.Core.Launch.LaunchOutcome("", Yawble.Core.Launch.RunEnd.StartFailed,
+                launch.Problem ?? "agents cannot run on this computer", null, [])),
+        runs, events,
+        bus.Repos is { } codeRepos ? member => codeRepos.MemberRoot(Yawble.Core.Concierge.ConciergeService.Team, member) : null,
+        concierge.DefaultAgentAsync,
+        () => skillCatalog.OfferedToConcierge().FirstOrDefault(s => s.Name == "scripts")?.Body ?? "")
+    { AgentResolver = agentResolver };
 // Settings > Teams' Generate: one headless run of the Concierge's default agent with no Yawble tools.
 bus.NameGenerator = concierge.GenerateNamesAsync;
-// A workflow that waits on the person's answer and will expire tomorrow is posted once as a Concierge Update.
+// A deliverable that waits on the person's answer and will expire tomorrow is posted once as a Concierge Update.
 bus.ExpiryWarned = w => concierge.PostAppUpdate(w.TeamId, w.Team, w.Text, "expiring");
 // The Cloud Link (optional): a remote viewer's calls go through this same dispatcher, after RemoteAccess.
 RpcDispatcher? dispatcherForLink = null;
@@ -281,7 +332,10 @@ await using var integrations = new Yawble.Core.Integrations.IntegrationService($
     connections: connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),
     websites: websiteHost);
 bus.Integrations = integrations;
-integrationsReady.TrySetResult(integrations); // script runs waiting on an integration step go on
+// A request a script run left waiting for the person when the app closed is withdrawn before any script calls: its run is gone.
+if (integrations.WithdrawScriptAsks() is > 0 and var scriptAsksGone)
+    Console.Error.WriteLine($"integrations: {scriptAsksGone} request(s) of script runs that are gone were withdrawn");
+integrationsReady.TrySetResult(integrations); // script runs waiting on an integration call go on
 // Network asks: a host a run's gateway refused (or an agent's request_host) waits for the person in Needs you; their answer
 // changes the policy through the policy store, with each member's layout for its checks.
 var networkAsks = new Yawble.Core.Integrations.NetworkAskService($"Data Source={dbPath}",
@@ -305,8 +359,9 @@ var toolAsks = new Yawble.Core.Integrations.ToolAskService($"Data Source={dbPath
 toolAsks.Changed = () => events.Publish(Yawble.Core.Integrations.ToolAskService.ChangedEvent, null);
 toolAsks.Progress = e => events.Publish(Yawble.Core.Integrations.ToolAskService.ProgressEvent, e);
 bus.ToolAsks = toolAsks;
-// Folder asks: a folder an agent asked to read or write (request_folder) waits for the person in Needs you; an
-// approval writes the member's loosen block through the policy store, as policy.saveLoosen does.
+// Folder asks: a folder an agent asked to read or write (request_folder), or the Concierge asked for (folder_request),
+// waits for the person in Needs you; an approval writes the member's loosen block, the team's folder list or the global
+// policy through the policy store. The same service adds to and removes from the team's folder list (Team settings > Folders).
 var folderAsks = new Yawble.Core.Integrations.FolderAskService($"Data Source={dbPath}", policies,
     async (memberId, ct) =>
     {
@@ -346,6 +401,8 @@ if (bus.Repos is { } taskRepos)
         teamId => new Yawble.Core.Teams.TeamDocuments(taskRepos).Root(hostTasks!.Store.TeamName(teamId) ?? throw new InvalidOperationException("no such team")),
         async wake =>
         {
+            // A run a script asked for is read by the script's own call: its member is never told (a tell would start the script).
+            if (scriptStore.OfQualifiedMember(wake.Member) is not null) return;
             // A run the Concierge asked for ends as an Update in its chat (a companion client's: nowhere, it checks the status).
             if (concierge.TryPostTaskUpdate(wake, hostTasks!.Store.TeamName(wake.TeamId) ?? $"team {wake.TeamId}")) return;
             var slash = wake.Member.IndexOf('/');
@@ -357,11 +414,17 @@ if (bus.Repos is { } taskRepos)
     integrations.HostTasks = new HostTaskRpc(hostTasks,
         teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList());
     conciergeHostTasks = new Yawble.Core.Concierge.ConciergeHostTasks(integrations.HostTasks);
+    // A request a script run left waiting when the app closed is withdrawn before any script asks: its run is gone.
+    var scriptHostTasks = new Yawble.Core.Scripts.HostTaskScriptRuns(hostTasks, scriptStore);
+    var leftOver = scriptHostTasks.WithdrawLeftOver();
+    if (leftOver > 0) Console.Error.WriteLine($"tasks: {leftOver} request(s) of script runs that are gone were withdrawn");
+    scriptHostTasksReady.SetResult(scriptHostTasks);
 }
+else scriptHostTasksReady.SetResult(null);
 var board = new Yawble.Core.Board.BoardService(new Yawble.Core.Board.BoardStore($"Data Source={dbPath}"), bus,
     line => Console.Error.WriteLine($"board: {line}"));
 bus.Board = board;
-// workflow_digest reads the runs' transcripts.
+// deliverable_digest reads the runs' transcripts.
 var digestTranscripts = new Yawble.Core.Transcripts.TranscriptStore(options.DataDir!, $"Data Source={dbPath}");
 bus.TranscriptOf = digestTranscripts.Read;
 board.Changed = () => events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
@@ -527,6 +590,8 @@ try
 catch (OperationCanceledException)
 {
 }
+// A clean stop: the query planner's statistics are refreshed for the next start.
+Db.Optimize($"Data Source={dbPath}", line => Console.Error.WriteLine(line));
 return 0;
 
 /// <summary>Adapts the backup service's list to the doctor's lister seam.</summary>

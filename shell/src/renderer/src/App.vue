@@ -2,9 +2,9 @@
 import TeamsList from './components/TeamsList.vue';
 import TeamManageDialog from './components/TeamManageDialog.vue';
 import { skillLink } from './skillLink';
-import WorkflowsDialog from './components/WorkflowsDialog.vue';
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import type { AgentProfileRow, ConversationSummary, DetectedCli, LinkStatus, YawbleApi, Overview, TeamSummary, WorkflowSummary } from '../../shared/api';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { usePoll } from './usePoll';
+import type { AgentProfileRow, ConversationSummary, DetectedCli, LinkStatus, YawbleApi, Overview, TeamSummary } from '../../shared/api';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
@@ -26,19 +26,21 @@ import TerminalPane from './components/TerminalPane.vue';
 import { terminalPane } from './terminalPane';
 import { openMemberTerminal, registerTeamPage } from './memberTerminal';
 import BacklogView from './board/BacklogView.vue';
-// The Workflows page is loaded when first opened: the window's first paint does not wait for it.
+// The Deliverables page is loaded when first opened: the window's first paint does not wait for it.
 // A page loaded on first use: when its file is gone (the app was rebuilt or updated while this window stayed open), it
 // says so with a Reload button instead of leaving the page blank.
-const WorkflowsView = defineAsyncComponent({ loader: () => import('./workflows/WorkflowsView.vue'), errorComponent: PageLoadFailed });
-import { backlogRequest, isWorkflowsHash, workflowsRequest } from './workflows/page';
-import { WORKFLOWS_LIST, type WorkflowsListAnswer } from '../../shared/api';
+const DeliverablesView = defineAsyncComponent({ loader: () => import('./deliverables/DeliverablesView.vue'), errorComponent: PageLoadFailed });
+const GoalsView = defineAsyncComponent({ loader: () => import('./goals/GoalsView.vue'), errorComponent: PageLoadFailed });
+import { backlogRequest, isDeliverablesHash, openDeliverablesPage, deliverablesRequest } from './deliverables/page';
+import { DELIVERABLES_GET, DELIVERABLES_LIST, type DeliverableDetail, type DeliverablesListAnswer } from '../../shared/api';
 import Sidebar, { type View } from './components/Sidebar.vue';
 import SettingsView, { type SettingsTab } from './components/SettingsView.vue';
 import Icon from './components/Icon.vue';
 import LoadingNote from './components/LoadingNote.vue';
 import GitBanner from './components/GitBanner.vue';
 import LogsDialog from './components/LogsDialog.vue';
-import ScriptsDialog from './components/scripts/ScriptsDialog.vue';
+import ScriptsView from './scripts/ScriptsView.vue';
+import { scriptRequest } from './scripts/scripts';
 import UpdateBanner from './components/UpdateBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
@@ -51,7 +53,7 @@ import { theme } from './theme';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
 import { pushEscape } from './escapeClose';
-import { findWorkflowTeam, parseRemoteHash } from './remoteHash';
+import { parseRemoteHash } from './remoteHash';
 import { loadConciergeDefault, newChatAgent, savedConciergeAgent } from './conciergeDefault';
 import { isEmbed, startEmbedBridge, type EmbedNavState } from './embed';
 import { readOnly } from './remoteAccess';
@@ -74,8 +76,8 @@ interface Place { view: View; conversationId: string | null; teamId: number | nu
 const read = (s: () => Storage): Partial<Place> => { try { return JSON.parse(s().getItem('yawble.place') ?? '{}'); } catch { return {}; } };
 const kept = read(() => localStorage);
 const saved = read(() => sessionStorage);
-// A #workflows hash (a link to the Workflows page) opens that page.
-const view = ref<View>(typeof location !== 'undefined' && isWorkflowsHash(location.hash) ? 'workflows' : saved.view ?? 'concierge');
+// A #deliverables hash (a link to the Deliverables page) opens that page.
+const view = ref<View>(typeof location !== 'undefined' && isDeliverablesHash(location.hash) ? 'deliverables' : saved.view ?? 'concierge');
 const prefTab = ref<SettingsTab>('general');
 const conversationId = ref<string | null>(saved.view ? saved.conversationId ?? null : null);
 const selected = ref<number | null>(saved.view ? saved.teamId ?? null : null);
@@ -120,7 +122,6 @@ const settingsTab = ref<'general' | 'policy' | 'guardrails'>('general');
 const teamView = ref<InstanceType<typeof TeamView> | null>(null);
 // The team a new chat starts with in focus: the one the person last looked at (or none).
 const focusTeamId = ref<number | null>(null);
-let timer: ReturnType<typeof setInterval> | null = null;
 const offs: (() => void)[] = [];
 
 // The desktop window draws its own title bar: the top bar is where the window is dragged, and it leaves room for the
@@ -144,13 +145,17 @@ const allTeams = computed(() => overview.value?.teams ?? []);
 const teams = computed(() => allTeams.value.filter((t) => !t.archived));
 const archivedTeams = computed(() => allTeams.value.filter((t) => t.archived));
 const team = computed(() => allTeams.value.find((t) => t.id === selected.value) ?? null);
-/** The team whose page is open: on a phone the drawer offers its Documents and Workflows. */
+/** The team whose page is open: on a phone the drawer offers its Documents and Deliverables. */
 const openTeamName = computed(() => (view.value === 'teams' && team.value ? team.value.name : null));
-/** The drawer's Documents / Workflows of the open team: the drawer closes and the team page opens that dialog. */
-function openTeamDialog(which: 'documents' | 'workflows') {
+/** The drawer's Documents of the open team: the drawer closes and the team page opens that dialog. */
+function openTeamDocuments() {
   drawerOpen.value = false;
-  if (which === 'documents') teamView.value?.openDocuments();
-  else teamView.value?.openWorkflows();
+  teamView.value?.openDocuments();
+}
+/** The drawer's Deliverables of the open team: the drawer closes and the Deliverables page opens, filtered to that team. */
+function openTeamDeliverables() {
+  drawerOpen.value = false;
+  openDeliverablesPage({ teamId: selected.value });
 }
 // A new chat starts on the saved Concierge default when that agent is ready, else on the first ready agent.
 const defaultCli = computed(() => newChatAgent(agents.value, savedConciergeAgent.value, customAgents.value));
@@ -159,7 +164,8 @@ const title = computed(() => {
   if (view.value === 'teams') return team.value ? team.value.name : 'Teams';
   if (view.value === 'documents') return 'Documents';
   if (view.value === 'backlog') return 'Backlog';
-  if (view.value === 'workflows') return 'Workflows';
+  if (view.value === 'goals') return 'Goals';
+  if (view.value === 'deliverables') return 'Deliverables';
   if (view.value === 'logs') return 'Logs';
   if (view.value === 'scripts') return 'Scripts';
   return view.value === 'board' ? 'Kanban board' : view.value === 'settings' ? 'Settings' : 'Monitor';
@@ -174,6 +180,8 @@ async function refresh() {
     error.value = errorText(e);
   }
 }
+// The first read is the mount's own (below); the poll starts after it, and slows down while the core does not answer.
+const overviewPoll = usePoll(async () => { await refresh(); return error.value === null; }, props.pollMs ?? 1000, { autoStart: false, immediate: false });
 
 async function loadConversations() {
   try {
@@ -205,62 +213,49 @@ function openConversation(id: string) {
   conversationId.value = id;
 }
 
-// A workflow chosen on the Monitor (or its team's workflows header): the team's workflows dialog opens over the
-// Monitor, with that workflow selected; closing it stays on the Monitor.
-const monitorWorkflows = ref<{ team: TeamSummary; id: number | null } | null>(null);
-function openWorkflow(teamId: number, workflow?: number) {
-  const t = allTeams.value.find((x) => x.id === teamId);
-  if (t) monitorWorkflows.value = { team: t, id: workflow ?? null };
-  else openTeam(teamId, 'workflows', workflow);
-}
-function openFromMonitor(teamId: number, panel?: 'workflows') {
-  if (panel === 'workflows') openWorkflow(teamId);
-  else openTeam(teamId);
-}
-
-function openTeam(id: number, panel?: 'workflows', workflow?: number) {
+function openTeam(id: number) {
   view.value = 'teams';
   selected.value = id;
   focusTeamId.value = id;
-  // The Monitor's workflow nodes open the team at its workflows.
-  if (panel === 'workflows') void nextTick(() => teamView.value?.openWorkflows(workflow));
+}
+/** The Teams list's card: the team, or (its deliverables) the Deliverables page at the team, at a deliverable when it names one. */
+function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number) {
+  if (panel === 'deliverables') openDeliverablesPage(deliverable !== undefined ? { teamId: id, deliverable } : { teamId: id });
+  else openTeam(id);
 }
 
-// The Workflows page opened from elsewhere (the board's button, a team's "All workflows", a Backlog item's
-// "workflow #N"), and the Backlog opened at an item (an Item link). The page / the Backlog take the request as a prop.
-watch(workflowsRequest, (r) => { if (!r) return; monitorWorkflows.value = null; view.value = 'workflows'; });
-watch(backlogRequest, (r) => { if (!r) return; monitorWorkflows.value = null; view.value = 'backlog'; });
-/** The sidebar's Workflows badge: how many are open, across the teams (an older core without workflows.list: none). */
-const openWorkflows = ref<number | null>(null);
-async function loadOpenWorkflows() {
-  try { openWorkflows.value = (await api.call<WorkflowsListAnswer>(WORKFLOWS_LIST, { state: 'open', limit: 1 }))?.counts?.open ?? null; }
-  catch { openWorkflows.value = null; }
+// The Deliverables page opened from elsewhere (the Monitor's deliverable nodes, the board's button, a team's "All deliverables",
+// the phone drawer, a Backlog item's "deliverable #N", a #deliverable= link), and the Backlog opened at an item (an Item
+// link). The page / the Backlog take the request as a prop.
+watch(deliverablesRequest, (r) => { if (!r) return; view.value = 'deliverables'; });
+watch(backlogRequest, (r) => { if (!r) return; view.value = 'backlog'; });
+// A script's tile on its team's page: the Scripts page opens with that script.
+watch(scriptRequest, (r) => { if (!r) return; view.value = 'scripts'; });
+/** The sidebar's Deliverables badge: how many are open, across the teams (an older core without deliverables.list: none). */
+const openDeliverables = ref<number | null>(null);
+async function loadOpenDeliverables() {
+  try { openDeliverables.value = (await api.call<DeliverablesListAnswer>(DELIVERABLES_LIST, { state: 'open', limit: 1 }))?.counts?.open ?? null; }
+  catch { openDeliverables.value = null; return false; }
 }
-let workflowsTimer: ReturnType<typeof setInterval> | null = null;
-onMounted(() => { void loadOpenWorkflows(); workflowsTimer = setInterval(loadOpenWorkflows, Math.max(5000, props.pollMs ?? 5000)); });
-onBeforeUnmount(() => { if (workflowsTimer) clearInterval(workflowsTimer); });
+usePoll(loadOpenDeliverables, Math.max(5000, props.pollMs ?? 5000));
 
 /**
- * A link into the remote view (remoteHash.ts): #team={id} opens that team, #workflow={wf} that workflow's thread in its
- * team (found by asking each team's newest 200 workflows, core's most). An unknown or malformed id leaves the view where it
- * is, no error; a well-formed workflow no team lists is named in a short note (in its hinted team's Workflows, if any).
+ * A link into the remote view (remoteHash.ts): #team={id} opens that team (an unknown or malformed id leaves the view
+ * where it is, no error); #deliverable={wf} opens the Deliverables page at that deliverable, whatever its age, filtered to its team
+ * when the core names it (deliverables.get) or else to the link's team hint when that team is known. A deliverable the core
+ * does not know: the page says "Deliverable #N was not found" and opens no pane.
  */
-const hashNote = ref<string | null>(null);
 async function openFromHash() {
-  hashNote.value = null;
   const target = parseRemoteHash(window.location.hash);
   if (!target) return;
   const ids = allTeams.value.map((t) => t.id);
   if (target.kind === 'team') { if (ids.includes(target.team)) openTeam(target.team); return; }
-  const teamId = await findWorkflowTeam(target.workflow, ids, async (t) => {
-    const list = await api.call<WorkflowSummary[]>('bus.workflows', { teamId: t, limit: 200 });
-    return Array.isArray(list) ? list.map((w) => w.id) : [];
-  }, target.team);
-  // Straight to the team's page with its workflows open (not openWorkflow: that is the Monitor's dialog over the
-  // Monitor, shown only while the Monitor is the place, and a link may arrive on any place).
-  if (teamId !== null) openTeam(teamId, 'workflows', target.workflow);
-  else if (target.team !== null && ids.includes(target.team)) openTeam(target.team, 'workflows', target.workflow);
-  else hashNote.value = `Workflow #${target.workflow} was not found in any team's newest 200 workflows.`;
+  let teamId: number | null = target.team !== null && ids.includes(target.team) ? target.team : null;
+  try {
+    const d = await api.call<DeliverableDetail>(DELIVERABLES_GET, { deliverable: target.deliverable });
+    if (d?.deliverable?.id === target.deliverable && typeof d.deliverable.teamId === 'number') teamId = d.deliverable.teamId;
+  } catch { /* not known (the page says so) or an older core: the hint, if any */ }
+  openDeliverablesPage({ teamId, deliverable: target.deliverable });
 }
 
 // A member's terminal (memberTerminal.ts: the Monitor, View > Terminal, the remote view, an agent's >_) opens here: its
@@ -275,7 +270,7 @@ async function findMember(memberId: number, teamId?: number): Promise<{ teamId: 
   }
   return null;
 }
-const unregisterTeamPage = registerTeamPage((teamId) => { monitorWorkflows.value = null; openTeam(teamId); }, findMember);
+const unregisterTeamPage = registerTeamPage((teamId) => { openTeam(teamId); }, findMember);
 onBeforeUnmount(unregisterTeamPage);
 
 // The team settings opened from a card in the Teams list (the same dialog as the team page's Settings).
@@ -327,9 +322,8 @@ async function remove(id: string) {
 
 /** A place in the sidebar. Teams always opens the list of teams, not the team last looked at. */
 function go(place: View) {
-  monitorWorkflows.value = null;
   // A place chosen here opens as it was left, not at what a link last asked for.
-  workflowsRequest.value = null;
+  deliverablesRequest.value = null;
   backlogRequest.value = null;
   if (place === 'settings') { settingsLanding.value = true; if (phone.value) settingsKey.value++; }
   view.value = place;
@@ -379,7 +373,7 @@ onMounted(() => {
       if (t.state !== 'running' || !conversations.value.find((c) => c.id === t.conversationId)?.running) void loadConversations();
     }
   }));
-  // The remote view opened from the cloud site's org dashboard (#workflow= / #team=, remoteHash.ts) opens at that place
+  // The remote view opened from the cloud site's org dashboard (#deliverable= / #team=, remoteHash.ts) opens at that place
   // once the teams are known; a later change of the hash (the dashboard reusing the tab) opens the new place.
   if (api.remote) {
     void refresh().then(openFromHash);
@@ -388,7 +382,7 @@ onMounted(() => {
   void loadConversations();
   void loadAgents();
   void loadConciergeDefault(api);
-  timer = setInterval(refresh, props.pollMs ?? 1000);
+  overviewPoll.start();
   // Back in the window (an agent CLI may have been installed or signed in to meanwhile): the agents again.
   window.addEventListener('focus', loadAgentsOnFocus);
 });
@@ -409,7 +403,7 @@ watch(gitRequest, (r) => {
   const t = r ? allTeams.value.find((x) => x.name === r.team) : null;
   if (t && (view.value !== 'teams' || selected.value !== t.id)) openTeam(t.id);
 });
-onBeforeUnmount(() => { if (timer) clearInterval(timer); for (const off of offs) off(); window.removeEventListener('keydown', shortcut); window.removeEventListener('focus', loadAgentsOnFocus); window.removeEventListener('hashchange', openFromHash); });
+onBeforeUnmount(() => { for (const off of offs) off(); window.removeEventListener('keydown', shortcut); window.removeEventListener('focus', loadAgentsOnFocus); window.removeEventListener('hashchange', openFromHash); });
 
 // The window's own title (taskbar, Alt+Tab) follows the place; the page shows its own heading.
 watch(title, (t) => { document.title = t ? `${t} · Yawble` : 'Yawble'; }, { immediate: true });
@@ -446,8 +440,8 @@ const menus = computed<Menu[]>(() => [
       { id: 'toggleTheme', label: 'Toggle theme' },
     ]),
     { separator: true },
-    { id: 'go:concierge', label: 'Concierge' }, { id: 'go:teams', label: 'Teams' }, { id: 'go:backlog', label: 'Backlog' }, { id: 'go:workflows', label: 'Workflows' },
-    { id: 'go:board', label: 'Kanban board' }, { id: 'go:documents', label: 'Documents' }, { id: 'go:monitor', label: 'Monitor' }, { id: 'go:scripts', label: 'Scripts' }, { id: 'go:logs', label: 'Logs' },
+    { id: 'go:concierge', label: 'Concierge' }, { id: 'go:teams', label: 'Teams' }, { id: 'go:goals', label: 'Goals' }, { id: 'go:deliverables', label: 'Deliverables' }, { id: 'go:backlog', label: 'Backlog' },
+    { id: 'go:board', label: 'Kanban board' }, { id: 'go:scripts', label: 'Scripts' }, { id: 'go:documents', label: 'Documents' }, { id: 'go:monitor', label: 'Monitor' }, { id: 'go:logs', label: 'Logs' },
     ...(desktop ? [
       { separator: true } as const,
       { id: 'zoomIn', label: 'Zoom in', keys: `${mod}=` }, { id: 'zoomOut', label: 'Zoom out', keys: `${mod}-` }, { id: 'zoomReset', label: 'Actual size', keys: `${mod}0` },
@@ -525,7 +519,7 @@ function askEmbedTitle(current: string): Promise<string | null> {
 }
 const embedState = (): EmbedNavState => ({
   view: view.value, conversations: conversations.value, teams: teams.value, conversationId: conversationId.value, teamId: selected.value,
-  slots: overview.value?.slots ?? null, readOnly: readOnly.value, removing: removingChat.value, openWorkflows: openWorkflows.value,
+  slots: overview.value?.slots ?? null, readOnly: readOnly.value, removing: removingChat.value, openDeliverables: openDeliverables.value,
 });
 if (embed) {
   let bridge: { dispose(): void } | null = null;
@@ -550,11 +544,11 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
   <div class="app" :class="{ collapsed: collapsed && !phone && !embed, 'own-bar': ownBar, mac, phone, embed, 'drawer-open': phone && drawerOpen && !embed }" :data-embed="embed ? '1' : undefined">
     <div v-if="phone && drawerOpen && !embed" class="scrim" data-test="drawer-scrim" @click="drawerOpen = false" />
     <!-- Embedded in the cloud page: no sidebar at all, wide or phone; the cloud draws it from yawble.nav. -->
-    <Sidebar v-if="!embed" id="app-drawer":rail="collapsed && !phone" :drawer="phone" :open="drawerOpen" :menu="drawerMenu" @command="command":view="view" :conversations="conversations" :teams="teams" :conversation-id="conversationId"
+    <Sidebar v-if="!embed" id="app-drawer" :rail="collapsed && !phone" :drawer="phone" :open="drawerOpen" :menu="drawerMenu" @command="command" :view="view" :conversations="conversations" :teams="teams" :conversation-id="conversationId"
       :team-id="selected" :slots="overview?.slots ?? null" :remote="!!api.remote" :loading="{ teams: !overview && !error, chats: !chatsLoaded }" :removing="removingChat"
       @new-chat="newChat" @open-conversation="openConversation" @open-team="openTeam" @go="go"
       @rename="rename" @remove="remove" @new-team="drawerOpen = false; dialog = 'newTeam'" @collapse="phone ? (drawerOpen = false) : (collapsed = true)" @expand="collapsed = false"
-      @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-workflows="openWorkflows" @team-documents="openTeamDialog('documents')" @team-workflows="openTeamDialog('workflows')" />
+      @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-deliverables="openDeliverables" @team-documents="openTeamDocuments" @team-deliverables="openTeamDeliverables" />
 
     <main class="main">
       <header class="bar">
@@ -582,8 +576,6 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
            below keeps its share and the Concierge's composer stays on screen however many banners there are. -->
       <div class="banners" data-test="banners">
       <p v-if="error" class="error banner" data-test="error">Core unavailable: {{ error }}</p>
-      <p v-if="hashNote" class="muted banner" data-test="hash-note">{{ hashNote }}
-        <button data-test="hash-note-dismiss" @click="hashNote = null">Dismiss</button></p>
       <HostChecksBanner :api="api" />
       <GitBanner :api="api" />
       <UpdateBanner ref="updateBanner" :api="api" />
@@ -597,7 +589,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       </div>
 
       <div class="content">
-      <div class="place">
+      <div id="app-place" class="place">
         <ConciergeView v-if="view === 'concierge'" :conversation-id="conversationId" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded"
           :default-cli="defaultCli" :focus-team-id="focusTeamId" :api="api" :draft="conciergeDraft" @drafted="conciergeDraft = null"
           @opened="conversationId = $event; loadConversations()" @changed="loadConversations" />
@@ -607,22 +599,23 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 @changed="refresh" @deleted="selected = null; refresh()"
             @discuss="discuss(team.id, $event)" />
           <TeamsList v-else-if="overview" class="team-grid-wrap" :teams="teams" :archived="archivedTeams" :api="api" :poll-ms="pollMs" :refresh="refresh"
-            @open="openTeam" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
+            @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
           <p v-else-if="error" class="error pad" data-test="teams-error">The teams could not be loaded: {{ error }}</p>
           <div v-else class="pad" data-test="loading"><LoadingNote text="Loading teams (starting the core)…" /></div>
         </section>
 
+        <GoalsView v-else-if="view === 'goals'" :api="api" :poll-ms="pollMs" />
         <DocumentsView v-else-if="view === 'documents'" :teams="teams" :archived="archivedTeams" :api="api" :loading="!overview && !error" />
         <LogsDialog v-else-if="view === 'logs'" page :api="api" />
-        <ScriptsDialog v-else-if="view === 'scripts'" page :api="api" :teams="teams" />
-        <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openFromMonitor" @open-workflow="openWorkflow" @open-terminal="openMemberTerminal"
+        <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" />
+        <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
           @open-needs-you="focusTeamId = null; go('board')" />
         <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
         <BacklogView v-else-if="view === 'backlog'" :teams="teams" :teams-loading="!overview && !error" :api="api" :poll-ms="pollMs" :focus="backlogRequest" @open-team="openTeam"
           @board="focusTeamId = $event; go('board')" />
-        <WorkflowsView v-else-if="view === 'workflows'" :teams="teams" :api="api" :poll-ms="pollMs" :request="workflowsRequest" @open-team="openTeam"
+        <DeliverablesView v-else-if="view === 'deliverables'" :teams="teams" :api="api" :poll-ms="pollMs" :request="deliverablesRequest" @open-team="openTeam"
           @board="focusTeamId = $event; go('board')" @backlog="go('backlog')" />
-        <SettingsView v-else-if="view === 'settings'" :key="settingsKey" :landing="settingsLanding" :api="api":tab="prefTab" :teams="teams" :poll-ms="pollMs" :integrations-tab="integrationsTab" @tab="prefTab = $event; integrationsTab = null" @connections="openConnections" @changed="changed" @link="link = $event as LinkStatus" />
+        <SettingsView v-else-if="view === 'settings'" :key="settingsKey" :landing="settingsLanding" :api="api" :tab="prefTab" :teams="teams" :poll-ms="pollMs" :integrations-tab="integrationsTab" @tab="prefTab = $event; integrationsTab = null" @connections="openConnections" @changed="changed" @link="link = $event as LinkStatus" />
 
       </div>
       <TerminalPane v-if="terminalPane.open" :api="api" :poll-ms="pollMs" />
@@ -630,8 +623,6 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
     </main>
 
     <NewTeamDialog v-if="dialog === 'newTeam'" :api="api" @close="dialog = null" @created="created" />
-    <WorkflowsDialog v-if="monitorWorkflows && view === 'monitor'" :key="`${monitorWorkflows.team.id}:${monitorWorkflows.id ?? 0}`" :api="api"
-      :team="monitorWorkflows.team" :poll-ms="pollMs" :focus="monitorWorkflows.id" @close="monitorWorkflows = null" />
     <TeamManageDialog v-if="manageTeam" :api="api" :team="manageTeam" @close="manageTeam = null" @changed="refresh"
       @deleted="manageTeam = null; refresh()" />
     <LinkDialog v-if="dialog === 'link'" :api="api" @close="dialog = null" @changed="link = $event" />
@@ -685,7 +676,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 .own-bar.mac :deep(.brand .logo) { display: none; }
 .own-bar.mac.collapsed :deep(.rail) { padding-top: 34px; } /* the traffic lights sit over the rail's top */
 .content { flex: 1; min-height: 0; display: flex; }
-.place { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.place { flex: 1; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
 .teams-place { height: 100%; overflow: auto; padding: 4px 24px 24px; }
 .team-grid-wrap { max-width: none; }
 .small { font-size: 12.5px; }

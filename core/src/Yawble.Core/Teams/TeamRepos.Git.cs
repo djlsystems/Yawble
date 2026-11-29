@@ -145,7 +145,7 @@ public sealed partial class TeamRepos
                 + "`git merge --no-edit FETCH_HEAD`. Resolve each conflict so both sides' intent survives; when a conflict is in a member's "
                 + "work and you cannot tell the right result, tell that member what to change on its branch and merge its branch again. "
                 + "Never rebase, never reset and never push. Commit the merge, check it builds and its tests pass, then call "
-                + $"`workflow_complete` with the new {s.TeamBranch} commit; the person merges it to {s.BaseBranch} from the Git dialog.";
+                + $"`deliverable_complete` with the new {s.TeamBranch} commit; the person merges it to {s.BaseBranch} from the Git dialog.";
         }, ct);
     }
 
@@ -192,7 +192,7 @@ public sealed partial class TeamRepos
         {
             await UpdateSharedAtAsync(SharedPathOf(team, repo), repo.Path, repo.BaseBranch, ct);
         }
-        catch (GitException e)
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
         {
             _log?.Invoke($"team {team}: the shared view was not updated: {e.Message}");
         }
@@ -455,7 +455,10 @@ public sealed partial class TeamRepos
         var how = outcome == "fast-forward" ? "fast-forwarded" : "merged with a merge commit";
         var where = hasOrigin ? $"{repo.BaseBranch} and origin's {repo.BaseBranch}" : repo.BaseBranch;
         _log?.Invoke($"team {team}: {teamBranch} {how} into {repo.BaseBranch} at {Short(merged)}");
-        return await new TeamGitResult(outcome, $"{teamBranch} {how} into {where}: now {Short(merged)}.", true, merged)
+        // The team's branches on origin have nothing left that the base lacks: they are deleted there.
+        var tidied = hasOrigin ? await DeleteMergedOnOriginLockedAsync(team, path, repo.BaseBranch, ct) : [];
+        var gone = tidied.Count == 0 ? "" : $" Deleted on origin, now merged: {string.Join(", ", tidied)}.";
+        return await new TeamGitResult(outcome, $"{teamBranch} {how} into {where}: now {Short(merged)}.{gone}", true, merged)
             .WithCommitsAsync(Previews, path, start, teamSha, ct);
     }
 

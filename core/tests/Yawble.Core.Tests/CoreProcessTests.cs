@@ -11,6 +11,7 @@ namespace Yawble.Core.Tests;
 /// The core as the shell starts it, minus the window: start the real core executable as the shell does, read its
 /// READY line, connect over the socket or pipe, and get the version and getAvailableBackends().
 /// </summary>
+[Trait("Speed", "Slow")]
 public class CoreProcessTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -22,7 +23,7 @@ public class CoreProcessTests
         var dataDir = Directory.CreateTempSubdirectory("yawble-data-").FullName;
         var address = IpcEndpoint.NewAddress(dataDir);
         var coreDll = Path.Combine(AppContext.BaseDirectory, "yawble-core.dll");
-        var start = new ProcessStartInfo("dotnet")
+        var start = new ProcessStartInfo(CoreLaunch.Dotnet)
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -69,7 +70,7 @@ public class CoreProcessTests
         var dataDir = Directory.CreateTempSubdirectory("yawble-data-").FullName;
         var home = Path.Combine(Directory.CreateTempSubdirectory("yawble-yhome-").FullName, "yawble");
         var address = IpcEndpoint.NewAddress(dataDir);
-        var start = new ProcessStartInfo("dotnet")
+        var start = new ProcessStartInfo(CoreLaunch.Dotnet)
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -133,7 +134,7 @@ public class CoreProcessTests
         }
         Process Start(string address)
         {
-            var psi = new ProcessStartInfo("dotnet")
+            var psi = new ProcessStartInfo(CoreLaunch.Dotnet)
             {
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
@@ -181,7 +182,7 @@ public class CoreProcessTests
     [Fact]
     public async Task RefusesToStartWithoutAToken()
     {
-        var start = new ProcessStartInfo("dotnet")
+        var start = new ProcessStartInfo(CoreLaunch.Dotnet)
         {
             RedirectStandardError = true,
             RedirectStandardOutput = true,

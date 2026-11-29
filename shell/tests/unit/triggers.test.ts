@@ -77,7 +77,7 @@ describe('triggers dialog', () => {
     expect(label.firstChild!.textContent!.trim()).toBe('Instruction'); // the label text comes before the box
   });
 
-  it('a script member needs no instruction and wakes no Manager: the box and the wake choice are hidden', async () => {
+  it('a script\'s member needs no instruction and wakes no Manager: the box and the wake choice are hidden', async () => {
     const { api, calls } = fakeApi({
       'triggers.list': () => [],
       'triggers.preview': () => ({ error: null, next: [] }),
@@ -89,10 +89,10 @@ describe('triggers dialog', () => {
     await w.find('[data-test=trigger-new]').trigger('click');
     expect(w.find('[data-test=trigger-instruction]').exists()).toBe(true);
     expect(w.find('[data-test=trigger-member]').findAll('option').map((o) => o.text())).toEqual(['Manager (manager)', 'InboxWatcher (script)']);
-    await w.find('[data-test=trigger-member]').findAll('option')[1].setSelected();
+    await w.find('[data-test=trigger-member]').findAll('option')[1].setValue();
     expect(w.find('[data-test=trigger-instruction]').exists()).toBe(false);
     expect(w.find('[data-test=trigger-wake-manager]').exists()).toBe(false);
-    expect(w.find('[data-test=trigger-script-note]').text()).toContain('InboxWatcher runs its script on each fire');
+    expect(w.find('[data-test=trigger-script-note]').text()).toContain('InboxWatcher runs its script on each fire, with the trigger\'s details as its input');
     await w.find('[data-test=trigger-name]').setValue('inbox poll');
     expect((w.find('[data-test=trigger-save]').element as HTMLButtonElement).disabled).toBe(false);
     await w.find('[data-test=trigger-save]').trigger('click');
@@ -117,7 +117,7 @@ describe('triggers dialog', () => {
     await flushPromises();
     await w.find('[data-test=trigger-new]').trigger('click');
     await w.find('[data-test=trigger-name]').setValue('hourly sweep');
-    await w.find('[data-test=trigger-member]').findAll('option')[1].setSelected(); // Ada
+    await w.find('[data-test=trigger-member]').findAll('option')[1].setValue(); // Ada
     await w.find('[data-test=trigger-every]').setValue(2);
     await w.find('[data-test=trigger-instruction]').setValue('Sweep the queue.');
     await w.find('[data-test=trigger-save]').trigger('click');

@@ -45,7 +45,7 @@ public static class BusHost
         string connectionString, Func<string, string?> env, Action<string>? log, IAgentRunner? launcher, IAgentRunner? runner, Func<int>? maxConcurrentAgents,
         string? appDataRoot = null, Skills.SkillCatalog? skills = null,
         Func<CancellationToken, Task<IReadOnlyList<AgentChoice>>>? availableAgents = null,
-        Func<IAgentRunner, IAgentRunner>? wrapRunner = null)
+        Func<IAgentRunner, IAgentRunner>? wrapRunner = null, Teams.TeamEnvVault? envVault = null)
     {
         var chosen = runner ?? env(RunnerVariable) switch
         {
@@ -61,7 +61,7 @@ public static class BusHost
             using (var store = new BusStore(connectionString)) await repos.FetchBackAllAsync(store.AllMembers());
             chosen = new Teams.TeamRepoRunner(chosen, repos, log);
         }
-        // The outermost runner dispatches script members to the script engine (Launch.ScriptDispatchRunner).
+        // The outermost runner dispatches script members to the script runner (Launch.ScriptDispatchRunner).
         if (wrapRunner is not null) chosen = wrapRunner(chosen);
         // ONE global run limit for every team, member run, Manager run and terminal session. Unless the
         // caller gives one, it is app.maxConcurrentAgents of the saved global policy, read at every admission.
@@ -73,6 +73,7 @@ public static class BusHost
             Skills = skills,
             AvailableAgents = availableAgents,
             Repos = repos,
+            EnvVault = envVault,
         });
         await engine.StartAsync();
         return engine;
