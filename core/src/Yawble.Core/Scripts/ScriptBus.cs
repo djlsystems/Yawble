@@ -8,7 +8,7 @@ namespace Yawble.Core.Scripts;
 /// <summary>One run as the calls it makes see it.</summary>
 /// <param name="Trigger">What started it ({ kind, ... }).</param>
 /// <param name="Settings">The script's setting values with the manifest's defaults.</param>
-/// <param name="Test">A Test run: tells, host tasks and changing integration calls are simulated; saved values are its own.</param>
+/// <param name="Test">A Test run: tells, host tasks and changing integration calls are simulated, no heavy-work lease is taken; saved values are its own.</param>
 /// <param name="TellReplies">A Test run's made-up replies, by the told member's name.</param>
 /// <param name="RestartOf">The interrupted run this one starts again (after the app restarted); null otherwise.</param>
 public sealed record ScriptRunContext(long RunId, ScriptRow Script, JsonNode? Trigger, JsonObject Settings, bool Test,

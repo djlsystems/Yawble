@@ -172,6 +172,8 @@ await using var bus = await Yawble.Core.Bus.BusHost.StartAsync(
 busForRunner = bus;
 // A script's integration calls go through IntegrationService, which is made further down: a call waits for it.
 var integrationsReady = new TaskCompletionSource<Yawble.Core.Integrations.IntegrationService>(TaskCreationOptions.RunContinuationsAsynchronously);
+// So do a script's host tasks (null: there are none on this computer).
+var scriptHostTasksReady = new TaskCompletionSource<Yawble.Core.Scripts.IScriptHostTasks?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
 // Scripts: each a folder of JavaScript files under <data>/scripts/<team id>/<key>, run by the person's Node.js in the
 // script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once (Settings >
@@ -198,6 +200,8 @@ scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts
     // A script reads and files mail in the mailboxes turned on for its team.
     mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(integrationsReady.Task))
 {
+    // A script's hostTask asks for one of its team's host tasks, as an agent of the team does.
+    HostTasks = scriptHostTasksReady.Task,
     // A script's heavyWork takes the heavy-work lease the agents take.
     HeavyWork = new Yawble.Core.Scripts.BusScriptHeavyWork(bus),
 };
@@ -394,6 +398,8 @@ if (bus.Repos is { } taskRepos)
         teamId => new Yawble.Core.Teams.TeamDocuments(taskRepos).Root(hostTasks!.Store.TeamName(teamId) ?? throw new InvalidOperationException("no such team")),
         async wake =>
         {
+            // A run a script asked for is read by the script's own call: its member is never told (a tell would start the script).
+            if (scriptStore.OfQualifiedMember(wake.Member) is not null) return;
             // A run the Concierge asked for ends as an Update in its chat (a companion client's: nowhere, it checks the status).
             if (concierge.TryPostTaskUpdate(wake, hostTasks!.Store.TeamName(wake.TeamId) ?? $"team {wake.TeamId}")) return;
             var slash = wake.Member.IndexOf('/');
@@ -405,7 +411,13 @@ if (bus.Repos is { } taskRepos)
     integrations.HostTasks = new HostTaskRpc(hostTasks,
         teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList());
     conciergeHostTasks = new Yawble.Core.Concierge.ConciergeHostTasks(integrations.HostTasks);
+    // A request a script run left waiting when the app closed is withdrawn before any script asks: its run is gone.
+    var scriptHostTasks = new Yawble.Core.Scripts.HostTaskScriptRuns(hostTasks, scriptStore);
+    var leftOver = scriptHostTasks.WithdrawLeftOver();
+    if (leftOver > 0) Console.Error.WriteLine($"tasks: {leftOver} request(s) of script runs that are gone were withdrawn");
+    scriptHostTasksReady.SetResult(scriptHostTasks);
 }
+else scriptHostTasksReady.SetResult(null);
 var board = new Yawble.Core.Board.BoardService(new Yawble.Core.Board.BoardStore($"Data Source={dbPath}"), bus,
     line => Console.Error.WriteLine($"board: {line}"));
 bus.Board = board;

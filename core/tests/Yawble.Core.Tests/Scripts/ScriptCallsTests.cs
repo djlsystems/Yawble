@@ -235,7 +235,9 @@ public sealed class ScriptCallsTests : IDisposable
         Assert.True(_api.Calls[^1].Caller.DryRun);
         Assert.Equal("[test run] would call Texting send {\"to\":\"+1\"}\n", _store.Run(test.RunId)!.Log);
 
-        Assert.Equal("host tasks are not available to scripts yet", (await Assert.ThrowsAsync<ScriptRefusal>(() => calls.CallAsync(run, "hostTask.run", [], _waits, Ct))).Message);
+        // With no host tasks on this core the call says so.
+        Assert.Equal("host tasks are not available on this computer",
+            (await Assert.ThrowsAsync<ScriptRefusal>(() => calls.CallAsync(run, "hostTask.run", new JsonObject { ["name"] = "build" }, _waits, Ct))).Message);
         // With no lease on this core there is nothing to take: heavy work goes at once.
         Assert.Null(await calls.CallAsync(run, "heavyWork.begin", [], _waits, Ct));
         Assert.Null(await calls.CallAsync(run, "heavyWork.end", [], _waits, Ct));

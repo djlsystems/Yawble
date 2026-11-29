@@ -978,6 +978,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
   | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
   | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web APIs, under the team's rule for it, or of a mailbox turned on for the team |
+  | `await hostTask(name).run({ reason })` | Runs one of the team's host tasks and returns its outcome |
   | `await heavyWork(fn, what)` | Runs `fn` while holding the heavy-work lease, and returns what `fn` returns |
   | `folders.data`, `folders.documents` | The script's own data folder and the team's documents |
 
@@ -993,6 +994,22 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     mailbox and a web API share a name, `email:name` or `api:name` says which.
   - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
     second one is made.
+  - `hostTask(name).run()` asks for one of the team's host tasks (see [Integrations](#integrations)) under the rules an agent of the
+    team has: the same checks of your checkout, the same approval and the same limits. With your standing approval
+    (**Always**) the task starts at once; else the request waits in Needs you for **Run once** or **Always**, shown
+    as asked by the script's member, and the run's output says it waits. The call waits for your answer and for the
+    task to end; that time does not count toward the script's timeout.
+    - It returns `{ ok, exitCode, timedOut, stoppedBy, seconds, output, log, run, task, commit, checkAfter }`: `ok` is
+      true for exit code 0 with no time-out and no stop, `output` is the last 40 lines, and `log` is the file with all
+      of it, in the team's documents. A task that ran and failed is returned with `ok` false, not thrown.
+    - The call fails with the reason when nothing ran: the task is refused (no such task, the checkout is not clean
+      or not on its base branch, the task or its checkout is busy, a request already waits, too many requests) or you
+      decline it.
+    - A script gives the task's name and, optionally, a one-line `reason` shown with the request. It cannot give
+      arguments or environment: you defined those.
+    - When the run ends while its request still waits (stopped, timed out, failed, the app closed), the request is
+      withdrawn. A task that already started runs to its end.
+    - A Test run starts nothing: its output says `would run the host task <name>`, and the call returns `null`.
   - `heavyWork` takes the heavy-work lease that the agents take before a full build or a whole test suite, so a
     script and the agents do not build at the same time. When the lease is taken, the call waits its turn in the
     same queue as the agents, and the run's output says so. The lease is given back when `fn` ends or throws, and

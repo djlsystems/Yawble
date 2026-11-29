@@ -53,6 +53,11 @@ public sealed class BusScriptTells(BusEngine bus) : IScriptTellBus
 ///   { messages, cursorReset }).
 /// A name is a mailbox when one has it; "email:name" and "api:name" say which is meant when both have it.
 ///
+/// hostTask.run { name, reason }: one of the team's host tasks (<see cref="IScriptHostTasks"/>), asked for as the
+/// script's member under the rules an agent of the team has. The call waits for the person where the task asks first
+/// and for the run to end, and gives its outcome; that time does not count toward the script's timeout. The script can
+/// give the task's name and a reason, nothing else. A Test run starts nothing: it logs "would run" and returns null.
+///
 /// heavyWork.begin { what } and heavyWork.end: the app's heavy-work lease, the one the agents take before a build or a
 /// test suite (<see cref="HeavyWork"/>).
 /// - begin answers once the run holds the lease: at once when a place is free, else after its turn in the queue. The
@@ -70,6 +75,12 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
 
     /// <summary>How often a waiting tell's deliverable is looked at.</summary>
     public TimeSpan PollEvery { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The team's host tasks. In the app they are made after the script runner, so they come as a task: a call waits for
+    /// them. Null: there are none on this computer, and hostTask.run is refused.
+    /// </summary>
+    public Task<IScriptHostTasks?> HostTasks { get; init; } = Task.FromResult<IScriptHostTasks?>(null);
 
     /// <summary>The heavy-work lease; null: there is none to take here, and heavyWork runs its work at once.</summary>
     public IScriptHeavyWork? HeavyWork { get; init; }
@@ -94,7 +105,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
     {
         "tell" => TellAsync(run, args, waits, ct),
         "integration.call" => IntegrationAsync(run, args, ct),
-        "hostTask.run" => throw new ScriptRefusal("host tasks are not available to scripts yet"),
+        "hostTask.run" => HostTaskAsync(run, args, waits, ct),
         "heavyWork.begin" => HeavyBeginAsync(run, args, waits, ct),
         "heavyWork.end" => HeavyEndAsync(run),
         _ => throw new ScriptRefusal($"'{method}' is not a call a script can make"),
@@ -306,6 +317,25 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
             default:
                 return null;
         }
+    }
+
+    // ------------------------------------------------------------------ host tasks
+
+    private async Task<JsonNode?> HostTaskAsync(ScriptRunContext run, JsonObject args, IScriptWaits waits, CancellationToken ct)
+    {
+        var name = Text(args, "name")?.Trim() is { Length: > 0 } n ? n : throw new ScriptRefusal("hostTask(name) needs the host task's name");
+        if (args.Select(a => a.Key).FirstOrDefault(k => k is not ("name" or "reason")) is { } extra)
+            throw new ScriptRefusal($"a host task takes only a reason, not '{extra}': the person defined its program, its arguments and its environment");
+        if (args["reason"] is not (null or JsonValue) || (args["reason"] is JsonValue r && !r.TryGetValue<string>(out _)))
+            throw new ScriptRefusal("a host task's reason is one line of text");
+        var tasks = await HostTasks.WaitAsync(ct) ?? throw new ScriptRefusal("host tasks are not available on this computer");
+        if (!run.Test) return await tasks.RunAsync(run, name, Text(args, "reason"), waits, ct);
+        // A Test run starts nothing on the computer: it says what a live run would start.
+        var names = tasks.Names(run.Script.TeamId);
+        if (!names.Contains(name, StringComparer.Ordinal))
+            throw new ScriptRefusal($"there is no host task named '{name}' for {run.Script.Team}. Host tasks: {(names.Count == 0 ? "none" : string.Join(", ", names))}.");
+        store.AppendLog(run.RunId, $"[test run] would run the host task {name}\n");
+        return null;
     }
 
     // ------------------------------------------------------------------ heavy work

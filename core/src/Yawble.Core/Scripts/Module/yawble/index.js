@@ -52,7 +52,7 @@ export const trigger = Object.freeze(start.trigger ?? { kind: 'person' });
 /** The script's setting values, with the defaults script.json declares. */
 export const settings = Object.freeze(start.settings ?? {});
 
-/** True in a Test run: tells, host tasks and changing integration calls are simulated. */
+/** True in a Test run: tells, host tasks and changing integration calls are simulated, and no heavy-work lease is taken. */
 export const test = start.test === true;
 
 /** Folders this run may use: its own data folder and the team's documents. */
@@ -96,9 +96,17 @@ export function integration(name) {
   return Object.freeze({ call: (operation, args = {}) => call('integration.call', { name, operation, args }) });
 }
 
-/** One of the team's host tasks, by its name: hostTask('Sign the build').run(). */
+/**
+ * One of the team's host tasks, by its name: const r = await hostTask('Sign the build').run({ reason: 'release 1.4' }).
+ * A host task is a program the person defined, run on the computer itself, outside the sandbox. run() asks for it as
+ * an agent of the team does: it starts at once under the person's standing approval, else it waits for their yes in
+ * Needs you. It waits for the task to end and returns { ok, exitCode, timedOut, stoppedBy, seconds, output (its last
+ * lines), log (the file with all of it), run, task, commit, checkAfter }. It rejects when nothing ran (refused,
+ * declined). Only a reason can be given: the person defined the program, its arguments and its environment.
+ * A Test run starts nothing and returns null.
+ */
 export function hostTask(name) {
-  return Object.freeze({ run: (args = {}) => call('hostTask.run', { name, args }) });
+  return Object.freeze({ run: (options = {}) => call('hostTask.run', { ...options, name }) });
 }
 
 /**

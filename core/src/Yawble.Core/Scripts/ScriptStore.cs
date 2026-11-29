@@ -59,6 +59,10 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
 
     public ScriptRow? OfMember(long memberId) => Scripts("WHERE s.member_id = $a", ("$a", memberId)).SingleOrDefault();
 
+    /// <summary>The script whose member is "Team/Member" (any case); null when that is no script's member.</summary>
+    public ScriptRow? OfQualifiedMember(string qualified) =>
+        Scripts("WHERE t.name || '/' || m.name = $a COLLATE NOCASE", ("$a", qualified)).FirstOrDefault();
+
     public IReadOnlyList<ScriptRow> List(long? teamId = null) =>
         teamId is { } t ? Scripts("WHERE s.team_id = $a ORDER BY s.name COLLATE NOCASE", ("$a", t)) : Scripts("ORDER BY t.name COLLATE NOCASE, s.name COLLATE NOCASE");
 

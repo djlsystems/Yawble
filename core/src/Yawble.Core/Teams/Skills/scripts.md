@@ -68,7 +68,7 @@ checks again, a trigger that wakes an agent only to find nothing to do.
 ## The yawble module
 
 ```js
-import { trigger, settings, saved, log, output, tell, integration, heavyWork, folders, test } from 'yawble';
+import { trigger, settings, saved, log, output, tell, integration, hostTask, heavyWork, folders, test } from 'yawble';
 ```
 
 | Name | What it is |
@@ -82,6 +82,7 @@ import { trigger, settings, saved, log, output, tell, integration, heavyWork, fo
 | `await tell(member, text, options)` | Tells an agent of the team. `options.wait` waits for its closing summary; `options.reply` is the shape the answer must have; `options.attach` is a list of full file paths; `options.timeoutSec` |
 | `await tell({ team }, text, options)` | Tells another team's Manager, where Settings allows it |
 | `await integration(name).call(operation, args)` | Calls an operation of one of the team's integrations: a web API gives `{ status, body }`, a mailbox gives the operation's own result |
+| `await hostTask(name).run({ reason })` | Runs one of the team's host tasks (a program the person defined, run on the computer itself) and returns its outcome: `ok`, `exitCode`, `timedOut`, `stoppedBy`, `seconds`, `output` (its last lines), `log` (the file with all of it) |
 | `await heavyWork(fn, what)` | Runs `fn` while holding the heavy-work lease (a full build, a whole test suite) and returns what `fn` returns; `what` names the step |
 | `folders.data` | The script's own folder for its files |
 | `folders.documents` | The team's documents |
@@ -110,6 +111,17 @@ for (const m of mail.messages) log(m.receivedAt, m.from.address, m.subject);
 if (mail.messages.length) await saved.set('lastId', mail.messages.at(-1).id);
 ```
 
+A step that must run outside the sandbox (signing, a deploy, a release) is one of the team's host tasks, started with
+`hostTask`. It is asked for as an agent's `task_run` is: under the person's standing approval it starts at once, else
+the call waits for their yes in Needs you. The call then waits for the task to end; none of that time counts toward
+the script's timeout. A task that ran and failed is returned with `ok` false; the call throws only when nothing ran
+(refused, declined). A script gives the task's name and a reason, never arguments or environment.
+
+```js
+const build = await hostTask('Sign the build').run({ reason: `release ${settings.version}` });
+if (!build.ok) await tell('Manager', `Signing failed (exit ${build.exitCode}):\n${build.output}`);
+```
+
 A script that builds or runs a whole test suite does it inside `heavyWork`, so it and the team's agents do not build at
 once. It is the lease agents take with `lease`: the call waits its turn in the same queue, and the lease is given back
 when the work ends or throws and when the run ends. A lease held for 30 minutes goes to the next in line.
@@ -131,6 +143,7 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
   attachments) is handed the deliverable already open.
 - A changing integration call (a message sent, a record made) is not: set a `saved` value before or after it so a
   repeat does not send it twice.
+- A host task is not either: a run that starts again starts the task again. Set a `saved` value when it is done.
 - One run of a script goes at a time. A trigger that fires while it runs is skipped; a folder trigger's changes are
   kept and arrive together in the next run.
 - A few script runs go at once on the computer (four unless the person set another number in Settings > Scripts); a
@@ -151,6 +164,11 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
 - "the code concierge is working on …" (from `script_write`): a turn of the script's code concierge is changing its
   working files; wait for it to end, or ask the person to stop it, then write again.
 - "… is not in a folder this script can read": the attachment is outside the team's documents and the granted folders.
+- "the host task …: …": the reason an agent would get from `task_run` (the checkout is not clean or not on its base
+  branch, the task is running, the person declined it a moment ago); the person fixes the checkout or the task.
+- "the person declined the host task …": nothing ran; do not work around it.
+- A Test run starts no host task: its output says `would run the host task <name>` and the call returns `null`, so
+  test for that before reading the outcome.
 - A Test run takes no heavy-work lease: `heavyWork` runs its work at once.
 - A Test run sends no tell and makes no changing integration call, but what the script itself writes to files is
   written for real.

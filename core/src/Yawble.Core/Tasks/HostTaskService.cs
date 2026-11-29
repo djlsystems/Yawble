@@ -39,6 +39,9 @@ public sealed class HostTaskService
 
     public const int DeclineCooldownMinutes = 10, MaxAsksPerTeamPerHour = 5, KeepLogsPerTask = 20;
 
+    /// <summary>The note of an ask closed because what would run changed while it waited: a fresh ask of the same requester replaces it.</summary>
+    public const string ReplacedNote = "stale: the code or the definition changed while the request waited";
+
     private readonly HostTaskStore _store;
     private readonly HostGit _git;
     private readonly Func<long, string, TaskRepoInfo?> _repoOf;
@@ -240,7 +243,7 @@ public sealed class HostTaskService
 
         if (eval!.Commit != ask.CommitSha || eval.DefinitionHash != ask.DefinitionHash || eval.FilesHash != ask.FilesHash)
         {
-            _store.CloseAsk(askId, "declined", "stale: the code or the definition changed while the request waited", who);
+            _store.CloseAsk(askId, "declined", ReplacedNote, who);
             var fresh = await CreateAskAsync(task, eval, _store.Approval(task.Id), ask.Member, ask.Reason, ask.Deliverable, ask.CausationSeq, ct);
             await WakeAsync(ask, $"Request {askId} for task {task.Def.Name} went stale (the base branch or the task changed before the person decided), so nothing ran. "
                 + $"A fresh request {fresh}, showing what changed, waits for the person.");
@@ -276,6 +279,19 @@ public sealed class HostTaskService
         if (_store.TaskById(ask.TaskId) is { } task) _store.Call(task, ask.Member, ask.Deliverable, "declined", null, null, who);
         await WakeAsync(ask, $"The person declined your request to run task {ask.TaskName} (request {askId})"
             + (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try another way; carry on without it or say what you need.");
+    }
+
+    /// <summary>
+    /// Withdraws a waiting ask whose requester no longer waits for it (a script run that ended): closed like a stale one
+    /// (so it is no decline and starts no pause), noted in the call log, and nobody is woken. False when it no longer waited.
+    /// </summary>
+    public bool WithdrawAsk(long askId, string why)
+    {
+        var ask = _store.Ask(askId);
+        if (ask is null || ask.State != "pending") return false;
+        if (!_store.CloseAsk(askId, "declined", $"stale: withdrawn, {why}", null)) return false;
+        if (_store.TaskById(ask.TaskId) is { } task) _store.Call(task, ask.Member, ask.Deliverable, "cancelled", why, null, null);
+        return true;
     }
 
     /// <summary>The person runs their own task from the Tasks tab: same preconditions and records, no ask, no agent to wake.</summary>
