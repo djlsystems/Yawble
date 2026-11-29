@@ -123,7 +123,8 @@ public sealed class FolderAskRpcTests : IAsyncLifetime
         var after = await Overview();
         Assert.Equal((1, baseline.NeedsYou + 1), (after.FolderAsks, after.NeedsYou));
 
-        var again = await Ask(ada, Sessions.ToUpperInvariant());
+        // The same folder asked for again: spelled in capitals where the file system takes that for the same folder.
+        var again = await Ask(ada, OperatingSystem.IsLinux() ? Sessions : Sessions.ToUpperInvariant());
         Assert.Contains("already waiting", again);
         Assert.Equal(1, _changed); // no push for a repeat
         Assert.Single(_asks.Asks());

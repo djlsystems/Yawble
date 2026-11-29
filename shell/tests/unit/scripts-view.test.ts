@@ -256,7 +256,9 @@ describe('the Scripts page', () => {
 
   it('coming back to the page opens the script left with unsaved changes; one with none, or one closed, shows the list', async () => {
     // Left with nothing changed: the list.
-    let { w, f } = await opened();
+    const first = await opened();
+    const f = first.f;
+    let w = first.w;
     w.unmount();
     ({ w } = await page(f));
     expect(w.find('[data-test=script-back]').exists()).toBe(false);

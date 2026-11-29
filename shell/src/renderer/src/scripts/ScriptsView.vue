@@ -242,7 +242,7 @@ const OPEN_KEY = 'yawble.scriptOpen';
 function keepOpen(id: number | null) { try { if (id == null) localStorage.removeItem(OPEN_KEY); else localStorage.setItem(OPEN_KEY, String(id)); } catch { /* not kept */ } }
 /** Coming to the page with nothing asked for: back into the script left with unsaved changes; otherwise the list. */
 async function reopenUnsaved() {
-  let id = 0;
+  let id: number;
   try { id = Number(localStorage.getItem(OPEN_KEY)); } catch { return; }
   if (!Number.isInteger(id) || id <= 0 || open.value || scriptRequest.value) return;
   try {
