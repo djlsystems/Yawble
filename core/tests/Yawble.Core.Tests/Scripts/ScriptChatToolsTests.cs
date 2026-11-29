@@ -146,7 +146,7 @@ public sealed class ScriptChatToolsTests : IAsyncLifetime
         var run = await Ok("script_run_get", new JsonObject { ["id"] = runId });
         Assert.Contains($"Sorter: Test run {runId} succeeded.", run);
         Assert.Contains("Last lines of its output:\nsorting 3 photos\ndone", run);
-        Assert.Contains("there is no script run 9999", await Refused("script_run_get", new JsonObject { ["id"] = 9999 }));
+        Assert.EndsWith("there is no script run 9999", await Refused("script_run_get", new JsonObject { ["id"] = 9999 }));
         Assert.Contains($"Last run {runId}: succeeded", await Ok("scripts_list", new JsonObject { ["team"] = "Photos" }));
     }
 

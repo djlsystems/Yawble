@@ -9,8 +9,9 @@ namespace Yawble.Core.Tests.Logs;
 
 /// <summary>
 /// The Script runs log over a real migrated database, its rows written by the script store as a run writes them: one
-/// row per run with its team, script, what started it, what ran, the outcome and the reason; the filters; and that it
-/// is kept, not pruned. Every script and run is made up here.
+/// row per run with its team, script, what started it, what ran, the outcome and the reason; the filters; and its
+/// pruning: an ended run older than the retention goes, each script's newest 20 ended runs and a run still going stay.
+/// Every script and run is made up here.
 /// </summary>
 public sealed class ScriptRunsLogTests : IDisposable
 {
@@ -63,7 +64,7 @@ public sealed class ScriptRunsLogTests : IDisposable
     private static string? S(JsonObject row, string key) => row[key]?.GetValue<string>();
 
     [Fact]
-    public void TheSource_IsListedUnderWorkHistory_WithItsColumns_AndIsKept()
+    public void TheSource_IsListedUnderWorkHistory_WithItsColumns_AndIsKeptThirtyDays()
     {
         var source = _logs.Sources().Select(s => s!.AsObject()).Single(s => S(s, "id") == LogSources.ScriptRuns);
         Assert.Equal(("Script runs", "Work history"), (S(source, "title"), S(source, "group")));
@@ -72,8 +73,9 @@ public sealed class ScriptRunsLogTests : IDisposable
         Assert.Equal(["team", "script", "ran", "status"],
             source["columns"]!.AsArray().Where(c => c!["filter"]!.GetValue<bool>()).Select(c => c!["key"]!.GetValue<string>()));
         Assert.Equal((true, true, false, false), (source["team"]!.GetValue<bool>(), source["member"]!.GetValue<bool>(), source["app"]!.GetValue<bool>(), source["levels"]!.GetValue<bool>()));
-        Assert.False(source["prunable"]!.GetValue<bool>());
-        Assert.Contains("a script's page lists its runs from them", S(source, "keptBecause"));
+        Assert.True(source["prunable"]!.GetValue<bool>());
+        Assert.Equal(30, source["retentionDays"]!.GetValue<int>());
+        Assert.Contains("newest 20 ended runs and a run still going are never pruned", S(source, "loss"));
         Assert.Contains("why it failed", S(source, "about"));
     }
 
@@ -147,19 +149,86 @@ public sealed class ScriptRunsLogTests : IDisposable
         Assert.Equal(4, bySeconds.Count);
     }
 
-    [Fact]
-    public void TheRuns_AreKept_APruneIsRefused_TheDailySweepLeavesThem_AndTheyGoWithTheScript()
-    {
-        var old = Run(_sorter, "trigger:4", ScriptRunStatus.Failed, exit: 1, reason: "old failure");
-        _clock.Advance(TimeSpan.FromDays(800));
-        Run(_sorter, "trigger:4", ScriptRunStatus.Succeeded, exit: 0);
-        Run(_mail, "person", ScriptRunStatus.Succeeded, exit: 0);
+    private long RunCount(ScriptRow script) => _store.Runs(script.Id, 500).Count;
 
-        Assert.Contains("is kept", Assert.Throws<ArgumentException>(() => _logs.PrunePreview(LogSources.ScriptRuns, "9999-12-31")).Message);
-        Assert.Throws<ArgumentException>(() => _logs.Prune(LogSources.ScriptRuns, "9999-12-31"));
-        Assert.Throws<ArgumentException>(() => _logs.SetRetention(LogSources.ScriptRuns, 30));
+    [Fact]
+    public void TheDailySweep_DeletesEndedRunsOlderThanThirtyDays_ButNeverAScriptsNewestTwenty_NorARunStillGoing()
+    {
+        // Photo sorter: 25 old ended runs (one skipped, one with a waiting tell) and one old run still going.
+        var first = Run(_sorter, "trigger:4", ScriptRunStatus.Failed, exit: 1, reason: "old failure");
+        _store.TellSent(first, 1, "fingerprint", 7, "Photos", "Dev");
+        var skipped = _store.StartRun(_sorter.Id, "trigger:4", null, _sorter.SavedCommit, false, false, status: ScriptRunStatus.Skipped, reason: ScriptRunner.AlreadyRunning);
+        for (var i = 0; i < 23; i++) Run(_sorter, "trigger:4", ScriptRunStatus.Succeeded, exit: 0);
+        // Mail filer: three old ended runs, fewer than twenty.
+        for (var i = 0; i < 3; i++) Run(_mail, "person", ScriptRunStatus.Succeeded, exit: 0, working: true);
+        var going = Run(_report, "agent:Dev", null);
+        _clock.Advance(TimeSpan.FromDays(40));
+        // Weekly report: 25 runs that ended today, beside its old run still going.
+        for (var i = 0; i < 25; i++) Run(_report, "trigger:9", ScriptRunStatus.Succeeded, exit: 0);
+        // Photo sorter again: two runs today, so 27 ended runs, of which the oldest 7 are past the newest 20.
+        Run(_sorter, "tell", ScriptRunStatus.Succeeded, exit: 0);
+        var latest = Run(_sorter, "tell", ScriptRunStatus.Succeeded, exit: 0);
+
+        var preview = _logs.PrunePreview(LogSources.ScriptRuns, _logs.CutoffFor(_logs.RetentionDays(LogSources.ScriptRuns)));
+        Assert.Equal(7, preview.Count);
+
+        var swept = _logs.Sweep();
+
+        Assert.Equal(7, swept[LogSources.ScriptRuns]);
+        Assert.Equal(20, RunCount(_sorter));
+        Assert.Null(_store.Run(first));
+        Assert.Null(_store.Run(skipped));
+        Assert.Empty(_store.TellsOf(first)); // a run's waiting tells go with it
+        Assert.NotNull(_store.Run(latest));
+        Assert.Equal(3, RunCount(_mail));          // old, and all among its newest twenty
+        Assert.Equal(26, RunCount(_report));        // none older than thirty days, and the one still going
+        Assert.Equal(ScriptRunStatus.Running, _store.Run(going)!.Status);
+        Assert.DoesNotContain(first, Rows(new LogQuery(LogSources.ScriptRuns)).Select(r => r["run"]!.GetValue<long>()));
+        // The same sweep again finds nothing.
         Assert.DoesNotContain(LogSources.ScriptRuns, _logs.Sweep().Keys);
-        Assert.Contains(old, Rows(new LogQuery(LogSources.ScriptRuns)).Select(r => r["run"]!.GetValue<long>()));
+
+        // A run that is gone is said to be gone; an id no run ever had is only unknown.
+        Assert.True(_store.RunIsGone(first));
+        Assert.Contains($"there is no script run {first} any more", _store.NoRunText(first));
+        Assert.Contains("30 days", _store.NoRunText(first));
+        Assert.False(_store.RunIsGone(latest));
+        Assert.False(_store.RunIsGone(latest + 1000));
+        Assert.Equal($"there is no script run {latest + 1000}", _store.NoRunText(latest + 1000));
+    }
+
+    [Fact]
+    public void ARunStillGoingForMonths_Stays_AndOnceItEndsItIsNewAgain()
+    {
+        var going = Run(_sorter, "trigger:4", null);
+        _clock.Advance(TimeSpan.FromDays(45));
+        for (var i = 0; i < 25; i++) _store.StartRun(_sorter.Id, "trigger:4", null, _sorter.SavedCommit, false, false, status: ScriptRunStatus.Skipped, reason: ScriptRunner.AlreadyRunning);
+        _store.EndRun(going, ScriptRunStatus.Succeeded, 0, null);
+        _clock.Advance(TimeSpan.FromDays(1));
+
+        // It started 46 days ago and 25 runs came after it, but it ended yesterday: a run goes by when it ended.
+        Assert.DoesNotContain(LogSources.ScriptRuns, _logs.Sweep().Keys);
+        Assert.NotNull(_store.Run(going));
+    }
+
+    [Fact]
+    public void TheRetention_IsTheLogsOwnSetting_ForeverKeepsEveryRun_AndTheRunsStillGoWithTheScript()
+    {
+        for (var i = 0; i < 22; i++) Run(_sorter, "trigger:4", ScriptRunStatus.Succeeded, exit: 0);
+        Run(_mail, "person", ScriptRunStatus.Succeeded, exit: 0);
+        _clock.Advance(TimeSpan.FromDays(10));
+        for (var i = 0; i < 3; i++) Run(_sorter, "trigger:4", ScriptRunStatus.Succeeded, exit: 0);
+
+        _logs.SetRetention(LogSources.ScriptRuns, 0); // forever
+        _clock.Advance(TimeSpan.FromDays(800));
+        Assert.DoesNotContain(LogSources.ScriptRuns, _logs.Sweep().Keys);
+        Assert.Equal(25, RunCount(_sorter));
+
+        _logs.SetRetention(LogSources.ScriptRuns, 7);
+        Assert.Equal(5, _logs.Sweep()[LogSources.ScriptRuns]);
+        Assert.Equal(20, RunCount(_sorter));
+
+        // Prune with "all of it" still keeps each script's newest twenty.
+        Assert.Equal(0, _logs.Prune(LogSources.ScriptRuns, "9999-12-31"));
 
         _store.Delete(_sorter.Id);
         Assert.Equal(["Mail filer"], Rows(new LogQuery(LogSources.ScriptRuns)).Select(r => S(r, "script")));

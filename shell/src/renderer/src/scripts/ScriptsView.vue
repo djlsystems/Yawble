@@ -485,21 +485,28 @@ const run = ref<ScriptRun | null>(null);
 const log = ref('');
 const output = ref<HTMLElement | null>(null);
 
-async function loadRuns() {
+async function loadRuns(again = true) {
   if (!open.value) return;
   try {
     runs.value = await api.call<ScriptRun[]>('scripts.runs', { id: open.value.id, limit: 20 });
-    if (!run.value && runs.value[0]) await showRun(runs.value[0].id);
+    if (!run.value && runs.value[0]) await showRun(runs.value[0].id, again);
   } catch (e) { error.value = errorText(e); }
 }
 
-async function showRun(id: number) {
+/** Shows a run and its output. A run that is gone (an old run is deleted) is said, and the list is read again. */
+async function showRun(id: number, again = true) {
   try {
     const r = await api.call<ScriptRun>('scripts.runGet', { runId: id });
     run.value = r;
     log.value = r.log ?? '';
     scrollOutput();
-  } catch (e) { error.value = errorText(e); }
+  } catch (e) {
+    if (errorCode(e) !== 'not_found') { error.value = errorText(e); return; }
+    note.value = `Run ${id} is no longer kept: old runs are deleted, apart from a script's newest ones.`;
+    runs.value = runs.value.filter((r) => r.id !== id);
+    if (run.value?.id === id) { run.value = null; log.value = ''; }
+    if (again) await loadRuns(false);
+  }
 }
 
 function scrollOutput() { requestAnimationFrame(() => { if (output.value) output.value.scrollTop = output.value.scrollHeight; }); }
