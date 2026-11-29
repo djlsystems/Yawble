@@ -364,6 +364,46 @@ public sealed partial class BusStore : IDisposable
     public long Cursor(string subscriber) =>
         Scalar<long?>("SELECT position FROM cursors WHERE subscriber = $s;", ("$s", subscriber)) ?? 0;
 
+    /// <summary>A subscriber whose cursor is before the end of the log, with the types it is subscribed to.</summary>
+    public sealed record BehindSubscriber(string Subscriber, long Position, IReadOnlyList<string> Types);
+
+    /// <summary>
+    /// The subscribers whose cursor is before <paramref name="end"/>, in subscriber order, each with its position (0
+    /// without a cursor) and its types. One statement, whatever the number of subscribers; empty when all are at the end.
+    /// </summary>
+    public IReadOnlyList<BehindSubscriber> Behind(long end)
+    {
+        using var cmd = Command(
+            """
+            SELECT s.subscriber, s.type, coalesce(c.position, 0)
+            FROM subscriptions s LEFT JOIN cursors c ON c.subscriber = s.subscriber
+            WHERE coalesce(c.position, 0) < $end
+            ORDER BY s.subscriber, s.type;
+            """, ("$end", end));
+        using var r = cmd.ExecuteReader();
+        var order = new List<string>();
+        var map = new Dictionary<string, (long Position, List<string> Types)>(StringComparer.OrdinalIgnoreCase);
+        while (r.Read())
+        {
+            if (!map.TryGetValue(r.GetString(0), out var entry))
+            {
+                map[r.GetString(0)] = entry = (r.GetInt64(2), []);
+                order.Add(r.GetString(0));
+            }
+            entry.Types.Add(r.GetString(1));
+        }
+        return [.. order.Select(s => new BehindSubscriber(s, map[s].Position, map[s].Types))];
+    }
+
+    /// <summary>Moves every subscriber's cursor that is before <paramref name="end"/> to it, in one statement.</summary>
+    public void AdvanceCursors(long end) =>
+        Exec("""
+             INSERT INTO cursors (subscriber, position)
+             SELECT DISTINCT s.subscriber, $end FROM subscriptions s LEFT JOIN cursors c ON c.subscriber = s.subscriber
+             WHERE coalesce(c.position, 0) < $end
+             ON CONFLICT(subscriber) DO UPDATE SET position = max(position, excluded.position);
+             """, ("$end", end));
+
     public void AdvanceCursor(string subscriber, long position) =>
         Exec("""
              INSERT INTO cursors (subscriber, position) VALUES ($s, $p)
@@ -375,7 +415,13 @@ public sealed partial class BusStore : IDisposable
     public void AddPending(string subscriber, long seq) =>
         Exec("INSERT OR IGNORE INTO pending_deliveries (subscriber, seq) VALUES ($s, $q);", ("$s", subscriber), ("$q", seq));
 
-    public sealed record PendingRow(string Subscriber, long Seq, bool Started, long? RunId, long Correlation);
+    /// <summary>
+    /// A pending delivery with what the scheduler asks of its message, read with the row so that no question about a
+    /// row costs a statement: the message's type, source and cause; for a hand-back, the run its payload names
+    /// (<paramref name="HandbackRun"/>, null when it names none); and whether it is a retro item (<see cref="RetroOf(Message)"/>).
+    /// </summary>
+    public sealed record PendingRow(string Subscriber, long Seq, bool Started, long? RunId, long Correlation,
+        string Type, string Source, long? Causation, long? HandbackRun, bool Retro);
 
     public IReadOnlyList<PendingRow> Pending(string? subscriber = null, bool? started = null)
     {
@@ -384,18 +430,36 @@ public sealed partial class BusStore : IDisposable
         if (started is not null) where.Add("p.started = $st");
         using var cmd = Command(
             $"""
-             SELECT p.subscriber, p.seq, p.started, p.run_id, m.correlation_id
+             SELECT p.subscriber, p.seq, p.started, p.run_id, m.correlation_id, m.type, m.source, m.causation_seq,
+                    CASE WHEN m.type = $hb OR instr(m.payload, '"retroOf"') > 0 THEN m.payload END
              FROM pending_deliveries p JOIN messages m ON m.seq = p.seq
              {(where.Count == 0 ? "" : "WHERE " + string.Join(" AND ", where))}
              ORDER BY p.seq;
-             """, ("$s", subscriber), ("$st", started is true ? 1 : 0));
+             """, ("$s", subscriber), ("$st", started is true ? 1 : 0), ("$hb", MessageTypes.Handback));
         using var r = cmd.ExecuteReader();
         var list = new List<PendingRow>();
         while (r.Read())
         {
-            list.Add(new PendingRow(r.GetString(0), r.GetInt64(1), r.GetInt64(2) != 0, r.IsDBNull(3) ? null : r.GetInt64(3), r.GetInt64(4)));
+            // The payload comes only with a hand-back or a possible retro item: the two kinds whose payload is asked.
+            var type = r.GetString(5);
+            var payload = r.IsDBNull(8) ? null : r.GetString(8);
+            list.Add(new PendingRow(r.GetString(0), r.GetInt64(1), r.GetInt64(2) != 0, r.IsDBNull(3) ? null : r.GetInt64(3), r.GetInt64(4),
+                type, r.GetString(6), r.IsDBNull(7) ? null : r.GetInt64(7),
+                payload is not null && type == MessageTypes.Handback ? HandbackRunOf(payload) : null,
+                payload is not null && RetroOf(type, payload) is not null));
         }
         return list;
+    }
+
+    /// <summary>The run a hand-back's payload names (runId); null when it names none or is not a JSON object.</summary>
+    private static long? HandbackRunOf(string payload)
+    {
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.Parse(payload) is System.Text.Json.Nodes.JsonObject o
+                && o["runId"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<long>(out var runId) ? runId : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
     }
 
     public void StartPending(string subscriber, long seq, long runId) =>
