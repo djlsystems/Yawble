@@ -60,6 +60,8 @@ public class PushAccessTests
     [InlineData("network.asksChanged")]
     [InlineData("tools.asksChanged")]
     [InlineData("folder.asksChanged")]
+    [InlineData("teams.changed")]
+    [InlineData("overview.changed")]
     [InlineData("concierge.turn")]
     [InlineData("concierge.update")]
     [InlineData("org.summaryChanged")]
@@ -76,8 +78,8 @@ public class PushAccessTests
     public void TheRefreshAndStateEventsAReadOnlyViewMayRead_AreRead(string name) => Assert.Equal(RemoteAccess.Read, PushAccess.Of(name));
 
     [Fact]
-    public void TheReadEvents_AreExactlyTheEighteenListed() =>
-        Assert.Equal(18, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
+    public void TheReadEvents_AreExactlyTheTwentyListed() =>
+        Assert.Equal(20, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
 
     [Fact]
     public void APushGoesUpMarkedAsAnEvent_WithItsLeastAccess()
@@ -91,6 +93,15 @@ public class PushAccessTests
         var board = CloudLink.PushMessage(new JsonObject { ["event"] = "board.changed", ["data"] = null })!;
         Assert.Equal("event", board["type"]!.GetValue<string>());
         Assert.Equal("read", board["access"]!.GetValue<string>());
+
+        // The screens' "read again" events go up to every viewer, with no data.
+        foreach (var name in new[] { "teams.changed", "overview.changed" })
+        {
+            var changed = CloudLink.PushMessage(new JsonObject { ["event"] = name, ["data"] = null })!;
+            Assert.Equal("event", changed["type"]!.GetValue<string>());
+            Assert.Equal("read", changed["access"]!.GetValue<string>());
+            Assert.Null(changed["data"]);
+        }
 
         // An event the table does not know, an event name that is not text, and a message with none: full.
         Assert.Equal("full", CloudLink.PushMessage(new JsonObject { ["event"] = "some.newEvent", ["data"] = null })!["access"]!.GetValue<string>());

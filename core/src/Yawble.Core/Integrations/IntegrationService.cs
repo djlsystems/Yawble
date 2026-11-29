@@ -859,7 +859,18 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         Insert(ask.Integration, ask.Member[..ask.Member.IndexOf('/')], ask.Member, ask.Deliverable, ask.Args, decision, null, output, who);
 
     private void Insert(string integration, string? team, string? member, long? deliverable, IReadOnlyList<string> args, string decision, string? rule,
-        CliOutput? output, Provenance.Actor? who, SqliteConnection? within = null, SqliteTransaction? tx = null) =>
+        CliOutput? output, Provenance.Actor? who, SqliteConnection? within = null, SqliteTransaction? tx = null)
+    {
+        InsertCall(integration, team, member, deliverable, args, decision, rule, output, who, within, tx);
+        // Every call that waits for the person is recorded as "asked" here, whatever kind of integration asked.
+        if (decision == "asked") AsksChanged?.Invoke();
+    }
+
+    /// <summary>Called when a call starts to wait for the person's approval: the count in app.overview changed. It answers at once.</summary>
+    public Action? AsksChanged { get; set; }
+
+    private void InsertCall(string integration, string? team, string? member, long? deliverable, IReadOnlyList<string> args, string decision, string? rule,
+        CliOutput? output, Provenance.Actor? who, SqliteConnection? within, SqliteTransaction? tx) =>
         Exec(within, tx,
             """
             INSERT INTO integration_calls (at, integration, team, member, deliverable, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name)

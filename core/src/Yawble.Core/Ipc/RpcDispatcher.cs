@@ -50,6 +50,25 @@ public sealed class RpcDispatcher(
         var names = audit?.Names(method, parameters);
         try
         {
+            return await RunAsync(actor, method, parameters, names, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Whatever the call's end: one that fails half way may have changed something too.
+            if (Changed is not null && !Provenance.AuditLog.IsReadOnly(method, parameters)) Changed();
+        }
+    }
+
+    /// <summary>
+    /// Called when a call that changes something ends (one the audit log records; never a read, so never a screen's
+    /// poll): the core tells the screens to read again. It answers at once.
+    /// </summary>
+    public Action? Changed { get; set; }
+
+    private async Task<JsonNode?> RunAsync(Provenance.Actor actor, string method, JsonObject? parameters, string? names, CancellationToken ct)
+    {
+        try
+        {
             // A file or long text sent in pieces is put into the call here, so the call runs and is recorded as if
             // it had carried the content itself.
             uploads?.Resolve(actor, method, parameters);

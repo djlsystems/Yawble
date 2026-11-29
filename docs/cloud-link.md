@@ -122,7 +122,7 @@ These updates are marked `read`; every other one, and any the list does not name
 
 | Event | What it is |
 |---|---|
-| `board.changed`, `lease.changed`, `network.asksChanged`, `tools.asksChanged`, `folder.asksChanged` | "Ask again": no data. |
+| `board.changed`, `lease.changed`, `network.asksChanged`, `tools.asksChanged`, `folder.asksChanged`, `teams.changed`, `overview.changed` | "Ask again": no data. |
 | `concierge.turn`, `concierge.update` | A Concierge chat's reply as it streams, and updates posted to it. |
 | `org.summaryChanged`, `logs.tailEntry` | The org dashboard's summary and live logs (below). |
 | `code.changed` | A change in a member's code, for a code browser a cloud viewer opened. |
