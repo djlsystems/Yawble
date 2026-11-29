@@ -25,7 +25,9 @@ public interface ITerminalInput
 /// <summary>
 /// The terminal channels: one per member ("member:&lt;id&gt;") and one per host pane
 /// ("host:&lt;kind&gt;"). Each keeps the newest output, up to 1 MiB, as its replay, whether or not a window is
-/// open, and pushes new output and state as events. A window attaches by reading the replay, then streams.
+/// open, and pushes new output and state as events: state to every connection, output to the connections that follow
+/// the channel (<see cref="AppEvents.PublishTo"/>; a connection follows a channel before it attaches). A window attaches
+/// by reading the replay, then streams.
 /// The PTY itself is not here: the launcher (or a fake) writes output in and takes input out.
 ///
 /// Memory: a replay takes what its channel has printed, not 1 MiB from the start, and a channel nobody wrote to
@@ -107,7 +109,9 @@ public sealed class TerminalHub(AppEvents events)
             end = e.Sequence;
         }
         Activity?.Invoke(channel);
-        events.Publish(OutputEvent, new JsonObject
+        // Output goes to the connections that attached to this channel; with none, nothing is encoded (the replay has it).
+        if (!events.HasFollower(channel)) return;
+        events.PublishTo(channel, OutputEvent, new JsonObject
         {
             ["channel"] = channel,
             ["data"] = Convert.ToBase64String(data),
