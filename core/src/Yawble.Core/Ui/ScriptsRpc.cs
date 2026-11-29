@@ -13,12 +13,28 @@ namespace Yawble.Core.Ui;
 /// window, or a full-access Cloud Link viewer): never by an agent, a trigger, or the Concierge or a paired program by
 /// itself. A Visitor may call the other reads. The Concierge's and a paired program's script tools call
 /// <see cref="WithThePersonsYes"/> for the person, each call after the person's yes to it.
+/// <para>
+/// Breakpoints and Debug runs (<see cref="WindowOnly"/>) are the app's own window's alone: a Debug run is started, moved
+/// (Continue, the steps) and looked into (an expression, a value's properties) only there, and breakpoints are set
+/// only there. Any viewer reads the breakpoints and where a Debug run is paused; the paused run's stack is given to
+/// the window only.
+/// </para>
 /// </summary>
 public sealed class ScriptsRpc
 {
     public static readonly string[] Reads =
         ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet", "scripts.starters", "scripts.export", "scripts.proposals",
-            "scripts.codeChat", "scripts.appSettings"];
+            "scripts.codeChat", "scripts.appSettings", "scripts.breakpoints", "scripts.debugState"];
+
+    /// <summary>
+    /// Breakpoints and a Debug run's controls: only the app's own window calls these (never a Cloud Link viewer, the
+    /// Concierge or a paired program).
+    /// </summary>
+    public static readonly string[] WindowOnly =
+        ["scripts.breakpointsSet", "scripts.debugStart", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties"];
+
+    /// <summary>What a caller that is not the app's own window reads when it calls one of <see cref="WindowOnly"/>.</summary>
+    public const string WindowOnlyRefusal = "breakpoints are set and a Debug run is started and controlled in the app on the computer itself";
 
     public static readonly string[] Changes =
     [
@@ -38,6 +54,12 @@ public sealed class ScriptsRpc
     public const string ProposalsEvent = "scripts.proposalsChanged";
     /// <summary>A script's working files changed, whoever changed them: { id, path, hash } (path and hash null when more than one file may have).</summary>
     public const string FilesEvent = "scripts.filesChanged";
+    /// <summary>A Debug run paused: { id, runId, reason, file, line, error } (the place only; the stack is scripts.debugState's).</summary>
+    public const string DebugPausedEvent = "scripts.debugPaused";
+    /// <summary>A paused Debug run went on, or ended: { id, runId }.</summary>
+    public const string DebugResumedEvent = "scripts.debugResumed";
+    /// <summary>A script's breakpoints changed: { id, breakpoints: [{ path, line }] }.</summary>
+    public const string BreakpointsEvent = "scripts.breakpointsChanged";
     /// <summary>The code scripts.write is refused with when the file is not as the caller's baseHash says.</summary>
     public const string ChangedCode = "changed";
 
@@ -85,6 +107,17 @@ public sealed class ScriptsRpc
         {
             runner.Output += (runId, text) => events.Publish(OutputEvent, new JsonObject { ["runId"] = runId, ["text"] = text });
             runner.RunChanged += runId => events.Publish(RunEvent, _store.Run(runId) is { } run ? RunJson(run, withLog: false) : new JsonObject { ["id"] = runId });
+            runner.DebugChanged += session =>
+            {
+                if (session.Paused is { } paused)
+                {
+                    var data = PlaceJson(paused);
+                    (data["id"], data["runId"]) = (session.ScriptId, session.RunId);
+                    events.Publish(DebugPausedEvent, data);
+                }
+                else events.Publish(DebugResumedEvent, new JsonObject { ["id"] = session.ScriptId, ["runId"] = session.RunId });
+            };
+            runner.BreakpointsChanged += PublishBreakpoints;
         }
     }
 
@@ -93,6 +126,7 @@ public sealed class ScriptsRpc
         try
         {
             if (Changes.Contains(method) || method == "scripts.export") PersonOnly(method);
+            if (WindowOnly.Contains(method) && !AtTheWindow()) throw new RpcException("refused", WindowOnlyRefusal);
             if (FileChanges.Contains(method) && Code?.IsWorking(Long(p, "id")) == true)
                 throw new ScriptProblem("the code concierge is working on this script: wait for it, or stop it");
             return method switch
@@ -109,8 +143,16 @@ public sealed class ScriptsRpc
 
                 "scripts.create" => await CreateAsync(p, ct),
                 "scripts.write" => Write(Script(p), Str(p, "path"), p?["text"]?.GetValue<string>() ?? "", p?["baseHash"] is JsonValue b && b.TryGetValue<string>(out var seen) ? seen : null),
-                "scripts.renameFile" => Changed(s => _folders.Rename(s.TeamId, s.Key, Str(p, "path"), Str(p, "to")), p),
-                "scripts.deleteFile" => Changed(s => _folders.DeleteFile(s.TeamId, s.Key, Str(p, "path")), p),
+                "scripts.renameFile" => Changed(s =>
+                {
+                    _folders.Rename(s.TeamId, s.Key, Str(p, "path"), Str(p, "to"));
+                    BreakpointsFollow(s, () => _store.RenameBreakpoints(s.Id, Str(p, "path"), Str(p, "to")));
+                }, p),
+                "scripts.deleteFile" => Changed(s =>
+                {
+                    _folders.DeleteFile(s.TeamId, s.Key, Str(p, "path"));
+                    BreakpointsFollow(s, () => _store.DeleteBreakpoints(s.Id, Str(p, "path")));
+                }, p),
                 "scripts.save" => await SaveAsync(Script(p), ct),
                 "scripts.restore" => await RestoreAsync(Script(p), Str(p, "commit"), ct),
                 "scripts.run" => Run(Script(p), p),
@@ -129,6 +171,13 @@ public sealed class ScriptsRpc
                 "scripts.codeAgent" => TheCode.SetAgent(Script(p), Str(p, "cli")),
                 "scripts.appSettings" => AppSettings(),
                 "scripts.setAppSettings" => SetAppSettings(p),
+                "scripts.breakpoints" => BreakpointsJson(_store.Breakpoints(Script(p).Id)),
+                "scripts.breakpointsSet" => SetBreakpoints(Script(p), p),
+                "scripts.debugStart" => Run(Script(p), p, debug: true),
+                "scripts.debugState" => DebugState(Script(p)),
+                "scripts.debugCommand" => await DebugCommandAsync(p, ct),
+                "scripts.debugEvaluate" => await Debug(p).EvaluateAsync((int)(OptLong(p, "frame") ?? 0), Str(p, "expression"), ct),
+                "scripts.debugProperties" => await Debug(p).PropertiesAsync(Str(p, "ref"), ct),
                 _ => throw new RpcException("unknown_method", $"there is no method {method}"),
             };
         }
@@ -387,14 +436,97 @@ public sealed class ScriptsRpc
         return new JsonObject { ["ok"] = true };
     }
 
-    /// <summary>A run of the working files from the designer; with test: tells and changing calls are simulated.</summary>
-    private JsonObject Run(ScriptRow s, JsonObject? p)
+    // ------------------------------------------------------------------ breakpoints and a Debug run
+
+    /// <summary>Whether the caller is the app's own window (the person at this computer), with nothing read-only about it.</summary>
+    private static bool AtTheWindow() => (Provenance.Actor.Current ?? Provenance.Actor.Window) is { Via: Provenance.Actor.App, ReadOnly: false };
+
+    private static JsonArray BreakpointsJson(IEnumerable<ScriptBreakpoint> breakpoints) =>
+        new([.. breakpoints.Select(b => (JsonNode?)new JsonObject { ["path"] = b.Path, ["line"] = b.Line })]);
+
+    /// <summary>scripts.breakpointsSet { id, path, lines }: the breakpoints of one file are these lines; a going Debug run of the script takes them at once.</summary>
+    private JsonArray SetBreakpoints(ScriptRow s, JsonObject? p)
+    {
+        if (p?["lines"] is not JsonArray lines) throw new RpcException("invalid_params", "lines is needed");
+        var wanted = lines.Select(n => n is JsonValue v && v.TryGetValue<int>(out var line) ? line : throw new RpcException("invalid_params", "lines is a list of line numbers")).ToList();
+        var path = Str(p, "path").Replace((char)92, '/').Trim('/');
+        if (path.Length == 0 || path.Split('/').Any(part => part is "" or "." or "..")) throw new ScriptProblem("that is not a file of the script");
+        _store.SetBreakpoints(s.Id, path, wanted);
+        return BreakpointsChanged(s.Id);
+    }
+
+    /// <summary>The script's breakpoints changed: a going Debug run takes them, and every open editor hears of it.</summary>
+    private JsonArray BreakpointsChanged(long scriptId)
+    {
+        var all = _store.Breakpoints(scriptId);
+        _runner.DebugOfScript(scriptId)?.SetBreakpoints(all);
+        var json = BreakpointsJson(all);
+        _events?.Publish(BreakpointsEvent, new JsonObject { ["id"] = scriptId, ["breakpoints"] = json.DeepClone() });
+        return json;
+    }
+
+    private void PublishBreakpoints(long scriptId) =>
+        _events?.Publish(BreakpointsEvent, new JsonObject { ["id"] = scriptId, ["breakpoints"] = BreakpointsJson(_store.Breakpoints(scriptId)) });
+
+    /// <summary>A file was renamed or deleted: its breakpoints go with it.</summary>
+    private void BreakpointsFollow(ScriptRow s, Action change)
+    {
+        var before = _store.Breakpoints(s.Id);
+        if (before.Count == 0) return;
+        change();
+        if (!before.SequenceEqual(_store.Breakpoints(s.Id))) BreakpointsChanged(s.Id);
+    }
+
+    /// <summary>Where a run is paused: { reason, file, line, error }.</summary>
+    private static JsonObject PlaceJson(ScriptPause paused) =>
+        new() { ["reason"] = paused.Reason, ["file"] = paused.File, ["line"] = paused.Line, ["error"] = paused.Error };
+
+    /// <summary>
+    /// scripts.debugState { id }: the script's going Debug run, { runId, paused }. paused is null while it goes, else
+    /// { reason, file, line, error, since, holding, frames }: frames (the call stack: { index, function, file, line,
+    /// column, own, scopes: [{ type, name, ref }] }) only for the app's own window.
+    /// </summary>
+    private JsonObject DebugState(ScriptRow s)
+    {
+        if (_runner.DebugOfScript(s.Id) is not { } session) return new JsonObject { ["runId"] = null, ["paused"] = null };
+        var state = new JsonObject { ["runId"] = session.RunId, ["paused"] = null };
+        if (session.Paused is not { } paused) return state;
+        var json = PlaceJson(paused);
+        json["since"] = paused.Since.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+        json["holding"] = new JsonArray([.. (session.Holding?.Invoke() ?? []).Select(h => (JsonNode?)JsonValue.Create(h))]);
+        if (AtTheWindow())
+            json["frames"] = new JsonArray([.. paused.Frames.Select((f, i) => (JsonNode?)new JsonObject
+            {
+                ["index"] = i, ["function"] = f.Function, ["file"] = f.File, ["line"] = f.Line, ["column"] = f.Column, ["own"] = f.Own,
+                ["scopes"] = new JsonArray([.. f.Scopes.Select(x => (JsonNode?)new JsonObject { ["type"] = x.Type, ["name"] = x.Name, ["ref"] = x.Ref })]),
+            })]);
+        state["paused"] = json;
+        return state;
+    }
+
+    private ScriptDebugSession Debug(JsonObject? p) =>
+        _runner.DebugOf(Long(p, "runId")) ?? throw new RpcException("refused", "that run is not a going Debug run");
+
+    /// <summary>scripts.debugCommand { runId, command }: resume (Continue), stepOver, stepInto or stepOut. Stop is scripts.stop.</summary>
+    private async Task<JsonNode?> DebugCommandAsync(JsonObject? p, CancellationToken ct)
+    {
+        var command = Str(p, "command");
+        if (!ScriptDebugSession.Moves.Contains(command)) throw new RpcException("invalid_params", "command is resume, stepOver, stepInto or stepOut");
+        await Debug(p).CommandAsync(command, null, ct);
+        return new JsonObject { ["ok"] = true };
+    }
+
+    /// <summary>
+    /// A run of the working files from the designer; with test: tells and changing calls are simulated. With
+    /// <paramref name="debug"/> (scripts.debugStart) it is a Debug run: it stops at the script's breakpoints.
+    /// </summary>
+    private JsonObject Run(ScriptRow s, JsonObject? p, bool debug = false)
     {
         var test = p?["test"] is JsonValue t && t.TryGetValue<bool>(out var b) && b;
         var input = p?["input"]?.DeepClone() ?? new JsonObject { ["kind"] = "person" };
         var start = _runner.Start(s.Id, test ? "test" : "person", input,
             new ScriptRunOptions(Test: test, Working: true, Settings: p?["settings"] as JsonObject is { } v ? (JsonObject)v.DeepClone() : null,
-                TellReplies: p?["tellReplies"] as JsonObject is { } r ? (JsonObject)r.DeepClone() : null));
+                TellReplies: p?["tellReplies"] as JsonObject is { } r ? (JsonObject)r.DeepClone() : null, Debug: debug));
         return new JsonObject { ["started"] = start.Started, ["runId"] = start.RunId, ["reason"] = start.Reason };
     }
 
@@ -479,13 +611,16 @@ public sealed class ScriptsRpc
     private static JsonArray ProblemsJson(IEnumerable<ScriptProblem> problems) =>
         new([.. problems.Select(x => (JsonNode?)new JsonObject { ["message"] = x.Message, ["file"] = x.File, ["line"] = x.Line })]);
 
-    private static JsonObject RunJson(ScriptRunRow r, bool withLog)
+    /// <summary>A run on the wire. A Debug run says so (debug), and a going one that is paused says where (paused: { reason, file, line, error }).</summary>
+    private JsonObject RunJson(ScriptRunRow r, bool withLog)
     {
         var json = new JsonObject
         {
             ["id"] = r.Id, ["scriptId"] = r.ScriptId, ["startedBy"] = r.StartedBy, ["status"] = r.Status, ["exitCode"] = r.ExitCode, ["reason"] = r.Reason,
             ["commit"] = r.Commit, ["test"] = r.Test, ["working"] = r.Working, ["restarts"] = r.Restarts, ["startedAt"] = r.StartedAt, ["endedAt"] = r.EndedAt,
+            ["debug"] = r.Debug,
         };
+        if (r.Debug && r.Status == ScriptRunStatus.Running && _runner.DebugOf(r.Id)?.Paused is { } paused) json["paused"] = PlaceJson(paused);
         if (withLog)
         {
             json["log"] = r.Log;

@@ -80,7 +80,15 @@ public class RemoteAccessLevelTests
         }
         // What the page hears: a run's state and output, a change to the working files, proposals and the code concierge's turn.
         string[] pushes = [Yawble.Core.Ui.ScriptsRpc.RunEvent, Yawble.Core.Ui.ScriptsRpc.OutputEvent, Yawble.Core.Ui.ScriptsRpc.FilesEvent,
-            Yawble.Core.Ui.ScriptsRpc.ProposalsEvent, Yawble.Core.Scripts.ScriptCodeConcierge.TurnEvent];
+            Yawble.Core.Ui.ScriptsRpc.ProposalsEvent, Yawble.Core.Scripts.ScriptCodeConcierge.TurnEvent,
+            Yawble.Core.Ui.ScriptsRpc.DebugPausedEvent, Yawble.Core.Ui.ScriptsRpc.DebugResumedEvent, Yawble.Core.Ui.ScriptsRpc.BreakpointsEvent];
+        // Breakpoints and a Debug run's controls are the window's alone: refused for a full viewer too.
+        Assert.NotEmpty(Yawble.Core.Ui.ScriptsRpc.WindowOnly);
+        foreach (var local in Yawble.Core.Ui.ScriptsRpc.WindowOnly)
+        {
+            Assert.Equal(Visitor, RemoteAccess.Refusal(local, null, allowHostTerminals: false, RemoteAccess.Read));
+            Assert.Equal(Yawble.Core.Ui.ScriptsRpc.WindowOnlyRefusal, RemoteAccess.Refusal(local, null, allowHostTerminals: false, RemoteAccess.Full));
+        }
         Assert.All(pushes, e => Assert.Equal(RemoteAccess.Read, PushAccess.Of(e)));
         Assert.All(pushes, e => Assert.True(CloudLink.Forwards(e)));
     }

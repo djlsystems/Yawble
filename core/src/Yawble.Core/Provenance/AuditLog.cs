@@ -96,6 +96,9 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.newFolder",
         // A script's chat with its code concierge (a message to it, a stop, an undo and its agent are recorded).
         "scripts.codeChat",
+        // A script's breakpoints as the person clicks them, where a Debug run is paused, and what the person does in a
+        // paused run (a step, an expression, a value opened): the Debug run's start and its stop are recorded.
+        "scripts.breakpoints", "scripts.breakpointsSet", "scripts.debugState", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties",
     };
 
     /// <summary>A call that only reads, by its name alone.</summary>
