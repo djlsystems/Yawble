@@ -229,8 +229,15 @@ export interface LogSourceInfo {
   /** Whether its rows carry a level and it offers the Level filter (logs.query level; debug hidden by default). */
   levels?: boolean;
 }
-/** A page of a log (logs.query). total: on the first page only. next: the offset of the next page, null at the end. */
-export interface LogPage { rows: Record<string, string | number | null>[]; total: number | null; asOf: string; next: number | null }
+/**
+ * A page of a log (logs.query). total: how many entries the list has, on the first page, when it was counted; null
+ * otherwise. totalAtLeast: set in place of total for a list too long to count to its end ("10,000+"). next: the offset
+ * of the next page, null at the end. after: where this page ended, sent back with the next page's query (a list newest
+ * first by time); a core that does not page this way gives none.
+ */
+export interface LogPage {
+  rows: Record<string, string | number | null>[]; total: number | null; totalAtLeast?: number | null; asOf: string; next: number | null; after?: string | null;
+}
 /** The teams and members for the filters (logs.who). key: "Team/Name". */
 export interface LogWho { teams: string[]; members: { team: string; name: string; key: string }[] }
 /** What pruning would delete (logs.prunePreview). */

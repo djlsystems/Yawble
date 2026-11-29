@@ -729,7 +729,7 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   column and a **Level** filter: every level but debug (the default), one level, or all of them, debug included
   (`logs.query` `level`: `default`, `error`, `warning`, `info`, `debug` or `all`). An All activity entry has the level
   the live tail gives it: a team message by its type (failed is an error; blocked and a decision asked are warnings),
-  a run by how it ended, any other by what it says. The other logs have no levels and no Level filter. Every column sorts either way. Pages load as the table scrolls; a row opens to show every field.
+  a run by how it ended, any other by what it says. The other logs have no levels and no Level filter. Every column sorts either way. Pages load as the table scrolls; a row opens to show every field. The line above the table says how many entries match and how many are shown; a list longer than 10,000 entries says `10,000+`, and its exact length once its end is shown.
 - **Prune…** deletes a log's entries older than a chosen age, or all of them. It first says how many entries and files
   go, their date range, and what is lost, and deletes only after **Delete**. Approvals still waiting for an answer are
   never pruned, and an answered one is kept by when it was answered. Pruning Approvals also removes answered host tool
