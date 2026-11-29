@@ -67,7 +67,7 @@ public static class ScriptWorkingCopy
     /// files and folders the agent removed are deleted, new folders are made. A file the script's rules refuse is left
     /// out with the reason; the rest still lands.
     /// </summary>
-    public static ScriptChanges Apply(ScriptFolders folders, long teamId, string key, string before, string after)
+    public static ScriptChanges Apply(ScriptFolders folders, string key, string before, string after)
     {
         var was = Read(before, int.MaxValue);
         var now = Read(after, MaxEntries);
@@ -91,14 +91,14 @@ public static class ScriptWorkingCopy
         }
 
         foreach (var path in was.Files.Keys.Where(p => !now.Files.ContainsKey(p) && !Unread(p)).Order(StringComparer.Ordinal))
-            Try(path, () => folders.DeleteFile(teamId, key, path), deleted);
+            Try(path, () => folders.DeleteFile(key, path), deleted);
         // Deepest first, so a folder is gone before the one it is in.
         foreach (var path in was.Folders.Where(p => !now.Folders.Contains(p) && !Unread(p)).OrderByDescending(p => p.Length))
-            Try(path, () => folders.DeleteFile(teamId, key, path), null);
+            Try(path, () => folders.DeleteFile(key, path), null);
         foreach (var path in now.Folders.Where(p => !was.Folders.Contains(p)).Order(StringComparer.Ordinal))
-            Try(path, () => folders.MakeFolder(teamId, key, path), null);
+            Try(path, () => folders.MakeFolder(key, path), null);
         // How many more files the script may hold, counted once: past it a new file is left out without another look at the folder.
-        var room = ScriptFolders.MaxFiles - folders.Files(teamId, key).Count(f => !f.Folder);
+        var room = ScriptFolders.MaxFiles - folders.Files(key).Count(f => !f.Folder);
         foreach (var (path, file) in now.Files.OrderBy(f => f.Key, StringComparer.Ordinal))
         {
             var existed = was.Files.TryGetValue(path, out var old);
@@ -114,7 +114,7 @@ public static class ScriptWorkingCopy
                 continue;
             }
             var count = added.Count;
-            Try(path, () => folders.WriteBytes(teamId, key, path, File.ReadAllBytes(file)), existed ? changed : added);
+            Try(path, () => folders.WriteBytes(key, path, File.ReadAllBytes(file)), existed ? changed : added);
             room -= added.Count - count;
         }
         if (now.Truncated)

@@ -71,7 +71,7 @@ public sealed class BusScriptTells(BusEngine bus) : IScriptTellBus
 /// - A Test run takes no lease.
 /// </summary>
 public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptApi? api, Func<string, string?> teamDocuments, Func<bool> tellOtherTeams,
-    Func<ScriptRow, IReadOnlyList<string>> readableRoots, TimeProvider? clock = null, ITeamMailboxes? mailboxes = null) : IScriptCalls
+    Func<ScriptUse, IReadOnlyList<string>> readableRoots, TimeProvider? clock = null, ITeamMailboxes? mailboxes = null) : IScriptCalls
 {
     public static readonly TimeSpan DefaultTellTimeout = TimeSpan.FromHours(24);
 
@@ -185,7 +185,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
     }
 
     /// <summary>Who a tell goes to: a member of the script's team by name, or another team's Manager.</summary>
-    private async Task<(string Team, string Member)> TargetAsync(ScriptRow script, string? team, string? member, CancellationToken ct)
+    private async Task<(string Team, string Member)> TargetAsync(ScriptUse script, string? team, string? member, CancellationToken ct)
     {
         var targets = await bus.TargetsAsync(ct);
         var other = !string.IsNullOrWhiteSpace(team) && !string.Equals(team, script.Team, StringComparison.OrdinalIgnoreCase);
@@ -206,7 +206,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
     }
 
     /// <summary>A file a run may attach: a full path inside a folder its script's member can read, not through a link.</summary>
-    private string Readable(ScriptRow script, string file)
+    private string Readable(ScriptUse script, string file)
     {
         string full;
         try { full = Path.GetFullPath(file); }

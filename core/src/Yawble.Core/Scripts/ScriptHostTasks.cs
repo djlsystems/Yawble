@@ -49,7 +49,7 @@ public sealed class HostTaskScriptRuns(HostTaskService tasks, ScriptStore script
     public const string AppRestarted = "the app restarted, and the script run that asked for it is gone";
 
     /// <summary>The requester a script's runs are recorded under: its member, as "Team/Member".</summary>
-    public static string Requester(ScriptRow script) => $"{script.Team}/{script.Member}";
+    public static string Requester(ScriptUse script) => $"{script.Team}/{script.Member}";
 
     /// <summary>Whether a requester ("Team/Member") is a script's member: its outcome is read by its own call, so nobody is woken with it.</summary>
     public bool IsScript(string requester) => scripts.OfQualifiedMember(requester) is not null;

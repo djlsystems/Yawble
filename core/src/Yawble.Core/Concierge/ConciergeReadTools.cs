@@ -258,7 +258,7 @@ public sealed class ConciergeReadTools(
     {
         var sb = new StringBuilder();
         var slots = await bus.RunSlotsAsync(ct);
-        sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}; {slots.Queued} run(s) queued for a slot.");
+        sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.");
         sb.AppendLine($"Heavy-work lease: {await bus.LeaseStatusTextAsync(ct)}");
         var teams = await bus.TeamsAsync(ct);
         var needsYou = 0;

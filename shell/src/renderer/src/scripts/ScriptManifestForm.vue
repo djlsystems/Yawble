@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // script.json as a form: the script's name and description, its main file, the trigger kinds it accepts, the settings
-// it declares and the integrations it calls. Every change is written back as script.json's text (what the form does
+// it declares and the integrations it calls (picked from the app's). Every change is written back as script.json's text (what the form does
 // not show is kept), which its owner writes to the working files like anything typed.
 import { ref, watch } from 'vue';
 import { vChange } from '../remoteAccess';
 import { readManifest, settingTypes, triggerKinds, writeManifest, type ManifestForm, type SettingType } from './scripts';
 
-const props = defineProps<{ modelValue: string; mainFiles: string[] }>();
+/** `integrations`: the app's integrations to pick from (name and kind: api or email). */
+const props = defineProps<{ modelValue: string; mainFiles: string[]; integrations?: { name: string; kind: string }[] }>();
 const emit = defineEmits<{ 'update:modelValue': [text: string] }>();
 
 const form = ref<ManifestForm | null>(null);
@@ -43,6 +44,8 @@ function setType(i: number, type: SettingType) {
   changed();
 }
 function addIntegration() { form.value!.integrations.push(''); }
+/** Whether a name the script already lists is one of the app's integrations (any case). */
+const known = (name: string) => (props.integrations ?? []).some((i) => i.name.toLowerCase() === name.trim().toLowerCase());
 function removeIntegration(i: number) { form.value!.integrations.splice(i, 1); changed(); }
 </script>
 
@@ -87,9 +90,13 @@ function removeIntegration(i: number) { form.value!.integrations.splice(i, 1); c
 
     <fieldset>
       <legend>Integrations it calls</legend>
-      <p v-if="!form.integrations.length" class="muted small">None. Name each of the team's integrations the script calls; Save refuses one the team does not have.</p>
+      <p v-if="!form.integrations.length" class="muted small">None. Pick each integration the script calls; Save refuses one that does not exist.</p>
       <div v-for="(_, i) in form.integrations" :key="i" class="integration">
-        <input v-model="form.integrations[i]" v-change :data-test="`manifest-integration-${i}`" :aria-label="`Integration ${i + 1}`" placeholder="Support Inbox" />
+        <select v-model="form.integrations[i]" v-change :data-test="`manifest-integration-${i}`" :aria-label="`Integration ${i + 1}`" @change="changed">
+          <option value="" disabled>Pick an integration</option>
+          <option v-if="form.integrations[i] && !known(form.integrations[i]!)" :value="form.integrations[i]">{{ form.integrations[i] }} (not in Settings &gt; Integrations)</option>
+          <option v-for="o in integrations ?? []" :key="`${o.kind}:${o.name}`" :value="o.name">{{ o.name }} ({{ o.kind === 'email' ? 'mailbox' : 'web API' }})</option>
+        </select>
         <button v-change type="button" class="mini" :aria-label="`Remove integration ${i + 1}`" :data-test="`manifest-integration-remove-${i}`" @click="removeIntegration(i)">Remove</button>
       </div>
       <button v-change type="button" class="ghost" data-test="manifest-integration-add" @click="addIntegration">+ Add an integration</button>
@@ -106,7 +113,7 @@ fieldset { border: 1px solid var(--line-soft); border-radius: 8px; padding: 8px 
 legend { font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 0 4px; }
 .setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr) auto; gap: 6px; align-items: end; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); }
 .integration { display: flex; gap: 6px; }
-.integration input { flex: 1; min-width: 0; }
+.integration select { flex: 1; min-width: 0; }
 .mini { font-size: 12px; }
 .ghost { align-self: flex-start; border: 0; background: transparent; color: var(--accent); padding: 2px 4px; }
 .muted { color: var(--muted); margin: 0; }
@@ -114,7 +121,7 @@ legend { font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 0 4
 .error { color: var(--bad); margin: 0; }
 @media (max-width: 759.98px) {
   .setting { grid-template-columns: minmax(0, 1fr); }
-  label input:not([type=checkbox]), label select, .integration input, button { min-height: 44px; }
+  label input:not([type=checkbox]), label select, .integration select, button { min-height: 44px; }
   label.check { min-height: 44px; }
 }
 </style>

@@ -698,7 +698,17 @@ export interface HostTaskInfo {
 export interface TaskPreview {
   problem: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; commandLineOnly: boolean;
 }
-export interface RunSlots { running: number; limit: number; queued: number }
+/** scripts: how many of the running are a script's run, which holds a slot as an agent's does (older cores omit it). */
+export interface RunSlots { running: number; limit: number; queued: number; scripts?: number }
+/** What holds the run slots, in words: "No agents running", "2 agents running", "2 agents, 1 script running", "1 script running". */
+export function runningWords(running: number, scripts = 0): string {
+  const s = Math.max(0, Math.min(scripts, running));
+  const a = Math.max(0, running - s);
+  const agents = `${a} agent${a === 1 ? '' : 's'}`;
+  const script = `${s} script${s === 1 ? '' : 's'}`;
+  if (a === 0 && s === 0) return 'No agents running';
+  return `${a === 0 ? script : s === 0 ? agents : `${agents}, ${script}`} running`;
+}
 /** folderAsks: folder asks waiting for the person (folder.asks), already counted in needsYou. Older cores omit it. */
 /** newest: the newest question or request waiting for the person, with its team; null or absent when none (or an older core). */
 export interface Overview { slots: RunSlots; teams: TeamSummary[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }

@@ -27,6 +27,7 @@ public sealed class ScriptRunnerTests : IDisposable
     public ScriptRunnerTests()
     {
         _store = new ScriptStore(_db.ConnectionString);
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         _folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
         _team = ScriptTestKit.Team(_db, "ops");
     }
@@ -36,18 +37,18 @@ public sealed class ScriptRunnerTests : IDisposable
     private ScriptRunner Runner(TimeProvider? clock = null) =>
         new(_store, _folders, _launcher, new FakeNode("/usr/bin/node", new Version(22, 0)), () => _limit, Path.Combine(_db.Dir, "exports"), clock);
 
-    private async Task<ScriptRow> Script(string key, bool saved = true, int? timeoutMin = null)
+    private async Task<ScriptUse> Script(string key, bool saved = true, int? timeoutMin = null)
     {
         var member = ScriptTestKit.Member(_db, _team, key);
         var manifest = ScriptManifest.New(key, "") with { Settings = [new ScriptSetting("threshold", "float", "Confidence", JsonValue.Create(0.6))] };
-        await _folders.CreateAsync(_team, key, manifest, "// " + key + "\n", Ct);
-        var row = _store.Add(_team, key, key, "", member);
-        if (saved) _store.Saved(row.Id, await _folders.SaveAsync(_team, key, new ScriptSaver("person", "test"), Ct));
+        await _folders.CreateAsync(key, manifest, "// " + key + "\n", Ct);
+        var row = ScriptTestKit.Enabled(_store, _team, key, key, "", member);
+        if (saved) _store.Saved(row.ScriptId, await _folders.SaveAsync(key, new ScriptSaver("person", "test"), Ct));
         if (timeoutMin is not null) _store.Limits(row.Id, timeoutMin, 20);
-        return _store.Get(row.Id)!;
+        return _store.Use(row.Id)!;
     }
 
-    private MemberRef Member(ScriptRow s) => new(s.MemberId, s.TeamId, s.Team, s.Member, MemberRole.Member);
+    private MemberRef Member(ScriptUse s) => new(s.MemberId, s.TeamId, s.Team, s.Member, MemberRole.Member);
 
     private static async Task<JsonNode> Ask(LaunchRequest request, string method, JsonObject? args = null)
     {
@@ -62,7 +63,7 @@ public sealed class ScriptRunnerTests : IDisposable
     public async Task ATrigger_StartsARunOfTheSavedVersion_AsTheScriptsMember_WithItsTriggerAndSettings()
     {
         var script = await Script("logger");
-        _folders.Write(_team, "logger", "main.js", "// unsaved edit\n");
+        _folders.Write("logger", "main.js", "// unsaved edit\n");
         JsonNode? start = null;
         string? mainAtLaunch = null;
         _launcher.Run = async (request, _) =>
@@ -286,7 +287,7 @@ public sealed class ScriptRunnerTests : IDisposable
         Assert.Contains("starts again from the top", _store.Run(cut)!.Reason);
         Assert.Equal(ScriptRunStatus.Interrupted, _store.Run(designer)!.Status);
         var again = _store.Run(Assert.Single(restarted))!;
-        Assert.Equal((script.Id, "trigger:4", 2, ScriptRunStatus.Succeeded, "every"), (again.ScriptId, again.StartedBy, again.Restarts, again.Status, again.Input!["kind"]!.GetValue<string>()));
+        Assert.Equal((script.Id, "trigger:4", 2, ScriptRunStatus.Succeeded, "every"), (again.UseId, again.StartedBy, again.Restarts, again.Status, again.Input!["kind"]!.GetValue<string>()));
 
         var tired = _store.StartRun(script.Id, "tell", null, script.SavedCommit, false, false, restarts: ScriptRunner.MaxRestarts);
         Assert.Empty(runner.ResumeInterrupted());
@@ -344,7 +345,7 @@ public sealed class ScriptRunnerTests : IDisposable
         await next.WhenIdleAsync();
         Assert.Equal([["a.jpg"], ["b.jpg", "c.jpg"]], added);
         Assert.Null(_store.FolderQueue(script.Id));
-        Assert.Empty(_store.ScriptsWithFolderQueue());
+        Assert.Empty(_store.UsesWithFolderQueue());
     }
 
     [Fact]
@@ -434,8 +435,8 @@ public sealed class ScriptRunnerTests : IDisposable
     {
         var script = await Script("logger", saved: false);
         var manifest = ScriptManifest.New("logger", "") with { Triggers = ["folder", "tell"] };
-        _folders.Write(_team, "logger", ScriptManifest.File, manifest.ToJson());
-        _store.Saved(script.Id, await _folders.SaveAsync(_team, "logger", new ScriptSaver("person", "test"), Ct));
+        _folders.Write("logger", ScriptManifest.File, manifest.ToJson());
+        _store.Saved(script.ScriptId, await _folders.SaveAsync("logger", new ScriptSaver("person", "test"), Ct));
         var runner = Runner();
 
         var every = runner.Start(script.Id, "trigger:4", new JsonObject { ["kind"] = "every" });
@@ -464,13 +465,13 @@ public sealed class ScriptRunnerTests : IDisposable
         public string? NotBroughtIn { get; set; }
         public Exception? CannotPrepare { get; set; }
 
-        public Task PrepareAsync(ScriptRow script, CancellationToken ct)
+        public Task PrepareAsync(ScriptUse script, CancellationToken ct)
         {
             lock (steps) steps.Add("prepare " + script.Key);
             return CannotPrepare is { } e ? Task.FromException(e) : Task.CompletedTask;
         }
 
-        public Task<string?> BringBackAsync(ScriptRow script, CancellationToken ct)
+        public Task<string?> BringBackAsync(ScriptUse script, CancellationToken ct)
         {
             lock (steps) steps.Add("bring back " + script.Key);
             return Task.FromResult(NotBroughtIn);

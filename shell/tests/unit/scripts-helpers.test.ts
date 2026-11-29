@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  folderOf, madeUpReply, readManifest, renamedPath, sampleInput, saverText, settingFields, settingValue, settingValues, treeRows, writeManifest,
+  folderOf, readManifest, renamedPath, saverText, settingFields, settingValue, settingValues, treeRows, writeManifest,
   type ScriptFileEntry, type ScriptSetting,
 } from '../../src/renderer/src/scripts/scripts';
 
 // What the script designer works out itself: the files as a tree, script.json as a form and back, setting values by
-// type, a Test run's sample input and made-up replies, and who saved a version.
+// type, and who saved a version.
 const file = (path: string): ScriptFileEntry => ({ path, size: 1, folder: false });
 const folder = (path: string): ScriptFileEntry => ({ path, size: 0, folder: true });
 
@@ -89,28 +89,6 @@ describe('setting values', () => {
     expect(settingValues(declared, { label: '', count: '4', threshold: '0.25', dry: true })).toEqual({ values: { count: 4, threshold: 0.25, dry: true }, problem: null });
     expect(settingValues(declared, { label: 'a', count: 'four', threshold: '', dry: false }).problem).toBe('Count needs a whole number.');
     expect(settingValues(declared, { label: 'a', count: '', threshold: 'half', dry: false }).problem).toBe('threshold needs a number.');
-  });
-});
-
-describe('a Test run', () => {
-  const fields = { files: ' a.jpg \r\n\nb.png', text: 'look at this', json: '{ "kind": "event", "item": { "id": 7 } }' };
-
-  it('makes the input a real trigger of each kind gives', () => {
-    expect(sampleInput('person', fields).input).toEqual({ kind: 'person' });
-    expect(sampleInput('folder', fields).input).toEqual({ kind: 'folder', root: '', added: ['a.jpg', 'b.png'], removed: [], changed: [] });
-    expect(sampleInput('tell', fields).input).toEqual({ kind: 'tell', text: 'look at this' });
-    expect(sampleInput('every', fields, new Date('2026-11-28T10:00:00.123Z')).input).toEqual({ kind: 'every', firedAt: '2026-11-28T10:00:00Z' });
-    expect(sampleInput('json', fields)).toEqual({ input: { kind: 'event', item: { id: 7 } }, problem: null });
-  });
-
-  it('says what is wrong with JSON that is not an object', () => {
-    expect(sampleInput('json', { ...fields, json: '{ nope' }).problem).toContain('The input is not JSON');
-    expect(sampleInput('json', { ...fields, json: '"text"' }).problem).toContain('must be a JSON object');
-  });
-
-  it('reads a made-up reply as JSON when it is an object or a list, else as text', () => {
-    expect([madeUpReply(' Looks fine. '), madeUpReply('{ "ok": true }'), madeUpReply('[1, 2]'), madeUpReply('{ not json'), madeUpReply('42')])
-      .toEqual(['Looks fine.', { ok: true }, [1, 2], '{ not json', '42']);
   });
 });
 

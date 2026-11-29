@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace Yawble.Core.Bus;
 
 /// <summary>
-/// A team's scripts as its agents use them: the script tools of a run (scripts_list, script_run, script_result,
+/// The scripts enabled on a team as its agents use them: the script tools of a run (scripts_list, script_run, script_result,
 /// script_propose) and the lines about the team's scripts in every run's prompt. Refusals are <see cref="BusRefusal"/>.
 /// </summary>
 public interface IScriptTools
@@ -20,7 +20,7 @@ public interface IScriptTools
     /// <summary>A script run of the caller's team as it stands now.</summary>
     string Result(MemberRef caller, long runId);
 
-    /// <summary>The Manager proposes a script to the person; nothing is made until the person makes it.</summary>
+    /// <summary>The Manager proposes a script to the person, or that one that exists be enabled on its team; nothing is made or enabled until the person says so.</summary>
     string Propose(MemberRef caller, string name, string does, string replaces, string? trigger, JsonObject? files);
 }
 

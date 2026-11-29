@@ -175,12 +175,17 @@ var integrationsReady = new TaskCompletionSource<Yawble.Core.Integrations.Integr
 // So do a script's host tasks (null: there are none on this computer).
 var scriptHostTasksReady = new TaskCompletionSource<Yawble.Core.Scripts.IScriptHostTasks?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-// Scripts: each a folder of JavaScript files under <data>/scripts/<team id>/<key>, run by the person's Node.js in the
-// script member's own sandbox through the launcher, like an agent of its team. Up to four runs go at once (Settings >
-// Scripts sets another number), apart from the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
+// Scripts: each a folder of JavaScript files under <data>/scripts/<key>, belonging to no team. A team that enabled a
+// script has a member of kind script for it; a run is that team's, by the person's Node.js in that member's own sandbox
+// through the launcher, like an agent of the team. Up to four runs go at once (Settings > Scripts sets another number),
+// apart from the agents' run limit. A trigger aimed at a script's member starts a run; so does a tell to it.
 var scriptsRoot = Path.Combine(options.DataDir!, "scripts");
 var scriptStore = new Yawble.Core.Scripts.ScriptStore($"Data Source={dbPath}");
 var scriptFolders = new Yawble.Core.Scripts.ScriptFolders(scriptsRoot, new Yawble.Core.Teams.HostGit(Path.Combine(scriptsRoot, ".gitconfig-empty")));
+// Once, after the update that made scripts stand alone: each script's folder moves from <team id>/<key> to <key>. A
+// folder that cannot be moved stays, is read where it is, and is tried again at the next start.
+try { Yawble.Core.Scripts.ScriptFolderMove.Run(scriptStore, scriptFolders, line => Console.Error.WriteLine($"scripts: {line}")); }
+catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"scripts: the scripts' folders could not be looked through: {e.Message}"); }
 scriptRunner = new Yawble.Core.Scripts.ScriptRunner(scriptStore, scriptFolders,
     launch.Launcher is { } scriptLauncher ? new Yawble.Core.Scripts.SandboxScriptLauncher(scriptLauncher) : new Yawble.Core.Scripts.NoScriptLauncher(launch.Problem),
     new Yawble.Core.Scripts.NodeProgram(), scriptStore.RunLimit, Path.Combine(scriptsRoot, ".runs"), log: line => Console.Error.WriteLine($"scripts: {line}"))
@@ -206,7 +211,7 @@ scriptRunner.Calls = new Yawble.Core.Scripts.ScriptCalls(new Yawble.Core.Scripts
     HeavyWork = new Yawble.Core.Scripts.BusScriptHeavyWork(bus),
 };
 bus.ScriptMembers = scriptRunner;
-// A team's agents list and run its saved scripts, and its Manager proposes one, through the bus tools.
+// A team's agents list and run the saved scripts enabled on it, and its Manager proposes one, through the bus tools.
 var scriptProposals = new Yawble.Core.Scripts.ScriptProposals($"Data Source={dbPath}");
 var scriptTools = new Yawble.Core.Scripts.ScriptTools(scriptStore, scriptFolders, scriptRunner, scriptProposals);
 bus.Scripts = scriptTools;
@@ -251,7 +256,10 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
     new Yawble.Core.Monitor.CodeEvents($"Data Source={dbPath}"));
 // A Save refuses an integration no web API and no mailbox of that name exists for.
 Func<string, string, bool> scriptIntegrationExists = (_, name) => Yawble.Core.Scripts.ScriptChecks.IntegrationExists($"Data Source={dbPath}", name);
-ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists);
+ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists)
+{
+    IntegrationNames = () => Yawble.Core.Scripts.ScriptChecks.IntegrationNames($"Data Source={dbPath}"),
+};
 // The Concierge's and a paired program's script tools work on the same scripts, with the same check.
 bus.ScriptServices = new Yawble.Core.Scripts.ScriptServices(scriptStore, scriptFolders, scriptRunner, scriptIntegrationExists)
 {
@@ -302,7 +310,8 @@ var concierge = new Yawble.Core.Concierge.ConciergeService(
     });
 // (The saved default agent, Settings > Concierge, comes first when it still resolves: ConciergeService.DefaultAgentAsync.)
 // The code concierge: a script's chat with an agent that edits a copy of its working files. A turn is one headless run
-// through the same launcher, as a member of the Concierge's pseudo-team, with no Yawble tools.
+// through the same launcher, as a member of the Concierge's pseudo-team, with one Yawble tool on its own bus endpoint:
+// a Test run of its copy as the team the designer runs the script as.
 if (ui.Scripts is { } scriptsRpc)
     scriptsRpc.Code = new Yawble.Core.Scripts.ScriptCodeConcierge(scriptStore, new Yawble.Core.Scripts.ScriptCodeStore($"Data Source={dbPath}"), scriptFolders,
         (request, ct) => launch.Launcher is { } l
@@ -313,7 +322,7 @@ if (ui.Scripts is { } scriptsRpc)
         bus.Repos is { } codeRepos ? member => codeRepos.MemberRoot(Yawble.Core.Concierge.ConciergeService.Team, member) : null,
         concierge.DefaultAgentAsync,
         () => skillCatalog.OfferedToConcierge().FirstOrDefault(s => s.Name == "scripts")?.Body ?? "")
-    { AgentResolver = agentResolver };
+    { AgentResolver = agentResolver, DebugOf = scriptRunner.DebugOfScript, Runner = scriptRunner };
 // Settings > Teams' Generate: one headless run of the Concierge's default agent with no Yawble tools.
 bus.NameGenerator = concierge.GenerateNamesAsync;
 // A deliverable that waits on the person's answer and will expire tomorrow is posted once as a Concierge Update.

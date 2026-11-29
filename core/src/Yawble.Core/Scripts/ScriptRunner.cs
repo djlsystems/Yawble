@@ -37,20 +37,20 @@ public sealed class SandboxScriptLauncher(SandboxLauncher launcher) : IScriptLau
 public interface IScriptRepos
 {
     /// <summary>Throws when the clone cannot be made ready (the run then fails with the reason and opens no sandbox).</summary>
-    Task PrepareAsync(ScriptRow script, CancellationToken ct);
+    Task PrepareAsync(ScriptUse script, CancellationToken ct);
 
     /// <summary>Null when the run's commits are in the team repository (or there were none); else why they are not.</summary>
-    Task<string?> BringBackAsync(ScriptRow script, CancellationToken ct);
+    Task<string?> BringBackAsync(ScriptUse script, CancellationToken ct);
 }
 
 /// <summary>The app's team repositories as <see cref="IScriptRepos"/>: the same steps as around an agent's run (Teams.TeamRepoRunner).</summary>
 public sealed class TeamScriptRepos(Teams.TeamRepos repos) : IScriptRepos
 {
-    private static MemberRef Member(ScriptRow s) => new(s.MemberId, s.TeamId, s.Team, s.Member, MemberRole.Member);
+    private static MemberRef Member(ScriptUse s) => new(s.MemberId, s.TeamId, s.Team, s.Member, MemberRole.Member);
 
-    public async Task PrepareAsync(ScriptRow script, CancellationToken ct) => await repos.PrepareAsync(Member(script), ct);
+    public async Task PrepareAsync(ScriptUse script, CancellationToken ct) => await repos.PrepareAsync(Member(script), ct);
 
-    public async Task<string?> BringBackAsync(ScriptRow script, CancellationToken ct)
+    public async Task<string?> BringBackAsync(ScriptUse script, CancellationToken ct)
     {
         try
         {
@@ -67,17 +67,24 @@ public sealed class TeamScriptRepos(Teams.TeamRepos repos) : IScriptRepos
 /// <summary>What asking for a run did: started (its run), or not (a skipped or failed run recorded with the reason, or queued).</summary>
 public sealed record ScriptStart(bool Started, long? RunId, string? Reason, bool Queued = false);
 
-/// <summary>What a run from the designer or a Test run may set for itself.</summary>
+/// <summary>What a run of the working files (the designer's Run and Debug, a Test run) may set for itself.</summary>
 /// <param name="Working">Run the working files, not the saved version.</param>
-/// <param name="Settings">Setting values for this run only (a Test run's form).</param>
-public sealed record ScriptRunOptions(bool Test = false, bool Working = false, JsonObject? Settings = null, JsonObject? TellReplies = null);
+/// <param name="Settings">Setting values for this run only (a Test run's).</param>
+/// <param name="Debug">A Debug run: it stops at the script's breakpoints (<see cref="ScriptDebugSession"/>).</param>
+/// <param name="Files">
+/// With <paramref name="Working"/>: the folder whose files run instead of the script's working files (the copy a turn of
+/// the script's own Concierge is editing, for its Test run). No .git folder and no link in it is copied.
+/// </param>
+public sealed record ScriptRunOptions(bool Test = false, bool Working = false, JsonObject? Settings = null, JsonObject? TellReplies = null, bool Debug = false,
+    string? Files = null);
 
 /// <summary>
-/// Runs scripts. A run is one Node.js process in the script member's own sandbox, launched like an agent of its team
-/// (<see cref="ScriptLaunch"/>), with <see cref="ScriptBus"/> answering the Yawble module.
+/// Runs scripts. A run is a team's: it is one Node.js process in the sandbox of the member that stands for the script
+/// in that team (<see cref="ScriptUse"/>), launched like an agent of the team (<see cref="ScriptLaunch"/>), with
+/// <see cref="ScriptBus"/> answering the Yawble module. Every team that uses a script runs the same saved version.
 ///
 /// - What starts a run: a trigger aimed at the script's member, a tell to it, an agent of its team, or the person.
-/// - One run per script at a time. A start while one goes is recorded as a skipped run; a folder trigger's fire is
+/// - One run per team's use of a script at a time (two teams may run the same script at once). A start while one goes is recorded as a skipped run; a folder trigger's fire is
 ///   queued instead, its file lists merged, and one run starts with them when the going run ends. What waits is kept,
 ///   so it runs at the next start when the app closed meanwhile.
 /// - At most <c>limit</c> runs go at once (Settings > Scripts, 4 unless set), apart from the agents' run limit; later
@@ -89,6 +96,10 @@ public sealed record ScriptRunOptions(bool Test = false, bool Working = false, J
 /// - A trigger, tell or agent run cut off by the app closing starts again from the top at the next start, at most
 ///   <see cref="MaxRestarts"/> times in a row; a run from the designer does not.
 /// - Three failed runs in a row open one decision; a success starts the count again.
+/// - A Debug run (the person's, from the window) stops at the script's breakpoints: its helper inside the run's process
+///   talks to the run's <see cref="ScriptDebugSession"/> through the run's bus. While it is paused its timeout clock is
+///   stopped; paused for 30 minutes with nothing done, it is stopped. No other run stops at a breakpoint. The app
+///   closing ends a Debug run; it is never started again.
 /// </summary>
 public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
 {
@@ -107,8 +118,8 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     private readonly Action<string>? _log;
     private readonly CancellationTokenSource _stopping = new();
     private readonly Lock _lock = new();
-    private readonly Dictionary<long, Live> _running = [];                                  // by script
-    private readonly Dictionary<long, List<ScriptFolderQueue.Entry>> _queued = [];         // by script
+    private readonly Dictionary<long, Live> _running = [];                                  // by use
+    private readonly Dictionary<long, List<ScriptFolderQueue.Entry>> _queued = [];         // by use
     private readonly ConcurrentDictionary<long, Task> _background = new();                  // by run
     private readonly LinkedList<TaskCompletionSource> _waitingForSlot = new();
     private int _slotsInUse;
@@ -133,6 +144,9 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
 
     public IScriptDecisions? Decisions { get; set; }
 
+    /// <summary>How long a paused Debug run may sit with nothing done before it is stopped (30 minutes; tests shorten it).</summary>
+    public TimeSpan DebugIdleLimit { get; init; } = ScriptDebugSession.IdleLimit;
+
     /// <summary>The script members' clones of their teams' repositories; null: a run has no clone (its working folder is empty).</summary>
     public IScriptRepos? Repos { get; set; }
 
@@ -142,7 +156,48 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     /// <summary>A run started, or ended (run id).</summary>
     public event Action<long>? RunChanged;
 
-    public bool IsRunning(long scriptId) { lock (_lock) return _running.ContainsKey(scriptId); }
+    /// <summary>A Debug run paused, or went on (its session; <see cref="ScriptDebugSession.Paused"/> says which).</summary>
+    public event Action<ScriptDebugSession>? DebugChanged;
+
+    /// <summary>A Debug run found a breakpoint on a line that cannot hold one and the script's breakpoint moved (script id).</summary>
+    public event Action<long>? BreakpointsChanged;
+
+    /// <summary>The session of a going Debug run; null when the run is not going or is no Debug run.</summary>
+    public ScriptDebugSession? DebugOf(long runId)
+    {
+        lock (_lock) return _running.Values.FirstOrDefault(l => l.RunId == runId)?.Debug;
+    }
+
+    /// <summary>The session of the going Debug run of a team's use of a script; null when it has none.</summary>
+    public ScriptDebugSession? DebugOfUse(long useId)
+    {
+        lock (_lock) return _running.GetValueOrDefault(useId)?.Debug;
+    }
+
+    /// <summary>The sessions of the script's going Debug runs, in whichever teams (breakpoints are the script's: each takes a change).</summary>
+    public IReadOnlyList<ScriptDebugSession> DebugsOfScript(long scriptId)
+    {
+        lock (_lock) return [.. _running.Values.Where(l => l.ScriptId == scriptId && l.Debug is not null).Select(l => l.Debug!)];
+    }
+
+    /// <summary>A going Debug run of the script, a paused one first; null when it has none.</summary>
+    public ScriptDebugSession? DebugOfScript(long scriptId) =>
+        DebugsOfScript(scriptId).OrderBy(d => d.Paused is null ? 1 : 0).FirstOrDefault();
+
+    /// <summary>What a going run holds, in words: its run slot, and what its bus still serves for it (the heavy-work lease, calls that wait).</summary>
+    public IReadOnlyList<string> Holding(long runId)
+    {
+        Live? live;
+        lock (_lock) live = _running.Values.FirstOrDefault(l => l.RunId == runId);
+        if (live is null) return [];
+        return [.. live.HasSlot ? new[] { $"one of the {Math.Max(1, _limit())} script run slots" } : [], .. live.Bus?.Holding() ?? []];
+    }
+
+    /// <summary>Whether a run of this use (a team's use of a script) goes.</summary>
+    public bool IsRunning(long useId) { lock (_lock) return _running.ContainsKey(useId); }
+
+    /// <summary>Whether a run of the script goes in any team.</summary>
+    public bool IsScriptRunning(long scriptId) { lock (_lock) return _running.Values.Any(l => l.ScriptId == scriptId); }
 
     /// <summary>Waits for every run going and the queued ones they start (tests; the app's stop).</summary>
     public async Task WhenIdleAsync()
@@ -196,39 +251,40 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     // ------------------------------------------------------------------ starting and stopping
 
     /// <summary>Starts a run in the background and returns at once.</summary>
-    /// <param name="startedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person" or "test".</param>
+    /// <param name="startedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person", "concierge", "program:&lt;name&gt;", or for a Test run "test:concierge", "test:script-concierge" (the script's own Concierge) or "test:program:&lt;name&gt;" ("test": one whose starter is not known).</param>
     /// <param name="queueFolderChange">A folder trigger's fire: queued while a run goes, not skipped.</param>
-    public ScriptStart Start(long scriptId, string startedBy, JsonNode? input, ScriptRunOptions? options = null,
+    /// <param name="useId">The team's use of the script (<see cref="ScriptUse.Id"/>): a run is always a team's.</param>
+    public ScriptStart Start(long useId, string startedBy, JsonNode? input, ScriptRunOptions? options = null,
         (string Source, JsonObject Payload)? queueFolderChange = null, int restarts = 0, long? restartOf = null)
     {
         options ??= new ScriptRunOptions();
-        if (_store.Get(scriptId) is not { } script) return new ScriptStart(false, null, "there is no such script");
+        if (_store.Use(useId) is not { } script) return new ScriptStart(false, null, "there is no such script on that team");
         Live live;
         long runId;
         lock (_lock)
         {
-            if (_running.ContainsKey(scriptId))
+            if (_running.ContainsKey(useId))
             {
                 if (queueFolderChange is { } change)
                 {
-                    var waiting = ScriptFolderQueue.Merge(_queued.GetValueOrDefault(scriptId) ?? [], change.Source, change.Payload, _log);
-                    _queued[scriptId] = waiting;
-                    _store.SetFolderQueue(scriptId, ScriptFolderQueue.ToJson(waiting)); // kept, so the app closing does not lose them
+                    var waiting = ScriptFolderQueue.Merge(_queued.GetValueOrDefault(useId) ?? [], change.Source, change.Payload, _log);
+                    _queued[useId] = waiting;
+                    _store.SetFolderQueue(useId, ScriptFolderQueue.ToJson(waiting)); // kept, so the app closing does not lose them
                     return new ScriptStart(false, null, null, Queued: true);
                 }
-                var skipped = _store.StartRun(scriptId, startedBy, input, script.SavedCommit, options.Test, options.Working,
+                var skipped = _store.StartRun(useId, startedBy, input, script.SavedCommit, options.Test, options.Working,
                     status: ScriptRunStatus.Skipped, reason: AlreadyRunning);
                 return new ScriptStart(false, skipped, AlreadyRunning);
             }
             if (!options.Working && script.SavedCommit is null)
             {
-                var failed = _store.StartRun(scriptId, startedBy, input, null, options.Test, false, status: ScriptRunStatus.Failed, reason: NoSavedVersion);
+                var failed = _store.StartRun(useId, startedBy, input, null, options.Test, false, status: ScriptRunStatus.Failed, reason: NoSavedVersion);
                 RunChanged?.Invoke(failed);
                 return new ScriptStart(false, failed, NoSavedVersion);
             }
-            runId = _store.StartRun(scriptId, startedBy, input, options.Working ? null : script.SavedCommit, options.Test, options.Working, restarts);
-            live = new Live(runId, _clock, CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token));
-            _running[scriptId] = live;
+            runId = _store.StartRun(useId, startedBy, input, options.Working ? null : script.SavedCommit, options.Test, options.Working, restarts, debug: options.Debug);
+            live = new Live(runId, script.ScriptId, _clock, CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token));
+            _running[useId] = live;
         }
         RunChanged?.Invoke(runId);
         var task = Task.Run(() => ExecuteAsync(script, runId, startedBy, input, options, live, restartOf));
@@ -256,11 +312,12 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         var started = new List<long>();
         foreach (var run in _store.RunningRuns())
         {
-            var restartable = !run.Test && !run.Working && (run.StartedBy == "tell" || run.StartedBy.StartsWith("trigger:", StringComparison.Ordinal)
+            var restartable = !run.Test && !run.Working && !run.Debug && (run.StartedBy == "tell" || run.StartedBy.StartsWith("trigger:", StringComparison.Ordinal)
                 || run.StartedBy.StartsWith("agent:", StringComparison.Ordinal));
             if (!restartable)
             {
-                _store.EndRun(run.Id, ScriptRunStatus.Interrupted, null, "the app closed while this run was going");
+                _store.EndRun(run.Id, ScriptRunStatus.Interrupted, null,
+                    run.Debug ? "the app closed while this Debug run was going; it is not started again" : "the app closed while this run was going");
                 continue;
             }
             if (run.Restarts >= MaxRestarts)
@@ -269,15 +326,15 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
                 continue;
             }
             _store.EndRun(run.Id, ScriptRunStatus.Interrupted, null, "the app closed while this run was going; it starts again from the top");
-            if (Start(run.ScriptId, run.StartedBy, run.Input, restarts: run.Restarts + 1, restartOf: run.Id) is { Started: true, RunId: { } id }) started.Add(id);
+            if (Start(run.UseId, run.StartedBy, run.Input, restarts: run.Restarts + 1, restartOf: run.Id) is { Started: true, RunId: { } id }) started.Add(id);
         }
         // Folder fires that waited for a run when the app closed: they run now (after the run that starts again, if one does).
-        foreach (var scriptId in _store.ScriptsWithFolderQueue())
+        foreach (var useId in _store.UsesWithFolderQueue())
         {
-            var waiting = ScriptFolderQueue.FromJson(_store.FolderQueue(scriptId));
-            _store.SetFolderQueue(scriptId, null);
+            var waiting = ScriptFolderQueue.FromJson(_store.FolderQueue(useId));
+            _store.SetFolderQueue(useId, null);
             foreach (var entry in waiting)
-                if (Start(scriptId, entry.Source, TriggerInput(entry.Payload()), queueFolderChange: (entry.Source, entry.Payload())) is { Started: true, RunId: { } id })
+                if (Start(useId, entry.Source, TriggerInput(entry.Payload()), queueFolderChange: (entry.Source, entry.Payload())) is { Started: true, RunId: { } id })
                     started.Add(id);
         }
         return started;
@@ -293,7 +350,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
 
     // ------------------------------------------------------------------ one run
 
-    private async Task ExecuteAsync(ScriptRow script, long runId, string startedBy, JsonNode? input, ScriptRunOptions options, Live live, long? restartOf)
+    private async Task ExecuteAsync(ScriptUse script, long runId, string startedBy, JsonNode? input, ScriptRunOptions options, Live live, long? restartOf)
     {
         var export = Path.Combine(_exportRoot, runId.ToString(CultureInfo.InvariantCulture));
         ScriptLaunch? launch = null;
@@ -306,25 +363,33 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         try
         {
             haveSlot = await TakeSlotAsync(runId, live);
+            live.HasSlot = haveSlot;
             if (options.Test) _store.SavedClearTest(script.Id);
-            await _folders.ExportAsync(script.TeamId, script.Key, options.Working ? null : script.SavedCommit, export, live.Token);
+            if (options is { Working: true, Files: { } copy }) ScriptWorkingCopy.CopyTree(copy, export);
+            else await _folders.ExportAsync(script.Key, options.Working ? null : script.SavedCommit, export, live.Token);
             if (Repos is { } clones) await clones.PrepareAsync(script, live.Token);
             prepared = true;
             var manifest = ScriptManifest.Parse(File.ReadAllText(Path.Combine(export, ScriptManifest.File)));
-            // What started the run must be a kind script.json accepts. The person's own Run and Test run always may.
+            // What started the run must be a kind script.json accepts. The person's own Run and a Test run always may.
             if (StartKind(startedBy, input) is { } kind && !manifest.Triggers.Contains(kind))
                 throw new ScriptProblem($"{script.Name} does not accept a start by {kind}: its script.json accepts {string.Join(", ", manifest.Triggers)}");
             var settings = manifest.Effective(Merged(_store.Settings(script.MemberId), options.Settings));
             var context = new ScriptRunContext(runId, script, input, settings, options.Test, options.TellReplies, restartOf);
-            launch = new ScriptLaunch(export, manifest.Main, _node, bytes => OnOutput(live, bytes));
+            launch = new ScriptLaunch(export, manifest.Main, _node, bytes => OnOutput(live, bytes), debug: options.Debug);
             live.Launch = launch;
-            var bus = new ScriptBus(context, _store, Calls, live, live.Token);
+            var debug = options.Debug ? DebugSession(script, runId, live) : null;
+            var bus = new ScriptBus(context, _store, Calls, live, live.Token, debug);
+            lock (_lock)
+            {
+                live.Bus = bus;
+                live.Debug = debug;
+            }
             using var timeout = WatchTimeout(script, live);
             var outcome = await _launcher.RunAsync(new LaunchRequest(script.Team, script.Member, RunKind.Headless, "script", null, Probe: launch, Tools: bus), live.Token);
             exitCode = outcome.Exit?.ExitCode;
             live.EndCalls(); // the process is gone: what its calls still wait for or hold (a lease, a request to the person) is let go
             (string Status, string? Reason) ended = live.Ended is { } asked
-                ? (asked, AskedReason(asked, script))
+                ? (asked, AskedReason(asked, script, live))
                 : outcome.End switch
                 {
                     RunEnd.Completed => (ScriptRunStatus.Succeeded, null),
@@ -344,7 +409,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             }
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { status = ScriptRunStatus.Interrupted; reason = "the app closed while this run was going"; }
-        catch (OperationCanceledException) { status = live.Ended ?? ScriptRunStatus.Stopped; reason = AskedReason(status, script); }
+        catch (OperationCanceledException) { status = live.Ended ?? ScriptRunStatus.Stopped; reason = AskedReason(status, script, live); }
         catch (ScriptProblem e) { reason = e.Message; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Teams.GitException or InvalidOperationException or ArgumentException)
         {
@@ -353,6 +418,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         finally
         {
             live.EndCalls();
+            live.Debug?.Dispose(); // nothing waits on a run that is over; a paused one is no longer paused
             launch?.CleanUp();
             try { if (Directory.Exists(export)) Directory.Delete(export, recursive: true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -382,7 +448,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
 
     /// <summary>
     /// The kind of start script.json's <c>triggers</c> speaks of: tell, agent, or a trigger's own kind (every, cron, once,
-    /// folder, event). Null for a start that list does not govern (the person's Run or Test run, the Concierge's).
+    /// folder, event). Null for a start that list does not govern (the person's Run, a Test run, the Concierge's).
     /// </summary>
     public static string? StartKind(string startedBy, JsonNode? input)
     {
@@ -393,9 +459,24 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         return kind is not null && ScriptManifest.TriggerKinds.Contains(kind) ? kind : null;
     }
 
-    /// <summary>Why a run the runner itself ended (Stop, its timeout) ended.</summary>
-    private static string AskedReason(string status, ScriptRow script) =>
-        status == ScriptRunStatus.TimedOut ? $"it passed its timeout of {script.TimeoutMin} min" : "stopped";
+    /// <summary>Why a run the runner itself ended (Stop, its timeout, a Debug run left paused) ended.</summary>
+    private static string AskedReason(string status, ScriptUse script, Live live) =>
+        live.EndReason ?? (status == ScriptRunStatus.TimedOut ? $"it passed its timeout of {script.TimeoutMin} min" : "stopped");
+
+    /// <summary>A Debug run's session: its script's breakpoints as they are now, the run's clock, and the stop of a run left paused.</summary>
+    private ScriptDebugSession DebugSession(ScriptUse script, long runId, Live live)
+    {
+        var session = new ScriptDebugSession(runId, script.ScriptId, _store.Breakpoints(script.ScriptId), live, _clock,
+            idle: () => live.End(ScriptRunStatus.Stopped, _launcher, ScriptDebugSession.IdleReason)) { IdleAfter = DebugIdleLimit };
+        session.Holding = () => Holding(runId);
+        session.Changed += s => DebugChanged?.Invoke(s);
+        // A breakpoint on a line that cannot hold one is kept where the run put it, when it is still where the run found it.
+        session.Moved += (_, from, to) =>
+        {
+            if (_store.MoveBreakpoint(script.ScriptId, from.Path, from.Line, to)) BreakpointsChanged?.Invoke(script.ScriptId);
+        };
+        return session;
+    }
 
     private static JsonObject Merged(JsonObject stored, JsonObject? forThisRun)
     {
@@ -405,7 +486,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     }
 
     /// <summary>Three failed runs in a row open one decision; a success closes the count.</summary>
-    private async Task AfterRunAsync(ScriptRow script, string status)
+    private async Task AfterRunAsync(ScriptUse script, string status)
     {
         try
         {
@@ -533,7 +614,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     }
 
     /// <summary>Ends the run as timed out once the time it spent not waiting passes its script's timeout; null when the script has none.</summary>
-    private IDisposable? WatchTimeout(ScriptRow script, Live live)
+    private IDisposable? WatchTimeout(ScriptUse script, Live live)
     {
         if (script.TimeoutMin is not { } minutes) return null;
         var limit = TimeSpan.FromMinutes(minutes);
@@ -554,7 +635,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     }
 
     /// <summary>A going run.</summary>
-    private sealed class Live(long runId, TimeProvider clock, CancellationTokenSource cancel) : IScriptWaits, IDisposable
+    private sealed class Live(long runId, long scriptId, TimeProvider clock, CancellationTokenSource cancel) : IScriptWaits, IDisposable
     {
         private readonly DateTimeOffset _began = clock.GetUtcNow();
         private readonly Lock _waitLock = new();
@@ -563,8 +644,12 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         private DateTimeOffset _waitBegan;
 
         public long RunId => runId;
+        public long ScriptId => scriptId;
         public CancellationToken Token => cancel.Token;
         public ScriptLaunch? Launch { get; set; }
+        public ScriptBus? Bus { get; set; }
+        public ScriptDebugSession? Debug { get; set; }
+        public bool HasSlot { get; set; }
         public Decoder Decoder { get; } = Encoding.UTF8.GetDecoder();
         public StringBuilder Pending { get; } = new();
         public StringBuilder Tail { get; } = new();
@@ -573,9 +658,12 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         /// <summary>Set when the person stopped it or it timed out: what its status is to be.</summary>
         public string? Ended { get; private set; }
 
-        public void End(string status, IScriptLauncher launcher)
+        /// <summary>Why, when the one who ended it gave a reason of its own.</summary>
+        public string? EndReason { get; private set; }
+
+        public void End(string status, IScriptLauncher launcher, string? reason = null)
         {
-            Ended ??= status;
+            if (Ended is null) (Ended, EndReason) = (status, reason);
             // A launch that reached its sandbox is stopped there; one still being prepared is cancelled.
             if (Launch?.RunKey is not { } key || !launcher.Stop(key)) cancel.Cancel();
         }

@@ -5,7 +5,7 @@ import wordmark from '../assets/yawble-logo-light.png';
 import wordmarkDark from '../assets/yawble-logo-dark.png';
 import mark from '../assets/yawble-mark.png';
 import { computed, nextTick, ref } from 'vue';
-import type { ConversationSummary, RunSlots, TeamSummary } from '../../../shared/api';
+import { runningWords, type ConversationSummary, type RunSlots, type TeamSummary } from '../../../shared/api';
 import Icon from './Icon.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -88,7 +88,7 @@ function finishRename(id: string) {
       <button v-for="p in railPlaces" :key="p.view" class="rail-btn" :class="{ on: view === p.view }" :title="p.label" :data-test="`rail-${p.view}`"
         @click="emit('go', p.view)">
         <Icon :name="p.icon" />
-        <span v-if="p.view === 'teams' && slots?.running" class="rail-badge live" title="agents running">{{ slots.running }}</span>
+        <span v-if="p.view === 'teams' && slots?.running" class="rail-badge live" data-test="rail-running" :title="runningWords(slots.running, slots.scripts)">{{ slots.running }}</span>
         <span v-else-if="p.view === 'deliverables' && openDeliverables" class="rail-badge" :class="{ live: anyRunning }" data-test="rail-deliverables-count" :title="`${openDeliverables} open`">{{ openDeliverables }}</span>
       </button>
       <button class="rail-btn" :class="{ on: view === 'logs' }" title="Logs" data-test="rail-logs" @click="emit('logs')"><Icon name="logs" /></button>

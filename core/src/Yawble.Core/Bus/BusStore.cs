@@ -139,6 +139,7 @@ public sealed partial class BusStore : IDisposable
             correlation = seq;
             Exec("UPDATE messages SET correlation_id = $s, origin_seq = $s WHERE seq = $s;", ("$s", seq));
         }
+        NoteInDeliverable(seq, correlation, message.Type, message.Source, at.ToString("O", CultureInfo.InvariantCulture));
         return new Message(seq, message.Type, message.Payload, message.Source, correlation, message.CausationSeq, depth, at);
     });
 
@@ -245,27 +246,57 @@ public sealed partial class BusStore : IDisposable
         return Messages($"WHERE seq > $p AND seq <= $u AND type IN ({string.Join(",", names)})", [.. args]);
     }
 
-    /// <summary>Declared complete, closed by a person or expired: the deliverable has ended (new activity reopens it).</summary>
-    public bool DeliverableEnded(long correlation) =>
-        Scalar<long>(
+    /// <summary>
+    /// Keeps the deliverable's row (deliverable_heads) and its teams (deliverable_teams) in step with the message just
+    /// appended, in the append's transaction: the lists of deliverables and the expiry sweep read those rows, so their
+    /// cost follows the number of deliverables and not the number of messages. The tests on the type and the source are
+    /// SQLite's own, the ones the migration that fills the tables uses.
+    /// </summary>
+    private void NoteInDeliverable(long seq, long correlation, string type, string source, string at)
+    {
+        Exec(
             """
-            SELECT count(*) FROM messages e WHERE e.correlation_id = $c AND e.type IN ($done, $closed, $expired)
-               AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.correlation_id = $c AND n.seq > e.seq AND n.type LIKE 'agent.instruction.%');
+            INSERT INTO deliverable_heads (id, first_at, last_at, n, max_seq, last_end, last_instr, first_member)
+            VALUES ($c, $at, $at, 1, $s,
+                    CASE WHEN $type IN ($done, $closed, $expired) THEN $s END,
+                    CASE WHEN $type LIKE 'agent.instruction.%' THEN $s END,
+                    CASE WHEN instr($source, '/') > 0 THEN $s END)
+            ON CONFLICT(id) DO UPDATE SET
+                first_at = min(first_at, excluded.first_at), last_at = max(last_at, excluded.last_at), n = n + 1,
+                max_seq = max(max_seq, excluded.max_seq),
+                last_end = coalesce(excluded.last_end, last_end), last_instr = coalesce(excluded.last_instr, last_instr),
+                first_member = coalesce(first_member, excluded.first_member);
             """,
-            ("$c", correlation), ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed),
-            ("$expired", MessageTypes.DeliverableExpired)) > 0;
+            ("$c", correlation), ("$at", at), ("$s", seq), ("$type", type), ("$source", source),
+            ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed), ("$expired", MessageTypes.DeliverableExpired));
+        Exec(
+            """
+            INSERT OR IGNORE INTO deliverable_teams (team, deliverable)
+            SELECT lower(substr($source, 1, instr($source, '/') - 1)), $c WHERE instr($source, '/') > 1
+            UNION
+            SELECT lower(substr(substr($type, 19), 1, instr(substr($type, 19), '/') - 1)), $c
+            WHERE $type LIKE 'agent.instruction.%' AND instr(substr($type, 19), '/') > 1;
+            """,
+            ("$c", correlation), ("$type", type), ("$source", source));
+    }
+
+    /// <summary>
+    /// Declared complete, closed by a person or expired: the deliverable has ended (new activity reopens it). Its newest
+    /// end is newer than its newest instruction. One row read.
+    /// </summary>
+    public bool DeliverableEnded(long correlation) =>
+        Scalar<long>("SELECT count(*) FROM deliverable_heads WHERE id = $c AND last_end IS NOT NULL AND (last_instr IS NULL OR last_instr < last_end);",
+            ("$c", correlation)) > 0;
 
     /// <summary>The deliverables that touched a team, newest activity first: id, first and last time, message count.</summary>
     public IReadOnlyList<(long Id, DateTimeOffset First, DateTimeOffset Last, int Count)> DeliverablesOf(string team, int limit)
     {
         using var cmd = Command(
             """
-            SELECT correlation_id, min(occurred_at), max(occurred_at), count(*) FROM messages
-            WHERE correlation_id IN (SELECT DISTINCT correlation_id FROM messages
-                                     WHERE source LIKE $src ESCAPE '!' OR type LIKE $ins ESCAPE '!')
-            GROUP BY correlation_id ORDER BY max(seq) DESC LIMIT $n;
+            SELECT h.id, h.first_at, h.last_at, h.n FROM deliverable_teams t JOIN deliverable_heads h ON h.id = t.deliverable
+            WHERE t.team = lower($team) ORDER BY h.max_seq DESC LIMIT $n;
             """,
-            ("$src", Like(team) + "/%"), ("$ins", Like(MessageTypes.InstructionPrefix + team) + "/%"), ("$n", limit));
+            ("$team", team), ("$n", limit));
         using var r = cmd.ExecuteReader();
         var list = new List<(long, DateTimeOffset, DateTimeOffset, int)>();
         while (r.Read())

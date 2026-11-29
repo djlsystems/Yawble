@@ -98,8 +98,9 @@ public sealed class Migration0060Tests : IDisposable
         foreach (var gone in new[] { "script_versions", "script_run_steps", "script_member_state", "workflow_expiry", "workflows", "workflow_versions", "workflow_runs",
                      "workflow_run_steps", "workflow_member_state", "schemas", "schema_versions" })
             Assert.Equal(0L, Scalar($"SELECT count(*) FROM sqlite_master WHERE name = '{gone}';"));
-        // 0065 makes tables named scripts and script_runs (a team's scripts): they are those, not the old ones.
-        Assert.Contains("team_id", (string)Scalar("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'scripts';")!);
+        // 0065 makes tables named scripts and script_runs (0071: a script that stands alone, and the runs of a team's use of it): they are those, not the old ones.
+        Assert.Contains("saved_commit", (string)Scalar("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'scripts';")!);
+        Assert.Equal(1L, Scalar("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'script_uses';"));
         Assert.Contains("started_by", (string)Scalar("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'script_runs';")!);
         Assert.Equal(1L, Scalar("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'deliverable_expiry';"));
         Assert.Equal(0L, Scalar("SELECT count(*) FROM sqlite_master WHERE name LIKE '%workflow%' OR sql LIKE '%workflow%';"));

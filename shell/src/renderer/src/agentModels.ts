@@ -21,7 +21,7 @@ export function useAgentModels(api: YawbleApi) {
     try { lists[base] = modelOptions(await api.call<AgentModelList>('agents.models', { cli: base })); } catch { /* the default only */ }
   }
   async function loadProfiles() {
-    try { profiles.value = await api.call<AgentProfileRow[]>('agentProfiles.list'); } catch { /* built-ins by name */ }
+    try { const rows = await api.call<AgentProfileRow[] | null>('agentProfiles.list'); profiles.value = Array.isArray(rows) ? rows : []; } catch { /* built-ins by name */ }
   }
   return { profiles, defaultLabel, modelsOf, loadModels, loadProfiles };
 }

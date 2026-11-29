@@ -28,38 +28,38 @@ public sealed class ScriptWorkingCopyTests : IDisposable
 
     private string Before => Path.Combine(_dir, "before");
     private string After => Path.Combine(_dir, "after");
-    private string Script => _folders.FolderOf(Team, Key);
+    private string Script => _folders.FolderOf(Key);
 
     /// <summary>A script with some files, a copy of it as the base, and the agent's copy.</summary>
     private async Task Given(params (string Path, string Text)[] files)
     {
-        await _folders.CreateAsync(Team, Key, ScriptManifest.New("Sorter", ""), "import { log } from 'yawble';\n", Ct);
-        foreach (var (path, text) in files) _folders.Write(Team, Key, path, text);
-        _folders.CopyWorkingFiles(Team, Key, Before);
+        await _folders.CreateAsync(Key, ScriptManifest.New("Sorter", ""), "import { log } from 'yawble';\n", Ct);
+        foreach (var (path, text) in files) _folders.Write(Key, path, text);
+        _folders.CopyWorkingFiles(Key, Before);
         ScriptWorkingCopy.CopyTree(Before, After);
     }
 
-    private ScriptChanges Apply() => ScriptWorkingCopy.Apply(_folders, Team, Key, Before, After);
+    private ScriptChanges Apply() => ScriptWorkingCopy.Apply(_folders, Key, Before, After);
 
-    private string[] Files() => [.. _folders.Files(Team, Key).Select(f => f.Path)];
+    private string[] Files() => [.. _folders.Files(Key).Select(f => f.Path)];
 
     [Fact]
     public async Task TheCopy_HoldsTheWorkingFilesAndFolders_WithoutGitAndWithoutLinks()
     {
         await Given(("lib/a.js", "a"), ("notes.md", "n"));
-        _folders.MakeFolder(Team, Key, "empty");
+        _folders.MakeFolder(Key, "empty");
         var linked = Path.Combine(Script, "linked");
         Directory.CreateDirectory(linked);
         File.WriteAllText(Path.Combine(linked, "secret.txt"), "elsewhere");
         PathLinks.SeenAsLink.Value = p => string.Equals(p, linked, StringComparison.OrdinalIgnoreCase);
-        try { _folders.CopyWorkingFiles(Team, Key, Before); }
+        try { _folders.CopyWorkingFiles(Key, Before); }
         finally { PathLinks.SeenAsLink.Value = null; }
 
         var copied = Directory.EnumerateFileSystemEntries(Before, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(Before, p).Replace('\\', '/')).Order().ToArray();
         Assert.Equal(["empty", "lib", "lib/a.js", "main.js", "notes.md", "script.json"], copied);
         // The copy is beside the scripts, never inside one.
-        Assert.StartsWith(Path.Combine(_dir, "scripts", ".code", "3", Key), _folders.CodeFolderOf(Team, Key));
-        Assert.Throws<ScriptProblem>(() => _folders.CodeFolderOf(Team, "../x"));
+        Assert.StartsWith(Path.Combine(_dir, "scripts", ".code", Key), _folders.CodeFolderOf(Key));
+        Assert.Throws<ScriptProblem>(() => _folders.CodeFolderOf("../x"));
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public sealed class ScriptWorkingCopyTests : IDisposable
         Assert.Equal(["data.bin", "old/gone.js"], changes.Deleted);
         Assert.Empty(changes.LeftOut);
         Assert.Equal(["data.bin", "data.bin/inside.txt", "hollow", "lib", "lib/a.js", "lib/b.js", "new", "new/deep", "new/deep/c.bin", "main.js", "script.json"], Files());
-        Assert.Equal("a2", _folders.Read(Team, Key, "lib/a.js"));
+        Assert.Equal("a2", _folders.Read(Key, "lib/a.js"));
         Assert.Equal([0, 255, 10, 13], File.ReadAllBytes(Path.Combine(Script, "new", "deep", "c.bin")));
         Assert.Equal(stamp, File.GetLastWriteTimeUtc(Path.Combine(Script, "lib", "b.js")));
     }
@@ -120,7 +120,7 @@ public sealed class ScriptWorkingCopyTests : IDisposable
         Assert.Equal([".git", "keep.js", "lib/.GIT", "huge.txt"], changes.LeftOut.Select(x => x.Path));
         Assert.Contains("a link", changes.LeftOut[1].Why);
         Assert.Equal(["lib", "fine.js", "keep.js", "main.js", "script.json"], Files());
-        Assert.Equal("k", _folders.Read(Team, Key, "keep.js"));
+        Assert.Equal("k", _folders.Read(Key, "keep.js"));
         Assert.DoesNotContain("hooksPath", File.ReadAllText(Path.Combine(Script, ".git", "config")));
     }
 
@@ -134,8 +134,8 @@ public sealed class ScriptWorkingCopyTests : IDisposable
         var changes = Apply();
 
         Assert.Empty(changes.Deleted);
-        Assert.Equal("z", _folders.Read(Team, Key, "zz-last.js"));
-        Assert.Equal(ScriptFolders.MaxFiles, _folders.Files(Team, Key).Count(f => !f.Folder));
+        Assert.Equal("z", _folders.Read(Key, "zz-last.js"));
+        Assert.Equal(ScriptFolders.MaxFiles, _folders.Files(Key).Count(f => !f.Folder));
         Assert.Equal(ScriptFolders.MaxFiles - 3, changes.Added.Count);
         Assert.Contains(changes.LeftOut, x => x.Why.Contains("at most 500 files"));
         Assert.Contains("nothing was deleted", changes.LeftOut[0].Why);
@@ -148,24 +148,24 @@ public sealed class ScriptWorkingCopyTests : IDisposable
     public async Task PuttingTheFilesBack_MakesTheFolderExactlyTheCopy_AndKeepsTheVersions()
     {
         await Given(("lib/a.js", "a"));
-        var saved = await _folders.SaveAsync(Team, Key, new ScriptSaver("person", "dana"), Ct);
-        _folders.CopyWorkingFiles(Team, Key, Before);
-        _folders.Write(Team, Key, "lib/a.js", "changed");
-        _folders.Write(Team, Key, "added/later.js", "x");
-        _folders.DeleteFile(Team, Key, "main.js");
+        var saved = await _folders.SaveAsync(Key, new ScriptSaver("person", "dana"), Ct);
+        _folders.CopyWorkingFiles(Key, Before);
+        _folders.Write(Key, "lib/a.js", "changed");
+        _folders.Write(Key, "added/later.js", "x");
+        _folders.DeleteFile(Key, "main.js");
 
-        _folders.PutBackWorkingFiles(Team, Key, Before);
+        _folders.PutBackWorkingFiles(Key, Before);
 
         Assert.Equal(["lib", "lib/a.js", "main.js", "script.json"], Files());
-        Assert.Equal("a", _folders.Read(Team, Key, "lib/a.js"));
-        Assert.False(await _folders.HasUnsavedAsync(Team, Key, Ct));
-        Assert.Equal(saved, Assert.Single(await _folders.HistoryAsync(Team, Key, 10, Ct)).Commit);
-        Assert.Throws<ScriptProblem>(() => _folders.PutBackWorkingFiles(Team, Key, Path.Combine(_dir, "missing")));
+        Assert.Equal("a", _folders.Read(Key, "lib/a.js"));
+        Assert.False(await _folders.HasUnsavedAsync(Key, Ct));
+        Assert.Equal(saved, Assert.Single(await _folders.HistoryAsync(Key, 10, Ct)).Commit);
+        Assert.Throws<ScriptProblem>(() => _folders.PutBackWorkingFiles(Key, Path.Combine(_dir, "missing")));
 
         // Deleting the script removes what was kept for its code concierge.
-        var kept = Path.Combine(_folders.CodeFolderOf(Team, Key), "undo");
-        _folders.CopyWorkingFiles(Team, Key, kept);
-        _folders.Delete(Team, Key);
-        Assert.False(Directory.Exists(_folders.CodeFolderOf(Team, Key)));
+        var kept = Path.Combine(_folders.CodeFolderOf(Key), "undo");
+        _folders.CopyWorkingFiles(Key, kept);
+        _folders.Delete(Key);
+        Assert.False(Directory.Exists(_folders.CodeFolderOf(Key)));
     }
 }

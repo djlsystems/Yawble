@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// The code concierge: a chat beside the editor, about the open script, with an agent the person picks. The agent
+// The code concierge: a chat beside the editor, about the open script, with an agent the person picks, and that
+// agent's model (the models agents.models lists for it, as every model picker has them; none picked: its default). The agent
 // edits a copy of the script's working files; when its turn ends the chat shows its account and the files it changed,
 // with Undo on the latest turn. It cannot run or save the script: the person does. A Visitor reads the chat.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -11,18 +12,26 @@ import { copyCodeFrom, renderMarkdown } from '../markdown';
 import { vChange } from '../remoteAccess';
 import BusyLabel from '../components/BusyLabel.vue';
 import type { AgentOption } from '../components/Composer.vue';
+import { useAgentModels } from '../agentModels';
+import { modelOptionText, type ModelOption } from '../modelOptions';
 import { changeRows, type CodeChat, type CodeMessage, type CodeTurn } from './scripts';
 
 const props = defineProps<{
   api: YawbleApi;
-  script: { id: number; name: string };
+  /** The open script; `use` is the team the designer runs it as (its turn is told that team's names and test-runs as it), null for a script no team uses. */
+  script: { id: number; name: string; use?: { teamId: number } | null };
   /** The agent CLIs found on this computer. */
   agents: AgentOption[];
   agentsLoaded?: boolean;
   /** A message to send as soon as the chat is read (a new script made from its description). */
   first?: string | null;
-  /** What the designer does before a message goes: it writes what is typed to the working files. */
-  beforeSend?: () => Promise<void>;
+  /** What the designer does before a message goes: it writes what is typed to the working files. False: the message is not sent. */
+  beforeSend?: () => Promise<boolean | void>;
+  /**
+   * Why no message can go now, in a line shown above the box (the editor holds typing that is not written and the file
+   * changed: the person chooses first, or the turn's end would drop the typing). Null: a message can go.
+   */
+  blocked?: string | null;
 }>();
 const emit = defineEmits<{
   /** A turn started or ended: the editor is read-only meanwhile. */
@@ -43,6 +52,8 @@ const pending = ref<string | null>(null);
 const error = ref<string | null>(null);
 const text = ref('');
 const agent = ref('');
+/** The model picked for the agent; '' is the agent's default. */
+const model = ref('');
 const scroller = ref<HTMLElement | null>(null);
 
 const running = computed(() => turn.value?.state === 'running');
@@ -52,6 +63,20 @@ const html = (s: string) => renderMarkdown(s);
 /** The picker's choices: the agents found here, and the picked one when it is not among them (a custom agent). */
 const choices = computed(() => (agent.value && !props.agents.some((a) => a.id === agent.value)
   ? [{ id: agent.value, label: agent.value, ready: true }, ...props.agents] : props.agents));
+
+// The picked agent's models, from where every model picker reads them (the agent profiles and agents.models).
+const agentModels = useAgentModels(props.api);
+const profilesRead = agentModels.loadProfiles();
+watch(agent, async (a) => { await profilesRead; if (a) await agentModels.loadModels(a); }, { immediate: true });
+/** The model picker's choices: the agent's models, and the picked one when it is not among them. */
+const modelChoices = computed<ModelOption[]>(() => {
+  const list = agentModels.modelsOf(agent.value);
+  return model.value && !list.some((o) => o.model === model.value) ? [{ model: model.value, from: '', hint: '' }, ...list] : list;
+});
+const defaultModelText = computed(() => {
+  const d = agentModels.profiles.value.find((p) => p.name === agent.value)?.defaultModel;
+  return d ? `Default model (${d})` : 'Default model';
+});
 
 function scrollDown() { void nextTick(() => { if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight; }); }
 
@@ -64,6 +89,7 @@ async function load() {
     chat.value = c ?? null;
     pending.value = null;
     if (c?.agent) agent.value = c.agent;
+    model.value = c?.model ?? '';
     const was = running.value;
     turn.value = c?.turn ?? null;
     if (running.value !== was) emit('working', running.value);
@@ -74,16 +100,17 @@ async function load() {
 
 async function send(message: string) {
   const say = message.trim();
-  if (!say || running.value) return;
+  if (!say || running.value || props.blocked) return;
   await busy.run('send', async () => {
     error.value = null;
     try {
-      await props.beforeSend?.();
+      // The designer may find only now that the file changed under the typing: nothing is sent, and its line says why.
+      if ((await props.beforeSend?.()) === false) return;
       pending.value = say;
       turn.value = { scriptId: props.script.id, state: 'running', text: '', tools: [], error: null };
       emit('working', true);
       scrollDown();
-      await props.api.call('scripts.codeSend', { id: props.script.id, text: say, ...(agent.value ? { cli: agent.value } : {}) });
+      await props.api.call('scripts.codeSend', { id: props.script.id, text: say, ...(agent.value ? { cli: agent.value } : {}), ...(props.script.use ? { teamId: props.script.use.teamId } : {}) });
       if (text.value.trim() === say) text.value = '';
     } catch (e) {
       error.value = errorText(e);
@@ -116,7 +143,17 @@ async function undo(m: CodeMessage) {
 async function pickAgent(e: Event) {
   const cli = (e.target as HTMLSelectElement).value;
   agent.value = cli;
+  // Another agent starts on its own default model: the core drops the model picked for the one before.
+  model.value = '';
   try { await props.api.call('scripts.codeAgent', { id: props.script.id, cli }); }
+  catch (err) { error.value = errorText(err); }
+}
+
+/** The model of the picked agent, for the next turn; '' is the agent's default. */
+async function pickModel(e: Event) {
+  const picked = (e.target as HTMLSelectElement).value;
+  model.value = picked;
+  try { await props.api.call('scripts.codeAgent', { id: props.script.id, cli: agent.value, model: picked }); }
   catch (err) { error.value = errorText(err); }
 }
 
@@ -146,20 +183,24 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => { off?.(); if (running.value) emit('working', false); });
-watch(() => props.script.id, () => { chat.value = null; turn.value = null; pending.value = null; text.value = ''; void load(); });
+watch(() => props.script.id, () => { chat.value = null; turn.value = null; pending.value = null; text.value = ''; model.value = ''; void load(); });
 watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit('first-sent'); void send(f); } });
 </script>
 
 <template>
   <section class="code" data-test="script-code">
     <header class="head">
-      <b>Code concierge</b>
+      <b>Concierge</b>
       <span class="grow" />
       <select v-change class="agent" :value="agent" :disabled="running" data-test="script-code-agent" aria-label="The agent that works on this script" title="The agent that works on this script" @change="pickAgent">
         <option v-if="!choices.length" :value="agent">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
         <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ' (not signed in)' }}</option>
       </select>
-      <button type="button" class="ghost" data-test="script-code-hide" title="Hide the code concierge" aria-label="Hide the code concierge" @click="emit('hide')">✕</button>
+      <select v-if="agent" v-change class="agent" :value="model" :disabled="running" data-test="script-code-model" aria-label="The model that agent runs with" title="The model that agent runs with, from the next message on" @change="pickModel">
+        <option value="">{{ defaultModelText }}</option>
+        <option v-for="o in modelChoices" :key="o.model" :value="o.model">{{ modelOptionText(o) }}</option>
+      </select>
+      <button type="button" class="ghost" data-test="script-code-hide" title="Hide this script's Concierge" aria-label="Hide this script's Concierge" @click="emit('hide')">✕</button>
     </header>
     <div ref="scroller" class="thread" data-test="script-code-thread">
       <p v-if="!messages.length && !pending && !running" class="muted small intro" data-test="script-code-empty">
@@ -202,10 +243,11 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
       </div>
     </div>
     <p v-if="error" class="bad small" data-test="script-code-error">{{ error }}</p>
+    <p v-if="blocked && !running" class="blocked small" role="status" data-test="script-code-blocked">{{ blocked }}</p>
     <form class="composer" data-test="script-code-composer" @submit.prevent="send(text)">
-      <textarea v-model="text" v-change rows="2" placeholder="Ask the code concierge…" data-test="script-code-text" aria-label="A message to the code concierge" :disabled="running" @keydown="key" />
+      <textarea v-model="text" v-change rows="2" placeholder="Ask the Concierge about this script…" data-test="script-code-text" aria-label="A message to this script's Concierge" :disabled="running" @keydown="key" />
       <button v-if="running" v-change type="button" data-test="script-code-stop" :disabled="busy.is('stop')" title="Stop this turn" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
-      <button v-else v-change class="primary" type="submit" data-test="script-code-send" :disabled="!text.trim() || busy.is('send')" title="Send (Enter)">Send</button>
+      <button v-else v-change class="primary" type="submit" data-test="script-code-send" :disabled="!text.trim() || busy.is('send') || !!blocked" :title="blocked ?? 'Send (Enter)'">Send</button>
     </form>
   </section>
 </template>
@@ -214,7 +256,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
 .code { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line-soft); border-radius: 8px; padding: 6px 8px; }
 .head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .grow { flex: 1; }
-.agent { font: inherit; font-size: 12.5px; max-width: 150px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; }
+.agent { font: inherit; font-size: 12.5px; min-width: 0; max-width: 150px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; }
 .thread { flex: 1 1 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
 .intro { margin: 8px 0; line-height: 1.5; }
 .msg.user { display: flex; justify-content: flex-end; }
@@ -246,6 +288,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
 .muted { color: var(--muted); }
 .small { font-size: 12px; margin: 0; }
 .bad { color: var(--bad); }
+.blocked { color: var(--warn-ink); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: 6px; padding: 4px 8px; }
 @media (max-width: 759.98px) {
   .head button, .head select, .composer button, .undo { min-height: 44px; min-width: 44px; }
 }

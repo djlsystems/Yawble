@@ -97,6 +97,17 @@ describe("each team's card lists its recent deliverables", () => {
     w.unmount();
   });
 
+  it("the folded sidebar's running badge says what holds the run slots: agents, and a script's run as a script", () => {
+    const base = { view: 'teams' as const, conversations: [], conversationId: null, teamId: null, teams: [], remote: false, rail: true };
+    const w = mount(Sidebar, { props: { ...base, slots: { running: 3, limit: 4, queued: 0, scripts: 1 } } });
+    expect(w.get('[data-test=rail-running]').text()).toBe('3');
+    expect(w.get('[data-test=rail-running]').attributes('title')).toBe('2 agents, 1 script running');
+    w.unmount();
+    const older = mount(Sidebar, { props: { ...base, slots: { running: 1, limit: 4, queued: 0 } } });
+    expect(older.get('[data-test=rail-running]').attributes('title')).toBe('1 agent running');
+    older.unmount();
+  });
+
   it('the Teams and Deliverables badges go back to the usual colour when every team is idle', async () => {
     const base = { view: 'teams', conversations: [], conversationId: null, teamId: null, slots: null, remote: false };
     const w = mount(Sidebar, { props: { ...base, teams: [

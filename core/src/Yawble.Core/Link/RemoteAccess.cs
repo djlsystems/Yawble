@@ -173,6 +173,8 @@ public static class RemoteAccess
             "folder.answer",
             "logs.prune", "logs.setRetention",
             .. Ui.ScriptsRpc.Changes,
+            // Breakpoints and a Debug run's controls: the window's alone (refused for every viewer below).
+            .. Ui.ScriptsRpc.WindowOnly,
         ]);
 
     private static Dictionary<string, Kind> Table(string[] reads, string[] readsUnlessOn, string[] changes)
@@ -255,6 +257,9 @@ public static class RemoteAccess
             return Logs.LogRpc.LocalOnly;
         if (method == "git.install")
             return Teams.GitRpc.InstallRefusal;
+        // A Debug run is a person's session at the computer: a viewer sees the run and where it is paused, no more.
+        if (Ui.ScriptsRpc.WindowOnly.Contains(method))
+            return Ui.ScriptsRpc.WindowOnlyRefusal;
         if (method == "tools.install")
             return Integrations.ToolAskService.InstallRefusal;
         if (method is "ops.backupNow" or "ops.restore")

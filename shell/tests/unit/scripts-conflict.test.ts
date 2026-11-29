@@ -11,7 +11,7 @@ import type { CoreEvent, TeamSummary, YawbleApi } from '../../src/shared/api';
 // reload the file, or overwrite it. A file that changed under an editor with nothing typed is shown as it is now,
 // quietly. A fake core that keeps the files, hashes them and refuses as the core does; fake timers.
 const teams = [{ id: 3, name: 'Photos' }] as TeamSummary[];
-const script = { id: 9, teamId: 3, team: 'Photos', key: 'logger', name: 'Logger', description: '', memberId: 21, member: 'Logger', saved: true, running: false, lastRun: null };
+const script = { id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }], saved: true, running: false, lastRun: null };
 
 function fake() {
   const files: Record<string, string> = { 'main.js': '// first\n', 'script.json': '{ "name": "Logger" }' };
@@ -24,7 +24,7 @@ function fake() {
       calls.push({ method, params });
       switch (method) {
         case 'scripts.list': return [script];
-        case 'scripts.get': return { ...script, unsaved: false, settings: {}, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] },
+        case 'scripts.get': return { ...script, unsaved: false, use: { ...script.teams[0]!, settings: {}, ranLive: true }, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] },
           files: Object.keys(files).sort().map((path) => ({ path, size: files[path]!.length, folder: false })) };
         case 'scripts.read':
           if (files[params.path] === undefined) throw Object.assign(new Error(`there is no file ${params.path}`), { code: 'refused' });
@@ -121,6 +121,53 @@ describe('the editor and the others who write a script\'s files', () => {
     expect(f.of('scripts.run')).toHaveLength(0);
     expect(editorText(w)).toBe('// mine, more\n');
     expect(w.get('[data-test=scripts-error]').text()).toContain('choose Reload the file or Overwrite it first');
+  });
+
+  it('the code concierge takes no message while the choice is open, and says to choose first; after the choice it goes', async () => {
+    const { w, f } = await opened();
+    await type(w, '// mine\n');
+    f.other('main.js', '// theirs\n');
+    await settle(700);
+    expect(w.find('[data-test=script-conflict]').exists()).toBe(true);
+
+    expect(w.get('[data-test=script-code-blocked]').text()).toBe('Choose Reload the file or Overwrite it first: main.js changed under what you typed.');
+    await w.get('[data-test=script-code-text]').setValue('skip HEIC files');
+    expect(w.get('[data-test=script-code-send]').attributes('disabled')).toBeDefined();
+    await w.get('[data-test=script-code-composer]').trigger('submit');
+    await w.get('[data-test=script-code-text]').trigger('keydown', { key: 'Enter' });
+    await settle();
+    expect(f.of('scripts.codeSend')).toHaveLength(0);
+    // Nothing started: the editor still takes typing, what was typed is there and the message is still in the box.
+    expect(w.find('[data-test=script-code-working]').exists()).toBe(false);
+    expect(editorText(w)).toBe('// mine\n');
+    expect((w.get('[data-test=script-code-text]').element as HTMLTextAreaElement).value).toBe('skip HEIC files');
+
+    await w.get('[data-test=script-conflict-overwrite]').trigger('click');
+    await settle();
+    expect(w.find('[data-test=script-code-blocked]').exists()).toBe(false);
+    expect(w.get('[data-test=script-code-send]').attributes('disabled')).toBeUndefined();
+    await w.get('[data-test=script-code-composer]').trigger('submit');
+    await settle();
+    expect(f.of('scripts.codeSend').map((c) => c.params)).toEqual([{ id: 9, text: 'skip HEIC files', cli: 'claude', teamId: 3 }]);
+    expect(f.files['main.js']).toBe('// mine\n');
+  });
+
+  it('a message whose write finds the file changed is not sent: the choice comes first', async () => {
+    const { w, f } = await opened();
+    f.files['main.js'] = '// theirs, unannounced\n';
+    await type(w, '// mine\n');
+    await w.get('[data-test=script-code-text]').setValue('skip HEIC files');
+    await w.get('[data-test=script-code-composer]').trigger('submit');
+    await settle();
+    // The designer's write before the turn was refused as changed: no turn, the typing stays, the person chooses.
+    expect(f.of('scripts.write')).toHaveLength(1);
+    expect(f.of('scripts.codeSend')).toHaveLength(0);
+    expect(w.find('[data-test=script-conflict]').exists()).toBe(true);
+    expect(w.find('[data-test=script-code-working]').exists()).toBe(false);
+    expect(w.find('[data-test=script-code-pending]').exists()).toBe(false);
+    expect(w.get('[data-test=script-code-blocked]').text()).toContain('Choose Reload the file or Overwrite it first');
+    expect(editorText(w)).toBe('// mine\n');
+    expect(f.files['main.js']).toBe('// theirs, unannounced\n');
   });
 
   it('a write the core refuses because the file changed asks the same, when no event said so', async () => {

@@ -26,10 +26,10 @@ function fake() {
   const calls: { method: string; params: Record<string, any> }[] = [];
   const listeners: ((e: CoreEvent) => void)[] = [];
   const files: Record<string, string> = { 'main.js': "log('hi');\n", 'script.json': '{ "name": "Logger" }' };
-  const chat = { scriptId: 9, agent: 'claude', messages: [] as CodeMessage[], turn: null as CodeTurn | null };
+  const chat = { scriptId: 9, agent: 'claude', model: '', messages: [] as CodeMessage[], turn: null as CodeTurn | null };
   const script = {
-    id: 9, teamId: 3, team: 'Photos', key: 'logger', name: 'Logger', description: '', memberId: 21, member: 'Logger',
-    saved: true, savedCommit: 'abc', timeoutMin: null, maxTells: 20, updatedAt: '', running: false, lastRun: null,
+    id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }],
+    saved: true, savedCommit: 'abc', updatedAt: '', running: false, lastRun: null,
   };
   let refuse: string | null = null;
   const api = {
@@ -40,11 +40,25 @@ function fake() {
         case 'scripts.codeSend': if (refuse) throw new Error(refuse); chat.messages.push(said(100 + chat.messages.length, params.text)); return { started: true };
         case 'scripts.codeStop': return { stopped: true };
         case 'scripts.codeUndo': if (refuse) throw new Error(refuse); return { undone: true };
-        case 'scripts.codeAgent': chat.agent = params.cli; return { agent: params.cli };
+        case 'scripts.codeAgent':
+          if (refuse) throw new Error(refuse);
+          if (params.cli !== chat.agent) chat.model = '';
+          chat.agent = params.cli;
+          if (typeof params.model === 'string') chat.model = params.model;
+          return { agent: chat.agent, model: chat.model };
+        // Where every model picker reads an agent's models: the profiles (base CLI, default model) and agents.models.
+        case 'agentProfiles.list': return [
+          { id: 1, name: 'claude', baseCli: 'claude', custom: false, defaultModel: 'sonnet', argsBefore: [], argsAfter: [], removedArgs: [] },
+          { id: 2, name: 'codex', baseCli: 'codex', custom: false, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] },
+          { id: 3, name: 'Reviewer', baseCli: 'claude', custom: true, defaultModel: 'opus', argsBefore: [], argsAfter: [], removedArgs: [] },
+        ];
+        case 'agents.models': return params.cli === 'claude'
+          ? { models: ['opus', 'sonnet'], source: 'builtin', items: [{ model: 'opus', from: 'builtin', fromLabel: 'built-in' }, { model: 'sonnet', from: 'builtin', fromLabel: 'built-in' }] }
+          : { models: ['gpt-5.1-codex'], source: 'settings', items: [{ model: 'gpt-5.1-codex', from: 'settings', fromLabel: 'your Codex settings' }] };
         case 'scripts.list': return [script];
         case 'scripts.starters': return [{ id: 'blank', name: 'Blank', description: 'A few lines.' }];
         case 'scripts.create': return { ...script, id: 10, name: params.name, saved: false };
-        case 'scripts.get': return { ...script, id: params.id, unsaved: false, settings: {}, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] },
+        case 'scripts.get': return { ...script, id: params.id, unsaved: false, use: { ...script.teams[0]!, settings: {}, ranLive: true }, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] },
           files: Object.keys(files).sort().map((p) => ({ path: p, size: files[p]!.length, folder: false })) };
         case 'scripts.read': return { path: params.path, text: files[params.path] };
         case 'scripts.write': files[params.path] = params.text; return { ok: true };
@@ -98,6 +112,54 @@ describe('the code concierge pane', () => {
     expect((picker.element as HTMLSelectElement).value).toBe('claude');
     expect(picker.findAll('option').map((o) => [o.text(), o.attributes('disabled') !== undefined])).toEqual([['Claude Code', false], ['Codex', false], ['Grok (not signed in)', true]]);
     expect(w.get('[data-test=script-code-send]').attributes('disabled')).toBeDefined();
+  });
+
+  it('the model picker beside the agent lists that agent\'s models and its default; a pick is kept for the next turn, and another agent starts on its default', async () => {
+    const { w, f } = await pane();
+    const options = () => w.get('[data-test=script-code-model]').findAll('option').map((o) => [o.attributes('value'), o.text()]);
+    const picked = () => (w.get('[data-test=script-code-model]').element as HTMLSelectElement).value;
+    // The agent's own models, as every model picker lists them, under its default.
+    expect(f.of('agents.models').map((c) => c.params)).toEqual([{ cli: 'claude' }]);
+    expect(options()).toEqual([['', 'Default model (sonnet)'], ['opus', 'opus · built-in'], ['sonnet', 'sonnet · built-in']]);
+    expect(picked()).toBe('');
+
+    await w.get('[data-test=script-code-model]').setValue('opus');
+    await flushPromises();
+    expect(f.of('scripts.codeAgent').at(-1)!.params).toEqual({ id: 9, cli: 'claude', model: 'opus' });
+    expect(picked()).toBe('opus');
+    // A message carries the agent only: the core runs the turn with the model kept for it.
+    await w.get('[data-test=script-code-text]').setValue('skip HEIC files');
+    await w.get('[data-test=script-code-composer]').trigger('submit');
+    await flushPromises();
+    expect(f.of('scripts.codeSend')[0]!.params).toEqual({ id: 9, text: 'skip HEIC files', cli: 'claude' });
+    expect(w.get('[data-test=script-code-model]').attributes('disabled')).toBeDefined(); // not while a turn runs
+    f.push({ state: 'done' });
+    await flushPromises();
+    expect(picked()).toBe('opus');
+
+    // Another agent: its own models, on its default.
+    await w.get('[data-test=script-code-agent]').setValue('codex');
+    await flushPromises();
+    expect(f.of('scripts.codeAgent').at(-1)!.params).toEqual({ id: 9, cli: 'codex' });
+    expect(picked()).toBe('');
+    expect(options()).toEqual([['', 'Default model'], ['gpt-5.1-codex', 'gpt-5.1-codex · from your Codex settings']]);
+    expect(f.chat.model).toBe('');
+
+    // Back to the default.
+    await w.get('[data-test=script-code-model]').setValue('gpt-5.1-codex');
+    await w.get('[data-test=script-code-model]').setValue('');
+    await flushPromises();
+    expect(f.of('scripts.codeAgent').at(-1)!.params).toEqual({ id: 9, cli: 'codex', model: '' });
+  });
+
+  it('a script opens on the model kept for it: one that is not in the agent\'s list is shown as it is, and a custom agent lists its base CLI\'s models', async () => {
+    const f = fake();
+    Object.assign(f.chat, { agent: 'Reviewer', model: 'claude-opus-4-1' });
+    const { w } = await pane(f);
+    expect(f.of('agents.models').map((c) => c.params)).toEqual([{ cli: 'claude' }]);
+    const picker = w.get('[data-test=script-code-model]');
+    expect((picker.element as HTMLSelectElement).value).toBe('claude-opus-4-1');
+    expect(picker.findAll('option').map((o) => o.text())).toEqual(['Default model (opus)', 'claude-opus-4-1', 'opus · built-in', 'sonnet · built-in']);
   });
 
   it('shows the kept chat again: each turn\'s account, its files, what was left out, and Undo on the latest turn only', async () => {
@@ -224,7 +286,7 @@ describe('the code concierge pane', () => {
     f.chat.messages = [said(1, 'rewrite it'), account(2)];
     const { w } = await pane(f);
     expect(w.findAll('[data-test=script-code-message]')).toHaveLength(2);
-    for (const t of ['script-code-text', 'script-code-send', 'script-code-undo', 'script-code-agent'])
+    for (const t of ['script-code-text', 'script-code-send', 'script-code-undo', 'script-code-agent', 'script-code-model'])
       expect(w.get(`[data-test=${t}]`).attributes('disabled'), t).toBeDefined();
   });
 
@@ -315,7 +377,7 @@ describe('the designer with the code concierge', () => {
     expect(f.of('scripts.create')[0]!.params).toEqual({ teamId: 3, name: 'Morning list', description: '' });
     expect(w.get('[data-test=script-code]').isVisible()).toBe(true);
     expect(f.of('scripts.codeSend')).toHaveLength(1);
-    expect(f.of('scripts.codeSend')[0]!.params).toEqual({ id: 10, text: 'List the new photos every morning.', cli: 'claude' });
+    expect(f.of('scripts.codeSend')[0]!.params).toEqual({ id: 10, text: 'List the new photos every morning.', cli: 'claude', teamId: 3 });
     expect(w.find('[data-test=script-code-working]').exists()).toBe(true);
   });
 });

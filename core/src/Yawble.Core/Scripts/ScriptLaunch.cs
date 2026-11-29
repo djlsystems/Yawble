@@ -16,13 +16,22 @@ namespace Yawble.Core.Scripts;
 /// <param name="exported">A folder of the files to run (a saved version, or the working files).</param>
 /// <param name="main">The entry file inside it (script.json's main).</param>
 /// <param name="output">Given the run's output as it arrives.</param>
-public sealed class ScriptLaunch(string exported, string main, INodeProgram node, Action<ReadOnlyMemory<byte>> output) : ILaunchProbe
+/// <param name="debug">
+/// A Debug run: Node.js starts the module's debug entry (<see cref="DebugEntry"/>) with YAWBLE_SCRIPT_DEBUG=1 and the
+/// main file's name in YAWBLE_SCRIPT_MAIN. The entry starts a helper thread inside the run's own process that sets the
+/// breakpoints and talks to the app over the run's bus, then imports the main file. No port is opened and Node.js gets
+/// no inspect option: the sandbox is the same as for any run.
+/// </param>
+public sealed class ScriptLaunch(string exported, string main, INodeProgram node, Action<ReadOnlyMemory<byte>> output, bool debug = false) : ILaunchProbe
 {
     /// <summary>In the member's workspace: one folder per run (its run key) under this.</summary>
     public const string RunFolderName = ".yawble-script";
 
     /// <summary>The module's files, embedded in the core (Scripts/Module/yawble).</summary>
-    public static readonly IReadOnlyList<string> ModuleFiles = ["index.js", "package.json"];
+    public static readonly IReadOnlyList<string> ModuleFiles = ["index.js", "package.json", DebugEntry, "debug-worker.js", "debug-core.js"];
+
+    /// <summary>The module's file a Debug run starts with, in place of the script's main file.</summary>
+    public const string DebugEntry = "debug-boot.js";
 
     private const string ResourcePrefix = "Yawble.Core.ScriptModule.";
 
@@ -63,13 +72,16 @@ public sealed class ScriptLaunch(string exported, string main, INodeProgram node
 
         var request = (JsonObject)context.Request.DeepClone();
         var process = (JsonObject)request["process"]!;
-        process["commandLine"] = CommandLine.Join(layout.Os, [found.Path, entry]);
+        process["commandLine"] = CommandLine.Join(layout.Os, [found.Path, debug ? Path.Combine(folder, "node_modules", "yawble", DebugEntry) : entry]);
         // A minute past the supervisor's own limit, so the supervisor ends an overlong run and records why.
         process["timeout"] = (long)(MaxWall + TimeSpan.FromMinutes(1)).TotalMilliseconds;
         var env = (JsonArray)process["env"]!;
         var added = new Dictionary<string, string> { ["YAWBLE_SCRIPT"] = "1", ["YAWBLE_SCRIPT_DATA"] = data };
+        // Set for a Debug run, and taken out of any other run's environment: nothing else turns breakpoints on.
+        string[] debugOnly = ["YAWBLE_SCRIPT_DEBUG", "YAWBLE_SCRIPT_MAIN"];
+        if (debug) (added[debugOnly[0]], added[debugOnly[1]]) = ("1", main.Replace('\\', '/'));
         for (var i = env.Count - 1; i >= 0; i--)
-            if (env[i]?.GetValue<string>() is { } pair && added.ContainsKey(pair.Split('=', 2)[0])) env.RemoveAt(i);
+            if (env[i]?.GetValue<string>() is { } pair && pair.Split('=', 2)[0] is { } name && (added.ContainsKey(name) || debugOnly.Contains(name))) env.RemoveAt(i);
         foreach (var (name, value) in added) env.Add($"{name}={value}");
         return request;
     }

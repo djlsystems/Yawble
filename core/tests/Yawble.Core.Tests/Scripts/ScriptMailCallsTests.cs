@@ -30,7 +30,7 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
     private IntegrationService _svc = null!;
     private ScriptStore _store = null!;
     private ScriptCalls _calls = null!;
-    private ScriptRow _alpha = null!, _beta = null!;
+    private ScriptUse _alpha = null!, _beta = null!;
     private FakeMessage _a = null!, _b = null!;
 
     public async ValueTask InitializeAsync()
@@ -56,8 +56,10 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
         await _svc.DispatchAsync("integrations.emailEnable", new JsonObject { ["name"] = "Sales inbox", ["teamId"] = alpha }, Ct);
 
         _store = new ScriptStore(_db.ConnectionString);
-        _alpha = _store.Add(alpha, "reader", "Mail reader", "", ScriptTestKit.Member(_db, alpha, "Reader"));
-        _beta = _store.Add(beta, "reader", "Mail reader", "", ScriptTestKit.Member(_db, beta, "Reader"));
+
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
+        _alpha = ScriptTestKit.Enabled(_store, alpha, "reader", "Mail reader", "", ScriptTestKit.Member(_db, alpha, "Reader"));
+        _beta = ScriptTestKit.Enabled(_store, beta, "reader", "Mail reader", "", ScriptTestKit.Member(_db, beta, "Reader"));
         _calls = new ScriptCalls(new NoBus(), _store, new NoApi(), _ => null, () => false, _ => [], mailboxes: new IntegrationTeamMailboxes(_svc));
     }
 
@@ -76,10 +78,10 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
         return m;
     }
 
-    private ScriptRunContext Run(ScriptRow script, bool test = false)
+    private ScriptRunContext Run(ScriptUse script, bool test = false)
     {
         var id = _store.StartRun(script.Id, test ? "test" : "trigger:4", null, "c", test, false);
-        return new ScriptRunContext(id, _store.Get(script.Id)!, null, [], test, null, null);
+        return new ScriptRunContext(id, _store.Use(script.Id)!, null, [], test, null, null);
     }
 
     private Task<JsonNode?> Call(ScriptRunContext run, string name, string operation, JsonObject? args = null) =>
@@ -215,6 +217,11 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
         Assert.False(Has("email:Texting"));
         Assert.False(Has("Nope"));
         Assert.False(Has(" "));
+        // The names a script.json form offers: every web API and every mailbox, with its kind.
+        var names = ScriptChecks.IntegrationNames(_db.ConnectionString);
+        Assert.Contains(("Sales inbox", "email"), names);
+        Assert.Contains(("Texting", "api"), names);
+        Assert.All(names, n => Assert.True(Has(n.Name)));
 
         var folder = Directory.CreateDirectory(Path.Combine(_db.Dir, "script")).FullName;
         File.WriteAllText(Path.Combine(folder, "script.json"), """{ "name": "Mail reader", "main": "main.js", "integrations": ["Sales inbox", "Texting", "Fax"] }""");

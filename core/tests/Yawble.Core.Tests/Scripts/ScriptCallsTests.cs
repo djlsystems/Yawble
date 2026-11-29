@@ -17,7 +17,7 @@ public sealed class ScriptCallsTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private readonly TempDb _db = new();
     private readonly ScriptStore _store;
-    private readonly ScriptRow _script;
+    private readonly ScriptUse _script;
     private readonly FakeTellBus _bus = new();
     private readonly FakeApi _api = new();
     private readonly FakeWaits _waits = new();
@@ -27,8 +27,9 @@ public sealed class ScriptCallsTests : IDisposable
     public ScriptCallsTests()
     {
         _store = new ScriptStore(_db.ConnectionString);
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         var team = ScriptTestKit.Team(_db, "photos");
-        _script = _store.Add(team, "logger", "Smoke session logger", "", ScriptTestKit.Member(_db, team, "Logger"));
+        _script = ScriptTestKit.Enabled(_store, team, "logger", "Smoke session logger", "", ScriptTestKit.Member(_db, team, "Logger"));
         _docs = Directory.CreateDirectory(Path.Combine(_db.Dir, "docs")).FullName;
         _photos = Directory.CreateDirectory(Path.Combine(_db.Dir, "granted")).FullName;
     }
@@ -40,7 +41,7 @@ public sealed class ScriptCallsTests : IDisposable
     private ScriptRunContext Run(bool test = false, long? restartOf = null, JsonObject? replies = null)
     {
         var id = _store.StartRun(_script.Id, test ? "test" : "trigger:4", null, "c", test, false);
-        return new ScriptRunContext(id, _store.Get(_script.Id)!, null, [], test, replies, restartOf);
+        return new ScriptRunContext(id, _store.Use(_script.Id)!, null, [], test, replies, restartOf);
     }
 
     private Task<JsonNode?> Tell(ScriptCalls calls, ScriptRunContext run, JsonObject args) => calls.CallAsync(run, "tell", args, _waits, Ct);
@@ -373,7 +374,7 @@ public sealed class ScriptCallsTests : IDisposable
         public List<long> Queued { get; } = [];
         public List<long> Released { get; } = [];
 
-        public Task<ScriptLeaseTicket> AcquireAsync(ScriptRow script, long runId, string what, Action<string> lapsed, CancellationToken ct)
+        public Task<ScriptLeaseTicket> AcquireAsync(ScriptUse script, long runId, string what, Action<string> lapsed, CancellationToken ct)
         {
             lock (_parties)
             {

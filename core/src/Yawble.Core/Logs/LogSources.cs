@@ -212,8 +212,8 @@ public static class LogSources
             new("host_task_runs", "started_at", 365, "the record of those host task runs. Their output files in the team's documents stay.", Where: "ended_at IS NOT NULL")),
 
         new(ScriptRuns, "Script runs", "Work history",
-            "Each run of a script, and each Test run: its team and script, what started it (a trigger, a tell, an agent, the person, a test), what ran (the saved version, the working files or a Test run), how it ended, why it failed, its exit code and how long it took. A run that did not start because one was going is here as skipped. The script's page shows each run's output.",
-            "script_runs t JOIN scripts s ON s.id = t.script_id JOIN teams tm ON tm.id = s.team_id", "t.id", "t.started_at",
+            "Each run of a script, and each Test run: its team and script, what started it (a trigger, a tell, an agent, the person, a test), what ran (the saved version, the working files or a Test run), how it ended, why it failed, its exit code and how long it took. A run that did not start because one was going is here as skipped. The script's page shows each run's output. An old run is deleted with its output; each script's newest runs in a team stay.",
+            "script_runs t JOIN script_uses u ON u.id = t.use_id JOIN scripts s ON s.id = u.script_id JOIN teams tm ON tm.id = u.team_id", "t.id", "t.started_at",
             [
                 new("at", "Started", "t.started_at", "time"),
                 new("team", "Team", "tm.name", Filter: true),
@@ -227,8 +227,13 @@ public static class LogSources
                 new("ended", "Ended", "t.ended_at", "time"),
                 new("run", "Script run", "t.id", "number"),
             ],
-            "tm.name = @team", "s.member_id = @memberId",
-            null, "a script's page lists its runs from them; they go with the script"),
+            "tm.name = @team", "u.member_id = @memberId",
+            // An ended run goes by when it ended. Each team's newest ended runs of a script stay however old (its page lists them and
+            // FailuresInARow reads them), and a run still going is never touched. A run's waiting tells go with its row.
+            new("script_runs", "ended_at", Scripts.ScriptStore.RunRetentionDays,
+                $"those runs: their output, result and reason, on the script's page and in this log. Each script's newest {Scripts.ScriptStore.RunsAlwaysKept} ended runs in a team and a run still going are never pruned.",
+                Where: "ended_at IS NOT NULL AND status <> 'running' AND id NOT IN (SELECT k.id FROM script_runs k WHERE k.use_id = script_runs.use_id AND k.status <> 'running' " +
+                       $"ORDER BY k.id DESC LIMIT {Scripts.ScriptStore.RunsAlwaysKept})")),
 
         new("transcripts", "Transcripts", "Agent output",
             "Each run's full terminal output, kept as a file only you can read.",

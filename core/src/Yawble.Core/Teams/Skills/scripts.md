@@ -1,12 +1,20 @@
 ---
 name: scripts
-description: Load before you write, fix, run or propose a script (a team's JavaScript program for steps it repeats) - when a script fits, how one is laid out, the yawble module, and how to keep a run safe to repeat.
+description: Load before you write, fix, run or propose a script (a JavaScript program for steps a team repeats; teams enable the scripts they use) - when a script fits, how one is laid out, the yawble module, and how to keep a run safe to repeat.
 roles: [manager, concierge]
 ---
 # Scripts
 
-A script is a folder of JavaScript files that belongs to one team. Node.js runs it in that team's sandbox, under the
-same folders, network list and integrations as the team's agents. A run costs no agent run.
+A script is a folder of JavaScript files that stands by itself. A team uses it by enabling it; any number of teams may
+enable the same script, and a script may be enabled on none while it is being written. Every team that enabled it
+runs the same saved version. A run is always one team's: Node.js runs it in that team's sandbox, under the same
+folders, network list and integrations as the team's agents. A run costs no agent run.
+
+What is the script's: its files, its saved versions and who saved each, its breakpoints. What is each team's own: the
+script's member in that team, the setting values, the timeout and the most tells per run, the triggers, the saved
+values (`saved`), the data folder and the list of runs. Two teams' runs of one script never see each other's values,
+folders or runs. What differs between teams (a folder, a member's name, an address) therefore goes in a setting,
+never in the code.
 
 ## When a script fits
 
@@ -29,32 +37,54 @@ checks again, a trigger that wakes an agent only to find nothing to do.
 
 ## Who does what
 
-- The person creates, changes, saves and deletes scripts, on the Scripts page.
-- The Concierge works on any team's scripts with its script tools, for the person:
+- The person creates, changes, saves, duplicates and deletes scripts on the Scripts page, and enables or disables a
+  script on a team there (Teams…) or in the team's settings (Scripts). Disabling removes that team's member for the
+  script with its triggers, setting values, saved values and runs; the script and its other teams stay.
+- The Concierge works on any script with its script tools, for the person. A tool takes the script (`script`: its
+  name or key) and, where one team's use is meant (a run, a Test run, the settings, a trigger), the `team`; with
+  exactly one team using the script the team may be left out. A script no team uses can be read, written, checked
+  and saved, and cannot be run or test-run until it is enabled on a team.
   - It reads at any time: `scripts_list`, `script_get` (script.json, the file list, the text of the files asked for),
-    `script_runs`, `script_run_get` and `script_check` (what a save would refuse, with file and line).
+    `script_runs`, `script_run_get`, `script_check` (what a save would refuse, with file and line) and
+    `script_paused` (the script's breakpoints and, when its Debug run is paused, where, the call stack and a frame's
+    variables).
   - When the person asks at this computer, it writes and deletes working files (`script_write`) and Test runs them
     (`script_test_run`, with a sample trigger input, setting values and made-up tell replies). Working files run only
     in a Test run or the person's own Run, so these need no yes.
-  - With the person's yes to the exact plan, it creates a script with unsaved working files (`script_create`), saves
-    the working files as the version that triggers, tells and agents run (`script_save`), runs the saved version live
-    (`script_run`), turns on a trigger of the script (`script_trigger_set`) and sets its setting values, timeout and
-    most tells per run (`script_settings_set`). A version it saves is recorded as saved by the Concierge, with who
-    said yes.
+  - With the person's yes to the exact plan, it creates a script with unsaved working files (`script_create`; with
+    a `team` the script is enabled on it in the same step, without one no team uses it yet), enables or disables a
+    script on a team (`script_enable`, `script_disable`), saves the working files as the version that triggers, tells
+    and agents run on every team that uses it (`script_save`), runs the saved version live as one team
+    (`script_run`), turns on a trigger of a team's use of the script (`script_trigger_set`) and sets a team's setting
+    values, timeout and most tells per run (`script_settings_set`). A version it saves is recorded as saved by the
+    Concierge, with who said yes.
+  - A script is enabled on a team only when the team has every integration the script's script.json lists; the
+    refusal names the ones it lacks. A save that would leave a team that uses the script without an integration the
+    script now names is not made: `script_save` and `script_check` name those teams. Then the team gets the
+    integration, or the script stops naming it, or the script is disabled on that team first.
   - When a script calls a web API action that asks the person first, each call waits for their approval. For a
     script that runs unattended it offers `integration_action_allow { team, integration, action }` for exactly that
     action: one team rule, written with the person's yes, after which that team's scripts and agents call the action
     without asking. An action that reveals or
     changes a sign-in is never allowed, and a mailbox's operations need no rule.
-  - The order: create, check, Test run, then ask before saving. After creating a script it tells the person the
-    script is on the Scripts page.
+  - The order: create (on a team, or enable it on one), check, Test run, then ask before saving. After creating a
+    script it tells the person the script is on the Scripts page.
+  - The Scripts page starts only real runs (Run and Debug). When the person wants a script tried with nothing
+    sent, the Concierge Test runs it with `script_test_run` and says what the run did; it does not send the person
+    to a button. The run is in that team's list of the script's runs, marked as a test run.
   - It does not delete a script or answer a Manager's proposal, and over the Cloud Link or in a turn the person did
     not start it only reads.
-- Every agent of a team runs that team's saved scripts: `scripts_list`, then `script_run` (and `script_result` for a
-  run that was still going).
+- The script's own Concierge (the pane beside the editor on the Scripts page) edits the script's working files for
+  the person and Test runs them itself, as the team the designer runs the script as (Run as). That run is in that
+  team's list of the script's runs as "Test run by the script's Concierge". It has no other tool: it does not save,
+  enable, change settings or run for real, and it cannot test-run a script no team uses.
+- Every agent of a team runs the saved scripts enabled on its team: `scripts_list`, then `script_run` (and
+  `script_result` for a run that was still going). An agent never runs a script as another team.
 - The Manager proposes a script with `script_propose`: a name, what it would do, the repeated work it replaces, what
   should start it, and optionally draft files. One open proposal at a time. Nothing is made or run until the person
-  makes it and saves it. A proposal the person declined is not made again.
+  makes it and saves it; the new script is then enabled on the Manager's team. When a script of that name exists and
+  is not enabled on the team (`scripts_list` names them for the Manager), the proposal is that the person enable it
+  there. A proposal the person declined is not made again.
 
 ## How a script is laid out
 
@@ -185,3 +215,18 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
   run waits for the person's approval first)".
 - A Test run sends no tell and makes no changing integration call, but what the script itself writes to files is
   written for real.
+
+## A paused Debug run
+
+- The person sets breakpoints in the editor and starts a Debug run with Debug on the Scripts page. Only that run
+  stops at them; no other run does, and a `debugger` statement does nothing outside a Debug run.
+- `script_paused { script, team }` reads the script's breakpoints and, while its Debug run is paused, where and why
+  (a breakpoint, a step, an uncaught error at the throw), the call stack and the variables of the script's own
+  innermost frame. `frame` picks another frame; `open` opens one object a level.
+- It only reads. The person continues, steps and stops the run. Say what the values show and what to change; do
+  not ask for a tool that steps.
+- A run paused on an uncaught error shows the values as they were when it was thrown. It fails when the person
+  continues.
+- "this Debug run cannot hold breakpoints: ...": the Node.js on the computer has no built-in inspector; the
+  person installs a current Node.js.
+- "it was paused for 30 minutes with nothing done": a Debug run left at a breakpoint was stopped.

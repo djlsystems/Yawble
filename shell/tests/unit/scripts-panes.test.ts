@@ -14,14 +14,14 @@ import type { TeamSummary, YawbleApi } from '../../src/shared/api';
 // the handle in the gap beside each (the Teams list's TileGrip), stepped with the arrow keys, put back by a double-click,
 // kept for the next visit, and never so wide that the editor has less than its minimum. A fake core only.
 const teams = [{ id: 3, name: 'Photos' }] as TeamSummary[];
-const script = { id: 9, teamId: 3, team: 'Photos', key: 'logger', name: 'Logger', description: '', memberId: 21, member: 'Logger', saved: true, running: false, lastRun: null };
+const script = { id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }], saved: true, running: false, lastRun: null };
 
 function api(): YawbleApi {
   return {
     call: async (method: string) => {
       switch (method) {
         case 'scripts.list': return [script];
-        case 'scripts.get': return { ...script, unsaved: false, settings: {}, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] }, files: [{ path: 'main.js', size: 3, folder: false }] };
+        case 'scripts.get': return { ...script, unsaved: false, use: { ...script.teams[0]!, settings: {}, ranLive: true }, manifest: { name: 'Logger', description: '', main: 'main.js', settings: [] }, files: [{ path: 'main.js', size: 3, folder: false }] };
         case 'scripts.read': return { text: 'x\n', hash: 'h1' };
         case 'scripts.runs': return [];
         case 'scripts.proposals': return [];
@@ -58,7 +58,7 @@ describe('the Scripts designer\'s pane widths', () => {
     const files = w.get('[data-test=script-files-handle-w]');
     const code = w.get('[data-test=script-code-pane-handle-w]');
     expect(files.attributes('aria-label')).toBe('Resize the files list: width');
-    expect(code.attributes('aria-label')).toBe('Resize the code concierge: width');
+    expect(code.attributes('aria-label')).toBe('Resize the Concierge pane: width');
     expect(files.attributes('title')).toBe('Drag to resize the files list · double-click to reset');
     expect(files.attributes('aria-valuemin')).toBe(String(FILES_MIN_W));
     expect(code.attributes('aria-valuemax')).toBe(String(CODE_MAX_W));
@@ -135,9 +135,9 @@ describe('the Scripts designer\'s pane widths', () => {
     // The code concierge gives way first, then the files list.
     expect(renderedPanes.value.code).toBe(1000 - EDITOR_MIN_W - 400 - 2 * PANE_GAP);
     expect(renderedPanes.value.files).toBe(400);
-    paneRowWidth.value = 700;
+    paneRowWidth.value = 450;
     expect(renderedPanes.value.code).toBe(CODE_MIN_W);
-    expect(renderedPanes.value.files).toBe(Math.max(FILES_MIN_W, 700 - EDITOR_MIN_W - CODE_MIN_W - 2 * PANE_GAP));
+    expect(renderedPanes.value.files).toBe(Math.max(FILES_MIN_W, 450 - EDITOR_MIN_W - CODE_MIN_W - 2 * PANE_GAP));
     // What was chosen is still there for a wider window.
     expect(scriptPanes.value).toEqual({ files: 400, code: 700 });
     paneRowWidth.value = 1000;
@@ -147,7 +147,7 @@ describe('the Scripts designer\'s pane widths', () => {
     // Without the code concierge the files list has its room.
     codePaneShown.value = false;
     setScriptPane('files', 2000);
-    expect(scriptPanes.value.files).toBe(FILES_MAX_W);
+    expect(scriptPanes.value.files).toBe(1000 - EDITOR_MIN_W - PANE_GAP);
   });
 
   it('with the code concierge hidden there are two columns and one handle', async () => {

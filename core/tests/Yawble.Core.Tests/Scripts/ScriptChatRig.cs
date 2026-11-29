@@ -17,7 +17,7 @@ namespace Yawble.Core.Tests.Scripts;
 /// The real pieces behind the Concierge's and a paired program's script tools, with fakes only at the edges: a temporary
 /// database, a real bus that is never started (so no trigger fires), the real scripts.* calls (ScriptsRpc), the real
 /// script folders on a local git, and a script runner whose launcher is a fake (no Node.js, no sandbox).
-/// Teams Photos (agent Dev) and Ops. The team has the integration "Support Inbox" and no other.
+/// Teams Photos (agent Dev) and Ops. Each team has the integration "Support Inbox" and no other.
 /// </summary>
 internal sealed class ScriptChatRig : IAsyncDisposable
 {
@@ -47,6 +47,7 @@ internal sealed class ScriptChatRig : IAsyncDisposable
         await r.Bus.AddMemberAsync(r.Photos, "Dev", "claude", Ct);
         r.Ops = await r.Bus.CreateTeamAsync("Ops", ct: Ct);
         r.Store = new ScriptStore(r.Db.ConnectionString);
+        ScriptTestKit.OffsetUseIds(r.Db);
         r.Folders = new ScriptFolders(Path.Combine(r.Db.Dir, "scripts"), new HostGit(Path.Combine(r.Db.Dir, "gitconfig-empty")));
         r.Runner = new ScriptRunner(r.Store, r.Folders, r.Launcher, new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(r.Db.Dir, "exports"));
         r.Bus.ScriptMembers = r.Runner;
@@ -85,9 +86,12 @@ internal sealed class ScriptChatRig : IAsyncDisposable
     {
         var made = await Rpc.DispatchAsync("scripts.create", new JsonObject { ["teamId"] = team ?? Photos, ["name"] = name, ["description"] = "Sorts new photos." }, Ct);
         var script = Store.Get(made!["id"]!.GetValue<long>())!;
-        Folders.Write(script.TeamId, script.Key, "main.js", main);
+        Folders.Write(script.Key, "main.js", main);
         return script;
     }
+
+    /// <summary>A team's use of the script (Photos' unless another team is given): its member, setting values and limits.</summary>
+    public ScriptUse Use(ScriptRow script, long? team = null) => Store.UseOf(script.Id, team ?? Photos)!;
 
     /// <summary>The person's own Save at the window.</summary>
     public async Task<ScriptRow> SavedScript(string name = "Sorter")
@@ -100,9 +104,9 @@ internal sealed class ScriptChatRig : IAsyncDisposable
 
     /// <summary>The script's saved versions, newest first: who saved each and from where.</summary>
     public async Task<List<(string Kind, string Who)>> History(ScriptRow script) =>
-        [.. (await Folders.HistoryAsync(script.TeamId, script.Key, 20, Ct)).Select(v => (v.SaverKind, v.Who))];
+        [.. (await Folders.HistoryAsync(script.Key, 20, Ct)).Select(v => (v.SaverKind, v.Who))];
 
-    public string Read(ScriptRow script, string path) => Folders.Read(script.TeamId, script.Key, path);
+    public string Read(ScriptRow script, string path) => Folders.Read(script.Key, path);
 
     public async ValueTask DisposeAsync()
     {

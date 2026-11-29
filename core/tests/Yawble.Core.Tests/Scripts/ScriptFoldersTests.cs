@@ -26,77 +26,77 @@ public sealed class ScriptFoldersTests : IDisposable
     }
 
     private Task New(string key = "logger") =>
-        _folders.CreateAsync(Team, key, ScriptManifest.New("Logger", "Logs."), "import { log } from 'yawble';\nlog('hi');\n", Ct);
+        _folders.CreateAsync(key, ScriptManifest.New("Logger", "Logs."), "import { log } from 'yawble';\nlog('hi');\n", Ct);
 
     [Fact]
     public async Task ANewScript_HasItsManifestAndMainAsUnsavedFiles()
     {
         await New();
-        Assert.True(_folders.Exists(Team, "logger"));
-        Assert.Equal(["main.js", "script.json"], _folders.Files(Team, "logger").Select(f => f.Path));
-        Assert.Equal("Logger", ScriptManifest.Parse(_folders.Read(Team, "logger", "script.json")).Name);
-        Assert.True(await _folders.HasUnsavedAsync(Team, "logger", Ct));
-        Assert.Empty(await _folders.HistoryAsync(Team, "logger", 10, Ct));
+        Assert.True(_folders.Exists("logger"));
+        Assert.Equal(["main.js", "script.json"], _folders.Files("logger").Select(f => f.Path));
+        Assert.Equal("Logger", ScriptManifest.Parse(_folders.Read("logger", "script.json")).Name);
+        Assert.True(await _folders.HasUnsavedAsync("logger", Ct));
+        Assert.Empty(await _folders.HistoryAsync("logger", 10, Ct));
         await Assert.ThrowsAsync<ScriptProblem>(() => New());
-        Assert.Throws<ScriptProblem>(() => _folders.FolderOf(Team, "Bad Key"));
+        Assert.Throws<ScriptProblem>(() => _folders.FolderOf("Bad Key"));
     }
 
     [Fact]
     public async Task Save_RecordsTheSaver_AndHistoryListsNewestFirst()
     {
         await New();
-        var first = await _folders.SaveAsync(Team, "logger", new ScriptSaver("person", "at this computer"), Ct);
-        Assert.False(await _folders.HasUnsavedAsync(Team, "logger", Ct));
-        Assert.Equal(first, await _folders.SaveAsync(Team, "logger", new ScriptSaver("person", "at this computer"), Ct)); // nothing changed
+        var first = await _folders.SaveAsync("logger", new ScriptSaver("person", "at this computer"), Ct);
+        Assert.False(await _folders.HasUnsavedAsync("logger", Ct));
+        Assert.Equal(first, await _folders.SaveAsync("logger", new ScriptSaver("person", "at this computer"), Ct)); // nothing changed
 
-        _folders.Write(Team, "logger", "main.js", "// changed\n");
-        _folders.Write(Team, "logger", "lib/pipes.js", "export const pipes = [];\n");
-        Assert.True(await _folders.HasUnsavedAsync(Team, "logger", Ct));
-        var second = await _folders.SaveAsync(Team, "logger", new ScriptSaver("cloud", "dana@example.test"), Ct);
+        _folders.Write("logger", "main.js", "// changed\n");
+        _folders.Write("logger", "lib/pipes.js", "export const pipes = [];\n");
+        Assert.True(await _folders.HasUnsavedAsync("logger", Ct));
+        var second = await _folders.SaveAsync("logger", new ScriptSaver("cloud", "dana@example.test"), Ct);
         Assert.NotEqual(first, second);
 
-        var history = await _folders.HistoryAsync(Team, "logger", 10, Ct);
+        var history = await _folders.HistoryAsync("logger", 10, Ct);
         Assert.Equal([second, first], history.Select(v => v.Commit));
         Assert.Equal(("cloud", "dana@example.test", "lib/pipes.js, main.js changed"), (history[0].SaverKind, history[0].Who, history[0].Summary));
         Assert.Equal(("person", "at this computer", "Created"), (history[1].SaverKind, history[1].Who, history[1].Summary));
-        await Assert.ThrowsAsync<ArgumentException>(() => _folders.SaveAsync(Team, "logger", new ScriptSaver("agent", "x"), Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => _folders.SaveAsync("logger", new ScriptSaver("agent", "x"), Ct));
     }
 
     [Fact]
     public async Task Restore_PutsTheWorkingFilesBack_AndSavesNothing()
     {
         await New();
-        var first = await _folders.SaveAsync(Team, "logger", new ScriptSaver("person", "p"), Ct);
-        _folders.Write(Team, "logger", "main.js", "// second\n");
-        _folders.Write(Team, "logger", "extra.js", "export {};\n");
-        var second = await _folders.SaveAsync(Team, "logger", new ScriptSaver("person", "p"), Ct);
+        var first = await _folders.SaveAsync("logger", new ScriptSaver("person", "p"), Ct);
+        _folders.Write("logger", "main.js", "// second\n");
+        _folders.Write("logger", "extra.js", "export {};\n");
+        var second = await _folders.SaveAsync("logger", new ScriptSaver("person", "p"), Ct);
 
-        await _folders.RestoreAsync(Team, "logger", first, Ct);
-        Assert.Contains("log('hi')", _folders.Read(Team, "logger", "main.js"));
-        Assert.DoesNotContain(_folders.Files(Team, "logger"), f => f.Path == "extra.js");
-        Assert.True(await _folders.HasUnsavedAsync(Team, "logger", Ct));
-        Assert.Equal(second, (await _folders.HistoryAsync(Team, "logger", 1, Ct))[0].Commit);
-        await Assert.ThrowsAsync<ScriptProblem>(() => _folders.RestoreAsync(Team, "logger", "not-a-commit", Ct));
-        await Assert.ThrowsAsync<ScriptProblem>(() => _folders.RestoreAsync(Team, "logger", "deadbeefdeadbeef", Ct));
+        await _folders.RestoreAsync("logger", first, Ct);
+        Assert.Contains("log('hi')", _folders.Read("logger", "main.js"));
+        Assert.DoesNotContain(_folders.Files("logger"), f => f.Path == "extra.js");
+        Assert.True(await _folders.HasUnsavedAsync("logger", Ct));
+        Assert.Equal(second, (await _folders.HistoryAsync("logger", 1, Ct))[0].Commit);
+        await Assert.ThrowsAsync<ScriptProblem>(() => _folders.RestoreAsync("logger", "not-a-commit", Ct));
+        await Assert.ThrowsAsync<ScriptProblem>(() => _folders.RestoreAsync("logger", "deadbeefdeadbeef", Ct));
     }
 
     [Fact]
     public async Task Export_OfASavedVersionLeavesOutUnsavedEdits_AndOfTheWorkingFilesHasThem()
     {
         await New();
-        var saved = await _folders.SaveAsync(Team, "logger", new ScriptSaver("person", "p"), Ct);
-        _folders.Write(Team, "logger", "main.js", "// unsaved\n");
-        _folders.Write(Team, "logger", "lib/new.js", "export {};\n");
+        var saved = await _folders.SaveAsync("logger", new ScriptSaver("person", "p"), Ct);
+        _folders.Write("logger", "main.js", "// unsaved\n");
+        _folders.Write("logger", "lib/new.js", "export {};\n");
 
         var a = Path.Combine(_dir, "export-saved");
-        await _folders.ExportAsync(Team, "logger", saved, a, Ct);
+        await _folders.ExportAsync("logger", saved, a, Ct);
         Assert.Contains("log('hi')", File.ReadAllText(Path.Combine(a, "main.js")));
         Assert.False(File.Exists(Path.Combine(a, "lib", "new.js")));
         Assert.False(Directory.Exists(Path.Combine(a, ".git")));
         Assert.Equal(["main.js", "script.json"], Directory.GetFiles(a).Select(Path.GetFileName).Order());
 
         var b = Path.Combine(_dir, "export-working");
-        await _folders.ExportAsync(Team, "logger", null, b, Ct);
+        await _folders.ExportAsync("logger", null, b, Ct);
         Assert.Equal("// unsaved\n", File.ReadAllText(Path.Combine(b, "main.js")));
         Assert.True(File.Exists(Path.Combine(b, "lib", "new.js")));
         Assert.False(Directory.Exists(Path.Combine(b, ".git")));
@@ -105,7 +105,7 @@ public sealed class ScriptFoldersTests : IDisposable
     /// <summary>A script of nested folders: <paramref name="folders"/> folders two deep, and a file in every <paramref name="fileEvery"/>th one.</summary>
     private List<string> Nested(int folders, int fileEvery, string key = "logger")
     {
-        var root = _folders.FolderOf(Team, key);
+        var root = _folders.FolderOf(key);
         var files = new List<string>();
         for (var i = 0; i < folders; i++)
         {
@@ -125,14 +125,14 @@ public sealed class ScriptFoldersTests : IDisposable
         // 1,300 folders and 260 files in them: every file sits deeper than the first thousand entries reach.
         var files = Nested(folders: 1300, fileEvery: 5);
 
-        var listed = _folders.Files(Team, "logger");
+        var listed = _folders.Files("logger");
         Assert.Equal(1300 + 26 + 1, listed.Count(f => f.Folder));
         Assert.Equal([.. files.Append("main.js").Append("script.json").Order(StringComparer.Ordinal)], listed.Where(f => !f.Folder).Select(f => f.Path).Order(StringComparer.Ordinal));
 
         var run = Path.Combine(_dir, "export-working");
-        await _folders.ExportAsync(Team, "logger", null, run, Ct);
+        await _folders.ExportAsync("logger", null, run, Ct);
         var copy = Path.Combine(_dir, "copy");
-        _folders.CopyWorkingFiles(Team, "logger", copy);
+        _folders.CopyWorkingFiles("logger", copy);
         foreach (var to in new[] { run, copy })
         {
             Assert.Equal(files.Count + 2, Directory.GetFiles(to, "*", SearchOption.AllDirectories).Length);
@@ -142,13 +142,13 @@ public sealed class ScriptFoldersTests : IDisposable
         }
 
         // The saved version holds every file too, and the 500-file limit counts the files past the first thousand entries.
-        var saved = await _folders.SaveAsync(Team, "logger", new ScriptSaver("person", "p"), Ct);
+        var saved = await _folders.SaveAsync("logger", new ScriptSaver("person", "p"), Ct);
         var version = Path.Combine(_dir, "export-saved");
-        await _folders.ExportAsync(Team, "logger", saved, version, Ct);
+        await _folders.ExportAsync("logger", saved, version, Ct);
         Assert.Equal(files.Count + 2, Directory.GetFiles(version, "*", SearchOption.AllDirectories).Length);
-        Directory.CreateDirectory(Path.Combine(_folders.FolderOf(Team, "logger"), "more"));
-        for (var i = files.Count + 2; i < ScriptFolders.MaxFiles; i++) File.WriteAllText(Path.Combine(_folders.FolderOf(Team, "logger"), "more", $"f{i}.js"), "");
-        Assert.Contains("at most 500 files", Assert.Throws<ScriptProblem>(() => _folders.Write(Team, "logger", "one-too-many.js", "")).Message);
+        Directory.CreateDirectory(Path.Combine(_folders.FolderOf("logger"), "more"));
+        for (var i = files.Count + 2; i < ScriptFolders.MaxFiles; i++) File.WriteAllText(Path.Combine(_folders.FolderOf("logger"), "more", $"f{i}.js"), "");
+        Assert.Contains("at most 500 files", Assert.Throws<ScriptProblem>(() => _folders.Write("logger", "one-too-many.js", "")).Message);
     }
 
     [Fact]
@@ -160,19 +160,19 @@ public sealed class ScriptFoldersTests : IDisposable
         var limited = new ScriptFolders(Path.Combine(_dir, "scripts"), new HostGit(Path.Combine(_dir, "gitconfig-empty"))) { EntryLimit = 1200 };
         await New();
         Nested(folders: 1172, fileEvery: 5000);
-        Assert.Equal(1200, limited.Files(Team, "logger").Count); // at the limit: listed whole
+        Assert.Equal(1200, limited.Files("logger").Count); // at the limit: listed whole
         Nested(folders: 1173, fileEvery: 5000);
 
-        var listing = Assert.Throws<ScriptProblem>(() => limited.Files(Team, "logger"));
+        var listing = Assert.Throws<ScriptProblem>(() => limited.Files("logger"));
         Assert.Contains("holds more than 1,200 files and folders", listing.Message);
 
         var run = Path.Combine(_dir, "export-working");
-        Assert.Equal(listing.Message, (await Assert.ThrowsAsync<ScriptProblem>(() => limited.ExportAsync(Team, "logger", null, run, Ct))).Message);
+        Assert.Equal(listing.Message, (await Assert.ThrowsAsync<ScriptProblem>(() => limited.ExportAsync("logger", null, run, Ct))).Message);
         Assert.False(Directory.Exists(run));
         var copy = Path.Combine(_dir, "copy");
         Directory.CreateDirectory(copy);
         File.WriteAllText(Path.Combine(copy, "kept.txt"), "kept");
-        Assert.Throws<ScriptProblem>(() => limited.CopyWorkingFiles(Team, "logger", copy));
+        Assert.Throws<ScriptProblem>(() => limited.CopyWorkingFiles("logger", copy));
         Assert.Equal(["kept.txt"], Directory.GetFileSystemEntries(copy).Select(Path.GetFileName));
     }
 
@@ -181,17 +181,17 @@ public sealed class ScriptFoldersTests : IDisposable
     {
         await New();
         foreach (var bad in new[] { "", " ", "../x.js", "a/../../x.js", "/etc/x", "C:/x.js", @"a\b.js", ".git/config", "lib/.GIT/x", "a/./b.js", "name.", "a\0b" })
-            Assert.Throws<ScriptProblem>(() => _folders.Write(Team, "logger", bad, "x"));
-        Assert.Throws<ScriptProblem>(() => _folders.Read(Team, "logger", "../../gitconfig-empty"));
-        Assert.Throws<ScriptProblem>(() => _folders.Read(Team, "logger", "missing.js"));
+            Assert.Throws<ScriptProblem>(() => _folders.Write("logger", bad, "x"));
+        Assert.Throws<ScriptProblem>(() => _folders.Read("logger", "../../gitconfig-empty"));
+        Assert.Throws<ScriptProblem>(() => _folders.Read("logger", "missing.js"));
 
-        var linked = Path.Combine(_folders.FolderOf(Team, "logger"), "linked");
+        var linked = Path.Combine(_folders.FolderOf("logger"), "linked");
         Directory.CreateDirectory(linked);
         PathLinks.SeenAsLink.Value = p => string.Equals(p, linked, StringComparison.OrdinalIgnoreCase);
         try
         {
-            Assert.Throws<ScriptProblem>(() => _folders.Write(Team, "logger", "linked/x.js", "x"));
-            Assert.DoesNotContain(_folders.Files(Team, "logger"), f => f.Path.StartsWith("linked"));
+            Assert.Throws<ScriptProblem>(() => _folders.Write("logger", "linked/x.js", "x"));
+            Assert.DoesNotContain(_folders.Files("logger"), f => f.Path.StartsWith("linked"));
         }
         finally { PathLinks.SeenAsLink.Value = null; }
     }
@@ -200,15 +200,15 @@ public sealed class ScriptFoldersTests : IDisposable
     public async Task FilesCanBeRenamedAndDeleted_AndAFileOver1MbIsRefused()
     {
         await New();
-        _folders.Write(Team, "logger", "a.js", "1");
-        _folders.Rename(Team, "logger", "a.js", "lib/b.js");
-        Assert.Equal("1", _folders.Read(Team, "logger", "lib/b.js"));
-        Assert.Throws<ScriptProblem>(() => _folders.Rename(Team, "logger", "main.js", "lib/b.js"));
-        _folders.DeleteFile(Team, "logger", "lib");
-        Assert.Equal(["main.js", "script.json"], _folders.Files(Team, "logger").Select(f => f.Path));
-        Assert.Throws<ScriptProblem>(() => _folders.Write(Team, "logger", "big.js", new string('x', ScriptFolders.MaxFileBytes + 1)));
-        _folders.Delete(Team, "logger");
-        Assert.False(_folders.Exists(Team, "logger"));
+        _folders.Write("logger", "a.js", "1");
+        _folders.Rename("logger", "a.js", "lib/b.js");
+        Assert.Equal("1", _folders.Read("logger", "lib/b.js"));
+        Assert.Throws<ScriptProblem>(() => _folders.Rename("logger", "main.js", "lib/b.js"));
+        _folders.DeleteFile("logger", "lib");
+        Assert.Equal(["main.js", "script.json"], _folders.Files("logger").Select(f => f.Path));
+        Assert.Throws<ScriptProblem>(() => _folders.Write("logger", "big.js", new string('x', ScriptFolders.MaxFileBytes + 1)));
+        _folders.Delete("logger");
+        Assert.False(_folders.Exists("logger"));
     }
 
     [Fact]
@@ -221,21 +221,21 @@ public sealed class ScriptFoldersTests : IDisposable
     public async Task Check_NamesTheFileAndLineOfASyntaxError_AMissingMain_AndAnIntegrationTheTeamLacks()
     {
         await New();
-        var folder = _folders.FolderOf(Team, "logger");
+        var folder = _folders.FolderOf("logger");
         Assert.Empty(ScriptChecks.Check(folder, "ops", _ => true));
 
-        _folders.Write(Team, "logger", "lib/pipes.js", "export const a = 1;\nconst = 2;\n");
+        _folders.Write("logger", "lib/pipes.js", "export const a = 1;\nconst = 2;\n");
         var syntax = Assert.Single(ScriptChecks.Check(folder, "ops", _ => true));
         Assert.Equal(("lib/pipes.js", 2), (syntax.File, syntax.Line));
         Assert.StartsWith("lib/pipes.js:2 ", syntax.Message);
-        _folders.DeleteFile(Team, "logger", "lib");
+        _folders.DeleteFile("logger", "lib");
 
         var manifest = ScriptManifest.New("Logger", "") with { Main = "start.js", Integrations = ["Texting", "Support Inbox"] };
-        _folders.Write(Team, "logger", "script.json", manifest.ToJson());
+        _folders.Write("logger", "script.json", manifest.ToJson());
         var problems = ScriptChecks.Check(folder, "ops", name => name == "Support Inbox");
         Assert.Equal(["the main file start.js is not there", "ops has no integration 'Texting'"], problems.Select(p => p.Message));
 
-        _folders.Write(Team, "logger", "script.json", "{ not json");
+        _folders.Write("logger", "script.json", "{ not json");
         Assert.Contains("not valid JSON", Assert.Single(ScriptChecks.Check(folder, "ops", _ => true)).Message);
         File.Delete(Path.Combine(folder, "script.json"));
         Assert.Equal("the script has no script.json", Assert.Single(ScriptChecks.Check(folder, "ops", _ => true)).Message);

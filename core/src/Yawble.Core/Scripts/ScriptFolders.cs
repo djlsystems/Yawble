@@ -20,7 +20,7 @@ public sealed record ScriptSaver(string Kind, string Who)
 public sealed record ScriptVersion(string Commit, string At, string SaverKind, string Who, string Summary);
 
 /// <summary>
-/// The scripts on disk: <c>&lt;root&gt;/&lt;team id&gt;/&lt;key&gt;/</c>, each a git repository the app alone makes and uses (no
+/// The scripts on disk: <c>&lt;root&gt;/&lt;key&gt;/</c>, each a git repository the app alone makes and uses (no
 /// remote). The working files are what the designer edits; a Save is a commit, and the last one is what triggers, tells
 /// and agents run. Paths from outside are relative to the script's folder, never leave it, never name its .git folder,
 /// and never go through a link.
@@ -52,19 +52,30 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         return key.Length == 0 ? "script" : key;
     }
 
-    public string FolderOf(long teamId, string key)
+    /// <summary>
+    /// Where a script's files are when that is not the folder of its key: the place, relative to the scripts' folder,
+    /// of a script whose folder the app could not move at its start (<see cref="ScriptFolderMove"/>); null for every other.
+    /// </summary>
+    public Func<string, string?>? Elsewhere { get; set; }
+
+    private string PlaceOf(string key)
     {
         if (!IsKey(key)) throw new ScriptProblem($"'{key}' is not a script id (lowercase letters, digits and hyphens)");
-        return Path.Combine(root, teamId.ToString(CultureInfo.InvariantCulture), key);
+        return Elsewhere?.Invoke(key) is { Length: > 0 } place ? place.Replace('/', Path.DirectorySeparatorChar) : key;
     }
 
-    public bool Exists(long teamId, string key) => Directory.Exists(Path.Combine(FolderOf(teamId, key), ".git"));
+    public string FolderOf(string key) => Path.Combine(root, PlaceOf(key));
+
+    /// <summary>The scripts' folder.</summary>
+    public string Root => root;
+
+    public bool Exists(string key) => Directory.Exists(Path.Combine(FolderOf(key), ".git"));
 
     /// <summary>Makes the folder with script.json and the main file as unsaved working files.</summary>
-    public async Task CreateAsync(long teamId, string key, ScriptManifest manifest, string mainSource, CancellationToken ct)
+    public async Task CreateAsync(string key, ScriptManifest manifest, string mainSource, CancellationToken ct)
     {
-        var folder = FolderOf(teamId, key);
-        if (Directory.Exists(folder)) throw new ScriptProblem($"there is already a script '{key}' in this team");
+        var folder = FolderOf(key);
+        if (Directory.Exists(folder)) throw new ScriptProblem($"there is already a script '{key}'");
         Directory.CreateDirectory(folder);
         await Git(folder, ct, "init", "-q");
         await Git(folder, ct, "config", "core.autocrlf", "false");
@@ -77,9 +88,9 @@ public sealed partial class ScriptFolders(string root, HostGit git)
     /// .git and without links. Throws <see cref="ScriptProblem"/> for a folder that holds more than <see cref="MaxEntries"/>:
     /// a part of a script is never given as the whole.
     /// </summary>
-    public IReadOnlyList<ScriptFile> Files(long teamId, string key)
+    public IReadOnlyList<ScriptFile> Files(string key)
     {
-        var folder = FolderOf(teamId, key);
+        var folder = FolderOf(key);
         var list = new List<ScriptFile>();
         void Add(ScriptFile entry)
         {
@@ -105,100 +116,101 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         return list;
     }
 
-    public string Read(long teamId, string key, string path)
+    public string Read(string key, string path)
     {
-        var full = Resolve(teamId, key, path);
+        var full = Resolve(key, path);
         if (!File.Exists(full)) throw new ScriptProblem($"there is no file {path}", path);
         if (new FileInfo(full).Length > MaxFileBytes) throw new ScriptProblem($"{path} is larger than 1 MB", path);
         return File.ReadAllText(full);
     }
 
     /// <summary>
-    /// A working file changed: (team, script key, path, the file's <see cref="Hash"/> now). The path and the hash are null
+    /// A working file changed: (script key, path, the file's <see cref="Hash"/> now). The path and the hash are null
     /// when more than one file's content may have changed (a rename, a delete, a new folder, a restore, an undo).
     /// </summary>
-    public event Action<long, string, string?, string?>? WorkingFilesChanged;
+    public event Action<string, string?, string?>? WorkingFilesChanged;
 
     private readonly Lock _writing = new();
 
     private static string HashOf(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
 
     /// <summary>What names a working file's content as it is now (the SHA-256 of its bytes); "" when there is no such file.</summary>
-    public string Hash(long teamId, string key, string path)
+    public string Hash(string key, string path)
     {
-        var full = Resolve(teamId, key, path);
+        var full = Resolve(key, path);
         return File.Exists(full) ? HashOf(File.ReadAllBytes(full)) : "";
     }
 
     /// <summary>A file's text as <see cref="Read"/> gives it, with its <see cref="Hash"/>.</summary>
-    public (string Text, string Hash) ReadWithHash(long teamId, string key, string path)
+    public (string Text, string Hash) ReadWithHash(string key, string path)
     {
-        lock (_writing) return (Read(teamId, key, path), Hash(teamId, key, path));
+        lock (_writing) return (Read(key, path), Hash(key, path));
     }
 
-    public void Write(long teamId, string key, string path, string text) => WriteBytes(teamId, key, path, new System.Text.UTF8Encoding(false).GetBytes(text));
+    public void Write(string key, string path, string text) => WriteBytes(key, path, new System.Text.UTF8Encoding(false).GetBytes(text));
 
     /// <summary>
     /// Writes a file only when it is still as its reader last saw it: <paramref name="baseHash"/> is the <see cref="Hash"/>
     /// the reader holds ("" for a file that was not there). False, and nothing written, when the file changed since;
     /// <paramref name="hash"/> is the file's hash afterwards either way.
     /// </summary>
-    public bool WriteUnchanged(long teamId, string key, string path, string text, string baseHash, out string hash)
+    public bool WriteUnchanged(string key, string path, string text, string baseHash, out string hash)
     {
         lock (_writing)
         {
-            hash = Hash(teamId, key, path);
+            hash = Hash(key, path);
             if (!string.Equals(hash, baseHash, StringComparison.OrdinalIgnoreCase)) return false;
             var content = new System.Text.UTF8Encoding(false).GetBytes(text);
-            WriteBytes(teamId, key, path, content);
+            WriteBytes(key, path, content);
             hash = HashOf(content);
             return true;
         }
     }
 
     /// <summary>Writes a file's content as it is (a file that is not text too), under the same rules as <see cref="Write"/>.</summary>
-    public void WriteBytes(long teamId, string key, string path, byte[] content)
+    public void WriteBytes(string key, string path, byte[] content)
     {
-        var full = Resolve(teamId, key, path);
+        var full = Resolve(key, path);
         if (content.Length > MaxFileBytes) throw new ScriptProblem($"{path} would be larger than 1 MB", path);
-        if (!File.Exists(full) && Files(teamId, key).Count(f => !f.Folder) >= MaxFiles) throw new ScriptProblem($"a script holds at most {MaxFiles} files");
+        if (!File.Exists(full) && Files(key).Count(f => !f.Folder) >= MaxFiles) throw new ScriptProblem($"a script holds at most {MaxFiles} files");
         if (Directory.Exists(full)) throw new ScriptProblem($"{path} is a folder", path);
         lock (_writing)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             File.WriteAllBytes(full, content);
         }
-        WorkingFilesChanged?.Invoke(teamId, key, path, HashOf(content));
+        WorkingFilesChanged?.Invoke(key, path, HashOf(content));
     }
 
     /// <summary>
     /// Where the app keeps what belongs to a script's code concierge (the working files as they were before a turn):
     /// beside the scripts, never inside a script's folder, so none of it is a file or a version of the script.
     /// </summary>
-    public string CodeFolderOf(long teamId, string key)
+    public const string CodeFolder = ".code";
+
+    public string CodeFolderOf(string key)
     {
-        FolderOf(teamId, key);
-        return Path.Combine(root, ".code", teamId.ToString(CultureInfo.InvariantCulture), key);
+        return Path.Combine(root, CodeFolder, PlaceOf(key));
     }
 
     /// <summary>
     /// Copies every working file and folder into <paramref name="to"/> (emptied first): no .git, no links. A folder over
     /// <see cref="MaxEntries"/> is refused (<see cref="ScriptProblem"/>) before anything is copied.
     /// </summary>
-    public void CopyWorkingFiles(long teamId, string key, string to)
+    public void CopyWorkingFiles(string key, string to)
     {
-        Files(teamId, key);
+        Files(key);
         ScriptWorkingCopy.Empty(to);
-        ScriptWorkingCopy.CopyTree(FolderOf(teamId, key), to);
+        ScriptWorkingCopy.CopyTree(FolderOf(key), to);
     }
 
     /// <summary>
     /// Puts the working files back exactly as <paramref name="from"/> holds them (a copy <see cref="CopyWorkingFiles"/>
     /// made): what is there is removed, the saved versions stay. Nothing is saved.
     /// </summary>
-    public void PutBackWorkingFiles(long teamId, string key, string from)
+    public void PutBackWorkingFiles(string key, string from)
     {
-        var folder = FolderOf(teamId, key);
+        var folder = FolderOf(key);
         if (!Directory.Exists(from)) throw new ScriptProblem("the earlier files are not kept any more");
         foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
         {
@@ -208,49 +220,49 @@ public sealed partial class ScriptFolders(string root, HostGit git)
             else File.Delete(entry);
         }
         ScriptWorkingCopy.CopyTree(from, folder);
-        WorkingFilesChanged?.Invoke(teamId, key, null, null);
+        WorkingFilesChanged?.Invoke(key, null, null);
     }
 
-    public void MakeFolder(long teamId, string key, string path)
+    public void MakeFolder(string key, string path)
     {
-        Directory.CreateDirectory(Resolve(teamId, key, path));
-        WorkingFilesChanged?.Invoke(teamId, key, null, null);
+        Directory.CreateDirectory(Resolve(key, path));
+        WorkingFilesChanged?.Invoke(key, null, null);
     }
 
-    public void Rename(long teamId, string key, string path, string to)
+    public void Rename(string key, string path, string to)
     {
-        var from = Resolve(teamId, key, path);
-        var target = Resolve(teamId, key, to);
+        var from = Resolve(key, path);
+        var target = Resolve(key, to);
         if (File.Exists(target) || Directory.Exists(target)) throw new ScriptProblem($"there is already a {to}", to);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         if (File.Exists(from)) File.Move(from, target);
         else if (Directory.Exists(from)) Directory.Move(from, target);
         else throw new ScriptProblem($"there is no {path}", path);
-        WorkingFilesChanged?.Invoke(teamId, key, null, null);
+        WorkingFilesChanged?.Invoke(key, null, null);
     }
 
-    public void DeleteFile(long teamId, string key, string path)
+    public void DeleteFile(string key, string path)
     {
-        var full = Resolve(teamId, key, path);
+        var full = Resolve(key, path);
         if (File.Exists(full)) File.Delete(full);
         else if (Directory.Exists(full)) Directory.Delete(full, recursive: true);
         else return;
-        WorkingFilesChanged?.Invoke(teamId, key, null, null);
+        WorkingFilesChanged?.Invoke(key, null, null);
     }
 
     /// <summary>Whether the working files differ from the last saved version (true before the first Save).</summary>
-    public async Task<bool> HasUnsavedAsync(long teamId, string key, CancellationToken ct)
+    public async Task<bool> HasUnsavedAsync(string key, CancellationToken ct)
     {
-        var folder = FolderOf(teamId, key);
+        var folder = FolderOf(key);
         if (await HeadAsync(folder, ct) is null) return true;
         return (await Git(folder, ct, "status", "--porcelain")).Stdout.Trim().Length > 0;
     }
 
     /// <summary>Saves the working files as a version and returns its commit. With nothing changed, the last version's commit.</summary>
-    public async Task<string> SaveAsync(long teamId, string key, ScriptSaver saver, CancellationToken ct)
+    public async Task<string> SaveAsync(string key, ScriptSaver saver, CancellationToken ct)
     {
         if (!ScriptSaver.Kinds.Contains(saver.Kind)) throw new ArgumentException($"'{saver.Kind}' is not a kind of saver");
-        var folder = FolderOf(teamId, key);
+        var folder = FolderOf(key);
         await Git(folder, ct, "add", "-A");
         var head = await HeadAsync(folder, ct);
         var changed = (await Git(folder, ct, "diff", "--cached", "--name-only")).Stdout
@@ -263,9 +275,9 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         return await HeadAsync(folder, ct) ?? throw new GitException("the save made no version");
     }
 
-    public async Task<IReadOnlyList<ScriptVersion>> HistoryAsync(long teamId, string key, int limit, CancellationToken ct)
+    public async Task<IReadOnlyList<ScriptVersion>> HistoryAsync(string key, int limit, CancellationToken ct)
     {
-        var folder = FolderOf(teamId, key);
+        var folder = FolderOf(key);
         if (await HeadAsync(folder, ct) is null) return [];
         var log = await Git(folder, ct, "log", "-n", limit.ToString(CultureInfo.InvariantCulture), "--format=%H%x1f%aI%x1f%an%x1f%s");
         var versions = new List<ScriptVersion>();
@@ -279,10 +291,20 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         return versions;
     }
 
-    /// <summary>Puts the working files back as a saved version. Nothing is saved: the next Save makes it the saved version.</summary>
-    public async Task RestoreAsync(long teamId, string key, string commit, CancellationToken ct)
+    /// <summary>The text of a file as a saved version holds it; throws <see cref="ScriptProblem"/> when that version has no such file.</summary>
+    public async Task<string> ReadSavedAsync(string key, string commit, string path, CancellationToken ct)
     {
-        var folder = FolderOf(teamId, key);
+        var folder = FolderOf(key);
+        Resolve(key, path);
+        var sha = await CommitAsync(folder, commit, ct);
+        var r = await git.TryRunAsync(folder, ["show", $"{sha}:{path}"], ct);
+        return r.ExitCode == 0 ? r.Stdout : throw new ScriptProblem($"the saved version has no file {path}", path);
+    }
+
+    /// <summary>Puts the working files back as a saved version. Nothing is saved: the next Save makes it the saved version.</summary>
+    public async Task RestoreAsync(string key, string commit, CancellationToken ct)
+    {
+        var folder = FolderOf(key);
         var sha = await CommitAsync(folder, commit, ct);
         foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
         {
@@ -291,7 +313,7 @@ public sealed partial class ScriptFolders(string root, HostGit git)
             else File.Delete(entry);
         }
         await Git(folder, ct, "checkout", sha, "--", ".");
-        WorkingFilesChanged?.Invoke(teamId, key, null, null);
+        WorkingFilesChanged?.Invoke(key, null, null);
     }
 
     /// <summary>
@@ -299,12 +321,12 @@ public sealed partial class ScriptFolders(string root, HostGit git)
     /// or with null the working files as they are, every one of them (a folder over <see cref="MaxEntries"/> is refused
     /// with a <see cref="ScriptProblem"/> and nothing is copied). No .git, no links.
     /// </summary>
-    public async Task ExportAsync(long teamId, string key, string? commit, string to, CancellationToken ct)
+    public async Task ExportAsync(string key, string? commit, string to, CancellationToken ct)
     {
-        var folder = FolderOf(teamId, key);
+        var folder = FolderOf(key);
         if (commit is null)
         {
-            var files = Files(teamId, key);
+            var files = Files(key);
             Directory.CreateDirectory(to);
             foreach (var f in files)
             {
@@ -330,10 +352,10 @@ public sealed partial class ScriptFolders(string root, HostGit git)
     }
 
     /// <summary>Removes the script's folder with its versions.</summary>
-    public void Delete(long teamId, string key)
+    public void Delete(string key)
     {
-        var folder = FolderOf(teamId, key);
-        ScriptWorkingCopy.Remove(CodeFolderOf(teamId, key));
+        var folder = FolderOf(key);
+        ScriptWorkingCopy.Remove(CodeFolderOf(key));
         if (!Directory.Exists(folder)) return;
         // git marks its object files read-only, which a plain recursive delete refuses on Windows.
         foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
@@ -343,9 +365,9 @@ public sealed partial class ScriptFolders(string root, HostGit git)
 
     // ------------------------------------------------------------------ paths and git
 
-    private string Resolve(long teamId, string key, string path)
+    private string Resolve(string key, string path)
     {
-        var folder = FolderOf(teamId, key);
+        var folder = FolderOf(key);
         var parts = (path ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
         var bad = string.IsNullOrWhiteSpace(path) || path.Length > 400 || path.StartsWith('/') || path.Contains('\\') || path.Contains(':')
             || path.Contains('\0') || parts.Length == 0

@@ -30,6 +30,7 @@ public sealed class ScriptHeavyWorkTests : IAsyncLifetime
         _bus = new BusEngine(_db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
         _team = await _bus.CreateTeamAsync("Ops", ct: Ct);
         _store = new ScriptStore(_db.ConnectionString);
+        Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
         _folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
         _runner = new ScriptRunner(_store, _folders, _launcher, new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"))
         {
@@ -44,14 +45,14 @@ public sealed class ScriptHeavyWorkTests : IAsyncLifetime
         _db.Dispose();
     }
 
-    private async Task<ScriptRow> Script(string name)
+    private async Task<ScriptUse> Script(string name)
     {
         var key = ScriptFolders.KeyFrom(name);
         var member = await _bus.AddScriptMemberAsync(_team, name, Ct);
-        await _folders.CreateAsync(_team, key, ScriptManifest.New(name, ""), "// " + name + "\n", Ct);
-        var row = _store.Add(_team, key, name, "", member.Id);
-        _store.Saved(row.Id, await _folders.SaveAsync(_team, key, new ScriptSaver("person", "test"), Ct));
-        return _store.Get(row.Id)!;
+        await _folders.CreateAsync(key, ScriptManifest.New(name, ""), "// " + name + "\n", Ct);
+        var row = ScriptTestKit.Enabled(_store, _team, key, name, "", member.Id);
+        _store.Saved(row.ScriptId, await _folders.SaveAsync(key, new ScriptSaver("person", "test"), Ct));
+        return _store.Use(row.Id)!;
     }
 
     /// <summary>One call of the module, as it makes it: the request, then call.poll until the call is done.</summary>

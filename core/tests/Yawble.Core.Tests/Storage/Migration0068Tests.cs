@@ -172,8 +172,9 @@ public sealed class Migration0068Tests : IDisposable
 
         // the script, its member, its trigger, its runs and its waiting folder fires are as they were
         Assert.Equal("script|{\"folder\":\"in\"}", Scalar("SELECT kind || '|' || settings FROM members WHERE id = 14;"));
-        Assert.Equal(14L, Scalar("SELECT member_id FROM scripts WHERE id = 3;"));
-        Assert.Equal(1L, Scalar("SELECT count(*) FROM script_runs WHERE script_id = 3;"));
+        // (0071: the member and the runs are those of the team's use of the script, which keeps the script's id)
+        Assert.Equal(14L, Scalar("SELECT member_id FROM script_uses WHERE id = 3 AND script_id = 3;"));
+        Assert.Equal(1L, Scalar("SELECT count(*) FROM script_runs WHERE use_id = 3;"));
         Assert.Equal("[1]", Scalar("SELECT value FROM app_defaults WHERE key = 'scripts.folderQueue.3';"));
     }
 
@@ -219,13 +220,14 @@ public sealed class Migration0068Tests : IDisposable
         }
         Assert.Equal(indexesBefore, Column("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('members', 'run_records') AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name;"));
 
-        // the keys are on and hold: deleting a member takes its trigger and its script with it
+        // the keys are on and hold: deleting a member takes its trigger and its team's use of the script with it (0071: the script itself stays)
         using (var c = Open())
         {
             Exec(c, "PRAGMA foreign_keys=ON;");
             Exec(c, "DELETE FROM members WHERE id = 14;");
             Assert.Equal(0L, Scalar("SELECT count(*) FROM triggers WHERE id = 22;"));
-            Assert.Equal(0L, Scalar("SELECT count(*) FROM scripts WHERE id = 3;"));
+            Assert.Equal(0L, Scalar("SELECT count(*) FROM script_uses WHERE id = 3;"));
+            Assert.Equal(1L, Scalar("SELECT count(*) FROM scripts WHERE id = 3;"));
         }
         Assert.Equal("ok", Scalar("PRAGMA integrity_check;"));
         Assert.Null(Scalar("PRAGMA foreign_key_check;"));

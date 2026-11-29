@@ -223,7 +223,8 @@ public sealed class ConciergeTools(
     /// </summary>
     private async Task<string> ScriptToolAsync(string name, JsonObject args, CancellationToken ct)
     {
-        if (await _scripts.YesNeededAsync(name, args, ct) is not { } yes) return await _scripts.CallAsync(name, args, ct);
+        // A paused Debug run's call stack and values are for a turn at this computer; any other turn reads where it is paused.
+        if (await _scripts.YesNeededAsync(name, args, ct) is not { } yes) return await _scripts.CallAsync(name, args, ct, placeOnly: _turn.Remote);
         if (actions is null) throw new ArgumentException($"refused: {name} needs the person's yes, and this chat cannot take one. Nothing was changed; the person can do it on the Scripts page.");
         return await actions.ConfirmAsync(name, args, yes.Plan, yes.Key, async t =>
         {
