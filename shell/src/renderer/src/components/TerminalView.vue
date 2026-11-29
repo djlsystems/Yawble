@@ -6,10 +6,12 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CoreEvent, YawbleApi, TerminalSessionInfo, TerminalSnapshot } from '../../../shared/api';
 import { resolveApi } from '../api';
 import { base64Bytes as bytes } from '../base64';
+import { hideTerminal, showTerminal } from '../terminalChannels';
 import { terminalLinkHandler } from '../terminalLinks';
 
 // One terminal channel rendered with xterm.js: attach = replay the buffer, then stream pushes.
 // Pushes carry "end" (bytes ever written), so bytes already in the replay are never written twice.
+// A channel's output is pushed to this page only while one of its terminals shows the channel (terminalChannels.ts).
 /** noInput: a member's pane on the team page - it shows a session but never types into it. */
 const props = defineProps<{ channel: string; api?: YawbleApi; rows?: number; noInput?: boolean }>();
 const emit = defineEmits<{ session: [TerminalSessionInfo | null]; text: [string] }>();
@@ -26,6 +28,7 @@ let inputEnabled = false;
 let lastStart: string | null = null;
 const decoder = new TextDecoder();
 let off: (() => void) | null = null;
+let shown: string | null = null; // the channel this terminal is counted for among the page's terminals
 let resizeObserver: ResizeObserver | null = null;
 
 function write(data: Uint8Array) {
@@ -64,6 +67,11 @@ function session(s: TerminalSessionInfo | null) {
 async function attach() {
   end = -1;
   held = [];
+  if (shown !== props.channel) {
+    if (shown !== null) hideTerminal(api, shown);
+    shown = props.channel;
+    showTerminal(api, shown);
+  }
   const snap = await api.call<TerminalSnapshot>('terminal.attach', { channel: props.channel });
   term?.reset();
   mirror.value = '';
@@ -125,6 +133,8 @@ watch(mirror, (t) => emit('text', t));
 
 onBeforeUnmount(() => {
   off?.();
+  if (shown !== null) hideTerminal(api, shown);
+  shown = null;
   resizeObserver?.disconnect();
   term?.dispose();
 });
