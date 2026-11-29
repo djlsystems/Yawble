@@ -21,6 +21,8 @@ import ScriptSettingsDialog from './ScriptSettingsDialog.vue';
 import ScriptTestRunDialog from './ScriptTestRunDialog.vue';
 import ScriptProposals from './ScriptProposals.vue';
 import ScriptCodePane from './ScriptCodePane.vue';
+import TileGrip from '../components/TileGrip.vue';
+import { codePaneShown, codePaneStore, filesPaneStore, paneRowWidth, renderedPanes } from './scriptPaneSize';
 import type { AgentOption } from '../components/Composer.vue';
 import {
   MANIFEST_FILE, MAX_FILE_BYTES, errorPlace, keepCodePane, keptCodePane, renamedPath, runStatusText, scriptRequest, startedByText,
@@ -132,6 +134,22 @@ const panes = [{ id: 'files', label: 'Files' }, { id: 'editor', label: 'Editor' 
 /** Whether its pane is shown beside the editor (a phone shows it as one of the panes instead). */
 const codeShown = ref(keptCodePane());
 function showCode(on: boolean) { codeShown.value = on; keepCodePane(on); }
+
+// The files list and the code concierge are as wide as their handles were dragged (scriptPaneSize.ts); the editor has
+// the rest, and never less than its minimum: the row's width is measured so the panes give way in a narrow window.
+const work = ref<HTMLElement | null>(null);
+let workObserver: ResizeObserver | null = null;
+watch(codeShown, (on) => { codePaneShown.value = on; }, { immediate: true });
+watch(work, (el) => {
+  workObserver?.disconnect();
+  workObserver = null;
+  if (!el) { paneRowWidth.value = Infinity; return; }
+  const measure = () => { paneRowWidth.value = el.clientWidth > 0 ? el.clientWidth : Infinity; };
+  measure();
+  if (typeof ResizeObserver !== 'undefined') { workObserver = new ResizeObserver(measure); workObserver.observe(el); }
+});
+const workColumns = computed(() => (phone.value ? undefined
+  : { gridTemplateColumns: `${renderedPanes.value.files}px minmax(0, 1fr)${codeShown.value ? ` ${renderedPanes.value.code}px` : ''}` }));
 /** A turn of the code concierge runs: the script's files are its own meanwhile, so the editor is read-only. */
 const codeWorking = ref(false);
 /** A new script's description, for the code concierge to build it from. */
@@ -445,7 +463,7 @@ onMounted(() => {
     }
   });
 });
-onBeforeUnmount(() => { unsubscribe?.(); document.removeEventListener('click', closeMenuOutside); void flushWrite(); });
+onBeforeUnmount(() => { unsubscribe?.(); document.removeEventListener('click', closeMenuOutside); void flushWrite(); workObserver?.disconnect(); paneRowWidth.value = Infinity; });
 
 // A script's tile on its team's page asks for it here.
 watch(scriptRequest, (r) => { if (r) void openScript(r.id); }, { immediate: true });
@@ -569,9 +587,12 @@ const when = (iso: string | null) => {
       <div v-if="phone" class="panes" role="tablist" aria-label="Panes" data-test="script-panes">
         <button v-for="p in panes" :key="p.id" role="tab" :aria-selected="pane === p.id" :class="{ on: pane === p.id }" :data-test="`script-pane-${p.id}`" @click="pane = p.id">{{ p.label }}</button>
       </div>
-      <div class="work" :class="{ 'with-code': codeShown }">
-        <ScriptFilesTree v-show="!phone || pane === 'files'" :files="open.files" :selected="file" :busy="busy.is('file') || codeWorking"
-          @pick="pick" @create="addFile" @folder="addFolder" @rename="renameFile" @remove="removeFile" @upload="upload" />
+      <div ref="work" class="work" :class="{ 'with-code': codeShown }" :style="workColumns" data-test="script-work">
+        <div v-show="!phone || pane === 'files'" class="side">
+          <ScriptFilesTree :files="open.files" :selected="file" :busy="busy.is('file') || codeWorking"
+            @pick="pick" @create="addFile" @folder="addFolder" @rename="renameFile" @remove="removeFile" @upload="upload" />
+          <TileGrip v-if="!phone" axis="w" :store="filesPaneStore" />
+        </div>
         <div v-show="!phone || pane === 'editor' || pane === 'output'" class="middle">
           <div v-show="!phone || pane === 'editor'" class="edit" data-test="script-edit">
             <div v-if="file === MANIFEST_FILE" class="filebar">
@@ -604,9 +625,12 @@ const when = (iso: string | null) => {
             <pre ref="output" class="log" data-test="script-log">{{ log || (run ? '' : 'No run yet. Run starts this script as the editor shows it.') }}</pre>
           </section>
         </div>
-        <ScriptCodePane v-show="phone ? pane === 'code' : codeShown" :api="api" :script="open" :agents="agents ?? []" :agents-loaded="agentsLoaded" :first="firstMessage"
-          :before-send="flushWrite" @working="(on) => (codeWorking = on)" @changed="filesChanged" @open="(path) => pick(path)" @hide="showCode(false); pane = 'editor'"
-          @first-sent="firstMessage = null" />
+        <div v-show="phone ? pane === 'code' : codeShown" class="side right">
+          <ScriptCodePane :api="api" :script="open" :agents="agents ?? []" :agents-loaded="agentsLoaded" :first="firstMessage"
+            :before-send="flushWrite" @working="(on) => (codeWorking = on)" @changed="filesChanged" @open="(path) => pick(path)" @hide="showCode(false); pane = 'editor'"
+            @first-sent="firstMessage = null" />
+          <TileGrip v-if="!phone" axis="w" reverse :store="codePaneStore" />
+        </div>
       </div>
 
       <ScriptHistory v-if="dialog === 'history'" :api="api" :script="open" @close="dialog = null" @restored="restored" />
@@ -669,8 +693,12 @@ const when = (iso: string | null) => {
 .panes { display: flex; gap: 4px; }
 .panes button { flex: 1; min-height: 44px; }
 .panes button.on { background: var(--selected); border-color: var(--accent); font-weight: 600; }
-.work { flex: 1 1 0; min-height: 320px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 10px; }
-.work.with-code { grid-template-columns: 220px minmax(0, 1fr) minmax(260px, 340px); }
+.work { flex: 1 1 0; min-height: 320px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px; }
+.work.with-code { grid-template-columns: 220px minmax(0, 1fr) 340px; }
+/* A side pane and the handle in the gap beside it (TileGrip: the whole gap is the hit area); the code concierge's is on its left. */
+.side { position: relative; min-width: 0; min-height: 0; display: flex; }
+.side > :not(.tile-grip) { flex: 1 1 0; min-width: 0; }
+.work .side.right > .tile-grip { right: auto; left: -14px; }
 .lock { border: 0; margin: 0; padding: 0; min-width: 0; min-height: 0; flex: 1 1 0; display: flex; flex-direction: column; }
 .working { margin: 0; color: var(--accent); }
 .describe { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; background: var(--surface); color: var(--ink); }

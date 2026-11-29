@@ -895,6 +895,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   below it, and the code concierge on the right. The header has **← Scripts**, the team and the script's name, **Run**, **Test run**, **Stop**,
   **History**, **Save** and a **⋯** menu with **Settings**, **Copy to another team**, **Export** and **Delete**.
   The header says when the script is not saved yet, has unsaved changes, or is running.
+  - **The panes' widths**: drag the gap beside the files list or the code concierge to make that pane wider or
+    narrower (or focus it and use the arrow keys); double-click it for the default width. The widths are remembered,
+    and the editor always keeps room.
   - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
     (up to 1 MB each); each row has Rename and Delete. A new file's path starts in the folder of the open file,
     and an upload goes there. Renaming to a path in another folder moves the file.

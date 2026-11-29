@@ -10,6 +10,7 @@ import { teamTilesStore, type GripStore } from '../gripStore';
 const props = withDefaults(defineProps<{ axis?: 'both' | 'w' | 'h'; store?: GripStore; reverse?: boolean }>(), { axis: 'both', store: () => teamTilesStore, reverse: false });
 const sign = computed(() => (props.reverse ? -1 : 1));
 const st = computed(() => props.store);
+const what = computed(() => props.store.label ?? `all ${props.store.noun}`);
 const dragging = ref(false);
 const doW = computed(() => props.axis !== 'h');
 const doH = computed(() => props.axis !== 'w');
@@ -65,11 +66,11 @@ onBeforeUnmount(onCancel);
 </script>
 
 <template>
-  <div class="tile-grip" :class="[`axis-${axis}`, { dragging }]" tabindex="0" role="slider" :aria-label="axis === 'both' ? `Resize all ${store.noun}` : `Resize all ${store.noun}: ${axis === 'w' ? 'width' : 'height'}`"
+  <div class="tile-grip" :class="[`axis-${axis}`, { dragging }]" tabindex="0" role="slider" :aria-label="axis === 'both' ? `Resize ${what}` : `Resize ${what}: ${axis === 'w' ? 'width' : 'height'}`"
     :aria-orientation="axis === 'h' ? 'vertical' : 'horizontal'"
     :aria-valuenow="axis === 'h' ? store.size.value.h : store.width.value" :aria-valuemin="axis === 'h' ? store.limits.minH : store.limits.minW" :aria-valuemax="axis === 'h' ? store.limits.maxH : store.limits.maxW"
     :aria-valuetext="axis === 'w' ? `${store.width.value} pixels wide` : axis === 'h' ? `${store.size.value.h} pixels high` : `${store.width.value} by ${store.size.value.h} pixels`"
-    :title="`Drag to resize all ${store.noun === 'team tiles' ? 'tiles' : store.noun} · double-click to reset`"
+    :title="`Drag to resize ${store.label ?? `all ${store.noun === 'team tiles' ? 'tiles' : store.noun}`} · double-click to reset`"
     :data-test="axis === 'both' ? `${store.testId}-grip` : `${store.testId}-handle-${axis}`" :style="{ cursor }" @pointerdown="startDrag" @keydown="onKey" @dblclick.stop="st.reset()" @click.stop>
     <svg v-if="axis === 'both'" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
       <path d="M11 4 4 11 M11 8 8 11" />
