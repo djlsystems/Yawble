@@ -735,11 +735,13 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   from the last 24 hours (for the team and that tool under any of its names, such as dotnet-sdk-10 and dotnet-sdk-lts),
   and a host denial from the last 24 hours are kept even when pruning all of it, so the 24-hour quiet holds. Team
   messages and Board history are never pruned: the team pages, deliverables and the Monitor's replay
-  are built from them. Script runs are never pruned either: a script's page lists its runs from them, and they go
-  when the script is deleted. Agent changes are never pruned either: they are the lasting record of which CLI and model
+  are built from them. Script runs lose their ended runs older than the chosen age, with each run's output and
+  result; each script's newest 20 ended runs and a run still going are never pruned, and a script's runs all go when
+  the script is deleted. A run that is gone is said to be gone where its number is asked for (the script's page,
+  `script_result`, `script_run_get`). Agent changes are never pruned: they are the lasting record of which CLI and model
   each agent used.
 - **Retention…** sets how long each log is kept (or forever). Once a day the app deletes what is older. Defaults: a
-  year for accountability, security and usage, 30 days for transcripts, 14 days for diagnostics.
+  year for accountability, security and usage, 30 days for transcripts and script runs, 14 days for diagnostics.
 - Rows are redacted when they are read: known secrets and token-shaped text show as `[redacted]`. The Logs page, `logs.query` over the Cloud Link and the live tail all use the
   same redaction, so a row reads the same everywhere.
 - **Tool calls** keeps, for every integration (web APIs, websites, Email, MCP servers and CLIs such as gh and az), the
@@ -917,8 +919,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - **When someone else changes the open file** (the Concierge, the code concierge, or the same script open in
     another window), the editor notices. With nothing of yours unwritten it shows the file as it is now. With
     something you typed that is not written yet it writes nothing and asks: **Reload the file** shows it as it is
-    now and drops what you typed since; **Overwrite it** writes what your editor shows over it. Save, Run and
-    opening another file wait for that choice.
+    now and drops what you typed since; **Overwrite it** writes what your editor shows over it. Save, Run,
+    opening another file and a message to the code concierge wait for that choice: the code concierge's Send is
+    off and a line above its box says to choose first.
   - **`script.json` opens as a form**: the name, what the script does, the main file, what may start it, the
     settings it declares (name, type, label, default) and the integrations it calls. **Edit as text** shows the
     file itself.
@@ -972,7 +975,8 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
       paused and on which line; it cannot set breakpoints, start a Debug run, step or read the values.
     - Where the editor is the plain text box, there are no breakpoints.
   - **The output** arrives as the script prints. A failed run names its error, with a link to the file and line. A
-    list shows earlier runs. Drag the bar between the editor and the output to resize it.
+    list shows earlier runs. An ended run is deleted, with its output, once it is older than 30 days (the Script runs
+    retention in Logs sets another age, or forever); a script's newest 20 ended runs always stay. Drag the bar between the editor and the output to resize it.
   - **Settings** holds a value for each setting the script declares, a timeout in minutes (empty: none) and the most
     tells one run may send.
   - **Copy to another team** makes the saved version a new script and member of the team you pick. Nothing links the
@@ -1009,7 +1013,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   changes are kept and run as one run when the going run ends. At most four scripts run at once, apart from the
   agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 16. A run over the
   number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
-  going finish.
+  going finish. A run that a tell started also holds one of the computer's run slots while it goes, as an agent's run
+  does: the status line's **Run slots** counts it, and the tray, the folded sidebar's badge and the question before
+  quitting name it as a script ("2 agents, 1 script running").
 - **No timeout** unless the script has one; the time it waits on an agent, on your approval, on a host task or for
   the heavy-work lease does not count. No run goes longer than 30
   days.

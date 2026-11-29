@@ -137,7 +137,7 @@ public sealed class ScriptsRpc
                 "scripts.history" => new JsonArray([.. (await _folders.HistoryAsync(Script(p).TeamId, Script(p).Key, 100, ct)).Select(v => (JsonNode?)new JsonObject
                     { ["commit"] = v.Commit, ["at"] = v.At, ["saverKind"] = v.SaverKind, ["who"] = v.Who, ["summary"] = v.Summary })]),
                 "scripts.runs" => new JsonArray([.. _store.Runs(OptLong(p, "id"), (int)Math.Clamp(OptLong(p, "limit") ?? 50, 1, 500)).Select(r => (JsonNode?)RunJson(r, withLog: false))]),
-                "scripts.runGet" => RunJson(_store.Run(Long(p, "runId")) ?? throw new RpcException("not_found", "there is no such run"), withLog: true),
+                "scripts.runGet" => RunJson(_store.Run(Long(p, "runId")) ?? throw new RpcException("not_found", _store.NoRunText(Long(p, "runId"))), withLog: true),
                 "scripts.starters" => new JsonArray([.. ScriptStarters.All.Select(s => (JsonNode?)new JsonObject { ["id"] = s.Id, ["name"] = s.Name, ["description"] = s.Description })]),
                 "scripts.export" => await ExportAsync(Script(p), ct),
 

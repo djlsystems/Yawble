@@ -129,6 +129,22 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
 
     public ScriptRunRow? Run(long runId) => Runs($"SELECT {RunColumns} FROM script_runs WHERE id = $a", ("$a", runId)).SingleOrDefault();
 
+    /// <summary>An ended run is deleted once it is older than this many days (the Script runs log's retention, unless the person set another).</summary>
+    public const int RunRetentionDays = 30;
+
+    /// <summary>Each script's newest ended runs, this many, are kept however old.</summary>
+    public const int RunsAlwaysKept = 20;
+
+    /// <summary>Whether a run had this id and its row is gone: pruned as old, or deleted with its script.</summary>
+    public bool RunIsGone(long runId) =>
+        runId > 0 && Scalar<long>("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'script_runs'), 0);") >= runId && Run(runId) is null;
+
+    /// <summary>What to say of a run id that has no row: there was never one, or it is no longer kept.</summary>
+    public string NoRunText(long runId) => RunIsGone(runId)
+        ? $"there is no script run {runId} any more: an ended run is deleted once it is older than the Script runs retention ({RunRetentionDays} days unless changed in Logs), " +
+          $"apart from each script's newest {RunsAlwaysKept}, and a deleted script's runs go with it"
+        : $"there is no script run {runId}";
+
     /// <summary>The latest runs, newest first: of one script, or of all.</summary>
     public IReadOnlyList<ScriptRunRow> Runs(long? scriptId, int limit) => scriptId is { } s
         ? Runs($"SELECT {RunColumns} FROM script_runs WHERE script_id = $a ORDER BY id DESC LIMIT $b", ("$a", s), ("$b", limit))

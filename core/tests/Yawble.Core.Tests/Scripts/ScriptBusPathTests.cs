@@ -26,6 +26,8 @@ public sealed class ScriptBusPathTests : IAsyncLifetime
     private ScriptRunner _runner = null!;
     private ScriptsRpc _rpc = null!;
     private long _team;
+    /// <summary>While set, a script's run does not end until it is completed.</summary>
+    private TaskCompletionSource? _hold;
 
     public async ValueTask InitializeAsync()
     {
@@ -35,7 +37,7 @@ public sealed class ScriptBusPathTests : IAsyncLifetime
             new BusOptions { IdleOffer = false, SafetyPoll = TimeSpan.FromMilliseconds(50) });
         _store = new ScriptStore(_db.ConnectionString);
         var folders = new ScriptFolders(Path.Combine(_db.Dir, "scripts"), new HostGit(Path.Combine(_db.Dir, "gitconfig-empty")));
-        _runner = runner = new ScriptRunner(_store, folders, new Launcher(_triggers), new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
+        _runner = runner = new ScriptRunner(_store, folders, new Launcher(_triggers, () => _hold?.Task ?? Task.CompletedTask), new FakeNode("/usr/bin/node", new Version(22, 0)), () => 4, Path.Combine(_db.Dir, "exports"));
         _bus.ScriptMembers = runner;
         _rpc = new ScriptsRpc(_bus, _store, folders, _runner, null, (_, _) => true);
         await _bus.StartAsync();
@@ -112,13 +114,34 @@ public sealed class ScriptBusPathTests : IAsyncLifetime
         Assert.Contains("Log the photos from today.", seen["text"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task AScriptsRunATellStarted_HoldsARunSlot_AndIsCountedAsAScriptsRun_NotAnAgents()
+    {
+        var script = await SavedScript();
+        Assert.Equal((0, 0), ((await _bus.RunSlotsAsync(Ct)).Running, (await _bus.RunSlotsAsync(Ct)).Scripts));
+        _hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await _bus.PersonTellAsync("Photos", script.Member, "Log the photos from today.", ct: Ct);
+        await Wait.UntilAsync(() => { lock (_triggers) return _triggers.Count == 1; }, "the script's run to start");
+
+        var slots = await _bus.RunSlotsAsync(Ct);
+        Assert.Equal((1, 1), (slots.Running, slots.Scripts)); // the slot is held, by a script: no agent runs
+        Assert.Equal(1, System.Text.Json.JsonSerializer.SerializeToNode(slots, Yawble.Core.Ipc.RpcDispatcher.Json)!["scripts"]!.GetValue<int>());
+
+        _hold.SetResult();
+        await Wait.UntilAsync(() => _store.Runs(script.Id, 5).Any(r => r.Status == ScriptRunStatus.Succeeded), "the script's run to end");
+        await Wait.UntilAsync(async () => (await _bus.RunSlotsAsync(Ct)).Running == 0, "the slot to be given back");
+        Assert.Equal(0, (await _bus.RunSlotsAsync(Ct)).Scripts);
+    }
+
     /// <summary>Stands in for the sandbox: asks the run for its trigger, as the Yawble module does, and ends well.</summary>
-    private sealed class Launcher(List<JsonNode> triggers) : IScriptLauncher
+    private sealed class Launcher(List<JsonNode> triggers, Func<Task> hold) : IScriptLauncher
     {
         public async Task<LaunchOutcome> RunAsync(LaunchRequest request, CancellationToken ct)
         {
             var reply = await request.Tools!.HandleAsync(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":1,"method":"run.start","params":{}}"""), ct);
             lock (triggers) triggers.Add(JsonNode.Parse(reply.Json!)!["result"]!["trigger"]!.DeepClone());
+            await hold().WaitAsync(ct);
             return new LaunchOutcome("r-test", RunEnd.Completed, null, new SupervisedExit(RunEnd.Completed, 0, false, TimeSpan.Zero, null, false), []);
         }
 

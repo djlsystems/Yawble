@@ -370,7 +370,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     private string RunGet(JsonObject args)
     {
         var id = Long(args, "id") ?? throw new ArgumentException("'id' is required");
-        var run = Services.Store.Run(id) ?? throw new ArgumentException($"there is no script run {id}");
+        var run = Services.Store.Run(id) ?? throw new ArgumentException(Services.Store.NoRunText(id));
         var script = Services.Store.Get(run.ScriptId);
         return Outcome(script?.Name ?? "a deleted script", run, waited: false);
     }
