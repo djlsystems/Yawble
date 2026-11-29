@@ -855,6 +855,9 @@ public sealed partial class TeamRepos
             ("team", member.Team), ("member", member.Qualified), ("branch", branch), ("sha", Short(sha)), ("status", state), ("detail", detail));
     }
 
+    /// <summary>How many groups of teams the start-up fetch-back works on at once.</summary>
+    internal const int StartUpTeamsAtOnce = 4;
+
     /// <summary>
     /// Members the start-up fetch-back left out because their team is archived (it runs nothing). Each is checked and
     /// fetched back before its next run (<see cref="FetchBackHeldAsync"/>).
@@ -867,7 +870,8 @@ public sealed partial class TeamRepos
     ///
     /// <para>Members of archived teams are left out and held for <see cref="FetchBackHeldAsync"/>. Every other clone
     /// gets the git check; its branch is fetched only when the clone's ref files show a commit other than the one
-    /// last brought in (<see cref="NothingNewInClones"/>).</para>
+    /// last brought in (<see cref="NothingNewInClones"/>). Teams are worked on <see cref="StartUpTeamsAtOnce"/> at a
+    /// time, a team's members one after the other; teams that share a host repository are never worked on at once.</para>
     /// </summary>
     public async Task FetchBackAllAsync(IEnumerable<MemberRef> members, CancellationToken ct = default)
     {
@@ -882,7 +886,8 @@ public sealed partial class TeamRepos
                 if (archived.Contains(member.TeamId)) _heldAtStart[member.Id] = 0;
                 else active.Add(member);
             }
-            await FetchBackEachAsync(active, tally, ct);
+            await Parallel.ForEachAsync(StartUpGroups(active), new ParallelOptions { MaxDegreeOfParallelism = StartUpTeamsAtOnce, CancellationToken = ct },
+                async (group, groupCt) => await FetchBackEachAsync(group, tally, groupCt));
         }
         finally
         {
@@ -941,6 +946,32 @@ public sealed partial class TeamRepos
         var set = new HashSet<long>();
         while (r.Read()) set.Add(r.GetInt64(0));
         return set;
+    }
+
+    /// <summary>
+    /// The members in groups that may be worked on at once: one group per team, and teams whose host repositories
+    /// (the team's own, or a writable extra) are the same folder are in one group, so no two groups run git in the
+    /// same host repository. Members keep their order within a group.
+    /// </summary>
+    internal List<List<MemberRef>> StartUpGroups(IReadOnlyList<MemberRef> members)
+    {
+        var comparer = PathComparison == StringComparison.OrdinalIgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var groups = new List<(HashSet<string> Paths, HashSet<long> Teams)>();
+        foreach (var teamId in members.Select(m => m.TeamId).Distinct())
+        {
+            var paths = new HashSet<string>(comparer);
+            if (RepoOf(teamId) is { } repo) paths.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo.Path)));
+            foreach (var extra in ExtrasOf(teamId).Where(e => e.Writable)) paths.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(extra.Path)));
+            var teams = new HashSet<long> { teamId };
+            foreach (var other in groups.Where(g => g.Paths.Overlaps(paths)).ToList())
+            {
+                groups.Remove(other);
+                paths.UnionWith(other.Paths);
+                teams.UnionWith(other.Teams);
+            }
+            groups.Add((paths, teams));
+        }
+        return [.. groups.Select(g => members.Where(m => g.Teams.Contains(m.TeamId)).ToList())];
     }
 
     /// <summary>

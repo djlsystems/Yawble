@@ -6,8 +6,8 @@ using Xunit;
 namespace Yawble.Core.Tests.Teams;
 
 /// <summary>
-/// The start-up fetch-back does only the work that is needed: archived teams wait for their next run, and a clone
-/// with nothing new costs no fetch.
+/// The start-up fetch-back does only the work that is needed: archived teams wait for their next run, a clone with
+/// nothing new costs no fetch, and teams are worked on side by side unless they share a host repository.
 /// </summary>
 public class StartUpFetchBackTests
 {
@@ -258,5 +258,64 @@ public class StartUpFetchBackTests
         Assert.Null(TeamRepos.CloneBranchTip(checkout.ClonePath, "members/../../config"));
         File.WriteAllText(Path.Combine(checkout.ClonePath, ".git", "objects", "info", "alternates"), "/elsewhere\n");
         Assert.Null(TeamRepos.CloneBranchTip(checkout.ClonePath, checkout.Branch));
+    }
+
+    // ---------------------------------------------------------------- teams side by side
+
+    [Fact]
+    public async Task TwoTeams_AreWorkedOnAtTheSameTime()
+    {
+        SandboxGit.RequireLocalTransport();
+        using var f = new TeamsFixture();
+        var (_, alphaAda, _) = f.Team();
+        var (_, betaAda, _) = f.Team("Beta");
+        Commit(await f.Repos.PrepareAsync(alphaAda, Ct), "a.txt", "a");
+        Commit(await f.Repos.PrepareAsync(betaAda, Ct), "b.txt", "b");
+
+        // Each team's first git waits until the other team's has begun: that happens only when both are under way at once.
+        using var alphaBegan = new ManualResetEventSlim();
+        using var betaBegan = new ManualResetEventSlim();
+        var met = 0;
+        var alphaFolder = f.Repos.TeamRoot("Alpha").Replace('\\', '/');
+        var betaFolder = f.Repos.TeamRoot("Beta").Replace('\\', '/');
+        f.Repos.Git.OnRun = (cwd, args) =>
+        {
+            var text = (cwd + " " + string.Join(' ', args)).Replace('\\', '/');
+            var (mine, other) = text.Contains(alphaFolder, StringComparison.OrdinalIgnoreCase) ? (alphaBegan, betaBegan)
+                : text.Contains(betaFolder, StringComparison.OrdinalIgnoreCase) ? (betaBegan, alphaBegan) : (null, null);
+            if (mine is null || mine.IsSet) return;
+            mine.Set();
+            if (other!.Wait(TimeSpan.FromSeconds(20))) Interlocked.Increment(ref met);
+        };
+
+        await f.Repos.FetchBackAllAsync([alphaAda, betaAda], Ct);
+
+        Assert.Equal(2, met);
+        Assert.Equal("a", AgentGit.Host(f.Repos.RepoOf(alphaAda.TeamId)!.Path, "show", "members/alpha/ada:a.txt"));
+        Assert.Equal("b", AgentGit.Host(f.Repos.RepoOf(betaAda.TeamId)!.Path, "show", "members/beta/ada:b.txt"));
+    }
+
+    [Fact]
+    public async Task TeamsThatShareAHostRepository_AreOneGroup_AndMembersKeepTheirOrder()
+    {
+        SandboxGit.RequireLocalTransport();
+        using var f = new TeamsFixture();
+        var (_, alphaAda, alphaBen) = f.Team();
+        var (_, betaAda, _) = f.Team("Beta");
+        var (_, gammaAda, _) = f.Team("Gamma");
+        var (picked, _) = TeamReposTests.PersonsRepoWithOrigin(f);
+        using (var store = f.Db.OpenStore())
+        {
+            store.SetTeamRepo(alphaAda.TeamId, picked);
+            store.SetTeamRepo(betaAda.TeamId, picked);
+        }
+        foreach (var m in new[] { alphaAda, betaAda, gammaAda }) await f.Repos.PrepareAsync(m, Ct);
+        Assert.Equal(f.Repos.RepoOf(alphaAda.TeamId)!.Path, f.Repos.RepoOf(betaAda.TeamId)!.Path);
+
+        var groups = f.Repos.StartUpGroups([alphaAda, gammaAda, betaAda, alphaBen]);
+
+        Assert.Equal(2, groups.Count);
+        Assert.Contains(groups, g => g.SequenceEqual([alphaAda, betaAda, alphaBen]));
+        Assert.Contains(groups, g => g.SequenceEqual([gammaAda]));
     }
 }
