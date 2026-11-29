@@ -329,6 +329,16 @@ public sealed class UiRpc(
             ["networkAsks"] = networkAsks,
             ["toolAsks"] = toolAsks,
             ["folderAsks"] = folderAsks,
+            // Each question and request waiting for the person, newest first (at most 50): { kind, title, team, teamId, at }.
+            // The window's bell lists them and marks their teams.
+            ["alerts"] = new JsonArray([.. newest.OrderByDescending(n => n.At).Take(50).Select(n => (JsonNode)new JsonObject
+            {
+                ["kind"] = n.Kind,
+                ["title"] = n.Title.Length <= 120 ? n.Title : n.Title[..120] + "…",
+                ["team"] = n.Team,
+                ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Id,
+                ["at"] = n.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            })]),
             // The newest question or request waiting for the person: { kind, title, team, at }; null when none has a time (or none waits).
             ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
                 ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
