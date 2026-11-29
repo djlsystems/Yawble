@@ -40,6 +40,14 @@ describe('running in the background', () => {
     expect(statusLine({ running: 3, queued: 2, needsYou: 2 })).toBe('3 agents running · 2 waiting · 2 need you');
   });
 
+  it("a script's run that holds a run slot is called a script, not an agent", () => {
+    expect(statusLine({ running: 3, queued: 0, needsYou: 0, scripts: 1 })).toBe('2 agents, 1 script running');
+    expect(statusLine({ running: 2, queued: 1, needsYou: 0, scripts: 1 })).toBe('1 agent, 1 script running · 1 waiting');
+    expect(statusLine({ running: 1, queued: 0, needsYou: 1, scripts: 1 })).toBe('1 script running · 1 needs you');
+    expect(statusLine({ running: 2, queued: 0, needsYou: 0, scripts: 2 })).toBe('2 scripts running');
+    expect(statusLine({ running: 2, queued: 0, needsYou: 0, scripts: 0 })).toBe('2 agents running');
+  });
+
   it('starts in the tray only when started with the background flag', () => {
     if (process.platform === 'darwin') return; // macOS asks the system instead
     expect(startedInBackground(['yawble.exe', '--background'])).toBe(true);

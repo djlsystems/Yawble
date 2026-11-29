@@ -171,7 +171,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
     {
         var roster = JsonSerializer.Serialize(await run.StatusAsync(ct), RpcJson);
         var slots = await run.Engine.RunSlotsAsync(ct);
-        return roster + Environment.NewLine + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer; {slots.Queued} run(s) queued for a slot.";
+        return roster + Environment.NewLine + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.";
     }
 
     /// <summary>

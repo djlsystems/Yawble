@@ -974,7 +974,9 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   changes are kept and run as one run when the going run ends. At most four scripts run at once, apart from the
   agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 16. A run over the
   number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
-  going finish.
+  going finish. A run that a tell started also holds one of the computer's run slots while it goes, as an agent's run
+  does: the status line's **Run slots** counts it, and the tray, the folded sidebar's badge and the question before
+  quitting name it as a script ("2 agents, 1 script running").
 - **No timeout** unless the script has one; the time it waits on an agent, on your approval, on a host task or for
   the heavy-work lease does not count. No run goes longer than 30
   days.
