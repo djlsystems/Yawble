@@ -189,14 +189,14 @@ public sealed partial class BusEngine
     /// delivery in it is pending (queued or running), a wake is set in it, or an automatic resume is due in it.
     /// </summary>
     private IdleDeliverable? IdleOf(long teamId, long correlation, IReadOnlyList<Message> thread, IReadOnlyList<BusStore.PendingRow> pending, DateTimeOffset now) =>
-        IdleOf(correlation, thread, pending, now, () => _store.OpenWakes(correlation), () => _store.DeliverableExpiry(correlation), () => ExpiryDaysOf(teamId));
+        IdleOf(correlation, thread, pending, now, LiveRuns, () => _store.OpenWakes(correlation), () => _store.DeliverableExpiry(correlation), () => ExpiryDaysOf(teamId));
 
-    /// <summary><see cref="IdleOf(long, long, IReadOnlyList{Message}, IReadOnlyList{BusStore.PendingRow}, DateTimeOffset)"/> with its reads given (the Deliverables page reads them for every deliverable at once).</summary>
-    private IdleDeliverable? IdleOf(long correlation, IReadOnlyList<Message> thread, IReadOnlyList<BusStore.PendingRow> pending, DateTimeOffset now,
-        Func<int> openWakes, Func<DeliverableExpiryRow?> expiry, Func<int> expiryDays)
+    /// <summary><see cref="IdleOf(long, long, IReadOnlyList{Message}, IReadOnlyList{BusStore.PendingRow}, DateTimeOffset)"/> with the active runs and its reads given (the Deliverables page reads them for every deliverable at once).</summary>
+    private static IdleDeliverable? IdleOf(long correlation, IReadOnlyList<Message> thread, IReadOnlyList<BusStore.PendingRow> pending, DateTimeOffset now,
+        IEnumerable<RunContext> runs, Func<int> openWakes, Func<DeliverableExpiryRow?> expiry, Func<int> expiryDays)
     {
         if (thread.Count == 0) return null;
-        if (_active.Values.Any(a => a.Context.Correlation == correlation)) return null;
+        if (runs.Any(r => r.Correlation == correlation)) return null;
         if (pending.Any(p => p.Correlation == correlation)) return null;
         if (openWakes() != 0) return null;
         if (ResumeDue(thread)) return null;

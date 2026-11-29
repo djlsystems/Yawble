@@ -94,7 +94,9 @@ public sealed partial class BusEngine : IAsyncDisposable
 
     /// <summary>Members whose last run did not start its agent: their deliveries wait until this time (UTC), then go again.</summary>
     private readonly Dictionary<long, DateTime> _notStartedUntil = [];
-    private readonly Dictionary<long, string> _statusLines = [];
+
+    /// <summary>Each member's status line. Written under the gate; a screen's read takes a member's line without it.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> _statusLines = new();
     private Task? _pump;
     private volatile bool _stopping;
 
@@ -139,7 +141,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            ReleaseGate();
         }
         try
         {
@@ -149,7 +151,10 @@ public sealed partial class BusEngine : IAsyncDisposable
         {
             // A runner that ignores cancellation must not keep the core from stopping.
         }
-        _store.Dispose();
+        // A screen's read in flight ends first: the store closes its reader's connection too.
+        await _readGate.WaitAsync();
+        try { _store.Dispose(); }
+        finally { _readGate.Release(); }
     }
 
     /// <summary>
@@ -525,7 +530,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             var state = _active.Values.Any(a => a.Context.Member.Id == m.Id) ? "running"
                 : _sessions.ContainsKey(m.Id) ? "session" : position is not null ? "queued" : "idle";
             var mine = unstarted.Where(p => string.Equals(p.Subscriber, m.Qualified, StringComparison.OrdinalIgnoreCase)).ToList();
-            var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held);
+            var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held, LiveRuns);
             var decision = asking.GetValueOrDefault(m.Qualified);
             return new MemberStatus(m.Name, m.Role == MemberRole.Manager ? "manager" : "member", state, position, mine.Count,
                 decision is not null ? WaitingLine(decision) : _statusLines.GetValueOrDefault(m.Id),
@@ -582,16 +587,20 @@ public sealed partial class BusEngine : IAsyncDisposable
 
     /// <summary>What still works a deliverable, from the team's runs and pending deliveries (one sentence each).</summary>
     private List<string> Busy(MemberRef declarer, long correlation, MemberRef? watcher) =>
-        Busy(declarer, correlation, watcher, _store.TeamMembers(declarer.TeamId), _store.Pending());
+        Busy(declarer, correlation, watcher, _store.TeamMembers(declarer.TeamId), _store.Pending(), _store, LiveRuns);
 
-    /// <summary><see cref="Busy(MemberRef, long, MemberRef?)"/> with the team's members and the pending deliveries already read.</summary>
-    private List<string> Busy(MemberRef declarer, long correlation, MemberRef? watcher, IReadOnlyList<MemberRef> teamMembers, IReadOnlyList<BusStore.PendingRow> pending)
+    /// <summary>
+    /// <see cref="Busy(MemberRef, long, MemberRef?)"/> with the team's members and the pending deliveries already read,
+    /// from the store and the active runs given (a screen's read gives its reader and its view's runs).
+    /// </summary>
+    private static List<string> Busy(MemberRef declarer, long correlation, MemberRef? watcher, IReadOnlyList<MemberRef> teamMembers,
+        IReadOnlyList<BusStore.PendingRow> pending, BusStore store, IEnumerable<RunContext> runs)
     {
         var busy = new List<string>();
-        foreach (var run in _active.Values.Select(a => a.Context))
+        foreach (var run in runs)
         {
             if (run.Member.TeamId != declarer.TeamId || run.Member.Id == declarer.Id || run.Correlation != correlation) continue;
-            if (watcher is not null && run.Member.Id == watcher.Id && Watching(run.Items[0], declarer.TeamId, correlation, watcher)) continue;
+            if (watcher is not null && run.Member.Id == watcher.Id && Watching(run.Items[0], declarer.TeamId, correlation, watcher, store)) continue;
             busy.Add($"{run.Member.Name} is running");
         }
         var team = teamMembers.ToDictionary(m => m.Qualified, StringComparer.OrdinalIgnoreCase);
@@ -600,7 +609,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         {
             if (row.Correlation != correlation || !team.TryGetValue(row.Subscriber, out var holder)) continue;
             if (holder.Id == declarer.Id && row.Started) continue;
-            if (watcher is not null && holder.Id == watcher.Id && _store.Find(row.Seq) is { } m && Watching(m, declarer.TeamId, correlation, watcher)) continue;
+            if (watcher is not null && holder.Id == watcher.Id && store.Find(row.Seq) is { } m && Watching(m, declarer.TeamId, correlation, watcher, store)) continue;
             counts[holder.Name] = counts.GetValueOrDefault(holder.Name) + 1;
         }
         busy.AddRange(counts.Select(kv => $"{kv.Key} has {kv.Value} pending deliver{(kv.Value == 1 ? "y" : "ies")} in this deliverable"));
@@ -608,10 +617,10 @@ public sealed partial class BusEngine : IAsyncDisposable
     }
 
     /// <summary>A report row a watching Manager holds about another member's work: it never blocks the owner.</summary>
-    private bool Watching(Message row, long teamId, long correlation, MemberRef watcher) =>
+    private static bool Watching(Message row, long teamId, long correlation, MemberRef watcher, BusStore store) =>
         row.CorrelationId == correlation
         && !row.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)
-        && _store.MemberBySubscriber(row.Source) is { } source && source.TeamId == teamId && source.Id != watcher.Id;
+        && store.MemberBySubscriber(row.Source) is { } source && source.TeamId == teamId && source.Id != watcher.Id;
 
     // ------------------------------------------------------------------ the pump
 
@@ -795,13 +804,19 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// After a restart nothing is active, so every unstarted hand-back is ripe (start-up fetched every branch back).
     /// </summary>
     /// <remarks>Read from the row alone (<see cref="BusStore.PendingRow"/> carries the message's type, source, cause and named run).</remarks>
-    private RunContext? HeldBy(BusStore.PendingRow row)
+    private RunContext? HeldBy(BusStore.PendingRow row) => HeldBy(row, LiveRuns);
+
+    /// <summary><see cref="HeldBy(BusStore.PendingRow)"/> among the active runs given.</summary>
+    private static RunContext? HeldBy(BusStore.PendingRow row, IEnumerable<RunContext> runs)
     {
         if (row.Type != MessageTypes.Handback) return null;
-        if (row.HandbackRun is { } runId) return _active.TryGetValue(runId, out var sender) ? sender.Context : null;
-        return _active.Values.Select(a => a.Context).FirstOrDefault(c =>
+        if (row.HandbackRun is { } runId) return runs.FirstOrDefault(c => c.RunId == runId);
+        return runs.FirstOrDefault(c =>
             c.Causation == row.Causation && string.Equals(c.Member.Qualified, row.Source, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>The active runs as they are now. Under the gate.</summary>
+    private IEnumerable<RunContext> LiveRuns => _active.Values.Select(a => a.Context);
 
     private void Admit(BusStore.QueueRow entry)
     {
@@ -911,7 +926,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         {
             cancel.Dispose();
             GateHeld(nameof(ExecuteAsync), taken);
-            _gate.Release();
+            ReleaseGate();
         }
     }
 
@@ -972,7 +987,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         finally
         {
             GateHeld(caller, taken);
-            _gate.Release();
+            ReleaseGate();
         }
     }
 

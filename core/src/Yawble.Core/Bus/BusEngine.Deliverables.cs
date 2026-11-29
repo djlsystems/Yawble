@@ -102,7 +102,7 @@ public sealed partial class BusEngine
         }
         finally
         {
-            _gate.Release();
+            ReleaseGate();
         }
         var text = "A person nudged this deliverable back to life. Look at everything under this thread (deliverable_show) and either " +
             "continue the work, declare it complete with deliverable_complete, or say why it should stop (blocked or needs_decision)." +

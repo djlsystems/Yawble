@@ -135,7 +135,7 @@ public sealed partial class BusEngine
             if (_active.Values.Any(a => a.Context.Member.Id == memberId) || HasSession(memberId))
                 throw new BusRefusal("running", $"{member.Name} is running; stop it first");
             var closed = _store.DeleteMember(member);
-            _statusLines.Remove(memberId);
+            _statusLines.TryRemove(memberId, out _);
             return closed;
         }), ct);
         // Its waiting network asks closed with it: Needs you refreshes.
@@ -258,7 +258,7 @@ public sealed partial class BusEngine
             var last = lastRuns.GetValueOrDefault(m.Id);
             var decision = asking.GetValueOrDefault(qualified);
             var mine = unstarted.Where(p => string.Equals(p.Subscriber, qualified, StringComparison.OrdinalIgnoreCase)).ToList();
-            var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held);
+            var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held, LiveRuns);
             return new AgentCard(m,
                 // A live interactive session holds a slot: the card shows it running (and Stop ends it).
                 // Work not started and not in the run queue says why (waits-for-run, held, pending), as WaitOf does.
@@ -320,21 +320,25 @@ public sealed partial class BusEngine
         WithGate(() => LiveActivity(_store.Clock.GetUtcNow()), ct);
 
     /// <summary>Under the gate.</summary>
-    /// <remarks>Every active run, with its lease waits from the lease's own queue (not only a run with an idle clock).
-    /// And every member in the run queue, once per deliverable of its ripe undelivered work, since it joined.</remarks>
-    private IReadOnlyList<LiveRunActivity> LiveActivity(DateTimeOffset now)
+    private IReadOnlyList<LiveRunActivity> LiveActivity(DateTimeOffset now) => LiveActivity(now, _store, [.. LiveRuns], r => ActivityOf(r, now));
+
+    /// <summary>
+    /// Every active run of <paramref name="runs"/>, with its lease waits from the lease's own queue (not only a run with an
+    /// idle clock). And every member in the run queue, once per deliverable of its ripe undelivered work, since it joined.
+    /// </summary>
+    private static IReadOnlyList<LiveRunActivity> LiveActivity(DateTimeOffset now, BusStore store, IReadOnlyList<RunContext> runs, Func<RunContext, RunActivitySpans> activityOf)
     {
-        List<LiveRunActivity> live = [.. _active.Values.Select(a => (a.Context, Spans: ActivityOf(a.Context, now)))
+        List<LiveRunActivity> live = [.. runs.Select(r => (Context: r, Spans: activityOf(r)))
             .Where(x => x.Spans.Stalls.Count > 0 || x.Spans.Holds.Count > 0)
             .Select(x => new LiveRunActivity(x.Context.Member.Team, x.Context.Member.Name, x.Context.Correlation, x.Spans))];
-        var queue = _store.Queue().Where(q => q.Kind == QueueKinds.Run).ToList();
+        var queue = store.Queue().Where(q => q.Kind == QueueKinds.Run).ToList();
         if (queue.Count == 0) return live;
-        var unstarted = _store.Pending(started: false);
+        var unstarted = store.Pending(started: false);
         foreach (var q in queue)
         {
-            if (_store.Member(q.MemberId) is not { } m) continue;
+            if (store.Member(q.MemberId) is not { } m) continue;
             var since = Yawble.Core.Board.BoardStore.Time(q.EnqueuedAt);
-            foreach (var w in unstarted.Where(p => string.Equals(p.Subscriber, m.Qualified, StringComparison.OrdinalIgnoreCase) && Ripe(p))
+            foreach (var w in unstarted.Where(p => string.Equals(p.Subscriber, m.Qualified, StringComparison.OrdinalIgnoreCase) && HeldBy(p, runs) is null)
                          .Select(p => p.Correlation).Distinct())
                 live.Add(new LiveRunActivity(m.Team, m.Name, w, RunActivitySpans.None, since));
         }
