@@ -42,9 +42,13 @@ public interface IScriptCalls
 /// - Any call <see cref="IScriptCalls"/> knows: answered <c>{ value }</c> when it ends at once, else <c>{ pending }</c>
 ///   with an id the module asks about again with <c>call.poll</c> (each poll waits a while), so no request is held
 ///   open for the hours a tell may take.
+/// - <c>debug.start</c>, <c>debug.paused</c>, <c>debug.resumed</c>, <c>debug.next</c>, <c>debug.result</c>,
+///   <c>debug.breakpoints</c>: the debug helper of a Debug run (<see cref="ScriptDebugSession"/>). Refused for any
+///   other run.
 /// - Anything else is an error reply. A refusal's message is the error's message.
 /// </summary>
-public sealed class ScriptBus(ScriptRunContext run, ScriptStore store, IScriptCalls? calls, IScriptWaits waits, CancellationToken runEnds) : IBusEndpoint
+public sealed class ScriptBus(ScriptRunContext run, ScriptStore store, IScriptCalls? calls, IScriptWaits waits, CancellationToken runEnds,
+    ScriptDebugSession? debug = null) : IBusEndpoint
 {
     /// <summary>The version of the calls (the module's API constant).</summary>
     public const int Api = 1;
@@ -56,7 +60,32 @@ public sealed class ScriptBus(ScriptRunContext run, ScriptStore store, IScriptCa
     public TimeSpan PollWait { get; init; } = TimeSpan.FromSeconds(20);
 
     private readonly ConcurrentDictionary<string, Task<JsonNode?>> _pending = new();
+    private readonly ConcurrentDictionary<string, string> _pendingMethods = new();
     private int _nextCall;
+    private int _heavy;
+
+    /// <summary>
+    /// What the run holds right now, in words: the heavy-work lease, and each call the app still serves for it (a tell
+    /// that waits for its reply, an integration call or a host task that waits). Shown while a Debug run is paused.
+    /// </summary>
+    public IReadOnlyList<string> Holding()
+    {
+        var held = new List<string>();
+        if (Volatile.Read(ref _heavy) > 0 && !run.Test) held.Add("the heavy-work lease");
+        foreach (var (id, method) in _pendingMethods.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            if (!_pending.TryGetValue(id, out var task) || task.IsCompleted) continue;
+            held.Add(method switch
+            {
+                "tell" => "a tell that waits for its reply",
+                "integration.call" => "an integration call that waits (for its answer or the person's approval)",
+                "hostTask.run" => "a host task that waits (for the person's approval or to end)",
+                "heavyWork.begin" => "a place in the heavy-work lease's queue",
+                _ => $"a {method} call that waits",
+            });
+        }
+        return held;
+    }
 
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)
     {
@@ -109,12 +138,44 @@ public sealed class ScriptBus(ScriptRunContext run, ScriptStore store, IScriptCa
                 return await AnswerAsync(callId, task, PollWait, ct);
             }
         }
+        if (method.StartsWith("debug.", StringComparison.Ordinal)) return await DebugAsync(method, args, ct);
         if (calls is null || !calls.Knows(method)) throw new UnknownMethod();
         var id = "c" + Interlocked.Increment(ref _nextCall).ToString(System.Globalization.CultureInfo.InvariantCulture);
         // The call goes on after this request is answered "pending": it ends with the run, not with the request.
         var started = calls.CallAsync(run, method, args, waits, runEnds);
+        if (method is "heavyWork.begin" or "heavyWork.end") started = CountHeavy(method, started);
         _pending[id] = started;
+        _pendingMethods[id] = method;
         return await AnswerAsync(id, started, QuickWait, ct);
+    }
+
+    /// <summary>Keeps count of the heavyWork calls that began and have not ended (<see cref="Holding"/>).</summary>
+    private async Task<JsonNode?> CountHeavy(string method, Task<JsonNode?> call)
+    {
+        var result = await call;
+        if (method == "heavyWork.begin") Interlocked.Increment(ref _heavy);
+        else if (Interlocked.Decrement(ref _heavy) < 0) Interlocked.Exchange(ref _heavy, 0);
+        return result;
+    }
+
+    /// <summary>The debug helper's calls: only a run started as a Debug run has a session to take them.</summary>
+    private async Task<JsonNode?> DebugAsync(string method, JsonObject args, CancellationToken ct)
+    {
+        if (debug is null) throw new ScriptRefusal("this run is not a Debug run: it has no breakpoints");
+        switch (method)
+        {
+            case "debug.start": return debug.Start();
+            case "debug.paused": debug.OnPaused(args); return new JsonObject();
+            case "debug.resumed": debug.OnResumed(); return new JsonObject();
+            case "debug.next":
+            {
+                using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, runEnds);
+                return await debug.NextAsync(PollWait, both.Token);
+            }
+            case "debug.result": debug.OnResult(args); return new JsonObject();
+            case "debug.breakpoints": debug.OnBreakpoints(args); return new JsonObject();
+            default: throw new UnknownMethod();
+        }
     }
 
     /// <summary>{ value } when the call ended within <paramref name="wait"/> (a refusal throws), else { pending: id }.</summary>
@@ -127,6 +188,7 @@ public sealed class ScriptBus(ScriptRunContext run, ScriptStore store, IScriptCa
             return new JsonObject { ["pending"] = id };
         }
         _pending.TryRemove(id, out _);
+        _pendingMethods.TryRemove(id, out _);
         return new JsonObject { ["value"] = (await call)?.DeepClone() };
     }
 

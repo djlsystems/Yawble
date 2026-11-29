@@ -97,4 +97,90 @@ public class RealSandboxScriptTests(ITestOutputHelper output)
             try { Directory.Delete(exported, recursive: true); } catch (IOException) { }
         }
     }
+
+    private const string DebugMain = """
+        import { log, output } from 'yawble';
+        import { helper } from './lib/helper.js';
+        const count = 3;
+        const shout = helper('paused here');
+        log(shout, count);
+        await output({ count });
+        """;
+
+    /// <summary>
+    /// A Debug run in the sandbox: the helper thread inside the run's own process reaches the app through the run's real
+    /// gateway, stops at a breakpoint in the main file and in a file it imports, answers an expression, and goes on.
+    /// Nothing but the command line and two variables differs from any other run: no port, no inspect option.
+    /// </summary>
+    [Fact]
+    public async Task ADebugRunInAMembersSandbox_StopsAtItsBreakpoints_AndGoesOnWhenTold()
+    {
+        if (Environment.GetEnvironmentVariable("YAWBLE_REAL_SCRIPT") != "1") Assert.Skip("a real script run in the sandbox: set YAWBLE_REAL_SCRIPT=1");
+        RealSandboxHost.SkipUnlessAvailable();
+        await using var kit = GuardrailKit.Create(realHome: Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            clis: Yawble.Core.Agents.CliDetectorRegistry.ForThisHost(), realGateway: true);
+
+        long team, member;
+        using (var c = new SqliteConnection(kit.ConnectionString))
+        {
+            c.Open();
+            long One(string sql) { using var cmd = c.CreateCommand(); cmd.CommandText = sql; return (long)cmd.ExecuteScalar()!; }
+            team = One("INSERT INTO teams (name, created_at) VALUES ('scripts', '2026-11-28T00:00:00Z') RETURNING id;");
+            member = One($"INSERT INTO members (team_id, name, role, created_at) VALUES ({team}, 'logger', 'member', '2026-11-28T00:00:00Z') RETURNING id;");
+        }
+        var store = new ScriptStore(kit.ConnectionString);
+        var script = store.Add(team, "logger", "Logger", "", member);
+        var runId = store.StartRun(script.Id, "person", null, null, test: false, working: true, debug: true);
+
+        var exported = Directory.CreateTempSubdirectory("yawble-real-script-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(exported, "main.js"), DebugMain.ReplaceLineEndings("\n"));
+            Directory.CreateDirectory(Path.Combine(exported, "lib"));
+            File.WriteAllText(Path.Combine(exported, "lib", "helper.js"), "export const helper = (s) => {\n  return s.toUpperCase();\n};\n");
+
+            var printed = new StringBuilder();
+            var launch = new ScriptLaunch(exported, "main.js", new NodeProgram(), bytes => { lock (printed) printed.Append(Encoding.UTF8.GetString(bytes.Span)); }, debug: true);
+            var context = new ScriptRunContext(runId, script, new JsonObject { ["kind"] = "person" }, [], Test: false);
+            using var session = new ScriptDebugSession(runId, script.Id, [new ScriptBreakpoint("main.js", 5), new ScriptBreakpoint("lib/helper.js", 2)],
+                new FakeWaits(), TimeProvider.System, () => { });
+            var bus = new ScriptBus(context, store, calls: null, new FakeWaits(), Ct, session);
+            var host = kit.Host with { ToolFoldersNow = () => HostTools.Detect(kit.Host.AppDataRoot) };
+            var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(kit.ConnectionString),
+                new PolicyStore(kit.ConnectionString, canonicalize: HostPathCanonicalizer.Canonicalize), new FakeCredentialModes(),
+                new GatewayRunFactory(kit.Gateways), RealSandboxHost.Backend(), new RunRecordStore(kit.ConnectionString), new RunRegistry());
+
+            // The person: at each pause, note the place and a value, then Continue.
+            var pauses = new List<string>();
+            var waiting = new SemaphoreSlim(0);
+            session.Changed += s => { if (s.Paused is not null) waiting.Release(); };
+            var person = Task.Run(async () =>
+            {
+                for (var i = 0; i < 2; i++)
+                {
+                    if (!await waiting.WaitAsync(TimeSpan.FromMinutes(2), Ct)) return;
+                    var paused = session.Paused!;
+                    var value = await session.EvaluateAsync(0, i == 0 ? "s" : "count + 1", Ct);
+                    lock (pauses) pauses.Add($"{paused.Reason} {paused.File}:{paused.Line} {value["value"]?["text"]}");
+                    await session.CommandAsync("resume", null, Ct);
+                }
+            }, Ct);
+
+            var outcome = await launcher.RunAsync(new LaunchRequest("scripts", "logger", RunKind.Headless, "script", null, Probe: launch, Tools: bus), Ct);
+            launch.CleanUp();
+            await person.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+            var text = printed.ToString().Replace("\r\n", "\n");
+            output.WriteLine($"end {outcome.End} {outcome.Reason} exit {outcome.Exit?.ExitCode}\n{string.Join("\n", pauses)}\n{text}");
+            RealSandbox.Report($"a Debug run in the sandbox: end {outcome.End} {outcome.Reason}\n{string.Join("\n", pauses)}\n{text}");
+            Assert.Equal(RunEnd.Completed, outcome.End);
+            Assert.Equal(["breakpoint lib/helper.js:2 \"paused here\"", "breakpoint main.js:5 4"], pauses);
+            Assert.Contains("PAUSED HERE 3\n", text);
+            Assert.Equal(3, store.Run(runId)!.Result!["count"]!.GetValue<int>());
+        }
+        finally
+        {
+            try { Directory.Delete(exported, recursive: true); } catch (IOException) { }
+        }
+    }
 }

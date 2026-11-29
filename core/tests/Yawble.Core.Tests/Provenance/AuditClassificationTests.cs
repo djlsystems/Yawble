@@ -148,6 +148,8 @@ public class AuditClassificationTests
         "scripts.setAppSettings",
         // The code concierge: a message to it (a turn that edits the working files), a stop, an undo, and its agent.
         "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
+        // A Debug run from the editor (its stop is scripts.stop; its steps and the breakpoints are not recorded).
+        "scripts.debugStart",
         "tasks.approve",
         "tasks.cancel",
         "tasks.decline",
@@ -194,6 +196,8 @@ public class AuditClassificationTests
         "api.nuget.org", "registry.npmjs.org",
         // What a script run asks of its own gateway (Scripts/ScriptBus.cs, ScriptCalls.cs): not calls a person or a client makes.
         "run.start", "saved.set", "call.poll", "integration.call", "hostTask.run", "heavyWork.begin", "heavyWork.end",
+        // ...and what a Debug run's helper asks of it.
+        "debug.start", "debug.paused", "debug.resumed", "debug.next", "debug.result", "debug.breakpoints",
     };
 
     /// <summary>Every name the core's sources dispatch on: <c>"a.b" =&gt;</c> switch arms and <c>case "a.b":</c> labels.</summary>

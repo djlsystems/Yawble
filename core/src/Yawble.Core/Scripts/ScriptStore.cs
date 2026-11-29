@@ -12,7 +12,10 @@ public sealed record ScriptRow(long Id, long TeamId, string Team, string Key, st
 /// <param name="StartedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person" or "test".</param>
 /// <param name="Commit">The saved version it ran; null with <paramref name="Working"/> (the working files).</param>
 public sealed record ScriptRunRow(long Id, long ScriptId, string StartedBy, JsonNode? Input, string Status, int? ExitCode, string? Reason,
-    JsonNode? Result, string? Commit, bool Test, bool Working, int Restarts, string StartedAt, string? EndedAt, string Log);
+    JsonNode? Result, string? Commit, bool Test, bool Working, int Restarts, string StartedAt, string? EndedAt, string Log, bool Debug = false);
+
+/// <summary>A breakpoint: a line (counted from 1) of a file of a script (its path inside the script's folder, forward slashes).</summary>
+public sealed record ScriptBreakpoint(string Path, int Line);
 
 /// <summary>A waiting tell a run sent: its place in the run, what it asked (the fingerprint) and the deliverable it opened.</summary>
 public sealed record ScriptTellRow(long RunId, int Ordinal, string Fingerprint, long Deliverable, string Team, string Member);
@@ -23,7 +26,7 @@ public static class ScriptRunStatus
         TimedOut = "timed_out", Interrupted = "interrupted", Skipped = "skipped";
 }
 
-/// <summary>The scripts, their runs, their saved values and their runs' waiting tells (migration 0065).</summary>
+/// <summary>The scripts, their runs, their saved values and their runs' waiting tells (migration 0065), and their breakpoints (0069).</summary>
 public sealed class ScriptStore(string connectionString, TimeProvider? clock = null)
 {
     /// <summary>A run's log keeps its last part: this many characters.</summary>
@@ -38,7 +41,7 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
         "s.id, s.team_id, t.name, s.key, s.name, s.description, s.member_id, m.name, s.saved_commit, s.timeout_min, s.max_tells, s.created_at, s.updated_at";
     private const string ScriptFrom = "FROM scripts s JOIN teams t ON t.id = s.team_id JOIN members m ON m.id = s.member_id";
     private const string RunColumns =
-        "id, script_id, started_by, input, status, exit_code, reason, result, commit_sha, test, working, restarts, started_at, ended_at, log";
+        "id, script_id, started_by, input, status, exit_code, reason, result, commit_sha, test, working, restarts, started_at, ended_at, log, debug";
 
     // ------------------------------------------------------------------ scripts
 
@@ -94,15 +97,15 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     // ------------------------------------------------------------------ runs
 
     public long StartRun(long scriptId, string startedBy, JsonNode? input, string? commit, bool test, bool working, int restarts = 0,
-        string status = ScriptRunStatus.Running, string? reason = null)
+        string status = ScriptRunStatus.Running, string? reason = null, bool debug = false)
     {
         var ended = status == ScriptRunStatus.Running ? null : Now();
         return Scalar<long>("""
-            INSERT INTO script_runs (script_id, started_by, input, status, reason, commit_sha, test, working, restarts, started_at, ended_at)
-            VALUES ($s, $by, $in, $st, $r, $c, $t, $w, $n, $now, $end) RETURNING id;
+            INSERT INTO script_runs (script_id, started_by, input, status, reason, commit_sha, test, working, restarts, started_at, ended_at, debug)
+            VALUES ($s, $by, $in, $st, $r, $c, $t, $w, $n, $now, $end, $d) RETURNING id;
             """, ("$s", scriptId), ("$by", startedBy), ("$in", (object?)input?.ToJsonString() ?? DBNull.Value), ("$st", status),
             ("$r", (object?)reason ?? DBNull.Value), ("$c", (object?)commit ?? DBNull.Value), ("$t", test ? 1 : 0), ("$w", working ? 1 : 0),
-            ("$n", restarts), ("$now", Now()), ("$end", (object?)ended ?? DBNull.Value));
+            ("$n", restarts), ("$now", Now()), ("$end", (object?)ended ?? DBNull.Value), ("$d", debug ? 1 : 0));
     }
 
     /// <summary>Adds to the run's log, keeping its last <see cref="LogLimit"/> characters.</summary>
@@ -188,6 +191,72 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
 
     /// <summary>Forgets a Test run's own saved values (each Test run starts from none).</summary>
     public void SavedClearTest(long scriptId) => Execute("DELETE FROM script_saved WHERE script_id = $s AND test = 1;", ("$s", scriptId));
+
+    // ------------------------------------------------------------------ breakpoints (migration 0069)
+
+    /// <summary>The most breakpoints one script keeps.</summary>
+    public const int MaxBreakpoints = 200;
+
+    /// <summary>The script's breakpoints, by file and line.</summary>
+    public IReadOnlyList<ScriptBreakpoint> Breakpoints(long scriptId)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT path, line FROM script_breakpoints WHERE script_id = $s ORDER BY path, line;";
+        cmd.Parameters.AddWithValue("$s", scriptId);
+        using var r = cmd.ExecuteReader();
+        var list = new List<ScriptBreakpoint>();
+        while (r.Read()) list.Add(new ScriptBreakpoint(r.GetString(0), r.GetInt32(1)));
+        return list;
+    }
+
+    /// <summary>
+    /// Sets the breakpoints of one file of the script: these lines and no others. Throws <see cref="ArgumentException"/>
+    /// for a line below 1 or when the script would keep more than <see cref="MaxBreakpoints"/>.
+    /// </summary>
+    public void SetBreakpoints(long scriptId, string path, IEnumerable<int> lines)
+    {
+        var wanted = lines.Distinct().Order().ToList();
+        if (string.IsNullOrWhiteSpace(path) || path.Length > 400) throw new ArgumentException("a breakpoint needs its file");
+        if (wanted.Any(l => l < 1)) throw new ArgumentException("a breakpoint's line is 1 or more");
+        using var c = Storage.Db.Open(connectionString);
+        using var tx = c.BeginTransaction();
+        long Run(string sql, params (string, object)[] args)
+        {
+            using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = sql;
+            foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+            return cmd.ExecuteScalar() is long n1 ? n1 : 0;
+        }
+        Run("DELETE FROM script_breakpoints WHERE script_id = $s AND path = $p;", ("$s", scriptId), ("$p", path));
+        foreach (var line in wanted)
+            Run("INSERT INTO script_breakpoints (script_id, path, line) VALUES ($s, $p, $l);", ("$s", scriptId), ("$p", path), ("$l", line));
+        if (Run("SELECT COUNT(*) FROM script_breakpoints WHERE script_id = $s;", ("$s", scriptId)) > MaxBreakpoints)
+            throw new ArgumentException($"a script keeps at most {MaxBreakpoints} breakpoints");
+        tx.Commit();
+    }
+
+    /// <summary>A breakpoint the run found on a line that cannot hold one is kept on the line it moved to. False: it is no longer there to move.</summary>
+    public bool MoveBreakpoint(long scriptId, string path, int from, int to)
+    {
+        if (to < 1 || from == to) return false;
+        return Scalar<long>("""
+            UPDATE OR REPLACE script_breakpoints SET line = $to WHERE script_id = $s AND path = $p AND line = $from;
+            SELECT changes();
+            """, ("$s", scriptId), ("$p", path), ("$from", from), ("$to", to)) > 0;
+    }
+
+    /// <summary>A file of the script was renamed (a folder: every file under it): its breakpoints go with it.</summary>
+    public void RenameBreakpoints(long scriptId, string from, string to) =>
+        Execute("""
+            UPDATE OR REPLACE script_breakpoints SET path = CASE WHEN path = $f THEN $t ELSE $t || substr(path, length($f) + 1) END
+            WHERE script_id = $s AND (path = $f OR substr(path, 1, length($f) + 1) = $f || '/');
+            """, ("$s", scriptId), ("$f", from), ("$t", to));
+
+    /// <summary>A file of the script was deleted (a folder: every file under it): its breakpoints go.</summary>
+    public void DeleteBreakpoints(long scriptId, string path) =>
+        Execute("DELETE FROM script_breakpoints WHERE script_id = $s AND (path = $p OR substr(path, 1, length($p) + 1) = $p || '/');", ("$s", scriptId), ("$p", path));
 
     // ------------------------------------------------------------------ waiting tells
 
@@ -304,7 +373,7 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
             list.Add(new ScriptRunRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.IsDBNull(3) ? null : JsonNode.Parse(r.GetString(3)), r.GetString(4),
                 r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)),
                 r.IsDBNull(8) ? null : r.GetString(8), r.GetInt64(9) != 0, r.GetInt64(10) != 0, r.GetInt32(11), r.GetString(12),
-                r.IsDBNull(13) ? null : r.GetString(13), r.GetString(14)));
+                r.IsDBNull(13) ? null : r.GetString(13), r.GetString(14), r.GetInt64(15) != 0));
         return list;
     }
 
