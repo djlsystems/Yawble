@@ -141,7 +141,7 @@ public sealed partial class BusEngine
 
     private string? TeamNameOrNull(long teamId)
     {
-        try { return _store.Teams().FirstOrDefault(t => t.Id == teamId)?.Name; }
+        try { return _store.Team(teamId)?.Name; }
         catch (Exception) { return null; }
     }
 
@@ -184,7 +184,7 @@ public sealed partial class BusEngine
                 var member = _store.Member(row.MemberId);
                 var team = member is null || row.Watch is null || row.Watch.Root == FolderWatch.Host || Repos is null
                     ? null
-                    : _store.Teams().FirstOrDefault(t => t.Id == member.TeamId)?.Name;
+                    : _store.Team(member.TeamId)?.Name;
                 plans.Add(new FolderPlan(row, now, member is not null, team is null ? null : Path.Combine(Repos!.TeamRoot(team), Teams.TeamDocuments.Folder)));
             }
             catch (Exception ex)
@@ -284,7 +284,7 @@ public sealed partial class BusEngine
     {
         var member = _store.Member(row.MemberId);
         if (member is null) return new TriggerFire("member-missing", null, "the member no longer exists");
-        if (_store.Teams().FirstOrDefault(t => t.Id == member.TeamId) is { } team && (team.Paused || team.Archived))
+        if (_store.Team(member.TeamId) is { } team && (team.Paused || team.Archived))
             return new TriggerFire("skipped", null, team.Archived ? "the team is archived" : "the team is paused");
         // A script member's fire starts its script run with the structured payload; no deliverable, no message.
         if (FireScriptMember(row, member, now, payload) is { } scripted) return scripted;
