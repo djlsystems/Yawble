@@ -67,6 +67,18 @@ public static class ScriptChecks
         return cmd.ExecuteScalar() is long count && count > 0;
     }
 
+    /// <summary>Every integration a script may name, by name: the web APIs and websites (kind "api") and the mailboxes (kind "email").</summary>
+    public static IReadOnlyList<(string Name, string Kind)> IntegrationNames(string connectionString)
+    {
+        var all = new List<(string, string)>();
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT name, 'api' FROM apis UNION ALL SELECT name, 'email' FROM email_integrations ORDER BY 1 COLLATE NOCASE;";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) all.Add((r.GetString(0), r.GetString(1)));
+        return all;
+    }
+
     /// <summary>The first syntax error of a JavaScript module's text (line from 1); null when it parses.</summary>
     public static (string Message, int Line)? SyntaxError(string source)
     {

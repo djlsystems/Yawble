@@ -217,6 +217,11 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
         Assert.False(Has("email:Texting"));
         Assert.False(Has("Nope"));
         Assert.False(Has(" "));
+        // The names a script.json form offers: every web API and every mailbox, with its kind.
+        var names = ScriptChecks.IntegrationNames(_db.ConnectionString);
+        Assert.Contains(("Sales inbox", "email"), names);
+        Assert.Contains(("Texting", "api"), names);
+        Assert.All(names, n => Assert.True(Has(n.Name)));
 
         var folder = Directory.CreateDirectory(Path.Combine(_db.Dir, "script")).FullName;
         File.WriteAllText(Path.Combine(folder, "script.json"), """{ "name": "Mail reader", "main": "main.js", "integrations": ["Sales inbox", "Texting", "Fax"] }""");

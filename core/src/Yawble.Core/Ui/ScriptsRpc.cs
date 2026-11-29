@@ -27,7 +27,10 @@ public sealed class ScriptsRpc
 {
     public static readonly string[] Reads =
         ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet", "scripts.starters", "scripts.export", "scripts.proposals",
-            "scripts.codeChat", "scripts.appSettings", "scripts.breakpoints", "scripts.debugState"];
+            "scripts.codeChat", "scripts.appSettings", "scripts.breakpoints", "scripts.debugState", "scripts.integrations"];
+
+    /// <summary>The integrations a script may name (name and kind), for the script.json form's list; none when not given.</summary>
+    public Func<IReadOnlyList<(string Name, string Kind)>>? IntegrationNames { get; set; }
 
     /// <summary>
     /// Breakpoints and a Debug run's controls: only the app's own window calls these (never a Cloud Link viewer, the
@@ -142,6 +145,7 @@ public sealed class ScriptsRpc
                     { ["commit"] = v.Commit, ["at"] = v.At, ["saverKind"] = v.SaverKind, ["who"] = v.Who, ["summary"] = v.Summary })]),
                 "scripts.runs" => Runs(p),
                 "scripts.runGet" => RunJson(_store.Run(Long(p, "runId")) ?? throw new RpcException("not_found", _store.NoRunText(Long(p, "runId"))), withLog: true),
+                "scripts.integrations" => new JsonArray([.. (IntegrationNames?.Invoke() ?? []).Select(i => (JsonNode?)new JsonObject { ["name"] = i.Name, ["kind"] = i.Kind })]),
                 "scripts.starters" => new JsonArray([.. ScriptStarters.All.Select(s => (JsonNode?)new JsonObject { ["id"] = s.Id, ["name"] = s.Name, ["description"] = s.Description })]),
                 "scripts.export" => await ExportAsync(Script(p), ct),
 

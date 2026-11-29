@@ -339,6 +339,7 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
             Assert.Single((await Call("scripts.list")).AsArray());
             Assert.Contains("from 'yawble'", (await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "main.js" }))["text"]!.GetValue<string>());
             Assert.NotEmpty((await Call("scripts.starters")).AsArray());
+            Assert.Empty((await Call("scripts.integrations")).AsArray()); // a read; this test's core was given no integrations
         }
         Assert.Empty(_launcher.Requests);
         using (Actor.Use(Actor.CloudViewer("owner@example.test")))

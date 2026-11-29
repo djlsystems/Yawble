@@ -256,7 +256,10 @@ var ui = new Yawble.Core.Ui.UiRpc(bus, policies, layouts,
     new Yawble.Core.Monitor.CodeEvents($"Data Source={dbPath}"));
 // A Save refuses an integration no web API and no mailbox of that name exists for.
 Func<string, string, bool> scriptIntegrationExists = (_, name) => Yawble.Core.Scripts.ScriptChecks.IntegrationExists($"Data Source={dbPath}", name);
-ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists);
+ui.Scripts = new Yawble.Core.Ui.ScriptsRpc(bus, scriptStore, scriptFolders, scriptRunner, events, scriptProposals, scriptTools, scriptIntegrationExists)
+{
+    IntegrationNames = () => Yawble.Core.Scripts.ScriptChecks.IntegrationNames($"Data Source={dbPath}"),
+};
 // The Concierge's and a paired program's script tools work on the same scripts, with the same check.
 bus.ScriptServices = new Yawble.Core.Scripts.ScriptServices(scriptStore, scriptFolders, scriptRunner, scriptIntegrationExists)
 {

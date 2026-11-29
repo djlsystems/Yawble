@@ -88,7 +88,7 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // Settings > Scripts read-out (tellOtherTeams, runLimit); scripts.setAppSettings is audited.
         "scripts.appSettings",
         // One script run in full, the starters a new script is made from, and a script's saved version read out as one file.
-        "scripts.runGet", "scripts.starters", "scripts.export",
+        "scripts.runGet", "scripts.starters", "scripts.integrations", "scripts.export",
         // The Managers' proposals of scripts that wait for the person (answering one is recorded).
         "scripts.proposals",
         // A script's working files as the editor writes them while the person types: nothing runs them until scripts.save,

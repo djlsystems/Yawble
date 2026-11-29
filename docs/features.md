@@ -958,7 +958,8 @@ the part that needs judgment.
     opening another file and a message to the code concierge wait for that choice: the code concierge's Send is
     off and a line above its box says to choose first.
   - **`script.json` opens as a form**: the name, what the script does, the main file, what may start it, the
-    settings it declares (name, type, label, default) and the integrations it calls. **Edit as text** shows the
+    settings it declares (name, type, label, default) and the integrations it calls, each picked from a list of
+    the app's web APIs and mailboxes. **Edit as text** shows the
     file itself.
   - **Save** checks the files and saves them as a version, which every team that uses the script runs from then
     on. It refuses a JavaScript file that does not parse, a `script.json` that does not read and a main file that is

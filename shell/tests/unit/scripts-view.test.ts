@@ -45,6 +45,7 @@ function fake() {
       calls.push({ method, params });
       switch (method) {
         case 'scripts.list': return [{ ...script, teams: script.teams.map((t) => ({ ...t, lastRun: runs.find((r) => (r.teamId ?? 3) === t.teamId) ?? null })), lastRun: runs[0] ?? null }];
+        case 'scripts.integrations': return [{ name: 'Support Inbox', kind: 'email' }, { name: 'Texts', kind: 'api' }];
         case 'scripts.starters': return [{ id: 'blank', name: 'Blank', description: 'A few lines.' }, { id: 'watch-folder', name: 'Watch a folder', description: 'Handles new files.' }];
         case 'scripts.create': return { ...script, id: 10, name: params.name, saved: false };
         case 'scripts.import': return { ...script, id: 11, name: 'Imported', saved: false };

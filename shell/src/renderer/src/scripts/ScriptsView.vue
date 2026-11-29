@@ -65,6 +65,9 @@ const BLANK = 'blank';
 /** "Describe it": the script starts blank and what the person typed goes to the code concierge as the first message. */
 const DESCRIBE = 'describe';
 const starters = ref<ScriptStarter[]>([]);
+/** The app's integrations, for script.json's form to pick from (read when the page opens; an older core gives none). */
+const integrationNames = ref<{ name: string; kind: string }[]>([]);
+void api.call<{ name: string; kind: string }[]>('scripts.integrations', {}).then((list) => { integrationNames.value = list ?? []; }, () => { /* the form shows what the script lists */ });
 const creating = ref<{ teamId: number | null; name: string; description: string; starter: string; describe: string } | null>(null);
 function startCreate() {
   importing.value = null;
@@ -938,7 +941,7 @@ const when = (iso: string | null) => {
               <button class="ghost" data-test="script-manifest-toggle" @click="asText = !asText">{{ asText ? 'Show as a form' : 'Edit as text' }}</button>
             </div>
             <fieldset v-if="file && showForm" class="lock" :disabled="codeWorking || readOnly" data-test="script-manifest-lock">
-              <ScriptManifestForm v-model="text" :main-files="files.map((f) => f.path).filter((p) => /\.m?js$/i.test(p))" />
+              <ScriptManifestForm v-model="text" :integrations="integrationNames" :main-files="files.map((f) => f.path).filter((p) => /\.m?js$/i.test(p))" />
             </fieldset>
             <ScriptEditor v-else-if="file" ref="editor" :key="`${loadSeq}:${codeWorking}`" v-model="text" :path="file" :problem-lines="problemLines" :read-only="readOnly || codeWorking"
               :breakpoints="fileBreakpoints" :set-breakpoints="canDebug" :paused-line="pausedLine" @breakpoints="setBreakpoints" />
