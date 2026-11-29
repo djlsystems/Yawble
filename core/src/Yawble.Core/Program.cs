@@ -538,13 +538,16 @@ await using var orgSummary = new Yawble.Core.Link.OrgSummaryService(
     events, log: line => Console.Error.WriteLine(line));
 link.ViewersChanged += orgSummary.ViewersPresent;
 orgSummary.Start();
+// Files sent in pieces by a remote view wait here for the call they are for: a folder of the data folder, outside
+// every team's and member's folders.
+var uploadStore = new Yawble.Core.Uploads.UploadStore(Path.Combine(options.DataDir!, "uploads"));
 var dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => applied, runs, guardrail, ui, hostChecks,
     scheduler: bus.SchedulerSnapshotAsync, stopQueued: bus.StopMemberAsync, agents: new Yawble.Core.Agents.GatewaySignInOverlay(clis, launch.GrokSignIn), agentTests: agentTests, link: link, concierge: concierge, board: board,
     audit: new Yawble.Core.Provenance.AuditLog($"Data Source={dbPath}"), integrations: integrations,
     doctor: doctor, backups: backupRpc, agentProfiles: agentProfileRpc, agentInfo: agentInfoRpc, companion: companionRpc,
     code: new Yawble.Core.Code.CodeBrowserRpc(codeBrowser), git: new Yawble.Core.Teams.GitRpc(gitService), logs: new Yawble.Core.Logs.LogRpc(logService, logTail),
     updates: new Yawble.Core.Updates.UpdateRpc(updateService), networkAsks: networkAsks, toolAsks: toolAsks, orgSummary: orgSummary,
-    folderAsks: folderAsks);
+    folderAsks: folderAsks, uploads: new Yawble.Core.Uploads.UploadRpc(uploadStore));
 dispatcherForLink = dispatcher;
 // A decision option's action (Allow localhost) is applied as the setting's own call, audited as that call.
 ui.Dispatch = (method, p, ct) => dispatcher.DispatchAsAsync(Yawble.Core.Provenance.Actor.Current ?? Yawble.Core.Provenance.Actor.Window, method, p, ct);
@@ -586,6 +589,7 @@ Console.WriteLine($"YAWBLE-READY {server.Address}");
 // The Concierge keeps tabs on what it promised to follow up (its watches), with no agent running.
 _ = concierge.WatchAsync(stop.Token);
 _ = board.RunAsync(stop.Token);
+_ = uploadStore.RunAsync(stop.Token); // a file somebody stopped sending is removed after ten minutes
 _ = logService.RunDailyAsync(stop.Token); // each log kept to its retention: on start, then daily
 _ = updateService.RunAsync(stop.Token); // updates to the app: a minute after start, then every 6 hours (when on)
 _ = integrations.RunWatchesAsync(stop.Token); // integrations' watches: their new items become events

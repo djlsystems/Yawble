@@ -285,7 +285,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'core.getInfo': (_p, access) => ({ product: 'Yawble', version: '0.0.0+dev.fake', platform: 'win32', os: 'Windows (fake)', dotnet: '10', pid: 1, sandbox: { backend: 'fake' }, schema: [], hostChecks: [], remoteAccess: access }),
   'sandbox.getAvailableBackends': () => [],
   'teams.list': () => teamList(),
-  'app.overview': () => ({ slots: { running: 1, limit: 4, queued: 1 }, teams: teamList(), needsYou: 4, networkAsks: 1, toolAsks: 1, heavy: { limit: 1, holders: [{ team: 'payments', member: 'DeveloperAda', what: 'full test suite', since: iso(2) }], queue: [] } }),
+  'app.overview': () => ({ ...(alerts ? { alerts } : {}), slots: { running: 1, limit: 4, queued: 1 }, teams: teamList(), needsYou: 4, networkAsks: 1, toolAsks: 1, heavy: { limit: 1, holders: [{ team: 'payments', member: 'DeveloperAda', what: 'full test suite', since: iso(2) }], queue: [] } }),
   'app.version': () => ({ version: '0.0.0+dev.fake', commit: 'fake', dirty: false, released: false, cloudVersion: null }),
   'link.status': () => ({ state: 'connected', url: 'https://cloud.example.invalid/', viewers: ['kofi@example.invalid'], code: null, codeExpiresAt: null, instanceId: 'i1', instanceName: 'fake' }),
   'agents.detect': () => [{ cliId: 'claude', found: true, version: '2.0.0', path: 'C:/fake/claude.exe', signIn: { status: 'signed-in', detail: null } }],
@@ -601,6 +601,8 @@ function deletePreview(branch: string) {
 }
 /** With true, teams.syncToBase says the team branch is behind (the team page shows its sync bar). */
 let syncBehind = false;
+/** app.overview's alerts (what waits for the person, each with its team); null: the answer has none, as an older core's. */
+let alerts: unknown[] | null = null;
 /** With false, no integration ask and no Manager decision is pending (the team page shows its members under Tell). */
 let needsYou = true;
 
@@ -615,11 +617,14 @@ export function createFakeCore() {
   let access: Access = 'full';
   let asks = true;
   localhostOn.clear();
+  alerts = null;
   return {
     unknown, calls,
     setAccess(a: Access) { access = a; },
     /** With false, no network or tool asks are pending (the global Needs-you banners stay away). */
     setAsks(on: boolean) { asks = on; },
+    /** What app.overview names as waiting for the person (the title bar's bell); null: it names nothing. */
+    setAlerts(list: unknown[] | null) { alerts = list; },
     /** With true, one read-write folder ask is pending (off by default); manager adds the Manager's read-only ask for DeveloperAda; answers are forgotten. */
     setFolderAsks(on: boolean, manager = false) { folder.on = on; folder.manager = manager; folder.answered.clear(); },
     /** The folder answers given, by ask id (the choice). */

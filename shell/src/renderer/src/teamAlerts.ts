@@ -1,0 +1,36 @@
+import type { Overview, TeamAlert } from '../../shared/api';
+
+// What waits for the person, team by team: the bell in the title bar lists it, and the same bell marks the team in the
+// sidebar and on its tile in the Teams list. The core names each thing that waits (app.overview's alerts); a core that
+// does not (an older one seen through the Cloud Link) still says how many members of each team wait on a question.
+
+const KindWords: Record<string, string> = {
+  question: 'Question',
+  approval: 'Approval',
+  host: 'Network access',
+  tool: 'Tool to install',
+  folder: 'Folder access',
+};
+
+/** "Question", "Approval", "Network access", "Tool to install", "Folder access"; anything else reads "Needs you". */
+export const alertKindSays = (kind: string): string => KindWords[kind] ?? 'Needs you';
+
+/** Everything that waits for the person, newest first. */
+export function alertsOf(overview: Overview | null | undefined): TeamAlert[] {
+  if (!overview) return [];
+  if (Array.isArray(overview.alerts)) return overview.alerts;
+  return overview.teams.filter((t) => !t.archived && (t.waiting ?? 0) > 0).map((t) => ({
+    kind: 'question', team: t.name, teamId: t.id, at: null,
+    title: t.waiting === 1 ? 'A member waits for your answer' : `${t.waiting} members wait for your answer`,
+  }));
+}
+
+/** How many things wait for the person in each team, by team id. */
+export function alertCounts(alerts: TeamAlert[]): Record<number, number> {
+  const counts: Record<number, number> = {};
+  for (const a of alerts) if (a.teamId != null) counts[a.teamId] = (counts[a.teamId] ?? 0) + 1;
+  return counts;
+}
+
+/** "1 thing needs you" / "3 things need you". */
+export const alertsSay = (n: number): string => (n === 1 ? '1 thing needs you' : `${n} things need you`);
