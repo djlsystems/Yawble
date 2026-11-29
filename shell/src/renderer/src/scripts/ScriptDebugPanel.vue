@@ -13,8 +13,6 @@ import { debugMoves, foldFrames, pausedText, scopeText, type DebugFrame, type De
 
 const props = defineProps<{
   api: YawbleApi; runId: number; paused: DebugPaused;
-  /** A Test run: tells, host tasks and changing calls are simulated. */
-  test?: boolean;
   /** The move on its way to the run, if any. */
   moving?: DebugMove | null;
   stopping?: boolean;
@@ -80,7 +78,7 @@ const firstLine = (text: string) => text.split('\n')[0] ?? text;
     </header>
     <p v-if="paused.reason === 'error'" class="thrown small" data-test="debug-error">{{ firstLine(paused.error ?? 'An uncaught error') }}. The values are as they were when it was thrown; Continue lets the run fail.</p>
     <p v-if="paused.holding?.length" class="holding small" data-test="debug-holding">
-      While it is paused this {{ test ? 'Test run' : 'run' }} holds {{ paused.holding.join('; ') }}. Its timeout does not count paused time; left paused for 30 minutes with nothing done, it is stopped.
+      While it is paused this run holds {{ paused.holding.join('; ') }}. Its timeout does not count paused time; left paused for 30 minutes with nothing done, it is stopped.
     </p>
     <div class="cols">
       <div class="col stack" data-test="debug-stack">

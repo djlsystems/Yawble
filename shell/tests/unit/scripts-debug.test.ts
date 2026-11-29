@@ -15,7 +15,7 @@ import { confirmState } from '../../src/renderer/src/confirm';
 import type { CoreEvent, TeamSummary, YawbleApi } from '../../src/shared/api';
 
 // Breakpoints and a Debug run in the window: the editor's breakpoint gutter and paused-line mark (CodeMirror), the
-// Debug button with its "Test run" tick, the panel of a paused run (stack, variables one level at a time, the
+// Debug button, the panel of a paused run (stack, variables one level at a time, the
 // expression box), Continue and the steps with their keys, and what a remote view sees. A fake core only.
 
 const source = "import { log } from 'yawble';\nconst a = 1;\nlog('hi', a);\n";
@@ -209,8 +209,8 @@ function fake() {
           return state.breakpoints;
         case 'scripts.debugState': return state.debug;
         case 'scripts.debugStart': {
-          const run: ScriptRun = { id: 700 + runs.length, scriptId: 9, startedBy: params.test ? 'test' : 'person', status: 'running', exitCode: null, reason: null,
-            commit: null, test: !!params.test, working: true, restarts: 0, startedAt: '2026-11-29T10:00:00Z', endedAt: null, log: '', debug: true };
+          const run: ScriptRun = { id: 700 + runs.length, scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null,
+            commit: null, test: false, working: true, restarts: 0, startedAt: '2026-11-29T10:00:00Z', endedAt: null, log: '', debug: true };
           runs.unshift(run);
           state.debug = { runId: run.id, paused: null };
           return { started: true, runId: run.id, reason: null };
@@ -309,7 +309,7 @@ describe('Debug on the Scripts page', () => {
     await w.get('[data-test=script-debug]').trigger('click');
     await flushPromises();
     expect(f.files['main.js']).toBe('// typed\n');
-    expect(f.of('scripts.debugStart')[0]!.params).toEqual({ id: 9, test: false });
+    expect(f.of('scripts.debugStart')[0]!.params).toEqual({ id: 9 });
     expect(f.of('scripts.run')).toHaveLength(0);
     expect(w.get('[data-test=script-run-debug]').text()).toBe('Debug run');
     expect(w.get('[data-test=script-debug]').attributes('disabled')).toBeDefined(); // one run at a time
@@ -322,7 +322,7 @@ describe('Debug on the Scripts page', () => {
     const { w } = await opened(f);
     await w.get('[data-test=script-debug]').trigger('click');
     await flushPromises();
-    expect(confirmState.value!.message).toContain('Debug Logger for real?');
+    expect(confirmState.value!.message).toBe('Debug Logger for real? Every tell it sends is sent to the agents, and every integration call it makes happens. This is asked once, before the first run of a script.');
     confirmState.value!.resolve(false);
     await flushPromises();
     expect(f.of('scripts.debugStart')).toHaveLength(0);
@@ -333,23 +333,12 @@ describe('Debug on the Scripts page', () => {
     expect(f.of('scripts.debugStart')).toHaveLength(1);
   });
 
-  it('the Test run tick in Debug\'s menu makes it a Test run: its form is asked for, and the tick is kept', async () => {
-    const { w, f } = await opened();
+  it('Debug is one plain button: it has no menu and no way to make its run a test run', async () => {
+    const { w } = await opened();
+    expect(w.find('[data-test=script-debug-options]').exists()).toBe(false);
     expect(w.find('[data-test=script-debug-menu]').exists()).toBe(false);
-    await w.get('[data-test=script-debug-options]').trigger('click');
-    await w.get('[data-test=script-debug-test]').setValue(true);
-    expect(localStorage.getItem('yawble.scriptDebugAsTest')).toBe('1');
-    await w.get('[data-test=script-debug]').trigger('click');
-    await flushPromises();
-    expect(f.of('scripts.debugStart')).toHaveLength(0);
-    // The Test run form (what starts it, settings, made-up replies), then the Debug run starts as a Test run.
-    await w.get('[data-test=script-test-form]').trigger('submit');
-    await flushPromises();
-    const started = f.of('scripts.debugStart')[0]!.params;
-    expect(started.id).toBe(9);
-    expect(started.test).toBe(true);
-    expect(started.input).toEqual({ kind: 'person' });
-    expect(f.of('scripts.run')).toHaveLength(0);
+    expect(w.find('[data-test=script-debug-test]').exists()).toBe(false);
+    expect(w.get('[data-test=script-debug]').attributes('title')).toContain('for real');
   });
 
   it('a pause opens the paused file, marks the line and shows the panel; Continue and the steps go to the run, by button and by key', async () => {

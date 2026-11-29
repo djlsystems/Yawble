@@ -153,7 +153,7 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
         async Task<bool> RanLive() => (await Call("scripts.get", new JsonObject { ["id"] = id }))["ranLive"]!.GetValue<bool>();
         Assert.False(await RanLive());
 
-        await Call("scripts.run", new JsonObject { ["id"] = id, ["test"] = true });
+        _runner.Start(id, "test:concierge", new JsonObject { ["kind"] = "person" }, new ScriptRunOptions(Test: true, Working: true));
         await _runner.WhenIdleAsync();
         Assert.False(await RanLive());
         Assert.False(_store.HasLiveRun(id));
@@ -223,11 +223,15 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
             Assert.Equal(["running", "succeeded"], pushed.Where(e => e.Name == ScriptsRpc.RunEvent).Select(e => e.Data!["status"]!.GetValue<string>()));
         }
 
-        var test = await Call("scripts.run", new JsonObject { ["id"] = id, ["test"] = true, ["input"] = new JsonObject { ["kind"] = "folder" } });
+        // The window starts no Test run: a call that asks for one is refused and runs nothing, and what a Test run
+        // is given (an input, setting values, made-up replies) is not taken by a real run.
+        var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.run", new JsonObject { ["id"] = id, ["test"] = true, ["input"] = new JsonObject { ["kind"] = "folder" } }));
+        Assert.Equal(("refused", ScriptsRpc.NoTestRunHere), (refused.Code, refused.Message));
+        Assert.Single((await Call("scripts.runs", new JsonObject { ["id"] = id })).AsArray());
+        var plain = await Call("scripts.run", new JsonObject { ["id"] = id, ["input"] = new JsonObject { ["kind"] = "folder" }, ["tellReplies"] = new JsonObject { ["Dev"] = "ok" } });
         await _runner.WhenIdleAsync();
-        var testRun = await Call("scripts.runGet", new JsonObject { ["runId"] = test["runId"]!.GetValue<long>() });
-        Assert.Equal((true, "test", "folder"), (testRun["test"]!.GetValue<bool>(), testRun["startedBy"]!.GetValue<string>(), testRun["input"]!["kind"]!.GetValue<string>()));
-        Assert.False((await Call("scripts.stop", new JsonObject { ["runId"] = test["runId"]!.GetValue<long>() }))["stopped"]!.GetValue<bool>());
+        var plainRun = await Call("scripts.runGet", new JsonObject { ["runId"] = plain["runId"]!.GetValue<long>() });
+        Assert.Equal((false, "person", "person"), (plainRun["test"]!.GetValue<bool>(), plainRun["startedBy"]!.GetValue<string>(), plainRun["input"]!["kind"]!.GetValue<string>()));
     }
 
     [Fact]

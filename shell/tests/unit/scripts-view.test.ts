@@ -10,7 +10,7 @@ import type { AgentCard, CoreEvent, TeamSummary, YawbleApi } from '../../src/sha
 
 // The Scripts page: the list by team, a new script from a starter, a script from a file, and the designer (the files
 // as a tree, typing written to the working files, script.json as a form, Save and what it refuses, Run and the output
-// as it is pushed, the Test run form, History, Settings, Copy, Export, Delete, one pane at a time on a phone), and a
+// as it is pushed, a test run an assistant started, History, Settings, Copy, Export, Delete, one pane at a time on a phone), and a
 // script's tile on its team's page. A fake core only; the editor is the plain text box (the DOM here has no layout).
 const teams = [{ id: 3, name: 'Photos' }, { id: 4, name: 'Ops' }] as TeamSummary[];
 
@@ -62,10 +62,10 @@ function fake() {
           files: Object.keys(files).sort().map((p) => ({ path: p, text: files[p] })), skipped: ['data.bin'] };
         case 'scripts.delete': return { deleted: true };
         case 'scripts.run': {
-          const run: ScriptRun = { id: 500 + runs.length, scriptId: 9, startedBy: params.test ? 'test' : 'person', status: 'running', exitCode: null, reason: null,
-            commit: null, test: !!params.test, working: true, restarts: 0, startedAt: '2026-11-28T10:00:00Z', endedAt: null, log: '' };
+          const run: ScriptRun = { id: 500 + runs.length, scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null,
+            commit: null, test: false, working: true, restarts: 0, startedAt: '2026-11-28T10:00:00Z', endedAt: null, log: '' };
           runs.unshift(run);
-          if (!params.test) state.ranLive = true;
+          state.ranLive = true;
           return { started: true, runId: run.id, reason: null };
         }
         case 'scripts.runs': return runs;
@@ -343,8 +343,7 @@ describe('the Scripts page', () => {
     await flushPromises();
     expect(f.of('scripts.run')).toHaveLength(0);
     const asked = confirmState.value!;
-    expect(asked.message).toContain('Run Logger for real?');
-    expect(asked.message).toContain('every tell it sends is sent to the agents, and every integration call it makes happens');
+    expect(asked.message).toBe('Run Logger for real? Every tell it sends is sent to the agents, and every integration call it makes happens. This is asked once, before the first run of a script.');
     expect(asked.okLabel).toBe('Run for real');
     await answer(false);
     expect(f.of('scripts.run')).toHaveLength(0);
@@ -352,7 +351,7 @@ describe('the Scripts page', () => {
     await w.get('[data-test=script-run]').trigger('click');
     await flushPromises();
     await answer(true);
-    expect(f.of('scripts.run').map((c) => c.params)).toEqual([{ id: 9, test: false }]);
+    expect(f.of('scripts.run').map((c) => c.params)).toEqual([{ id: 9 }]);
 
     // It ran for real once: Run starts at once from now on, here and after the script is opened again.
     f.runs[0]!.status = 'succeeded';
@@ -364,22 +363,30 @@ describe('the Scripts page', () => {
     expect(f.of('scripts.run')).toHaveLength(2);
   });
 
-  it('a Test run never asks, and does not count as the first real run', async () => {
+  it('a test run an assistant started is listed and marked, and does not count as the first real run', async () => {
     const f = fake();
     f.state.ranLive = false;
+    const run = (id: number, startedBy: string, test: boolean): ScriptRun => ({ id, scriptId: 9, startedBy, status: 'succeeded', exitCode: 0, reason: null, commit: null, test,
+      working: true, restarts: 0, startedAt: '2026-11-28T10:00:00Z', endedAt: '2026-11-28T10:00:02Z', log: `output of ${id}` });
+    f.runs.push(run(503, 'test:concierge', true), run(502, 'test:program:Editor', true), run(501, 'test', true), run(500, 'trigger:4', false));
     const { w } = await opened(f);
-    await w.get('[data-test=script-test-run]').trigger('click');
+    expect(w.get('[data-test=script-run-status]').text()).toBe('Test run by the Concierge 503 · Succeeded');
+    expect(w.get('[data-test=script-log]').text()).toBe('output of 503');
+    expect(w.findAll('[data-test=script-runs] option').map((o) => o.text().includes('· test run'))).toEqual([true, true, true, false]);
+    await w.get('[data-test=script-runs]').setValue('502');
     await flushPromises();
-    await w.get('[data-test=script-test-start]').trigger('click');
+    expect(w.get('[data-test=script-run-status]').text()).toBe('Test run by Editor 502 · Succeeded');
+    await w.get('[data-test=script-runs]').setValue('501');
     await flushPromises();
-    expect(confirmState.value).toBeNull();
-    expect(f.of('scripts.run').map((c) => c.params.test)).toEqual([true]);
-    f.runs[0]!.status = 'succeeded';
-    f.push('scripts.runChanged', { ...f.runs[0] });
-    await flushPromises();
+    expect(w.get('[data-test=script-run-status]').text()).toBe('Test run 501 · Succeeded');
+
+    // The page itself starts no test run: no button, no form.
+    expect(w.find('[data-test=script-test-run]').exists()).toBe(false);
+    expect(w.find('[data-test=script-test-form]').exists()).toBe(false);
     await w.get('[data-test=script-run]').trigger('click');
     await flushPromises();
     expect(confirmState.value?.okLabel).toBe('Run for real');
+    expect(confirmState.value?.message).not.toMatch(/test run/i);
     await answer(false);
   });
 
@@ -389,7 +396,7 @@ describe('the Scripts page', () => {
     expect(w.get('[data-test=script-stop]').attributes('disabled')).toBeDefined();
     await w.get('[data-test=script-run]').trigger('click');
     await flushPromises();
-    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9, test: false });
+    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9 });
     expect(w.get('[data-test=script-run-status]').text()).toBe('Run from the editor 500 · Running');
     expect(w.get('[data-test=script-run]').attributes('disabled')).toBeDefined();
     expect(w.get('[data-test=script-stop]').attributes('disabled')).toBeUndefined();
@@ -418,15 +425,6 @@ describe('the Scripts page', () => {
     const box = w.get('[data-test=script-editor]').element as HTMLTextAreaElement;
     expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("log('hi');");
 
-    // A Test run asks first what to run it on; with nothing changed it is a run started by the person, simulated.
-    await w.get('[data-test=script-test-run]').trigger('click');
-    await flushPromises();
-    expect(f.of('scripts.run')).toHaveLength(1);
-    await w.get('[data-test=script-test-form]').trigger('submit');
-    await flushPromises();
-    expect(f.of('scripts.run')[1]!.params).toEqual({ id: 9, test: true, input: { kind: 'person' } });
-    expect(w.get('[data-test=script-run-status]').text()).toBe('Test run 501 · Running');
-    expect(w.find('[data-test=script-test-form]').exists()).toBe(false);
   });
 
   it('a run that is gone when it is picked (an old run is deleted) is said, leaves the list, and the newest run is shown', async () => {
@@ -454,42 +452,6 @@ describe('the Scripts page', () => {
     // The run on screen stays the one that was shown.
     expect(w.get('[data-test=script-run-status]').text()).toContain('502');
     expect(w.get('[data-test=script-log]').text()).toBe('output of 502');
-  });
-
-  it('the Test run form says what is real, and sends the sample input, this run\'s settings and the made-up replies', async () => {
-    const f = fake();
-    f.state.declared = [{ name: 'threshold', type: 'float', label: 'Threshold', default: 0.5 }, { name: 'dryRun', type: 'bool', label: 'Dry run' }];
-    f.state.stored = { threshold: 0.7 };
-    const { w } = await opened(f);
-    await w.get('[data-test=script-test-run]').trigger('click');
-    await flushPromises();
-    expect(w.get('[data-test=script-test-warning]').text()).toBe(
-      'Tells and integration calls that change something are simulated. What the script itself writes to files or runs as commands is real.');
-    // One reply per agent of the team: the script itself is not told.
-    expect(w.get('[data-test=script-test-replies]').findAll('label').map((l) => l.text())).toEqual(['Manager', 'Describer']);
-    expect((w.get('[data-test=script-test-setting-threshold]').element as HTMLInputElement).value).toBe('0.7');
-
-    await w.get('[data-test=script-test-kind]').setValue('json');
-    await w.get('[data-test=script-test-json]').setValue('[1]');
-    await w.get('[data-test=script-test-form]').trigger('submit');
-    expect(w.get('[data-test=script-test-error]').text()).toContain('must be a JSON object');
-    expect(f.of('scripts.run')).toHaveLength(0);
-
-    await w.get('[data-test=script-test-kind]').setValue('folder');
-    await w.get('[data-test=script-test-files]').setValue('a.jpg\n\n b.heic \n');
-    await w.get('[data-test=script-test-setting-threshold]').setValue('0.9');
-    await w.get('[data-test=script-test-setting-dryRun]').setValue(true);
-    await w.get('[data-test=script-test-reply-0]').setValue('Looks fine.');
-    await w.get('[data-test=script-test-reply-1]').setValue('{ "summary": "a pipe", "needsAttention": false }');
-    await w.get('[data-test=script-test-form]').trigger('submit');
-    await flushPromises();
-    expect(f.of('scripts.run')[0]!.params).toEqual({
-      id: 9, test: true, input: { kind: 'folder', root: '', added: ['a.jpg', 'b.heic'], removed: [], changed: [] },
-      settings: { threshold: 0.9, dryRun: true },
-      tellReplies: { Manager: 'Looks fine.', Describer: { summary: 'a pipe', needsAttention: false } },
-    });
-    // The stored settings are as they were: the form's values are for this run only.
-    expect(f.of('scripts.settings')).toHaveLength(0);
   });
 
   it('History lists the saved versions with who saved each and from where; Restore asks, and changes the working files only', async () => {
@@ -643,7 +605,7 @@ describe('the Scripts page', () => {
     applyRemoteAccess('read');
     const { w } = await opened();
     await w.get('[data-test=script-more]').trigger('click');
-    for (const t of ['script-run', 'script-test-run', 'script-save', 'script-delete', 'script-copy-open', 'script-export', 'script-new-file', 'script-new-folder', 'script-upload',
+    for (const t of ['script-run', 'script-save', 'script-delete', 'script-copy-open', 'script-export', 'script-new-file', 'script-new-folder', 'script-upload',
       'script-file-rename-main.js', 'script-file-delete-main.js'])
       expect(w.get(`[data-test="${t}"]`).attributes('disabled'), t).toBeDefined();
     expect(w.get('[data-test=script-editor]').attributes('readonly')).toBeDefined();
@@ -675,13 +637,13 @@ describe('the Scripts page', () => {
     await w.get('[data-test=script-logger]').trigger('click');
     await flushPromises();
     await w.get('[data-test=script-more]').trigger('click');
-    for (const t of ['script-run', 'script-test-run', 'script-save', 'script-history-open', 'script-settings-open', 'script-copy-open', 'script-export', 'script-delete',
+    for (const t of ['script-run', 'script-save', 'script-history-open', 'script-settings-open', 'script-copy-open', 'script-export', 'script-delete',
       'script-new-file', 'script-new-folder', 'script-upload'])
       expect(w.get(`[data-test="${t}"]`).attributes('disabled'), t).toBeUndefined();
     expect(w.get('[data-test=script-editor]').attributes('readonly')).toBeUndefined();
     await w.get('[data-test=script-run]').trigger('click');
     await flushPromises();
-    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9, test: false });
+    expect(f.of('scripts.run')[0]!.params).toEqual({ id: 9 });
     f.push('scripts.output', { runId: 500, text: 'over the link\n' });
     await flushPromises();
     expect(w.get('[data-test=script-log]').text()).toContain('over the link');
@@ -723,7 +685,7 @@ describe('script helpers', () => {
   });
 
   it('says what started a run', () => {
-    expect(['person', 'test', 'tell', 'trigger:4', 'agent:Tester', 'concierge', 'program:Editor'].map(startedByText))
-      .toEqual(['Run from the editor', 'Test run', 'A tell', 'A trigger', 'Run by Tester', 'Run by the Concierge', 'Run by Editor']);
+    expect(['person', 'test', 'test:concierge', 'test:program:Editor', 'tell', 'trigger:4', 'agent:Tester', 'concierge', 'program:Editor'].map(startedByText))
+      .toEqual(['Run from the editor', 'Test run', 'Test run by the Concierge', 'Test run by Editor', 'A tell', 'A trigger', 'Run by Tester', 'Run by the Concierge', 'Run by Editor']);
   });
 });

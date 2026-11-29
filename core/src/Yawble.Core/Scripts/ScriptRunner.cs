@@ -67,9 +67,9 @@ public sealed class TeamScriptRepos(Teams.TeamRepos repos) : IScriptRepos
 /// <summary>What asking for a run did: started (its run), or not (a skipped or failed run recorded with the reason, or queued).</summary>
 public sealed record ScriptStart(bool Started, long? RunId, string? Reason, bool Queued = false);
 
-/// <summary>What a run from the designer or a Test run may set for itself.</summary>
+/// <summary>What a run of the working files (the designer's Run and Debug, a Test run) may set for itself.</summary>
 /// <param name="Working">Run the working files, not the saved version.</param>
-/// <param name="Settings">Setting values for this run only (a Test run's form).</param>
+/// <param name="Settings">Setting values for this run only (a Test run's).</param>
 /// <param name="Debug">A Debug run: it stops at the script's breakpoints (<see cref="ScriptDebugSession"/>).</param>
 public sealed record ScriptRunOptions(bool Test = false, bool Working = false, JsonObject? Settings = null, JsonObject? TellReplies = null, bool Debug = false);
 
@@ -231,7 +231,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     // ------------------------------------------------------------------ starting and stopping
 
     /// <summary>Starts a run in the background and returns at once.</summary>
-    /// <param name="startedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person" or "test".</param>
+    /// <param name="startedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person", "concierge", "program:&lt;name&gt;", or for a Test run "test:concierge" or "test:program:&lt;name&gt;" ("test": one whose starter is not known).</param>
     /// <param name="queueFolderChange">A folder trigger's fire: queued while a run goes, not skipped.</param>
     public ScriptStart Start(long scriptId, string startedBy, JsonNode? input, ScriptRunOptions? options = null,
         (string Source, JsonObject Payload)? queueFolderChange = null, int restarts = 0, long? restartOf = null)
@@ -348,7 +348,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             if (Repos is { } clones) await clones.PrepareAsync(script, live.Token);
             prepared = true;
             var manifest = ScriptManifest.Parse(File.ReadAllText(Path.Combine(export, ScriptManifest.File)));
-            // What started the run must be a kind script.json accepts. The person's own Run and Test run always may.
+            // What started the run must be a kind script.json accepts. The person's own Run and a Test run always may.
             if (StartKind(startedBy, input) is { } kind && !manifest.Triggers.Contains(kind))
                 throw new ScriptProblem($"{script.Name} does not accept a start by {kind}: its script.json accepts {string.Join(", ", manifest.Triggers)}");
             var settings = manifest.Effective(Merged(_store.Settings(script.MemberId), options.Settings));
@@ -426,7 +426,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
 
     /// <summary>
     /// The kind of start script.json's <c>triggers</c> speaks of: tell, agent, or a trigger's own kind (every, cron, once,
-    /// folder, event). Null for a start that list does not govern (the person's Run or Test run, the Concierge's).
+    /// folder, event). Null for a start that list does not govern (the person's Run, a Test run, the Concierge's).
     /// </summary>
     public static string? StartKind(string startedBy, JsonNode? input)
     {

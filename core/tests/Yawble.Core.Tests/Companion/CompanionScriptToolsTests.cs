@@ -136,7 +136,8 @@ public sealed class CompanionScriptToolsTests : IAsyncLifetime
         Assert.Equal("x", _r.Read(script, "notes.md"));
         Assert.Contains("is not a path inside the script", (await Call(actor, "script_write", With(Of(), "files", new JsonObject { ["../x"] = "x" }))).Text);
         Assert.Matches(@"^Sorter: Test run \d+ succeeded\.", await Ok(actor, "script_test_run", Of()));
-        Assert.True(Assert.Single(_r.Store.Runs(script.Id, 10)).Test);
+        var testRun = Assert.Single(_r.Store.Runs(script.Id, 10));
+        Assert.Equal((true, "test:program:actor"), (testRun.Test, testRun.StartedBy)); // the run says which program test-ran it
         foreach (var (tool, args) in new[] { ("script_create", new JsonObject { ["team"] = "Photos", ["name"] = "Another" }), ("script_save", Of()), ("script_run", Of()),
                      ("script_trigger_set", Every(enabled: false)), ("script_settings_set", With(Of(), "max_tells", 3)) })
         {

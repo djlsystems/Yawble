@@ -443,7 +443,9 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     {
         var (_, script) = await ScriptAsync(args, ct);
         var input = args["input"] is { } given ? Node(given, "input") : new JsonObject { ["kind"] = "person" };
-        var start = Services.Runner.Start(script.Id, "test", input, new ScriptRunOptions(Test: true, Working: true, Settings: Obj(args, "settings"), TellReplies: Obj(args, "tell_replies")));
+        // Who started it is kept, so the run's list says so: the Concierge, or the paired program by its name.
+        var by = Provenance.Actor.Current?.Client is { } program ? "test:program:" + program : "test:concierge";
+        var start = Services.Runner.Start(script.Id, by, input, new ScriptRunOptions(Test: true, Working: true, Settings: Obj(args, "settings"), TellReplies: Obj(args, "tell_replies")));
         return await StartedAsync(script, start, ct);
     }
 

@@ -231,17 +231,12 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ADebugRunWithTheTestTick_IsATestRun()
+    public async Task ADebugRunIsARealRun_OneAskedForAsATestRunIsRefused()
     {
         var id = await NewScript();
-        JsonNode? runStart = null;
-        _launcher.Run = async (request, _) => { runStart = await Ask(request, "run.start"); return Launcher.Done(RunEnd.Completed); };
-        var started = await Call("scripts.debugStart", new JsonObject { ["id"] = id, ["test"] = true, ["tellReplies"] = new JsonObject { ["Dev"] = "ok" } });
-        await _runner.WhenIdleAsync();
-        var row = _store.Run(started["runId"]!.GetValue<long>())!;
-        Assert.Equal((true, true, true, "test"), (row.Debug, row.Test, row.Working, row.StartedBy));
-        Assert.True(runStart!["test"]!.GetValue<bool>());
-        Assert.False(_store.HasLiveRun(id));
+        var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.debugStart", new JsonObject { ["id"] = id, ["test"] = true, ["tellReplies"] = new JsonObject { ["Dev"] = "ok" } }));
+        Assert.Equal(("refused", ScriptsRpc.NoTestRunHere), (refused.Code, refused.Message));
+        Assert.Empty(_store.Runs(id, 10));
     }
 
     [Fact]
@@ -267,10 +262,10 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
             return Launcher.Done(RunEnd.Completed);
         };
 
-        // The person's Run and Test run, a trigger, a tell, an agent: none is a Debug run, whatever breakpoints the script has.
+        // The person's Run, a Test run, a trigger, a tell, an agent: none is a Debug run, whatever breakpoints the script has.
         await Call("scripts.run", new JsonObject { ["id"] = id });
         await _runner.WhenIdleAsync();
-        await Call("scripts.run", new JsonObject { ["id"] = id, ["test"] = true });
+        _runner.Start(id, "test:concierge", new JsonObject { ["kind"] = "person" }, new ScriptRunOptions(Test: true, Working: true));
         await _runner.WhenIdleAsync();
         foreach (var by in new[] { "trigger:4", "tell", "agent:Photos/Dev" })
         {

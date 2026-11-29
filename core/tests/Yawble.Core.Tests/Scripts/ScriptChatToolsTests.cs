@@ -142,7 +142,7 @@ public sealed class ScriptChatToolsTests : IAsyncLifetime
         Assert.Equal("Photos/Sorter has no runs yet.", await Ok("script_runs", Of()));
         var ran = await Ok("script_test_run", Of());
         var runId = long.Parse(Regex.Match(ran, @"Test run (\d+)").Groups[1].Value);
-        Assert.Contains($"- run {runId}: succeeded (a Test run of the working files), started by test", await Ok("script_runs", Of()));
+        Assert.Contains($"- run {runId}: succeeded (a Test run of the working files), started by test:concierge at", await Ok("script_runs", Of()));
         var run = await Ok("script_run_get", new JsonObject { ["id"] = runId });
         Assert.Contains($"Sorter: Test run {runId} succeeded.", run);
         Assert.Contains("Last lines of its output:\nsorting 3 photos\ndone", run);
@@ -245,7 +245,7 @@ public sealed class ScriptChatToolsTests : IAsyncLifetime
         Assert.Matches(@"^Sorter: Test run \d+ succeeded\. Tells, host tasks and changing integration calls were simulated\.", ran);
         Assert.Contains("Last lines of its output:\nsorting 3 photos\ndone", ran);
         var run = Assert.Single(_r.Store.Runs(script.Id, 10));
-        Assert.Equal((true, true, "test", "folder"), (run.Test, run.Working, run.StartedBy, run.Input!["kind"]!.GetValue<string>()));
+        Assert.Equal((true, true, "test:concierge", "folder"), (run.Test, run.Working, run.StartedBy, run.Input!["kind"]!.GetValue<string>()));
         Assert.Equal(1, _r.Launcher.Count);
         Assert.Null(_r.Store.Get(script.Id)!.SavedCommit);
 

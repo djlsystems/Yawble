@@ -50,6 +50,9 @@ checks again, a trigger that wakes an agent only to find nothing to do.
     changes a sign-in is never allowed, and a mailbox's operations need no rule.
   - The order: create, check, Test run, then ask before saving. After creating a script it tells the person the
     script is on the Scripts page.
+  - The Scripts page starts only real runs (Run and Debug). When the person wants a script tried with nothing
+    sent, the Concierge Test runs it with `script_test_run` and says what the run did; it does not send the person
+    to a button. The run is in the script's list of runs, marked as a test run.
   - It does not delete a script or answer a Manager's proposal, and over the Cloud Link or in a turn the person did
     not start it only reads.
 - Every agent of a team runs that team's saved scripts: `scripts_list`, then `script_run` (and `script_result` for a

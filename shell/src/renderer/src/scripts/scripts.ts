@@ -1,5 +1,5 @@
 // Scripts as the window reads them (the core's scripts.* calls, Ui/ScriptsRpc.cs), and what the designer works out
-// itself: the files as a tree, script.json as a form, setting values by type, a Test run's sample input.
+// itself: the files as a tree, script.json as a form, setting values by type.
 import { ref } from 'vue';
 import type { YawbleApi } from '../../../shared/api';
 
@@ -92,11 +92,6 @@ export function foldFrames(frames: DebugFrame[]): ({ frame: DebugFrame } | { fol
 /** Whether a file can hold breakpoints: the JavaScript files Node.js runs. */
 export const holdsBreakpoints = (path: string) => /\.(m?js|cjs)$/i.test(path);
 
-const DEBUG_TEST_KEY = 'yawble.scriptDebugAsTest';
-/** Whether Debug's "Test run" tick is on (kept for the next visit; off unless the person ticked it). */
-export function keptDebugAsTest(): boolean { try { return localStorage.getItem(DEBUG_TEST_KEY) === '1'; } catch { return false; } }
-export function keepDebugAsTest(on: boolean) { try { localStorage.setItem(DEBUG_TEST_KEY, on ? '1' : '0'); } catch { /* not kept */ } }
-
 export interface ScriptSummary {
   id: number; teamId: number; team: string; key: string; name: string; description: string; memberId: number; member: string;
   saved: boolean; savedCommit: string | null; timeoutMin: number | null; maxTells: number; updatedAt: string; running: boolean;
@@ -117,7 +112,7 @@ export interface ScriptManifest {
 
 export interface ScriptDetail extends ScriptSummary {
   files: ScriptFileEntry[]; unsaved: boolean; settings: Record<string, unknown>;
-  /** False until the script ran for real once (a Test run does not count): the designer asks before that first Run. */
+  /** False until the script ran for real once (a test run does not count): the designer asks before that first Run. */
   ranLive?: boolean;
   manifest?: ScriptManifest;
   manifestProblem?: string;
@@ -147,6 +142,8 @@ export const runStatusText: Record<ScriptRun['status'], string> = {
 export function startedByText(by: string): string {
   if (by === 'person') return 'Run from the editor';
   if (by === 'test') return 'Test run';
+  if (by === 'test:concierge') return 'Test run by the Concierge';
+  if (by.startsWith('test:program:')) return `Test run by ${by.slice(13)}`;
   if (by === 'tell') return 'A tell';
   if (by.startsWith('trigger:')) return 'A trigger';
   if (by.startsWith('agent:')) return `Run by ${by.slice(6)}`;
@@ -295,42 +292,6 @@ export function settingValues(declared: ScriptSetting[], fields: Record<string, 
     else if (typeof raw === 'string' && raw.trim() !== '') return { values, problem: `${s.label || s.name} needs a ${s.type === 'int' ? 'whole number' : 'number'}.` };
   }
   return { values, problem: null };
-}
-
-// ---------------------------------------------------------------- a Test run's sample input
-
-export type SampleKind = 'person' | 'folder' | 'tell' | 'every' | 'json';
-export const sampleKinds: { id: SampleKind; label: string }[] = [
-  { id: 'person', label: 'You, from the editor' }, { id: 'folder', label: 'A folder changed' }, { id: 'tell', label: 'A tell' },
-  { id: 'every', label: 'A timed trigger' }, { id: 'json', label: 'Your own JSON' },
-];
-
-/** The trigger input a Test run gets, as the real trigger of that kind gives it. A problem instead when the JSON does not read. */
-export function sampleInput(kind: SampleKind, fields: { files: string; text: string; json: string }, now = new Date()): { input: unknown; problem: string | null } {
-  if (kind === 'folder') {
-    const added = fields.files.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    return { input: { kind: 'folder', root: '', added, removed: [], changed: [] }, problem: null };
-  }
-  if (kind === 'tell') return { input: { kind: 'tell', text: fields.text }, problem: null };
-  if (kind === 'every') return { input: { kind: 'every', firedAt: now.toISOString().replace(/\.\d+Z$/, 'Z') }, problem: null };
-  if (kind === 'json') {
-    try {
-      const input: unknown = JSON.parse(fields.json);
-      if (!input || typeof input !== 'object' || Array.isArray(input)) return { input: null, problem: 'The input must be a JSON object, such as { "kind": "folder", "added": ["a.jpg"] }.' };
-      return { input, problem: null };
-    } catch (e) { return { input: null, problem: `The input is not JSON: ${e instanceof Error ? e.message : String(e)}` }; }
-  }
-  return { input: { kind: 'person' }, problem: null };
-}
-
-/** What a Test run's form hands back: scripts.run's input, setting values and made-up replies. */
-export interface TestRunStart { input: unknown; settings?: Record<string, unknown>; tellReplies?: Record<string, unknown> }
-
-/** A made-up reply as the script gets it: JSON when what is typed is a JSON object or list, else the text. */
-export function madeUpReply(typed: string): unknown {
-  const s = typed.trim();
-  if (/^[{[]/.test(s)) { try { return JSON.parse(s); } catch { /* text */ } }
-  return s;
 }
 
 // ---------------------------------------------------------------- the code concierge

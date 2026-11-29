@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The Scripts page: every team's scripts, and the designer for one: its files as a tree, the open file in the editor
 // (script.json as a form), the run's output below, the code concierge on the right (a chat with an agent that edits
-// the script's files; it can be hidden), and in the header Run, Test run, Stop, History, Save and a menu with
+// the script's files; it can be hidden), and in the header Run, Debug, Stop, History, Save and a menu with
 // Settings, Copy to another team, Export and Delete. A phone shows one pane at a time.
 // In the app's own window the editor's gutter sets breakpoints and Debug starts a run that stops at them: the paused
 // line is marked and a panel under the editor shows the stack and the values (ScriptDebugPanel.vue). A remote view
@@ -24,7 +24,6 @@ import ScriptFilesTree from './ScriptFilesTree.vue';
 import ScriptHistory from './ScriptHistory.vue';
 import ScriptManifestForm from './ScriptManifestForm.vue';
 import ScriptSettingsDialog from './ScriptSettingsDialog.vue';
-import ScriptTestRunDialog from './ScriptTestRunDialog.vue';
 import ScriptProposals from './ScriptProposals.vue';
 import ScriptCodePane from './ScriptCodePane.vue';
 import ScriptDebugPanel from './ScriptDebugPanel.vue';
@@ -33,9 +32,9 @@ import { codePaneShown, codePaneStore, filesPaneStore, paneRowWidth, renderedPan
 import type { AgentOption } from '../components/Composer.vue';
 import {
   MANIFEST_FILE, MAX_FILE_BYTES, errorPlace, keepCodePane, keptCodePane, renamedPath, runStatusText, scriptRequest, startedByText,
-  type ScriptDetail, type ScriptFile, type ScriptProblem, type ScriptRun, type ScriptStarter, type ScriptSummary, type ScriptVersion, type TestRunStart,
+  type ScriptDetail, type ScriptFile, type ScriptProblem, type ScriptRun, type ScriptStarter, type ScriptSummary, type ScriptVersion,
 } from './scripts';
-import { debugMoveOf, holdsBreakpoints, keepDebugAsTest, keptDebugAsTest, pausedText, type Breakpoint, type DebugMove, type DebugState } from './scripts';
+import { debugMoveOf, holdsBreakpoints, pausedText, type Breakpoint, type DebugMove, type DebugState } from './scripts';
 
 const props = defineProps<{
   teams: TeamSummary[];
@@ -409,7 +408,7 @@ const upload = (list: File[], into: string) => changeFiles(async (id) => {
 
 // ---------------------------------------------------------------- save, history, settings, copy, export, delete
 
-const dialog = ref<'history' | 'settings' | 'test' | 'debugTest' | 'copy' | null>(null);
+const dialog = ref<'history' | 'settings' | 'copy' | null>(null);
 const menuOpen = ref(false);
 
 /** Opens a dialog on the script as it is now: what is typed is written and the script read again first. */
@@ -494,7 +493,6 @@ async function removeScript() {
 
 function closeMenuOutside(e: Event) {
   if (menuOpen.value && !(e.target as HTMLElement | null)?.closest?.('.more')) menuOpen.value = false;
-  if (debugMenu.value && !(e.target as HTMLElement | null)?.closest?.('.debug-more')) debugMenu.value = false;
 }
 
 // ---------------------------------------------------------------- runs and their output
@@ -530,22 +528,21 @@ async function showRun(id: number, again = true) {
 
 function scrollOutput() { requestAnimationFrame(() => { if (output.value) output.value.scrollTop = output.value.scrollHeight; }); }
 
-/** Starts a run of the working files: for real, or with `test` a Test run on what its form gave. With `debug` it is a Debug run: it stops at the breakpoints. */
-const start = (test: TestRunStart | null, debug = false) => busy.run('run', async () => {
+/** Starts a real run of the working files. With `debug` it is a Debug run: it stops at the breakpoints. */
+const start = (debug = false) => busy.run('run', async () => {
   if (!open.value || undecided()) return;
   note.value = null;
   try {
     await flushWrite();
-    const r = await api.call<{ started: boolean; runId: number | null; reason: string | null }>(debug ? 'scripts.debugStart' : 'scripts.run', { id: open.value.id, test: !!test, ...(test ?? {}) });
-    dialog.value = null;
-    if (!test && r.started && open.value) open.value.ranLive = true;
+    const r = await api.call<{ started: boolean; runId: number | null; reason: string | null }>(debug ? 'scripts.debugStart' : 'scripts.run', { id: open.value.id });
+    if (r.started && open.value) open.value.ranLive = true;
     if (r.runId != null) { run.value = null; log.value = ''; await showRun(r.runId); }
     if (!r.started && r.reason) note.value = r.reason;
     pane.value = 'output';
     await loadRuns();
     if (debug) await loadDebug();
   } catch (e) { error.value = errorText(e); }
-}, debug ? 'debug' : test ? 'test' : 'run');
+}, debug ? 'debug' : 'run');
 
 /**
  * Run in the header. The first run for real of a script asks once, in plain words: nothing is simulated. Once the
@@ -555,11 +552,11 @@ async function runForReal() {
   const s = open.value;
   if (!s || busy.is('run') || undecided()) return;
   if (s.ranLive === false && !(await confirmDialog({
-    message: `Run ${s.name} for real? This is not a Test run: every tell it sends is sent to the agents, and every integration call it makes happens. `
-      + 'Test run simulates those instead. This is asked once, before the first real run of a script.',
+    message: `Run ${s.name} for real? Every tell it sends is sent to the agents, and every integration call it makes happens. `
+      + 'This is asked once, before the first run of a script.',
     okLabel: 'Run for real',
   }))) return;
-  await start(null);
+  await start();
 }
 
 const stop = () => busy.run('stop', async () => {
@@ -578,9 +575,6 @@ const canDebug = computed(() => !api.remote && !readOnly.value);
 const breakpoints = ref<Breakpoint[]>([]);
 /** The script's going Debug run and where it is paused (scripts.debugState); null when it has none. */
 const debug = ref<DebugState | null>(null);
-/** Debug's "Test run" tick: the Debug run is a Test run (kept for the next visit). */
-const debugAsTest = ref(keptDebugAsTest());
-const debugMenu = ref(false);
 /** The move on its way to the paused run. */
 const moving = ref<DebugMove | null>(null);
 /** A frame the person picked in the paused stack: the editor marks its line instead of the top one. */
@@ -594,7 +588,7 @@ const pausedLine = computed(() => {
 });
 const pauseKey = computed(() => `${debug.value?.runId}:${debug.value?.paused?.since}:${debug.value?.paused?.file}:${debug.value?.paused?.line}`);
 
-function forgetDebug() { breakpoints.value = []; debug.value = null; moving.value = null; shownFrame.value = null; debugMenu.value = false; }
+function forgetDebug() { breakpoints.value = []; debug.value = null; moving.value = null; shownFrame.value = null; }
 
 async function loadBreakpoints() {
   const s = open.value;
@@ -629,18 +623,16 @@ async function loadDebug() {
   } catch { debug.value = null; }
 }
 
-/** Debug in the header. For real unless its "Test run" tick is on; the first real run of a script asks once, as Run does. */
+/** Debug in the header: a real run that stops at the breakpoints. The first run of a script asks once, as Run does. */
 async function startDebug() {
-  debugMenu.value = false;
   const s = open.value;
   if (!s || busy.is('run') || undecided()) return;
-  if (debugAsTest.value) { await show('debugTest'); return; }
   if (s.ranLive === false && !(await confirmDialog({
-    message: `Debug ${s.name} for real? This is not a Test run: every tell it sends is sent to the agents, and every integration call it makes happens. `
-      + 'Tick Test run in the menu beside Debug to simulate those instead. This is asked once, before the first real run of a script.',
+    message: `Debug ${s.name} for real? Every tell it sends is sent to the agents, and every integration call it makes happens. `
+      + 'This is asked once, before the first run of a script.',
     okLabel: 'Debug for real',
   }))) return;
-  await start(null, true);
+  await start(true);
 }
 
 async function debugMove(move: DebugMove) {
@@ -813,16 +805,8 @@ const when = (iso: string | null) => {
         <span v-if="debug?.paused" class="chip paused" data-test="script-paused">{{ pausedText(debug.paused).toLowerCase() }}</span>
         <span class="grow" />
         <button v-change data-test="script-run" title="Run the files as the editor shows them, for real" :disabled="going || busy.is('run')" @click="runForReal"><BusyLabel :busy="busy.is('run', 'run')" text="Starting…">Run</BusyLabel></button>
-        <button v-change data-test="script-test-run" title="Run them with tells and changing integration calls simulated. What the script itself writes to files or runs as commands is real." :disabled="going || busy.is('run')" @click="show('test')">Test run</button>
-        <div v-if="canDebug" class="debug-more">
-          <button data-test="script-debug" title="Run the files as the editor shows them and stop at the breakpoints (click left of a line's number to set one). For real, unless Test run is ticked in its menu."
-            :disabled="going || busy.is('run')" @click="startDebug"><BusyLabel :busy="busy.is('run', 'debug')" text="Starting…">Debug</BusyLabel></button>
-          <button class="caret" data-test="script-debug-options" aria-haspopup="menu" :aria-expanded="debugMenu" aria-label="Debug options" title="Debug options" @click="debugMenu = !debugMenu" @keydown.esc="debugMenu = false">▾</button>
-          <div v-if="debugMenu" class="menu" role="menu" data-test="script-debug-menu" @keydown.esc="debugMenu = false">
-            <label class="tick"><input v-model="debugAsTest" type="checkbox" data-test="script-debug-test" @change="keepDebugAsTest(debugAsTest)" />
-              <span>Test run<span class="muted small"> Debug with tells, host tasks and changing integration calls simulated. Unticked, Debug runs for real.</span></span></label>
-          </div>
-        </div>
+        <button v-if="canDebug" data-test="script-debug" title="Run the files as the editor shows them, for real, and stop at the breakpoints (click left of a line's number to set one)"
+          :disabled="going || busy.is('run')" @click="startDebug"><BusyLabel :busy="busy.is('run', 'debug')" text="Starting…">Debug</BusyLabel></button>
         <button v-change data-test="script-stop" :disabled="!going || busy.is('stop')" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
         <button v-if="!phone && !codeShown" data-test="script-code-show" title="Show the code concierge: a chat with an agent that edits this script's files" @click="showCode(true)">Code concierge</button>
         <button data-test="script-history-open" title="The saved versions: when, who saved each and from where" @click="show('history')">History</button>
@@ -877,7 +861,7 @@ const when = (iso: string | null) => {
             <p v-else class="muted pick">Pick a file to edit it.</p>
           </div>
           <ScriptDebugPanel v-if="canDebug && debug?.paused && debug.runId != null" v-show="!phone || pane === 'editor'" :key="pauseKey" :api="api" :run-id="debug.runId" :paused="debug.paused"
-            :test="runs.find((r) => r.id === debug?.runId)?.test" :moving="moving" :stopping="busy.is('stop')" @move="debugMove" @stop="stopDebug" @show="showFrame" />
+            :moving="moving" :stopping="busy.is('stop')" @move="debugMove" @stop="stopDebug" @show="showFrame" />
           <p v-else-if="debug?.paused" v-show="!phone || pane === 'editor'" class="paused-note small" data-test="script-paused-note">{{ pausedText(debug.paused) }}. A Debug run is continued and stepped in the app on the computer itself.</p>
           <div v-if="!phone" class="split" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize the output" :aria-valuenow="outHeight" :aria-valuemin="OUT_MIN" :aria-valuemax="OUT_MAX"
             data-test="script-split" @pointerdown.prevent="dragStart" @pointermove="dragMove" @pointerup="dragEnd" @pointercancel="dragEnd"
@@ -894,7 +878,7 @@ const when = (iso: string | null) => {
               </template>
               <span class="grow" />
               <select v-if="runs.length" :value="run?.id" data-test="script-runs" aria-label="Earlier runs" @change="showRun(Number(($event.target as HTMLSelectElement).value))">
-                <option v-for="r in runs" :key="r.id" :value="r.id">{{ r.id }} · {{ runStatusText[r.status] }} · {{ when(r.startedAt) }}</option>
+                <option v-for="r in runs" :key="r.id" :value="r.id">{{ r.id }} · {{ runStatusText[r.status] }} · {{ when(r.startedAt) }}{{ r.test ? ' · test run' : '' }}</option>
               </select>
             </header>
             <pre ref="output" class="log" data-test="script-log">{{ log || (run ? '' : 'No run yet. Run starts this script as the editor shows it.') }}</pre>
@@ -910,8 +894,6 @@ const when = (iso: string | null) => {
 
       <ScriptHistory v-if="dialog === 'history'" :api="api" :script="open" @close="dialog = null" @restored="restored" />
       <ScriptSettingsDialog v-if="dialog === 'settings'" :api="api" :script="open" @close="dialog = null" @saved="settingsSaved" />
-      <ScriptTestRunDialog v-if="dialog === 'test'" :api="api" :script="open" :starting="busy.is('run')" @close="dialog = null" @start="start" />
-      <ScriptTestRunDialog v-if="dialog === 'debugTest'" :api="api" :script="open" :starting="busy.is('run')" @close="dialog = null" @start="(what) => start(what, true)" />
       <Modal v-if="dialog === 'copy'" :title="`Copy ${open.name} to another team`" @close="dialog = null">
         <form class="copy" data-test="script-copy" @submit.prevent="copy">
           <p class="muted small">The saved version becomes a new script and member of the team you pick. Nothing links the two afterwards. A copy that names an integration the team does not have is not saved there until that is fixed.</p>
@@ -962,11 +944,6 @@ const when = (iso: string | null) => {
 .status.paused, .chip.paused { color: var(--warn-ink); }
 .chip.paused { background: var(--warn-soft); }
 .paused-note { margin: 0; padding: 4px 8px; border-radius: 8px; background: var(--warn-soft); color: var(--warn-ink); border: 1px solid var(--warn-line); }
-.debug-more { position: relative; display: flex; }
-.debug-more > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.debug-more > .caret { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; padding-left: 5px; padding-right: 5px; }
-.debug-more .menu { min-width: 280px; }
-.tick { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; font-size: 13px; }
 .more { position: relative; }
 .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 200px; display: flex; flex-direction: column; padding: 4px; background: var(--surface);
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px var(--shadow-menu); }

@@ -698,8 +698,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   - **Usage**: **Model usage**, tokens per model request (`usage_events`).
   - **Agent output**: **Transcripts**.
   - **Work history**: **Team messages**, **Board history** and **Script runs**. Script runs has one row for each run
-    of a script, Test runs included: when it started, the team, the script, what started it (`trigger:<id>`, `tell`,
-    `agent:<member>`, `person` or `test`), what ran (a saved version, the working files or a test run), the outcome
+    of a script, test runs included: when it started, the team, the script, what started it (`trigger:<id>`, `tell`,
+    `agent:<member>`, `person`, `concierge`, `program:<name>`, or `test:concierge` and `test:program:<name>` for a
+    test run), what ran (a saved version, the working files or a test run), the outcome
     (`running`, `succeeded`, `failed`, `timed_out`, `stopped`, `interrupted` or `skipped`), the reason of a run that
     did not succeed, the exit code, the seconds it took and the run's number. The Team, Script, Ran and Outcome
     columns filter; the Member filter takes a script's member.
@@ -902,7 +903,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
 - **A script is not counted as an agent.** A team's counts say its agents, and its scripts apart when it has any
   ("3 agents · 1 script"), in the Teams list, in what the Concierge reads and in the cloud site's summary.
 - **The designer** opens when you pick a script: its files on the left, the open file in the middle, the run's output
-  below it, and the code concierge on the right. The header has **← Scripts**, the team and the script's name, **Run**, **Test run**, **Debug**, **Stop**,
+  below it, and the code concierge on the right. The header has **← Scripts**, the team and the script's name, **Run**, **Debug**, **Stop**,
   **History**, **Save** and a **⋯** menu with **Settings**, **Copy to another team**, **Export** and **Delete**.
   The header says when the script is not saved yet, has unsaved changes, is running, or is paused and where.
   - **The panes' widths**: drag the gap beside the files list or the code concierge to make that pane wider or
@@ -933,22 +934,22 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     version. It changes the working files only: the saved version stays what runs until you press Save.
   - **Run** runs the working files for real. **Stop** ends a going run. The first time a script is run for real,
     Run asks once and says it plainly: every tell is sent and every integration call happens. Once the script ran
-    for real (from the designer, a trigger or a tell), Run starts at once. A Test run never asks and does not count.
-  - **Test run** first asks what to run it on: a sample of what starts it (you, a folder change with file names, a
-    tell with its text, a timed trigger, or your own JSON), setting values for this run only, and a made-up reply for
-    each agent of the team. Tells and integration calls that change something are simulated; what the script itself
-    writes to files or runs as commands is real.
+    for real (from the designer, a trigger or a tell), Run starts at once.
+  - **A test run** is a run with tells, host tasks and integration calls that change something simulated; what the
+    script itself writes to files or runs as commands is real. The Concierge tries a script this way when you ask
+    it to, and a paired program can too (see below); the designer itself starts only real runs. A test run is in
+    the output's list of runs marked `test run`, and its line says who started it ("Test run by the Concierge").
+    It does not count as the script's first real run.
   - **Breakpoints**: click left of a line's number in a JavaScript file to set a breakpoint on that line, and again
     to clear it; **F9** does the same for the line the cursor is on. A breakpoint moves with its line as you type.
     - Breakpoints are kept with the script in the app, not in its files or its saved versions. They follow a file
       that is renamed and go with one that is deleted. A script keeps at most 200.
     - A breakpoint on a line that cannot hold one (a blank line, a comment, an `import`) moves to the next line that
       can when a Debug run starts, and stays there.
-    - Only a Debug run stops at them. Run, Test run, a trigger, a tell, an agent and the Concierge never do, and a
+    - Only a Debug run stops at them. Run, a test run, a trigger, a tell, an agent and the Concierge never do, and a
       `debugger` statement does nothing in those runs.
   - **Debug** runs the working files and stops at the breakpoints. It is a run for real, like Run, and asks once
-    before a script's first real run. Tick **Test run** in the menu beside Debug (**▾**) to debug a Test run
-    instead: Debug then asks what to run it on, as Test run does. The tick is remembered.
+    before a script's first real run.
     - **When the run pauses** the editor opens the file and marks the line, the header says where, and a panel
       opens under the editor.
     - **Call stack** lists the script's own functions, innermost first. Frames inside Node.js and the Yawble module
@@ -1002,7 +1003,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     - **Undo** on the latest turn puts the script's files back exactly as they were before that turn, whatever
       changed since. It is not offered for earlier turns, and it is refused once you saved since that turn: History
       has the saved versions.
-    - **Nothing it writes runs on a trigger until you press Save.** Read the change, try a Test run, then Save.
+    - **Nothing it writes runs on a trigger until you press Save.** Read the change, ask the Concierge to test-run it or Run it yourself, then Save.
     - The chat is kept with the script and shown again when you open it; deleting the script deletes it. The **✕**
       hides the pane, and **Code concierge** in the header shows it again.
     - A full-access Cloud Link viewer uses it as you do. A Visitor reads the chat.

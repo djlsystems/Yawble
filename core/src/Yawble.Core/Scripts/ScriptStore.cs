@@ -9,7 +9,7 @@ public sealed record ScriptRow(long Id, long TeamId, string Team, string Key, st
     string? SavedCommit, int? TimeoutMin, int MaxTells, string CreatedAt, string UpdatedAt);
 
 /// <summary>One run of a script.</summary>
-/// <param name="StartedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person" or "test".</param>
+/// <param name="StartedBy">"trigger:&lt;id&gt;", "tell", "agent:&lt;member&gt;", "person", "concierge", "program:&lt;name&gt;", or for a Test run "test:concierge" or "test:program:&lt;name&gt;" ("test": one whose starter is not known).</param>
 /// <param name="Commit">The saved version it ran; null with <paramref name="Working"/> (the working files).</param>
 public sealed record ScriptRunRow(long Id, long ScriptId, string StartedBy, JsonNode? Input, string Status, int? ExitCode, string? Reason,
     JsonNode? Result, string? Commit, bool Test, bool Working, int Restarts, string StartedAt, string? EndedAt, string Log, bool Debug = false);

@@ -517,18 +517,18 @@ public sealed class ScriptsRpc
     }
 
     /// <summary>
-    /// A run of the working files from the designer; with test: tells and changing calls are simulated. With
-    /// <paramref name="debug"/> (scripts.debugStart) it is a Debug run: it stops at the script's breakpoints.
+    /// A real run of the working files from the designer, started by the person. With <paramref name="debug"/>
+    /// (scripts.debugStart) it is a Debug run: it stops at the script's breakpoints. A Test run is not started here:
+    /// it is the Concierge's and a paired program's script_test_run, so a call that asks for one is refused and runs nothing.
     /// </summary>
     private JsonObject Run(ScriptRow s, JsonObject? p, bool debug = false)
     {
-        var test = p?["test"] is JsonValue t && t.TryGetValue<bool>(out var b) && b;
-        var input = p?["input"]?.DeepClone() ?? new JsonObject { ["kind"] = "person" };
-        var start = _runner.Start(s.Id, test ? "test" : "person", input,
-            new ScriptRunOptions(Test: test, Working: true, Settings: p?["settings"] as JsonObject is { } v ? (JsonObject)v.DeepClone() : null,
-                TellReplies: p?["tellReplies"] as JsonObject is { } r ? (JsonObject)r.DeepClone() : null, Debug: debug));
+        if (p?["test"] is JsonValue t && t.TryGetValue<bool>(out var test) && test) throw new RpcException("refused", NoTestRunHere);
+        var start = _runner.Start(s.Id, "person", new JsonObject { ["kind"] = "person" }, new ScriptRunOptions(Working: true, Debug: debug));
         return new JsonObject { ["started"] = start.Started, ["runId"] = start.RunId, ["reason"] = start.Reason };
     }
+
+    public const string NoTestRunHere = "a Test run is not started from the window: ask the Concierge to test-run the script. Nothing was run.";
 
     private JsonObject Settings(ScriptRow s, JsonObject? p)
     {
