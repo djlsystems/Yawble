@@ -367,6 +367,31 @@ public class HostTaskTests
         Assert.Contains("too many", limited.Text);
     }
 
+    [Fact]
+    public async Task ARequestThatStartsOrStopsWaiting_SaysSo_HoweverItEnds()
+    {
+        using var f = new TaskFixture();
+        var changed = 0;
+        f.Svc.Store.AsksChanged = () => changed++;
+        await f.SaveAsync(f.Def());
+
+        var first = await f.Request();
+        Assert.Equal(1, changed); // it waits for the person
+        await f.Request();
+        Assert.Equal(1, changed); // the same request again: nothing new waits
+
+        await f.Svc.DeclineAsync(first.AskId!.Value, "not now", Ct);
+        Assert.Equal(2, changed); // declined: it no longer waits
+
+        await f.SaveAsync(f.Def("other"));
+        var second = await f.Request("other");
+        Assert.Equal(3, changed);
+        Assert.True(f.Svc.WithdrawAsk(second.AskId!.Value, "the script run that asked ended"));
+        Assert.Equal(4, changed); // withdrawn with nobody's click
+        Assert.False(f.Svc.WithdrawAsk(second.AskId!.Value, "the script run that asked ended"));
+        Assert.Equal(4, changed); // it no longer waited: nothing changed
+    }
+
     // ------------------------------------------------------------------ validation
 
     [Fact]

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { usePoll } from '../usePoll';
+import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
 import type { NetworkAsk, NetworkAskChoice, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import NetworkAskCard from './NetworkAskCard.vue';
@@ -10,7 +10,7 @@ import { groupAsks } from '../networkAskGroups';
 
 /**
  * The waiting network asks in Needs you (network.asks): one card per team, member and registrable domain
- * (networkAskGroups.ts). Refreshed on network.asksChanged and on a slow poll. banner: the window-wide strip above every
+ * (networkAskGroups.ts). Refreshed on network.asksChanged and on a poll. banner: the window-wide strip above every
  * view; otherwise a plain list (the Board's Needs You lane), filtered by team and member.
  */
 const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string }>();
@@ -39,7 +39,11 @@ async function load() {
   return ok; // false slows the poll down
 }
 
-const poll = usePoll(load, Math.max(props.pollMs ?? 5000, 5000), { autoStart: false, immediate: false });
+// The poll: every 5 s from a core that sends no change events. A core that sends them says when anything of an ask
+// changed (overview.changed: a count that went up on a repeated refusal, an ask closed with its member or its team),
+// so the poll then reads on that event and every 15 s beside it.
+const poll = usePoll(load, Math.max(props.pollMs ?? 5000, 5000),
+  { autoStart: false, immediate: false, on: { api: props.api, events: [OVERVIEW_CHANGED] } });
 let off: (() => void) | null = null;
 onMounted(() => {
   void load();

@@ -643,6 +643,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             if (Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
                 ("$by", who.User), ("$now", Now()), ("$id", id)) == 0)
                 throw new ArgumentException($"request {id} is not waiting");
+            AsksChanged?.Invoke();
             var remembered = decision is not null && server is not null ? RememberAfterApproval(() => Discover.RememberMcp(server.Name, scope, tool, decision)) : null;
             var result = await RunApprovedMcpAsync(ask, ct);
             LogFor(ask, "approved", null, who);
@@ -669,6 +670,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             if (Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
                 ("$by", who.User), ("$now", Now()), ("$id", id)) == 0)
                 throw new ArgumentException($"request {id} is not waiting");
+            AsksChanged?.Invoke();
             var remembered = decision is not null && api is not null ? RememberAfterApproval(() => Discover.RememberApi(api.Name, scope, action, decision)) : null;
             if (scriptCall is not null)
             {
@@ -687,6 +689,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         var path = decision is null ? null : Discover.Remember(row.Name, scope, ask.Args, ask.Action, decision);
         Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
             ("$by", who.User), ("$now", Now()), ("$id", id));
+        AsksChanged?.Invoke();
         var note = decision is null ? "" : RememberedText(decision, path ?? CliRules.Join(ask.Args), all);
         // The decision is recorded; the call itself runs in the background (an image build takes minutes), so the person's
         // click returns at once. The agent is told the result in its deliverable when it ends.
@@ -763,6 +766,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         }
         Exec("UPDATE integration_asks SET state = 'declined', decided_by = $by, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
             ("$by", who.User), ("$now", Now()), ("$note", note), ("$id", id));
+        AsksChanged?.Invoke();
         LogFor(ask, "declined", null, who);
         if (ScriptWaiter(id) is { } scriptCall)
         {
@@ -866,7 +870,10 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         if (decision == "asked") AsksChanged?.Invoke();
     }
 
-    /// <summary>Called when a call starts to wait for the person's approval: the count in app.overview changed. It answers at once.</summary>
+    /// <summary>
+    /// Called when a call starts to wait for the person's approval or stops waiting (approved, declined, withdrawn with
+    /// its script run, removed with its team or its integration): the count in app.overview changed. It answers at once.
+    /// </summary>
     public Action? AsksChanged { get; set; }
 
     private void InsertCall(string integration, string? team, string? member, long? deliverable, IReadOnlyList<string> args, string decision, string? rule,

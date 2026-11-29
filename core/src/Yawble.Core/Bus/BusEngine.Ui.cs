@@ -141,8 +141,9 @@ public sealed partial class BusEngine
             _statusLines.TryRemove(memberId, out _);
             return closed;
         }), ct);
-        // Its waiting network asks closed with it: Needs you refreshes.
-        if (closedAsks > 0) NetworkAsks?.Changed?.Invoke();
+        // Its waiting network and folder asks closed with it: Needs you refreshes.
+        if (closedAsks.NetworkAsks > 0) NetworkAsks?.Changed?.Invoke();
+        if (closedAsks.FolderAsks > 0) FolderAsks?.Changed?.Invoke();
     }
 
     public async Task<MemberRow> UpdateMemberAsync(long memberId, string cli, string instructions, string model, string credential, CancellationToken ct = default)
@@ -193,6 +194,9 @@ public sealed partial class BusEngine
     /// </summary>
     public Task<TeamsOverview> TeamsOverviewAsync(CancellationToken ct = default) => ReadAsync(TeamsOverview, ct);
 
+    /// <summary>The team list for a screen (the board, a team's questions and deliverables, the cloud dashboard's summary): read without the gate.</summary>
+    public async Task<IReadOnlyList<TeamSummary>> TeamsForScreenAsync(CancellationToken ct = default) => (await ReadAsync(TeamsOverview, ct)).Teams;
+
     private static TeamsOverview TeamsOverview(BusStore store, EngineView view)
     {
         var queue = store.Queue();
@@ -218,6 +222,9 @@ public sealed partial class BusEngine
 
     /// <summary>The members that are a script's, every team's: counted as scripts, never as agents.</summary>
     public Task<IReadOnlySet<long>> ScriptMemberIdsAsync(CancellationToken ct = default) => WithGate(() => _store.ScriptMemberIds(), ct);
+
+    /// <summary>The same members for a screen (the cloud dashboard's summary): read without the gate.</summary>
+    public Task<IReadOnlySet<long>> ScriptMemberIdsForScreenAsync(CancellationToken ct = default) => ReadRowsAsync(store => store.ScriptMemberIds(), ct);
 
     /// <summary>The run slots, under the gate (the tools, the Concierge, the Cloud Link's summary).</summary>
     public Task<RunSlots> RunSlotsAsync(CancellationToken ct = default) => WithGate(() => RunSlots(_store, BuildView()), ct);
@@ -324,6 +331,10 @@ public sealed partial class BusEngine
     public Task<IReadOnlyList<Message>> OpenDecisionsAsync(string team, CancellationToken ct = default) =>
         WithGate(() => _store.OpenDecisions(team), ct);
 
+    /// <summary>A team's open questions for a screen (bus.decisions, the board, the cloud dashboard's summary): read without the gate.</summary>
+    public Task<IReadOnlyList<Message>> OpenDecisionsForScreenAsync(string team, CancellationToken ct = default) =>
+        ReadRowsAsync(store => store.OpenDecisions(team), ct);
+
     /// <summary>The newest message's seq (0 when the log is empty): where a new Concierge watch starts.</summary>
     public Task<long> MaxSeqAsync(CancellationToken ct = default) => WithGate(() => _store.MaxSeq(), ct);
 
@@ -356,9 +367,6 @@ public sealed partial class BusEngine
             var now = store.Clock.GetUtcNow();
             return LiveActivity(now, store, view.Runs, r => view.ActivityOf(r, now));
         }, ct);
-
-    /// <summary>Under the gate.</summary>
-    private IReadOnlyList<LiveRunActivity> LiveActivity(DateTimeOffset now) => LiveActivity(now, _store, [.. LiveRuns], r => ActivityOf(r, now));
 
     /// <summary>
     /// Every active run of <paramref name="runs"/>, with its lease waits from the lease's own queue (not only a run with an

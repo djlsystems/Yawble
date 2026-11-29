@@ -47,6 +47,7 @@ public sealed partial class IntegrationService
         })
             Exec(c, tx, sql, ("$t", teamId));
         tx.Commit();
+        AsksChanged?.Invoke(); // its waiting asks of every kind went with it
     }
 
     /// <summary>
@@ -67,5 +68,6 @@ public sealed partial class IntegrationService
         }
         Exec(c, tx, delete, args);
         tx.Commit();
+        if (pending.Count > 0) AsksChanged?.Invoke();
     }
 }

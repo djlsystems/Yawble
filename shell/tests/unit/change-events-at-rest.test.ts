@@ -15,6 +15,9 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
   return { ...real, MonitorScene: FakeScene };
 });
 const { default: App } = await import('../../src/renderer/src/App.vue');
+// The places are fetched when first opened (lazy.ts): read here, they are there at once when the window opens on one.
+await import('../../src/renderer/src/components/TeamView.vue');
+await import('../../src/renderer/src/monitor/MonitorView.vue');
 
 const card = (id: number, name: string) => ({
   member: { id, teamId: 1, team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
@@ -88,7 +91,16 @@ describe('calls in a minute at rest', () => {
         expect(before.get('monitor.snapshot')).toBe(50);
         expect(after.get('monitor.snapshot')).toBe(4);
       }
-      expect(total(after)).toBeLessThan(total(before) / 2);
+      // What waits for the person: each list every 15 s, not every 5 s (the companion's: 3 s). The banners read each
+      // list once; a team's page reads the folder asks for each of its two members too, the Monitor every list again.
+      const lists = { concierge: [4, 4, 4], team: [4, 4, 12], monitor: [8, 8, 8] }[place];
+      expect(['network.asks', 'tools.asks', 'folder.asks'].map((m) => before.get(m))).toEqual(lists.map((n) => n * 3));
+      expect(['network.asks', 'tools.asks', 'folder.asks'].map((m) => after.get(m))).toEqual(lists);
+      expect(before.get('companion.list')).toBe(20);
+      expect(after.get('companion.list')).toBe(4);
+      // The whole minute.
+      expect(total(after)).toBe({ concierge: 24, team: 53, monitor: 60 }[place]);
+      expect(total(after)).toBeLessThan(total(before) / 5);
     });
   }
 });

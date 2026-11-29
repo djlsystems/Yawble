@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { usePoll } from '../usePoll';
+import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
 import type { YawbleApi } from '../../../shared/api';
 import FolderAskCard from './FolderAskCard.vue';
 import { usePhone } from '../phone';
@@ -54,7 +54,14 @@ function answered(a: FolderAsk, choice: FolderAskChoice, scope: FolderAskScope) 
   void load();
 }
 
-const poll = usePoll(load, Math.max(props.pollMs ?? 5000, 5000), { autoStart: false, immediate: false });
+// The poll: every 5 s from a core that sends no change events. A core that sends them says when an ask is raised or
+// closed (overview.changed), so the poll then reads on that event and every 15 s beside it. While an ask waits it
+// keeps its 5 s: each card says whether its folder exists on the disk, which the core reads as it answers and no
+// event tells of.
+const poll = usePoll(load, Math.max(props.pollMs ?? 5000, 5000), {
+  autoStart: false, immediate: false,
+  on: props.api ? { api: props.api, events: [OVERVIEW_CHANGED], fastWhile: () => pendingFolderAsks(asks.value).length > 0 } : undefined,
+});
 let off: (() => void) | null = null;
 onMounted(() => {
   void load();

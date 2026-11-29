@@ -43,7 +43,11 @@ async function load() {
     return false;
   }
 }
-const poll = usePoll(load, props.pollMs ?? 3000, { autoStart: false, immediate: false });
+// The poll: every 3 s from a core that sends no change events. One that sends them tells of every pairing and request
+// that comes, is decided, runs or ends (companion.changed, read on below), so the poll then only reads every 15 s
+// beside it. While a pairing waits it keeps its 3 s: a pairing ends by the clock after five minutes, with no event.
+const poll = usePoll(load, props.pollMs ?? 3000,
+  { autoStart: false, immediate: false, on: { api: props.api, events: [], fastWhile: () => pairings.value.length > 0 } });
 
 function levelFor(p: CompanionPairing): CompanionLevel { return chosen.value[p.id] ?? p.level; }
 

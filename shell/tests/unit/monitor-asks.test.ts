@@ -145,12 +145,20 @@ describe('the You node gets the network and tool asks', () => {
     expect(w.find('[data-test=monitor]').exists()).toBe(true);
   });
 
-  it('polls the asks slowly (a repeated refusal changes without an event)', async () => {
-    await view();
-    expect(spy).toHaveBeenCalledTimes(1);
-    const real = Date.now;
-    vi.spyOn(Date, 'now').mockImplementation(() => real() + 6000);
-    await vi.waitFor(async () => { await settle(); expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2); }, { timeout: 4000 });
+  it('polls the asks every 5 s from a core that sends no change events (a repeated refusal changes without one)', async () => {
+    vi.useFakeTimers();
+    try {
+      await view();
+      expect(spy).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(spy).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      await settle();
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      for (const w of mounted.splice(0)) w.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it('unmounting stops listening', async () => {

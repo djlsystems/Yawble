@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { usePoll } from '../usePoll';
+import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
 import type { ToolAsk, ToolInstallResult, YawbleApi } from '../../../shared/api';
 import ToolAskCard from './ToolAskCard.vue';
 import { usePhone } from '../phone';
@@ -39,7 +39,10 @@ async function load() {
   return ok; // false slows the poll down
 }
 
-const poll = usePoll(load, Math.max(props.pollMs ?? 5000, 5000), { autoStart: false, immediate: false });
+// The poll: every 5 s from a core that sends no change events. A core that sends them says when anything of an ask
+// changed (overview.changed), so the poll then reads on that event and every 15 s beside it.
+const poll = usePoll(load, Math.max(props.pollMs ?? 5000, 5000),
+  { autoStart: false, immediate: false, on: { api: props.api, events: [OVERVIEW_CHANGED] } });
 let off: (() => void) | null = null;
 onMounted(() => {
   void load();
