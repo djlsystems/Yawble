@@ -175,15 +175,21 @@ const title = computed(() => {
 
 async function refresh() {
   try {
-    overview.value = await api.call<Overview>('app.overview');
+    const next = await api.call<Overview>('app.overview');
+    noteChangeEvents(api, next);
+    setIfChanged(overview, next); // the same answer again draws nothing
     error.value = null;
-    if (selected.value !== null && !overview.value.teams.some((t) => t.id === selected.value)) selected.value = null;
+    if (selected.value !== null && !next.teams.some((t) => t.id === selected.value)) selected.value = null;
   } catch (e) {
     error.value = errorText(e);
   }
 }
 // The first read is the mount's own (below); the poll starts after it, and slows down while the core does not answer.
-const overviewPoll = usePoll(async () => { await refresh(); return error.value === null; }, props.pollMs ?? 1000, { autoStart: false, immediate: false });
+// A core that says so in its answer (changeEvents) tells when to read again: then this reads on its events and every
+// 15 s, not every second. companion.changed: a pairing or a request of yawble-companion is counted here too.
+import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED } from './usePoll';
+const overviewPoll = usePoll(async () => { await refresh(); return error.value === null; }, props.pollMs ?? 1000,
+  { autoStart: false, immediate: false, on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED, 'companion.changed'] } });
 
 async function loadConversations() {
   try {

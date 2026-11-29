@@ -724,7 +724,8 @@ export function runningWords(running: number, scripts = 0): string {
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
 export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
-export interface Overview { slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
+/** changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly. */
+export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
 /**

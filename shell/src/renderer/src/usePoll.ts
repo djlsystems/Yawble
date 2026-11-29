@@ -42,6 +42,16 @@ export function sendsChangeEvents(api: object): boolean {
   return sends.get(api) === true;
 }
 
+/**
+ * Puts a poll's answer into what the screen draws from, unless it says what is there already (the same JSON text): a
+ * page whose data did not change is not drawn again. True when the answer was put in.
+ */
+export function setIfChanged<T>(target: { value: T }, next: T): boolean {
+  if (JSON.stringify(target.value) === JSON.stringify(next)) return false;
+  target.value = next;
+  return true;
+}
+
 /** The events a poll follows. */
 export interface PollEvents {
   /** The API the events come from (its onEvent), the one app.overview was read through. */

@@ -2,7 +2,7 @@
 import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
-import { createPoll, noteChangeEvents, OVERVIEW_CHANGED, sendsChangeEvents, SLOW_POLL_MS, TEAMS_CHANGED, usePoll, type Poll } from '../../src/renderer/src/usePoll';
+import { createPoll, noteChangeEvents, OVERVIEW_CHANGED, sendsChangeEvents, setIfChanged, SLOW_POLL_MS, TEAMS_CHANGED, usePoll, type Poll } from '../../src/renderer/src/usePoll';
 
 // The shared poller, on fake timers and a stand-in for the page's visibility.
 let hidden = false;
@@ -376,5 +376,22 @@ describe("a poll that follows the core's change events", () => {
     made(createPoll(plain, 1000, { on: { api: bare, events: [TEAMS_CHANGED] } })).start();
     await vi.advanceTimersByTimeAsync(3000);
     expect(plain).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('setIfChanged', () => {
+  it('keeps what is there when the answer says the same, and puts in one that differs', () => {
+    const first = { teams: [{ id: 1, name: 'a' }], needsYou: 0 };
+    const target = { value: first as unknown };
+    expect(setIfChanged(target, JSON.parse(JSON.stringify(first)))).toBe(false);
+    expect(target.value).toBe(first); // the same object: nothing that draws from it runs again
+
+    const next = { teams: [{ id: 1, name: 'a' }], needsYou: 1 };
+    expect(setIfChanged(target, next)).toBe(true);
+    expect(target.value).toBe(next);
+
+    expect(setIfChanged(target, null)).toBe(true);
+    expect(target.value).toBeNull();
+    expect(setIfChanged(target, null)).toBe(false);
   });
 });
