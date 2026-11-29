@@ -192,6 +192,9 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
     <header class="head">
       <b>Concierge</b>
       <span class="grow" />
+      <button type="button" class="ghost" data-test="script-code-hide" title="Hide this script's Concierge" aria-label="Hide this script's Concierge" @click="emit('hide')">✕</button>
+    </header>
+    <div class="pickers" data-test="script-code-pickers">
       <select v-change class="agent" :value="agent" :disabled="running" data-test="script-code-agent" aria-label="The agent that works on this script" title="The agent that works on this script" @change="pickAgent">
         <option v-if="!choices.length" :value="agent">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
         <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ' (not signed in)' }}</option>
@@ -200,8 +203,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
         <option value="">{{ defaultModelText }}</option>
         <option v-for="o in modelChoices" :key="o.model" :value="o.model">{{ modelOptionText(o) }}</option>
       </select>
-      <button type="button" class="ghost" data-test="script-code-hide" title="Hide this script's Concierge" aria-label="Hide this script's Concierge" @click="emit('hide')">✕</button>
-    </header>
+    </div>
     <div ref="scroller" class="thread" data-test="script-code-thread">
       <p v-if="!messages.length && !pending && !running" class="muted small intro" data-test="script-code-empty">
         Say what this script should do, or what is wrong with it. The agent edits the script's files for you: it cannot run or save the script, and nothing it writes runs on a trigger until you press Save.
@@ -256,7 +258,9 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
 .code { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line-soft); border-radius: 8px; padding: 6px 8px; }
 .head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .grow { flex: 1; }
-.agent { font: inherit; font-size: 12.5px; min-width: 0; max-width: 150px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; }
+.pickers { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Equal shares of the pane; the 9em basis (not 0) lets a narrow pane wrap the model select below the agent instead of truncating both. */
+.agent { flex: 1 1 9em; font: inherit; font-size: 12.5px; min-width: 0; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; }
 .thread { flex: 1 1 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
 .intro { margin: 8px 0; line-height: 1.5; }
 .msg.user { display: flex; justify-content: flex-end; }
@@ -290,6 +294,6 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
 .bad { color: var(--bad); }
 .blocked { color: var(--warn-ink); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: 6px; padding: 4px 8px; }
 @media (max-width: 759.98px) {
-  .head button, .head select, .composer button, .undo { min-height: 44px; min-width: 44px; }
+  .head button, .pickers select, .composer button, .undo { min-height: 44px; min-width: 44px; }
 }
 </style>
