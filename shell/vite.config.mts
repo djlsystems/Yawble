@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, normalizePath } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { resolve } from 'node:path';
 
@@ -19,6 +19,25 @@ try {
   if (v && shaped) buildVersion = { version: v, commit: process.env.YAWBLE_BUILD_COMMIT?.trim() || 'unknown', dirty: v.endsWith('.dirty'), released: /^\d{4}\.\d{2}\.\d{2}\.\d+$/.test(v) };
 }
 
+/**
+ * The modules the remote view's page (remote.html, whose script is remote.ts) imports, directly or through another:
+ * they run before the screens load. The page and its script themselves are left out.
+ */
+let viewer: Set<string> | null = null;
+function viewerModules(info: (id: string) => { importedIds: readonly string[] } | null): Set<string> {
+  if (viewer) return viewer;
+  const seen = new Set<string>();
+  const walk = (id: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    for (const dep of info(id)?.importedIds ?? []) walk(dep);
+  };
+  const entries = ['src/renderer/remote.html', 'src/renderer/src/remote.ts'].map((f) => normalizePath(resolve(__dirname, f)));
+  for (const e of entries) walk(e);
+  for (const e of entries) seen.delete(e);
+  return (viewer = seen);
+}
+
 export default defineConfig({
   root: 'src/renderer',
   base: './',
@@ -36,7 +55,22 @@ export default defineConfig({
   build: {
     outDir: '../../out/renderer',
     emptyOutDir: true,
-    rollupOptions: { input: { index: resolve(__dirname, 'src/renderer/index.html'), remote: resolve(__dirname, 'src/renderer/remote.html') } },
+    rollupOptions: {
+      input: { index: resolve(__dirname, 'src/renderer/index.html'), remote: resolve(__dirname, 'src/renderer/remote.html') },
+      // What the first screen needs is three files: Vue, what the remote view's entry runs before the screens
+      // (`viewer`), and the screens' own first script (`app`). Left to itself the bundler gives every module that a
+      // page fetched on first use shares with the first screen a file of its own: dozens of requests for the first
+      // screen, many of a few hundred bytes. The pages and dialogs fetched on first use (lazy.ts) are split as the
+      // bundler sees fit.
+      output: { codeSplitting: { groups: [
+        { name: 'vue', test: /node_modules[\\/](@vue|vue)[\\/]/, priority: 3 },
+        // remote.ts sets the window's API and only then loads the screens: nothing of `app` may run before it, so
+        // what it imports stays out of `app` (a file runs whole when anything in it is imported).
+        { name: (id, ctx) => (viewerModules((m) => ctx.getModuleInfo(m)).has(id) ? 'viewer' : null), priority: 2 },
+        // The two entries (main.ts, remote.ts) and their pages keep files of their own: each runs only on its page.
+        { name: 'app', tags: ['$initial'], test: (id) => !/[\\/]renderer[\\/]([^\\/]+\.html|src[\\/](main|remote)\.ts)$/.test(id), priority: 1 },
+      ] } },
+    },
   },
   test: {
     root: '.',
