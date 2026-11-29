@@ -5,6 +5,7 @@ import { Terminal } from '@xterm/xterm';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CoreEvent, YawbleApi, TerminalSessionInfo, TerminalSnapshot } from '../../../shared/api';
 import { resolveApi } from '../api';
+import { base64Bytes as bytes } from '../base64';
 import { terminalLinkHandler } from '../terminalLinks';
 
 // One terminal channel rendered with xterm.js: attach = replay the buffer, then stream pushes.
@@ -26,13 +27,6 @@ let lastStart: string | null = null;
 const decoder = new TextDecoder();
 let off: (() => void) | null = null;
 let resizeObserver: ResizeObserver | null = null;
-
-function bytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
 
 function write(data: Uint8Array) {
   if (data.length === 0) return;
