@@ -64,8 +64,7 @@ describe('a team page', () => {
     const c = core(true);
     await open(c);
     await vi.advanceTimersByTimeAsync(14_000);
-    // (The page's folder requests have their own event and their own 5 s poll.)
-    expect(c.calls.filter((m) => m !== 'folder.asks')).toEqual([]);
+    expect(c.calls).toEqual([]);
     await vi.advanceTimersByTimeAsync(1000);
     expect(c.count('teams.agents')).toBe(1);
     expect(c.count('bus.decisions')).toBe(1);

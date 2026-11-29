@@ -115,3 +115,39 @@ describe('the Monitor wall', () => {
     expect(wallReads(c)).toEqual([0, 0, 0, 0, 0]);
   });
 });
+
+// The Monitor's read of what waits for the person (network.asks, tools.asks, folder.asks): every 5 s from a core that
+// sends no change events; from one that does, on overview.changed, on the lists' own events and every 15 s.
+describe("the Monitor's asks", () => {
+  const Asks = ['network.asks', 'tools.asks', 'folder.asks'];
+  const askReads = (c: FakeCore) => Asks.map((m) => c.count(m));
+
+  it('are read every 5 s from a core that sends no change events', async () => {
+    const c = core(false);
+    await open(c);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(askReads(c)).toEqual([4, 4, 4]);
+  });
+
+  it('are read every 15 s, and not between, from a core that sends them', async () => {
+    const c = core(true);
+    await open(c);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(askReads(c)).toEqual([0, 0, 0]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(askReads(c)).toEqual([1, 1, 1]);
+  });
+
+  it('are read at once when something app.overview counts changes, and on their own events', async () => {
+    const c = core(true);
+    await open(c);
+    await vi.advanceTimersByTimeAsync(7000);
+    c.send('overview.changed');
+    await flushPromises();
+    expect(askReads(c)).toEqual([1, 1, 1]);
+    await vi.advanceTimersByTimeAsync(6000);
+    c.send('network.asksChanged');
+    await flushPromises();
+    expect(askReads(c)).toEqual([2, 2, 2]);
+  });
+});

@@ -497,8 +497,8 @@ async function codeFeed(first: boolean): Promise<CodeEvent[]> {
 /**
  * The network, tool and folder asks waiting for the person (network.asks, pending; tools.asks, pending or installing;
  * folder.asks, pending), read the
- * way Needs you reads them (NetworkAsks.vue, ToolAsks.vue): at the start, on network.asksChanged / tools.asksChanged and
- * on a slow poll. One You item per Needs-you item (a member's network asks on one domain are one, groupAsks), handed to
+ * way Needs you reads them (NetworkAsks.vue, ToolAsks.vue): at the start, on network.asksChanged / tools.asksChanged /
+ * folder.asksChanged and on a poll. One You item per Needs-you item (a member's network asks on one domain are one, groupAsks), handed to
  * the live model's setAsks, which counts them on the You node and flies a new one to it. Those waiting at the start
  * do not fly. A read that fails (an older core, a remote view that may not read it) counts as none of that kind.
  */
@@ -506,14 +506,12 @@ const AsksPollMs = 5000;
 let asksLoading = false;
 let asksAgain = false;
 let asksFirst = true;
-let asksAt = 0;
 async function loadAsks(): Promise<void> {
   if (asksLoading) { asksAgain = true; return; }
   asksLoading = true;
   try {
     do {
       asksAgain = false;
-      asksAt = Date.now();
       const [net, tools, folders] = await Promise.all([
         api.call<NetworkAsk[]>('network.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as NetworkAsk[]),
         api.call<ToolAsk[]>('tools.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as ToolAsk[]),
@@ -595,8 +593,9 @@ async function tick(first = false) {
 // runs it keeps its interval: steps and commits are told of by no event.
 const wallPoll = usePoll(() => tick(), props.pollMs ?? 1200,
   { autoStart: false, immediate: false, on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED], fastWhile: () => agentsBusy } });
-// The asks' slow poll (a repeated refusal's count changes without an event), as Needs you polls them.
-const asksPoll = usePoll(() => (Date.now() - asksAt >= AsksPollMs ? loadAsks() : undefined), 1000, { autoStart: false, immediate: false });
+// The asks' poll, as Needs you polls them: every 5 s from a core that sends no change events; on overview.changed
+// (an ask raised, closed or counted again, by any path) and every 15 s beside it from one that sends them.
+const asksPoll = usePoll(() => loadAsks(), AsksPollMs, { autoStart: false, immediate: false, on: { api, events: [OVERVIEW_CHANGED] } });
 
 // ---------- the replay ----------
 
