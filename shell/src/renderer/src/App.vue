@@ -7,7 +7,7 @@ import {
 } from './lazy';
 import { skillLink } from './skillLink';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { usePoll } from './usePoll';
+import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
 import type { AgentProfileRow, ConversationSummary, DetectedCli, LinkStatus, YawbleApi, Overview, TeamAlert, TeamSummary } from '../../shared/api';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
@@ -182,7 +182,6 @@ async function refresh() {
 // The first read is the mount's own (below); the poll starts after it, and slows down while the core does not answer.
 // A core that says so in its answer (changeEvents) tells when to read again: then this reads on its events and every
 // 15 s, not every second. companion.changed: a pairing or a request of yawble-companion is counted here too.
-import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED } from './usePoll';
 const overviewPoll = usePoll(async () => { await refresh(); return error.value === null; }, props.pollMs ?? 1000,
   { autoStart: false, immediate: false, on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED, 'companion.changed'] } });
 
