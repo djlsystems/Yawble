@@ -896,14 +896,15 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - **New script** asks for the team, a name and what to start from: **Describe it**, a blank script, or a starter
     (watch a folder, poll a page, ask an agent about each new item, a daily report). A starter declares the settings
     it reads; set them in the script's Settings. With **Describe it** you type what the script should do: the script
-    opens in the designer and the code concierge writes it from your description.
+    opens in the designer and its Concierge writes it from your description.
   - **Import…** makes a new script of the team you pick from an exported script file. It arrives as working files,
     not saved: nothing runs it until you read it and press Save, and Save checks it like any other script.
 - **A script's tile** on its team's page shows its last run and opens it on the Scripts page.
 - **A script is not counted as an agent.** A team's counts say its agents, and its scripts apart when it has any
   ("3 agents · 1 script"), in the Teams list, in what the Concierge reads and in the cloud site's summary.
 - **The designer** opens when you pick a script: its files on the left, the open file in the middle, the run's output
-  below it, and the code concierge on the right. The header has **← Scripts**, the team and the script's name, **Run**, **Debug**, **Stop**,
+  below it, and the script's own Concierge on the right (the pane headed **Concierge**; this page calls it the
+  code concierge where it must be told from the app's Concierge). The header has **← Scripts**, the team and the script's name, **Run**, **Debug**, **Stop**,
   **History**, **Save** and a **⋯** menu with **Settings**, **Copy to another team**, **Export** and **Delete**.
   The header says when the script is not saved yet, has unsaved changes, is running, or is paused and where.
   - **The panes' widths**: drag the gap beside the files list or the code concierge to make that pane wider or
@@ -985,7 +986,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
     saved, and the page says what is missing.
   - **Export** saves the saved version as one `.yawble-script.json` file, without its history. Files that are not
     text are left out, and the page names them.
-  - **The code concierge** is a chat about the open script with an agent you pick. Ask it to build the script, fix
+  - **Concierge**, the pane on the right, is the code concierge: a chat about the open script with an agent you pick. Ask it to build the script, fix
     an error or change how it works; it edits the script's files for you.
     - **The agent** is one of the agent CLIs installed on this computer. It starts on the Concierge's default agent;
       the one you pick is remembered for that script.
@@ -995,7 +996,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
       members and host tasks, the last run from the designer with its output, and the chat so far. When the
       script's Debug run is paused as the turn starts, it is also given where the run is paused and its call stack
       and variables as they were then. It cannot continue, step or stop the run.
-    - **While a turn runs** the editor is read-only and a note says the code concierge is working. **Stop** ends the
+    - **While a turn runs** the editor is read-only and a note says this script's Concierge is working. **Stop** ends the
       turn. When it ends, the files are read again.
     - **After a turn** the chat shows the agent's short account and the files it added, changed and deleted; click a
       file's name to open it. A file the script cannot hold (larger than 1 MB, past 500 files, a `.git` folder, a
@@ -1005,7 +1006,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
       has the saved versions.
     - **Nothing it writes runs on a trigger until you press Save.** Read the change, ask the Concierge to test-run it or Run it yourself, then Save.
     - The chat is kept with the script and shown again when you open it; deleting the script deletes it. The **✕**
-      hides the pane, and **Code concierge** in the header shows it again.
+      hides the pane, and **Concierge** in the header shows it again.
     - A full-access Cloud Link viewer uses it as you do. A Visitor reads the chat.
   - **On a phone** the designer shows one pane at a time (Files, Editor, Output, Concierge), with a switcher above.
 - **What runs a script**: a trigger aimed at it, a tell to it, or you from the editor. A trigger or a tell runs the

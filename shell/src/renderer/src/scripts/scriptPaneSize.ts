@@ -100,4 +100,4 @@ function store(which: keyof ScriptPanes, label: string, testId: string, minW: nu
 /** What the handle right of the files list resizes (data-test script-files-handle-w). */
 export const filesPaneStore = store('files', 'the files list', 'script-files', FILES_MIN_W, FILES_MAX_W);
 /** What the handle left of the code concierge resizes (data-test script-code-handle-w); TileGrip takes it reversed. */
-export const codePaneStore = store('code', 'the code concierge', 'script-code-pane', CODE_MIN_W, CODE_MAX_W);
+export const codePaneStore = store('code', 'the Concierge pane', 'script-code-pane', CODE_MIN_W, CODE_MAX_W);

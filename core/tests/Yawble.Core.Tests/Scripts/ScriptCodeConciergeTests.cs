@@ -355,7 +355,7 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
                  })
         {
             p["id"] = id;
-            Assert.Contains("the code concierge is working on", (await Assert.ThrowsAsync<RpcException>(() => Call(method, p))).Message);
+            Assert.Contains("the script's own Concierge is working on", (await Assert.ThrowsAsync<RpcException>(() => Call(method, p))).Message);
         }
         Assert.Equal("busy", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.codeSend", new JsonObject { ["id"] = id, ["text"] = "and this" }))).Code);
         Assert.Equal("busy", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.codeUndo", new JsonObject { ["id"] = id }))).Code);

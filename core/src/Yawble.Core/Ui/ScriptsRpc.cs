@@ -128,7 +128,7 @@ public sealed class ScriptsRpc
             if (Changes.Contains(method) || method == "scripts.export") PersonOnly(method);
             if (WindowOnly.Contains(method) && !AtTheWindow()) throw new RpcException("refused", WindowOnlyRefusal);
             if (FileChanges.Contains(method) && Code?.IsWorking(Long(p, "id")) == true)
-                throw new ScriptProblem("the code concierge is working on this script: wait for it, or stop it");
+                throw new ScriptProblem("the script's own Concierge is working on it: wait for it, or stop it");
             return method switch
             {
                 "scripts.list" => new JsonArray([.. _store.List(OptLong(p, "teamId")).Select(s => (JsonNode?)ScriptJson(s))]),
@@ -188,7 +188,7 @@ public sealed class ScriptsRpc
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new RpcException("failed", e.Message); }
     }
 
-    private ScriptCodeConcierge TheCode => Code ?? throw new RpcException("unavailable", "the code concierge is not available in this core");
+    private ScriptCodeConcierge TheCode => Code ?? throw new RpcException("unavailable", "the script's own Concierge is not available in this core");
 
     /// <summary>What a script tool of the Concierge or of a paired program calls once the person said yes to that exact call (Scripts/ScriptChatTools.cs).</summary>
     public static readonly string[] WithThePersonsYes = ["scripts.create", "scripts.save", "scripts.settings"];
@@ -547,7 +547,7 @@ public sealed class ScriptsRpc
     private async Task<JsonNode?> DeleteAsync(ScriptRow s, CancellationToken ct)
     {
         if (_runner.IsRunning(s.Id)) throw new ScriptProblem($"{s.Name} is running; stop it first");
-        if (Code?.IsWorking(s.Id) == true) throw new ScriptProblem($"the code concierge is working on {s.Name}; stop it first");
+        if (Code?.IsWorking(s.Id) == true) throw new ScriptProblem($"the script's own Concierge is working on {s.Name}; stop it first");
         await _bus.RemoveMemberAsync(s.MemberId, ct); // its script, runs, saved values and chat go with the member
         _folders.Delete(s.TeamId, s.Key);
         Code?.Forget(s);

@@ -58,7 +58,7 @@ describe('the Scripts designer\'s pane widths', () => {
     const files = w.get('[data-test=script-files-handle-w]');
     const code = w.get('[data-test=script-code-pane-handle-w]');
     expect(files.attributes('aria-label')).toBe('Resize the files list: width');
-    expect(code.attributes('aria-label')).toBe('Resize the code concierge: width');
+    expect(code.attributes('aria-label')).toBe('Resize the Concierge pane: width');
     expect(files.attributes('title')).toBe('Drag to resize the files list · double-click to reset');
     expect(files.attributes('aria-valuemin')).toBe(String(FILES_MIN_W));
     expect(code.attributes('aria-valuemax')).toBe(String(CODE_MAX_W));

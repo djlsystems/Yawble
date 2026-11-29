@@ -747,7 +747,7 @@ const when = (iso: string | null) => {
           <legend>Start from</legend>
           <label class="starter" :class="{ on: creating.starter === DESCRIBE }">
             <input v-model="creating.starter" type="radio" name="script-starter" :value="DESCRIBE" data-test="scripts-create-starter-describe" />
-            <span><b>Describe it</b><span class="muted small"> Say what the script should do; the code concierge writes it in the designer.</span></span>
+            <span><b>Describe it</b><span class="muted small"> Say what the script should do; its Concierge writes it in the designer.</span></span>
           </label>
           <textarea v-if="creating.starter === DESCRIBE" v-model="creating.describe" class="describe" rows="3" data-test="scripts-create-describe" aria-label="What the script should do"
             placeholder="Every morning, list the photos added to the Inbox folder since yesterday and write the list to the team's documents." />
@@ -808,7 +808,7 @@ const when = (iso: string | null) => {
         <button v-if="canDebug" data-test="script-debug" title="Run the files as the editor shows them, for real, and stop at the breakpoints (click left of a line's number to set one)"
           :disabled="going || busy.is('run')" @click="startDebug"><BusyLabel :busy="busy.is('run', 'debug')" text="Starting…">Debug</BusyLabel></button>
         <button v-change data-test="script-stop" :disabled="!going || busy.is('stop')" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
-        <button v-if="!phone && !codeShown" data-test="script-code-show" title="Show the code concierge: a chat with an agent that edits this script's files" @click="showCode(true)">Code concierge</button>
+        <button v-if="!phone && !codeShown" data-test="script-code-show" title="Show this script's Concierge: a chat with an agent that edits this script's files" @click="showCode(true)">Concierge</button>
         <button data-test="script-history-open" title="The saved versions: when, who saved each and from where" @click="show('history')">History</button>
         <button v-change class="primary" data-test="script-save" title="Save the files as a version: triggers, tells and agents run the last saved version" :disabled="busy.is('save')" @click="save"><BusyLabel :busy="busy.is('save')" text="Saving…">Save</BusyLabel></button>
         <div class="more">
@@ -823,7 +823,7 @@ const when = (iso: string | null) => {
         </div>
       </header>
       <p v-if="note" class="muted small" data-test="script-note">{{ note }}</p>
-      <p v-if="codeWorking" class="working small" data-test="script-code-working">The code concierge is working on this script's files. The editor is read-only until it is done; the files are read again then.</p>
+      <p v-if="codeWorking" class="working small" data-test="script-code-working">This script's Concierge is working on its files. The editor is read-only until it is done; the files are read again then.</p>
       <div v-if="conflict" class="conflict small" role="alert" data-test="script-conflict">
         <span><b>{{ conflict.path }}</b> {{ conflict.gone ? 'was deleted' : 'was changed' }} outside this editor (by the Concierge, or in another window) while what you typed was not written yet.
           Nothing is written until you choose.</span>

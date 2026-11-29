@@ -159,13 +159,13 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
 <template>
   <section class="code" data-test="script-code">
     <header class="head">
-      <b>Code concierge</b>
+      <b>Concierge</b>
       <span class="grow" />
       <select v-change class="agent" :value="agent" :disabled="running" data-test="script-code-agent" aria-label="The agent that works on this script" title="The agent that works on this script" @change="pickAgent">
         <option v-if="!choices.length" :value="agent">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
         <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ' (not signed in)' }}</option>
       </select>
-      <button type="button" class="ghost" data-test="script-code-hide" title="Hide the code concierge" aria-label="Hide the code concierge" @click="emit('hide')">✕</button>
+      <button type="button" class="ghost" data-test="script-code-hide" title="Hide this script's Concierge" aria-label="Hide this script's Concierge" @click="emit('hide')">✕</button>
     </header>
     <div ref="scroller" class="thread" data-test="script-code-thread">
       <p v-if="!messages.length && !pending && !running" class="muted small intro" data-test="script-code-empty">
@@ -210,7 +210,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
     <p v-if="error" class="bad small" data-test="script-code-error">{{ error }}</p>
     <p v-if="blocked && !running" class="blocked small" role="status" data-test="script-code-blocked">{{ blocked }}</p>
     <form class="composer" data-test="script-code-composer" @submit.prevent="send(text)">
-      <textarea v-model="text" v-change rows="2" placeholder="Ask the code concierge…" data-test="script-code-text" aria-label="A message to the code concierge" :disabled="running" @keydown="key" />
+      <textarea v-model="text" v-change rows="2" placeholder="Ask the Concierge about this script…" data-test="script-code-text" aria-label="A message to this script's Concierge" :disabled="running" @keydown="key" />
       <button v-if="running" v-change type="button" data-test="script-code-stop" :disabled="busy.is('stop')" title="Stop this turn" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
       <button v-else v-change class="primary" type="submit" data-test="script-code-send" :disabled="!text.trim() || busy.is('send') || !!blocked" :title="blocked ?? 'Send (Enter)'">Send</button>
     </form>

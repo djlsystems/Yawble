@@ -153,7 +153,7 @@ public sealed class ScriptCodeConcierge
         var agentName = cli ?? await AgentAsync(script, ct);
         var agent = AgentResolver.Resolve(agentName);
         var turn = new Turn(script.Id, agentName, MemberOf(script.Id), new ConciergeOutput(agent.Cli));
-        if (!_turns.TryAdd(script.Id, turn)) throw new RpcException("busy", "the code concierge is still working on this script: wait, or stop it");
+        if (!_turns.TryAdd(script.Id, turn)) throw new RpcException("busy", "the script's own Concierge is still working on it: wait, or stop it");
         try
         {
             // The files as they are now, kept as the base of this turn's changes, and the agent's own copy of them.
@@ -325,7 +325,7 @@ public sealed class ScriptCodeConcierge
     /// </summary>
     public JsonObject Undo(ScriptRow script)
     {
-        if (IsWorking(script.Id)) throw new RpcException("busy", "the code concierge is still working on this script: wait, or stop it");
+        if (IsWorking(script.Id)) throw new RpcException("busy", "the script's own Concierge is still working on it: wait, or stop it");
         if (_store.LatestTurn(script.Id) is not { Undo: ScriptCodeMessage.UndoReady } last)
             throw new RpcException("refused", "there is no turn to undo: Undo is for the latest turn only");
         if (!string.Equals(script.SavedCommit, last.SavedCommit, StringComparison.Ordinal))
