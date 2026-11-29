@@ -36,6 +36,10 @@ public sealed class ScriptsRpc
     public const string OutputEvent = "scripts.output";
     public const string RunEvent = "scripts.runChanged";
     public const string ProposalsEvent = "scripts.proposalsChanged";
+    /// <summary>A script's working files changed, whoever changed them: { id, path, hash } (path and hash null when more than one file may have).</summary>
+    public const string FilesEvent = "scripts.filesChanged";
+    /// <summary>The code scripts.write is refused with when the file is not as the caller's baseHash says.</summary>
+    public const string ChangedCode = "changed";
 
     public static bool Handles(string method) => method.StartsWith("scripts.", StringComparison.Ordinal);
 
@@ -71,6 +75,12 @@ public sealed class ScriptsRpc
         _folders = folders;
         _runner = runner;
         _teamHasIntegration = teamHasIntegration;
+        // An open editor hears of every change to its script's working files (the Concierge's, a code concierge turn's, another window's).
+        if (events is not null)
+            folders.WorkingFilesChanged += (teamId, key, path, hash) =>
+            {
+                if (_store.Find(teamId, key) is { } s) events.Publish(FilesEvent, new JsonObject { ["id"] = s.Id, ["path"] = path, ["hash"] = hash });
+            };
         if (events is not null)
         {
             runner.Output += (runId, text) => events.Publish(OutputEvent, new JsonObject { ["runId"] = runId, ["text"] = text });
@@ -98,7 +108,7 @@ public sealed class ScriptsRpc
                 "scripts.export" => await ExportAsync(Script(p), ct),
 
                 "scripts.create" => await CreateAsync(p, ct),
-                "scripts.write" => Changed(s => _folders.Write(s.TeamId, s.Key, Str(p, "path"), p?["text"]?.GetValue<string>() ?? ""), p),
+                "scripts.write" => Write(Script(p), Str(p, "path"), p?["text"]?.GetValue<string>() ?? "", p?["baseHash"] is JsonValue b && b.TryGetValue<string>(out var seen) ? seen : null),
                 "scripts.renameFile" => Changed(s => _folders.Rename(s.TeamId, s.Key, Str(p, "path"), Str(p, "to")), p),
                 "scripts.deleteFile" => Changed(s => _folders.DeleteFile(s.TeamId, s.Key, Str(p, "path")), p),
                 "scripts.save" => await SaveAsync(Script(p), ct),
@@ -319,7 +329,24 @@ public sealed class ScriptsRpc
         return json;
     }
 
-    private JsonObject Read(ScriptRow s, string path) => new() { ["path"] = path, ["text"] = _folders.Read(s.TeamId, s.Key, path) };
+    private JsonObject Read(ScriptRow s, string path)
+    {
+        var (text, hash) = _folders.ReadWithHash(s.TeamId, s.Key, path);
+        return new JsonObject { ["path"] = path, ["text"] = text, ["hash"] = hash };
+    }
+
+    /// <summary>
+    /// Writes a working file. With <paramref name="baseHash"/> (the hash scripts.read or the last scripts.write gave; ""
+    /// for a file that was not there) the write is refused, code <see cref="ChangedCode"/>, when the file changed since:
+    /// the caller reloads it, or writes again without a baseHash to overwrite. Without one the file is written as it is.
+    /// </summary>
+    private JsonObject Write(ScriptRow s, string path, string text, string? baseHash)
+    {
+        if (baseHash is null) _folders.Write(s.TeamId, s.Key, path, text);
+        else if (!_folders.WriteUnchanged(s.TeamId, s.Key, path, text, baseHash, out _))
+            throw new RpcException(ChangedCode, $"{path} changed since it was read: reload it, or overwrite it with what you have");
+        return new JsonObject { ["ok"] = true, ["hash"] = _folders.Hash(s.TeamId, s.Key, path) };
+    }
 
     private JsonObject Changed(Action<ScriptRow> change, JsonObject? p)
     {

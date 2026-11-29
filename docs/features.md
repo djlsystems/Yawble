@@ -906,6 +906,11 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   - **The editor** colours JavaScript and JSON, numbers the lines and finds text with Ctrl+F (Cmd+F on a Mac). What
     you type is written to the script's working files as you go. **Tab** indents the line or the selected lines and
     **Shift+Tab** outdents them; to leave the editor with the keyboard, press **Esc** and then Tab.
+  - **When someone else changes the open file** (the Concierge, the code concierge, or the same script open in
+    another window), the editor notices. With nothing of yours unwritten it shows the file as it is now. With
+    something you typed that is not written yet it writes nothing and asks: **Reload the file** shows it as it is
+    now and drops what you typed since; **Overwrite it** writes what your editor shows over it. Save, Run and
+    opening another file wait for that choice.
   - **`script.json` opens as a form**: the name, what the script does, the main file, what may start it, the
     settings it declares (name, type, label, default) and the integrations it calls. **Edit as text** shows the
     file itself.

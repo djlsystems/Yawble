@@ -1,5 +1,6 @@
 using System.Formats.Tar;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Yawble.Core.Ops;
 using Yawble.Core.Teams;
@@ -92,7 +93,48 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         return File.ReadAllText(full);
     }
 
+    /// <summary>
+    /// A working file changed: (team, script key, path, the file's <see cref="Hash"/> now). The path and the hash are null
+    /// when more than one file's content may have changed (a rename, a delete, a new folder, a restore, an undo).
+    /// </summary>
+    public event Action<long, string, string?, string?>? WorkingFilesChanged;
+
+    private readonly Lock _writing = new();
+
+    private static string HashOf(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
+
+    /// <summary>What names a working file's content as it is now (the SHA-256 of its bytes); "" when there is no such file.</summary>
+    public string Hash(long teamId, string key, string path)
+    {
+        var full = Resolve(teamId, key, path);
+        return File.Exists(full) ? HashOf(File.ReadAllBytes(full)) : "";
+    }
+
+    /// <summary>A file's text as <see cref="Read"/> gives it, with its <see cref="Hash"/>.</summary>
+    public (string Text, string Hash) ReadWithHash(long teamId, string key, string path)
+    {
+        lock (_writing) return (Read(teamId, key, path), Hash(teamId, key, path));
+    }
+
     public void Write(long teamId, string key, string path, string text) => WriteBytes(teamId, key, path, new System.Text.UTF8Encoding(false).GetBytes(text));
+
+    /// <summary>
+    /// Writes a file only when it is still as its reader last saw it: <paramref name="baseHash"/> is the <see cref="Hash"/>
+    /// the reader holds ("" for a file that was not there). False, and nothing written, when the file changed since;
+    /// <paramref name="hash"/> is the file's hash afterwards either way.
+    /// </summary>
+    public bool WriteUnchanged(long teamId, string key, string path, string text, string baseHash, out string hash)
+    {
+        lock (_writing)
+        {
+            hash = Hash(teamId, key, path);
+            if (!string.Equals(hash, baseHash, StringComparison.OrdinalIgnoreCase)) return false;
+            var content = new System.Text.UTF8Encoding(false).GetBytes(text);
+            WriteBytes(teamId, key, path, content);
+            hash = HashOf(content);
+            return true;
+        }
+    }
 
     /// <summary>Writes a file's content as it is (a file that is not text too), under the same rules as <see cref="Write"/>.</summary>
     public void WriteBytes(long teamId, string key, string path, byte[] content)
@@ -101,8 +143,12 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         if (content.Length > MaxFileBytes) throw new ScriptProblem($"{path} would be larger than 1 MB", path);
         if (!File.Exists(full) && Files(teamId, key).Count(f => !f.Folder) >= MaxFiles) throw new ScriptProblem($"a script holds at most {MaxFiles} files");
         if (Directory.Exists(full)) throw new ScriptProblem($"{path} is a folder", path);
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        File.WriteAllBytes(full, content);
+        lock (_writing)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllBytes(full, content);
+        }
+        WorkingFilesChanged?.Invoke(teamId, key, path, HashOf(content));
     }
 
     /// <summary>
@@ -138,9 +184,14 @@ public sealed partial class ScriptFolders(string root, HostGit git)
             else File.Delete(entry);
         }
         ScriptWorkingCopy.CopyTree(from, folder);
+        WorkingFilesChanged?.Invoke(teamId, key, null, null);
     }
 
-    public void MakeFolder(long teamId, string key, string path) => Directory.CreateDirectory(Resolve(teamId, key, path));
+    public void MakeFolder(long teamId, string key, string path)
+    {
+        Directory.CreateDirectory(Resolve(teamId, key, path));
+        WorkingFilesChanged?.Invoke(teamId, key, null, null);
+    }
 
     public void Rename(long teamId, string key, string path, string to)
     {
@@ -151,6 +202,7 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         if (File.Exists(from)) File.Move(from, target);
         else if (Directory.Exists(from)) Directory.Move(from, target);
         else throw new ScriptProblem($"there is no {path}", path);
+        WorkingFilesChanged?.Invoke(teamId, key, null, null);
     }
 
     public void DeleteFile(long teamId, string key, string path)
@@ -158,6 +210,8 @@ public sealed partial class ScriptFolders(string root, HostGit git)
         var full = Resolve(teamId, key, path);
         if (File.Exists(full)) File.Delete(full);
         else if (Directory.Exists(full)) Directory.Delete(full, recursive: true);
+        else return;
+        WorkingFilesChanged?.Invoke(teamId, key, null, null);
     }
 
     /// <summary>Whether the working files differ from the last saved version (true before the first Save).</summary>
@@ -213,6 +267,7 @@ public sealed partial class ScriptFolders(string root, HostGit git)
             else File.Delete(entry);
         }
         await Git(folder, ct, "checkout", sha, "--", ".");
+        WorkingFilesChanged?.Invoke(teamId, key, null, null);
     }
 
     /// <summary>

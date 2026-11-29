@@ -72,6 +72,81 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AWriteThatSaysWhatItRead_IsRefusedWhenTheFileChangedSince_AndOverwritesOnlyWithoutIt()
+    {
+        var id = await NewScript();
+        JsonObject File(string text, string? baseHash = null)
+        {
+            var p = new JsonObject { ["id"] = id, ["path"] = "main.js", ["text"] = text };
+            if (baseHash is not null) p["baseHash"] = baseHash;
+            return p;
+        }
+        async Task<JsonNode> Read() => await Call("scripts.read", new JsonObject { ["id"] = id, ["path"] = "main.js" });
+
+        // The editor reads the file, and writes on what it read: the answer carries the hash to write on next.
+        var read = await Read();
+        var seen = read["hash"]!.GetValue<string>();
+        Assert.Equal(64, seen.Length);
+        var first = await Call("scripts.write", File("// mine 1\n", seen));
+        var mine = first["hash"]!.GetValue<string>();
+        Assert.NotEqual(seen, mine);
+        Assert.Equal(mine, (await Read())["hash"]!.GetValue<string>());
+
+        // Someone else writes the file (a tool caller passes no check value, and is never refused).
+        var theirs = (await Call("scripts.write", File("// theirs\n")))["hash"]!.GetValue<string>();
+
+        // The editor's next write is on what it last saw: refused, and nothing is written.
+        var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.write", File("// mine 2\n", mine)));
+        Assert.Equal(ScriptsRpc.ChangedCode, refused.Code);
+        Assert.Contains("main.js changed since it was read", refused.Message);
+        Assert.Equal(("// theirs\n", theirs), ((await Read())["text"]!.GetValue<string>(), (await Read())["hash"]!.GetValue<string>()));
+
+        // The person's choice: overwrite (a write without the check value), or reload and write on what is there.
+        await Call("scripts.write", File("// mine 2\n"));
+        Assert.Equal("// mine 2\n", (await Read())["text"]!.GetValue<string>());
+        var reloaded = (await Read())["hash"]!.GetValue<string>();
+        await Call("scripts.write", File("// mine 3\n", reloaded.ToUpperInvariant())); // the hash's case does not matter
+        Assert.Equal("// mine 3\n", (await Read())["text"]!.GetValue<string>());
+
+        // A file that was not there has the empty hash: a new file is written on it, and refused once it exists.
+        JsonObject Fresh(string text) => new() { ["id"] = id, ["path"] = "lib/new.js", ["text"] = text, ["baseHash"] = "" };
+        await Call("scripts.write", Fresh("export const a = 1;\n"));
+        Assert.Equal(ScriptsRpc.ChangedCode, (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.write", Fresh("export const a = 2;\n")))).Code);
+        // A file deleted under the editor is a change too.
+        await Call("scripts.deleteFile", new JsonObject { ["id"] = id, ["path"] = "main.js" });
+        Assert.Equal(ScriptsRpc.ChangedCode, (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.write", File("// mine 4\n", reloaded)))).Code);
+    }
+
+    [Fact]
+    public async Task EveryChangeToAScriptsWorkingFiles_IsPushed_WithTheFilesHashWhenItIsOneFile()
+    {
+        var id = await NewScript();
+        var pushed = new List<(string Name, JsonNode? Data)>();
+        using var subscription = Subscribe(pushed);
+        List<(string? Path, string? Hash)> Files()
+        {
+            lock (pushed) return [.. pushed.Where(e => e.Name == ScriptsRpc.FilesEvent && e.Data!["id"]!.GetValue<long>() == id)
+                .Select(e => (e.Data!["path"]?.GetValue<string>(), e.Data!["hash"]?.GetValue<string>()))];
+        }
+
+        var written = (await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "main.js", ["text"] = "// one\n" }))["hash"]!.GetValue<string>();
+        await Wait.UntilAsync(() => Files().Count == 1, "the write's event");
+        Assert.Equal(("main.js", written), Files()[0]);
+
+        await Call("scripts.newFolder", new JsonObject { ["id"] = id, ["path"] = "lib" });
+        await Call("scripts.renameFile", new JsonObject { ["id"] = id, ["path"] = "main.js", ["to"] = "lib/main.js" });
+        await Call("scripts.deleteFile", new JsonObject { ["id"] = id, ["path"] = "lib/main.js" });
+        await Wait.UntilAsync(() => Files().Count == 4, "the folder's, the rename's and the delete's events");
+        Assert.All(Files().Skip(1), f => Assert.Equal((null, null), f));
+
+        // A refused write changes nothing, so nothing is pushed.
+        await Assert.ThrowsAsync<RpcException>(() => Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "script.json", ["text"] = "{}", ["baseHash"] = "not-it" }));
+        await Call("scripts.write", new JsonObject { ["id"] = id, ["path"] = "b.js", ["text"] = "" });
+        await Wait.UntilAsync(() => Files().Count == 5, "the last write's event");
+        Assert.Equal("b.js", Files()[4].Path);
+    }
+
+    [Fact]
     public async Task Save_RefusesWhatDoesNotCheck_ThenSavesAVersion_WithWhoSavedIt()
     {
         var id = await NewScript();

@@ -5,7 +5,7 @@
 // Settings, Copy to another team, Export and Delete. A phone shows one pane at a time.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { TeamSummary, YawbleApi } from '../../../shared/api';
-import { errorText, resolveApi } from '../api';
+import { errorCode, errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
 import { useBusy } from '../busy';
 import { usePhone } from '../phone';
@@ -112,6 +112,15 @@ const open = ref<ScriptDetail | null>(null);
 const file = ref<string | null>(null);
 const text = ref('');
 const loadedText = ref('');
+/** What names the open file's content as the core last gave it (scripts.read, scripts.write); null when it gave none. */
+const baseHash = ref<string | null>(null);
+/**
+ * The open file changed outside this editor (the Concierge, a code concierge turn, another window) while what is typed
+ * here was not written: nothing is written until the person chooses to reload the file or to overwrite it. `gone`: it was deleted.
+ */
+const conflict = ref<{ path: string; gone: boolean } | null>(null);
+/** The write on its way to the core, if any. */
+let writing: Promise<void> | null = null;
 /** Counts the files loaded into the editor: each load is a new editor, so undo never crosses files. */
 const loadSeq = ref(0);
 /** script.json shown as text instead of its form. */
@@ -178,7 +187,15 @@ async function refreshOpen() {
   catch (e) { error.value = errorText(e); }
 }
 
+/** True, with the reason on screen, while a changed file waits for the person's choice: what is typed is not dropped by going elsewhere. */
+function undecided(): boolean {
+  if (!conflict.value) return false;
+  error.value = `${conflict.value.path} changed under what you typed: choose Reload the file or Overwrite it first.`;
+  return true;
+}
+
 async function openScript(id: number) {
+  if (undecided()) return;
   await flushWrite();
   error.value = null; note.value = null; problems.value = []; dialog.value = null; menuOpen.value = false; asText.value = false; pane.value = 'editor';
   run.value = null; runs.value = []; log.value = ''; codeWorking.value = false; firstMessage.value = null;
@@ -190,6 +207,7 @@ async function openScript(id: number) {
 }
 
 async function closeScript() {
+  if (undecided()) return;
   await flushWrite();
   open.value = null; file.value = null; run.value = null; runs.value = []; dialog.value = null; menuOpen.value = false; codeWorking.value = false; firstMessage.value = null;
   await loadList();
@@ -197,16 +215,18 @@ async function closeScript() {
 
 function clearFile() {
   if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
-  file.value = null; text.value = ''; loadedText.value = '';
+  file.value = null; text.value = ''; loadedText.value = ''; baseHash.value = null; conflict.value = null;
 }
 
 /** Opens a file in the editor, at a line when one is given. */
 async function pick(path: string | null, line?: number) {
+  if (conflict.value && path === file.value) { if (line) editor.value?.goToLine(line); return; }
+  if (undecided()) return;
   await flushWrite();
   if (!path || !open.value) { clearFile(); return; }
   try {
-    const r = await api.call<{ text: string }>('scripts.read', { id: open.value.id, path });
-    file.value = path; text.value = r.text; loadedText.value = r.text; loadSeq.value++;
+    const r = await api.call<{ text: string; hash?: string }>('scripts.read', { id: open.value.id, path });
+    file.value = path; text.value = r.text; loadedText.value = r.text; baseHash.value = r.hash ?? null; conflict.value = null; loadSeq.value++;
     if (line && path === MANIFEST_FILE) asText.value = true; // a line is a line of its text
     pane.value = 'editor';
     if (line) { await nextTick(); editor.value?.goToLine(line); }
@@ -220,15 +240,92 @@ watch(text, () => {
   writeTimer = setTimeout(() => void flushWrite(), 500);
 });
 
+// The write says what the editor last read (baseHash), so the core refuses it when the file changed since: what the
+// Concierge or another window wrote is never written over without the person's choice.
 async function flushWrite() {
   if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
-  if (!open.value || !file.value || text.value === loadedText.value) return;
+  while (writing) await writing;
+  if (!open.value || !file.value || text.value === loadedText.value || conflict.value) return;
+  const script = open.value;
+  const path = file.value;
+  const written = text.value;
+  writing = (async () => {
+    try {
+      const r = await api.call<{ hash?: string } | null>('scripts.write', { id: script.id, path, text: written, ...(baseHash.value != null ? { baseHash: baseHash.value } : {}) });
+      if (open.value === script && file.value === path) { loadedText.value = written; baseHash.value = r?.hash ?? null; }
+      script.unsaved = true;
+    } catch (e) {
+      if (errorCode(e) !== 'changed') error.value = errorText(e);
+      else if (open.value === script && file.value === path) conflict.value = { path, gone: false };
+    }
+  })();
+  try { await writing; } finally { writing = null; }
+}
+
+/** The person's choice for a changed file: what is typed is dropped and the file is shown as it is now. */
+const reloadFile = () => busy.run('conflict', async () => {
+  const c = conflict.value;
+  if (!c || !open.value) return;
+  error.value = null;
+  clearFile();
+  await refreshOpen();
+  await pickQuietly(files.value.some((f) => f.path === c.path) ? c.path : files.value[0]?.path ?? null);
+}, 'reload');
+
+/** The other choice: what is typed is written over the file as it is now. */
+const overwriteFile = () => busy.run('conflict', async () => {
+  const c = conflict.value;
+  const script = open.value;
+  if (!c || !script || file.value !== c.path) return;
+  error.value = null;
   const written = text.value;
   try {
-    await api.call('scripts.write', { id: open.value.id, path: file.value, text: written });
-    loadedText.value = written;
-    open.value.unsaved = true;
-  } catch (e) { error.value = errorText(e); }
+    const r = await api.call<{ hash?: string } | null>('scripts.write', { id: script.id, path: c.path, text: written });
+    if (open.value !== script || file.value !== c.path) return;
+    loadedText.value = written; baseHash.value = r?.hash ?? null; conflict.value = null; script.unsaved = true;
+    if (c.gone) await refreshOpen();
+  } catch (e) { error.value = errorText(e); return; }
+  await flushWrite(); // what was typed meanwhile
+}, 'overwrite');
+
+// The core says when the script's working files change, whoever changed them (scripts.filesChanged). The open file is
+// then read again: unchanged here, it is shown as it is now, quietly; with something typed that is not written, the
+// person chooses. A change this editor wrote itself is known by its hash and needs nothing.
+let checkTimer: ReturnType<typeof setTimeout> | null = null;
+let listStale = false;
+let openFileHash: string | null | undefined;
+function onFilesChanged(path: string | null, hash: string | null) {
+  if (path === null || !exists(path)) listStale = true;
+  if (path === null) openFileHash = null; // any file may have changed
+  else if (path === file.value) openFileHash = hash;
+  if (open.value) open.value.unsaved = true;
+  if (checkTimer) clearTimeout(checkTimer);
+  checkTimer = setTimeout(() => void checkOpenFile(), 150);
+}
+
+async function checkOpenFile() {
+  checkTimer = null;
+  while (writing) await writing; // this editor's own write is answered first: its event is not someone else's change
+  const script = open.value;
+  // A turn of the code concierge has the files meanwhile: they are read again when it ends.
+  if (!script || codeWorking.value) return;
+  const said = openFileHash;
+  openFileHash = undefined;
+  if (listStale) { listStale = false; await refreshOpen(); }
+  const path = file.value;
+  if (!path || open.value?.id !== script.id || conflict.value) return;
+  if (said === undefined || (said !== null && said === baseHash.value)) return;
+  let now: { text: string; hash?: string } | null;
+  try { now = await api.call<{ text: string; hash?: string }>('scripts.read', { id: script.id, path }); }
+  catch { now = null; } // it is not there any more
+  while (writing) await writing;
+  if (open.value?.id !== script.id || file.value !== path || conflict.value) return;
+  const hash = now ? now.hash ?? null : '';
+  if (hash === null || hash === baseHash.value) return;
+  if (now && now.text === text.value) { loadedText.value = now.text; baseHash.value = hash; return; }
+  if (text.value !== loadedText.value) { conflict.value = { path, gone: !now }; return; }
+  if (!now) { clearFile(); await pickQuietly(files.value[0]?.path ?? null); return; }
+  text.value = now.text; loadedText.value = now.text; baseHash.value = hash;
 }
 
 // ---------------------------------------------------------------- the files
@@ -237,7 +334,7 @@ const exists = (path: string) => !!open.value?.files.some((f) => f.path === path
 
 /** A change to the files: what is typed is written first, and the list is read again after. */
 const changeFiles = (change: (id: number) => Promise<void>) => busy.run('file', async () => {
-  if (!open.value) return;
+  if (!open.value || undecided()) return;
   error.value = null;
   try {
     await flushWrite();
@@ -297,6 +394,7 @@ const menuOpen = ref(false);
 /** Opens a dialog on the script as it is now: what is typed is written and the script read again first. */
 async function show(which: NonNullable<typeof dialog.value>) {
   menuOpen.value = false;
+  if (undecided()) return;
   await flushWrite();
   await refreshOpen();
   if (which === 'copy') copyTo.value = otherTeams.value[0]?.id ?? null;
@@ -304,7 +402,7 @@ async function show(which: NonNullable<typeof dialog.value>) {
 }
 
 const save = () => busy.run('save', async () => {
-  if (!open.value) return;
+  if (!open.value || undecided()) return;
   note.value = null;
   try {
     await flushWrite();
@@ -405,7 +503,7 @@ function scrollOutput() { requestAnimationFrame(() => { if (output.value) output
 
 /** Starts a run of the working files: for real, or with `test` a Test run on what its form gave. */
 const start = (test: TestRunStart | null) => busy.run('run', async () => {
-  if (!open.value) return;
+  if (!open.value || undecided()) return;
   note.value = null;
   try {
     await flushWrite();
@@ -460,10 +558,12 @@ onMounted(() => {
       }
       if (open.value && changed.scriptId === open.value.id) void loadRuns();
       else if (!open.value) void loadList();
+    } else if (e.event === 'scripts.filesChanged' && open.value && e.data?.id === open.value.id) {
+      onFilesChanged(typeof e.data.path === 'string' ? e.data.path : null, typeof e.data.hash === 'string' ? e.data.hash : null);
     }
   });
 });
-onBeforeUnmount(() => { unsubscribe?.(); document.removeEventListener('click', closeMenuOutside); void flushWrite(); workObserver?.disconnect(); paneRowWidth.value = Infinity; });
+onBeforeUnmount(() => { unsubscribe?.(); document.removeEventListener('click', closeMenuOutside); void flushWrite(); if (checkTimer) clearTimeout(checkTimer); workObserver?.disconnect(); paneRowWidth.value = Infinity; });
 
 // A script's tile on its team's page asks for it here.
 watch(scriptRequest, (r) => { if (r) void openScript(r.id); }, { immediate: true });
@@ -577,6 +677,12 @@ const when = (iso: string | null) => {
       </header>
       <p v-if="note" class="muted small" data-test="script-note">{{ note }}</p>
       <p v-if="codeWorking" class="working small" data-test="script-code-working">The code concierge is working on this script's files. The editor is read-only until it is done; the files are read again then.</p>
+      <div v-if="conflict" class="conflict small" role="alert" data-test="script-conflict">
+        <span><b>{{ conflict.path }}</b> {{ conflict.gone ? 'was deleted' : 'was changed' }} outside this editor (by the Concierge, or in another window) while what you typed was not written yet.
+          Nothing is written until you choose.</span>
+        <button data-test="script-conflict-reload" title="Show the file as it is now; what you typed since is dropped" :disabled="busy.is('conflict')" @click="reloadFile"><BusyLabel :busy="busy.is('conflict', 'reload')" text="Reloading…">Reload the file</BusyLabel></button>
+        <button v-change data-test="script-conflict-overwrite" title="Write what the editor shows over the file as it is now" :disabled="busy.is('conflict')" @click="overwriteFile"><BusyLabel :busy="busy.is('conflict', 'overwrite')" text="Writing…">Overwrite it</BusyLabel></button>
+      </div>
       <p v-if="open.manifestProblem" class="error small" data-test="script-manifest-problem">{{ open.manifestProblem }}</p>
       <ul v-if="problems.length" class="problems" data-test="script-problems">
         <li v-for="(p, i) in problems" :key="i">
@@ -701,6 +807,8 @@ const when = (iso: string | null) => {
 .work .side.right > .tile-grip { right: auto; left: -14px; }
 .lock { border: 0; margin: 0; padding: 0; min-width: 0; min-height: 0; flex: 1 1 0; display: flex; flex-direction: column; }
 .working { margin: 0; color: var(--accent); }
+.conflict { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; border-radius: 8px; background: var(--warn-soft); color: var(--warn-ink); border: 1px solid var(--warn-line); }
+.conflict span { flex: 1 1 320px; }
 .describe { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; background: var(--surface); color: var(--ink); }
 .middle { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .edit { flex: 1 1 0; min-height: 140px; display: flex; flex-direction: column; gap: 4px; }

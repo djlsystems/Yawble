@@ -38,6 +38,8 @@ public static class PushAccess
             // A script run's state and its output as it prints: what scripts.runs and scripts.runGet read.
             Ui.ScriptsRpc.RunEvent,
             Ui.ScriptsRpc.OutputEvent,
+            // A script's working files changed (its id, the file's path and hash): ask again (scripts.get and scripts.read are reads).
+            Ui.ScriptsRpc.FilesEvent,
             // A Manager proposed a script, or a proposal was answered: ask again (scripts.proposals is a read).
             Ui.ScriptsRpc.ProposalsEvent,
             // A turn of a script's code concierge as it streams: what scripts.codeChat reads.
