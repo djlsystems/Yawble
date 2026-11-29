@@ -479,7 +479,9 @@ var updateService = new Yawble.Core.Updates.UpdateService(options.DataDir!, $"Da
     OperatingSystem.IsLinux() ? new Yawble.Core.Updates.LinuxTarballCheck() : new Yawble.Core.Updates.AuthenticodeCheck(),
     canInstall: OperatingSystem.IsWindows() || linuxSelfUpdate,
     arch: System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64",
-    log: line => Console.Error.WriteLine(line), managed: Yawble.Core.Updates.UpdatePolicy.Managed, os: OperatingSystem.IsLinux() ? "linux" : "win");
+    log: line => Console.Error.WriteLine(line), managed: Yawble.Core.Updates.UpdatePolicy.Managed, os: OperatingSystem.IsLinux() ? "linux" : "win",
+    // Linux has no signed installer, so its checksum file is signed instead, once the app carries the publisher's key.
+    sumsKeys: OperatingSystem.IsLinux() ? Yawble.Core.Updates.ReleaseSignature.PinnedKeys : null);
 // Every log, for the Logs dialog, its pruning and the daily retention sweep.
 var logService = new Yawble.Core.Logs.LogService(options.DataDir!, $"Data Source={dbPath}", log: line => Console.Error.WriteLine(line));
 // logs.tail: new entries pushed to who tails them (the Diagnostics log as written, the activity log while a tail is open).

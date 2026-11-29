@@ -16,7 +16,10 @@ public sealed record GuardrailEvent(string Kind, string Path, string Action);
 ///   mode, {"key": &lt;run token&gt;, "auth_mode": "external"}. Anything else is
 ///   deleted and recorded: a real login, an API key, or a token that is not this run's.</item>
 /// </list>
-/// The check never reads the host's own ~/.claude or ~/.grok, nor the app's host Grok home.
+/// The check never reads the host's own ~/.claude or ~/.grok, nor the app's host Grok home. The agent writes the
+/// folders it looks in, so it works through <see cref="Ops.HostWrites"/>: a link where the file is expected is not
+/// read (it counts as a file that must not be there) and is removed itself, and nothing is read or deleted through a
+/// folder that is a link (recorded as a failed delete).
 /// </summary>
 public static class PostRunChecks
 {
@@ -30,12 +33,12 @@ public static class PostRunChecks
         if (AgentPresets.CliOf(mode) == AgentCli.Claude)
         {
             var file = Path.Combine(AgentPresets.ClaudeConfigDir(layout), ".credentials.json");
-            if (File.Exists(file)) events.Add(Remove(ClaudeCredentialsFile, file));
+            if (Present(layout, file)) events.Add(Remove(layout, ClaudeCredentialsFile, file));
         }
         else if (AgentPresets.CliOf(mode) == AgentCli.Grok)
         {
             var file = Path.Combine(AgentPresets.GrokHome(layout), "auth.json");
-            if (File.Exists(file) && !IsPlaceholderOnly(File.ReadAllText(file), runToken)) events.Add(Remove(GrokAuthFile, file));
+            if (Present(layout, file) && !(Text(layout, file) is { } json && IsPlaceholderOnly(json, runToken))) events.Add(Remove(layout, GrokAuthFile, file));
         }
         // Codex, host sign-in: auth.json in the member's CODEX_HOME is the copy of the person's own sign-in (CopyIn); the
         // launcher copies a refreshed one back and keeps it there for the next run, so it is not a finding.
@@ -43,8 +46,8 @@ public static class PostRunChecks
         else if (mode == CredentialMode.CodexGatewaySignIn)
         {
             var file = AgentPresets.CodexAuthFile(layout);
-            if (File.Exists(file) && !Credentials.CodexHostSession.IsPlaceholderOnly(File.ReadAllText(file), runToken))
-                events.Add(Remove(CodexAuthFile, file));
+            if (Present(layout, file) && !(Text(layout, file) is { } json && Credentials.CodexHostSession.IsPlaceholderOnly(json, runToken)))
+                events.Add(Remove(layout, CodexAuthFile, file));
         }
         return events;
     }
@@ -59,9 +62,9 @@ public static class PostRunChecks
         if (AgentPresets.CliOf(mode) == AgentCli.Grok)
         {
             var file = Path.Combine(AgentPresets.GrokHome(layout), "auth.json");
-            if (File.Exists(file) && IsPlaceholderShape(File.ReadAllText(file), runToken: null))
+            if (Text(layout, file) is { } json && IsPlaceholderShape(json, runToken: null))
             {
-                File.Delete(file);
+                Ops.HostWrites.Delete(layout.Workspace, file);
                 return [];
             }
         }
@@ -108,11 +111,28 @@ public static class PostRunChecks
         && s.Length == Gateway.RunTokenRegistry.Prefix.Length + 43
         && s.AsSpan(Gateway.RunTokenRegistry.Prefix.Length).ToArray().All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    private static GuardrailEvent Remove(string kind, string file)
+    /// <summary>A credential file is read up to this size; a larger one is not a placeholder.</summary>
+    private const long MaxFileBytes = 1024 * 1024;
+
+    /// <summary>Whether something is where the file is expected: a file, a link, or a path that goes through a link.</summary>
+    private static bool Present(RunLayout layout, string file)
+    {
+        try { return Ops.HostWrites.Exists(layout.Workspace, file); }
+        catch (Ops.HostWriteRefusedException) { return true; }
+    }
+
+    /// <summary>The file's text; null when it is not there, is or goes through a link, is too large or cannot be read.</summary>
+    private static string? Text(RunLayout layout, string file)
+    {
+        try { return Ops.HostWrites.Read(layout.Workspace, file, MaxFileBytes) is { } bytes ? System.Text.Encoding.UTF8.GetString(bytes) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static GuardrailEvent Remove(RunLayout layout, string kind, string file)
     {
         try
         {
-            File.Delete(file);
+            Ops.HostWrites.Delete(layout.Workspace, file);
             return new GuardrailEvent(kind, file, "deleted");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
