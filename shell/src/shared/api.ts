@@ -618,10 +618,10 @@ export type ConnectionKind = 'secret' | 'oauth' | 'website' | 'email';
 export interface Connection {
   id: number; name: string; kind: ConnectionKind; fields: ConnectionField[];
   status: 'untested' | 'works' | 'needs_reconnect'; statusReason: string | null; testedAt: string | null; usedBy: string[];
-  /** The host tasks with an environment variable from this Connection; removing it stops them starting. Absent from an older core. */
+  /** The programs agents may run that take a secret from this Connection; removing it stops them starting. Absent from an older core. */
   usedByTasks?: ConnectionTaskUse[];
 }
-/** A host task that binds a Connection: its team and its name. */
+/** A program agents may run that takes a secret from a Connection: its team and its name. */
 export interface ConnectionTaskUse { teamId: number; taskName: string }
 /** A web service added by its URL (integrations.apiList). `signIn` says what to ask for, from the spec's auth; null when the auth is not known yet. */
 export interface ApiRow {
@@ -707,7 +707,7 @@ export interface HostTaskDef {
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
 export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
-/** A host task run record (tasks.runs / integrations.taskRuns). */
+/** The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). */
 export interface TaskRun {
   id: number; task: string; teamId: number; state: 'running' | 'done' | 'interrupted' | 'refused'; startedAt: string; endedAt: string | null; commit: string | null;
   headAfter: string | null; definitionHash: string | null; filesHash: string | null; program: string | null; exitCode: number | null; timedOut: boolean;

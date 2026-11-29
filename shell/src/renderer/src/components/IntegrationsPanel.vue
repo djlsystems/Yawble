@@ -14,7 +14,7 @@ import BusyLabel from './BusyLabel.vue';
 /**
  * Integrations: the person's own CLIs and MCP servers (two sub-tabs), offered to the agents of the teams they choose and run on
  * this computer under rules. Each card's Edit opens one dialog: sign-in, which teams, and the checklist of what may run.
- * Host tasks stay below the tabs.
+ * Programs agents may run stay below the tabs.
  */
 const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[]; initialTab?: 'cli' | 'api' | 'mcp' | 'connections' | null }>();
 const api = resolveApi(props.api);

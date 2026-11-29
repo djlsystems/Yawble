@@ -44,3 +44,34 @@ export function timeLimitWords(seconds: number): string {
   const left = minutes % 60;
   return left ? `${n(hours, 'hour')} ${n(left, 'minute')}` : n(hours, 'hour');
 }
+
+/**
+ * A name for an entry the person adds without typing one, made as the core makes a request's: the program's file name
+ * and its first plain argument, in a-z, 0-9, '.', '_' and '-' ("pwsh" + "scripts/deploy.ps1" is "pwsh-deploy").
+ */
+export function programNameFor(program: string, args: string[]): string {
+  const word = (text: string) => (text.replace(/\\/g, '/').split('/').pop() ?? '').replace(/\.[^.]*$/, '').toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '-').replace(/^[-._]+|[-._]+$/g, '');
+  const first = args.find((a) => a.length > 0 && !a.startsWith('-') && !a.startsWith('/'));
+  const name = [word(program), first ? word(first) : ''].filter((w) => w.length > 0).join('-') || 'program';
+  return name.slice(0, 32).replace(/[-._]+$/g, '');
+}
+
+/** Who asked for an entry of the list, in words: "the Concierge", a paired program's name, or the member's name. */
+export function entryAskerWords(key: string | null | undefined): string {
+  if (!key) return 'an agent';
+  if (key.startsWith('_concierge')) return 'the Concierge';
+  return requesterName(key, { memberOnly: true });
+}
+
+/** How long ago, in words: "just now", "5 min ago", "3 h ago", "2 d ago"; empty for no time or one in the future. */
+export function agoWords(at: string | null | undefined, now = Date.now()): string {
+  if (!at) return '';
+  const ms = now - Date.parse(at);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  return h < 24 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
+}

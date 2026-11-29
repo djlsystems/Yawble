@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-// A host task's optional "Description" and "What to check after" fields: saved, edited, cleared, shown on the row.
+// A program agents may run: its optional "What to check after" is saved, changed, cleared and shown on its entry; the
+// note of an entry the person set up is shown on it and kept when it is saved.
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
@@ -44,31 +45,30 @@ function setup(tasks: HostTaskInfo[]) {
 const lastSave = (calls: { method: string; params: any }[]) => calls.filter((c) => c.method === 'tasks.save').at(-1)!.params.def;
 const valueOf = (w: ReturnType<typeof mount>, sel: string) => (w.find(sel).element as HTMLInputElement).value;
 
-describe('host task description and check-after', () => {
-  it('a new task saves both fields, trimmed and on one line', async () => {
+describe('a program agents may run: what to check after, and the note of an entry the person set up', () => {
+  it('a new entry saves what to check after, trimmed and on one line', async () => {
     const { api, calls } = setup([]);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
     await w.find('[data-test=task-add]').trigger('click');
     await flushPromises();
-    expect(valueOf(w, '[data-test=task-description]')).toBe('');
     expect(valueOf(w, '[data-test=task-check-after]')).toBe('');
     await w.find('[data-test=task-name]').setValue('release');
     await w.find('[data-test=task-program]').setValue('pwsh');
-    await w.find('[data-test=task-description]').setValue('  Builds, signs and publishes the desktop release  ');
     await w.find('[data-test=task-check-after]').setValue(' The GitHub release page lists the new version ');
     await w.find('[data-test=task-save]').trigger('click');
     await flushPromises();
-    expect(lastSave(calls)).toMatchObject({ name: 'release', description: 'Builds, signs and publishes the desktop release', checkAfter: 'The GitHub release page lists the new version' });
+    expect(lastSave(calls)).toMatchObject({ name: 'release', checkAfter: 'The GitHub release page lists the new version' });
   });
 
-  it('empty stays empty: a task saved without them sends neither field', async () => {
+  it('empty stays empty: an entry saved without it sends neither field', async () => {
     const { api, calls } = setup([]);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    await w.find('[data-test=task-draft-e2e]').trigger('click');
+    await w.find('[data-test=task-add]').trigger('click');
     await flushPromises();
-    await w.find('[data-test=task-description]').setValue('   ');
+    await w.find('[data-test=task-program]').setValue('pwsh');
+    await w.find('[data-test=task-check-after]').setValue('   ');
     await w.find('[data-test=task-save]').trigger('click');
     await flushPromises();
     const def = lastSave(calls);
@@ -76,44 +76,41 @@ describe('host task description and check-after', () => {
     expect('checkAfter' in def).toBe(false);
   });
 
-  it('Edit loads both fields, a change is saved, and clearing them leaves them out', async () => {
+  it('Advanced loads what to check after, a change is saved, clearing it leaves it out, and the note is kept', async () => {
     const def = { ...baseDef, description: 'Deploys the cloud', checkAfter: 'https://cloud.example/health answers 200' };
     const { api, calls } = setup([info(def)]);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    await w.find('[data-test=task-deploy]').findAll('button').find((b) => b.text() === 'Edit')!.trigger('click');
+    await w.find('[data-test=task-deploy] [data-test=task-advanced]').trigger('click');
     await flushPromises();
-    expect(valueOf(w, '[data-test=task-description]')).toBe('Deploys the cloud');
     expect(valueOf(w, '[data-test=task-check-after]')).toBe('https://cloud.example/health answers 200');
 
-    await w.find('[data-test=task-description]').setValue('Builds the remote-UI image and deploys the cloud');
+    await w.find('[data-test=task-check-after]').setValue('The site answers 200');
     await w.find('[data-test=task-save]').trigger('click');
     await flushPromises();
-    expect(lastSave(calls)).toMatchObject({ description: 'Builds the remote-UI image and deploys the cloud', checkAfter: 'https://cloud.example/health answers 200' });
+    expect(lastSave(calls)).toMatchObject({ description: 'Deploys the cloud', checkAfter: 'The site answers 200' });
 
-    await w.find('[data-test=task-deploy]').findAll('button').find((b) => b.text() === 'Edit')!.trigger('click');
+    await w.find('[data-test=task-deploy] [data-test=task-advanced]').trigger('click');
     await flushPromises();
-    await w.find('[data-test=task-description]').setValue('');
     await w.find('[data-test=task-check-after]').setValue('');
     await w.find('[data-test=task-save]').trigger('click');
     await flushPromises();
     const cleared = lastSave(calls);
-    expect('description' in cleared).toBe(false);
     expect('checkAfter' in cleared).toBe(false);
-    expect(cleared).toMatchObject({ name: 'deploy', program: 'pwsh', args: ['-File', 'scripts/deploy.ps1'] });
+    expect(cleared).toMatchObject({ name: 'deploy', program: 'pwsh', args: ['-File', 'scripts/deploy.ps1'], repo: 'yawble-cloud', description: 'Deploys the cloud' });
   });
 
-  it('the task row shows the description and what to check after, and nothing when they are empty', async () => {
+  it('the entry shows the note and what to check after, and neither when they are empty', async () => {
     const withBoth = info({ ...baseDef, description: 'Deploys the cloud', checkAfter: 'https://cloud.example/health answers 200' });
     const without = { ...info({ ...baseDef, name: 'plain' }), id: 2 };
     const { api } = setup([withBoth, without]);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
     const row = w.find('[data-test=task-deploy]');
-    expect(row.find('[data-test=task-description-text]').text()).toBe('Deploys the cloud');
+    expect(row.find('[data-test=task-asked]').text()).toBe('You set this up: Deploys the cloud');
     expect(row.find('[data-test=task-check-after-text]').text()).toBe('Check after: https://cloud.example/health answers 200');
     const plain = w.find('[data-test=task-plain]');
-    expect(plain.find('[data-test=task-description-text]').exists()).toBe(false);
+    expect(plain.find('[data-test=task-asked]').text()).toBe('You set this up.');
     expect(plain.find('[data-test=task-check-after-text]').exists()).toBe(false);
   });
 });

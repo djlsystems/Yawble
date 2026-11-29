@@ -147,6 +147,19 @@ const programAsk = {
 /** on: the request waits; answered: the answer given (once, always or decline) with the note of a decline. */
 const program = { on: false, answered: null as { answer: string; note?: string } | null };
 const programWaits = () => program.on && !program.answered;
+/** The entry the request made on its team's list (tasks.list): waiting until answered, listed once allowed, gone when not allowed. */
+function programList() {
+  if (!program.on || program.answered?.answer === 'decline') return [];
+  const always = program.answered?.answer === 'always';
+  return [{
+    id: 5, def: { name: 'deploy', repo: 'main', program: 'pwsh', args: programAsk.detail.args, workdir: '.', timeoutSeconds: 600, envNames: [], watch: [], pinMode: 'files', commandLineOnly: false,
+      envFromConnections: [{ name: 'AZURE_TOKEN', connectionId: '4', field: 'deploy token', connectionName: 'Azure' }] },
+    commandLine: 'pwsh -File scripts/deploy.ps1 -Target production', approval: always ? 'always' : 'asks', approvedAt: always ? iso(0) : null, approvedCommit: always ? programAsk.commit : null, approvedBy: null,
+    programResolved: programAsk.detail.program, commit: programAsk.commit, pinned: ['scripts/deploy.ps1'], warnings: [], problem: null, runningRunId: null,
+    pendingAskId: program.answered ? null : programAsk.id, lastRun: null, updatedAt: iso(3), updatedBy: null,
+    origin: 'request', askedBy: 'payments/Manager', reason: programAsk.reason, allowed: !!program.answered,
+  }];
+}
 const integrationAsk = {
   id: 9, at: iso(8), integration: 'gh', teamId: 1, member: 'DeveloperAda', command: 'gh pr create --title "Partial refunds" --body-file pr.md',
   reason: 'open the pull request for card 1', deliverable: 10, repo: 'payments', action: 'pr create', canAlways: true,
@@ -460,7 +473,9 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'teams.syncToBase': () => (gitPreview.on ? { on: true, note: null, baseBranch: 'main',
     behind: gitPreview.synced || gitPreview.merged ? null : { teamBranch: 'team/payments', count: 1, text: '1 commit behind main', from: COMMIT_MERGE, to: COMMIT_BASE } }
     : syncBehind ? { on: true, note: null, baseBranch: 'main', behind: { teamBranch: 'team/payments', count: 3, text: '3 commits behind main' } } : { on: true, note: null, baseBranch: 'main', behind: null }),
-  'tasks.list': () => [],
+  'tasks.list': () => ({ tasks: programList(), repos: ['main'] }),
+  'tasks.runs': () => [],
+  'tasks.preview': () => ({ problem: null, programResolved: 'C:/Program Files/nodejs/npm.cmd', commit: 'abcdef1234567890', pinned: [], warnings: [], commandLineOnly: true }),
   'members.get': (p) => (agents[1] as any[]).map((a) => a.member).find((m) => m.id === p?.id) ?? (agents[1] as any)[0].member,
 };
 

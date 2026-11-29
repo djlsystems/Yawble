@@ -5,7 +5,10 @@
 //    the secret by its Connection, warns in one line, and offers Allow once, Always allow for this team, Don't allow;
 //  - Always allow for this team sends the answer and the card goes;
 //  - the Board's Needs You lane shows the same card and counts it; Don't allow there sends the note;
-//  - a Visitor (read-only) sees the card with its answers held.
+//  - a Visitor (read-only) sees the card with its answers held;
+//  - Settings > Integrations lists it under "Programs agents may run": waiting with the same three answers, then, once
+//    allowed, as an entry with its command in one line, who asked and why, and Revoke and Advanced; "Add a program
+//    yourself" opens the options form empty.
 // The page never scrolls sideways. Screenshots go to $YAWBLE_TEAM_DOCS/program-asks/.
 //
 //   npx playwright test tests/e2e/program-asks.spec.ts --project=phone      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
@@ -121,6 +124,45 @@ test('a Visitor (read-only) sees the request with its answers held', async ({ br
   await expect(card).toBeVisible();
   for (const b of ['once', 'always', 'decline']) await expect(card.locator(`[data-test=task-ask-${b}]`)).toBeDisabled();
   expect(s.core.programAnswer()).toBeNull();
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('Settings > Integrations: Programs agents may run lists the waiting request, then the allowed entry', async ({ browser }) => {
+  const { s, page, ctx, errors } = await open(browser, 'full', 1280, 800, 'light');
+  await page.getByTestId('settings-gear').click();
+  await expect(page.locator('[data-test=settings]')).toBeVisible();
+  await page.locator('[data-test=settings] [data-test=open-integrations]').first().click();
+  const panel = page.locator('[data-test=tasks]');
+  await expect(panel.locator('h3')).toHaveText('Programs agents may run');
+  await expect(panel).not.toContainText(/host task|pin mode/i);
+  await expect(panel.locator('[data-test=tasks-waiting-title]')).toHaveText('Waiting for your answer');
+  const card = panel.locator('[data-test=task-ask]');
+  await expect(card.locator('[data-test=task-ask-buttons] button')).toHaveText(['Allow once', 'Always allow for this team', "Don't allow"]);
+  await expect(panel.locator('[data-test=tasks-empty]')).toHaveText('Nothing is allowed for this team yet.');
+  await expect(panel.locator('[data-test=task-form]')).toHaveCount(0);
+  if (shots) await panel.screenshot({ path: path.join(shots, 'settings-waiting.png') });
+
+  await card.locator('[data-test=task-ask-once]').click();
+  await expect(panel.locator('[data-test=task-ask]')).toHaveCount(0);
+  expect(s.core.programAnswer()).toEqual({ answer: 'once' });
+  const entry = panel.locator('[data-test=task-deploy]');
+  await expect(entry.locator('[data-test=task-command]')).toHaveText('pwsh -File scripts/deploy.ps1 -Target production');
+  await expect(entry.locator('[data-test=task-approval]')).toHaveText('Allowed once: you are asked each time');
+  await expect(entry.locator('[data-test=task-asked]')).toHaveText('Asked by Manager: Deploy the payments site you asked for.');
+  await expect(entry.locator('[data-test=task-last]')).toHaveText('Has not run yet.');
+  await expect(entry.locator('[data-test=task-revoke]')).toHaveText('Revoke');
+  await entry.locator('[data-test=task-advanced]').click();
+  await expect(entry.locator('[data-test=task-form] h4')).toHaveText('Advanced');
+  await expect(entry.locator('[data-test=task-name]')).toHaveValue('deploy');
+  if (shots) await panel.screenshot({ path: path.join(shots, 'settings-allowed.png') });
+  await entry.locator('[data-test=task-cancel-edit]').click();
+
+  await panel.locator('[data-test=task-add]').click();
+  const form = panel.locator('[data-test=task-form]');
+  await expect(form.locator('h4')).toHaveText('Add a program yourself');
+  await expect(form.locator('[data-test=task-program]')).toHaveValue('');
+  expect(await noSideScroll(page), 'the page never scrolls sideways').toBe(true);
   expect(errors).toEqual([]);
   await ctx.close();
 });
