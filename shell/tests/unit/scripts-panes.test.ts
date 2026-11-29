@@ -135,9 +135,9 @@ describe('the Scripts designer\'s pane widths', () => {
     // The code concierge gives way first, then the files list.
     expect(renderedPanes.value.code).toBe(1000 - EDITOR_MIN_W - 400 - 2 * PANE_GAP);
     expect(renderedPanes.value.files).toBe(400);
-    paneRowWidth.value = 700;
+    paneRowWidth.value = 450;
     expect(renderedPanes.value.code).toBe(CODE_MIN_W);
-    expect(renderedPanes.value.files).toBe(Math.max(FILES_MIN_W, 700 - EDITOR_MIN_W - CODE_MIN_W - 2 * PANE_GAP));
+    expect(renderedPanes.value.files).toBe(Math.max(FILES_MIN_W, 450 - EDITOR_MIN_W - CODE_MIN_W - 2 * PANE_GAP));
     // What was chosen is still there for a wider window.
     expect(scriptPanes.value).toEqual({ files: 400, code: 700 });
     paneRowWidth.value = 1000;
@@ -147,7 +147,7 @@ describe('the Scripts designer\'s pane widths', () => {
     // Without the code concierge the files list has its room.
     codePaneShown.value = false;
     setScriptPane('files', 2000);
-    expect(scriptPanes.value.files).toBe(FILES_MAX_W);
+    expect(scriptPanes.value.files).toBe(1000 - EDITOR_MIN_W - PANE_GAP);
   });
 
   it('with the code concierge hidden there are two columns and one handle', async () => {

@@ -7,14 +7,17 @@ import type { GripStore } from '../gripStore';
  * value, a preview while dragging, saved on release in this viewer's storage (a blocked storage just means the default
  * next time), double-click for the default. The editor between them always keeps EDITOR_MIN_W.
  */
-export const FILES_MIN_W = 140;
-export const FILES_MAX_W = 480;
+/** One smallest and one largest width for every pane, the editor included: a pane can be dragged down to a sliver or out to almost the whole row. */
+export const PANE_MIN_W = 48;
+export const PANE_MAX_W = 4000;
+export const FILES_MIN_W = PANE_MIN_W;
+export const FILES_MAX_W = PANE_MAX_W;
 export const FILES_DEFAULT_W = 220;
-export const CODE_MIN_W = 260;
-export const CODE_MAX_W = 720;
+export const CODE_MIN_W = PANE_MIN_W;
+export const CODE_MAX_W = PANE_MAX_W;
 export const CODE_DEFAULT_W = 340;
 /** What the editor keeps however the panes are dragged. */
-export const EDITOR_MIN_W = 280;
+export const EDITOR_MIN_W = PANE_MIN_W;
 /** The gap between two panes, which is the handle's hit area. */
 export const PANE_GAP = 14;
 const KEY = 'yawble.scriptPanes';

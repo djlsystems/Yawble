@@ -905,7 +905,7 @@ needs judgment, give it to an agent. A script can ask an agent for the part that
   The header says when the script is not saved yet, has unsaved changes, or is running.
   - **The panes' widths**: drag the gap beside the files list or the code concierge to make that pane wider or
     narrower (or focus it and use the arrow keys); double-click it for the default width. The widths are remembered,
-    and the editor always keeps room.
+    and each of the three panes can be made as narrow as a sliver or nearly as wide as the page.
   - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
     (up to 1 MB each, at most 500 files); each row has Rename and Delete. A run and the code concierge are given every
     file and folder, however many folders the script has; a script's folder that holds more than 20,000 files and
