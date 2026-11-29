@@ -437,8 +437,8 @@ public sealed class StructuredLogTests : IDisposable
         List<DiagEntry> second;
         lock (seen) second = [.. seen.Skip(mark)];
         var summary = Assert.Single(second, e => e.Level != LogLevels.Debug);
-        Assert.Equal("start-up fetch-back: fetched 2 clones, 0 behind", summary.Text);
-        Assert.Equal((LogLevels.Info, "2", "0"), (summary.Level, summary.Field("fetched"), summary.Field("behind")));
+        Assert.Equal("start-up fetch-back: fetched 0 clones, 0 behind, 2 unchanged", summary.Text);
+        Assert.Equal((LogLevels.Info, "0", "0", "2"), (summary.Level, summary.Field("fetched"), summary.Field("behind"), summary.Field("unchanged")));
         Assert.All(second.Where(e => e.Text.Contains(": fetched members/", StringComparison.Ordinal)), e => Assert.Equal(LogLevels.Debug, e.Level));
     }
 

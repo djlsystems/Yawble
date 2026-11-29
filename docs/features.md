@@ -716,8 +716,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     - Fields are `key=value` pairs with the ids the line is about: `level`, `area` (`teams`, `bus`, `lease`, `grok`,
       `logs`, `link`, `doctor`...) and, where known, `team`, `member`, `deliverable`, `run`, `scriptRun`, `trigger`, `step`, `action`,
       `integration`, `status`, `ms` and `attempt`. A value with a space in it is in double quotes.
-    - At start-up one line says how many clones were fetched and how many were behind ("start-up fetch-back: fetched 23
-      clones, 7 behind"). After that, a clone gets a line only when its state changes. A branch whose work does not merge
+    - At start-up one line says how many clones were fetched, how many were behind and, when there are any, how many
+      had nothing new and were not fetched ("start-up fetch-back: fetched 3 clones, 1 behind, 20 unchanged"). The
+      clones of archived teams are not counted: they are checked and fetched before the member's next run. After that, a clone gets a line only when its state changes. A branch whose work does not merge
       cleanly is a warning. A failed push names the branch, git's exit code and the remote. A failed periodic check
       names the check and the error. When the Cloud Link connection ends, the line gives the exception, how long the
       connection lasted, which connection it was and the delay before the next one.
