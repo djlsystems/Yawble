@@ -60,8 +60,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     /// </summary>
     private static readonly HashSet<string> ReadMethods = new(StringComparer.Ordinal)
     {
-        // The Monitor's code map, polled about once a second.
-        "monitor.codeEvents",
+        // The Monitor's wall and its code map, each polled about once a second.
+        "monitor.snapshot", "monitor.codeEvents",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.
