@@ -365,19 +365,31 @@ function rowState(team: string, member: string): MemberState {
 const windowFrom = computed(() => now.value - windowMinutes.value * 60_000);
 const replayClock = computed(() => (playhead.value === null ? '' : new Date(playhead.value).toLocaleTimeString()));
 
+const teamOf = (id: number, name: string, cards: AgentCard[]): TeamSnapshot => ({
+  id, name,
+  members: cards.map((c) => ({
+    id: c.member.id, name: c.member.name, role: c.member.role, cli: c.member.cli, state: memberStateOf(c),
+    queued: c.queuedInstructions, statusLine: c.statusLine,
+  })),
+});
+// monitor.snapshot answers every team's members in one call. When it does not answer (an older core seen through the
+// Cloud Link does not know it), each team's cards are asked for, and the snapshot is not asked for again. An answer
+// that lacks one of the overview's teams (a team made between the two reads) is not used for that read.
+let oneCall = true;
+async function membersInOneCall(teams: Overview['teams']): Promise<TeamSnapshot[] | null> {
+  if (teams.length === 0) return [];
+  if (!oneCall) return null;
+  const got = await api.call<unknown>('monitor.snapshot').catch(() => null);
+  if (!Array.isArray(got)) { oneCall = false; return null; }
+  const byId = new Map((got as { id: number; members?: AgentCard[] }[]).map((t) => [t?.id, t]));
+  if (teams.some((t) => !Array.isArray(byId.get(t.id)?.members))) return null;
+  return teams.map((t) => teamOf(t.id, t.name, byId.get(t.id)!.members!));
+}
 async function snapshot() {
   const overview = await api.call<Overview>('app.overview');
   heavy.value = heavyLine(overview.heavy);
-  const next: TeamSnapshot[] = await Promise.all(overview.teams.map(async (t) => {
-    const cards = await api.call<AgentCard[]>('teams.agents', { teamId: t.id }).catch(() => [] as AgentCard[]);
-    return {
-      id: t.id, name: t.name,
-      members: cards.map((c) => ({
-        id: c.member.id, name: c.member.name, role: c.member.role, cli: c.member.cli, state: memberStateOf(c),
-        queued: c.queuedInstructions, statusLine: c.statusLine,
-      })),
-    };
-  }));
+  const next: TeamSnapshot[] = await membersInOneCall(overview.teams) ?? await Promise.all(overview.teams.map(async (t) =>
+    teamOf(t.id, t.name, await api.call<AgentCard[]>('teams.agents', { teamId: t.id }).catch(() => [] as AgentCard[]))));
   live.reconcile(next, performance.now());
   teams.value = next;
   scene?.setTeams(next);

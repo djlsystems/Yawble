@@ -63,6 +63,7 @@ public sealed class UiRpc(
             {
                 "app.overview" => await OverviewAsync(ct),
 
+                "monitor.snapshot" => await MonitorSnapshotAsync(ct),
                 "monitor.messages" => await MonitorMessagesAsync(OptLong(p, "after") ?? 0, (int)(OptLong(p, "limit") ?? 200), ct),
                 "monitor.steps" => MonitorSteps(OptLong(p, "after") ?? 0, (int)(OptLong(p, "sinceMinutes") ?? 30), (int)(OptLong(p, "limit") ?? 2000)),
                 "monitor.codeEvents" => MonitorCodeEvents(p),
@@ -488,6 +489,29 @@ public sealed class UiRpc(
     /// report said it is blocked), "failed" (its last run failed), "stopped" (the person stopped its last run: shown
     /// quietly, not as a failure); null when nothing. The faces' rings show it.
     /// </summary>
+    /// <summary>
+    /// monitor.snapshot: every team as the Monitor draws it, [{ id, name, members }], in the order app.overview lists
+    /// the teams. A member is its card as teams.agents sends it with its attention, without what only the team page
+    /// shows (policy, model, clone): the Monitor asks once for all the teams and nothing is worked out that it does not draw.
+    /// </summary>
+    private async Task<JsonNode?> MonitorSnapshotAsync(CancellationToken ct)
+    {
+        var list = new JsonArray();
+        foreach (var team in await bus.MonitorSnapshotAsync(ct))
+        {
+            var asking = team.Cards.Where(c => c.DecisionId is not null).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var members = new JsonArray();
+            foreach (var card in team.Cards)
+            {
+                var node = S(card)!.AsObject();
+                node["attention"] = Attention(card, asking, team.Reports);
+                members.Add(node);
+            }
+            list.Add(new JsonObject { ["id"] = team.Id, ["name"] = team.Name, ["members"] = members });
+        }
+        return list;
+    }
+
     internal static string? Attention(AgentCard card, IReadOnlySet<string> asking, IReadOnlyDictionary<string, Message> reports)
     {
         if (asking.Contains(card.Member.Name)) return "decision";
