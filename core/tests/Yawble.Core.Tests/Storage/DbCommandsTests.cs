@@ -193,7 +193,7 @@ public sealed class DbCommandsTests : IDisposable
     {
         _c.Exec("INSERT INTO things (name) VALUES ('a'), ('b');");
 
-        using var cmd = _c.Command(null, "SELECT name FROM things WHERE name > $n ORDER BY name;", ("$n", "a"));
+        using var cmd = _c.Command("SELECT name FROM things WHERE name > $n ORDER BY name;", ("$n", "a"));
         using var r = cmd.ExecuteReader();
 
         Assert.True(r.Read());

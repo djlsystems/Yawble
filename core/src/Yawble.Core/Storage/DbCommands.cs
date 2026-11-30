@@ -6,14 +6,17 @@ namespace Yawble.Core.Storage;
 /// <summary>
 /// One statement on an open connection, in one call: run it, read one value, or read its rows. A parameter is a
 /// (name, value) pair, the name as the statement writes it ("$id"); a null value is stored as NULL. A parameter the
-/// statement does not name is ignored, so one list serves several statements. Each call that takes a transaction runs
-/// inside it; a connection that has a transaction open runs every statement inside it, so pass it.
+/// statement does not name is ignored, so one list serves several statements. A call that is given a transaction
+/// makes its command part of that transaction.
 /// A statement that runs many times in a loop keeps its own prepared command instead: these calls make a new command
 /// each time.
 /// </summary>
 public static class DbCommands
 {
     /// <summary>A command for the statement with its parameters bound; the caller disposes it.</summary>
+    public static SqliteCommand Command(this SqliteConnection c, string sql, params (string Name, object? Value)[] args) => c.Command(null, sql, args);
+
+    /// <inheritdoc cref="Command(SqliteConnection, string, ValueTuple{string, object?}[])"/>
     public static SqliteCommand Command(this SqliteConnection c, SqliteTransaction? tx, string sql, params (string Name, object? Value)[] args)
     {
         var cmd = c.CreateCommand();
