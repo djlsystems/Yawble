@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Concierge;
 using Yawble.Core.Goals;
 using Yawble.Core.Scripts;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Companion;
 
@@ -203,22 +205,4 @@ public static class CompanionTools
 
     private static bool Flag(JsonObject args, string name) =>
         args[name] is JsonValue v && (v.TryGetValue<bool>(out var b) ? b : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var c) && c);
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
 }

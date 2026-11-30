@@ -7,6 +7,7 @@ using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
 using Yawble.Core.Provenance;
 using Yawble.Core.Teams;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Concierge;
 
@@ -765,24 +766,6 @@ public sealed class ConciergeActions(
             ("team", "string", "The team.", true), ("member", "string", "The member that needs the folder (a script's member, an agent); the team's Manager when left out.", false),
             ("path", "string", "The folder's full absolute path.", true), ("access", "string", "read or readwrite.", true), ("reason", "string", "One line on what the folder is needed for.", true)),
     ];
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
 
     // ------------------------------------------------------------------ the app's wiring
 

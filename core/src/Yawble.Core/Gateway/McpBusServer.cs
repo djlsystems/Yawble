@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Gateway;
 
@@ -423,24 +425,6 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             },
         };
         return tool;
-    }
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
     }
 
     private static string ErrorResponse(JsonNode? id, int code, string message) => new JsonObject

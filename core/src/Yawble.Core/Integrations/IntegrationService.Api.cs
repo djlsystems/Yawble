@@ -9,6 +9,7 @@ using Yawble.Core.Bus;
 using Yawble.Core.Connections;
 using Yawble.Core.Ipc;
 using Yawble.Core.Storage;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Integrations;
 
@@ -580,23 +581,10 @@ public sealed partial class IntegrationService
                 sb.Append("- ").Append(o.Id).Append(" — ").Append(Clip(o.Summary.Length > 0 ? o.Summary : $"{o.Method} {o.Route}", 120)).Append('\n');
             if (open.Count > ApiListedActions) sb.Append($"... {open.Count - ApiListedActions} more: use action list.\n");
             if (open.Count == 0) sb.Append("(none is allowed for your team yet)\n");
-            yield return new JsonObject
-            {
-                ["name"] = ApiToolPrefix + ToolName(a.Name),
-                ["description"] = sb.ToString().TrimEnd(),
-                ["inputSchema"] = new JsonObject
-                {
-                    ["type"] = "object",
-                    ["properties"] = new JsonObject
-                    {
-                        ["action"] = new JsonObject { ["type"] = "string", ["description"] = "The action id (from the list, or see action \"list\"), or \"list\" / \"describe\"." },
-                        ["params"] = new JsonObject { ["type"] = "object", ["description"] = "The action's parameters by name, the request body as \"body\". For list: {\"filter\": \"text\"}. For describe: {\"action\": \"id\"}." },
-                        [ReasonProperty] = new JsonObject { ["type"] = "string", ["description"] = "Why you need this call, in one line (shown to the person if it asks them)." },
-                    },
-                    ["required"] = new JsonArray("action"),
-                    ["additionalProperties"] = false,
-                },
-            };
+            yield return Tool(ApiToolPrefix + ToolName(a.Name), sb.ToString().TrimEnd(),
+                ("action", "string", "The action id (from the list, or see action \"list\"), or \"list\" / \"describe\".", true),
+                ("params", "object", "The action's parameters by name, the request body as \"body\". For list: {\"filter\": \"text\"}. For describe: {\"action\": \"id\"}.", false),
+                (ReasonProperty, "string", "Why you need this call, in one line (shown to the person if it asks them).", false));
         }
     }
 

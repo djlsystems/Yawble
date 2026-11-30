@@ -6,6 +6,7 @@ using Yawble.Core.Gateway;
 using Yawble.Core.Goals;
 using Yawble.Core.Ipc;
 using Yawble.Core.Scripts;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Concierge;
 
@@ -677,22 +678,4 @@ public sealed class ConciergeTools(
         "Images the person attached in this chat that the team needs (a screenshot of a bug, a mock-up): their paths exactly as " +
         "listed in the person's message, separated by commas. The app copies them into the team's documents and names them in the " +
         "message. Only forward images that matter to the work.";
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
 }

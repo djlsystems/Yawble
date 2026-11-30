@@ -5,6 +5,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Teams;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Scripts;
 
@@ -115,18 +117,18 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     [
         Tool(ScriptsList, "Every script, or the scripts enabled on one team: name, the teams that use it (none: it is not enabled anywhere), what it does, " +
                           "whether it is saved, whether it runs now, and its last run with its outcome.",
-            P("team", "string", "Only the scripts enabled on this team (its name).", false)),
+            ToolParam.Of("team", "string", "Only the scripts enabled on this team (its name).", false)),
         Tool(ScriptGet, "One script: the teams that use it, its script.json as the app reads it, its file list, and the text of the files asked for " +
                         "(at most 60000 characters in all). It reads the working files, which differ from the saved version until they are saved. " +
                         "With a team (or when one team uses it): that team's setting values and limits.",
             Script(), Team(),
-            new Param("files", new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Paths of the files whose text is wanted (from the file list)." }, false)),
+            new ToolParam("files", new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Paths of the files whose text is wanted (from the file list)." }, false)),
         Tool(ScriptRuns, "A script's last runs, newest first: the team it ran as, status, what started it, whether it was a Test run, when, and the reason of a failed one. " +
                          "With a team: only that team's runs.",
             Script(), Team(),
-            P("limit", "integer", "How many (default 10, at most 50).", false)),
+            ToolParam.Of("limit", "integer", "How many (default 10, at most 50).", false)),
         Tool(ScriptRunGet, "One script run: its status, reason, result and the last lines of its output.",
-            P("id", "integer", "The run's id (script_runs, script_test_run or script_run).", true)),
+            ToolParam.Of("id", "integer", "The run's id (script_runs, script_test_run or script_run).", true)),
         Tool(ScriptCheck, "Check a script's working files as a save does, without saving: a script.json that does not read, a main file that is not there, " +
                           "a JavaScript file that does not parse, each with its file and line, and for every team that uses the script an integration that team does not have.",
             Script(), Team()),
@@ -134,29 +136,29 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                            "what the run holds meanwhile, the call stack, and the variables of one frame, one level deep. It only reads: the person " +
                            "starts a Debug run and continues, steps and stops it on the Scripts page.",
             Script(), Team(),
-            P("frame", "integer", "The frame whose variables are wanted, by its number in the call stack (default: the script's own innermost frame).", false),
-            P("open", "string", "An object to open one level instead: the text script_paused gave beside it.", false)),
+            ToolParam.Of("frame", "integer", "The frame whose variables are wanted, by its number in the call stack (default: the script's own innermost frame).", false),
+            ToolParam.Of("open", "string", "An object to open one level instead: the text script_paused gave beside it.", false)),
         Tool(ScriptWrite, "Write or delete working files of a script. Nothing runs working files except a Test run or the person's own Run; triggers, tells " +
                           "and agents run the saved version, which this does not change. The files are the script's: every team that uses it gets them at the next save. " +
                           "Paths are inside the script (lib/x.js).",
             Script(), Team(),
-            new Param("files", new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" }, ["description"] = "Files to write: each path with its whole new text." }, false),
-            new Param("delete", new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Paths of files or folders to delete." }, false)),
+            new ToolParam("files", new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" }, ["description"] = "Files to write: each path with its whole new text." }, false),
+            new ToolParam("delete", new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Paths of files or folders to delete." }, false)),
         Tool(ScriptTestRun, "Test-run a script's working files as one team and get the outcome, result and last output lines. Tells, host tasks and changing integration " +
                             "calls are simulated; what the script itself writes to files is written for real. It runs in that team's sandbox with that team's setting " +
                             "values, so the script must be enabled on a team (script_enable). It waits a few minutes for the run to end; " +
                             "a run still going then is read with script_run_get.",
             Script(), UseTeam(),
-            PAny("input", "A sample of what starts the run, as the script's trigger: an object with kind (folder, event, tell, agent, every, cron, once or person) and that kind's fields. Default { kind: person }."),
-            P("settings", "object", "Setting values for this run only, by name.", false),
-            P("tell_replies", "object", "Made-up replies for the tells the script sends, by member name.", false)),
+            ToolParam.Any("input", "A sample of what starts the run, as the script's trigger: an object with kind (folder, event, tell, agent, every, cron, once or person) and that kind's fields. Default { kind: person }."),
+            ToolParam.Of("settings", "object", "Setting values for this run only, by name.", false),
+            ToolParam.Of("tell_replies", "object", "Made-up replies for the tells the script sends, by member name.", false)),
         Tool(ScriptCreate, "Create a script with unsaved working files (a starter main.js and script.json, or the files given). With a team it is enabled on " +
                            "that team in the same step (a new script member of that team); without one no team uses it yet and it only waits to be written, " +
                            "checked, saved and enabled. Nothing runs it until it is saved. " + YesNote,
-            P("name", "string", "The script's name (at most 80 characters; no other script has it).", true),
-            P("team", "string", "The team to enable it on (its name). Leave out for a script no team uses yet.", false),
-            P("description", "string", "What it does, in a sentence.", false),
-            new Param("files", new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" }, ["description"] = "Its files: each path with its text (main.js, script.json, lib/x.js)." }, false),
+            ToolParam.Of("name", "string", "The script's name (at most 80 characters; no other script has it).", true),
+            ToolParam.Of("team", "string", "The team to enable it on (its name). Leave out for a script no team uses yet.", false),
+            ToolParam.Of("description", "string", "What it does, in a sentence.", false),
+            new ToolParam("files", new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" }, ["description"] = "Its files: each path with its text (main.js, script.json, lib/x.js)." }, false),
             Confirm()),
         Tool(ScriptSave, "Check a script's working files and save them as its saved version: from then on, on every team that uses it, its triggers, tells to it " +
                          "and the team's agents run these files. Files that fail the check are not saved, and the problems are returned. A save that would leave a " +
@@ -165,32 +167,32 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         Tool(ScriptRun, "Run a script's saved version live as one team: it really tells agents and calls that team's integrations. It waits a few minutes for the " +
                         "run to end; a run still going then is read with script_run_get. Test-run first. " + YesNote,
             Script(), UseTeam(),
-            PAny("input", "What the run is given (the script reads it as trigger.input), optional."), Confirm()),
+            ToolParam.Any("input", "What the run is given (the script reads it as trigger.input), optional."), Confirm()),
         Tool(ScriptTriggerSet, "Give a team's use of a script a trigger, or change one of its triggers (with id): each fire runs the script's saved version as that team with the fire's " +
                                "details as its trigger. Turning a trigger on (a new enabled trigger, an off one turned on, or an enabled one whose schedule " +
                                "changes) needs the person's yes (the first call shows when it fires and what runs, and returns a token). Turning one off, " +
                                "or saving it with enabled false, needs none.",
             Script(), UseTeam(),
-            P("name", "string", "The trigger's name.", true), new Param("schedule", ScriptTriggerSchedules.Schema(), true),
-            P("enabled", "boolean", "Default true: the trigger fires. false saves it off.", false),
-            P("id", "integer", "Change this trigger (one of this script's on that team); without it a new trigger is made.", false), Confirm()),
+            ToolParam.Of("name", "string", "The trigger's name.", true), new ToolParam("schedule", ScriptTriggerSchedules.Schema(), true),
+            ToolParam.Of("enabled", "boolean", "Default true: the trigger fires. false saves it off.", false),
+            ToolParam.Of("id", "integer", "Change this trigger (one of this script's on that team); without it a new trigger is made.", false), Confirm()),
         Tool(ScriptSettingsSet, "Set one team's setting values for a script (the settings its script.json declares), its timeout and the most tells one run may send. " +
                                 "Each team that uses the script has its own. Only what is given changes. " + YesNote,
             Script(), UseTeam(),
-            P("values", "object", "The setting values, by name (they replace the stored values).", false),
-            P("timeout_min", "integer", "The longest a run may take, in minutes (1 to 43200); 0 for no timeout.", false),
-            P("max_tells", "integer", "The most tells one run may send (0 to 1000).", false), Confirm()),
+            ToolParam.Of("values", "object", "The setting values, by name (they replace the stored values).", false),
+            ToolParam.Of("timeout_min", "integer", "The longest a run may take, in minutes (1 to 43200); 0 for no timeout.", false),
+            ToolParam.Of("max_tells", "integer", "The most tells one run may send (0 to 1000).", false), Confirm()),
         Tool(ScriptEnable, "Enable a script on a team: the team gets a script member for it, with its own setting values, triggers, saved values and runs, and its " +
                            "agents may run it. Refused when the script names an integration the team does not have. " + YesNote,
-            P("team", "string", "The team's name.", true), Script(), Confirm()),
+            ToolParam.Of("team", "string", "The team's name.", true), Script(), Confirm()),
         Tool(ScriptDisable, "Disable a script on a team: the team's script member for it is removed with its triggers, setting values, saved values and run history. " +
                             "The script itself, its files and its other teams stay. " + YesNote,
-            P("team", "string", "The team's name.", true), Script(), Confirm()),
+            ToolParam.Of("team", "string", "The team's name.", true), Script(), Confirm()),
         Tool(IntegrationActionAllow, "Allow one action of an API integration for a team: one team rule for exactly that operation id, as the person's rule " +
                                      "editor writes it. A script's call of it then no longer waits for the person's approval each time (the team's agents may call it " +
                                      "without asking too). An action that is allowed already is answered at once. Not for a mailbox (its operations are not gated by rules). " + YesNote,
-            P("team", "string", "The team's name.", true), P("integration", "string", "The API integration's name (\"name\" or \"api:name\").", true),
-            P("action", "string", "The action's operation id, as the script's call names it.", true), Confirm()),
+            ToolParam.Of("team", "string", "The team's name.", true), ToolParam.Of("integration", "string", "The API integration's name (\"name\" or \"api:name\").", true),
+            ToolParam.Of("action", "string", "The action's operation id, as the script's call names it.", true), Confirm()),
     ];
 
     private ScriptServices Services => bus.ScriptServices ?? throw new ArgumentException("refused: scripts are not available here. Nothing was changed.");
@@ -958,38 +960,13 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 
     // ------------------------------------------------------------------ definitions
 
-    private sealed record Param(string Name, JsonObject Schema, bool Required);
-
-    private static Param P(string name, string type, string description, bool required) =>
-        new(name, new JsonObject { ["type"] = type, ["description"] = description }, required);
-
-    private static Param PAny(string name, string description) => new(name, new JsonObject { ["description"] = description }, false);
-
-    private static Param Script() => P("script", "string", "The script's name or key.", true);
+    private static ToolParam Script() => ToolParam.Of("script", "string", "The script's name or key.", true);
 
     /// <summary>The team, for a tool that works on the script itself: it only picks between scripts of the same name.</summary>
-    private static Param Team() => P("team", "string", "A team that uses the script (its name). Optional.", false);
+    private static ToolParam Team() => ToolParam.Of("team", "string", "A team that uses the script (its name). Optional.", false);
 
     /// <summary>The team, for a tool that works on one team's use of the script.</summary>
-    private static Param UseTeam() => P("team", "string", "The team (its name). May be left out when exactly one team uses the script.", false);
+    private static ToolParam UseTeam() => ToolParam.Of("team", "string", "The team (its name). May be left out when exactly one team uses the script.", false);
 
-    private static Param Confirm() => P("confirm", "string", "The token, after the person's yes.", false);
-
-    private static JsonObject Tool(string name, string description, params Param[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = p.Schema;
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
+    private static ToolParam Confirm() => ToolParam.Of("confirm", "string", "The token, after the person's yes.", false);
 }

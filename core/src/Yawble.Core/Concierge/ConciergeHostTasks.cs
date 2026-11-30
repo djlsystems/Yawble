@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Yawble.Core.Provenance;
 using Yawble.Core.Tasks;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Concierge;
 
@@ -205,22 +207,6 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             ("run", "integer", "The run's number (from host_task_run or host_task_list).", false),
             ("team", "string", "The team's name (with task).", false),
             ("task", "string", "The task's name (with team).", false));
-    }
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name, ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object", ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
     }
 
     // ------------------------------------------------------------------ plumbing

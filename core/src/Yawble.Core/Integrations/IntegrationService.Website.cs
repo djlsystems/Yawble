@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Yawble.Core.Bus;
 using Yawble.Core.Connections;
 using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Integrations;
 
@@ -327,25 +328,12 @@ public sealed partial class IntegrationService
               .Append($"some ask the person first (give {ReasonProperty}; you are woken with the result), some are never allowed. You never get the sign-in or cookies. ")
               .Append($"Pages outside {site.Host} are stopped. Actions:\n");
             foreach (var o in open) sb.Append("- ").Append(o.Id).Append(" — ").Append(Clip(o.Summary, 120)).Append('\n');
-            yield return new JsonObject
-            {
-                ["name"] = WebsiteToolPrefix + ToolName(a.Name),
-                ["description"] = sb.ToString().TrimEnd(),
-                ["inputSchema"] = new JsonObject
-                {
-                    ["type"] = "object",
-                    ["properties"] = new JsonObject
-                    {
-                        ["action"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(WebsiteActions.Select(w => (JsonNode)JsonValue.Create(w.Id)!).ToArray()), ["description"] = "What to do." },
-                        ["url"] = new JsonObject { ["type"] = "string", ["description"] = "open: the page, a full address on the site or a path on it." },
-                        ["selector"] = new JsonObject { ["type"] = "string", ["description"] = "click, fill, read, submit: a CSS selector." },
-                        ["text"] = new JsonObject { ["type"] = "string", ["description"] = "fill: what to type." },
-                        [ReasonProperty] = new JsonObject { ["type"] = "string", ["description"] = "Why you need this, in one line (shown to the person if it asks them)." },
-                    },
-                    ["required"] = new JsonArray("action"),
-                    ["additionalProperties"] = false,
-                },
-            };
+            yield return Tool(WebsiteToolPrefix + ToolName(a.Name), sb.ToString().TrimEnd(),
+                new ToolParam("action", new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(WebsiteActions.Select(w => (JsonNode)JsonValue.Create(w.Id)!).ToArray()), ["description"] = "What to do." }, true),
+                ("url", "string", "open: the page, a full address on the site or a path on it.", false),
+                ("selector", "string", "click, fill, read, submit: a CSS selector.", false),
+                ("text", "string", "fill: what to type.", false),
+                (ReasonProperty, "string", "Why you need this, in one line (shown to the person if it asks them).", false));
         }
     }
 
