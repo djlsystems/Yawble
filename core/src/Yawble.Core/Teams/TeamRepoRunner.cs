@@ -16,6 +16,9 @@ public sealed class TeamRepoRunner(IAgentRunner inner, TeamRepos repos, Action<s
     /// <summary>The key of the push report in the run's details (agent.completed / agent.failed payload "run").</summary>
     public const string PushDetail = "push";
 
+    /// <summary>The key of the pull requests of a deliverable declared complete in this run (one per team repository).</summary>
+    public const string PullRequestsDetail = "pullRequests";
+
     public async Task<RunResult> RunAsync(RunContext run, CancellationToken ct)
     {
         // A member the start-up fetch-back left out (its team is archived at start-up) gets its git check and fetch-back
@@ -71,17 +74,22 @@ public sealed class TeamRepoRunner(IAgentRunner inner, TeamRepos repos, Action<s
             // The app publishes, so work cannot be lost to a run that ended early. A failed
             // push never fails the run; it is reported with it (the Manager and the person see it).
             var push = await repos.PublishAsync(run.Member, CancellationToken.None, run.Correlation);
-            if (push.Result is TeamPublishResult.NoRepository or TeamPublishResult.NothingToPublish) return result;
-            var details = new Dictionary<string, object?>(result.Details ?? new Dictionary<string, object?>())
-            {
-                [PushDetail] = new Dictionary<string, object?>
+            var prs = await PullRequestsAsync(run, push);
+            if (push.Result is TeamPublishResult.NoRepository or TeamPublishResult.NothingToPublish && prs is null) return result; // nothing to report
+            var details = new Dictionary<string, object?>(result.Details ?? new Dictionary<string, object?>());
+            if (push.Result is not (TeamPublishResult.NoRepository or TeamPublishResult.NothingToPublish))
+                details[PushDetail] = new Dictionary<string, object?>
                 {
                     ["result"] = push.Result.ToString(),
                     ["branches"] = push.Branches,
                     ["published"] = push.Published,
                     ["reason"] = push.Reason,
-                },
-            };
+                };
+            if (prs is not null)
+                details[PullRequestsDetail] = prs.Select(p => new Dictionary<string, object?>
+                {
+                    ["repo"] = p.Repo, ["head"] = p.Head, ["base"] = p.Base, ["state"] = p.State, ["url"] = p.Url, ["reason"] = p.Reason,
+                }).ToList();
             return result with { Details = details };
         }
         log?.Invoke($"{run.Member.Qualified}: run {run.RunId}: branch not fetched back: {problem}");
@@ -90,5 +98,24 @@ public sealed class TeamRepoRunner(IAgentRunner inner, TeamRepos repos, Action<s
         return result.Succeeded
             ? new RunResult(false, reason, FailureClasses.NotBroughtIn, result.Details)
             : RunResult.Fail($"{result.Reason}; {reason}");
+    }
+
+    /// <summary>
+    /// After the run that declared its deliverable complete is published: the team branch's pull request in each team
+    /// repository, opened or found open, recorded on the deliverable (<see cref="TeamRepos.PullRequestsOf"/>). Null for
+    /// any other run. Never merges, and never fails the run.
+    /// </summary>
+    private async Task<IReadOnlyList<DeliverablePullRequest>?> PullRequestsAsync(RunContext run, TeamPublishReport push)
+    {
+        if (run.Declared is not { } declared) return null;
+        try
+        {
+            return await repos.OpenPullRequestsAsync(run.Member, run.Correlation, declared.Title, declared.Delivered, push, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log?.Invoke($"{run.Member.Qualified}: run {run.RunId}: the deliverable's pull request step failed: {ex.Message}");
+            return null;
+        }
     }
 }
