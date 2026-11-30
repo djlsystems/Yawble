@@ -318,17 +318,14 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
         if (string.IsNullOrWhiteSpace(path) || path.Length > 400) throw new ArgumentException("a breakpoint needs its file");
         if (wanted.Any(l => l < 1)) throw new ArgumentException("a breakpoint's line is 1 or more");
         using var c = Storage.Db.Open(connectionString);
-        using var tx = c.BeginTransaction();
-        long Run(string sql, params (string, object?)[] args)
+        c.InTransaction(tx =>
         {
-            return c.Scalar(tx, sql, args) is long n1 ? n1 : 0;
-        }
-        Run("DELETE FROM script_breakpoints WHERE script_id = $s AND path = $p;", ("$s", scriptId), ("$p", path));
-        foreach (var line in wanted)
-            Run("INSERT INTO script_breakpoints (script_id, path, line) VALUES ($s, $p, $l);", ("$s", scriptId), ("$p", path), ("$l", line));
-        if (Run("SELECT COUNT(*) FROM script_breakpoints WHERE script_id = $s;", ("$s", scriptId)) > MaxBreakpoints)
-            throw new ArgumentException($"a script keeps at most {MaxBreakpoints} breakpoints");
-        tx.Commit();
+            c.Exec(tx, "DELETE FROM script_breakpoints WHERE script_id = $s AND path = $p;", ("$s", scriptId), ("$p", path));
+            foreach (var line in wanted)
+                c.Exec(tx, "INSERT INTO script_breakpoints (script_id, path, line) VALUES ($s, $p, $l);", ("$s", scriptId), ("$p", path), ("$l", line));
+            if (c.ScalarLong(tx, "SELECT COUNT(*) FROM script_breakpoints WHERE script_id = $s;", ("$s", scriptId)) > MaxBreakpoints)
+                throw new ArgumentException($"a script keeps at most {MaxBreakpoints} breakpoints");
+        });
     }
 
     /// <summary>A breakpoint the run found on a line that cannot hold one is kept on the line it moved to. False: it is no longer there to move.</summary>
