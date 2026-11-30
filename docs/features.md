@@ -433,6 +433,11 @@ backlog.
   on the first CLI that is installed and signed in. Existing conversations keep their own agent.
 - It can read teams, status, activity, deliverables, documents, the backlog, the board, git state, integrations,
   usage and the doctor.
+- It can read a team's code to answer a question about it: a folder's files, a file's lines, and a search for a
+  text. It reads what is committed in the team's repository, at the base branch or at a branch or commit you name,
+  and never a member's working folder, so work a member has not committed is not there. It only reads. Files whose
+  names may hold secrets (the ones the Code dialog hides) are not read or searched. Over the Cloud Link it reads
+  code only while **Show members' code to cloud viewers** is on. Paired companion apps do not have these tools.
 - It can tell a Manager, answer a team's question, create a team, pause or resume a team, nudge, close or extend a
   deliverable, and add, dispatch, move or comment on backlog items and cards.
 - Git and team actions: delete, prune, push or sync branches, open or merge a pull request (GitHub with your `gh`,
