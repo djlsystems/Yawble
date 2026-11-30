@@ -44,30 +44,8 @@ public sealed partial class BusEngine
         WithGate(() =>
         {
             var now = _store.Clock.GetUtcNow();
-            return DeliverablesOf(_store, [.. LiveRuns], r => ActivityOf(r, now), team, limit, now, time);
+            return _reads.DeliverablesOf(_store, [.. LiveRuns], r => ActivityOf(r, now), team, limit, now, time);
         }, ct);
-
-    /// <summary>
-    /// A team's deliverables for a screen (bus.deliverables: the team's Deliverables, the Monitor, the expiry notes; the
-    /// backlog's item; the cloud dashboard's summary): the same list, read without the gate.
-    /// </summary>
-    public Task<IReadOnlyList<DeliverableSummary>> DeliverablesForScreenAsync(string team, int limit = 30, CancellationToken ct = default, bool time = true) =>
-        ReadAsync((store, view) =>
-        {
-            var now = store.Clock.GetUtcNow();
-            return DeliverablesOf(store, view.Runs, r => view.ActivityOf(r, now), team, limit, now, time);
-        }, ct);
-
-    /// <summary>The list, from the store, the active runs and their quiet stretches given: the bus store and the state now under the gate, or a screen's reader and view.</summary>
-    private IReadOnlyList<DeliverableSummary> DeliverablesOf(BusStore store, IReadOnlyList<RunContext> runs, Func<RunContext, RunActivitySpans> activityOf,
-        string team, int limit, DateTimeOffset now, bool time)
-    {
-        var teamId = TeamId(store, team);
-        var newest = Math.Clamp(limit, 1, 200);
-        var all = store.DeliverablesOf(team, -1);
-        var pending = store.Pending();
-        return all.Where((w, i) => i < newest || !store.DeliverableEnded(w.Id)).Select(w => Summary(store, runs, activityOf, teamId, team, w, pending, now, time)).ToArray();
-    }
 
     /// <summary>
     /// A person closes a deliverable: it ends without being declared complete. Its pending wakes are cancelled; nothing
@@ -226,25 +204,5 @@ public sealed partial class BusEngine
     private void EnsureTeamDeliverable(long teamId, long correlation)
     {
         if (TeamOf(correlation) != teamId) throw new BusRefusal("no_such_deliverable", $"deliverable {correlation} is not this team's");
-    }
-
-    private static string TitleOf(Message? root)
-    {
-        if (root is null) return "(gone)";
-        var text = Text(root, "text") ?? Text(root, "question") ?? Text(root, "status") ?? Text(root, "reason") ?? Text(root, "delivered") ?? root.Type;
-        var line = text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? text;
-        return line.Length <= 100 ? line : line[..99] + "…";
-    }
-
-    private static string? Text(Message m, string field)
-    {
-        try
-        {
-            return JsonNode.Parse(m.Payload) is JsonObject o && o[field] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
     }
 }

@@ -312,7 +312,7 @@ public class ScreenReadsTests
         Assert.Equal([running.Seq, asked.Seq], underTheGate.Select(d => d.Id));
         Assert.Equal(["Ada is running"], underTheGate[0].Busy);
         Assert.NotNull(underTheGate[0].Time);
-        Assert.Equal((BusEngine.WarningText(asked.Seq, underTheGate[1].Question!.Value), true), (underTheGate[1].ExpiryWarning, underTheGate[1].ExpiresAt is not null));
+        Assert.Equal((DeliverableIdleness.WarningText(asked.Seq, underTheGate[1].Question!.Value), true), (underTheGate[1].ExpiryWarning, underTheGate[1].ExpiresAt is not null));
         Assert.Equal(Json(underTheGate), Json(await rig.Engine.DeliverablesForScreenAsync("Alpha", 30, Ct)));
         Assert.Equal(Json(await rig.Engine.DeliverablesAsync("Alpha", 1, Ct, time: false)), Json(await rig.Engine.DeliverablesForScreenAsync("Alpha", 1, Ct, time: false)));
 
@@ -343,7 +343,7 @@ public class ScreenReadsTests
 
         await rig.WhileTheGateIsHeld(async () =>
         {
-            var page = await Answer(rig.Engine.DeliverablesPageAsync(null, null, "open", BusEngine.DefaultPageLimit, Ct));
+            var page = await Answer(rig.Engine.DeliverablesPageAsync(null, null, "open", BusScreens.DefaultPageLimit, Ct));
             Assert.Equal([open], page.Rows.Select(r => r.Summary.Id));
             Assert.Equal(rig.Clock.Now, page.Now);
 
@@ -376,7 +376,7 @@ public class ScreenReadsTests
         await holder;
 
         var row = await Answer(read);
-        Assert.Equal(BusEngine.DeliverableStatuses.Running, row!.Status);
+        Assert.Equal(DeliverableStatuses.Running, row!.Status);
         Assert.Equal(["running"], row.Members.Select(m => m.State));
         done.SetResult(RunResult.Ok);
     }

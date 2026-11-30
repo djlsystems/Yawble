@@ -353,14 +353,14 @@ public class DeliverablesPageTests
 
         Seed(12);
         var before = Queries();
-        var small = await rig.Engine.DeliverablesPageAsync(null, null, null, BusEngine.MaxPageLimit, Ct);
+        var small = await rig.Engine.DeliverablesPageAsync(null, null, null, BusScreens.MaxPageLimit, Ct);
         var smallQueries = Queries() - before;
         Assert.Equal(12, small.Rows.Count);
 
         Seed(1000 - 12);
         before = Queries();
         var watch = Stopwatch.StartNew();
-        var big = await rig.Engine.DeliverablesPageAsync(null, null, null, BusEngine.MaxPageLimit, Ct);
+        var big = await rig.Engine.DeliverablesPageAsync(null, null, null, BusScreens.MaxPageLimit, Ct);
         watch.Stop();
         var bigQueries = Queries() - before;
         Assert.Equal(1000, big.Rows.Count);

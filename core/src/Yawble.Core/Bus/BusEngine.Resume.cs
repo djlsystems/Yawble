@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using static Yawble.Core.Bus.MessageFields;
 
 namespace Yawble.Core.Bus;
 
@@ -43,11 +44,5 @@ public sealed partial class BusEngine
                 MessageTypes.HostSource, failed.Seq));
             Log($"deliverable {correlation}: automatic resume {attempts + 1} after {member.Qualified}'s usage limit");
         }
-    }
-
-    private static JsonObject? Payload(Message m)
-    {
-        try { return JsonNode.Parse(m.Payload) as JsonObject; }
-        catch (System.Text.Json.JsonException) { return null; }
     }
 }

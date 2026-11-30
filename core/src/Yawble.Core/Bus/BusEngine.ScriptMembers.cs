@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using static Yawble.Core.Bus.MessageFields;
 
 namespace Yawble.Core.Bus;
 

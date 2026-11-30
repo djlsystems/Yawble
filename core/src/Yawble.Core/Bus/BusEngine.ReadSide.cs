@@ -1,53 +1,28 @@
 namespace Yawble.Core.Bus;
 
 /// <summary>
-/// The screens' reads. A screen polls (the lists of deliverables every few seconds, the member cards every second), and
-/// its answer changes nothing, so its statements do not run under the gate: it takes the engine's in-memory state as a
-/// view (a few small copies made under the gate), lets the gate go, and reads the database on the store's reader (a
-/// read-only connection of its own, one read at a time). Tool calls, delivery and admission go on beside it.
-///
-/// A read waits for the gate no longer than <see cref="BusOptions.ScreenGateWait"/>: behind a longer hold it answers
-/// from the view published at the gate's last release. The rows are as new as the last commit, so between the view
-/// and the rows the bus can move on, and a screen can show a member or a deliverable one step behind; its next poll
-/// shows it right. A read whose answer decides a change or a refusal stays under the gate.
+/// The engine's side of the screens' reads (<see cref="BusScreens"/>). Every release of the gate publishes the engine's
+/// in-memory state as a view (a few small copies), and tells the screens when the hold changed something they show.
+/// A screen's read takes the view under the gate when the gate comes free within
+/// <see cref="BusOptions.ScreenGateWait"/>, and the published one behind a longer hold; its statements run on the
+/// store's reader, never under the gate. A read whose answer decides a change or a refusal stays under the gate.
 /// </summary>
-public sealed partial class BusEngine
+public sealed partial class BusEngine : IBusScreenSource
 {
-    /// <summary>
-    /// What a screen's read takes of the engine's in-memory state: the active runs, the interactive sessions, and the
-    /// heavy-work lease with its queue and its waits. Every collection is a copy that is never changed.
-    /// </summary>
-    /// <param name="Sessions">The members that hold an interactive session.</param>
-    /// <param name="SessionWaiters">The members whose interactive session waits for a slot.</param>
-    /// <param name="LeaseWaits">Each active run's waits in the lease's queue, by run id (a run that never waited has no entry).</param>
-    /// <param name="HeavyAtOnce">app.heavyWorkAtOnce as the lease last read it.</param>
-    private sealed record EngineView(
-        IReadOnlyList<RunContext> Runs,
-        IReadOnlySet<long> Sessions,
-        IReadOnlySet<long> SessionWaiters,
-        IReadOnlyList<LeaseHold> LeaseHolders,
-        IReadOnlyList<LeaseHold> LeaseQueue,
-        IReadOnlyDictionary<long, LeaseWait[]> LeaseWaits,
-        int HeavyAtOnce)
-    {
-        public static readonly EngineView Empty = new([], new HashSet<long>(), new HashSet<long>(), [], [], new Dictionary<long, LeaseWait[]>(), 1);
+    /// <summary>What is read of the teams, computed from a store and a view: asked here under the gate, and by <see cref="Screens"/> beside it.</summary>
+    private readonly BusReadModel _reads;
 
-        /// <summary>Nothing runs, no session is open or waits, and nobody holds or waits for the lease.</summary>
-        public bool Idle => Runs.Count == 0 && Sessions.Count == 0 && SessionWaiters.Count == 0 && LeaseHolders.Count == 0 && LeaseQueue.Count == 0;
+    /// <summary>The screens' reads: they run beside the gate, on the store's reader.</summary>
+    public BusScreens Screens { get; }
 
-        /// <summary>The member holds or waits for an interactive session.</summary>
-        public bool HasSession(long memberId) => Sessions.Contains(memberId) || SessionWaiters.Contains(memberId);
+    Task<EngineView> IBusScreenSource.ViewAsync(bool tidyLease, CancellationToken ct) => ViewAsync(tidyLease, ct);
 
-        /// <summary>A run's stalls and lease waits as of <paramref name="now"/> (as the engine's ActivityOf reads them).</summary>
-        public RunActivitySpans ActivityOf(RunContext run, DateTimeOffset now) =>
-            BusEngine.ActivityOf(run, LeaseWaitSpans(LeaseWaits.GetValueOrDefault(run.RunId) ?? [], now), now);
-    }
+    BusStore? IBusScreenSource.Reader() => _store.Reader(Log);
+
+    Task<T> IBusScreenSource.UnderGateAsync<T>(Func<BusStore, T> read, CancellationToken ct, string caller) => WithGate(() => read(_store), ct, caller);
 
     /// <summary>The engine's state at the last release of the gate. Replaced whole, never changed.</summary>
     private volatile EngineView _view = EngineView.Empty;
-
-    /// <summary>One screen's read at a time uses the store's reader.</summary>
-    private readonly SemaphoreSlim _readGate = new(1, 1);
 
     /// <summary>The engine's state now. Under the gate. A few small copies, no statement.</summary>
     private EngineView BuildView()
@@ -122,7 +97,7 @@ public sealed partial class BusEngine
     /// <summary>
     /// The engine's state for a screen's read: as it is now when the gate comes free within
     /// <see cref="BusOptions.ScreenGateWait"/> (taken under the gate, which is let go at once), else as it was at the
-    /// gate's last release. <paramref name="tidyLease"/>: see <see cref="ReadAsync"/>.
+    /// gate's last release. <paramref name="tidyLease"/>: the read shows the heavy-work lease, so the lease's time limit is applied first, when the gate was taken.
     /// </summary>
     private async Task<EngineView> ViewAsync(bool tidyLease, CancellationToken ct)
     {
@@ -138,41 +113,5 @@ public sealed partial class BusEngine
             }
         }
         return _view;
-    }
-
-    /// <summary>
-    /// Runs a screen's read: <paramref name="read"/> gets the store's reader inside one transaction (one consistent
-    /// state of the database) and the engine's view, and runs without the gate. It must touch nothing else of the
-    /// engine's state. The view is taken under the gate when the gate comes free within
-    /// <see cref="BusOptions.ScreenGateWait"/>, else it is the one published at the last release.
-    /// <paramref name="tidyLease"/>: the read shows the heavy-work lease, so the lease's time limit is applied first
-    /// (a change of state: only under the gate, skipped behind a long hold, whose holder or the next pump pass applies it).
-    /// </summary>
-    private async Task<T> ReadAsync<T>(Func<BusStore, EngineView, T> read, CancellationToken ct, bool tidyLease = false,
-        [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
-    {
-        // The view first: the rows read after it are never older than it.
-        var view = await ViewAsync(tidyLease, ct);
-        return await ReadRowsAsync(store => read(store, view), ct, caller);
-    }
-
-    /// <summary>
-    /// Runs a read of rows alone (nothing of the engine's in-memory state) on the store's reader, inside one transaction
-    /// (one consistent state of the database). It never takes the gate, and it sees every change whose call has
-    /// returned, since a change is committed before its call returns. When the database has no reader (it is not a
-    /// file), the read runs under the gate on the bus store.
-    /// </summary>
-    private async Task<T> ReadRowsAsync<T>(Func<BusStore, T> read, CancellationToken ct, [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
-    {
-        await _readGate.WaitAsync(ct);
-        try
-        {
-            if (_store.Reader(Log) is { } reader) return reader.InTransaction(() => read(reader));
-        }
-        finally
-        {
-            _readGate.Release();
-        }
-        return await WithGate(() => read(_store), ct, caller);
     }
 }
