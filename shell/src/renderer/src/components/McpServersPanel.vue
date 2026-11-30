@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { Connection, McpServerInfo, YawbleApi, TeamSummary } from '../../../shared/api';
-import { errorText, resolveApi } from '../api';
+import type { McpServerInfo, YawbleApi, TeamSummary } from '../../../shared/api';
+import { callByName, errorText, resolveApi } from '../api';
 import { IntegrationDialog, McpAddDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -28,16 +28,16 @@ const adding = ref(false);
 
 const loaded = ref(false); // the first answer arrived (or failed)
 async function load() {
-  try { servers.value = await api.call<McpServerInfo[]>('integrations.mcpList', {}); error.value = null; }
+  try { servers.value = await api.call('integrations.mcpList', {}); error.value = null; }
   catch (e) { error.value = errorText(e); }
   finally { loaded.value = true; }
 }
-async function call(name: string, method: string, params: Record<string, unknown> = {}) {
+async function call(name: string, method: 'integrations.mcpRemove' | 'integrations.mcpCheck', params: Record<string, unknown> = {}) {
   if (busy.value !== null) return false;
   busy.value = name;
   busyMethod.value = method;
   error.value = null;
-  try { await api.call(method, { name, ...params }); await load(); return true; }
+  try { await callByName(api, method, { name, ...params }); await load(); return true; }
   catch (e) { error.value = errorText(e); await load(); return false; }
   finally { busy.value = null; busyMethod.value = null; }
 }
@@ -64,7 +64,7 @@ async function remove(s: McpServerInfo) {
   let removeConnection = false;
   if (s.connection && !remote.value) {
     try {
-      const all = await api.call<Connection[]>('integrations.connections', {});
+      const all = await api.call('integrations.connections', {});
       const c = all.find((x) => x.id === s.connection!.id);
       const others = (c?.usedBy ?? []).filter((n) => n.toLowerCase() !== `mcp: ${s.name}`.toLowerCase());
       if (c && others.length === 0) removeConnection = await confirmDialog({ message: `Also delete the connection '${c.name}'?`, okLabel: 'Delete', danger: true });

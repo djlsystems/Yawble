@@ -67,7 +67,7 @@ public sealed partial class IntegrationService
 
     private static int? PortOf(JsonObject? p, string key) => p?[key] switch
     {
-        JsonValue v when Ui.UiRpc.WholeNumber(v, out var n) => n is >= int.MinValue and <= int.MaxValue ? (int)n : -1,
+        JsonValue v when Ipc.RpcArgs.WholeNumber(v, out var n) => n is >= int.MinValue and <= int.MaxValue ? (int)n : -1,
         JsonValue v when v.TryGetValue<string>(out var s) => EmailConnection.ParsePort(s),
         null => null,
         _ => throw new ArgumentException($"{key} must be a number from 1 to 65535"),

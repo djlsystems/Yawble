@@ -14,7 +14,7 @@ const use = ref<ScriptTeam | null>(null);
 
 async function load() {
   try {
-    const all = await api.call<ScriptSummary[]>('scripts.list', { teamId: props.card.member.teamId });
+    const all = await (api.call('scripts.list', { teamId: props.card.member.teamId }) as Promise<ScriptSummary[]>);
     script.value = all.find((s) => s.teams?.some((t) => t.memberId === props.card.member.id)) ?? null;
     use.value = script.value?.teams.find((t) => t.memberId === props.card.member.id) ?? null;
   } catch { /* the tile keeps what it showed */ }

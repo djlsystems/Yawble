@@ -379,7 +379,7 @@ let oneCall = true;
 async function membersInOneCall(teams: Overview['teams']): Promise<TeamSnapshot[] | null> {
   if (teams.length === 0) return [];
   if (!oneCall) return null;
-  const got = await api.call<unknown>('monitor.snapshot').catch(() => null);
+  const got = await api.call('monitor.snapshot').catch(() => null);
   if (!Array.isArray(got)) { oneCall = false; return null; }
   const byId = new Map((got as { id: number; members?: AgentCard[] }[]).map((t) => [t?.id, t]));
   if (teams.some((t) => !Array.isArray(byId.get(t.id)?.members))) return null;
@@ -389,12 +389,12 @@ async function membersInOneCall(teams: Overview['teams']): Promise<TeamSnapshot[
 // first read, and when the core does not say.
 let agentsBusy = true;
 async function snapshot() {
-  const overview = await api.call<Overview>('app.overview');
+  const overview = await api.call('app.overview');
   noteChangeEvents(api, overview);
   agentsBusy = typeof overview.slots?.running !== 'number' || overview.slots.running > 0;
   heavy.value = heavyLine(overview.heavy);
   const next: TeamSnapshot[] = await membersInOneCall(overview.teams) ?? await Promise.all(overview.teams.map(async (t) =>
-    teamOf(t.id, t.name, await api.call<AgentCard[]>('teams.agents', { teamId: t.id }).catch(() => [] as AgentCard[]))));
+    teamOf(t.id, t.name, await (api.call('teams.agents', { teamId: t.id }) as Promise<AgentCard[]>).catch(() => [] as AgentCard[]))));
   live.reconcile(next, performance.now());
   setIfChanged(teams, next); // the same teams and members again draw nothing
   scene?.setTeams(teams.value);
@@ -411,7 +411,7 @@ async function deliverableFeed(first: boolean, news: Set<string>): Promise<void>
   const due = teams.value.filter((t) => first || news.has(t.name.toLowerCase()) || wall - (deliverablesAt.get(t.id) ?? -Infinity) >= DeliverablePollMs);
   await Promise.all(due.map(async (t) => {
     try {
-      const list = await api.call<DeliverableSummary[]>('bus.deliverables', { teamId: t.id, limit: DeliverablesShown });
+      const list = await api.call('bus.deliverables', { teamId: t.id, limit: DeliverablesShown });
       deliverablesAt.set(t.id, Date.now());
       live.setDeliverables(t.name, Array.isArray(list) ? list : []);
     } catch { deliverablesAt.set(t.id, Date.now()); }
@@ -428,7 +428,7 @@ function openDeliverable(teamId: number, deliverable?: number) {
 
 /** The bus feed: new rows animate live (not those read at the start), and all join the timeline. */
 async function feed(first: boolean): Promise<FeedRow[]> {
-  const page = await api.call<{ end: number; messages: FeedRow[] }>('monitor.messages', { after, limit: first ? 500 : 200 });
+  const page = await (api.call('monitor.messages', { after, limit: first ? 500 : 200 }) as Promise<{ end: number; messages: FeedRow[] }>);
   after = Math.max(after, page.end);
   if (!first) for (const row of page.messages) live.apply(row, performance.now(), mode.value === 'live');
   if (page.messages.length) rows.value = mergeByTime([...rows.value], page.messages);
@@ -445,7 +445,7 @@ async function stepFeed(first: boolean): Promise<StepRow[]> {
   const got: StepRow[] = [];
   try {
     for (let page = 0; page < (first ? 12 : 3); page++) {
-      const res = await api.call<{ end: number; pending: boolean; steps: unknown[] }>('monitor.steps', { after: stepAfter, sinceMinutes: MaxWindowMinutes, limit: 3000 });
+      const res = await (api.call('monitor.steps', { after: stepAfter, sinceMinutes: MaxWindowMinutes, limit: 3000 }) as Promise<{ end: number; pending: boolean; steps: unknown[] }>);
       for (const raw of res.steps ?? []) { const s = readStep(raw); if (s) got.push(s); }
       stepAfter = Math.max(stepAfter, res.end ?? 0);
       if (!res.pending) break;
@@ -474,11 +474,11 @@ async function codeFeed(first: boolean): Promise<CodeEvent[]> {
   let got: CodeEvent[] = [];
   try {
     if (codeMode === 'all') {
-      try { got = readCodeEvents(await api.call<unknown>('monitor.codeEvents', { since })); }
+      try { got = readCodeEvents(await api.call('monitor.codeEvents', { since })); }
       catch { codeMode = 'team'; }
     }
     if (codeMode === 'team')
-      for (const t of teams.value) got.push(...readCodeEvents(await api.call<unknown>('monitor.codeEvents', { team: t.name, since })));
+      for (const t of teams.value) got.push(...readCodeEvents(await api.call('monitor.codeEvents', { team: t.name, since })));
   } catch {
     codeMode = 'off';
     return [];
@@ -513,9 +513,9 @@ async function loadAsks(): Promise<void> {
     do {
       asksAgain = false;
       const [net, tools, folders] = await Promise.all([
-        api.call<NetworkAsk[]>('network.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as NetworkAsk[]),
-        api.call<ToolAsk[]>('tools.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as ToolAsk[]),
-        api.call<FolderAsk[]>('folder.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as FolderAsk[]),
+        api.call('network.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as NetworkAsk[]),
+        api.call('tools.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as ToolAsk[]),
+        api.call('folder.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as FolderAsk[]),
       ]);
       const asks: { key: string; kind: AskKind; team: string; member: string | null; label: string | null }[] = [
         ...groupAsks(net.filter((a) => a && a.state === 'pending')).map((g) => ({

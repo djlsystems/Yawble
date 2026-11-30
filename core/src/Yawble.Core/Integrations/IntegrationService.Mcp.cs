@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Connections;
 using Yawble.Core.Ipc;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -705,19 +706,14 @@ public sealed partial class IntegrationService : IAsyncDisposable
     private IReadOnlyList<McpServerRow> McpRows()
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, name, command, args, tools, status, enabled_all, transport, url, auth, env, connection_id, sources FROM mcp_servers ORDER BY name;";
-        using var r = cmd.ExecuteReader();
-        var list = new List<McpServerRow>();
-        while (r.Read())
-            list.Add(new McpServerRow(r.GetInt64(0), r.GetString(1), r.GetString(2), JsonSerializer.Deserialize<List<string>>(r.GetString(3)) ?? [],
-                (r.IsDBNull(4) ? null : JsonNode.Parse(r.GetString(4)) as JsonArray) ?? [], r.IsDBNull(5) ? null : r.GetString(5), r.GetInt64(6) == 1,
-                r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8), r.IsDBNull(9) ? null : McpAuthOf(r.GetString(9)),
+        return c.Query("SELECT id, name, command, args, tools, status, enabled_all, transport, url, auth, env, connection_id, sources FROM mcp_servers ORDER BY name;",
+            r => new McpServerRow(r.GetInt64(0), r.GetString(1), r.GetString(2), JsonSerializer.Deserialize<List<string>>(r.GetString(3)) ?? [],
+                (r.IsDBNull(4) ? null : JsonNode.Parse(r.GetString(4)) as JsonArray) ?? [], r.StringOrNull(5), r.GetInt64(6) == 1,
+                r.GetString(7), r.StringOrNull(8), r.IsDBNull(9) ? null : McpAuthOf(r.GetString(9)),
                 (JsonNode.Parse(r.GetString(10)) as JsonArray ?? []).OfType<JsonObject>()
                     .Select(o => new McpEnvVar(OptStr(o, "name") ?? "", o["value"] is JsonValue ev && ev.TryGetValue<string>(out var evs) ? evs : null, o["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb)).ToList(),
-                r.IsDBNull(11) ? null : r.GetInt64(11),
+                r.LongOrNull(11),
                 r.IsDBNull(12) ? [] : (JsonNode.Parse(r.GetString(12)) as JsonArray ?? []).Select(x => x?.ToString() ?? "").ToList()));
-        return list;
     }
 
     private static McpAuth? McpAuthOf(string json) =>
@@ -728,13 +724,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
     private IReadOnlyList<long> McpTeamsOf(long serverId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT team_id FROM mcp_server_teams WHERE server_id = $s ORDER BY team_id;";
-        cmd.Parameters.AddWithValue("$s", serverId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<long>();
-        while (r.Read()) list.Add(r.GetInt64(0));
-        return list;
+        return c.Query("SELECT team_id FROM mcp_server_teams WHERE server_id = $s ORDER BY team_id;", r => r.GetInt64(0), ("$s", serverId));
     }
 
     private IReadOnlyList<CliRule> McpRules(long serverId, long? teamId) =>
@@ -743,12 +733,8 @@ public sealed partial class IntegrationService : IAsyncDisposable
     private IReadOnlyList<(CliRule Rule, long? TeamId)> McpRules(long serverId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, team_id, pattern, decision FROM mcp_rules WHERE server_id = $s ORDER BY id;";
-        cmd.Parameters.AddWithValue("$s", serverId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<(CliRule, long?)>();
-        while (r.Read()) list.Add((new CliRule(r.GetString(2), r.GetString(3), "", r.GetInt64(0)), r.IsDBNull(1) ? null : r.GetInt64(1)));
-        return list;
+        return c.Query("SELECT id, team_id, pattern, decision FROM mcp_rules WHERE server_id = $s ORDER BY id;",
+            r => (new CliRule(r.GetString(2), r.GetString(3), "", r.GetInt64(0)), r.LongOrNull(1)),
+            ("$s", serverId));
     }
 }

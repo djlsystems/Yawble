@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Yawble.Core.Credentials;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
 
@@ -135,11 +136,7 @@ public sealed class TeamEnvVault(ICredentialStore store, Action<string>? log = n
                     return new StoredState(sealedTeams, unreadable);
                 }
                 var json = TeamEnv.Serialize(stored.Select(e => new KeyValuePair<string, string>(e.Key, IsSealed(e.Value) ? e.Value : Seal(key, e.Key, e.Value))));
-                using var write = c.CreateCommand();
-                write.CommandText = "UPDATE teams SET env = $e WHERE id = $id;";
-                write.Parameters.AddWithValue("$e", json);
-                write.Parameters.AddWithValue("$id", id);
-                write.ExecuteNonQuery();
+                c.Exec("UPDATE teams SET env = $e WHERE id = $id;", ("$e", json), ("$id", id));
                 sealedTeams++;
                 env = json;
             }

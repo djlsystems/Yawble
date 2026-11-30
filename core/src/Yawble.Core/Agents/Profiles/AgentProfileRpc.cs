@@ -15,21 +15,21 @@ public sealed class AgentProfileRpc(AgentProfileStore store, AgentChangeLog log)
 
     public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
-        try { return Task.FromResult<JsonNode?>(Dispatch(method, p)); }
+        try { return Task.FromResult<JsonNode?>(Dispatch(method, new RpcArgs(p, Errors))); }
         catch (AgentProfileException e)
         {
             throw new RpcException("invalid_params", e.Message);
         }
     }
 
-    private JsonNode Dispatch(string method, JsonObject? p) => method switch
+    private JsonNode Dispatch(string method, RpcArgs p) => method switch
     {
         // Every agent one can choose (built-ins with their default model, then the custom ones).
         "agentProfiles.list" => new JsonArray([.. store.Choices().Select(Json)]),
-        "agentProfiles.duplicate" => Json(store.Duplicate(Cli(p), Str(p, "name"), OptStr(p, "defaultModel"))),
-        "agentProfiles.update" => Json(store.Update(Id(p), Str(p, "name"), OptStr(p, "defaultModel") ?? "", Strings(p, "argsBefore"), Strings(p, "argsAfter"),
+        "agentProfiles.duplicate" => Json(store.Duplicate(Cli(p), p.Filled("name"), p.OptFilled("defaultModel"))),
+        "agentProfiles.update" => Json(store.Update(Id(p), p.Filled("name"), p.OptFilled("defaultModel") ?? "", Strings(p, "argsBefore"), Strings(p, "argsAfter"),
             Strings(p, "removedArgs"), AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window)),
-        "agentProfiles.setDefaultModel" => Json(store.SetDefaultModel(Cli(p), OptStr(p, "model") ?? "", AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window)),
+        "agentProfiles.setDefaultModel" => Json(store.SetDefaultModel(Cli(p), p.OptFilled("model") ?? "", AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window)),
         "agentProfiles.delete" => Delete(p),
         // The arguments the validator refuses, without saving (the dialog shows them as the person types).
         "agentProfiles.check" => new JsonArray([.. AgentArgsValidator.Validate(Cli(p), Strings(p, "argsBefore"), Strings(p, "argsAfter"), Strings(p, "removedArgs"))
@@ -38,19 +38,19 @@ public sealed class AgentProfileRpc(AgentProfileStore store, AgentChangeLog log)
         _ => throw new RpcException("method_not_found", $"unknown method '{method}'"),
     };
 
-    private JsonNode Delete(JsonObject? p)
+    private JsonNode Delete(RpcArgs p)
     {
-        store.Delete(Id(p), p?["moveToBase"] is JsonValue v && v.TryGetValue<bool>(out var b) && b, AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window);
+        store.Delete(Id(p), p.Flag("moveToBase"), AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window);
         return new JsonObject { ["deleted"] = true };
     }
 
     /// <summary>History per member (team + member), per agent (agent) or per subject (a Manager or Concierge conversation).</summary>
-    private IReadOnlyList<AgentChange> History(JsonObject? p)
+    private IReadOnlyList<AgentChange> History(RpcArgs p)
     {
-        var limit = p?["limit"] is JsonValue l && l.TryGetValue<int>(out var n) ? n : 200;
-        if (OptStr(p, "member") is { } member) return log.HistoryOfMember(Str(p, "team"), member, limit);
-        if (OptStr(p, "agent") is { } agent) return log.HistoryOfAgent(agent, limit);
-        if (OptStr(p, "subject") is { } subject) return log.HistoryOfSubject(subject, limit);
+        var limit = p["limit"] is JsonValue l && l.TryGetValue<int>(out var n) ? n : 200;
+        if (p.OptFilled("member") is { } member) return log.HistoryOfMember(p.Filled("team"), member, limit);
+        if (p.OptFilled("agent") is { } agent) return log.HistoryOfAgent(agent, limit);
+        if (p.OptFilled("subject") is { } subject) return log.HistoryOfSubject(subject, limit);
         return log.All(limit);
     }
 
@@ -68,15 +68,13 @@ public sealed class AgentProfileRpc(AgentProfileStore store, AgentChangeLog log)
         ["how"] = c.How, ["detail"] = c.Detail,
     };
 
-    private static string? OptStr(JsonObject? p, string key) => p?[key] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
+    /// <summary>How an argument error of these methods reads.</summary>
+    private static readonly ArgErrors Errors = new("invalid_params", "'{0}' is required");
 
-    private static string Str(JsonObject? p, string key) => OptStr(p, key) ?? throw new RpcException("invalid_params", $"'{key}' is required");
+    private static long Id(RpcArgs p) => p["id"] is JsonValue v && v.TryGetValue<long>(out var n) ? n : throw p.Bad("'id' is required");
 
-    private static long Id(JsonObject? p) => p?["id"] is JsonValue v && v.TryGetValue<long>(out var n) ? n : throw new RpcException("invalid_params", "'id' is required");
+    private static AgentCli Cli(RpcArgs p) =>
+        AgentProfileStore.BuiltIn(p.Filled("baseCli")) ?? throw p.Bad($"'{p.Filled("baseCli")}' is not a built-in agent");
 
-    private static AgentCli Cli(JsonObject? p) =>
-        AgentProfileStore.BuiltIn(Str(p, "baseCli")) ?? throw new RpcException("invalid_params", $"'{Str(p, "baseCli")}' is not a built-in agent");
-
-    private static List<string> Strings(JsonObject? p, string key) =>
-        p?[key] is JsonArray a ? [.. a.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new RpcException("invalid_params", $"'{key}' is a list of strings"))] : [];
+    private static List<string> Strings(RpcArgs p, string key) => p.Strings(key, $"'{key}' is a list of strings");
 }

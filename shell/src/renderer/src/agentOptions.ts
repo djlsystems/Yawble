@@ -1,5 +1,5 @@
 import { onMounted, ref } from 'vue';
-import type { AgentProfileRow, YawbleApi } from '../../shared/api';
+import type { YawbleApi } from '../../shared/api';
 import { agentClis } from './agentClis';
 
 /**
@@ -10,7 +10,7 @@ export function useAgentOptions(api: YawbleApi) {
   const options = ref<{ id: string; label: string }[]>(agentClis.map((c) => ({ id: c.id, label: c.label })));
   onMounted(async () => {
     try {
-      const rows = await api.call<AgentProfileRow[]>('agentProfiles.list');
+      const rows = await api.call('agentProfiles.list');
       const customs = rows.filter((r) => r.custom).map((r) => ({ id: r.name, label: `${r.name} (my agent)` }));
       options.value = [...agentClis.map((c) => ({ id: c.id as string, label: c.label as string })), ...customs];
     } catch { /* built-ins only */ }

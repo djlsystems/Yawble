@@ -32,7 +32,7 @@ export async function fetchWebLinks(api: YawbleApi, team: { id: number; name: st
     if (seen.has(key)) return;
     seen.add(key);
     try {
-      const r = await api.call<{ url: string | null }>(GIT_WEB_LINK, { teamId: team.id, team: team.name, ...(repo ? { repo } : {}), ...q });
+      const r = await api.call(GIT_WEB_LINK, { teamId: team.id, team: team.name, ...(repo ? { repo } : {}), ...q });
       if (typeof r?.url === 'string' && /^https?:\/\//i.test(r.url)) out[key] = r.url;
     } catch { /* an older core without git.webLink: no links */ }
   }));

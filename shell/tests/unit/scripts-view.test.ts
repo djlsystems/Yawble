@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ScriptsView from '../../src/renderer/src/scripts/ScriptsView.vue';
@@ -548,7 +549,7 @@ describe('the Scripts page', () => {
 
     // The daily prune takes run 500 while the page lists it.
     f.runs.pop();
-    const call = f.api.call;
+    const call = asLoose(f.api.call);
     f.api.call = (async (method: string, params: Record<string, any>) => {
       if (method === 'scripts.runGet' && params.runId === 500) throw Object.assign(new Error('there is no script run 500 any more'), { code: 'not_found' });
       return call(method, params);

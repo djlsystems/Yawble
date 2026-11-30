@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { CompanionAction, CompanionActionStatus, CompanionLevel, CompanionList, CompanionPairing, YawbleApi } from '../../../shared/api';
+import type { CompanionAction, CompanionActionStatus, CompanionLevel, CompanionPairing, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import { COMPANION_LEVEL_TEXT, levelsUpTo } from '../companionLevels';
 import { askedAgo } from '../companionAge';
@@ -32,7 +32,7 @@ let off: (() => void) | null = null;
 
 async function load() {
   try {
-    const l = await props.api.call<CompanionList>('companion.list', {});
+    const l = await props.api.call('companion.list', {});
     pairings.value = l.pairings ?? [];
     actions.value = l.actions ?? [];
     await settle();
@@ -89,14 +89,14 @@ function record(id: string, s: CompanionActionStatus) {
 async function settle() {
   for (const id of [...awaiting.value]) {
     if (actions.value.some((a) => a.id === id && a.state === 'running')) continue;
-    try { record(id, await props.api.call<CompanionActionStatus>('companion.actionStatus', { id })); }
+    try { record(id, await props.api.call('companion.actionStatus', { id })); }
     catch { const rest = new Set(awaiting.value); rest.delete(id); awaiting.value = rest; } // forgotten by the core: nothing to show
   }
 }
 
 function decideAction(a: CompanionAction, approve: boolean) {
   return decide(a.id, async () => {
-    record(a.id, await props.api.call<CompanionActionStatus>('companion.decideAction', { id: a.id, approve }));
+    record(a.id, await props.api.call('companion.decideAction', { id: a.id, approve }));
   }, approve ? 'approve' : 'deny');
 }
 

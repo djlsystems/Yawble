@@ -3,7 +3,7 @@ import { discussWithConcierge, syncNotePrompt } from '../conciergeDiscuss';
 import { ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import { GIT_COMMIT_RANGE } from '../../../shared/api';
-import type { BranchSyncResult, CommitRange, CommitRow, YawbleApi, TeamGitStatus, TeamSummary, TeamSyncState } from '../../../shared/api';
+import type { CommitRange, CommitRow, YawbleApi, TeamSummary, TeamSyncState } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import { commitsInHeading } from '../gitRange';
 import BusyLabel from './BusyLabel.vue';
@@ -26,7 +26,7 @@ const cameIn = ref<{ heading: string; commits: CommitRow[]; total: number; hasOr
 const range = ref<{ data: CommitRange | null; error: string | null } | null>(null);
 
 async function load() {
-  try { state.value = await api.call<TeamSyncState>('teams.syncToBase', { teamId: props.team.id }); } catch { state.value = null; }
+  try { state.value = await api.call('teams.syncToBase', { teamId: props.team.id }); } catch { state.value = null; }
 }
 
 async function syncNow() {
@@ -37,14 +37,14 @@ async function syncNow() {
   cameIn.value = null;
   range.value = null;
   try {
-    const r = await api.call<BranchSyncResult>('git.sync', { teamId: props.team.id });
+    const r = await api.call('git.sync', { teamId: props.team.id });
     const team = state.value?.behind?.teamBranch;
     const total = r.incomingCount ?? r.incoming?.length ?? 0;
     if (r.incoming?.length && team) {
       // The not-pushed mark, as in the Git dialog, shows only when the repository has an origin (git.status origin; neither
       // teams.syncToBase nor git.sync says). Unreadable status: no mark.
       let hasOrigin = false;
-      try { hasOrigin = !!(await api.call<TeamGitStatus>('git.status', { teamId: props.team.id }))?.origin; } catch { /* no mark */ }
+      try { hasOrigin = !!(await api.call('git.status', { teamId: props.team.id }))?.origin; } catch { /* no mark */ }
       cameIn.value = { heading: commitsInHeading(total, team), commits: r.incoming, total, hasOrigin };
     }
     done.value = r.outcome === 'synced' ? `Brought the branches up to ${r.baseBranch}${r.moved.length ? ` (${r.moved.join(', ')})` : ''}.`
@@ -60,7 +60,7 @@ async function toggleRange() {
   range.value = { data: null, error: null };
   const cur = range.value;
   try {
-    const d = await api.call<CommitRange>(GIT_COMMIT_RANGE, { teamId: props.team.id, from: b.from, to: b.to });
+    const d = await api.call(GIT_COMMIT_RANGE, { teamId: props.team.id, from: b.from, to: b.to });
     if (range.value === cur) cur.data = { ...d, commits: d?.commits ?? [] };
   } catch (e) { if (range.value === cur) cur.error = errorText(e); }
 }

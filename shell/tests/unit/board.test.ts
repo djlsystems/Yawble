@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import BoardView from '../../src/renderer/src/board/BoardView.vue';
@@ -70,7 +71,7 @@ describe('the Board', () => {
 describe('the Board: Needs You', () => {
   it('lists a connection that needs reconnecting, with its reason and where to fix it, and opens Connections', async () => {
     const { api, calls } = fakeApi();
-    const call = api.call.bind(api);
+    const call = asLoose(api.call.bind(api));
     let attention = [{ id: 7, name: 'Pets key', reason: 'the service answered 401 Unauthorized', where: 'Settings → Integrations → Connections' }];
     // every view's listener (the Board's and its Needs You network asks'), as the real bridge keeps them
     const listeners: ((e: { event: string; data: unknown }) => void)[] = [];
@@ -98,7 +99,7 @@ describe('the Board: Needs You', () => {
 
   it('lists a network ask with its four answers, counts it, and follows the team filter', async () => {
     const { api, calls } = fakeApi();
-    const call = api.call.bind(api);
+    const call = asLoose(api.call.bind(api));
     let pending = [{ id: 5, at: '2026-11-13T21:00:00Z', teamId: 1, team: 'payments', member: 'payments/DeveloperPriya', memberName: 'DeveloperPriya',
       host: 'registry.npmjs.org', reason: 'npm ci for the site', method: null, pathSample: null, count: 2, lastSeen: '2026-11-13T21:01:00Z',
       hint: 'npm: Node.js packages (npm install, npm ci)', deliverable: 11, state: 'pending', scope: null, decidedBy: null, decidedAt: null,
@@ -132,7 +133,7 @@ describe('the Board: Needs You', () => {
 
   it('lists a tool ask with Install and Not now, counts it, and follows the team filter', async () => {
     const { api, calls } = fakeApi();
-    const call = api.call.bind(api);
+    const call = asLoose(api.call.bind(api));
     let pending = [{ id: 3, at: '2026-11-13T21:00:00Z', teamId: 1, team: 'payments', member: 'payments/DeveloperPriya', memberName: 'DeveloperPriya',
       tool: 'nodejs-lts', displayName: 'Node.js LTS', publisher: 'OpenJS Foundation', wingetId: 'OpenJS.NodeJS.LTS', scope: 'machine',
       reason: 'build the site', count: 1, lastSeen: '2026-11-13T21:00:00Z', deliverable: 11, state: 'pending', attempts: 0, error: null,
@@ -332,7 +333,7 @@ describe("In Progress's count and the global run limit", () => {
       if (method === 'app.overview') return { slots: { running: 1, limit, queued: 0 }, teams: [] };
       if (method === 'policy.getGlobal') return doc();
       if (method === 'policy.saveGlobal') { saved.push(params.policy); limit = params.policy.app.maxConcurrentAgents; return doc(); }
-      return base.call(method, params);
+      return asLoose(base.call)(method, params);
     } } as unknown as YawbleApi;
     const w = mount(BoardView, { props: { api, pollMs: 60_000 }, attachTo: document.body });
     await flushPromises();

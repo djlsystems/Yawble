@@ -46,11 +46,11 @@ const loaded = ref(false); // the first answer arrived (or failed), or there is 
 async function load() {
   if (teamId.value === null) { loaded.value = true; return; }
   try {
-    const r = await api.call<{ tasks: HostTaskInfo[]; repos: string[] }>('tasks.list', { teamId: teamId.value });
+    const r = await api.call('tasks.list', { teamId: teamId.value });
     tasks.value = r?.tasks ?? []; repos.value = r?.repos ?? ['main'];
-    runs.value = await api.call<TaskRun[]>('tasks.runs', { teamId: teamId.value, limit: 30 }) ?? [];
+    runs.value = await api.call('tasks.runs', { teamId: teamId.value, limit: 30 }) ?? [];
     // The requests that wait: a core without the call shows none here (they are still on the team's page).
-    asks.value = await api.call<IntegrationAsk[]>('tasks.asks', { teamId: teamId.value }).then((a) => (Array.isArray(a) ? a : []), () => []);
+    asks.value = await api.call('tasks.asks', { teamId: teamId.value }).then((a) => (Array.isArray(a) ? a : []), () => []);
     error.value = null;
   } catch (e) { error.value = errorText(e); }
   finally { loaded.value = true; }
@@ -80,7 +80,7 @@ const askEachTime = (t: HostTaskInfo) => act(async () => {
 }, 'You are asked before each run of it.', `each:${t.def.name}`);
 async function runNow(t: HostTaskInfo) {
   await act(async () => {
-    const r = await api.call<{ kind: string; text: string }>('tasks.runNow', { teamId: teamId.value, name: t.def.name });
+    const r = await api.call('tasks.runNow', { teamId: teamId.value, name: t.def.name });
     if (r.kind === 'refused') throw new Error(r.text);
     notice.value = 'Started. Its result appears under Recent runs.';
   }, undefined, `run:${t.def.name}`);
@@ -93,7 +93,7 @@ const answer = (a: IntegrationAsk, what: 'once' | 'always' | 'decline', note = '
     notice.value = 'Not allowed. Nothing ran.';
     return;
   }
-  const r = await api.call<{ kind?: string; text?: string } | null>('integrations.approve', what === 'once' ? { id: a.id, remember: what } : { id: a.id, remember: what, scope: 'team' });
+  const r = await api.call('integrations.approve', what === 'once' ? { id: a.id, remember: what } : { id: a.id, remember: what, scope: 'team' });
   // Nothing ran: it cannot run now (said in the core's words), or what would run changed while the request waited.
   if (r?.kind === 'refused') throw new Error(r.text ?? 'It could not run.');
   notice.value = r?.kind === 'asked' ? 'What would run changed while the request waited, so nothing ran. The request now shows what changed.'

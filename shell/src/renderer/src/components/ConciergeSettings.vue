@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { ConciergeDefaults, YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import { useAgentOptions } from '../agentOptions';
 import { savedConciergeAgent } from '../conciergeDefault';
@@ -21,7 +21,7 @@ const saved = ref(false);
 
 onMounted(async () => {
   try {
-    const d = await api.call<ConciergeDefaults>('concierge.defaults');
+    const d = await api.call('concierge.defaults');
     value.value = d.defaultAgent ?? null;
     savedConciergeAgent.value = value.value;
     loaded.value = true;

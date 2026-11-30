@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
 import type { AgentCard, CredentialStatus, MemberPolicyView, YawbleApi } from '../../src/shared/api';
-import { isUiMethod } from '../../src/shared/api';
+import { isUiMethod } from '../../src/shared/methods';
 
 // The screens against a scripted core: what each sends, and what it shows.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CommitView from '../../src/renderer/src/components/CommitView.vue';
@@ -8,7 +9,8 @@ import {
   closeCommit, commitParts, commitTarget, commitTeams, gitRequest, installCommitLinks, isCommitId, itsBranch, mergeLine, openCommit, whereLines,
 } from '../../src/renderer/src/commitView';
 import { renderMarkdown } from '../../src/renderer/src/markdown';
-import { isUiMethod, type CommitDiff, type CommitFound, type CommitShow, type YawbleApi } from '../../src/shared/api';
+import { type CommitDiff, type CommitFound, type CommitShow, type YawbleApi } from '../../src/shared/api';
+import { isUiMethod } from '../../src/shared/methods';
 
 // The Commit view against a fake core with the core's contract (git.commitShow, git.commitDiff).
 
@@ -234,7 +236,7 @@ describe('the Commit view', () => {
     const api = fakeCore({ payments: base() }).api;
     const refusing: YawbleApi = { ...api, call: async (m: string, p?: Record<string, unknown>) => {
       if (m === 'git.commitDiff') throw Object.assign(new Error("Members' code is not shown to cloud viewers."), { code: 'remote_refused' });
-      return api.call(m, p);
+      return asLoose(api.call)(m, p);
     } } as YawbleApi;
     const w = mount(CommitView, { props: { api: refusing, teams: ['payments'], sha: SHA }, attachTo: document.body });
     wrappers.push(w);

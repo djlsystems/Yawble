@@ -50,7 +50,7 @@ async function evaluate() {
   if (!asked || evaluating.value) return;
   evaluating.value = true;
   try {
-    const r = await props.api.call<{ value?: DebugValue; error?: string }>('scripts.debugEvaluate', { runId: props.runId, frame: selected.value, expression: asked });
+    const r = await (props.api.call('scripts.debugEvaluate', { runId: props.runId, frame: selected.value, expression: asked }) as Promise<{ value?: DebugValue; error?: string }>);
     results.value = [{ id: ++nextResult, expression: asked, value: r.value, error: r.error, open: false }, ...results.value].slice(0, 20);
     expression.value = '';
   } catch (e) {

@@ -17,11 +17,11 @@ async function realignError(code: string, message: string) {
   const api: YawbleApi = {
     getInfo: async () => { throw new Error('no'); },
     getAvailableBackends: async () => [],
-    call: async (method: string) => {
-      if (method === 'git.tidyPlan') return plan() as any;
+    call: (async (method: string) => {
+      if (method === 'git.tidyPlan') return plan();
       if (method === 'git.branchRealign') throw Object.assign(new Error(message), { code });
       throw new Error(`unexpected ${method}`);
-    },
+    }) as YawbleApi['call'],
     onEvent: () => () => {},
     openTerminal: async () => {},
     pickFolder: async () => null,

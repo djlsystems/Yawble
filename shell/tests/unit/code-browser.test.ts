@@ -6,7 +6,8 @@ import CodeDialog from '../../src/renderer/src/components/CodeDialog.vue';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import LinkDialog from '../../src/renderer/src/components/LinkDialog.vue';
 import { closeCode, codeTarget, openCode } from '../../src/renderer/src/codeDialog';
-import { isUiMethod, type AgentCard, type CoreEvent, type LinkStatus, type YawbleApi } from '../../src/shared/api';
+import { type AgentCard, type CoreEvent, type LinkStatus, type YawbleApi } from '../../src/shared/api';
+import { isUiMethod } from '../../src/shared/methods';
 
 // The shell side of the Code browser: the card's Code icon, the one dialog, the Cloud Link setting.
 // The core is a fake answering the code.* calls.

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import type { AgentModelList, AgentProfileRow, AvailableBackend, CommandLines, CredentialStatus, MemberPolicyView, MemberRow, YawbleApi, PolicyPatchDoc } from '../../../shared/api';
+import type { AgentProfileRow, AvailableBackend, CommandLines, CredentialStatus, MemberPolicyView, MemberRow, YawbleApi, PolicyPatchDoc } from '../../../shared/api';
 import { errorText, resolveApi, when } from '../api';
 import { addedFolders, canon, changedFields, CLIPBOARD, describeChange, effectiveOf, FOLDER_LISTS, fromText, getPath, POLICY_FIELDS, setPath, show, testId, toText,
   folderDraftDirty, newFolderDraft, type FieldDef, type FolderList } from '../policyFields';
@@ -65,7 +65,7 @@ function syncPick() {
 }
 async function refreshAgentInfo() {
   try {
-    const l = await api.call<AgentModelList>('agents.models', { cli: baseCli.value });
+    const l = await api.call('agents.models', { cli: baseCli.value });
     modelOpts.value = modelOptions(l);
   } catch { modelOpts.value = []; }
   syncPick();
@@ -73,7 +73,7 @@ async function refreshAgentInfo() {
 }
 // The picked agent itself (a custom agent by its name): its own arguments and default model, not its base CLI's.
 async function refreshPreview() {
-  try { cmdLines.value = await api.call<CommandLines>('agents.commandLine', { cli: general.cli, model: general.model || undefined }); }
+  try { cmdLines.value = await api.call('agents.commandLine', { cli: general.cli, model: general.model || undefined }); }
   catch { cmdLines.value = null; }
 }
 function onModelPick() {
@@ -101,16 +101,16 @@ async function load() {
   error.value = null;
   try {
     const [m, v, c] = await Promise.all([
-      api.call<MemberRow>('members.get', { memberId: props.memberId }),
-      api.call<MemberPolicyView>('policy.getMember', { memberId: props.memberId }),
-      api.call<CredentialStatus>('credentials.status'),
+      api.call('members.get', { memberId: props.memberId }),
+      api.call('policy.getMember', { memberId: props.memberId }),
+      api.call('credentials.status'),
     ]);
     member.value = m;
     creds.value = c;
     Object.assign(general, { cli: m.cli, model: m.model, credential: m.credential, instructions: m.instructions });
     applyView(v);
     backends.value = await api.getAvailableBackends().catch(() => []);
-    agentChoices.value = await api.call<AgentProfileRow[]>('agentProfiles.list').catch(() => []);
+    agentChoices.value = await api.call('agentProfiles.list').catch(() => []);
     await refreshAgentInfo();
   } catch (e) {
     error.value = errorText(e);
@@ -192,14 +192,14 @@ onMounted(load);
 
 // A team host removed beside the policy: read the effective policy again, keeping the override edits in progress.
 async function teamHostsChanged() {
-  try { view.value = await api.call<MemberPolicyView>('policy.getMember', { memberId: props.memberId }); } catch (e) { error.value = errorText(e); }
+  try { view.value = await api.call('policy.getMember', { memberId: props.memberId }); } catch (e) { error.value = errorText(e); }
 }
 
 const saveGeneral = () => work.run('general', doSaveGeneral);
 async function doSaveGeneral() {
   error.value = saved.value = null;
   try {
-    member.value = await api.call<MemberRow>('members.update', { memberId: props.memberId, ...general });
+    member.value = await api.call('members.update', { memberId: props.memberId, ...general });
     saved.value = 'Saved.';
     emit('changed');
   } catch (e) {
@@ -237,7 +237,7 @@ async function doSaveOverride() {
   error.value = saved.value = null;
   try {
     const before = view.value!;
-    const after = await api.call<MemberPolicyView>('policy.saveOverride', { memberId: props.memberId, override: overrideDoc() });
+    const after = await api.call('policy.saveOverride', { memberId: props.memberId, override: overrideDoc() });
     applyView(after, 'override');
     report(before, after);
   } catch (e) {
@@ -250,7 +250,7 @@ async function doPreviewLoosen() {
   error.value = saved.value = null;
   try {
     const doc = loosenDoc();
-    preview.value = (await api.call<{ loosened: string[] }>('policy.previewLoosen', { memberId: props.memberId, loosen: doc })).loosened;
+    preview.value = (await api.call('policy.previewLoosen', { memberId: props.memberId, loosen: doc })).loosened;
     previewFor.value = JSON.stringify(doc);
   } catch (e) {
     error.value = errorText(e);
@@ -264,7 +264,7 @@ async function doConfirmLoosen() {
   try {
     const doc = JSON.parse(previewFor.value);
     const before = view.value!;
-    const after = await api.call<MemberPolicyView>('policy.saveLoosen', { memberId: props.memberId, loosen: doc, confirmed: [...(preview.value ?? [])] });
+    const after = await api.call('policy.saveLoosen', { memberId: props.memberId, loosen: doc, confirmed: [...(preview.value ?? [])] });
     applyView(after, 'loosen');
     report(before, after);
   } catch (e) {

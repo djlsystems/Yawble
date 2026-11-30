@@ -235,7 +235,7 @@ describe('the remote view’s socket', () => {
     const socket = FakeSocket.all[0];
     socket.open();
 
-    const answer = await api.call<{ path: string }>('docs.upload', { teamId: 1, name: 'big.bin', base64: b64(bytesOf(3 * MiB)) });
+    const answer = await api.call('docs.upload', { teamId: 1, name: 'big.bin', base64: b64(bytesOf(3 * MiB)) });
 
     expect(answer).toEqual({ path: 'big.bin' });
     const methods = socket.frames.map((f) => JSON.parse(f).method);

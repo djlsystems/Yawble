@@ -144,7 +144,7 @@ public sealed class RpcDispatcher(
             // yawble-companion (Companion/CompanionRpc.cs): pairings, approvals and revocations, the window on this computer only.
             _ when companion is not null && Companion.CompanionRpc.Handles(method) => companion.DispatchAsync(method, parameters, ct),
             // The Board: cards in four lanes and the backlog (Board/BoardService.cs). Before the screens: timeline.get is
-            // the Board's, though timeline. is a screen prefix (UiRpc.Prefixes, the shell's UI_METHOD_PREFIXES).
+            // the Board's, though timeline. is a screen prefix (UiRpc.Prefixes).
             _ when board is not null && Board.BoardService.Handles(method) => board.DispatchAsync(method, parameters, ct),
             _ when ui is not null && Ui.UiRpc.Handles(method) => ui.DispatchAsync(method, parameters, ct),
             // The Concierge: the person's chats with an agent that knows every team (Concierge/ConciergeService.cs).
@@ -255,10 +255,10 @@ public sealed class RpcDispatcher(
     /// "stopped" and gives its slot back; with none live, the bus withdraws the member's interactive session that is
     /// still waiting for a slot. Queued instructions stay queued: Stop ends a sandbox, it does not drop work.
     /// </summary>
-    private async Task<JsonNode?> StopRunAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> StopRunAsync(RpcArgs p, CancellationToken ct)
     {
-        var team = p?["team"]?.GetValue<string>() ?? throw new RpcException("bad_params", "team is required");
-        var member = p?["member"]?.GetValue<string>() ?? throw new RpcException("bad_params", "member is required");
+        var team = p.Str("team");
+        var member = p.Str("member");
         var stopped = runs?.Stop(team, member) ?? false;
         if (!stopped && stopQueued is not null) stopped = await stopQueued(team, member, ct);
         return new JsonObject { ["stopped"] = stopped };
@@ -276,8 +276,7 @@ public sealed class RpcDispatcher(
     private Agents.AgentTestSessions AgentTests() =>
         agentTests ?? throw new RpcException("unavailable", "the agent test is not wired in this core");
 
-    private static string Cli(JsonObject? p) =>
-        p?["cli"]?.GetValue<string>() is { Length: > 0 } cli ? cli : throw new RpcException("bad_params", "cli is required");
+    private static string Cli(RpcArgs p) => p.Filled("cli");
 
     /// <summary>agents.test {cli, agent?, diagnostic}: the CLI's (or the custom agent's) interactive session, from the person's window only.</summary>
     private async Task<JsonNode?> TestAgentAsync(JsonObject? p, CancellationToken ct)

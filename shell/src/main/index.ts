@@ -10,7 +10,8 @@ import { copyUpdateScript, linuxUpdatePlan, privateUpdateFolder } from './linux-
 import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine } from './diagnostic-log';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
 import { appFolder } from './app-folder';
-import { Channels, isUiMethod, runningWords, type Overview } from '../shared/api';
+import { Channels, runningWords, type Overview } from '../shared/api';
+import { windowMayCall } from '../shared/methods';
 import { AppTray, applyStartAtLogin, needsYouToast, ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
 import { CoreClient } from './core-client';
 import { DataFolderInUseError, locateCore, locateInstallDir, startCore, type RunningCore } from './core-process';
@@ -369,7 +370,9 @@ app.whenReady().then(async () => {
   ipcMain.handle(Channels.getInfo, async () => (await requireClient()).call('core.getInfo'));
   ipcMain.handle(Channels.getAvailableBackends, async () => (await requireClient()).call('sandbox.getAvailableBackends'));
   ipcMain.handle(Channels.call, async (e, method: unknown, params: unknown) => {
-    if (!isUiMethod(method)) throw new Error(`not a method the window may call: ${String(method)}`);
+    // The exact names in CORE_METHODS; an agent's terminal window reaches only the few its page calls.
+    const terminalWindow = [...terminalWindows.values()].some((w) => !w.isDestroyed() && w.webContents === e.sender);
+    if (!windowMayCall(method, terminalWindow)) throw new Error(`not a method the window may call: ${String(method)}`);
     const args = params && typeof params === 'object' && !Array.isArray(params) ? (params as Record<string, unknown>) : undefined;
     // A terminal's output goes to the windows that show it: noted here, before the call leaves, so the page misses
     // nothing printed after the replay it is about to read.

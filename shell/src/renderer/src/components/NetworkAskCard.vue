@@ -57,7 +57,7 @@ async function answer(choice: NetworkAskChoice) {
   await busy.run('answer', async () => {
     error.value = null;
     try {
-      const r = await props.api.call<NetworkAnswer>('network.answer', {
+      const r = await props.api.call('network.answer', {
         id: props.ask.id, choice,
         ...(all.value.length > 1 ? { ids: all.value.map((a) => a.id) } : {}),
         ...(choice !== 'deny' && target.value === 'domain' && domainPattern.value ? { domain: true } : {}),

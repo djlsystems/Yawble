@@ -24,7 +24,7 @@ const links = [
 
 async function load() {
   try {
-    v.value = await props.api.call<AppVersion>('app.version');
+    v.value = await props.api.call('app.version');
     failed.value = false;
   } catch {
     // An older core has no app.version: the window falls back on its own build; a remote view cannot tell.

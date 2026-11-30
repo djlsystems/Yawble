@@ -1,5 +1,5 @@
 import { reactive, ref } from 'vue';
-import type { AgentModelList, AgentProfileRow, YawbleApi } from '../../shared/api';
+import type { AgentProfileRow, YawbleApi } from '../../shared/api';
 import { modelOptions, type ModelOption } from './modelOptions';
 
 /**
@@ -18,10 +18,10 @@ export function useAgentModels(api: YawbleApi) {
     const base = baseOf(cli);
     if (lists[base]) return;
     lists[base] = [];
-    try { lists[base] = modelOptions(await api.call<AgentModelList>('agents.models', { cli: base })); } catch { /* the default only */ }
+    try { lists[base] = modelOptions(await api.call('agents.models', { cli: base })); } catch { /* the default only */ }
   }
   async function loadProfiles() {
-    try { const rows = await api.call<AgentProfileRow[] | null>('agentProfiles.list'); profiles.value = Array.isArray(rows) ? rows : []; } catch { /* built-ins by name */ }
+    try { const rows = await (api.call('agentProfiles.list') as Promise<AgentProfileRow[] | null>); profiles.value = Array.isArray(rows) ? rows : []; } catch { /* built-ins by name */ }
   }
   return { profiles, defaultLabel, modelsOf, loadModels, loadProfiles };
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -18,15 +19,13 @@ public sealed partial class DiscoverStore
 
     private static List<CommandRow> ApiCommands(SqliteConnection c, SqliteTransaction? tx, long apiId)
     {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT path, summary, class, class_source, class_reason, first_seen_at, last_seen_at, gone, badge, origin, tag, method, route FROM api_commands WHERE api_id = $s ORDER BY path;";
-        cmd.Parameters.AddWithValue("$s", apiId);
+        using var cmd = c.Command(tx, "SELECT path, summary, class, class_source, class_reason, first_seen_at, last_seen_at, gone, badge, origin, tag, method, route FROM api_commands WHERE api_id = $s ORDER BY path;",
+            ("$s", apiId));
         using var r = cmd.ExecuteReader();
         var list = new List<CommandRow>();
         while (r.Read())
-            list.Add(new CommandRow(r.GetString(0), "", S(r, 1) ?? "", false, r.GetString(2), r.GetString(3), r.GetString(4), null, r.GetString(5), r.GetString(6),
-                r.GetInt64(7) == 1, null, false, S(r, 8), r.GetString(9), S(r, 10), S(r, 11), S(r, 12)));
+            list.Add(new CommandRow(r.GetString(0), "", r.StringOrNull(1) ?? "", false, r.GetString(2), r.GetString(3), r.GetString(4), null, r.GetString(5), r.GetString(6),
+                r.GetInt64(7) == 1, null, false, r.StringOrNull(8), r.GetString(9), r.StringOrNull(10), r.StringOrNull(11), r.StringOrNull(12)));
         return list;
     }
 
@@ -38,14 +37,9 @@ public sealed partial class DiscoverStore
 
     private static List<ChoiceRow> ApiChoices(SqliteConnection c, SqliteTransaction? tx, long apiId)
     {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT id, team_id, path, decision, rule_id FROM api_choices WHERE api_id = $s ORDER BY id;";
-        cmd.Parameters.AddWithValue("$s", apiId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<ChoiceRow>();
-        while (r.Read()) list.Add(new ChoiceRow(r.GetInt64(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetInt64(4)));
-        return list;
+        return c.Query(tx, "SELECT id, team_id, path, decision, rule_id FROM api_choices WHERE api_id = $s ORDER BY id;",
+            r => new ChoiceRow(r.GetInt64(0), r.LongOrNull(1), r.GetString(2), r.GetString(3), r.LongOrNull(4)),
+            ("$s", apiId));
     }
 
     /// <summary>
@@ -57,9 +51,9 @@ public sealed partial class DiscoverStore
         using var c = Open();
         using var tx = c.BeginTransaction();
         var now = Now();
-        var first = Convert.ToInt64(Scalar(c, tx, "SELECT discover_runs FROM apis WHERE id = $s;", ("$s", apiId)), CultureInfo.InvariantCulture) == 0;
+        var first = c.ScalarLong(tx, "SELECT discover_runs FROM apis WHERE id = $s;", ("$s", apiId)) == 0;
         var existing = ApiCommands(c, tx, apiId).ToDictionary(r => r.Path, StringComparer.Ordinal);
-        Run(c, tx, "UPDATE api_commands SET badge = NULL WHERE api_id = $s;", ("$s", apiId));
+        c.Exec(tx, "UPDATE api_commands SET badge = NULL WHERE api_id = $s;", ("$s", apiId));
         int added = 0, changed = 0, unchanged = 0, gone = 0;
         var dropped = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -76,7 +70,7 @@ public sealed partial class DiscoverStore
             ];
             if (!existing.TryGetValue(a.Id, out var old))
             {
-                Run(c, tx,
+                c.Exec(tx,
                     "INSERT INTO api_commands (api_id, path, summary, method, route, tag, params, class, class_source, class_reason, scopes, origin, first_seen_at, last_seen_at, gone, badge) " +
                     "VALUES ($s, $p, $sm, $m, $r, $t, $pa, $c, $cs, $cr, $sc, 'discovered', $now, $now, 0, $b);",
                     [.. Args(summary), ("$b", first ? null : "new")]);
@@ -84,7 +78,7 @@ public sealed partial class DiscoverStore
                 continue;
             }
             var isChange = (summary.Length > 0 && summary != old.Summary) || old.Class != cls.Class;
-            Run(c, tx,
+            c.Exec(tx,
                 "UPDATE api_commands SET summary = $sm, method = $m, route = $r, tag = $t, params = $pa, class = $c, class_source = $cs, class_reason = $cr, scopes = $sc, " +
                 "last_seen_at = $now, gone = 0, origin = 'discovered', badge = $b WHERE api_id = $s AND path = $p;",
                 [.. Args(summary.Length > 0 ? summary : old.Summary), ("$b", isChange ? "changed" : null)]);
@@ -93,14 +87,14 @@ public sealed partial class DiscoverStore
         }
         foreach (var old in existing.Values.Where(o => !seen.Contains(o.Path) && !o.Gone && o.Origin == RowOrigin.Discovered))
         {
-            Run(c, tx, "UPDATE api_commands SET gone = 1 WHERE api_id = $s AND path = $p;", ("$s", apiId), ("$p", old.Path));
+            c.Exec(tx, "UPDATE api_commands SET gone = 1 WHERE api_id = $s AND path = $p;", ("$s", apiId), ("$p", old.Path));
             gone++;
         }
         if (spec.Dropped > 0) dropped.Add($"{spec.Dropped} operations beyond the first {OpenApiReader.MaxActions} were left out");
         var auth = spec.Auth is null ? null : AuthJson(spec.Auth).ToJsonString();
         // auth is kept as it is once set, except that an OAuth 2 spec replaces a spec-read sign-in while nothing is signed in yet (no Connection):
         // a working sign-in is never switched silently, and one the person chose by hand is never replaced.
-        Run(c, tx, "UPDATE apis SET discover_runs = discover_runs + 1, title = COALESCE(title, $ti), updated_at = $now, " +
+        c.Exec(tx, "UPDATE apis SET discover_runs = discover_runs + 1, title = COALESCE(title, $ti), updated_at = $now, " +
                    "auth = CASE WHEN auth IS NULL OR ($oa = 1 AND connection_id IS NULL AND COALESCE(json_extract(auth, '$.chosen'), 0) = 0) THEN COALESCE($au, auth) ELSE auth END WHERE id = $s;",
             ("$s", apiId), ("$ti", spec.Title), ("$au", auth), ("$oa", spec.Auth?.Type == "oauth2" ? 1 : 0), ("$now", now));
         tx.Commit();
@@ -145,32 +139,24 @@ public sealed partial class DiscoverStore
     public IReadOnlyList<(long Id, long? TeamId, string Pattern, string Decision)> ApiRules(long apiId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, team_id, pattern, decision FROM api_rules WHERE api_id = $s ORDER BY id;";
-        cmd.Parameters.AddWithValue("$s", apiId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<(long, long?, string, string)>();
-        while (r.Read()) list.Add((r.GetInt64(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.GetString(2), r.GetString(3)));
-        return list;
+        return c.Query("SELECT id, team_id, pattern, decision FROM api_rules WHERE api_id = $s ORDER BY id;",
+            r => (r.GetInt64(0), r.LongOrNull(1), r.GetString(2), r.GetString(3)),
+            ("$s", apiId));
     }
 
     /// <summary>The API's id and state: how many times its spec was merged, who it is offered to and the last status line.</summary>
     public (long Id, int Runs, bool OfferedAll, IReadOnlyList<long> Teams, string? Status)? Api(string name)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, discover_runs, enabled_all, status FROM apis WHERE name = $n COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("$n", name);
+        using var cmd = c.Command("SELECT id, discover_runs, enabled_all, status FROM apis WHERE name = $n COLLATE NOCASE;", ("$n", name));
         using var r = cmd.ExecuteReader();
         if (!r.Read()) return null;
         var id = r.GetInt64(0);
         var runs = (int)r.GetInt64(1);
         var all = r.GetInt64(2) == 1;
-        var status = S(r, 3);
+        var status = r.StringOrNull(3);
         r.Close();
-        using var t = c.CreateCommand();
-        t.CommandText = "SELECT team_id FROM api_teams WHERE api_id = $s ORDER BY team_id;";
-        t.Parameters.AddWithValue("$s", id);
+        using var t = c.Command("SELECT team_id FROM api_teams WHERE api_id = $s ORDER BY team_id;", ("$s", id));
         using var tr = t.ExecuteReader();
         var teams = new List<long>();
         while (tr.Read()) teams.Add(tr.GetInt64(0));
@@ -181,19 +167,19 @@ public sealed partial class DiscoverStore
     public void SetApiChoice(SqliteConnection c, SqliteTransaction tx, long apiId, long? teamId, string action, string decision, string now, string? note = null)
     {
         var old = ApiChoices(c, tx, apiId).FirstOrDefault(ch => ch.TeamId == teamId && ch.Path == action);
-        if (old?.RuleId is { } oldRule) Run(c, tx, "DELETE FROM api_rules WHERE id = $id;", ("$id", oldRule));
-        Run(c, tx, "DELETE FROM api_rules WHERE api_id = $s AND team_id IS $t AND pattern = $p;", ("$s", apiId), ("$t", teamId), ("$p", action));
-        var ruleId = Convert.ToInt64(Scalar(c, tx,
+        if (old?.RuleId is { } oldRule) c.Exec(tx, "DELETE FROM api_rules WHERE id = $id;", ("$id", oldRule));
+        c.Exec(tx, "DELETE FROM api_rules WHERE api_id = $s AND team_id IS $t AND pattern = $p;", ("$s", apiId), ("$t", teamId), ("$p", action));
+        var ruleId = c.ScalarLong(tx,
             "INSERT INTO api_rules (api_id, team_id, pattern, decision, created_at) VALUES ($s, $t, $p, $d, $now) RETURNING id;",
-            ("$s", apiId), ("$t", teamId), ("$p", action), ("$d", decision), ("$now", now)), CultureInfo.InvariantCulture);
-        Run(c, tx, "DELETE FROM api_choices WHERE api_id = $s AND team_id IS $t AND path = $p;", ("$s", apiId), ("$t", teamId), ("$p", action));
-        Run(c, tx, "INSERT INTO api_choices (api_id, team_id, path, decision, rule_id, chosen_at, note) VALUES ($s, $t, $p, $d, $r, $now, $n);",
+            ("$s", apiId), ("$t", teamId), ("$p", action), ("$d", decision), ("$now", now));
+        c.Exec(tx, "DELETE FROM api_choices WHERE api_id = $s AND team_id IS $t AND path = $p;", ("$s", apiId), ("$t", teamId), ("$p", action));
+        c.Exec(tx, "INSERT INTO api_choices (api_id, team_id, path, decision, rule_id, chosen_at, note) VALUES ($s, $t, $p, $d, $r, $now, $n);",
             ("$s", apiId), ("$t", teamId), ("$p", action), ("$d", decision), ("$r", ruleId), ("$now", now), ("$n", note));
     }
 
     public void RemoveApiChoice(SqliteConnection c, SqliteTransaction tx, ChoiceRow choice)
     {
-        if (choice.RuleId is { } rule) Run(c, tx, "DELETE FROM api_rules WHERE id = $id;", ("$id", rule));
-        Run(c, tx, "DELETE FROM api_choices WHERE id = $id;", ("$id", choice.Id));
+        if (choice.RuleId is { } rule) c.Exec(tx, "DELETE FROM api_rules WHERE id = $id;", ("$id", rule));
+        c.Exec(tx, "DELETE FROM api_choices WHERE id = $id;", ("$id", choice.Id));
     }
 }

@@ -16,7 +16,7 @@ without the person's click.
 Core: `core/src/Yawble.Core/Integrations/FolderAsks.cs`, `core/src/Yawble.Core/Policy/PolicyStore.cs` (the team's
 folder list), migrations `0053_folder_asks.sql` and `0064_team_folders.sql`. TS shapes: `shell/src/shared/api.ts`
 (`FolderAsk`, `FolderAskChoice`, `FolderAskScope`, `FolderAnswer`, `TeamFolder`, `TeamFolders`, `Overview.folderAsks`,
-`FOLDER_ASKS`, `FOLDER_ANSWER`, `FOLDER_ASKS_CHANGED`; `folder.` is in `UI_METHOD_PREFIXES`).
+`FOLDER_ASKS`, `FOLDER_ANSWER`, `FOLDER_ASKS_CHANGED`; the `folder.` methods are in `shell/src/shared/methods.ts`).
 
 ## The bus tool: request_folder
 

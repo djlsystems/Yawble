@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Goal, GoalsListAnswer, GoalTotals, YawbleApi } from '../../src/shared/api';
@@ -149,7 +150,7 @@ describe('the Goals page', () => {
   it('a fold-down whose list was cut says so and links to the full list', async () => {
     const many = paneRow({ id: 21, title: 'One of many', goal: { id: 1, name: 'Payments v2' } });
     const core = goalsCore([goal(1, 'Payments v2', { total: 900, deliverables: [21] })], { rows: [many] });
-    const call = core.api.call.bind(core.api);
+    const call = asLoose(core.api.call.bind(core.api));
     (core.api as any).call = async (m: string, p: any) => (m === 'deliverables.list' ? { ...(await call(m, p) as object), truncated: true } : call(m, p));
     const w = await page(core);
     await w.get('[data-test=goal-row] [data-test=goal-fold]').trigger('click');

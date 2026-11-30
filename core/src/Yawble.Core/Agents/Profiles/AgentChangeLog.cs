@@ -1,6 +1,7 @@
 ﻿using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Provenance;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Agents.Profiles;
 
@@ -86,24 +87,22 @@ public sealed class AgentChangeLog(string connectionString, TimeProvider? clock 
         var who = actor ?? Actor.Current ?? new Actor(Actor.Host, null);
         var at = _clock.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = """
+        var id = c.ScalarLong("""
             INSERT INTO agent_changes (at, kind, subject, from_agent, to_agent, from_model, to_model, effective_model, actor_via, actor_user, how, detail)
             VALUES ($at, $kind, $subject, $fa, $ta, $fm, $tm, $eff, $via, $user, $how, $detail) RETURNING id;
-            """;
-        cmd.Parameters.AddWithValue("$at", at);
-        cmd.Parameters.AddWithValue("$kind", kind);
-        cmd.Parameters.AddWithValue("$subject", subject);
-        cmd.Parameters.AddWithValue("$fa", (object?)fromAgent ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$ta", (object?)toAgent ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$fm", (object?)fromModel ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$tm", (object?)toModel ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$eff", effective);
-        cmd.Parameters.AddWithValue("$via", who.Via);
-        cmd.Parameters.AddWithValue("$user", (object?)who.User ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$how", how);
-        cmd.Parameters.AddWithValue("$detail", (object?)detail ?? DBNull.Value);
-        var id = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+            """,
+            ("$at", at),
+            ("$kind", kind),
+            ("$subject", subject),
+            ("$fa", fromAgent),
+            ("$ta", toAgent),
+            ("$fm", fromModel),
+            ("$tm", toModel),
+            ("$eff", effective),
+            ("$via", who.Via),
+            ("$user", who.User),
+            ("$how", how),
+            ("$detail", detail));
         return new AgentChange(id, at, kind, subject, fromAgent, toAgent, fromModel, toModel, effective, who.Via, who.User, how, detail);
     }
 
@@ -125,16 +124,14 @@ public sealed class AgentChangeLog(string connectionString, TimeProvider? clock 
     public IReadOnlyList<AgentChange> HistoryOfAgent(string agent, int limit = 200) =>
         Query("(subject = $s OR from_agent = $a COLLATE NOCASE OR to_agent = $a COLLATE NOCASE)", limit, ("$s", AgentSubject(agent)), ("$a", agent));
 
-    private IReadOnlyList<AgentChange> Query(string where, int limit, params (string, object)[] args)
+    private IReadOnlyList<AgentChange> Query(string where, int limit, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT {Columns} FROM agent_changes WHERE {where} ORDER BY id DESC LIMIT $limit;";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        using var cmd = c.Command($"SELECT {Columns} FROM agent_changes WHERE {where} ORDER BY id DESC LIMIT $limit;", args);
         cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 5000));
         using var r = cmd.ExecuteReader();
         var list = new List<AgentChange>();
-        string? S(int i) => r.IsDBNull(i) ? null : r.GetString(i);
+        string? S(int i) => r.StringOrNull(i);
         while (r.Read())
             list.Add(new AgentChange(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), S(4), S(5), S(6), S(7), r.GetString(8),
                 r.GetString(9), S(10), r.GetString(11), S(12)));

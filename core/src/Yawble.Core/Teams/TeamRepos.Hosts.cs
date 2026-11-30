@@ -1,3 +1,5 @@
+using Yawble.Core.Storage;
+
 namespace Yawble.Core.Teams;
 
 /// <summary>
@@ -14,23 +16,18 @@ public sealed partial class TeamRepos
     public RepoHostSetting? HostSettingOf(long teamId, string? repo)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT provider, link_pattern FROM team_repo_hosts WHERE team_id = $t AND repo = $r COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        cmd.Parameters.AddWithValue("$r", HostKey(repo));
+        using var cmd = c.Command("SELECT provider, link_pattern FROM team_repo_hosts WHERE team_id = $t AND repo = $r COLLATE NOCASE;",
+            ("$t", teamId), ("$r", HostKey(repo)));
         using var r = cmd.ExecuteReader();
         if (!r.Read()) return null;
-        return new RepoHostSetting(r.IsDBNull(0) ? null : RepoProviders.FromWire(r.GetString(0)), r.IsDBNull(1) ? null : r.GetString(1));
+        return new RepoHostSetting(r.IsDBNull(0) ? null : RepoProviders.FromWire(r.GetString(0)), r.StringOrNull(1));
     }
 
     /// <summary>The override by team name (the Concierge's read tools know the team by name).</summary>
     public RepoHostSetting? HostSettingOf(string teamName, string? repo)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id FROM teams WHERE name = $n COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("$n", teamName);
-        return cmd.ExecuteScalar() is long id ? HostSettingOf(id, repo) : null;
+        return c.Scalar("SELECT id FROM teams WHERE name = $n COLLATE NOCASE;", ("$n", teamName)) is long id ? HostSettingOf(id, repo) : null;
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Ipc;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -156,8 +157,8 @@ public sealed partial class IntegrationService
         var list = new List<WatchRow>();
         while (r.Read())
             list.Add(new WatchRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), JsonSerializer.Deserialize<List<string>>(r.GetString(4)) ?? [],
-                r.GetString(5), r.GetString(6), r.GetInt32(7), r.GetInt64(8) == 1, S(r, 9),
-                S(r, 10) is { } n ? DateTimeOffset.Parse(n, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null, S(r, 11), S(r, 12)));
+                r.GetString(5), r.GetString(6), r.GetInt32(7), r.GetInt64(8) == 1, r.StringOrNull(9),
+                r.StringOrNull(10) is { } n ? DateTimeOffset.Parse(n, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null, r.StringOrNull(11), r.StringOrNull(12)));
         return list;
     }
 

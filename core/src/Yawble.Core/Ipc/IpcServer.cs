@@ -202,7 +202,7 @@ public sealed class IpcServer : IAsyncDisposable
                     // the window closed a sign-in: the check runs in the background (its reply comes back on this very connection), so return at once
                     if (bridge is null)
                         response = Error(id, "forbidden", "not the bridge");
-                    else if (parameters?["connectionId"] is JsonValue cv && Ui.UiRpc.WholeNumber(cv, out var signedInId))
+                    else if (parameters?["connectionId"] is JsonValue cv && RpcArgs.WholeNumber(cv, out var signedInId))
                     {
                         _signedIn?.Invoke(signedInId);
                         response = Ok(id, new JsonObject { ["ok"] = true });

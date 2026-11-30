@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
 import type { RoleRow, YawbleApi } from '../../../shared/api';
-import { errorText } from '../api';
+import { callByName, errorText } from '../api';
 import type { useAgentModels } from '../agentModels';
 import { readOnly, vChange } from '../remoteAccess';
 import AgentModelPicker from './AgentModelPicker.vue';
@@ -29,11 +29,11 @@ function open(r: RoleRow | null) {
 function agentChanged() { draft.model = ''; void props.models.loadModels(draft.agent); }
 const nameOk = () => /^\S+$/.test(draft.name.trim());
 
-async function run(method: string, params: Record<string, unknown>) {
+async function run(method: 'roles.save' | 'roles.remove', params: Record<string, unknown>) {
   if (busy.value || readOnly.value) return false;
   busy.value = true;
   error.value = null;
-  try { await props.api.call(method, params); emit('changed'); return true; } catch (e) { error.value = errorText(e); return false; } finally { busy.value = false; }
+  try { await callByName(props.api, method, params); emit('changed'); return true; } catch (e) { error.value = errorText(e); return false; } finally { busy.value = false; }
 }
 async function save() {
   const e = editing.value;
