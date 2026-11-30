@@ -1,0 +1,217 @@
+using Microsoft.Data.Sqlite;
+using Yawble.Core.Bus;
+using Yawble.Core.Connections;
+using Yawble.Core.Credentials;
+using Yawble.Core.Hosting;
+using Yawble.Core.Logs;
+using Yawble.Core.Provenance;
+using Yawble.Core.Storage;
+using Yawble.Core.Tests.Agents;
+using Yawble.Core.Tests.Bus;
+using Xunit;
+
+namespace Yawble.Core.Tests.Hosting;
+
+/// <summary>
+/// The core's services composed in this process over a temp data folder, as Program.cs has them composed: no agent CLI is
+/// installed (a fake detector), the launcher is off (no install folder), the credentials are the data folder's own file,
+/// git is not put on PATH and the periodic health check does not run.
+/// </summary>
+public class CoreServicesTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>A composed core over its own temp folder. <paramref name="appRoot"/>: the data folder is &lt;temp&gt;/data, so the teams have repositories.</summary>
+    private sealed class Composed(string root, CoreHost host, List<string> lines) : IAsyncDisposable
+    {
+        public CoreHost Host => host;
+        public CoreServices Core { get; private set; } = null!;
+
+        public IReadOnlyList<string> Lines
+        {
+            get { lock (lines) return [.. lines]; }
+        }
+
+        public static async Task<Composed> StartAsync(bool appRoot = true, Func<string, string?>? env = null)
+        {
+            var root = Directory.CreateTempSubdirectory("yawble-core-").FullName;
+            var dataDir = Path.Combine(root, appRoot ? "data" : "elsewhere");
+            Directory.CreateDirectory(dataDir);
+            var dbPath = CoreHost.DatabasePath(dataDir);
+            TemplateDb.CopyTo(dbPath);
+            var lines = new List<string>();
+            void Log(string line)
+            {
+                lock (lines) lines.Add(line);
+            }
+            var connections = new Late<ConnectionService>("BackupService's Connections", "BindConnectionsToBackups");
+            var backups = new BackupService(dataDir,
+                connections: () => connections.OrNull is { } service
+                    ? BackupConnections.FromService(service)
+                    : BackupConnections.FromDatabase($"Data Source={dbPath};Pooling=False"),
+                log: Log);
+            var composed = new Composed(root, new CoreHost
+            {
+                DataDir = dataDir,
+                AppliedMigrations = SchemaMigrator.Migrate($"Data Source={dbPath}", backups.BeforeMigration),
+                Backups = backups,
+                ConnectionsForBackups = connections,
+                Diagnostics = new DiagnosticLog(dataDir, "core"),
+                Clis = new FakeCliDetector(),
+                HostChecks = [],
+                Log = Log,
+                Env = env ?? (_ => null),
+                EnsureGitOnPath = () => { },
+                CredentialsWithoutLauncher = CredentialService.FileFallback,
+                PeriodicDoctor = false,
+            }, lines);
+            try
+            {
+                composed.Core = await CoreServices.ComposeAsync(composed.Host);
+            }
+            catch
+            {
+                await composed.DisposeAsync();
+                throw;
+            }
+            return composed;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Core is not null) await Core.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            try { TestFiles.DeleteTree(root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public async Task TheCoreComposesOverAnEmptyDataFolder_WithEveryRequiredMemberSet()
+    {
+        await using var composed = await Composed.StartAsync();
+        var core = composed.Core;
+
+        var wiring = core.Wiring();
+        Assert.Empty(wiring.Missing);
+        wiring.Verify();
+        // With team repositories every member is required but the gateway's (the launcher is off here) and the two the
+        // process sets after the composition.
+        Assert.Equal(["LaunchWiring.HostRefusals", "CompanionRpc's host", "BackupService.RestartRequested"], wiring.Entries.Where(e => !e.Required).Select(e => e.Member));
+        Assert.All(wiring.Entries.Where(e => e.Required), e => Assert.True(e.IsSet, e.Member));
+        Assert.All(wiring.Entries.Where(e => !e.Required), e => Assert.False(string.IsNullOrEmpty(e.AbsentWhen), e.Member));
+
+        // The services are each other's: the bus's tools reach the composed Board, integrations and asks.
+        Assert.NotNull(core.Bus.Repos);
+        Assert.Same(core.Board, core.Bus.Board);
+        Assert.Same(core.Integrations, core.Bus.Integrations);
+        Assert.Same(core.NetworkAsks, core.Bus.NetworkAsks);
+        Assert.Same(core.ToolAsks, core.Bus.ToolAsks);
+        Assert.Same(core.FolderAsks, core.Bus.FolderAsks);
+        Assert.Same(core.ScriptRunner, core.Bus.ScriptMembers);
+        Assert.Same(core.ScriptTools, core.Bus.Scripts);
+        Assert.Same(core.AgentResolver, core.Bus.AgentResolver);
+        Assert.Same(core.AgentResolver, core.Concierge.AgentResolver);
+        Assert.Same(core.AgentChangeLog, core.Bus.AgentChanges);
+        Assert.Same(core.Approvals, core.Concierge.Approvals);
+        Assert.NotNull(core.Concierge.Actions);
+        Assert.NotNull(core.Integrations.HostTasks);
+        Assert.Same(core.Connections, composed.Host.ConnectionsForBackups.OrNull);
+        Assert.NotNull(composed.Host.Diagnostics.Tail);
+        // No install folder: the launcher is off, and says so once.
+        Assert.Null(core.Launch.Launcher);
+        Assert.Contains(composed.Lines, l => l.StartsWith("launch: the sandbox launcher is off:", StringComparison.Ordinal));
+
+        // The dispatcher answers as the window's: the version, and a team made through the bus is read back through the window's operations.
+        var info = await core.Dispatcher.DispatchAsAsync(Actor.Window, "core.getInfo", null, Ct);
+        Assert.Equal(CoreInfo.Version, info!["version"]!.GetValue<string>());
+        await core.Bus.CreateTeamAsync("Photos", ct: Ct);
+        Assert.Contains(await core.Bus.TeamsAsync(Ct), t => t.Name == "Photos");
+        // The Concierge's route reaches the Board, made after the Concierge.
+        Assert.NotNull(await core.ConciergeRoute("backlog.list", null, Ct));
+    }
+
+    [Fact]
+    public async Task WithoutAnAppRoot_TheMembersThatNeedTeamRepositoriesAreOptional()
+    {
+        await using var composed = await Composed.StartAsync(appRoot: false);
+        var core = composed.Core;
+
+        Assert.Null(core.Bus.Repos);
+        var wiring = core.Wiring();
+        wiring.Verify();
+        var optional = wiring.Entries.Where(e => !e.Required).ToDictionary(e => e.Member);
+        foreach (var member in new[]
+        {
+            "ScriptRunner.Repos", "IntegrationService.HostTasks", "HostTaskService.ShimDir", "HostTaskService.RepoNamesOf", "HostTaskService.TeamFoldersOf",
+            "HostTaskService.CloudMayDefine", "HostTaskStore.AsksChanged", "TeamRepos.SyncNotesChanged", "ConciergeService.Actions", "ConciergeActions.HostTasks",
+            "ConciergeActions.Approvals", "LaunchWiring.HostRefusals",
+        })
+        {
+            Assert.True(optional.ContainsKey(member), member);
+            Assert.False(optional[member].IsSet, member);
+        }
+        Assert.Null(core.Integrations.HostTasks);
+        Assert.Null(core.Concierge.Actions);
+    }
+
+    [Fact]
+    public async Task ARequiredMemberLeftUnset_StopsTheCheckWithItsNameAndWhoSetsIt()
+    {
+        await using var composed = await Composed.StartAsync();
+        var core = composed.Core;
+
+        core.Bus.Board = null;
+        core.Window.Dispatch = null;
+
+        var e = Assert.Throws<CoreWiringException>(() => core.Wiring().Verify());
+        Assert.Equal(
+            ["BusEngine.Board is not set (BindBoardToBus sets it)", "UiRpc.Dispatch is not set (BindDispatcherToWindow sets it)"],
+            e.Missing);
+        Assert.Equal(
+            "The core's services are not wired completely: BusEngine.Board is not set (BindBoardToBus sets it); " +
+            "UiRpc.Dispatch is not set (BindDispatcherToWindow sets it).",
+            e.Message);
+    }
+
+    [Fact]
+    public async Task TheFakePtyRunnerOfTheUiTests_ComposesToo()
+    {
+        await using var composed = await Composed.StartAsync(env: name => name == BusHost.RunnerVariable ? "fake-pty" : null);
+
+        composed.Core.Wiring().Verify();
+    }
+
+    [Fact]
+    public async Task DisposingGivesTheServicesBack_TheLastMadeFirst()
+    {
+        await using var composed = await Composed.StartAsync();
+
+        Assert.Equal(
+            [
+                "OrgSummaryService", "CodeBrowserService", "ConciergeApprovals", "CompanionService", "IntegrationService", "CloudLink",
+                "GrokKeeper", "BusEngine", "RunTerminalBridge", "LaunchWiring", "ChangeEvents",
+            ],
+            composed.Core.DisposalOrder);
+
+        await composed.Core.DisposeAsync();
+        Assert.Empty(composed.Core.DisposalOrder);
+        await composed.Core.DisposeAsync(); // a second time does nothing
+    }
+
+    [Fact]
+    public async Task TheCompanionStatus_AnswersFromTheHostTheProcessOpened()
+    {
+        await using var composed = await Composed.StartAsync();
+        var core = composed.Core;
+        async Task<string> ReasonAsync() =>
+            (await core.Dispatcher.DispatchAsAsync(Actor.Window, "companion.status", null, Ct))!.ToJsonString();
+
+        Assert.Contains("yawble-companion is still starting", await ReasonAsync());
+
+        var off = Yawble.Core.Companion.CompanionHost.Off(_ => null, core.CompanionBinary, "yawble-companion is off for this launch (--no-control)");
+        Assert.Same(off, core.BindCompanionHost(off));
+
+        Assert.Contains("yawble-companion is off for this launch (--no-control)", await ReasonAsync());
+        Assert.Contains(core.Wiring().Entries, e => e.Member == "CompanionRpc's host" && e.IsSet);
+    }
+}

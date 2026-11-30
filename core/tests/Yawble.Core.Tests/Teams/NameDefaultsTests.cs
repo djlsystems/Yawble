@@ -517,7 +517,7 @@ public class NameDefaultsTests
 
     private static ConciergeService Concierge(TempDb db, BusEngine bus, Func<LaunchRequest, CancellationToken, Task<LaunchOutcome>> launch, RunRegistry registry) =>
         new(new ConciergeStore(db.ConnectionString), bus, launch, registry, new AppEvents(),
-            (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("codex"));
+            (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("codex"), agentResolver: null);
 
     [Fact]
     public async Task ConciergeDefaults_SavedAgentStartsNewConversations_WhileItResolves()
@@ -547,7 +547,7 @@ public class NameDefaultsTests
         var launches = new List<LaunchRequest>();
         var service = new ConciergeService(new ConciergeStore(db.ConnectionString), bus,
             (r, _) => { lock (launches) launches.Add(r); return Task.FromResult(new LaunchOutcome("", RunEnd.StartFailed, "fake: no agent runs here", null, [])); },
-            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("codex"));
+            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("codex"), agentResolver: null);
 
         var first = (await service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "hello" }, Ct))!["id"]!.GetValue<string>();
         async Task<JsonNode> Get(string id) => (await service.DispatchAsync("concierge.get", new JsonObject { ["id"] = id }, Ct))!;

@@ -73,7 +73,7 @@ public class AgentTestSessionTests
         using var bridge = new RunTerminalBridge(kit.Registry, hub, (t, m) => members.Find(t, m)?.Id, AgentTestSessions.ChannelFor);
         kit.Backend.Stdout = "claude> ";
         kit.Backend.Script = (_, _) => Task.CompletedTask; // runs until stopped
-        var tests = new AgentTestSessions(kit.Launcher, null, hub, kit.Clis); // the launcher's own detector, as in Program.cs
+        var tests = new AgentTestSessions(kit.Launcher, null, hub, kit.Clis); // the launcher's own detector, as in Hosting/CoreServices.cs
         var channel = AgentTestSessions.Channel("claude");
 
         var started = await tests.StartAsync("claude", diagnostic: true, Ct);
@@ -88,7 +88,7 @@ public class AgentTestSessionTests
         Assert.Contains("_agent-test", request["process"]!["cwd"]!.GetValue<string>());
         var argv = request["process"]!["commandLine"]?.ToJsonString() ?? request["process"]!.ToJsonString();
         Assert.Contains("Yawble agent test", argv);
-        // The Test runs the launcher's detection of the install (the same detector as the dialog in Program.cs):
+        // The Test runs the launcher's detection of the install (the same detector as the dialog in Hosting/CoreServices.cs):
         // its program, its folders read-only, its config folders never granted.
         var installed = (await kit.Clis.DetectAllAsync(Ct)).Single(c => c.CliId == "claude");
         Assert.Contains(HostPathCanonicalizer.Canonicalize(installed.ExecutablePath!).Replace("\\", "\\\\"), argv);

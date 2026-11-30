@@ -42,7 +42,7 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         _store.Create(Conversation, "Release", "claude", _f.TeamId);
         _store.Create(Other, "Something else", "claude", _f.TeamId);
         _service = new ConciergeService(_store, _bus, (_, _) => throw new InvalidOperationException("no turn runs here"),
-            new Yawble.Core.Launch.RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("claude"));
+            new Yawble.Core.Launch.RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("claude"), agentResolver: null);
         _hostTasks = new ConciergeHostTasks(new HostTaskRpc(_f.Svc, _ => ["main"]));
     }
 

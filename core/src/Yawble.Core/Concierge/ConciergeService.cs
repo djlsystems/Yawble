@@ -35,8 +35,8 @@ public sealed class ConciergeService
     /// <summary>The action tools, set by the app once the Board and repositories exist.</summary>
     public ConciergeActions? Actions { get; set; }
 
-    /// <summary>Resolves a conversation's agent: a built-in's id or a custom agent's name (set by the app; null = built-ins only).</summary>
-    public Agents.Profiles.IAgentResolver? AgentResolver { get; set; }
+    /// <summary>Resolves a conversation's agent: a built-in's id or a custom agent's name (null = built-ins only).</summary>
+    public Agents.Profiles.IAgentResolver? AgentResolver { get; }
 
     private readonly ConciergeStore _store;
     private readonly BusEngine _bus;
@@ -92,7 +92,8 @@ public sealed class ConciergeService
 
     public ConciergeService(ConciergeStore store, BusEngine bus, Func<LaunchRequest, CancellationToken, Task<LaunchOutcome>> launch,
         RunRegistry registry, Ui.AppEvents events, Func<string, JsonObject?, CancellationToken, Task<JsonNode?>> ui,
-        Func<CancellationToken, Task<string>> defaultCli, TimeProvider? clock = null, TimeSpan? followUpAfter = null)
+        Func<CancellationToken, Task<string>> defaultCli, Agents.Profiles.IAgentResolver? agentResolver,
+        TimeProvider? clock = null, TimeSpan? followUpAfter = null)
     {
         _store = store;
         _bus = bus;
@@ -101,6 +102,7 @@ public sealed class ConciergeService
         _events = events;
         _ui = ui;
         _defaultCli = defaultCli;
+        AgentResolver = agentResolver;
         _clock = clock ?? TimeProvider.System;
         _watcher = new ConciergeWatcher(store, bus, _clock);
         _followUpAfter = followUpAfter ?? TimeSpan.FromSeconds(5);
