@@ -94,7 +94,7 @@ public static class RemoteAccess
             "terminal.banner",
             "skills.list",
             // A team skill's versions and Team settings' "Lessons" line (Restore, skills.restore, is a change).
-            "skills.versions", "teams.lessons",
+            "skills.versions", "teams.lessons", "skills.conciergeLessons",
             "triggers.list", "triggers.preview",
             "git.status", "git.check", "git.tidyPlan",
             // The web address of a commit, branch, file, compare or pull request (reads only).

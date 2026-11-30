@@ -73,7 +73,10 @@ public static class ConciergePrompt
           done, and what was kept and why (working branches are the members' own, in use; own-work and origin-only ones
           need the person's look; scratch ones are the members' to delete in their clones).
         - Keep your notes current with notes_write after you dispatch work, after a decision, or when you learn a
-          preference: they are your memory across conversations.
+          preference: they are your memory across conversations. Notes say where things stand and what the person
+          prefers. What you should do differently next time is a lesson, kept apart (concierge_retros_write, in a
+          retrospective: skills_get concierge-retrospective); when the person tells you a lesson, keep it at once.
+          Read the lessons under a heading that fits before you start that kind of work for any team.
         - Reply in short, plain markdown. Say what you did (e.g. "Told the payments Manager to ...") and what happens next.
         - You run in a sandbox with no access to the teams' files; your tools are how you see and act.
 
@@ -128,6 +131,14 @@ public static class ConciergePrompt
         instead; the person asks for it in their next message.
         """;
 
+    public const string RetroAsk = """
+        No message from the person this time: the plan you carried out in this chat came to its end, and something in
+        it cost time (a program that failed, a request refused or changed). Do its retrospective now: load
+        skills_get concierge-retrospective and follow it. Keep at most 3 lessons with concierge_retros_write, or none.
+        End with one or two sentences to the person: what you kept, or that nothing was worth keeping. In this turn
+        you cannot act: every tool that changes something for a team is refused.
+        """;
+
     public const string CarryOnAsk = """
         No message from the person this time: a program you asked for in this chat came to its end, or could not run,
         or the person answered a request for approval you made (the newest **Update** lines above). After an approved
@@ -160,7 +171,7 @@ public static class ConciergePrompt
     /// <param name="pending">This conversation's lists waiting for the person's yes (a turn does not keep earlier turns' tool answers).</param>
     public static string Build(string teams, string? focusTeam, string notes, IReadOnlyList<ConciergeMessageRow> history, DateTimeOffset now,
         bool review = false, IReadOnlyList<ConfirmationBook.PendingConfirmation>? pending = null, bool carriesOn = false,
-        IReadOnlyList<(string Id, string Tool, string Plan)>? waiting = null)
+        IReadOnlyList<(string Id, string Tool, string Plan)>? waiting = null, string? lessons = null, bool retro = false)
     {
         var sb = new StringBuilder();
         sb.AppendLine(Role.Trim());
@@ -178,6 +189,13 @@ public static class ConciergePrompt
         sb.AppendLine(string.IsNullOrWhiteSpace(notes) ? "(none yet)" : Clip(notes.Trim(), NotesChars));
         if (notes.Length > NotesChars) sb.AppendLine("(the rest: notes_read)");
         sb.AppendLine();
+        if (!string.IsNullOrWhiteSpace(lessons))
+        {
+            sb.AppendLine($"## {Skills.ConciergeRetros.PromptHeading}");
+            sb.AppendLine("Kept by your retrospectives (concierge_retros_write); the person may edit them. Act on them where they apply:");
+            sb.AppendLine(Clip(lessons.Trim(), Skills.ConciergeRetros.MaxChars));
+            sb.AppendLine();
+        }
         if (waiting is { Count: > 0 })
         {
             // A list with a request in the window is told here once, never also as a pending confirmation with its token.
@@ -218,7 +236,7 @@ public static class ConciergePrompt
         var latest = review ? null : turns.LastOrDefault(m => m.Role == "user");
         if (latest is not null) turns.Remove(latest);
         var ending = review
-            ? "## What to do now\n" + (carriesOn ? CarryOnAsk : ReviewAsk).Trim()
+            ? "## What to do now\n" + (retro ? RetroAsk : carriesOn ? CarryOnAsk : ReviewAsk).Trim()
             : "## The person now says\n" + Clip(latest?.Text.Trim() ?? "", NewMessageChars);
         // What the conversation may take: the rest of the prompt comes first, and a little is kept for the heading and blank lines.
         var room = Math.Clamp(MaxChars - sb.Length - ending.Length - 200, 0, HistoryChars);

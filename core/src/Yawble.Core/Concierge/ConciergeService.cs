@@ -55,6 +55,13 @@ public sealed class ConciergeService
     private readonly ConcurrentDictionary<string, byte> _carryOn = new();
     /// <summary>How many turns in a row each conversation carried on since the person last wrote there.</summary>
     private readonly ConcurrentDictionary<string, int> _carriedOn = new();
+    /// <summary>
+    /// The chats where something cost time since their last retrospective (a program failed or could not run, an
+    /// approved action failed or its list moved on), and whether the newest result there was a success.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, bool> _eventful = new();
+    /// <summary>The chats whose plan came to its end after something cost time: their next turn without a message is the retrospective.</summary>
+    private readonly ConcurrentDictionary<string, byte> _retroDue = new();
     /// <summary>After this many turns in a row without a message from the person, a result is only posted: the person writes to go on.</summary>
     public const int MaxCarryOnTurns = 8;
     /// <summary>Whether each conversation's latest message from the person came through the Cloud Link: its review turns keep that scope.</summary>
@@ -324,7 +331,11 @@ public sealed class ConciergeService
                 _store.AddMessage(id, "user", text);
                 _store.MarkRead(id);
                 _carriedOn.TryRemove(id, out _);
+                // The person goes on with the plan: its retrospective waits for its end (what cost time is still remembered).
+                if (_retroDue.TryRemove(id, out _)) _eventful[id] = true;
             }
+            // A plan's end after something cost time: this turn looks back on it (a result that arrived meanwhile comes first).
+            var retro = text is null && !carriesOn && _retroDue.TryRemove(id, out _);
             var focus = await TeamNameAsync(conversation.TeamId, ct);
             // Who started this turn decides what its tools may do: only a message from the app's window on this computer is
             // local; anything else (the Cloud Link, or a caller not known) keeps to what a remote viewer may do, and so do
@@ -338,11 +349,13 @@ public sealed class ConciergeService
             carriesOn = carriesOn && !remote && _carriedOn.AddOrUpdate(id, 1, (_, n) => n + 1) <= MaxCarryOnTurns;
             var scope = new ConciergeTurn(id, byPerson, remote, carriesOn);
             var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
+            var lessons = new Skills.SkillCatalog(_store.ConnectionString).ConciergeRetrosNow();
+            tools.LessonsSeen = lessons.Version;
             var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, _store.Notes(), _store.Messages(id), _clock.GetLocalNow(),
                 review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn,
-                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList());
+                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro);
             Publish(TurnJson(turn, "running", null));
-            _ = Task.Run(() => RunTurnAsync(turn, prompt, tools));
+            _ = Task.Run(() => RunTurnAsync(turn, prompt, tools, carriesOn));
         }
         catch
         {
@@ -464,6 +477,8 @@ public sealed class ConciergeService
             ["message"] = MessageJson(_store.Message(id)!),
             ["unread"] = _store.Get(conversationId)?.Unread ?? 0,
         });
+        if (entry.State is ConciergeApprovals.State.Failed or ConciergeApprovals.State.Changed) _eventful[conversationId] = false;
+        else if (entry.State == ConciergeApprovals.State.Done && _eventful.ContainsKey(conversationId)) _eventful[conversationId] = true;
         if (entry.State is ConciergeApprovals.State.Done or ConciergeApprovals.State.Failed)
         {
             _carryOn[conversationId] = 0;
@@ -499,6 +514,9 @@ public sealed class ConciergeService
             ["message"] = MessageJson(_store.Message(id)!),
             ["unread"] = _store.Get(conversationId)?.Unread ?? 0,
         });
+        // A result that is not a success cost time; a success after one is where a plan may end (the newest result decides).
+        if (kind != "done") _eventful[conversationId] = false;
+        else if (_eventful.ContainsKey(conversationId)) _eventful[conversationId] = true;
         if (!wake.Declined)
         {
             _carryOn[conversationId] = 0;
@@ -545,7 +563,14 @@ public sealed class ConciergeService
     private static long WatchId(RpcArgs p) =>
         p["watchId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : throw new RpcException("bad_params", "watchId is required");
 
-    private async Task RunTurnAsync(Turn turn, string prompt, ConciergeTools tools)
+    /// <summary>
+    /// Whether a turn that carried on was the end of a plan worth looking back on: it asked for no further program, the
+    /// newest result was a success, and something cost time on the way. Asked once: what cost time is then forgotten.
+    /// </summary>
+    private bool PlanEndedEventfully(string conversationId, ConciergeTools tools) =>
+        !tools.AskedForProgram && _eventful.TryGetValue(conversationId, out var endedWell) && endedWell && _eventful.TryRemove(conversationId, out _);
+
+    private async Task RunTurnAsync(Turn turn, string prompt, ConciergeTools tools, bool carriesOn = false)
     {
         var agent = AgentResolver.Resolve(turn.Cli);
         var member = new LaunchMember(0, Team, MemberOf(turn.ConversationId), agent.Cli, Agent: agent.RecordedAgent, Custom: agent.Argv, AgentModel: agent.Custom ? agent.DefaultModel : null);
@@ -581,6 +606,11 @@ public sealed class ConciergeService
         {
             _turns.TryRemove(turn.ConversationId, out _);
             Publish(TurnJson(turn, state, error, text));
+        }
+        if (carriesOn && state != "stopped" && PlanEndedEventfully(turn.ConversationId, tools))
+        {
+            _retroDue[turn.ConversationId] = 0;
+            _followUps[turn.ConversationId] = _clock.GetUtcNow() + _followUpAfter;
         }
     }
 
@@ -645,6 +675,8 @@ public sealed class ConciergeService
         _followUps.TryRemove(id, out _);
         _carryOn.TryRemove(id, out _);
         _carriedOn.TryRemove(id, out _);
+        _eventful.TryRemove(id, out _);
+        _retroDue.TryRemove(id, out _);
         Approvals?.Forget(id);
         _remote.TryRemove(id, out _);
         return _store.Delete(id);

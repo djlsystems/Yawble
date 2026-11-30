@@ -121,7 +121,7 @@ public sealed partial class SkillCatalog(string connectionString)
         }
         c.Exec(tx, "INSERT INTO skills (name, description, roles, body, team_id, updated_at) VALUES ($n, $d, $r, $b, $t, $u);",
             ("$n", n), ("$d", d), ("$r", string.Join(' ', r)), ("$b", b), ("$t", teamId), ("$u", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)));
-        if (teamId is { } team && n == TeamRetros.Name) AddVersion(c, tx, team, n, b, stamp);
+        if (ConciergeRetros.IsVersioned(n, teamId)) AddVersion(c, tx, teamId, n, b, stamp);
         tx.Commit();
         return (teamId is null ? Custom(null) : Custom(teamId)).Single(s => s.Name == n);
     }
@@ -136,7 +136,7 @@ public sealed partial class SkillCatalog(string connectionString)
     public static string CheckName(string name)
     {
         var n = (name ?? "").Trim();
-        if (n == TeamRetros.Name) return n; // The one name with an underscore, the team's lessons
+        if (n is TeamRetros.Name or ConciergeRetros.Name) return n; // The names with an underscore: a team's lessons, the Concierge's
         if (n.Length is 0 or > 64 || !n.All(ch => ch is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-') || n.StartsWith('-') || n.EndsWith('-'))
             throw new ArgumentException("a skill name is 1-64 lower-case letters, digits and hyphens, e.g. 'release-notes'");
         return n;

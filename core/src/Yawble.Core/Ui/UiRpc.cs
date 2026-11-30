@@ -199,8 +199,10 @@ public sealed class UiRpc(
                     (p["roles"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? ""), p.Str("body"),
                     p["teamId"] is JsonValue t && t.TryGetValue<long>(out var team) ? team : null)),
                 "skills.delete" => new JsonObject { ["deleted"] = Catalog().Delete(p.Long("id")) },
-                // A team skill's kept versions (team_retros: the Manager's retros and the person's edits), newest first; Restore.
-                "skills.versions" => S(Catalog().Versions(p.Long("teamId"), p.Str("name"))),
+                // A versioned skill's kept versions, newest first (a team's team_retros: the Manager's retros and the person's
+                // edits; without a team, the Concierge's concierge_retros); Restore.
+                "skills.versions" => S(Catalog().Versions(p.OptLong("teamId"), p.Str("name"))),
+                "skills.conciergeLessons" => S(Catalog().ConciergeLessons()),
                 "skills.restore" => S(Catalog().Restore(p.Long("id"))),
                 "teams.lessons" => S(Catalog().Lessons(p.Long("teamId"))),
 
