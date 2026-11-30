@@ -100,7 +100,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                 "needs_decision" => Sent(await run.NeedsDecisionAsync(
                     DecisionAsk.Parse(Optional(args, "question"), Optional(args, "summary"), args["options"], Optional(args, "details"),
                         OptionalLong(args, "card"), Optional(args, "kind"), Optional(args, "reason")), ct)),
-                "deliverable_complete" => Sent(await run.DeliverableCompleteAsync(Required(args, "delivered"), ct)),
+                "deliverable_complete" => Sent(await run.DeliverableCompleteAsync(Required(args, "delivered"), ct)) + DeclaredNext,
                 "status" => await StatusTextAsync(ct),
                 "hiring" => HiringText(await run.HiringOfferAsync(ct)),
                 "hire" => Hired(await run.HireAsync(Optional(args, "name"), Optional(args, "cli"), Optional(args, "job"), Optional(args, "role"), ct)),
@@ -152,6 +152,10 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
     private static readonly JsonSerializerOptions RpcJson = new(JsonSerializerDefaults.Web);
 
     private static string Sent(Message m) => $"ok: message {m.Seq} in deliverable {m.CorrelationId}";
+
+    /// <summary>What deliverable_complete's answer adds: what the app does after the run (Teams.TeamRepoRunner), so nobody promises more.</summary>
+    internal const string DeclaredNext = ". After this run ends the app pushes the team branch and tries to open its pull request into the base; " +
+        "the Concierge's Update reports its address or why none was opened. End your turn.";
 
     private static string Woken(DateTimeOffset due) =>
         $"ok: you will be woken at {due:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";
@@ -305,7 +309,9 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             ("reason", "string", ReportText("Why you stopped: the summary says what is in the way; then what you tried and what would unblock it"), true), ("item", "integer", "Optional: the batch item number.", false)),
         NeedsDecisionTool(),
         Tool("deliverable_complete", "Declare the deliverable done (its owner, or the Manager). Refused while other work in it is running or pending, " +
-            "and while a card's latest tester hand-back is a FAIL unless the person said yes to closing over it (needs_decision with card and kind).",
+            "and while a card's latest tester hand-back is a FAIL unless the person said yes to closing over it (needs_decision with card and kind). " +
+            "After your run ends the app pushes the team branch and tries to open its pull request into the base; the Concierge's Update reports " +
+            "its address or why none was opened, so name the branch and commit and never promise that a pull request opens after the push.",
             ("delivered", "string", ReportText("What was delivered: the summary names the branch and commit; then each item delivered, the tests " +
                 "and anything left open"), true)),
         Tool("status", "Your team: roster, who is running, who is queued for a run slot (with position), and each member's waiting instructions with why they wait (waitState: queued for a slot, waits-for-run with waitsFor, held for a paused team, pending); then the computer's run slots in use and their limit."),

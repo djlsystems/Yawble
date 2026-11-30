@@ -204,7 +204,8 @@ public sealed partial class BusEngine
         if (_options.DepthLimit > 0 && thread.Max(m => m.Depth) + 1 > _options.DepthLimit) return false;
         var text = "This deliverable is open and nobody is working it. Every member has finished, nothing is queued, and no wake is " +
             "set: this was the last wake it would get. Do one of these now:\n" +
-            "- if the work is done, call deliverable_complete with what was delivered;\n" +
+            "- if the work is done, call deliverable_complete with what was delivered (the branch and its commit; after the push the app " +
+            "tries to open its pull request, so promise none);\n" +
             "- if it waits on something (a person, an answer, an outside event), call blocked or needs_decision and say what.\n" +
             "Do not simply end your turn again. You are told this once per deliverable.";
         _store.Append(new NewMessage(MessageTypes.Instruction(run.Member), BatchText.InstructionPayload(text, new JsonObject { [IdleOfferMarker] = true }),
