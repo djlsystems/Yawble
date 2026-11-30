@@ -95,5 +95,5 @@ public sealed partial class BusEngine
     /// <summary>One deliverable as the list shows it (bus.deliverables, team_deliverables, the cloud dashboard).</summary>
     private DeliverableSummary Summary(long teamId, string team, (long Id, DateTimeOffset First, DateTimeOffset Last, int Count) w,
         IReadOnlyList<BusStore.PendingRow> pending, DateTimeOffset now, bool time = true) =>
-        _reads.Summary(_store, [.. LiveRuns], r => ActivityOf(r, now), teamId, team, w, pending, now, time);
+        _reads.Summary(_store, [.. LiveRuns], r => _lease.ActivityOf(r, now), teamId, team, w, pending, now, time);
 }

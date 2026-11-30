@@ -27,19 +27,19 @@ public sealed partial class BusEngine : IBusScreenSource
     /// <summary>The engine's state now. Under the gate. A few small copies, no statement.</summary>
     private EngineView BuildView()
     {
-        var heavy = Math.Max(1, _heavyAtOnce); // the lease's own cached reading; 0 before its first
-        if (_active.Count == 0 && _sessions.Count == 0 && _sessionWaiters.Count == 0 && _leaseHolders.Count == 0 && _leaseQueue.Count == 0)
+        var heavy = Math.Max(1, _lease.HeavyAtOnceRead); // the lease's own cached reading; 0 before its first
+        if (_active.Count == 0 && _sessions.Count == 0 && _sessionWaiters.Count == 0 && _lease.Holders.Count == 0 && _lease.Queue.Count == 0)
             return _view is { Idle: true } same && same.HeavyAtOnce == heavy ? same : EngineView.Empty with { HeavyAtOnce = heavy };
         var waits = new Dictionary<long, LeaseWait[]>();
         if (_active.Count > 0)
-            foreach (var g in _leaseHistory.Where(u => _active.ContainsKey(u.RunId)).GroupBy(u => u.RunId))
+            foreach (var g in _lease.History.Where(u => _active.ContainsKey(u.RunId)).GroupBy(u => u.RunId))
                 waits[g.Key] = [.. g.Select(u => new LeaseWait(u.AskedAt, u.GrantedAt ?? u.EndedAt))];
         return new EngineView(
             [.. LiveRuns],
             _sessions.Keys.ToHashSet(),
             _sessionWaiters.Values.Select(w => w.Member.Id).ToHashSet(),
-            [.. _leaseHolders],
-            [.. _leaseQueue],
+            [.. _lease.Holders],
+            [.. _lease.Queue],
             waits,
             heavy);
     }
@@ -105,7 +105,7 @@ public sealed partial class BusEngine : IBusScreenSource
         {
             try
             {
-                if (tidyLease) TidyLease(_store.Clock.GetUtcNow());
+                if (tidyLease) _lease.TidyLease(_store.Clock.GetUtcNow());
             }
             finally
             {

@@ -44,7 +44,7 @@ public sealed partial class BusEngine
         WithGate(() =>
         {
             var now = _store.Clock.GetUtcNow();
-            return _reads.DeliverablesOf(_store, [.. LiveRuns], r => ActivityOf(r, now), team, limit, now, time);
+            return _reads.DeliverablesOf(_store, [.. LiveRuns], r => _lease.ActivityOf(r, now), team, limit, now, time);
         }, ct);
 
     /// <summary>

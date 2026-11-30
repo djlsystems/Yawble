@@ -88,7 +88,7 @@ public sealed class LeaseLogLevelTests : IDisposable
         Assert.Equal(bo.RunId.ToString(System.Globalization.CultureInfo.InvariantCulture), handed.Field("run"));
 
         // Bo keeps it past the limit: the next pump pass takes it back and says so.
-        _clock.Advance(BusEngine.LeaseLimit + TimeSpan.FromMinutes(1));
+        _clock.Advance(HeavyLease.LeaseLimit + TimeSpan.FromMinutes(1));
         await Wait.UntilAsync(() => Task.FromResult(Captured(seen, "passed the 30-minute limit").Count > 0), "the limit line");
         var limit = Assert.Single(Captured(seen, "passed the 30-minute limit"));
         Assert.Equal("lease: Alpha/Bo passed the 30-minute limit", limit.Text);

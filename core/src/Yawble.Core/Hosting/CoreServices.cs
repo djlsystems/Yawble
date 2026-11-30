@@ -821,7 +821,7 @@ public sealed class CoreServices : IAsyncDisposable
         ToolAsks.Progress = e => Events.Publish(Yawble.Core.Integrations.ToolAskService.ProgressEvent, e);
         FolderAsks.Changed = () => { Events.Publish(Yawble.Core.Integrations.FolderAskService.ChangedEvent, null); Changes.Overview(); };
         Board.Changed = () => Events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
-        Bus.LeaseChanged = () => Events.Publish(Yawble.Core.Bus.BusEngine.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
+        Bus.LeaseChanged = () => Events.Publish(Yawble.Core.Bus.HeavyLease.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
         Bus.ScreensChanged = Changes.Teams;
         Integrations.AsksChanged = Changes.Overview;
         if (Integrations.HostTasks is { } taskAsks) taskAsks.Service.Store.AsksChanged = Changes.Overview;

@@ -119,6 +119,8 @@ public sealed partial class BusEngine : IAsyncDisposable
         _options = options ?? new BusOptions();
         _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
         _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld);
+        _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
+            (key, member) => new RunContext(this, key, member, []), GateIsHeld);
         _hiring = new HiringRules(_store, CheckCli, () => NameRandom);
         _reads = new BusReadModel(_options, () => Board, memberId => _statusLines.GetValueOrDefault(memberId));
         Screens = new BusScreens(this, _reads, new DeliverablesPageReader(_options, () => Board));
@@ -531,7 +533,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         var queue = _store.Queue();
         var unstarted = _store.Pending(started: false);
         var held = _store.HeldTeams();
-        TidyLease(_store.Clock.GetUtcNow());
+        _lease.TidyLease(_store.Clock.GetUtcNow());
         var members = _store.TeamMembers(teamId);
         var asking = members.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(_store, members[0].Team);
         return members.Select(m =>
@@ -544,7 +546,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             var decision = asking.GetValueOrDefault(m.Qualified);
             return new MemberStatus(m.Name, m.Role == MemberRole.Manager ? "manager" : "member", state, position, mine.Count,
                 decision is not null ? WaitingLine(decision) : _statusLines.GetValueOrDefault(m.Id),
-                LeaseOf(m.Id) is { } l ? (l.State == "holding" ? $"holds the heavy-work lease for \"{l.What}\"" : $"waiting for the heavy-work lease (position {l.Position})") : null,
+                _lease.LeaseOf(m.Id) is { } l ? (l.State == "holding" ? $"holds the heavy-work lease for \"{l.What}\"" : $"waiting for the heavy-work lease (position {l.Position})") : null,
                 decision?.Seq, waitState, waitsFor);
         }).ToArray();
     }
@@ -628,7 +630,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         Pump();
         if (OfferIdleReminders()) Pump();
         Schedule();
-        TidyLease(_store.Clock.GetUtcNow()); // the 30-minute limit, and a raised heavyWorkAtOnce
+        _lease.TidyLease(_store.Clock.GetUtcNow()); // the 30-minute limit, and a raised heavyWorkAtOnce
     }
 
     /// <summary>Runs one pass of the pump (tests count what a pass reads).</summary>
@@ -833,7 +835,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         try
         {
             _active.Remove(run.RunId);
-            ReleaseLeaseOf(run.RunId);
+            _lease.ReleaseLeaseOf(run.RunId);
             _stopRequested.TryRemove(run.RunId, out _);
             if (_stopping || result is null) return; // left open: the next start reports it interrupted
             if (RetryNotStarted(run, result)) return;
@@ -845,7 +847,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                 var wake = run.Member.Role == MemberRole.Member && !run.HandedBack ? _store.NextWake(run.Member.Id) : null;
                 // The run's stalls and lease waits, for the board's time accounting. The lease waits come from the
                 // lease's own queue too (ReleaseLeaseOf above ended a wait still queued), so a run without an idle clock has them.
-                var spans = ActivityOf(run, _store.Clock.GetUtcNow());
+                var spans = _lease.ActivityOf(run, _store.Clock.GetUtcNow());
                 _store.Append(new NewMessage(result.Succeeded ? MessageTypes.Completed : MessageTypes.Failed,
                     WakeManagerPolicy.WithChoice(JsonSerializer.Serialize(new
                     {

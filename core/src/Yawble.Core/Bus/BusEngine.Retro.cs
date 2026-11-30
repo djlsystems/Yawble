@@ -64,7 +64,7 @@ public sealed partial class BusEngine
             var team = rows.FirstOrDefault()?.Team ?? "";
             var manager = rows.FirstOrDefault(m => m.Role == "manager")?.Name ?? "Manager";
             var testers = rows.Where(Yawble.Core.Board.TesterRule.IsTester).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return new DigestInput(correlation, team, state, thread, runs, [], LeaseUsesOf(correlation), testers, _store.Clock.GetUtcNow(), manager);
+            return new DigestInput(correlation, team, state, thread, runs, [], _lease.LeaseUsesOf(correlation), testers, _store.Clock.GetUtcNow(), manager);
         }, ct);
         if (bus is null) return null;
 

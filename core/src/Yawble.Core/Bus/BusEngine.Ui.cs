@@ -198,7 +198,7 @@ public sealed partial class BusEngine
     public Task<IReadOnlyList<AgentCard>> AgentCardsAsync(long teamId, CancellationToken ct = default) =>
         WithGate(() =>
         {
-            TidyLease(_store.Clock.GetUtcNow());
+            _lease.TidyLease(_store.Clock.GetUtcNow());
             return _reads.CardsOf(_store, BuildView(), teamId, _store.Queue(), _store.Pending(started: false), _store.HeldTeams());
         }, ct);
 

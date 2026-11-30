@@ -2,11 +2,12 @@ using System.Globalization;
 
 namespace Yawble.Core.Bus;
 
+/// <summary>A run that holds the lease or waits for it: what for, since when, and its use in the history.</summary>
 internal sealed record LeaseHold(RunContext Run, string What, DateTimeOffset Since, LeaseUse Use);
 
 /// <summary>
 /// One use of the lease, for deliverable_digest: asked, given, given back. Kept in memory like the lease itself
-/// (the newest <see cref="BusEngine.LeaseHistoryMax"/>), so a restart forgets them.
+/// (the newest <see cref="HeavyLease.LeaseHistoryMax"/>), so a restart forgets them.
 /// </summary>
 internal sealed class LeaseUse(long runId, long deliverable, string member, string what, DateTimeOffset askedAt)
 {
