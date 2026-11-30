@@ -209,9 +209,9 @@ public sealed class HostTaskService
         {
             var reservation = TryReserve(task, eval.Repo.Path, out var busyNow);
             if (reservation is null) return Refused(task, 8, busyNow!);
-            var runId = await StartRunAsync(reservation, eval, null, member, deliverable, causationSeq, "allow", Actor.Current, ct);
+            var (runId, behind) = await StartRunAsync(reservation, eval, null, member, deliverable, causationSeq, "allow", Actor.Current, ct);
             return new TaskRequestResult(RequestKind.Started,
-                $"started: run {runId} of task {task.Def.Name}{At(eval.Commit)} (standing approval). You will be woken with the result.", RunId: runId);
+                $"started: run {runId} of task {task.Def.Name}{At(eval.Commit)} (standing approval). You will be woken with the result.{Line(behind)}", RunId: runId);
         }
 
         if (!mayAsk)
@@ -236,6 +236,32 @@ public sealed class HostTaskService
         + "Ask your Manager: say which program, its arguments, the folder it runs in and why.";
 
     private static string At(string? commit) => string.IsNullOrEmpty(commit) ? "" : $" at {TaskPinning.Short(commit)}";
+
+    /// <summary>A warning put on a line of its own after a start message, or nothing.</summary>
+    private static string Line(string? warning) => warning is null ? "" : "\n" + warning;
+
+    /// <summary>
+    /// The warning that the checkout's HEAD is behind origin's base branch, as of the last fetch (this fetches nothing), or null:
+    /// up to date, a program outside every repository, no origin or no remote-tracking ref, or any git error. Never stops a run.
+    /// </summary>
+    internal static async Task<string?> BehindOriginAsync(TaskEvaluation eval, CancellationToken ct)
+    {
+        if (!eval.InRepo || string.IsNullOrWhiteSpace(eval.Repo.BaseBranch)) return null;
+        try
+        {
+            var r = await eval.Git.TryAsync(ct, "rev-list", "--count", "HEAD..refs/remotes/origin/" + eval.Repo.BaseBranch);
+            if (r.ExitCode != 0 || !int.TryParse(r.Stdout.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n <= 0) return null;
+            return BehindText(n, eval.Repo.BaseBranch);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The line a start message and a result carry when the checkout is behind origin.</summary>
+    public static string BehindText(int commits, string baseBranch) =>
+        $"The checkout is {commits} commit(s) behind origin/{baseBranch}: run git_checkout_update first to build current code.";
 
     // ------------------------------------------------------------------ a request for a program the person has not allowed yet
 
@@ -474,8 +500,8 @@ public sealed class HostTaskService
         }
         _store.MarkAllowed(task.Id, here: who.Via == Actor.App);
         if (always) _store.SetApproval(task.Id, eval.DefinitionHash, eval.FilesHash, eval.DefinitionJson, TaskPinning.FilesJson(eval.Pins.Files), eval.Commit, who);
-        var runId = await StartRunAsync(reservation, eval, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who, ct);
-        return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{(always ? " (Always for this team stored)" : "")}", askId, runId);
+        var (runId, behind) = await StartRunAsync(reservation, eval, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who, ct);
+        return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{(always ? " (Always for this team stored)" : "")}{Line(behind)}", askId, runId);
     }
 
     public async Task DeclineAsync(long askId, string? note, CancellationToken ct = default)
@@ -523,8 +549,8 @@ public sealed class HostTaskService
         if (BindingRefusal(eval!, null, null, 0, Who) is { } unbound) return Refused(task, 9, unbound);
         var reservation = TryReserve(task, eval!.Repo.Path, out var busy);
         if (reservation is null) return Refused(task, 8, busy!);
-        var runId = await StartRunAsync(reservation, eval, null, null, 0, 0, "allow", Who, ct);
-        return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}", RunId: runId);
+        var (runId, behind) = await StartRunAsync(reservation, eval, null, null, 0, 0, "allow", Who, ct);
+        return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{Line(behind)}", RunId: runId);
     }
 
     /// <summary>The person stops a running task: its whole process tree is killed and the agent is told.</summary>
@@ -818,11 +844,13 @@ public sealed class HostTaskService
 
     // ------------------------------------------------------------------ running
 
-    private async Task<long> StartRunAsync(Reservation reservation, TaskEvaluation eval, long? askId, string? member, long deliverable, long causation, string decision,
-        Actor? who, CancellationToken ct)
+    /// <returns>The run, and the warning that the checkout is behind origin (null: none, or nothing ran).</returns>
+    private async Task<(long RunId, string? Behind)> StartRunAsync(Reservation reservation, TaskEvaluation eval, long? askId, string? member, long deliverable, long causation,
+        string decision, Actor? who, CancellationToken ct)
     {
         var task = eval.Task;
         long runId;
+        string? behind;
         try
         {
             // The recheck an instant before spawning: still on the base branch at the commit the decision was made for, still clean.
@@ -850,7 +878,7 @@ public sealed class HostTaskService
                 _store.Call(task, member, deliverable, "deny", "checkout changed before start", _store.Run(refused), who);
                 reservation.Dispose();
                 if (member is not null) await WakeAsync(new TaskWake(task.TeamId, member, deliverable, causation, $"task {task.Def.Name}: nothing ran, {why} between the decision and the start. Ask again."));
-                return refused;
+                return (refused, null);
             }
 
             // The bound secrets are read now, at the start: a value replaced in the Connection since the approval is the one used.
@@ -860,8 +888,10 @@ public sealed class HostTaskService
                 var (refusedRun, text) = RecordBindingRefusal(eval, problems, askId, member, deliverable, who);
                 reservation.Dispose();
                 if (member is not null) await WakeAsync(new TaskWake(task.TeamId, member, deliverable, causation, $"task {task.Def.Name}: {text}"));
-                return refusedRun;
+                return (refusedRun, null);
             }
+            // Only a warning: the run starts whatever it says.
+            behind = await BehindOriginAsync(eval, ct);
             var (env, missing, secrets) = TaskProcess.BuildEnvironment(task.Def.EnvNames, _readEnv);
             if (ShimDir is { } shims) TaskProcess.PutUtf8AzureCliFirst(env, shims);
             foreach (var (name, value) in bound)
@@ -884,7 +914,7 @@ public sealed class HostTaskService
             };
             var cts = new CancellationTokenSource();
             _liveLogs[runId] = logPath; // before the run starts: a quick one removes it when it is over
-            var done = Task.Run(() => ExecuteAsync(reservation, eval, runId, options, missing, member, deliverable, causation, decision, who, cts));
+            var done = Task.Run(() => ExecuteAsync(reservation, eval, runId, options, missing, member, deliverable, causation, decision, who, cts, behind));
             _active[runId] = (cts, done);
         }
         catch
@@ -892,11 +922,11 @@ public sealed class HostTaskService
             reservation.Dispose();
             throw;
         }
-        return runId;
+        return (runId, behind);
     }
 
     private async Task ExecuteAsync(Reservation reservation, TaskEvaluation eval, long runId, TaskProcessOptions options, List<string> missing, string? member, long deliverable,
-        long causation, string decision, Actor? who, CancellationTokenSource cts)
+        long causation, string decision, Actor? who, CancellationTokenSource cts, string? behind)
     {
         var task = eval.Task;
         TaskProcessResult? result = null;
@@ -920,7 +950,7 @@ public sealed class HostTaskService
             var run = _store.Run(runId)!;
             _store.Call(task, member, deliverable, decision, null, run, who);
             if (member is not null)
-                await WakeAsync(new TaskWake(task.TeamId, member, deliverable, causation, WakeText(task, run, result, error, options, headAfter, dirtyAfter, missing))
+                await WakeAsync(new TaskWake(task.TeamId, member, deliverable, causation, WakeText(task, run, result, error, options, headAfter, dirtyAfter, missing, behind))
                 {
                     Run = run, Tail = result?.Tail, Def = task.Def,
                 });
@@ -945,7 +975,8 @@ public sealed class HostTaskService
         catch (Exception e) when (e is GitException or IOException or InvalidOperationException) { return default; }
     }
 
-    private string WakeText(HostTask task, TaskRunRow run, TaskProcessResult? r, string? error, TaskProcessOptions o, string? headAfter, bool? dirtyAfter, List<string> missing)
+    private string WakeText(HostTask task, TaskRunRow run, TaskProcessResult? r, string? error, TaskProcessOptions o, string? headAfter, bool? dirtyAfter, List<string> missing,
+        string? behind)
     {
         var sb = new StringBuilder();
         var sha = At(run.CommitSha);
@@ -954,6 +985,7 @@ public sealed class HostTaskService
         else if (r.KilledBy == "person") sb.Append($"task {task.Def.Name}: stopped by the person after {r.Duration.TotalSeconds:0}s{sha}");
         else sb.Append($"task {task.Def.Name}: exit {r.ExitCode} in {r.Duration.TotalSeconds:0}s{sha}");
         sb.AppendLine();
+        if (behind is not null) sb.AppendLine(behind);
         if (missing.Count > 0) sb.AppendLine($"Not set in the person's environment (passed as absent): {string.Join(", ", missing)}.");
         if (r?.Truncated == true) sb.AppendLine($"Output was cut in the log at {o.LogCapBytes / (1024 * 1024)} MB.");
         if (headAfter is not null && !string.IsNullOrEmpty(run.CommitSha) && headAfter != run.CommitSha) sb.AppendLine("The checkout moved to another commit during the run.");
