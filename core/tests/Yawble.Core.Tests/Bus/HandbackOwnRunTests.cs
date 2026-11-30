@@ -110,7 +110,7 @@ public class HandbackOwnRunTests
         await Wait.UntilAsync(async () => (await Worker(engine, wf, "Manager"))?.State == WaitStates.WaitsForRun, "the Manager waits for Ada's run");
         var worker = (await Worker(engine, wf, "Manager"))!;
         Assert.Equal("Ada", worker.WaitsFor);
-        Assert.Equal(BusEngine.DeliverableStatuses.Running, (await engine.DeliverableRowAsync(wf, Ct))!.Status); // Ada's run still works it
+        Assert.Equal(DeliverableStatuses.Running, (await engine.DeliverableRowAsync(wf, Ct))!.Status); // Ada's run still works it
         var status = await Status(engine, "Manager");
         Assert.Equal((1, WaitStates.WaitsForRun, "Ada", "idle"), (status.QueuedInstructions, status.WaitState, status.WaitsFor, status.State));
         var card = (await engine.AgentCardsAsync((await engine.TeamsAsync(Ct)).Single().Id, Ct)).Single(c => c.Member.Name == "Manager");
@@ -183,7 +183,7 @@ public class HandbackOwnRunTests
         await Wait.UntilAsync(async () => (await Worker(engine, wf, "Manager"))?.State == WaitStates.Queued, "the Manager queued for the slot");
         Assert.Null((await Worker(engine, wf, "Manager"))!.WaitsFor);
         var row = (await engine.DeliverableRowAsync(wf, Ct))!;
-        Assert.Equal((BusEngine.DeliverableStatuses.Waiting, "slot"), (row.Status, row.WaitingFor));
+        Assert.Equal((DeliverableStatuses.Waiting, "slot"), (row.Status, row.WaitingFor));
         var status = await Status(engine, "Manager");
         Assert.Equal(("queued", 1, WaitStates.Queued), (status.State, status.QueuedInstructions, status.WaitState));
         Assert.Equal(WaitStates.Queued, (await Card(engine, "Manager")).State);
@@ -217,7 +217,7 @@ public class HandbackOwnRunTests
 
         await Wait.UntilAsync(async () => (await Worker(engine, wf, "Ada"))?.State == WaitStates.Pending, "Ada's second delivery pending");
         var row = (await engine.DeliverableRowAsync(wf, Ct))!;
-        Assert.Equal((BusEngine.DeliverableStatuses.Waiting, WaitStates.Pending), (row.Status, row.WaitingFor));
+        Assert.Equal((DeliverableStatuses.Waiting, WaitStates.Pending), (row.Status, row.WaitingFor));
         var status = await Status(engine, "Ada");
         Assert.Equal(("running", 1, WaitStates.Pending), (status.State, status.QueuedInstructions, status.WaitState));
         Assert.Equal("running", (await Card(engine, "Ada")).State); // running wins over its own work waiting

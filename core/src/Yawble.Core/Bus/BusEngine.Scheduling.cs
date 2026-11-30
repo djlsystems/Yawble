@@ -232,7 +232,7 @@ public sealed partial class BusEngine
     /// </summary>
     public void Reschedule()
     {
-        HeavySettingChanged(); // a saved policy may change app.heavyWorkAtOnce too
+        _lease.HeavySettingChanged(); // a saved policy may change app.heavyWorkAtOnce too
         Signal();
     }
 

@@ -868,7 +868,7 @@ export interface ToolInstallProgress {
 export function checkToolAgain(api: Pick<YawbleApi, 'call'>, id: number): Promise<ToolInstallResult> {
   return api.call('tools.checkAgain', { id });
 }
-/** One holder of the heavy-work lease, or one run waiting for it (core: Bus/BusEngine.Lease.cs). since: ISO time. */
+/** One holder of the heavy-work lease, or one run waiting for it (core: Bus/HeavyLease.cs). since: ISO time. */
 export interface LeaseEntry { team: string; member: string; what: string; since: string; position?: number | null }
 /** The heavy-work lease: how many may hold it at once (app.heavyWorkAtOnce), who holds it, who waits in order. */
 export interface LeaseSnapshot { limit: number; holders: LeaseEntry[]; queue: LeaseEntry[] }

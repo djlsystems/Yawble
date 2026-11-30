@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Yawble.Core.Scheduling;
 using Yawble.Core.Triggers;
+using static Yawble.Core.Bus.MessageFields;
+using static Yawble.Core.Bus.BusFacts;
 
 namespace Yawble.Core.Bus;
 
@@ -115,6 +117,14 @@ public sealed partial class BusEngine : IAsyncDisposable
         _store = store;
         _runner = runner;
         _options = options ?? new BusOptions();
+        _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
+        _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld);
+        _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
+            (key, member) => new RunContext(this, key, member, []), GateIsHeld);
+        _triggers = new TriggerSweep(_store, Publish, Signal, IsBusy, Log, _options.Repos, () => ScriptMembers, GateIsHeld);
+        _hiring = new HiringRules(_store, CheckCli, () => NameRandom);
+        _reads = new BusReadModel(_options, () => Board, memberId => _statusLines.GetValueOrDefault(memberId));
+        Screens = new BusScreens(this, _reads, new DeliverablesPageReader(_options, () => Board));
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -160,9 +170,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             // A runner that ignores cancellation must not keep the core from stopping.
         }
         // A screen's read in flight ends first: the store closes its reader's connection too.
-        await _readGate.WaitAsync();
-        try { _store.Dispose(); }
-        finally { _readGate.Release(); }
+        await Screens.WhenNoReadRunsAsync(_store.Dispose);
     }
 
     /// <summary>
@@ -256,13 +264,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// The id of the team of this name. One row read; a name the database's own comparison does not match (it folds
     /// the case of ASCII letters only) is looked for among the members' teams.
     /// </summary>
-    private long TeamId(string team) => TeamId(_store, team);
-
-    /// <summary><see cref="TeamId(string)"/> from the store given (a screen's read gives its reader).</summary>
-    private static long TeamId(BusStore store, string team) =>
-        store.TeamIdOf(team)
-        ?? store.AllMembers().FirstOrDefault(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase))?.TeamId
-        ?? throw new BusRefusal("no_such_team", $"there is no team named '{team}'");
+    private long TeamId(string team) => BusFacts.TeamId(_store, team);
 
     private MemberRef AddMember(long teamId, string name, MemberRole role, string cli, string? givenName = null)
     {
@@ -532,7 +534,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         var queue = _store.Queue();
         var unstarted = _store.Pending(started: false);
         var held = _store.HeldTeams();
-        TidyLease(_store.Clock.GetUtcNow());
+        _lease.TidyLease(_store.Clock.GetUtcNow());
         var members = _store.TeamMembers(teamId);
         var asking = members.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(_store, members[0].Team);
         return members.Select(m =>
@@ -545,26 +547,13 @@ public sealed partial class BusEngine : IAsyncDisposable
             var decision = asking.GetValueOrDefault(m.Qualified);
             return new MemberStatus(m.Name, m.Role == MemberRole.Manager ? "manager" : "member", state, position, mine.Count,
                 decision is not null ? WaitingLine(decision) : _statusLines.GetValueOrDefault(m.Id),
-                LeaseOf(m.Id) is { } l ? (l.State == "holding" ? $"holds the heavy-work lease for \"{l.What}\"" : $"waiting for the heavy-work lease (position {l.Position})") : null,
+                _lease.LeaseOf(m.Id) is { } l ? (l.State == "holding" ? $"holds the heavy-work lease for \"{l.What}\"" : $"waiting for the heavy-work lease (position {l.Position})") : null,
                 decision?.Seq, waitState, waitsFor);
         }).ToArray();
     }
 
     /// <summary>What a member's card and status say while a question of its waits on the person.</summary>
     public const string WaitingOnYou = "Waiting on you";
-
-    /// <summary>"Waiting on you: " and the decision's summary (or its question).</summary>
-    internal static string WaitingLine(Message decision) => WaitingOnYou + ": " + DecisionAsk.Read(decision.Payload).Headline;
-
-    /// <summary>
-    /// Each member's newest unanswered needs_decision in a team, by qualified name (BusStore.OpenDecisions: in any of
-    /// its deliverables). The status line is the member's last report in memory, so a deliverable_complete or a hand-back after
-    /// the question (another deliverable, or the Manager declaring) would replace "needs decision" while the person still
-    /// owes the answer; the open question wins until it is answered.
-    /// </summary>
-    private static Dictionary<string, Message> OpenDecisionByMember(BusStore store, string team) =>
-        store.OpenDecisions(team).GroupBy(m => m.Source, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.MaxBy(m => m.Seq)!, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>True when nothing is running, queued, undelivered or unpumped. For tests and the UI's "idle".</summary>
     public Task<bool> IsQuiescentAsync(CancellationToken ct = default) =>
@@ -589,52 +578,11 @@ public sealed partial class BusEngine : IAsyncDisposable
     }
 
     /// <summary>The member a deliverable's root instruction addressed (its owner); null when none was.</summary>
-    private MemberRef? OwnerOf(long correlation) => OwnerOf(_store, correlation);
-
-    /// <summary><see cref="OwnerOf(long)"/> from the store given (a screen's read gives its reader).</summary>
-    private static MemberRef? OwnerOf(BusStore store, long correlation)
-    {
-        var root = store.Find(correlation);
-        if (root is null || !root.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)) return null;
-        return store.MemberBySubscriber(root.Type[MessageTypes.InstructionPrefix.Length..]);
-    }
+    private MemberRef? OwnerOf(long correlation) => BusFacts.OwnerOf(_store, correlation);
 
     /// <summary>What still works a deliverable, from the team's runs and pending deliveries (one sentence each).</summary>
     private List<string> Busy(MemberRef declarer, long correlation, MemberRef? watcher) =>
-        Busy(declarer, correlation, watcher, _store.TeamMembers(declarer.TeamId), _store.Pending(), _store, LiveRuns);
-
-    /// <summary>
-    /// <see cref="Busy(MemberRef, long, MemberRef?)"/> with the team's members and the pending deliveries already read,
-    /// from the store and the active runs given (a screen's read gives its reader and its view's runs).
-    /// </summary>
-    private static List<string> Busy(MemberRef declarer, long correlation, MemberRef? watcher, IReadOnlyList<MemberRef> teamMembers,
-        IReadOnlyList<BusStore.PendingRow> pending, BusStore store, IEnumerable<RunContext> runs)
-    {
-        var busy = new List<string>();
-        foreach (var run in runs)
-        {
-            if (run.Member.TeamId != declarer.TeamId || run.Member.Id == declarer.Id || run.Correlation != correlation) continue;
-            if (watcher is not null && run.Member.Id == watcher.Id && Watching(run.Items[0], declarer.TeamId, correlation, watcher, store)) continue;
-            busy.Add($"{run.Member.Name} is running");
-        }
-        var team = teamMembers.ToDictionary(m => m.Qualified, StringComparer.OrdinalIgnoreCase);
-        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in pending)
-        {
-            if (row.Correlation != correlation || !team.TryGetValue(row.Subscriber, out var holder)) continue;
-            if (holder.Id == declarer.Id && row.Started) continue;
-            if (watcher is not null && holder.Id == watcher.Id && store.Find(row.Seq) is { } m && Watching(m, declarer.TeamId, correlation, watcher, store)) continue;
-            counts[holder.Name] = counts.GetValueOrDefault(holder.Name) + 1;
-        }
-        busy.AddRange(counts.Select(kv => $"{kv.Key} has {kv.Value} pending deliver{(kv.Value == 1 ? "y" : "ies")} in this deliverable"));
-        return busy;
-    }
-
-    /// <summary>A report row a watching Manager holds about another member's work: it never blocks the owner.</summary>
-    private static bool Watching(Message row, long teamId, long correlation, MemberRef watcher, BusStore store) =>
-        row.CorrelationId == correlation
-        && !row.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)
-        && store.MemberBySubscriber(row.Source) is { } source && source.TeamId == teamId && source.Id != watcher.Id;
+        BusFacts.Busy(declarer, correlation, watcher, _store.TeamMembers(declarer.TeamId), _store.Pending(), _store, LiveRuns);
 
     // ------------------------------------------------------------------ the pump
 
@@ -678,12 +626,12 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// </summary>
     private void Pass()
     {
-        SweepTriggersIfDue();
-        SweepExpiryIfDue(); // warn about, and expire, open deliverables nobody works
+        _triggers.SweepTriggersIfDue();
+        _expiry.SweepExpiryIfDue(); // warn about, and expire, open deliverables nobody works
         Pump();
         if (OfferIdleReminders()) Pump();
         Schedule();
-        TidyLease(_store.Clock.GetUtcNow()); // the 30-minute limit, and a raised heavyWorkAtOnce
+        _lease.TidyLease(_store.Clock.GetUtcNow()); // the 30-minute limit, and a raised heavyWorkAtOnce
     }
 
     /// <summary>Runs one pass of the pump (tests count what a pass reads).</summary>
@@ -818,16 +766,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// After a restart nothing is active, so every unstarted hand-back is ripe (start-up fetched every branch back).
     /// </summary>
     /// <remarks>Read from the row alone (<see cref="BusStore.PendingRow"/> carries the message's type, source, cause and named run).</remarks>
-    private RunContext? HeldBy(BusStore.PendingRow row) => HeldBy(row, LiveRuns);
-
-    /// <summary><see cref="HeldBy(BusStore.PendingRow)"/> among the active runs given.</summary>
-    private static RunContext? HeldBy(BusStore.PendingRow row, IEnumerable<RunContext> runs)
-    {
-        if (row.Type != MessageTypes.Handback) return null;
-        if (row.HandbackRun is { } runId) return runs.FirstOrDefault(c => c.RunId == runId);
-        return runs.FirstOrDefault(c =>
-            c.Causation == row.Causation && string.Equals(c.Member.Qualified, row.Source, StringComparison.OrdinalIgnoreCase));
-    }
+    private RunContext? HeldBy(BusStore.PendingRow row) => BusFacts.HeldBy(row, LiveRuns);
 
     /// <summary>The active runs as they are now. Under the gate.</summary>
     private IEnumerable<RunContext> LiveRuns => _active.Values.Select(a => a.Context);
@@ -897,7 +836,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         try
         {
             _active.Remove(run.RunId);
-            ReleaseLeaseOf(run.RunId);
+            _lease.ReleaseLeaseOf(run.RunId);
             _stopRequested.TryRemove(run.RunId, out _);
             if (_stopping || result is null) return; // left open: the next start reports it interrupted
             if (RetryNotStarted(run, result)) return;
@@ -909,7 +848,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                 var wake = run.Member.Role == MemberRole.Member && !run.HandedBack ? _store.NextWake(run.Member.Id) : null;
                 // The run's stalls and lease waits, for the board's time accounting. The lease waits come from the
                 // lease's own queue too (ReleaseLeaseOf above ended a wait still queued), so a run without an idle clock has them.
-                var spans = ActivityOf(run, _store.Clock.GetUtcNow());
+                var spans = _lease.ActivityOf(run, _store.Clock.GetUtcNow());
                 _store.Append(new NewMessage(result.Succeeded ? MessageTypes.Completed : MessageTypes.Failed,
                     WakeManagerPolicy.WithChoice(JsonSerializer.Serialize(new
                     {
@@ -1032,6 +971,12 @@ public sealed partial class BusEngine : IAsyncDisposable
     }
 
     private void Log(string line) => _options.Log?.Invoke(line);
+
+    /// <summary>
+    /// Whether the gate is taken now, by anyone: a semaphore does not say by whom. The classes the engine calls under
+    /// the gate assert it in a debug build.
+    /// </summary>
+    private bool GateIsHeld() => _gate.CurrentCount == 0;
 
     /// <summary>The skills offered to a run's member (its role, its team).</summary>
     internal IReadOnlyList<Skills.Skill> SkillsFor(MemberRef member)

@@ -39,7 +39,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         if (bus.Board is { } board) await board.ProjectAsync(ct); // the cards and times include everything said so far
         var (assigned, goals) = await bus.DeliverableGoalsAsync(ct);
         var include = GoalFilter(p, assigned, goals);
-        var page = await bus.DeliverablesPageAsync(teamId, p.OptStr("q"), p.OptStr("state"), (int)(p.OptLong("limit") ?? BusEngine.DefaultPageLimit), include, ct);
+        var page = await bus.DeliverablesPageAsync(teamId, p.OptStr("q"), p.OptStr("state"), (int)(p.OptLong("limit") ?? BusScreens.DefaultPageLimit), include, ct);
         return new JsonObject
         {
             ["deliverables"] = new JsonArray([.. page.Rows.Select(r => (JsonNode)WithGoal(DeliverableRowJson(r), r.Summary.Id, assigned, goals))]),

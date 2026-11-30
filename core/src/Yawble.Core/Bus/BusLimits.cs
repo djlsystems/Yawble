@@ -232,14 +232,54 @@ public sealed class BusWriteLimiter(TimeProvider clock)
 
 public sealed partial class BusEngine
 {
+    /// <summary>The limits as they are applied to a run's bus tool calls.</summary>
+    private readonly AgentCallLimits _callLimits;
+
+    /// <summary>
+    /// Checks an agent's bus tool call against <see cref="BusLimits"/> before anything runs (<see cref="AgentCallLimits.CheckAgentCall"/>).
+    /// Throws the refusal the agent reads.
+    /// </summary>
+    internal void CheckAgentCall(RunContext run, string tool, JsonObject args) => _callLimits.CheckAgentCall(run, tool, args);
+
+    /// <summary>Where a runaway member is made visible to the person (set by the app); null: nothing is recorded.</summary>
+    public Provenance.AuditLog? Audit { get; set; }
+}
+
+/// <summary>
+/// The limits as they are applied to a run's bus tool calls: each member's write rate, and each team's documents
+/// folder, measured at most once in <see cref="BusLimits.DocumentsCheckEvery"/>. It keeps its own state under its own
+/// locks and never takes the bus gate: the gateway calls it on the tool call's thread, before the tool runs.
+/// </summary>
+internal sealed class AgentCallLimits
+{
+    private readonly TimeProvider _clock;
+    private readonly Teams.TeamRepos? _repos;
+    private readonly Func<Integrations.IntegrationService?> _integrations;
+    private readonly Func<Provenance.AuditLog?> _audit;
+
+    /// <param name="clock">The bus clock.</param>
+    /// <param name="repos">The team repositories, for the documents folders; null in a core without an app data folder.</param>
+    /// <param name="integrations">The person's integrations as they are wired now; null when not wired.</param>
+    /// <param name="audit">Where a runaway member is made visible to the person, as it is set now; null: nothing is recorded.</param>
+    public AgentCallLimits(TimeProvider clock, Teams.TeamRepos? repos, Func<Integrations.IntegrationService?> integrations, Func<Provenance.AuditLog?> audit)
+    {
+        _clock = clock;
+        _repos = repos;
+        _integrations = integrations;
+        _audit = audit;
+    }
+
+    private Teams.TeamRepos? Repos => _repos;
+
+    private Integrations.IntegrationService? Integrations => _integrations();
+
+    private Provenance.AuditLog? Audit => _audit();
+
     private BusWriteLimiter? _writeLimiter;
     private readonly Lock _documentsLock = new();
 
     /// <summary>Per team: when its documents folder was last measured, and whether it was over a limit then.</summary>
     private readonly Dictionary<long, (DateTimeOffset At, bool Over)> _documentsSeen = [];
-
-    /// <summary>Where a runaway member is made visible to the person (set by the app); null: nothing is recorded.</summary>
-    public Provenance.AuditLog? Audit { get; set; }
 
     /// <summary>
     /// Checks an agent's bus tool call against <see cref="BusLimits"/> before anything runs: the size of each stored
@@ -250,7 +290,7 @@ public sealed partial class BusEngine
         var integration = !Gateway.McpBusServer.ToolNames.Contains(tool) && Integrations?.IsTool(tool) == true;
         if (BusLimits.TooLong(tool, args, integration) is { } tooLong) throw tooLong;
         if (!BusLimits.IsWrite(tool, args, integration)) return;
-        var limiter = LazyInitializer.EnsureInitialized(ref _writeLimiter, () => new BusWriteLimiter(_store.Clock));
+        var limiter = LazyInitializer.EnsureInitialized(ref _writeLimiter, () => new BusWriteLimiter(_clock));
         if (limiter.Admit(run.Member.Id, run.RunId) is { } refused)
         {
             if (refused.Report)
@@ -271,7 +311,7 @@ public sealed partial class BusEngine
     private void WatchDocuments(MemberRef member)
     {
         if (Repos is not { } repos || Audit is not { } audit) return;
-        var now = _store.Clock.GetUtcNow();
+        var now = _clock.GetUtcNow();
         bool before;
         lock (_documentsLock)
         {

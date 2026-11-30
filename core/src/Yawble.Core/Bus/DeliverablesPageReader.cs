@@ -1,6 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using static Yawble.Core.Bus.BusEngine;
+using static Yawble.Core.Bus.BusFacts;
+using static Yawble.Core.Bus.DeliverableIdleness;
+using static Yawble.Core.Bus.DeliverableStatuses;
+using static Yawble.Core.Bus.MessageFields;
 
 namespace Yawble.Core.Bus;
 
@@ -54,23 +59,13 @@ public sealed record DeliverableRow(DeliverableSummary Summary, string Team, lon
 /// <summary>deliverables.list's answer: the rows, the chips' counts (team and text filters only), whether rows were cut, and the core's now.</summary>
 public sealed record DeliverablesPage(IReadOnlyList<DeliverableRow> Rows, IReadOnlyDictionary<string, int> Counts, bool Truncated, DateTimeOffset Now);
 
-/// <summary>
-/// The Deliverables page: every team's deliverables in one list. Read in a fixed number of statements however many
-/// deliverables there are (the heads of all of them in one, then the threads, wakes, expiry rows, items and times of the
-/// ones shown in one each): no per-deliverable query.
-/// </summary>
-public sealed partial class BusEngine
+/// <summary>The Status column's words.</summary>
+public static class DeliverableStatuses
 {
-    public const int DefaultPageLimit = 200, MaxPageLimit = 1000;
+    public const string Running = "running", NeedsYou = "needs-you", Waiting = "waiting", Idle = "idle", Stopped = "stopped",
+        Completed = "completed", Closed = "closed", Expired = "expired";
 
-    /// <summary>The Status column's words.</summary>
-    public static class DeliverableStatuses
-    {
-        public const string Running = "running", NeedsYou = "needs-you", Waiting = "waiting", Idle = "idle", Stopped = "stopped",
-            Completed = "completed", Closed = "closed", Expired = "expired";
-
-        public static readonly IReadOnlyList<string> All = [Running, NeedsYou, Waiting, Idle, Stopped, Completed, Closed, Expired];
-    }
+    public static readonly IReadOnlyList<string> All = [Running, NeedsYou, Waiting, Idle, Stopped, Completed, Closed, Expired];
 
     /// <summary>The state filter's chips: open, needs-you, done, closed (closed and expired), all; or one status.</summary>
     public static bool StateFilterMatches(string? filter, string status)
@@ -86,27 +81,21 @@ public sealed partial class BusEngine
             _ => throw new BusRefusal("bad_params", $"state must be all, open, needs-you, done, closed or one of {string.Join(", ", DeliverableStatuses.All)}"),
         };
     }
+}
 
-    /// <summary>
-    /// deliverables.list: every team's deliverables (or <paramref name="teamId"/>'s), filtered by <paramref name="q"/> and
-    /// <paramref name="state"/>, newest activity first: the newest <paramref name="limit"/> and every open one however old.
-    /// </summary>
-    public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit = DefaultPageLimit, CancellationToken ct = default) =>
-        DeliverablesPageAsync(teamId, q, state, limit, include: null, ct);
+/// <summary>
+/// The Deliverables page: every team's deliverables in one list. Read in a fixed number of statements however many
+/// deliverables there are (the heads of all of them in one, then the threads, wakes, expiry rows, items and times of the
+/// ones shown in one each): no per-deliverable query.
+/// It is computed from one read of the database and the engine's state as a view, and touches nothing of the engine.
+/// </summary>
+/// <param name="options">The bus options: the log.</param>
+/// <param name="boardOf">The board's service, for the backlog items and the times; null when the core has none.</param>
+internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.BoardService?> boardOf)
+{
+    private Board.BoardService? Board => boardOf();
 
-    /// <summary>
-    /// As above, keeping only the deliverables <paramref name="include"/> says yes to (the goal filter), before the counts:
-    /// the chips count what the filter keeps, as with a team.
-    /// </summary>
-    public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit, Func<long, bool>? include, CancellationToken ct)
-    {
-        StateFilterMatches(state, DeliverableStatuses.Running); // a bad filter is refused before anything is read
-        return ReadAsync((store, view) => ReadPage(store, view, teamId, q, state, Math.Clamp(limit, 1, MaxPageLimit), only: null, include), ct);
-    }
-
-    /// <summary>deliverables.get's row: one deliverable as deliverables.list shows it, with its item's spec; null when there is no such deliverable of a team.</summary>
-    public Task<DeliverableRow?> DeliverableRowAsync(long deliverable, CancellationToken ct = default) =>
-        ReadAsync((store, view) => ReadPage(store, view, null, null, null, 1, only: deliverable, include: null).Rows.FirstOrDefault(), ct);
+    private void Log(string line) => options.Log?.Invoke(line);
 
     private sealed record Candidate(DeliverableHead Head, TeamRow Team, MemberRef? Owner, DeliverableItemRef? Item, string Title)
     {
@@ -122,7 +111,7 @@ public sealed partial class BusEngine
     /// The page from one read of the database (<paramref name="store"/>) and the engine's state in <paramref name="view"/>.
     /// It touches nothing else of the engine, so it runs without the gate.
     /// </summary>
-    private DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include)
+    internal DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include)
     {
         var now = store.Clock.GetUtcNow();
         var teams = store.Teams();
@@ -226,36 +215,6 @@ public sealed partial class BusEngine
         return new DeliverablesPage(rows, counts, shown.Count < matching.Count, now);
     }
 
-    /// <summary>
-    /// The deliverables of teams (of <paramref name="teamId"/> only, or just <paramref name="only"/>) and whose: the root's
-    /// addressee's team, else the team of its first member's message. A deliverable of no team is left out.
-    /// </summary>
-    private static List<(DeliverableHead Head, TeamRow Team, MemberRef? Owner)> HeadsOfTeams(IReadOnlyList<DeliverableHead> all,
-        IReadOnlyDictionary<long, TeamRow> teamById, IReadOnlyDictionary<string, TeamRow> teamByName,
-        IReadOnlyDictionary<string, MemberRef> byQualified, long? teamId, long? only)
-    {
-        long? TeamOfQualified(string? qualified)
-        {
-            if (qualified is null) return null;
-            if (byQualified.TryGetValue(qualified, out var m)) return m.TeamId;
-            var slash = qualified.IndexOf('/');
-            return slash > 0 && teamByName.TryGetValue(qualified[..slash], out var t) ? t.Id : null;
-        }
-        var heads = new List<(DeliverableHead Head, TeamRow Team, MemberRef? Owner)>();
-        foreach (var h in all)
-        {
-            if (only is { } o && h.Id != o) continue;
-            var addressee = h.Root is { } root && root.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)
-                ? root.Type[MessageTypes.InstructionPrefix.Length..] : null;
-            var owner = addressee is not null && byQualified.TryGetValue(addressee, out var a) ? a : null;
-            var team = owner?.TeamId ?? TeamOfQualified(h.FirstMemberSource) ?? TeamOfQualified(addressee);
-            if (team is not { } id || !teamById.TryGetValue(id, out var row)) continue;
-            if (teamId is { } want && id != want) continue;
-            heads.Add((h, row, owner));
-        }
-        return heads;
-    }
-
     /// <summary>DeliverableSummary from what <see cref="ReadPage"/> read (as <c>Summary</c> computes it, without a query of its own).</summary>
     private static DeliverableSummary PageSummary(BusStore store, EngineView view, Candidate c, MemberRef? owner, IReadOnlyList<Message> thread, IReadOnlyList<MemberRef> teamMembers,
         IReadOnlyList<BusStore.PendingRow> pending, int openWakes, Board.TimeSummary? time)
@@ -348,22 +307,6 @@ public sealed partial class BusEngine
                 var (state, waitsFor) = WaitOf(m.Id, m.TeamId, [.. g], queue, held, runs);
                 yield return new DeliverableWorker(m.Id, m.Name, state, waitsFor);
             }
-    }
-
-    /// <summary>
-    /// Why a member's undelivered work (<paramref name="rows"/>: its pending deliveries, in one deliverable or all) has
-    /// not started. Its team paused or archived: held. Every unstarted row a hand-back still held for the run that sent it:
-    /// waits-for-run, with that sender's name. In the run queue: queued (the only wait for a run slot). Else pending.
-    /// <paramref name="runs"/>: the active runs.
-    /// </summary>
-    private static (string State, string? WaitsFor) WaitOf(long memberId, long teamId, IReadOnlyList<BusStore.PendingRow> rows,
-        IReadOnlyList<BusStore.QueueRow> queue, IReadOnlySet<long> held, IEnumerable<RunContext> runs)
-    {
-        if (held.Contains(teamId)) return (WaitStates.Held, null);
-        var senders = rows.Where(r => !r.Started).Select(r => HeldBy(r, runs)).ToList();
-        if (senders.Count > 0 && senders.All(s => s is not null)) return (WaitStates.WaitsForRun, senders[0]!.Member.Name);
-        if (queue.Any(q => q.MemberId == memberId && q.Kind == QueueKinds.Run)) return (WaitStates.Queued, null);
-        return (WaitStates.Pending, null);
     }
 
     /// <summary>The row's waitingFor when the deliverable waits on undelivered work: slot only while a member is queued for one.</summary>

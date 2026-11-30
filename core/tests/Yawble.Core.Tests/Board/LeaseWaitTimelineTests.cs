@@ -183,7 +183,7 @@ public class LeaseWaitTimelineTests
     public void JoinSpans_JoinsOverlappingAndTouchingHolds_InStartOrder()
     {
         var t = new DateTimeOffset(2026, 11, 19, 9, 0, 0, TimeSpan.Zero);
-        var joined = BusEngine.JoinSpans([new(t.AddMinutes(10), t.AddMinutes(12)), new(t, t.AddMinutes(5)), new(t.AddMinutes(1), t.AddMinutes(4)),
+        var joined = LeaseReads.JoinSpans([new(t.AddMinutes(10), t.AddMinutes(12)), new(t, t.AddMinutes(5)), new(t.AddMinutes(1), t.AddMinutes(4)),
             new(t.AddMinutes(5), t.AddMinutes(6))]);
         Assert.Equal([new ActivitySpan(t, t.AddMinutes(6)), new ActivitySpan(t.AddMinutes(10), t.AddMinutes(12))], joined);
     }
