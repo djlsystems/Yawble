@@ -422,6 +422,19 @@ backlog.
   - no IP addresses or wildcards;
   - no grant may reach the app's data folder;
   - timeouts at most 24 hours.
+- Limits on what an agent sends through its tools, so a member caught in a loop cannot fill the database. They are
+  far above what a working team sends, and they do not apply to you, the Concierge or the app's own messages:
+  - Text sizes, in characters: an instruction to another member 50,000; a hand-back, a blocked report and a
+    deliverable's completion 50,000; a progress line 4,000; a question's text and its details 20,000 each; a card's
+    description 50,000, a card comment or move note 20,000; a backlog item's text 100,000; a wake note 5,000; a
+    script's input and the arguments of one Integration call 100,000; titles 500; reasons 2,000.
+  - Rate: each member makes at most 100 writes a minute and 300 in 10 minutes (messages, card and backlog changes,
+    requests, hires, wakes, script runs, Integration calls). Reading is never counted.
+  - A call over a limit is refused and stores nothing. The agent is told the limit, what it sent and what to do:
+    shorten the text or write it to a file in the team's documents and name the file; slow down and end its turn.
+  - A member refused 3 times in one run for its rate gets one line in Logs > Audit (`bus.rateLimit`).
+  - Agents write the team's documents as files, so a write there is not refused. A documents folder over 10,000
+    files, 2 GB, or with a file over 25 MB gets one line in Logs > Audit (`bus.documentsLimit`).
 
 ## Concierge
 

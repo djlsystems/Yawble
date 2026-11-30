@@ -11,6 +11,7 @@ namespace Yawble.Core.Gateway;
 /// identity — member, run, causation — comes from the run the gateway was started for, never from arguments: a
 /// tool argument named "member" in tell is the recipient, nothing else can be addressed. The bus enforces the
 /// rules (members tell only the Manager, deliverable ownership, depth limit) and refusals come back as tool errors.
+/// Every call is first checked against <see cref="BusLimits"/> (text sizes, the member's write rate).
 /// MCP over Streamable HTTP, JSON responses only (no server-initiated stream).
 /// </summary>
 public sealed class McpBusServer(RunContext run) : IBusEndpoint
@@ -91,6 +92,8 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
         var a = new RpcArgs(args, ArgErrors.Tool);
         try
         {
+            // An agent's call over a size or rate limit is refused here, before anything is stored.
+            run.Engine.CheckAgentCall(run, name, args);
             byte[]? png = null;
             var text = name switch
             {
