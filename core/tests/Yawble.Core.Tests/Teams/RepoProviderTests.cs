@@ -428,7 +428,8 @@ public sealed class RepoProviderTests
     public async Task TheConciergesPullRequestsAreRoutedByProvider_TheOverrideIncluded()
     {
         using var db = new TempDb();
-        var repos = new TeamRepos(db.Dir, db.ConnectionString);
+        // A merge then brings the checkout up to date: its fetch of origin is a seam, never the network.
+        var repos = new TeamRepos(db.Dir, db.ConnectionString) { FetchOriginSeam = (_, _) => Task.FromResult(new GitResult(1, "", "no network in this test")) };
         var bus = new BusEngine(db.OpenStore(), new UnavailableRunner(), new BusOptions { Repos = repos, IdleOffer = false });
         await using var _ = bus;
         await bus.StartAsync(Ct);
