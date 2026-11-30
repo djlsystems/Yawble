@@ -251,6 +251,61 @@ public class ConciergeWatchTests
         Assert.Contains("this turn was not started by a message from the person", tell);
     }
 
+    /// <summary>The service's requests, with the approved call itself a stand-in that answers <paramref name="answer"/>.</summary>
+    private static ConciergeApprovals Requests(Rig rig, string answer, bool isError = false)
+    {
+        var approvals = new ConciergeApprovals(new ConfirmationBook());
+        rig.Service.Attach(approvals);
+        approvals.Run = (_, _, _) => Task.FromResult((answer, isError));
+        return approvals;
+    }
+
+    [Fact]
+    public async Task AnApprovedAction_IsPostedInItsChat_AndTheConciergeGetsATurnToCarryOn()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "merge PR 3 of alpha, then pull and deploy");
+        using var approvals = Requests(rig, "ok: merged pull request #3 into main");
+        var request = approvals.Request(id, "git_pr_merge", new JsonObject { ["team"] = "alpha", ["pr"] = 3 }, "Merge pull request #3", "key", null, "alpha");
+
+        approvals.Decide(request, approve: true, "pat");
+
+        await Wait.UntilAsync(() => rig.Store.Messages(id).Any(m => m.Role == "update"), "the outcome in the chat");
+        var update = rig.Store.Messages(id).Single(m => m.Role == "update");
+        Assert.Contains("**alpha** · git_pr_merge: approved by the person in the app, and done", update.Text);
+        Assert.Contains("merged pull request #3", update.Text);
+        await rig.Service.TickAsync(Ct);
+        await Wait.UntilAsync(() => Launches(rig) == 2, "the turn after the approval");
+        var turn = rig.Launched[1];
+        Assert.Contains("the person answered a request for approval you made", turn.Prompt!);
+        var (run, _) = await InTurn(turn, ConciergeHostTasks.RunTool, new JsonObject { ["team"] = "alpha", ["task"] = "pull", ["reason"] = "the next step" });
+        Assert.DoesNotContain("this turn was not started by a message from the person", run);
+    }
+
+    [Fact]
+    public async Task DontApprove_IsOnlyPosted_AndARequestThatWaitsIsToldInThePrompt()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "merge PR 3 of alpha");
+        using var approvals = Requests(rig, "ok: never run");
+        var request = approvals.Request(id, "git_pr_merge", new JsonObject { ["team"] = "alpha", ["pr"] = 3 }, "Merge pull request #3", "key", null, "alpha");
+
+        // While it waits, the person's next message tells the Concierge of it.
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window))
+            await rig.Service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "what is waiting?" }, Ct);
+        await TurnsOver(rig, id, 2);
+        Assert.Contains("## Waiting for the person's click", rig.Launched[1].Prompt!);
+        Assert.Contains($"git_pr_merge (request {request})", rig.Launched[1].Prompt!);
+
+        approvals.Decide(request, approve: false, "pat");
+
+        var update = rig.Store.Messages(id).Single(m => m.Role == "update");
+        Assert.Contains("the person chose Don't approve; nothing was done", update.Text);
+        await rig.Service.TickAsync(Ct);
+        await rig.Service.TickAsync(Ct);
+        Assert.Equal(2, Launches(rig));
+    }
+
     [Fact]
     public async Task AnAnswerOfDontAllow_IsOnlyPosted()
     {

@@ -519,10 +519,21 @@ var companionBinary = Yawble.Core.Companion.CompanionHost.BinaryPathFor(
 Yawble.Core.Companion.CompanionHost? companionHost = null; // opened after the window's endpoint, below
 // The home (YAWBLE_HOME or the default) is resolved inside CompanionHost: a malformed one is said in companion.status, never thrown.
 var companionStarting = Yawble.Core.Companion.CompanionHost.Off(Environment.GetEnvironmentVariable, companionBinary, "yawble-companion is still starting");
-var companionRpc = new Yawble.Core.Companion.CompanionRpc(companion, () => (companionHost ?? companionStarting).Status());
+// The Concierge's own requests for approval (a merge, a delete): answered in the window with one click, beside the
+// companion clients' requests, at this computer only.
+using var conciergeApprovals = new Yawble.Core.Concierge.ConciergeApprovals(Yawble.Core.Concierge.ConciergeActions.Shared)
+{
+    Changed = () => { events.Publish(Yawble.Core.Companion.CompanionService.ChangedEvent, null); changes.Overview(); },
+};
+concierge.Attach(conciergeApprovals);
+var companionRpc = new Yawble.Core.Companion.CompanionRpc(companion, () => (companionHost ?? companionStarting).Status(), conciergeApprovals);
 // "Needs You" counts the failing checks (the list is run once at start and then every 15 minutes, and on each Run again),
 // and the pairings and companion requests waiting for the person.
-ui.ExtraNeedsYou = Yawble.Core.Companion.CompanionHost.NeedsYou(() => doctorService.LastFailCount, companion);
+ui.ExtraNeedsYou = Yawble.Core.Companion.CompanionHost.NeedsYou(
+    () => doctorService.LastFailCount + (Yawble.Core.Provenance.Actor.Current?.Via == Yawble.Core.Provenance.Actor.App ? conciergeApprovals.PendingCount : 0), companion);
+ui.ExtraAlerts = () => Yawble.Core.Provenance.Actor.Current?.Via == Yawble.Core.Provenance.Actor.App
+    ? conciergeApprovals.Pending().Select(e => (e.Asked, "action", $"{e.Tool}: {e.Plan.Split('\n', 2)[0].Trim()}", e.Team))
+    : [];
 _ = Task.Run(async () =>
 {
     while (true)

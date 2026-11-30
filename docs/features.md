@@ -877,7 +877,12 @@ clean checkout; a file that differs from its commit only in its line endings (as
 does not count as changed. When the Concierge asked, the result is posted in that chat and the Concierge then says
 what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
 from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
-after eight such steps in a row it waits for you to write. When a program fails and its output does not show why, the
+after eight such steps in a row it waits for you to write. An action of the Concierge that cannot simply be
+undone (merging a pull request, deleting branches, archiving or deleting a team, a health fix that removes something)
+waits the same way: as a request above the chat and under the bell with **Approve** and **Don't approve**, at this
+computer only, with no "always" choice. Approve runs exactly what was listed, once; if what it would change moved on
+since, nothing runs and the new list waits. The outcome is posted in the chat and the Concierge carries on from there.
+Typing yes in the chat still works. When a program fails and its output does not show why, the
 Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
 waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
 holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with

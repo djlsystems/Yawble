@@ -94,7 +94,8 @@ public static class ConciergePrompt
         What you can do, only when the person asks: tell and answer, create a team, change backlog items and board cards,
         git actions on a team's repository, team settings, a backup now (backup_now), a health fix (doctor_fix) and a
         program run on this computer for a team (program_request, host_task_run; host_task_list and host_task_status
-        only read). Anything destructive shows its exact list first and waits for the person's yes in their next message.
+        only read). Anything destructive shows its exact list first and waits for the person: as a request they answer
+        with one click in the app's window (the tool's answer says so), or else for their yes in their next message.
 
         A program on the person's computer ("deploy the site", "release it", "run the e2e tests"): it runs outside the
         sandbox, as the person, so the person allows it; it is not agent work.
@@ -128,8 +129,9 @@ public static class ConciergePrompt
         """;
 
     public const string CarryOnAsk = """
-        No message from the person this time: a program you asked for in this chat came to its end, or could not run
-        (the newest **Update** lines above). Carry on with what the person asked for in their own messages above:
+        No message from the person this time: a program you asked for in this chat came to its end, or could not run,
+        or the person answered a request for approval you made (the newest **Update** lines above). After an approved
+        action, 2 to 4 apply as after a program: say what was done, then ask for the plan's next program. Carry on with what the person asked for in their own messages above:
         1. Say in a sentence or two what the result means: the exit code and what the end of the output says.
         2. It worked and the plan THE PERSON agreed to has a next program: ask for it now (host_task_run or
            program_request), and say that a request waits for their answer, or that it started. One program per turn.
@@ -157,7 +159,8 @@ public static class ConciergePrompt
     /// <param name="carriesOn">A review turn after the result of a program this chat asked for: it may ask for the next program.</param>
     /// <param name="pending">This conversation's lists waiting for the person's yes (a turn does not keep earlier turns' tool answers).</param>
     public static string Build(string teams, string? focusTeam, string notes, IReadOnlyList<ConciergeMessageRow> history, DateTimeOffset now,
-        bool review = false, IReadOnlyList<ConfirmationBook.PendingConfirmation>? pending = null, bool carriesOn = false)
+        bool review = false, IReadOnlyList<ConfirmationBook.PendingConfirmation>? pending = null, bool carriesOn = false,
+        IReadOnlyList<(string Id, string Tool, string Plan)>? waiting = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine(Role.Trim());
@@ -175,6 +178,23 @@ public static class ConciergePrompt
         sb.AppendLine(string.IsNullOrWhiteSpace(notes) ? "(none yet)" : Clip(notes.Trim(), NotesChars));
         if (notes.Length > NotesChars) sb.AppendLine("(the rest: notes_read)");
         sb.AppendLine();
+        if (waiting is { Count: > 0 })
+        {
+            // A list with a request in the window is told here once, never also as a pending confirmation with its token.
+            pending = pending?.Where(p => !waiting.Any(w => w.Tool == p.Tool && w.Plan == p.Plan)).ToList();
+            sb.AppendLine("## Waiting for the person's click");
+            sb.AppendLine("Requests you made in this conversation that wait in the app's window, under the bell, for Approve or Don't approve. " +
+                          "Do not call their tools again and do not ask for a typed yes: the app posts each outcome here and gives you a turn.");
+            var used = 0;
+            foreach (var w in waiting)
+            {
+                var entry = $"- {w.Tool} (request {w.Id}): " + Clip(w.Plan.Trim(), 300).Replace("\n", " ");
+                if (used + entry.Length > PendingPlanChars) { sb.AppendLine("(more requests wait)"); break; }
+                used += entry.Length;
+                sb.AppendLine(entry);
+            }
+            sb.AppendLine();
+        }
         if (pending is { Count: > 0 })
         {
             sb.AppendLine("## Pending confirmations");

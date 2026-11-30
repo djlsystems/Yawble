@@ -10,7 +10,8 @@ import { usePhone } from '../phone';
 
 /**
  * yawble-companion's asks, on the main window: a program that wants to pair (with the code its terminal shows), and
- * each destructive call a paired program made, which runs only when the person approves it here. Plans and results are
+ * each destructive call a paired program made, which runs only when the person approves it here. The Concierge's own
+ * requests for approval (a merge, a delete) are listed with them, named as the Concierge's. Plans and results are
  * agent-influenced text: always shown as plain text ({{ }} / <pre>), never as HTML. Nothing in a remote view: the
  * companion is managed only at this computer.
  */
@@ -105,7 +106,7 @@ function dismiss(id: string) { outcomes.value = outcomes.value.filter((o) => o.i
 const OUTCOME_TEXT: Record<CompanionActionStatus['state'], string> = {
   done: 'Done.',
   failed: 'It ran and failed.',
-  denied: 'Denied. Nothing ran.',
+  denied: 'Not approved. Nothing ran.',
   expired: 'This request expired before it was decided, so nothing ran.',
   changed: 'What this request would change has moved on since it was made, so nothing ran. A new request with the current list is waiting for you.',
   pending: 'Still waiting.',
@@ -140,13 +141,13 @@ onBeforeUnmount(() => { off?.(); });
       </div>
     </article>
     <article v-for="a in actions" :key="a.id" class="card" data-test="companion-action" :data-state="a.state">
-      <h3><b>{{ a.client }}</b> asks to run <code>{{ a.tool }}</code><span v-if="askedAgo(a.asked)" class="age" :title="a.asked" data-test="companion-asked">{{ askedAgo(a.asked) }}</span></h3>
+      <h3><b>{{ a.client === 'Concierge' ? 'The Concierge' : a.client }}</b> asks to run <code>{{ a.tool }}</code><template v-if="a.team"> for <b data-test="companion-team">{{ a.team }}</b></template><span v-if="askedAgo(a.asked)" class="age" :title="a.asked" data-test="companion-asked">{{ askedAgo(a.asked) }}</span></h3>
       <p v-if="a.state === 'running'" class="muted" data-test="companion-running">Running now…</p>
       <p v-else class="muted">This runs exactly what is listed, once, only if you approve it.</p>
       <pre class="plan" data-test="companion-plan">{{ a.plan }}</pre>
       <div class="buttons">
         <button class="danger" :disabled="a.state === 'running' || deciding.has(a.id)" data-test="companion-approve" @click="decideAction(a, true)"><BusyLabel :busy="answering[a.id] === 'approve'" text="Approving…">Approve</BusyLabel></button>
-        <button :disabled="a.state === 'running' || deciding.has(a.id)" data-test="companion-deny" @click="decideAction(a, false)"><BusyLabel :busy="answering[a.id] === 'deny'" text="Denying…">Deny</BusyLabel></button>
+        <button :disabled="a.state === 'running' || deciding.has(a.id)" data-test="companion-deny" @click="decideAction(a, false)"><BusyLabel :busy="answering[a.id] === 'deny'" text="Answering…">Don't approve</BusyLabel></button>
       </div>
     </article>
     <article v-for="o in outcomes" :key="`o-${o.id}`" class="card outcome" data-test="companion-outcome" :data-state="o.state">

@@ -31,6 +31,9 @@ public sealed class UiRpc(
     /// <summary>Other things that need the person, counted in app.overview's needsYou (the doctor's failing checks).</summary>
     public Func<int>? ExtraNeedsYou { get; set; }
 
+    /// <summary>More things waiting for the person, for the bell's list: when each was asked, its kind, a short title and its team's name.</summary>
+    public Func<IEnumerable<(DateTimeOffset At, string Kind, string Title, string? Team)>>? ExtraAlerts { get; set; }
+
     /// <summary>
     /// Whether this core publishes <see cref="Ui.ChangeEvents"/>. app.overview then says changeEvents: true, and a
     /// screen that hears it reads on those events and polls slowly; without it a screen polls as fast as it does for a
@@ -312,6 +315,7 @@ public sealed class UiRpc(
         }
         needsYou += bus.Integrations?.PendingCount() ?? 0; // calls waiting for the person's approval
         NewestAsks(newest, teams);
+        foreach (var (at, kind, title, team) in ExtraAlerts?.Invoke() ?? []) newest.Add(new(at, kind, title, team));
         var networkAsks = bus.NetworkAsks?.PendingCount() ?? 0; // hosts agents were refused, waiting for the person (network.asks)
         needsYou += networkAsks;
         var toolAsks = bus.ToolAsks?.PendingCount() ?? 0; // tools agents asked the person to install (tools.asks)
