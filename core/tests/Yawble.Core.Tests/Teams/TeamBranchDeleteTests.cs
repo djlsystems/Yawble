@@ -90,6 +90,35 @@ public class TeamBranchDeleteTests
         Assert.Contains($"refs/heads/members/ada/ada {work}", Refs(repo.Path));
     }
 
+    /// <summary>A plan that deletes unmerged branches says first how many, and how many commits no branch that stays
+    /// holds: a commit another branch keeps is not counted, and a plan of merged branches carries no warning.</summary>
+    [Fact]
+    public async Task APlanThatDeletesUnmergedWork_SaysSoFirst_CountingOnlyWhatNoOtherBranchKeeps()
+    {
+        using var f = new TeamsFixture();
+        var (repo, main, names, _, ben) = await RepoAsync(f);
+        var first = NewCommit(repo.Path, main, "one");
+        var second = NewCommit(repo.Path, first, "two");
+        AgentGit.Host(repo.Path, "update-ref", "refs/heads/old/a", first);
+        AgentGit.Host(repo.Path, "update-ref", "refs/heads/old/b", second);
+        AgentGit.Host(repo.Path, "update-ref", "refs/heads/old/merged", main);
+
+        // Both go: the two commits are in no branch that stays.
+        var both = await f.Repos.GitDeleteBranchesAsync(ben.TeamId, "Ada", names, null, ["old/a", "old/b"], false, ["old/a", "old/b"], null, Ct);
+        Assert.StartsWith("WARNING: 2 of these branches are NOT merged into main. Deleting them removes 2 commits that no branch that stays holds", Body(both.Plan));
+        Assert.Contains($"delete old/b at {second} (UNMERGED, you named it: 2 commits not in main)", both.Plan);
+
+        // Only the shorter one goes: the longer one still holds its commit.
+        var one = await f.Repos.GitDeleteBranchesAsync(ben.TeamId, "Ada", names, null, ["old/a"], false, ["old/a"], null, Ct);
+        Assert.StartsWith("WARNING: 1 of these branches is NOT merged into main. No commit is lost", Body(one.Plan));
+
+        var merged = await f.Repos.GitDeleteBranchesAsync(ben.TeamId, "Ada", names, null, ["old/merged"], false, [], null, Ct);
+        Assert.DoesNotContain("WARNING", merged.Plan);
+    }
+
+    /// <summary>The plan from its warning on (a caller may put its own first line before it).</summary>
+    private static string Body(string plan) => plan.Contains("WARNING: ", StringComparison.Ordinal) ? plan[plan.IndexOf("WARNING: ", StringComparison.Ordinal)..] : plan;
+
     /// <summary>unmergedOk ignores case, and the plan, its token and the delete use the exact ref name: "Old/Y" with
     /// unmergedOk "OLD/Y" deletes old/y and the result names old/y.</summary>
     [Fact]
@@ -101,7 +130,8 @@ public class TeamBranchDeleteTests
         AgentGit.Host(repo.Path, "update-ref", "refs/heads/old/y", work);
 
         var plan = await f.Repos.GitDeleteBranchesAsync(ben.TeamId, "Ada", names, null, ["Old/Y"], false, ["OLD/Y"], null, Ct);
-        Assert.Contains($"delete old/y at {work} (UNMERGED, you named it)", plan.Plan);
+        Assert.Contains($"delete old/y at {work} (UNMERGED, you named it: 1 commit not in main)", plan.Plan);
+        Assert.Contains("WARNING: 1 of these branches is NOT merged into main. Deleting it removes 1 commit that no branch that stays holds", plan.Plan);
         Assert.Contains($"L old/y {work}", plan.Token);
 
         var done = await f.Repos.GitDeleteBranchesAsync(ben.TeamId, "Ada", names, null, ["Old/Y"], false, ["OLD/Y"], plan.Token, Ct);
