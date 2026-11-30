@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Yawble.Core.Bus;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
 
@@ -90,13 +91,12 @@ public sealed partial class TeamRepos
     public IReadOnlyList<ExtraRepo> ExtrasOf(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT name, path, writable, base_branch, source FROM team_extra_repos WHERE team_id = $t ORDER BY created_at, name;";
-        cmd.Parameters.AddWithValue("$t", teamId);
+        using var cmd = c.Command("SELECT name, path, writable, base_branch, source FROM team_extra_repos WHERE team_id = $t ORDER BY created_at, name;",
+            ("$t", teamId));
         using var r = cmd.ExecuteReader();
         var list = new List<ExtraRepo>();
         while (r.Read())
-            list.Add(new ExtraRepo(teamId, r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4)));
+            list.Add(new ExtraRepo(teamId, r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetString(3), r.StringOrNull(4)));
         return list;
     }
 
@@ -322,12 +322,10 @@ public sealed partial class TeamRepos
     public ExtraCloneRow? ExtraRow(long memberId, string name)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT repo_name, path, branch, fetched_sha, last_error FROM member_extra_clones WHERE member_id = $m AND repo_name = $n;";
-        cmd.Parameters.AddWithValue("$m", memberId);
-        cmd.Parameters.AddWithValue("$n", name);
+        using var cmd = c.Command("SELECT repo_name, path, branch, fetched_sha, last_error FROM member_extra_clones WHERE member_id = $m AND repo_name = $n;",
+            ("$m", memberId), ("$n", name));
         using var r = cmd.ExecuteReader();
-        return r.Read() ? new ExtraCloneRow(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4)) : null;
+        return r.Read() ? new ExtraCloneRow(r.GetString(0), r.GetString(1), r.GetString(2), r.StringOrNull(3), r.StringOrNull(4)) : null;
     }
 
     /// <summary>The member's clones of the team's writable extra repositories that exist.</summary>
