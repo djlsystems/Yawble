@@ -271,7 +271,7 @@ public sealed class NetworkAskDomainTests : IDisposable
     [Fact]
     public void CheckHosts_IsTheFloorsHostProblem()
     {
-        var r = Yawble.Core.Ui.UiRpc.CheckHosts(new JsonObject { ["hosts"] = new JsonArray("*.digicert.com", "api.nuget.org", "*.com", "*.github.io", "a.*.b", "*.anthropic.com") });
+        var r = Yawble.Core.Ui.Routes.PolicyRoutes.CheckHosts(new JsonObject { ["hosts"] = new JsonArray("*.digicert.com", "api.nuget.org", "*.com", "*.github.io", "a.*.b", "*.anthropic.com") });
         var problems = r.Select(n => (n!["host"]!.GetValue<string>(), n["problem"]?.GetValue<string>())).ToList();
         Assert.All(problems, p => Assert.Equal(FloorRules.HostProblem(p.Item1), p.Item2));
         Assert.Null(problems[0].Item2);
@@ -537,9 +537,9 @@ public sealed class NetworkAskDomainTests : IDisposable
     [Fact]
     public void CheckHosts_KeepsTheOrder_AndAnswersBadParams()
     {
-        var r = Yawble.Core.Ui.UiRpc.CheckHosts(new JsonObject { ["hosts"] = new JsonArray("*.com", "*.digicert.com", "digicert.com", "*.co.uk", "*.bbc.co.uk", "*") });
+        var r = Yawble.Core.Ui.Routes.PolicyRoutes.CheckHosts(new JsonObject { ["hosts"] = new JsonArray("*.com", "*.digicert.com", "digicert.com", "*.co.uk", "*.bbc.co.uk", "*") });
         Assert.Equal(["*.com", "*.digicert.com", "digicert.com", "*.co.uk", "*.bbc.co.uk", "*"], r.Select(n => n!["host"]!.GetValue<string>()));
         Assert.Equal([false, true, true, false, true, false], r.Select(n => n!["problem"] is null));
-        Assert.Equal("bad_params", Assert.Throws<RpcException>(() => Yawble.Core.Ui.UiRpc.CheckHosts(new JsonObject())).Code);
+        Assert.Equal("bad_params", Assert.Throws<RpcException>(() => Yawble.Core.Ui.Routes.PolicyRoutes.CheckHosts(new JsonObject())).Code);
     }
 }

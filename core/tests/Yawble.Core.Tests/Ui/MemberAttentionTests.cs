@@ -1,5 +1,6 @@
 using Yawble.Core.Bus;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Ui;
@@ -17,22 +18,22 @@ public class MemberAttentionTests
 
     [Fact]
     public void AnOpenQuestionComesFirst_EvenWhileRunning() =>
-        Assert.Equal("decision", UiRpc.Attention(Card("DeveloperPriya", "running"), new HashSet<string>(["developerpriya"], StringComparer.OrdinalIgnoreCase), new Dictionary<string, Message>()));
+        Assert.Equal("decision", MonitorRoutes.Attention(Card("DeveloperPriya", "running"), new HashSet<string>(["developerpriya"], StringComparer.OrdinalIgnoreCase), new Dictionary<string, Message>()));
 
     [Fact]
     public void BlockedWhenItsLastReportSaysSo()
     {
         var reports = new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) { ["DeveloperPriya"] = Report("DeveloperPriya", MessageTypes.Blocked) };
-        Assert.Equal("blocked", UiRpc.Attention(Card("DeveloperPriya", lastRun: "failed"), Nobody, reports));
-        Assert.Null(UiRpc.Attention(Card("DeveloperPriya", "running"), Nobody, reports)); // running again: it is working on it
+        Assert.Equal("blocked", MonitorRoutes.Attention(Card("DeveloperPriya", lastRun: "failed"), Nobody, reports));
+        Assert.Null(MonitorRoutes.Attention(Card("DeveloperPriya", "running"), Nobody, reports)); // running again: it is working on it
     }
 
     [Fact]
     public void FailedWhenItsLastRunFailed_AndNothingWhenItIsFine()
     {
         var reports = new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) { ["TesterWren"] = Report("TesterWren", MessageTypes.Progress) };
-        Assert.Equal("failed", UiRpc.Attention(Card("TesterWren", lastRun: "failed"), Nobody, reports));
-        Assert.Null(UiRpc.Attention(Card("TesterWren", lastRun: "completed"), Nobody, reports));
-        Assert.Null(UiRpc.Attention(Card("TesterWren", "queued"), Nobody, reports));
+        Assert.Equal("failed", MonitorRoutes.Attention(Card("TesterWren", lastRun: "failed"), Nobody, reports));
+        Assert.Null(MonitorRoutes.Attention(Card("TesterWren", lastRun: "completed"), Nobody, reports));
+        Assert.Null(MonitorRoutes.Attention(Card("TesterWren", "queued"), Nobody, reports));
     }
 }

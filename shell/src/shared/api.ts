@@ -346,7 +346,7 @@ export interface UpdateStatus {
  */
 export interface UpdateInfo { allUsers: boolean; admin: boolean; otherUsers: number }
 
-// ---- shapes of the core's answers (Ui/UiRpc.cs) ----
+// ---- shapes of the core's answers (Ui/Routes) ----
 
 /** One supported agent CLI as installed on this computer right now (core Agents/DetectedCli.cs, agents.detect). */
 export interface DetectedCli {
@@ -1162,7 +1162,7 @@ export interface AgentCard {
   lease?: 'holding' | 'waiting' | null; leaseWhat?: string | null; leasePosition?: number | null;
   /**
    * What the member needs from a person, loudest first: an open question, blocked, its last run failed (core
-   * UiRpc.Attention). "stopped": the person stopped its last run; shown neutral, never as needing the person.
+   * MonitorRoutes.Attention). "stopped": the person stopped its last run; shown neutral, never as needing the person.
    */
   attention?: 'decision' | 'blocked' | 'failed' | 'stopped' | null;
   /**

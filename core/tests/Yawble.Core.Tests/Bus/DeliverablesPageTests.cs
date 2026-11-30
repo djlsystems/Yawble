@@ -8,6 +8,7 @@ using Yawble.Core.Ipc;
 using Yawble.Core.Link;
 using Yawble.Core.Policy;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Bus;
@@ -288,7 +289,7 @@ public class DeliverablesPageTests
         rig.Close(w);
         var got = await rig.Call("deliverables.get", new { deliverable = w });
         var messages = got["messages"]!.AsArray();
-        Assert.Equal(UiRpc.DeliverableMessages, messages.Count);
+        Assert.Equal(DeliverableRoutes.DeliverableMessages, messages.Count);
         Assert.Equal(("closed", "person", "not needed"), (S(messages[0]!["kind"]), S(messages[0]!["from"]), S(messages[0]!["text"])));
         Assert.Equal("step 39", S(messages[1]!["text"]));
         Assert.Equal("closed", S(got["deliverable"]!["status"]));

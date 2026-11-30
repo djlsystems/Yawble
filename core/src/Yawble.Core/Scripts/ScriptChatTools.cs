@@ -715,7 +715,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         if (existing is not null) save["wakeManager"] = existing.WakeManager;
 
         TriggerDraft draft;
-        try { draft = Ui.UiRpc.TriggerDraftOf(save); }
+        try { draft = Ui.Routes.TriggerRoutes.TriggerDraftOf(save); }
         catch (FormatException) { throw new ArgumentException("schedule.fireAt is not a time: give it in ISO 8601, e.g. 2026-12-01T09:00:00Z"); }
 
         var scheduleKey = ScriptTriggerSchedules.Key(draft.Schedule, draft.EventName, draft.Watch, existing?.Watch);

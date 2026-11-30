@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Every code the core's git.branchRealign really sends (UiRpc.BranchRealignAsync and
+// Every code the core's git.branchRealign really sends (GitRoutes.BranchRealignAsync and
 // TeamRepos.GitBranchRealignAsync) lands on the right side: git failures plain, the core saying no as "Refused: ".
 // Messages are the core's own texts.
 import { flushPromises, mount } from '@vue/test-utils';

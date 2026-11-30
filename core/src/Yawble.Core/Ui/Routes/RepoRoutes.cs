@@ -1,0 +1,151 @@
+using System.Text.Json.Nodes;
+using Yawble.Core.Bus;
+using Yawble.Core.Ipc;
+
+namespace Yawble.Core.Ui.Routes;
+
+/// <summary>
+/// A team's repositories (Team settings > Repositories): the main one and the extras, adding and removing an extra, a
+/// repository's provider and link pattern, and the team's push and sync settings.
+/// </summary>
+internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
+{
+    /// <summary>This area's routes, each with whether it reads or changes.</summary>
+    internal void Register(RouteTable routes)
+    {
+        routes.ReadOrSet("teams.syncToBase", "on", async (p, ct) => await SyncSettingAsync(p.Long("teamId"), p.OptBool("on"), ct));
+        routes.ReadOrSet("teams.push", "on", (p, ct) => PushSetting(p.Long("teamId"), p.OptBool("on")));
+        routes.Read("teams.repos", async (p, ct) => await TeamReposListAsync(p.Long("teamId"), ct));
+        routes.Change("teams.addRepo", async (p, ct) => await AddRepoAsync(p.Long("teamId"), p, ct));
+        routes.Change("teams.removeRepo", async (p, ct) => await RemoveRepoAsync(p.Long("teamId"), p.Str("name"), ct));
+        // A repository's provider override and link pattern (Team settings > Repositories).
+        routes.Change("teams.setRepo", async (p, ct) => await SetRepoAsync(p.Long("teamId"), p, ct));
+    }
+
+    /// <summary>Reads, or sets, whether the team's branches are pushed to its repository's origin after runs.</summary>
+    private JsonNode PushSetting(long teamId, bool? on)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        if (on is { } v) repos.SetPushesToOrigin(teamId, v);
+        return new JsonObject { ["on"] = repos.PushesToOrigin(teamId), ["origin"] = repos.RepoOf(teamId)?.Path };
+    }
+
+    /// <summary>
+    /// Reads, or sets, "Bring branches up to the base before new work" (on by default), with what the team page shows:
+    /// the note of a sync that could not be done (with its files) and how far the team branch is behind its base (read-only
+    /// git in the team repository: no fetch).
+    /// </summary>
+    private async Task<JsonNode> SyncSettingAsync(long teamId, bool? on, CancellationToken ct)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        if (on is { } v) repos.SetSyncsToBase(teamId, v);
+        Teams.TeamBehind? behind = null;
+        if ((await bus.TeamsForScreenAsync(ct)).FirstOrDefault(t => t.Id == teamId) is { } team)
+        {
+            try { behind = await repos.BehindBaseAsync(teamId, team.Name, DateTimeOffset.UtcNow, ct); }
+            catch (Exception e) when (e is Teams.GitException or IOException or InvalidOperationException) { }
+        }
+        return new JsonObject
+        {
+            ["on"] = repos.SyncsToBase(teamId), ["note"] = repos.SyncNote(teamId),
+            ["baseBranch"] = repos.RepoOf(teamId)?.BaseBranch,
+            ["behind"] = behind is { Behind: > 0 } b ? new JsonObject { ["teamBranch"] = b.TeamBranch, ["count"] = b.Behind, ["text"] = b.Text, ["from"] = b.Range?.From, ["to"] = b.Range?.To } : null,
+        };
+    }
+
+    /// <summary>The team's repositories: its main one (the run's cwd) and the others by name (0022).</summary>
+    private async Task<JsonNode> TeamReposListAsync(long teamId, CancellationToken ct)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        var extras = new JsonArray();
+        foreach (var e in repos.ExtrasOf(teamId)) extras.Add(await ExtraRepoJsonAsync(repos, teamId, e, ct));
+        return new JsonObject { ["main"] = await MainRepoJsonAsync(repos, teamId, ct), ["extras"] = extras };
+    }
+
+    /// <summary>teams.repos' main entry, or null before the team's repository is made. Its origin (redacted) shows which repository it is.</summary>
+    private static async Task<JsonObject?> MainRepoJsonAsync(Teams.TeamRepos repos, long teamId, CancellationToken ct)
+    {
+        if (repos.RepoOf(teamId) is not { } main) return null;
+        var host = await repos.HostViewAsync(teamId, Teams.TeamRepos.MainRepoName, ct);
+        var origin = host.Origin is null ? null : Teams.PersonGitPush.Redact(host.Origin);
+        var o = new JsonObject
+        {
+            ["path"] = main.Path, ["baseBranch"] = main.BaseBranch, ["managed"] = main.Managed, ["origin"] = origin,
+            ["name"] = origin is null ? null : Teams.TeamRepos.SuggestRepoName(origin),
+        };
+        AddHost(o, host);
+        return o;
+    }
+
+    /// <summary>One entry of teams.repos' extras.</summary>
+    private static async Task<JsonObject> ExtraRepoJsonAsync(Teams.TeamRepos repos, long teamId, Teams.ExtraRepo e, CancellationToken ct)
+    {
+        var o = new JsonObject { ["name"] = e.Name, ["path"] = e.Path, ["writable"] = e.Writable, ["baseBranch"] = e.BaseBranch, ["source"] = e.Source };
+        AddHost(o, await repos.HostViewAsync(teamId, e.Name, ct));
+        return o;
+    }
+
+    /// <summary>
+    /// A repository's provider fields: provider = the person's OVERRIDE (null: detected),
+    /// providerDetected = what the origin says, linkPattern, prSupported and prUnavailable (why not, or null).
+    /// </summary>
+    private static void AddHost(JsonObject o, Teams.RepoHostView h)
+    {
+        o["provider"] = h.Override is { } k ? Teams.RepoProviders.WireName(k) : null;
+        o["providerDetected"] = Teams.RepoProviders.WireName(h.Detected);
+        o["linkPattern"] = h.LinkPattern;
+        o["prSupported"] = h.PrSupported;
+        o["prUnavailable"] = h.PrUnavailable;
+    }
+
+    /// <summary>
+    /// teams.setRepo { teamId, name (an extra's name; absent, null or "main": the main repository), provider (github,
+    /// gitlab, bitbucket, azuredevops, gitea, none; null, "" or "auto": no override, detect), linkPattern (null or "":
+    /// none) } -> the repository's entry as in teams.repos, or {} when the main repository is not made yet.
+    /// </summary>
+    private async Task<JsonNode?> SetRepoAsync(long teamId, RpcArgs p, CancellationToken ct)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        await TeamNameOf(teamId, ct);
+        var wire = p.OptStr("provider");
+        Teams.RepoProviderKind? provider = null;
+        if (!string.IsNullOrWhiteSpace(wire) && !string.Equals(wire.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+            provider = Teams.RepoProviders.FromWire(wire) ?? throw new RpcException("invalid", $"unknown provider '{wire}': use github, gitlab, bitbucket, azuredevops, gitea or none");
+        var name = p.OptStr("name");
+        try { repos.SetHostSetting(teamId, name, provider, p.OptStr("linkPattern")); }
+        catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
+        if (!string.IsNullOrWhiteSpace(name) && repos.ExtrasOf(teamId).FirstOrDefault(e => string.Equals(e.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)) is { } extra)
+            return await ExtraRepoJsonAsync(repos, teamId, extra, ct);
+        return await MainRepoJsonAsync(repos, teamId, ct) ?? new JsonObject();
+    }
+
+    private async Task<JsonNode?> AddRepoAsync(long teamId, RpcArgs p, CancellationToken ct)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        var team = await TeamNameOf(teamId, ct);
+        var writable = p.OptBool("writable") ?? true; // writable unless said otherwise
+        try
+        {
+            var added = await repos.AddExtraAsync(teamId, team, p.OptStr("name"), p.OptStr("path"), p.OptStr("url"), writable, ct);
+            return new JsonObject { ["name"] = added.Name, ["path"] = added.Path, ["writable"] = added.Writable, ["baseBranch"] = added.BaseBranch };
+        }
+        catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
+        catch (Teams.GitException e) { throw new RpcException("git_failed", e.Message); }
+    }
+
+    private async Task<JsonNode?> RemoveRepoAsync(long teamId, string name, CancellationToken ct)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        var team = await TeamNameOf(teamId, ct);
+        var quiet = await bus.TeamQuietAsync(team, ct);
+        if (quiet.Working.Count > 0)
+            throw new RpcException("not_quiet", $"{string.Join(", ", quiet.Working)} {(quiet.Working.Count == 1 ? "is" : "are")} working; remove the repository when they have finished");
+        var members = (await bus.AllMemberRowsAsync(ct)).Where(m => m.TeamId == teamId).Select(m => m.Name).ToList();
+        try
+        {
+            var left = repos.RemoveExtra(teamId, team, members, name);
+            return new JsonObject { ["left"] = new JsonArray([.. left.Select(l => (JsonNode?)JsonValue.Create(l))]) };
+        }
+        catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
+    }
+}

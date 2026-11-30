@@ -1,0 +1,167 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Yawble.Core.Bus;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ui.Routes.RouteResults;
+using static Yawble.Core.Ui.Routes.MonitorRoutes;
+
+namespace Yawble.Core.Ui.Routes;
+
+/// <summary>
+/// Deliverables: a team's list with Close, Stop, Nudge and Extend, and the Deliverables page's list of every team's
+/// deliverables and one deliverable in full.
+/// </summary>
+internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
+{
+    /// <summary>This area's routes, each with whether it reads or changes.</summary>
+    internal void Register(RouteTable routes)
+    {
+        routes.Read("bus.deliverables", async (p, ct) => S(await bus.DeliverablesForScreenAsync(await ScreenTeamNameOf(p.Long("teamId"), ct), (int)(p.OptLong("limit") ?? 30), ct)));
+        routes.Change("bus.closeDeliverable", async (p, ct) => S(await bus.CloseDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("reason"), ct)));
+        routes.Change("bus.stopDeliverable", async (p, ct) => new JsonObject { ["stopped"] = await bus.StopDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), ct) });
+        routes.Change("bus.nudgeDeliverable", async (p, ct) => S(await bus.NudgeDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("note"), ct)));
+        // Extend: resets an open deliverable's idle clock. teamId is optional (the deliverable names its team).
+        routes.Change("deliverableExtend", async (p, ct) => S(await ExtendAsync(p, ct)));
+        routes.Change("bus.deliverableExtend", async (p, ct) => S(await ExtendAsync(p, ct)));
+        // The Deliverables page: every team's deliverables, and one in full (reads only).
+        routes.Read("deliverables.list", async (p, ct) => await DeliverablesListAsync(p, ct));
+        routes.Read("deliverables.get", async (p, ct) => await DeliverableGetAsync(p.Long("deliverable"), ct));
+    }
+
+    /// <summary>How many of a deliverable's messages deliverables.get gives (newest first).</summary>
+    public const int DeliverableMessages = 30;
+
+    /// <summary>deliverables.list {teamId?, q?, state?, goal? (a goal's id, or "none"), limit?}: {deliverables, counts, truncated, backlog, now}.</summary>
+    private async Task<JsonNode> DeliverablesListAsync(RpcArgs p, CancellationToken ct)
+    {
+        if (p["limit"] is JsonValue lv && !RpcArgs.WholeNumber(lv, out _)) throw new RpcException("bad_params", "limit must be a number");
+        long? teamId = p["teamId"] is null ? null : p.Long("teamId");
+        if (bus.Board is { } board) await board.ProjectAsync(ct); // the cards and times include everything said so far
+        var (assigned, goals) = await bus.DeliverableGoalsAsync(ct);
+        var include = GoalFilter(p, assigned, goals);
+        var page = await bus.DeliverablesPageAsync(teamId, p.OptStr("q"), p.OptStr("state"), (int)(p.OptLong("limit") ?? BusEngine.DefaultPageLimit), include, ct);
+        return new JsonObject
+        {
+            ["deliverables"] = new JsonArray([.. page.Rows.Select(r => (JsonNode)WithGoal(DeliverableRowJson(r), r.Summary.Id, assigned, goals))]),
+            ["counts"] = new JsonObject([.. page.Counts.Select(kv => new KeyValuePair<string, JsonNode?>(kv.Key, kv.Value))]),
+            ["truncated"] = page.Truncated,
+            // The window may always read the backlog; the Cloud Link sets this per viewer (RemoteAccess.ShapeResult).
+            ["backlog"] = true,
+            ["now"] = page.Now.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        };
+    }
+
+    /// <summary>deliverables.get {deliverable}: {deliverable, cards, messages, spec, backlog}.</summary>
+    private async Task<JsonNode> DeliverableGetAsync(long deliverable, CancellationToken ct)
+    {
+        var board = bus.Board;
+        if (board is not null) await board.ProjectAsync(ct);
+        var row = await bus.DeliverableRowAsync(deliverable, ct) ?? throw new RpcException("no_such_deliverable", $"there is no deliverable {deliverable}");
+        var cards = new JsonArray();
+        if (board is not null)
+        {
+            var live = await bus.LiveActivityAsync(ct);
+            var now = board.Store.UtcNow();
+            var lanes = Board.Lanes.All.Select(l => l.Id).ToList();
+            foreach (var c in board.Store.CardsOfDeliverable(deliverable).OrderBy(c => lanes.IndexOf(c.Lane) is var i && i < 0 ? lanes.Count : i).ThenBy(c => c.Id))
+                cards.Add(new JsonObject
+                {
+                    ["id"] = c.Id, ["title"] = c.Title, ["lane"] = c.Lane, ["member"] = c.Member, ["status"] = c.Status,
+                    ["time"] = board.Timeline.OfCard(c, live, now).Time.ToJson(),
+                });
+        }
+        var thread = await bus.DeliverableThreadAsync(deliverable, ct);
+        var messages = new JsonArray();
+        foreach (var m in thread.Reverse())
+        {
+            if (messages.Count >= DeliverableMessages) break;
+            if (DeliverableMessageRow(m) is { } node) messages.Add(node);
+        }
+        var (assigned, goals) = await bus.DeliverableGoalsAsync(ct);
+        return new JsonObject
+        {
+            ["deliverable"] = WithGoal(DeliverableRowJson(row), deliverable, assigned, goals),
+            ["cards"] = cards,
+            ["messages"] = messages,
+            ["spec"] = row.Item?.Spec,
+            ["backlog"] = true,
+        };
+    }
+
+    /// <summary>A deliverable row with its goal: {id, name}, or null when it is Unassigned.</summary>
+    private static JsonObject WithGoal(JsonObject row, long deliverable, IReadOnlyDictionary<long, long> assigned, IReadOnlyDictionary<long, Goals.Goal> goals)
+    {
+        row["goal"] = assigned.TryGetValue(deliverable, out var g) && goals.TryGetValue(g, out var goal) ? new JsonObject { ["id"] = goal.Id, ["name"] = goal.Name } : null;
+        return row;
+    }
+
+    /// <summary>deliverables.list's goal filter: a goal's id (its deliverables), "none" (the Unassigned ones), or absent (all).</summary>
+    private static Func<long, bool>? GoalFilter(RpcArgs p, IReadOnlyDictionary<long, long> assigned, IReadOnlyDictionary<long, Goals.Goal> goals)
+    {
+        if (p["goal"] is not JsonValue v) return null;
+        if (v.TryGetValue<string>(out var s))
+        {
+            if (string.Equals(s.Trim(), "none", StringComparison.OrdinalIgnoreCase)) return d => !assigned.ContainsKey(d);
+            if (!long.TryParse(s.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                throw new RpcException("bad_params", "goal must be a goal's id or \"none\"");
+            return ById(parsed);
+        }
+        return RpcArgs.WholeNumber(v, out var id) ? ById(id) : throw new RpcException("bad_params", "goal must be a goal's id or \"none\"");
+
+        // A goal deleted since the page asked (another window, the Concierge): its deliverables are none, not an error.
+        Func<long, bool> ById(long id) => d => goals.ContainsKey(id) && assigned.TryGetValue(d, out var g) && g == id;
+    }
+
+    /// <summary>A DeliverableRow on the wire: bus.deliverables' summary fields, then the Deliverables page's own.</summary>
+    internal static JsonObject DeliverableRowJson(DeliverableRow r)
+    {
+        var node = S(r.Summary)!.AsObject();
+        node["ownerId"] = r.OwnerId;
+        node["team"] = r.Team;
+        node["teamId"] = r.TeamId;
+        node["status"] = r.Status;
+        node["waitingFor"] = r.WaitingFor;
+        node["working"] = r.Working;
+        node["item"] = r.Item is { } i ? new JsonObject { ["label"] = i.Label, ["title"] = i.Title, ["archived"] = i.Archived } : null;
+        // State is running | lease | queued | waits-for-run | held | pending; waitsFor names the sender with waits-for-run.
+        node["members"] = new JsonArray([.. r.Members.Select(m => (JsonNode)new JsonObject { ["id"] = m.Id, ["name"] = m.Name, ["state"] = m.State, ["waitsFor"] = m.WaitsFor })]);
+        return node;
+    }
+
+    /// <summary>One message of deliverables.get in plain words (the Monitor's wording, plus a deliverable's close and expiry); null for the rest.</summary>
+    internal static JsonObject? DeliverableMessageRow(Message m)
+    {
+        if (MonitorRow(m) is { } row)
+        {
+            row.Remove("team");
+            row.Remove("deliverable");
+            row.Remove("failureClass");
+            return Ordered(row["seq"]!.GetValue<long>(), row["at"]!.GetValue<string>(), row["kind"]!.GetValue<string>(),
+                row["from"]?.GetValue<string>(), row["member"]?.GetValue<string>(), row["text"]?.GetValue<string>());
+        }
+        if (m.Type is not (MessageTypes.DeliverableClosed or MessageTypes.DeliverableExpired)) return null;
+        string? text = null;
+        try
+        {
+            if (JsonNode.Parse(m.Payload) is JsonObject p)
+                text = (m.Type == MessageTypes.DeliverableClosed ? p["reason"] : p["detail"] ?? p["reason"]) is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+        }
+        catch (JsonException) { }
+        if (text is { Length: > 240 }) text = text[..240] + "…";
+        return Ordered(m.Seq, m.OccurredAt.ToString("O"), m.Type == MessageTypes.DeliverableClosed ? "closed" : "expired", m.Source, null, text);
+
+        static JsonObject Ordered(long seq, string at, string kind, string? from, string? member, string? text) => new()
+        {
+            ["seq"] = seq, ["at"] = at, ["kind"] = kind, ["from"] = from, ["member"] = member, ["text"] = text,
+        };
+    }
+
+    /// <summary>deliverableExtend({ deliverable, teamId? }): the deliverable as the list shows it after the Extend.</summary>
+    private async Task<DeliverableSummary> ExtendAsync(RpcArgs p, CancellationToken ct)
+    {
+        var deliverable = p.Long("deliverable");
+        var team = p.OptLong("teamId") is { } teamId ? await TeamNameOf(teamId, ct)
+            : await bus.DeliverableTeamAsync(deliverable, ct) ?? throw new RpcException("no_such_deliverable", $"there is no deliverable {deliverable}");
+        return await bus.ExtendDeliverableAsync(team, deliverable, ct);
+    }
+}
