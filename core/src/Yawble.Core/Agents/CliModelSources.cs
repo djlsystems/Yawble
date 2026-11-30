@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Policy;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Agents;
 
@@ -322,16 +323,14 @@ public sealed class SqliteModelsUsed(string connectionString, TimeProvider? cloc
     public IReadOnlyList<string> Used(AgentCli cli, TimeSpan within)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = """
+        using var cmd = c.Command("""
             SELECT u.model FROM usage_events u JOIN run_records r ON r.run_key = u.run_key
             WHERE r.cli = $cli AND u.model IS NOT NULL AND u.model <> '' AND u.at >= $since
             GROUP BY u.model
             ORDER BY max(u.at) DESC
             LIMIT 100;
-            """;
-        cmd.Parameters.AddWithValue("$cli", cli.Id());
-        cmd.Parameters.AddWithValue("$since", (_clock.GetUtcNow() - within).ToString("O", CultureInfo.InvariantCulture));
+            """,
+            ("$cli", cli.Id()), ("$since", (_clock.GetUtcNow() - within).ToString("O", CultureInfo.InvariantCulture)));
         using var r = cmd.ExecuteReader();
         var list = new List<string>();
         while (r.Read())

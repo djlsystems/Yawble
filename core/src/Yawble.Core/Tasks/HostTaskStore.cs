@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Integrations;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Tasks;
 
@@ -23,11 +24,11 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
             JsonSerializer.Deserialize<string[]>(r.GetString(8)) ?? [], JsonSerializer.Deserialize<string[]>(r.GetString(9)) ?? [], r.GetString(10), r.GetInt64(11) == 1)
         {
             EnvFromConnections = JsonSerializer.Deserialize<EnvBinding[]>(r.GetString(14), BindingJson) ?? [],
-            Description = S(r, 15), CheckAfter = S(r, 16), Folder = S(r, 17),
+            Description = r.StringOrNull(15), CheckAfter = r.StringOrNull(16), Folder = r.StringOrNull(17),
         },
-        r.GetString(12), r.IsDBNull(13) ? null : r.GetString(13))
+        r.GetString(12), r.StringOrNull(13))
     {
-        Origin = r.GetString(18), AskedBy = S(r, 19), Reason = S(r, 20), Allowed = r.GetInt64(21) == 1, Confirmed = r.GetInt64(22) == 1,
+        Origin = r.GetString(18), AskedBy = r.StringOrNull(19), Reason = r.StringOrNull(20), Allowed = r.GetInt64(21) == 1, Confirmed = r.GetInt64(22) == 1,
     };
 
     /// <summary>env_from_connections: [{name, connectionId, field, connectionName}], never a value.</summary>
@@ -99,7 +100,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     public ApprovalRow? Approval(long taskId) => Query(
         "SELECT task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at FROM host_task_approvals WHERE task_id = $i;",
-        r => new ApprovalRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), S(r, 6), S(r, 7), r.GetString(8)),
+        r => new ApprovalRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.StringOrNull(6), r.StringOrNull(7), r.GetString(8)),
         ("$i", taskId)).FirstOrDefault();
 
     /// <summary>Stores "Always allow for this team" at the shown hashes, replacing any older one.</summary>
@@ -118,7 +119,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     private const string AskColumns = "id, team_id, integration, task_id, member, reason, deliverable, causation_seq, state, note, at, commit_sha, definition_hash, files_hash, detail_json";
 
     private static TaskAskRow ReadAsk(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1), r.GetString(2)["task:".Length..], r.GetInt64(3), r.GetString(4), r.GetString(5),
-        r.GetInt64(6), r.GetInt64(7), r.GetString(8), S(r, 9), r.GetString(10), S(r, 11), S(r, 12), S(r, 13), S(r, 14));
+        r.GetInt64(6), r.GetInt64(7), r.GetString(8), r.StringOrNull(9), r.GetString(10), r.StringOrNull(11), r.StringOrNull(12), r.StringOrNull(13), r.StringOrNull(14));
 
     public TaskAskRow? Ask(long id) => Query($"SELECT {AskColumns} FROM integration_asks WHERE id = $i AND task_id IS NOT NULL;", ReadAsk, ("$i", id)).FirstOrDefault();
 
@@ -158,7 +159,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     /// <summary>When the task's last real decline was, or null (a stale closing is not a decline).</summary>
     public (string At, string? Note)? LastDecline(long taskId) => Query(
         "SELECT decided_at, note FROM integration_asks WHERE task_id = $i AND state = 'declined' AND (note IS NULL OR note NOT LIKE 'stale:%') ORDER BY id DESC LIMIT 1;",
-        r => (r.GetString(0), S(r, 1)), ("$i", taskId)).Select(x => ((string, string?)?)x).FirstOrDefault();
+        r => (r.GetString(0), r.StringOrNull(1)), ("$i", taskId)).Select(x => ((string, string?)?)x).FirstOrDefault();
 
     /// <summary>
     /// When the person last declined this exact command for the team (by the hash of what the request showed), or null.
@@ -166,7 +167,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     /// </summary>
     public (string At, string? Note)? LastDeclineOf(long teamId, string definitionHash) => Query(
         "SELECT decided_at, note FROM integration_asks WHERE team_id = $t AND task_id IS NOT NULL AND definition_hash = $h AND state = 'declined' AND (note IS NULL OR note NOT LIKE 'stale:%') ORDER BY id DESC LIMIT 1;",
-        r => (r.GetString(0), S(r, 1)), ("$t", teamId), ("$h", definitionHash)).Select(x => ((string, string?)?)x).FirstOrDefault();
+        r => (r.GetString(0), r.StringOrNull(1)), ("$t", teamId), ("$h", definitionHash)).Select(x => ((string, string?)?)x).FirstOrDefault();
 
     public int AsksSince(long teamId, DateTimeOffset since) => (int)Scalar(
         "SELECT count(*) FROM integration_asks WHERE team_id = $t AND task_id IS NOT NULL AND at >= $s;",
@@ -189,9 +190,9 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     private const string RunColumns = "id, task_id, team_id, task_name, state, started_at, ended_at, commit_sha, head_after, definition_hash, files_hash, program_resolved, exit_code, " +
         "timed_out, killed_by, output_bytes, truncated, log_path, log_sha256, dirty_after, ask_id, requested_by, missing_env";
 
-    private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
-        S(r, 6), S(r, 7), S(r, 8), S(r, 9), S(r, 10), S(r, 11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, S(r, 14), r.IsDBNull(15) ? null : r.GetInt64(15),
-        r.GetInt64(16) == 1, S(r, 17), S(r, 18), r.IsDBNull(19) ? null : r.GetInt64(19) == 1, r.IsDBNull(20) ? null : r.GetInt64(20), S(r, 21), S(r, 22));
+    private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
+        r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8), r.StringOrNull(9), r.StringOrNull(10), r.StringOrNull(11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, r.StringOrNull(14), r.LongOrNull(15),
+        r.GetInt64(16) == 1, r.StringOrNull(17), r.StringOrNull(18), r.LongOrNull(19) == 1, r.LongOrNull(20), r.StringOrNull(21), r.StringOrNull(22));
 
     public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).FirstOrDefault();
 
@@ -232,8 +233,6 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         "UPDATE host_task_runs SET state = 'interrupted', ended_at = $now, killed_by = 'app-exit' WHERE state = 'running';", ("$now", Now()));
 
     // ------------------------------------------------------------------ plumbing
-
-    private static string? S(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
     public static string Clip(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
     private SqliteConnection Open()
@@ -242,21 +241,10 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         return c;
     }
 
-    private static void Bind(SqliteCommand cmd, string sql, (string, object?)[] args)
-    {
-        foreach (var (n, v) in args) if (sql.Contains(n, StringComparison.Ordinal)) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
-    }
-
     private List<T> Query<T>(string sql, Func<SqliteDataReader, T> read, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        Bind(cmd, sql, args);
-        using var r = cmd.ExecuteReader();
-        var list = new List<T>();
-        while (r.Read()) list.Add(read(r));
-        return list;
+        return c.Query(sql, read, args);
     }
 
     private void Exec(string sql, params (string, object?)[] args) => Count(sql, args);
@@ -264,18 +252,12 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     private int Count(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        Bind(cmd, sql, args);
-        return cmd.ExecuteNonQuery();
+        return c.Exec(sql, args);
     }
 
     private long Scalar(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        Bind(cmd, sql, args);
-        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        return c.ScalarLong(sql, args);
     }
 }

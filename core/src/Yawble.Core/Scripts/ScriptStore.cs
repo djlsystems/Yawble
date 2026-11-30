@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Scripts;
 
@@ -266,10 +267,7 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     public IReadOnlyDictionary<string, JsonNode?> SavedAll(long useId, bool test)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT name, value FROM script_saved WHERE use_id = $s AND test = $t ORDER BY name;";
-        cmd.Parameters.AddWithValue("$s", useId);
-        cmd.Parameters.AddWithValue("$t", test ? 1 : 0);
+        using var cmd = c.Command("SELECT name, value FROM script_saved WHERE use_id = $s AND test = $t ORDER BY name;", ("$s", useId), ("$t", test ? 1 : 0));
         using var r = cmd.ExecuteReader();
         var all = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         while (r.Read()) all[r.GetString(0)] = JsonNode.Parse(r.GetString(1));
@@ -305,13 +303,9 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     public IReadOnlyList<ScriptBreakpoint> Breakpoints(long scriptId)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT path, line FROM script_breakpoints WHERE script_id = $s ORDER BY path, line;";
-        cmd.Parameters.AddWithValue("$s", scriptId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<ScriptBreakpoint>();
-        while (r.Read()) list.Add(new ScriptBreakpoint(r.GetString(0), r.GetInt32(1)));
-        return list;
+        return c.Query("SELECT path, line FROM script_breakpoints WHERE script_id = $s ORDER BY path, line;",
+            r => new ScriptBreakpoint(r.GetString(0), r.GetInt32(1)),
+                ("$s", scriptId));
     }
 
     /// <summary>
@@ -325,13 +319,9 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
         if (wanted.Any(l => l < 1)) throw new ArgumentException("a breakpoint's line is 1 or more");
         using var c = Storage.Db.Open(connectionString);
         using var tx = c.BeginTransaction();
-        long Run(string sql, params (string, object)[] args)
+        long Run(string sql, params (string, object?)[] args)
         {
-            using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = sql;
-            foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-            return cmd.ExecuteScalar() is long n1 ? n1 : 0;
+            return c.Scalar(tx, sql, args) is long n1 ? n1 : 0;
         }
         Run("DELETE FROM script_breakpoints WHERE script_id = $s AND path = $p;", ("$s", scriptId), ("$p", path));
         foreach (var line in wanted)
@@ -371,13 +361,9 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     public IReadOnlyList<ScriptTellRow> TellsOf(long runId)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT run_id, ordinal, fingerprint, deliverable, team, member FROM script_tells WHERE run_id = $r ORDER BY ordinal;";
-        cmd.Parameters.AddWithValue("$r", runId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<ScriptTellRow>();
-        while (r.Read()) list.Add(new ScriptTellRow(r.GetInt64(0), r.GetInt32(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.GetString(5)));
-        return list;
+        return c.Query("SELECT run_id, ordinal, fingerprint, deliverable, team, member FROM script_tells WHERE run_id = $r ORDER BY ordinal;",
+            r => new ScriptTellRow(r.GetInt64(0), r.GetInt32(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.GetString(5)),
+                ("$r", runId));
     }
 
     // ------------------------------------------------------------------ the app's script settings (app_defaults)
@@ -437,9 +423,7 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     public IReadOnlyList<long> UsesWithFolderQueue()
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT key FROM app_defaults WHERE key LIKE $p ORDER BY key;";
-        cmd.Parameters.AddWithValue("$p", FolderQueueKeyPrefix + "%");
+        using var cmd = c.Command("SELECT key FROM app_defaults WHERE key LIKE $p ORDER BY key;", ("$p", FolderQueueKeyPrefix + "%"));
         using var r = cmd.ExecuteReader();
         var ids = new List<long>();
         while (r.Read())
@@ -451,66 +435,42 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
 
     private string Now() => _clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
 
-    private List<ScriptRow> Scripts(string tail, params (string, object)[] args)
+    private List<ScriptRow> Scripts(string tail, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT {ScriptColumns} FROM scripts s {tail};";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        using var r = cmd.ExecuteReader();
-        var list = new List<ScriptRow>();
-        while (r.Read())
-            list.Add(new ScriptRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4),
-                r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7)));
-        return list;
+        return c.Query($"SELECT {ScriptColumns} FROM scripts s {tail};",
+            r => new ScriptRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.StringOrNull(4),
+                r.GetString(5), r.GetString(6), r.StringOrNull(7)), args);
     }
 
-    private List<ScriptUse> Uses(string tail, params (string, object)[] args)
+    private List<ScriptUse> Uses(string tail, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT {UseColumns} {UseFrom} {tail};";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        using var r = cmd.ExecuteReader();
-        var list = new List<ScriptUse>();
-        while (r.Read())
-            list.Add(new ScriptUse(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5),
-                r.IsDBNull(6) ? null : r.GetInt32(6), r.GetInt32(7), r.GetString(8), r.GetString(9), r.GetString(10), r.IsDBNull(11) ? null : r.GetString(11)));
-        return list;
+        return c.Query($"SELECT {UseColumns} {UseFrom} {tail};",
+            r => new ScriptUse(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5),
+                r.IsDBNull(6) ? null : r.GetInt32(6), r.GetInt32(7), r.GetString(8), r.GetString(9), r.GetString(10), r.StringOrNull(11)), args);
     }
 
-    private List<ScriptRunRow> Runs(string sql, params (string, object)[] args)
+    private List<ScriptRunRow> Runs(string sql, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql + ";";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        using var r = cmd.ExecuteReader();
-        var list = new List<ScriptRunRow>();
-        while (r.Read())
-            list.Add(new ScriptRunRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.IsDBNull(3) ? null : JsonNode.Parse(r.GetString(3)), r.GetString(4),
-                r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)),
-                r.IsDBNull(8) ? null : r.GetString(8), r.GetInt64(9) != 0, r.GetInt64(10) != 0, r.GetInt32(11), r.GetString(12),
-                r.IsDBNull(13) ? null : r.GetString(13), r.GetString(14), r.GetInt64(15) != 0, r.GetInt64(16), r.GetInt64(17), r.GetString(18)));
-        return list;
+        return c.Query(sql + ";",
+            r => new ScriptRunRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.IsDBNull(3) ? null : JsonNode.Parse(r.GetString(3)), r.GetString(4),
+                r.IsDBNull(5) ? null : r.GetInt32(5), r.StringOrNull(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)),
+                r.StringOrNull(8), r.GetInt64(9) != 0, r.GetInt64(10) != 0, r.GetInt32(11), r.GetString(12),
+                r.StringOrNull(13), r.GetString(14), r.GetInt64(15) != 0, r.GetInt64(16), r.GetInt64(17), r.GetString(18)), args);
     }
 
-    private void Execute(string sql, params (string, object)[] args)
+    private void Execute(string sql, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        cmd.ExecuteNonQuery();
+        c.Exec(sql, args);
     }
 
-    private T? Scalar<T>(string sql, params (string, object)[] args)
+    private T? Scalar<T>(string sql, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        var value = cmd.ExecuteScalar();
+        var value = c.Scalar(sql, args);
         if (value is null or DBNull) return default;
         var type = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
         return (T)Convert.ChangeType(value, type, CultureInfo.InvariantCulture);

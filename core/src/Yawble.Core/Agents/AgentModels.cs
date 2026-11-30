@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Policy;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Agents;
 
@@ -62,10 +63,7 @@ public sealed class AgentDefaultsStore(string connectionString, TimeProvider? cl
     public string Get(AgentCli cli)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT default_model FROM agent_defaults WHERE cli = $c;";
-        cmd.Parameters.AddWithValue("$c", cli.Id());
-        return cmd.ExecuteScalar() as string ?? "";
+        return c.Scalar("SELECT default_model FROM agent_defaults WHERE cli = $c;", ("$c", cli.Id())) as string ?? "";
     }
 
     public IReadOnlyDictionary<AgentCli, string> All() =>
