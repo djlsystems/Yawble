@@ -422,6 +422,7 @@ if (bus.Repos is { } taskRepos)
         },
         log: line => Console.Error.WriteLine($"tasks: {line}"), connections: connections);
     // Where a program may be asked to run: the team's repositories, its documents folder and the folders on its list.
+    hostTasks.ShimDir = Path.Combine(options.DataDir!, "program-shims");
     hostTasks.RepoNamesOf = teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList();
     hostTasks.TeamFoldersOf = teamId => hostTasks.Store.TeamName(teamId) is { } teamName
         ? [Path.Combine(taskRepos.TeamRoot(teamName), Yawble.Core.Teams.TeamDocuments.Folder), .. policies.TeamFolders(teamId).Select(f => f.Path)]
