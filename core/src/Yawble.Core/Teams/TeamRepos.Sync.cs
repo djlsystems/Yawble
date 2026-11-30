@@ -1,3 +1,5 @@
+using Yawble.Core.Storage;
+
 namespace Yawble.Core.Teams;
 
 /// <summary>
@@ -36,10 +38,7 @@ public sealed partial class TeamRepos
     public bool SyncsToBase(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT sync_to_base FROM teams WHERE id = $t;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        return cmd.ExecuteScalar() is not long v || v != 0;
+        return c.Scalar("SELECT sync_to_base FROM teams WHERE id = $t;", ("$t", teamId)) is not long v || v != 0;
     }
 
     public void SetSyncsToBase(long teamId, bool on)
@@ -52,26 +51,25 @@ public sealed partial class TeamRepos
     public string? SyncNote(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT sync_note FROM teams WHERE id = $t;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        return cmd.ExecuteScalar() as string;
+        return c.Scalar("SELECT sync_note FROM teams WHERE id = $t;", ("$t", teamId)) as string;
     }
 
     /// <summary>The teams whose last sync conflicted: each is a Needs You item.</summary>
     public IReadOnlyList<(long TeamId, string Team, string Note)> SyncNotes()
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, name, sync_note FROM teams WHERE sync_note IS NOT NULL AND archived_at IS NULL ORDER BY id;";
-        using var r = cmd.ExecuteReader();
-        var list = new List<(long, string, string)>();
-        while (r.Read()) list.Add((r.GetInt64(0), r.GetString(1), r.GetString(2)));
-        return list;
+        return c.Query("SELECT id, name, sync_note FROM teams WHERE sync_note IS NOT NULL AND archived_at IS NULL ORDER BY id;",
+            r => (r.GetInt64(0), r.GetString(1), r.GetString(2)));
     }
 
-    private void SetSyncNote(long teamId, string? note) =>
+    private void SetSyncNote(long teamId, string? note)
+    {
         Exec("UPDATE teams SET sync_note = $n WHERE id = $t;", ("$n", (object?)note ?? DBNull.Value), ("$t", teamId));
+        SyncNotesChanged?.Invoke();
+    }
+
+    /// <summary>Called when a team's sync note is written or cleared: a Needs You item came or went. It answers at once.</summary>
+    public Action? SyncNotesChanged { get; set; }
 
     /// <summary>Adds a line to the team's note (a fetch-back that could not bring a clone's work in), once.</summary>
     private void AddSyncNote(long teamId, string line)

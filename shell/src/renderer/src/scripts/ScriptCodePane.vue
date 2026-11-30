@@ -84,7 +84,7 @@ async function load() {
   const id = props.script.id;
   error.value = null;
   try {
-    const c = await props.api.call<CodeChat | undefined>('scripts.codeChat', { id });
+    const c = await (props.api.call('scripts.codeChat', { id }) as Promise<CodeChat | undefined>);
     if (id !== props.script.id) return;
     chat.value = c ?? null;
     pending.value = null;

@@ -6,9 +6,10 @@ import { alertKindSays, alertsSay } from '../teamAlerts';
 
 // The title bar's bell, between the theme switch and the Settings gear. It shows only while something waits for the
 // person. A click lists what waits, newest first, each with its team; choosing one opens that team's page (one with
-// no team opens Needs you on the board).
-const props = defineProps<{ alerts: TeamAlert[] }>();
-const emit = defineEmits<{ open: [alert: TeamAlert] }>();
+// no team opens Needs you on the board). In the app's window the list has a Sound switch: whether something new that
+// waits makes a sound (sound: on, off, or null where there is no sound to switch, a remote view).
+const props = defineProps<{ alerts: TeamAlert[]; sound?: boolean | null }>();
+const emit = defineEmits<{ open: [alert: TeamAlert]; sound: [on: boolean] }>();
 
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
@@ -52,7 +53,12 @@ watch(() => props.alerts.length, (n) => { if (n === 0) open.value = false; });
       <AlertMark :count="alerts.length" :size="16" />
     </button>
     <div v-if="open" class="bell-list" role="menu" data-test="alert-list" :style="place">
-      <p class="bell-head">{{ alertsSay(alerts.length) }}</p>
+      <p class="bell-head">
+        <span>{{ alertsSay(alerts.length) }}</span>
+        <button v-if="sound != null" class="bell-sound" type="button" role="switch" :aria-checked="sound" data-test="alert-sound"
+          :title="sound ? 'A sound plays when something new needs you. Click to turn it off.' : 'No sound plays when something new needs you. Click to turn it on.'"
+          @click="emit('sound', !sound)">Sound {{ sound ? 'on' : 'off' }}</button>
+      </p>
       <button v-for="(a, i) in alerts" :key="i" class="bell-row" type="button" role="menuitem" data-test="alert-row" @click="choose(a)">
         <span class="bell-team" data-test="alert-team">{{ a.team ?? 'Needs you' }}</span>
         <span class="bell-kind">{{ alertKindSays(a.kind) }}<template v-if="ago(a.at)"> · {{ ago(a.at) }}</template></span>
@@ -69,7 +75,10 @@ watch(() => props.alerts.length, (n) => { if (n === 0) open.value = false; });
 .bell-btn:hover { background: var(--hover); }
 .bell-list { position: fixed; z-index: 1000; max-height: min(60vh, 480px); overflow-y: auto;
   padding: 6px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-menu); }
-.bell-head { margin: 4px 8px 6px; font-size: 12px; color: var(--muted); }
+.bell-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 8px 6px; font-size: 12px; color: var(--muted); }
+.bell-sound { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.bell-sound[aria-checked="true"] { color: var(--ink); }
+.bell-sound:hover { background: var(--hover); }
 .bell-row { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink);
   text-align: left; cursor: pointer; }
 .bell-row:hover, .bell-row:focus-visible { background: var(--hover); }

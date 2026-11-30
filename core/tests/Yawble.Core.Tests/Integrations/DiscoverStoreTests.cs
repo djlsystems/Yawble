@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Integrations;
+using Yawble.Core.Storage;
 using Yawble.Core.Tests.Bus;
 using Xunit;
 
@@ -40,11 +41,10 @@ public class DiscoverStoreTests
         Assert.Contains("path", Columns(rig, "mcp_choices"));
 
         using var c = rig.Open();
-        DiscoverStore.Run(c, null, "INSERT INTO integrations (kind, name, created_at, updated_at) VALUES ('cli', 'old', $n, $n);", ("$n", Now));
-        DiscoverStore.Run(c, null,
-            "INSERT INTO integration_commands (integration_id, path, parent_path, summary, has_children, class, class_source, class_reason, first_seen_at, last_seen_at) " +
+        c.Exec("INSERT INTO integrations (kind, name, created_at, updated_at) VALUES ('cli', 'old', $n, $n);", ("$n", Now));
+        c.Exec("INSERT INTO integration_commands (integration_id, path, parent_path, summary, has_children, class, class_source, class_reason, first_seen_at, last_seen_at) " +
             "VALUES ((SELECT id FROM integrations WHERE name = 'old'), 'x', '', 's', 0, 'readonly', 'verb', 'r', $n, $n);", ("$n", Now));
-        Assert.Equal("discovered", DiscoverStore.Scalar(c, null, "SELECT origin FROM integration_commands WHERE path = 'x';"));
+        Assert.Equal("discovered", c.Scalar("SELECT origin FROM integration_commands WHERE path = 'x';"));
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public class DiscoverStoreTests
     {
         using var rig = new DiscoverRig();
         var store = StoreOf(rig);
-        using (var c = rig.Open()) DiscoverStore.Run(c, null, "INSERT INTO integrations (kind, name, created_at, updated_at) VALUES ('cli', 'zz', $n, $n);", ("$n", Now));
+        using (var c = rig.Open()) c.Exec("INSERT INTO integrations (kind, name, created_at, updated_at) VALUES ('cli', 'zz', $n, $n);", ("$n", Now));
         var id = (long)rig.Scalar("SELECT id FROM integrations WHERE name = 'zz'");
         var cls = new Classification(CommandClass.Unknown, ClassSource.None, "r");
         store.UpsertRow(id, "a b", "a", "s", cls, RowOrigin.Builtin);
@@ -109,8 +109,7 @@ public class DiscoverStoreTests
     private static long AddServer(DiscoverRig rig, string name = "fake")
     {
         using var c = rig.Open();
-        return Convert.ToInt64(DiscoverStore.Scalar(c, null,
-            "INSERT INTO mcp_servers (name, command, created_at, updated_at) VALUES ($n, 'node', $now, $now) RETURNING id;", ("$n", name), ("$now", Now)));
+        return c.ScalarLong("INSERT INTO mcp_servers (name, command, created_at, updated_at) VALUES ($n, 'node', $now, $now) RETURNING id;", ("$n", name), ("$now", Now));
     }
 
     private static IReadOnlyDictionary<string, Classification> Classes(params (string, string)[] items) =>
@@ -158,7 +157,7 @@ public class DiscoverStoreTests
         var store = new DiscoverStore(db.ConnectionString, TimeProvider.System);
         long s;
         using (var c = store.Open())
-            s = Convert.ToInt64(DiscoverStore.Scalar(c, null, "INSERT INTO mcp_servers (name, command, created_at, updated_at) VALUES ('fake', 'node', $n, $n) RETURNING id;", ("$n", Now)));
+            s = c.ScalarLong("INSERT INTO mcp_servers (name, command, created_at, updated_at) VALUES ('fake', 'node', $n, $n) RETURNING id;", ("$n", Now));
         store.MergeMcp(s, Tools("echo"), Classes(("echo", CommandClass.ReadOnly)));
         using (var c = store.Open())
         {
@@ -168,7 +167,7 @@ public class DiscoverStoreTests
         }
         Assert.Single(store.McpCommands(s));
         Assert.Single(store.McpChoices(s));
-        using (var c = store.Open()) Assert.Equal(1L, DiscoverStore.Scalar(c, null, "SELECT count(*) FROM mcp_rules WHERE pattern = 'echo' AND decision = 'allow';"));
+        using (var c = store.Open()) Assert.Equal(1L, c.Scalar("SELECT count(*) FROM mcp_rules WHERE pattern = 'echo' AND decision = 'allow';"));
 
         await integrations.DispatchAsync("integrations.mcpRemove", new JsonObject { ["name"] = "fake" }, Ct);
         Assert.Empty(store.McpCommands(s));

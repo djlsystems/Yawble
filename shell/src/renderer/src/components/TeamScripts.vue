@@ -25,7 +25,7 @@ const scripts = ref<ScriptSummary[] | null>(null);
 const error = ref<string | null>(null);
 
 async function load() {
-  try { scripts.value = await api.call<ScriptSummary[]>('scripts.list', {}); }
+  try { scripts.value = await (api.call('scripts.list', {}) as Promise<ScriptSummary[]>); }
   catch (e) { error.value = errorText(e); scripts.value ??= []; }
 }
 

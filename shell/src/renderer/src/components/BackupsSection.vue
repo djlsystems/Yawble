@@ -24,12 +24,12 @@ const when = (t: string) => new Date(t).toLocaleString();
 const loaded = ref(false); // the first list arrived (or failed)
 async function load() {
   try {
-    backups.value = (await props.api.call<BackupItem[]>('ops.backups', {})) ?? [];
-    keepDaily.value = (await props.api.call<{ keepDaily: number }>('ops.keepDaily', {})).keepDaily;
+    backups.value = (await props.api.call('ops.backups', {})) ?? [];
+    keepDaily.value = (await props.api.call('ops.keepDaily', {})).keepDaily;
   } catch (e) { error.value = errorText(e); }
   loaded.value = true;
   // How the last restore went at the core's start (an older core has no such method: then nothing is shown).
-  try { restoreStatus.value = await props.api.call<RestoreStatus>('ops.restoreStatus', {}); } catch { restoreStatus.value = null; }
+  try { restoreStatus.value = await props.api.call('ops.restoreStatus', {}); } catch { restoreStatus.value = null; }
 }
 
 /** The line about the last restore: "Restored" only when the core really swapped it in at start. */
@@ -47,14 +47,14 @@ function statusText(s: RestoreStatus): string | null {
 async function setKeep(value: number) {
   error.value = null;
   if (!Number.isInteger(value) || value < 1) { error.value = 'Keep at least 1 daily backup.'; return; }
-  try { keepDaily.value = (await props.api.call<{ keepDaily: number }>('ops.setKeepDaily', { count: value })).keepDaily; await load(); }
+  try { keepDaily.value = (await props.api.call('ops.setKeepDaily', { count: value })).keepDaily; await load(); }
   catch (e) { error.value = errorText(e); }
 }
 
 async function backupNow() {
   if (busy.value) return;
   busy.value = true; doing.value = 'backup'; error.value = null; message.value = null;
-  try { const b = await props.api.call<BackupItem>('ops.backupNow', {}); message.value = `Backed up: ${b.name}`; await load(); }
+  try { const b = await props.api.call('ops.backupNow', {}); message.value = `Backed up: ${b.name}`; await load(); }
   catch (e) { error.value = errorText(e); }
   finally { busy.value = false; doing.value = null; }
 }

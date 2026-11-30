@@ -19,7 +19,7 @@ const saving = ref(false);
 
 onMounted(async () => {
   try {
-    doc.value = await props.api.call<GlobalPolicyDoc>('policy.getGlobal');
+    doc.value = await props.api.call('policy.getGlobal');
     value.value = String(doc.value.app.maxConcurrentAgents);
   } catch (e) { error.value = errorText(e); }
 });
@@ -32,7 +32,7 @@ async function save() {
   saving.value = true;
   try {
     const policy = { ...doc.value, app: { ...doc.value.app, maxConcurrentAgents: n } };
-    const back = await props.api.call<GlobalPolicyDoc>('policy.saveGlobal', { policy });
+    const back = await props.api.call('policy.saveGlobal', { policy });
     emit('changed', back?.app?.maxConcurrentAgents ?? n);
     emit('close');
   } catch (e) { error.value = errorText(e); } finally { saving.value = false; }

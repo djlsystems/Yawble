@@ -78,6 +78,30 @@ public class DoctorTests : IDisposable
         (await d.RunAsync(Ct)).Single(c => c.Id == id);
 
     [Fact]
+    public async Task A_run_that_ends_with_another_number_of_failing_checks_says_so_once()
+    {
+        var system = new FakeSystem();
+        var d = Doctor(system);
+        var said = 0;
+        d.FailCountChanged = () => said++;
+
+        await d.RunAsync(Ct);
+        await d.RunAsync(Ct);
+        Assert.Equal(0, said); // healthy, and healthy again
+
+        system.Free = Gb / 2; // the disk check fails
+        await d.RunAsync(Ct);
+        Assert.Equal(1, d.LastFailCount);
+        Assert.Equal(1, said);
+        await d.RunAsync(Ct);
+        Assert.Equal(1, said); // still failing: nothing new
+
+        system.Free = 50 * Gb;
+        await d.RunAsync(Ct);
+        Assert.Equal(2, said);
+    }
+
+    [Fact]
     public async Task All_checks_come_back_with_ids_and_a_healthy_machine_is_ok()
     {
         var ready = new FakeAgents(Cli("claude", true, SignInStatus.SignedIn));

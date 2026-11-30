@@ -17,7 +17,7 @@ const open = ref(new Set<string>());
 
 onMounted(async () => {
   try {
-    const r = await props.api.call<{ properties: DebugProperty[]; more: number }>('scripts.debugProperties', { runId: props.runId, ref: props.target });
+    const r = await (props.api.call('scripts.debugProperties', { runId: props.runId, ref: props.target }) as Promise<{ properties: DebugProperty[]; more: number }>);
     properties.value = r.properties ?? [];
     more.value = r.more ?? 0;
   } catch (e) { error.value = errorText(e); }

@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
 import type { DetectedCli, YawbleApi } from '../../src/shared/api';
-import { isUiMethod } from '../../src/shared/api';
+import { isUiMethod } from '../../src/shared/methods';
 import { terminalPane } from '../../src/renderer/src/terminalPane';
 
 // Settings > Agents, the detection side, against a scripted core (a fake API: no core, no CLI, no network port): a

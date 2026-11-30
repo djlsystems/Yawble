@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRemoteApi } from '../../src/renderer/src/remoteApi';
+import { createPoll, noteChangeEvents, TEAMS_CHANGED } from '../../src/renderer/src/usePoll';
 
 // The remote view's calls over its socket: a call is sent at once or it fails, and a failed call is never sent later.
 // Fakes only: the socket is a stand-in, the reconnect waits run on fake timers.
@@ -50,7 +52,7 @@ describe('remote calls and the connection', () => {
     expect(allSent()).toEqual([]);
 
     // Open again: a call goes out and is answered as usual.
-    const p = api.call<number>('app.overview');
+    const p = api.call('app.overview');
     expect(last().sent.map((m) => m.method)).toEqual(['app.overview']);
     last().answer({ id: last().sent[0].id, result: 3 });
     expect(await p).toBe(3);
@@ -76,7 +78,7 @@ describe('remote calls and the connection', () => {
 
   it('calls made while the page\'s first connection opens wait for it and are sent once', async () => {
     const api = createRemoteApi('ws://example.invalid/rpc');
-    const p = api.call<string>('core.getInfo');
+    const p = asLoose(api.call)('core.getInfo');
     expect(last().sent).toEqual([]);
     last().open();
     expect(last().sent.map((m) => m.method)).toEqual(['core.getInfo']);
@@ -92,5 +94,34 @@ describe('remote calls and the connection', () => {
     await vi.advanceTimersByTimeAsync(500);
     last().open();
     expect(allSent()).toEqual([]);
+  });
+});
+
+describe("the core's change events in a remote view", () => {
+  it('a pushed teams.changed reaches the page and runs a poll that follows it; a new connection runs it too', async () => {
+    const api = createRemoteApi('ws://example.invalid/rpc');
+    last().open();
+    const heard: string[] = [];
+    api.onEvent((e) => heard.push(e.event));
+    const fn = vi.fn(async () => {});
+    const poll = createPoll(fn, 1000, { immediate: false, on: { api, events: [TEAMS_CHANGED] } });
+    poll.start();
+    try {
+      // The computer's app.overview said it sends the events.
+      noteChangeEvents(api, { changeEvents: true });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fn).toHaveBeenCalledTimes(0);
+
+      last().answer({ type: 'event', access: 'read', event: 'teams.changed', data: null });
+      expect(heard).toContain('teams.changed');
+      expect(fn).toHaveBeenCalledTimes(1);
+
+      // The socket closes and opens again: what was pushed meanwhile is lost, so the poll asks.
+      await vi.advanceTimersByTimeAsync(3000);
+      last().close();
+      await vi.advanceTimersByTimeAsync(500);
+      last().open();
+      expect(fn).toHaveBeenCalledTimes(2);
+    } finally { poll.stop(); }
   });
 });

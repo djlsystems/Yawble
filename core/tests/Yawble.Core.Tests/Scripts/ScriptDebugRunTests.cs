@@ -496,7 +496,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
             {
                 var copy = (JsonObject)r.DeepClone();
                 copy.Remove("process");
-                return System.Text.RegularExpressions.Regex.Replace(copy.ToJsonString(), @"127\.0\.0\.1:\d+|""port"":\d+|r-[0-9a-f]{24}", "<run>");
+                return System.Text.RegularExpressions.Regex.Replace(copy.ToJsonString(), @"127\.0\.0\.1:\d+|""port"":\d+|r-[0-9a-f]{24}|yr-[0-9a-f]{8}", "<run>");
             }
             Assert.Equal(Without(plain), Without(debug));
             debugLaunch.CleanUp();

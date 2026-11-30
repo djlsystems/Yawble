@@ -269,6 +269,44 @@ public class HostTaskTests
     // ------------------------------------------------------------------ 7. preconditions
 
     [Fact]
+    public async Task AFileThatDiffersOnlyInItsLineEndings_IsNotAChange_AndARealEditBesideItStillIs()
+    {
+        using var f = new TaskFixture();
+        await f.SaveAsync(f.Def());
+        f.Write("notes.txt", "one\ntwo\n");
+        f.Write("more.txt", "three\nfour\n");
+        f.Commit("two text files");
+        var notes = Path.Combine(f.Repo, "notes.txt");
+        var more = Path.Combine(f.Repo, "more.txt");
+
+        async Task<TaskRequestResult> Refused()
+        {
+            var r = await f.Request();
+            Assert.Equal(RequestKind.Refused, r.Kind);
+            Assert.Equal(4, r.Precondition);
+            return r;
+        }
+
+        // A real edit is a change, whatever its line endings; so is a file git does not know, and a staged one.
+        File.WriteAllText(notes, "one\r\ntwo\r\n");
+        File.WriteAllText(more, "three\r\nfour\r\nfive\r\n");
+        Assert.Contains("more.txt", (await Refused()).Text);
+        File.WriteAllText(more, "three\r\nfour\r\n");
+
+        f.Write("new.txt", "x");
+        await Refused();
+        File.Delete(Path.Combine(f.Repo, "new.txt"));
+
+        f.G("add", "notes.txt");
+        await Refused();
+        f.G("reset", "-q");
+
+        // The person's git wrote both files with their system's line endings: every line reads as changed to a git
+        // without their config, and nothing in them is.
+        Assert.Equal(RequestKind.Asked, (await f.Request()).Kind);
+    }
+
+    [Fact]
     public async Task PreconditionsRefuse_WithoutCreatingAnAsk()
     {
         using var f = new TaskFixture();
@@ -367,6 +405,31 @@ public class HostTaskTests
         Assert.Contains("too many", limited.Text);
     }
 
+    [Fact]
+    public async Task ARequestThatStartsOrStopsWaiting_SaysSo_HoweverItEnds()
+    {
+        using var f = new TaskFixture();
+        var changed = 0;
+        f.Svc.Store.AsksChanged = () => changed++;
+        await f.SaveAsync(f.Def());
+
+        var first = await f.Request();
+        Assert.Equal(1, changed); // it waits for the person
+        await f.Request();
+        Assert.Equal(1, changed); // the same request again: nothing new waits
+
+        await f.Svc.DeclineAsync(first.AskId!.Value, "not now", Ct);
+        Assert.Equal(2, changed); // declined: it no longer waits
+
+        await f.SaveAsync(f.Def("other"));
+        var second = await f.Request("other");
+        Assert.Equal(3, changed);
+        Assert.True(f.Svc.WithdrawAsk(second.AskId!.Value, "the script run that asked ended"));
+        Assert.Equal(4, changed); // withdrawn with nobody's click
+        Assert.False(f.Svc.WithdrawAsk(second.AskId!.Value, "the script run that asked ended"));
+        Assert.Equal(4, changed); // it no longer waited: nothing changed
+    }
+
     // ------------------------------------------------------------------ validation
 
     [Fact]
@@ -388,13 +451,13 @@ public class HostTaskTests
     }
 
     [Fact]
-    public async Task OnlyTheCommandLinePinnedNeedsAnExplicitTick()
+    public async Task AProgramWithNothingToPinButItsCommandLineIsSavedAsSuch()
     {
         using var f = new TaskFixture();
-        // a program on PATH with no script and no watch pins nothing
+        // a program on PATH with no script and no watch pins nothing: the entry itself says only its command line is pinned
         var bare = HostTaskDef.Make("bare", StandInTask.ProgramName, ["--version"]);
-        await Assert.ThrowsAsync<ArgumentException>(() => f.SaveAsync(bare));
-        await f.SaveAsync(bare with { CommandLineOnly = true });
+        Assert.True((await f.SaveAsync(bare)).Def.CommandLineOnly);
+        Assert.False((await f.SaveAsync(f.Def())).Def.CommandLineOnly);
         // a watch glob that matches nothing is a warning
         var p = await f.Svc.PreviewAsync(f.TeamId, f.Def(watch: ["nothing/**"]), Ct);
         Assert.Contains(p.Pins!.Warnings, w => w.Contains("nothing/**"));
@@ -533,6 +596,45 @@ public class HostTaskTests
             try { Directory.Delete(dir, true); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public void OnWindows_AProgramsPathStartsWithAnAzThatWritesUtf8_AndNothingChangesWithoutAnAzureCli()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var dir = Directory.CreateTempSubdirectory("yawble-task-").FullName;
+        try
+        {
+            // A stand-in for the Azure CLI's folders: empty files, never started.
+            var wbin = Directory.CreateDirectory(Path.Combine(dir, "CLI2", "wbin")).FullName;
+            var python = Path.Combine(dir, "CLI2", "python.exe");
+            File.WriteAllText(Path.Combine(wbin, "az.cmd"), "");
+            File.WriteAllText(python, "");
+            var other = Directory.CreateDirectory(Path.Combine(dir, "other")).FullName;
+            var shims = Path.Combine(dir, "shims");
+
+            var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["PATH"] = $"{other};{wbin}" };
+            TaskProcess.PutUtf8AzureCliFirst(env, shims);
+
+            Assert.Equal($"{shims};{other};{wbin}", env["PATH"]);
+            Assert.Equal($"@SET AZ_INSTALLER=MSI\r\n@\"{python}\" -X utf8 -IBm azure.cli %*\r\n", File.ReadAllText(Path.Combine(shims, "az.cmd")));
+
+            var without = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["PATH"] = other };
+            TaskProcess.PutUtf8AzureCliFirst(without, Path.Combine(dir, "unused"));
+            Assert.Equal(other, without["PATH"]);
+            Assert.False(Directory.Exists(Path.Combine(dir, "unused")));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("\u001b[Kdeploy stopped", "deploy stopped")]
+    [InlineData("\u001b[1;31mERROR\u001b[0m: no", "ERROR: no")]
+    [InlineData("\u001b]0;title\u0007ready", "ready")]
+    [InlineData("plain [K] text", "plain [K] text")]
+    public void ALoggedLineHasNoTerminalControlSequences(string line, string logged) => Assert.Equal(logged, TaskProcess.Plain(line));
 
     [Fact]
     public async Task TheChildGetsOnlyTheBasicsAndTheNamedVariables_AndNamedValuesAreRedactedExactly()

@@ -73,7 +73,7 @@ async function install() {
   await busy.run('answer', async () => {
     error.value = null; message.value = null; progress.value = null; code.value = null;
     try {
-      const r = await props.api.call<ToolInstallResult>('tools.install', { id: props.ask.id });
+      const r = await props.api.call('tools.install', { id: props.ask.id });
       code.value = r.result ?? null;
       if (r.done) emit('installed', r);
       else message.value = r.message; // the failure is also kept on the ask (error) for Try again
@@ -101,7 +101,7 @@ async function notNow() {
   await busy.run('answer', async () => {
     error.value = null;
     try {
-      const r = await props.api.call<ToolNotNowResult>('tools.notNow', { id: props.ask.id, ...(note.value.trim() ? { note: note.value.trim() } : {}) });
+      const r = await props.api.call('tools.notNow', { id: props.ask.id, ...(note.value.trim() ? { note: note.value.trim() } : {}) });
       emit('answered', r);
     } catch (e) { error.value = errorText(e); }
   }, 'notNow');

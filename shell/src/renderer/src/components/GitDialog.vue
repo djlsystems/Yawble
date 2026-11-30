@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import type {
-  BranchSyncResult, GitDeletePlan, GitDeleteResult, YawbleApi, TeamGitBranch, TeamGitOldBranch, TeamGitResult, TeamGitStatus, TeamSummary,
+  GitDeletePlan, GitDeleteResult, YawbleApi, TeamGitBranch, TeamGitOldBranch, TeamGitResult, TeamGitStatus, TeamSummary,
 } from '../../../shared/api';
 import { errorCode, errorText, resolveApi } from '../api';
 import Modal from './Modal.vue';
@@ -47,7 +47,7 @@ const tidying = ref(false);
 const providers = ref<Record<string, RepoProviderInfo>>({});
 async function loadChoices() {
   try {
-    const r = await api.call<{ main: ({ name: string | null } & RepoProviderInfo) | null; extras: ({ name: string; writable: boolean } & RepoProviderInfo)[] }>('teams.repos', { teamId: props.team.id });
+    const r: { main: ({ name: string | null } & RepoProviderInfo) | null; extras: ({ name: string; writable: boolean } & RepoProviderInfo)[] } = await api.call('teams.repos', { teamId: props.team.id });
     mainName.value = r.main?.name ?? null;
     choices.value = [{ name: '', label: r.main?.name ?? 'main' }, ...r.extras.filter((e) => e.writable).map((e) => ({ name: e.name, label: e.name }))];
     providers.value = { ...(r.main ? { '': r.main } : {}), ...Object.fromEntries(r.extras.map((e) => [e.name, e])) };
@@ -116,7 +116,7 @@ const canMerge = computed(() => status.value?.merge === 'fast-forward' || status
 async function load() {
   error.value = null;
   try {
-    status.value = await api.call<TeamGitStatus>('git.status', which());
+    status.value = await api.call('git.status', which());
   } catch (e) {
     error.value = errorText(e);
   }
@@ -136,7 +136,7 @@ async function act(method: 'git.fetch' | 'git.bringCurrent' | 'git.merge', label
   const before = status.value?.baseSha ?? null;
   const base = status.value?.baseBranch ?? 'main';
   try {
-    const r = await api.call<TeamGitResult>(method, which());
+    const r = await api.call(method, which());
     result.value = r;
     if (r.status) status.value = r.status;
     if (method !== 'git.fetch') {
@@ -168,7 +168,7 @@ async function commitsIn(branch: string, given: { commits: CommitRow[]; count: n
   if (given) { show(given.commits, given.count); return; }
   if (!before || !after || before === after) return;
   try {
-    const d = await api.call<CommitRange>(GIT_COMMIT_RANGE, { ...which(), from: before, to: after });
+    const d = await api.call(GIT_COMMIT_RANGE, { ...which(), from: before, to: after });
     show(d?.commits ?? [], d?.count ?? 0);
   } catch { /* an older core: the result's message only */ }
 }
@@ -186,7 +186,7 @@ async function openRange(kind: CountKind, branch?: string, source: string = kind
   range.value = { key, ask, data: null, error: null };
   const cur = range.value;
   try {
-    const d = await api.call<CommitRange>(GIT_COMMIT_RANGE, { ...which(), from: ask.from, to: ask.to });
+    const d = await api.call(GIT_COMMIT_RANGE, { ...which(), from: ask.from, to: ask.to });
     if (range.value === cur) cur.data = { ...d, commits: d?.commits ?? [] };
   } catch (e) {
     if (range.value === cur) cur.error = errorText(e);
@@ -201,7 +201,7 @@ function startMerge() {
   deleting.value = null;
   preview.value = { data: null, error: null };
   const cur = preview.value;
-  void api.call<MergePreview>(GIT_MERGE_PREVIEW, which()).then(
+  void api.call(GIT_MERGE_PREVIEW, which()).then(
     (d) => { if (preview.value === cur) cur.data = { ...d, commits: d?.commits ?? [], files: d?.files ?? [], conflictFiles: d?.conflictFiles ?? [], count: d?.count ?? 0 }; },
     (e) => { if (preview.value === cur) cur.error = errorText(e); },
   );
@@ -224,7 +224,7 @@ async function syncNow() {
   const before = status.value?.teamSha ?? null;
   const teamBranch = status.value?.teamBranch ?? 'the team branch';
   try {
-    const r = await api.call<BranchSyncResult>('git.sync', which());
+    const r = await api.call('git.sync', which());
     const moved = r.moved.length ? ` (${r.moved.join(', ')})` : '';
     result.value = {
       outcome: r.outcome, changed: r.outcome === 'synced', sha: r.baseSha, files: r.conflicts.length ? r.conflicts : null, status: null,
@@ -246,7 +246,7 @@ async function askTeam() {
   busy.value = 'ask';
   error.value = null;
   try {
-    const r = await api.call<{ seq: number; deliverable: number }>('git.askTeam', which());
+    const r = await api.call('git.askTeam', which());
     result.value = { outcome: 'asked', message: `Told the Manager to bring ${status.value?.teamBranch} current (deliverable ${r.deliverable}).`, changed: false, sha: null, files: null, status: null };
   } catch (e) {
     error.value = errorText(e);
@@ -272,7 +272,7 @@ async function loadDeletePreview() {
   const d = deleting.value;
   if (!d) return;
   try {
-    const p = await api.call<DeletePreview>(GIT_DELETE_PREVIEW, { ...which(), branch: d.branch });
+    const p = await api.call(GIT_DELETE_PREVIEW, { ...which(), branch: d.branch });
     if (deleting.value === d) d.preview = { ...p, commits: p?.commits ?? [] };
   } catch (e) {
     if (deleting.value === d) d.previewError = errorCode(e) === 'method_not_found' ? null : errorText(e);
@@ -320,7 +320,7 @@ async function planDelete() {
   d.error = null;
   d.plan = null;
   try {
-    const p = await api.call<GitDeletePlan>('git.deleteBranches', deleteParams(d));
+    const p = await (api.call('git.deleteBranches', deleteParams(d)) as Promise<GitDeletePlan>);
     if (deleting.value === d) d.plan = p;
   } catch (e) {
     d.error = errorText(e);
@@ -355,7 +355,7 @@ async function confirmDelete() {
   d.note = null;
   let replan = false;
   try {
-    const r = await api.call<GitDeleteResult>('git.deleteBranches', deleteParams(d, d.plan.token));
+    const r = await (api.call('git.deleteBranches', deleteParams(d, d.plan.token)) as Promise<GitDeleteResult>);
     deleting.value = null;
     // The deleted branch's last commit still opens (the core keeps it on record); an older core: the preview's tip.
     const recorded = d.preview?.exists && d.preview.sha ? [{ branch: d.branch, sha: d.preview.sha }] : null;

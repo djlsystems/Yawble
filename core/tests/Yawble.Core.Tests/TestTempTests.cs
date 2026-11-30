@@ -22,6 +22,14 @@ public class TestTempTests
     }
 
     [Fact]
+    public void ATempThatCannotHoldTheTestsFolders_MovesToTheHome_HoweverShortItIs()
+    {
+        Assert.Equal(Path.Combine(Home, TestTemp.HomeFolderName), TestTemp.Choose(null, Path.Combine(Home, "T"), Home, leaveTemp: true));
+        Assert.Equal(Path.Combine(Home, "t"), TestTemp.Choose(Path.Combine(Home, "t"), Path.Combine(Home, "T"), Home, leaveTemp: true)); // the variable still wins
+        Assert.Null(TestTemp.Choose(null, Path.Combine(Home, "T"), null, leaveTemp: true)); // no home to move to
+    }
+
+    [Fact]
     public void AShortTemp_StaysWhereItIs()
     {
         Assert.Null(TestTemp.Choose(null, Path.Combine(Home, "Temp"), Home));

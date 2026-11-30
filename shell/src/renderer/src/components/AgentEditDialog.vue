@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { AgentModelList, AgentProfileRow, ArgGroup, ArgRefusal, CommandLines, YawbleApi } from '../../../shared/api';
+import type { ArgGroup, ArgRefusal, CommandLines, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import { groupRemoved, toggleRemoved, type AgentDraft } from '../agentArgs';
 import Modal from './Modal.vue';
@@ -65,14 +65,14 @@ async function check(previewNow = false) {
   const mine = ++checkSeq;
   checking.value = true;
   try {
-    const found = await api.call<ArgRefusal[]>('agentProfiles.check', { baseCli: props.baseCli, ...draft() });
+    const found = await api.call('agentProfiles.check', { baseCli: props.baseCli, ...draft() });
     if (mine !== checkSeq) return;
     refusals.value = found ?? [];
     if (refusals.value.length) {
       stale.value = true;
       cancelPreview();
       // Still show the chips the first time (the built-in groups without the draft's changes).
-      if (!lines.value) lines.value = await api.call<CommandLines>('agents.commandLine', { cli: props.baseCli, model: model.value || undefined });
+      if (!lines.value) lines.value = await api.call('agents.commandLine', { cli: props.baseCli, model: model.value || undefined });
     } else if (previewNow) void preview();
     else schedulePreview();
   } catch (e) {
@@ -98,7 +98,7 @@ async function preview() {
   if (closed || refusals.value.length) return;
   const mine = ++previewSeq;
   try {
-    const shown = await api.call<CommandLines>('agents.commandLine', { cli: props.baseCli, model: model.value || undefined, ...draft() });
+    const shown = await api.call('agents.commandLine', { cli: props.baseCli, model: model.value || undefined, ...draft() });
     if (mine !== previewSeq || refusals.value.length) return;
     lines.value = shown;
     stale.value = false;
@@ -111,7 +111,7 @@ async function preview() {
 
 onMounted(async () => {
   void check(true);
-  try { models.value = modelOptions(await api.call<AgentModelList>('agents.models', { cli: props.baseCli })); }
+  try { models.value = modelOptions(await api.call('agents.models', { cli: props.baseCli })); }
   catch (e) { error.value = errorText(e); }
   modelsReady.value = true;
 });
@@ -167,7 +167,7 @@ async function save() {
   const fields = { name: name.value.trim(), defaultModel: model.value, ...draft() };
   try {
     if (creating.value) {
-      const made = await api.call<AgentProfileRow>('agentProfiles.duplicate', { baseCli: props.baseCli, name: fields.name, ...(fields.defaultModel ? { defaultModel: fields.defaultModel } : {}) });
+      const made = await api.call('agentProfiles.duplicate', { baseCli: props.baseCli, name: fields.name, ...(fields.defaultModel ? { defaultModel: fields.defaultModel } : {}) });
       id.value = made.id;
       savedName.value = made.name;
       creating.value = false; // made: a failed update below is retried as an edit, never a second copy

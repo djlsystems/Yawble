@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
@@ -337,7 +338,7 @@ describe('Team settings > Hiring', () => {
     const f = api([]);
     (f as any).api.call = ((orig) => async (m: string, p?: any) => m === 'agentProfiles.list'
       ? [{ id: 9, name: 'my-agent', baseCli: 'claude', custom: true, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] }]
-      : orig(m, p))(f.api.call);
+      : orig(m, p))(asLoose(f.api.call));
     const w = await openHiring(f.api);
     await w.get('[data-test=team-hire-add]').trigger('click');
     await flushPromises();

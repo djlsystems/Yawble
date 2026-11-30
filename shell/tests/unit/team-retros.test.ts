@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Skill, SkillVersion, TeamLessons, TeamSummary, YawbleApi } from '../../src/shared/api';
 import { writerText } from '../../src/shared/api';
+import ConciergeSettings from '../../src/renderer/src/components/ConciergeSettings.vue';
 import SkillsDialog from '../../src/renderer/src/components/SkillsDialog.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import { skillLink } from '../../src/renderer/src/skillLink';
@@ -23,6 +24,62 @@ const versions = [
   v({ id: 2, version: 2, body: '- Fetch the team branch before merging (2026-11-18, deliverable 12)', deliverable: 12, writtenAt: '2026-11-18T09:00:00Z' }),
   v({ id: 1, version: 1, body: '- first lesson', deliverable: 9 }),
 ];
+
+const conciergeRetros: Skill = {
+  name: 'concierge_retros', description: 'Lessons from the Concierge\'s earlier work.', roles: ['concierge'], kind: 'custom', teamId: null, team: null, id: 40,
+  body: '## Deploys\n- Check file modes before a deploy from Windows. (2026-11-29, alpha)', updatedAt: '2026-11-29T22:00:00Z',
+};
+
+describe('the Concierge\'s lessons', () => {
+  afterEach(() => { skillLink.value = null; });
+
+  it('SettingsSkills_ShowsTheirVersionsAndWhoWrote_ThoughTheyBelongToNoTeam', async () => {
+    const { api, calls } = fakeApi({
+      'skills.list': () => [conciergeRetros, plain],
+      'skills.versions': (p) => (p.teamId === null && p.name === 'concierge_retros'
+        ? [v({ id: 9, teamId: null, name: 'concierge_retros', version: 2, body: conciergeRetros.body, writer: 'concierge', deliverable: null }),
+           v({ id: 8, teamId: null, name: 'concierge_retros', version: 1, writer: 'person', deliverable: null })]
+        : []),
+      'teams.list': () => [],
+    });
+    skillLink.value = { teamId: null, name: 'concierge_retros' };
+    const w = mount(SkillsDialog, { props: { api, teams: [] } });
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'skills.versions')?.params).toEqual({ teamId: null, name: 'concierge_retros' });
+    expect(w.get('[data-test=skill-concierge-lessons-note]').text()).toContain('every turn of the Concierge gets this text');
+    expect(w.get('[data-test=skill-last-writer]').text()).toContain("the Concierge's retrospective");
+    expect(w.get('[data-test=skill-versions] summary').text()).toBe('Versions (2)');
+    expect(w.find('[data-test=skill-version-restore-1]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it('SettingsConcierge_SaysHowManyAndLinksToThem', async () => {
+    const { api } = fakeApi({
+      'concierge.defaults': () => ({ defaultAgent: null }),
+      'agents.list': () => [],
+      'skills.conciergeLessons': (): TeamLessons => ({ count: 2, version: 3, updatedAt: '2026-11-29T22:00:00Z', writer: 'concierge', deliverable: null, skillId: 40 }),
+    });
+    const w = mount(ConciergeSettings, { props: { api } });
+    await flushPromises();
+    expect(w.get('[data-test=concierge-lessons-line]').text()).toMatch(/^Lessons: 2, last updated .+ by the Concierge's retrospective$/);
+    await w.get('[data-test=concierge-lessons-link]').trigger('click');
+    expect(skillLink.value).toEqual({ teamId: null, name: 'concierge_retros' });
+    w.unmount();
+  });
+
+  it('WithNoneKeptYet_SaysSo_WithoutALink', async () => {
+    const { api } = fakeApi({
+      'concierge.defaults': () => ({ defaultAgent: null }),
+      'agents.list': () => [],
+      'skills.conciergeLessons': (): TeamLessons => ({ count: 0, version: 0, updatedAt: null, writer: null, deliverable: null, skillId: null }),
+    });
+    const w = mount(ConciergeSettings, { props: { api } });
+    await flushPromises();
+    expect(w.get('[data-test=concierge-lessons-line]').text()).toContain('Lessons: none yet');
+    expect(w.find('[data-test=concierge-lessons-link]').exists()).toBe(false);
+    w.unmount();
+  });
+});
 
 function fakeApi(answers: Record<string, (p: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];

@@ -103,7 +103,7 @@ export function integration(name) {
 
 /**
  * One of the team's host tasks, by its name: const r = await hostTask('Sign the build').run({ reason: 'release 1.4' }).
- * A host task is a program the person defined, run on the computer itself, outside the sandbox. run() asks for it as
+ * A host task is a program the person lets the team run on the computer itself, outside the sandbox. run() asks for it as
  * an agent of the team does: it starts at once under the person's standing approval, else it waits for their yes in
  * Needs you. It waits for the task to end and returns { ok, exitCode, timedOut, stoppedBy, seconds, output (its last
  * lines), log (the file with all of it), run, task, commit, checkAfter }. It rejects when nothing ran (refused,

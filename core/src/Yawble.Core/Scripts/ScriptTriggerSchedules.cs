@@ -60,7 +60,7 @@ internal static class ScriptTriggerSchedules
 
     /// <summary>A whole number given as any JSON number type or as text.</summary>
     private static long? Whole(JsonNode node) =>
-        node is JsonValue v ? (Ui.UiRpc.WholeNumber(v, out var i) ? i : v.TryGetValue<string>(out var s) && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var j) ? j : null) : null;
+        node is JsonValue v ? (Ipc.RpcArgs.WholeNumber(v, out var i) ? i : v.TryGetValue<string>(out var s) && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var j) ? j : null) : null;
 
     /// <summary>A schedule as compared for "its schedule changes": only the fields its kind reads, trimmed as the bus stores them.</summary>
     public static string Key(Triggers.TriggerSchedule s, string? eventName, Triggers.FolderWatch? watch, Triggers.FolderWatch? before)

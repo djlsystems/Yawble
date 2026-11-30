@@ -6,6 +6,7 @@ using Microsoft.Data.Sqlite;
 using Yawble.Core.Board;
 using Yawble.Core.Bus;
 using Yawble.Core.Integrations;
+using Yawble.Core.Storage;
 using Yawble.Core.Teams;
 
 namespace Yawble.Core.Concierge;
@@ -440,15 +441,14 @@ public sealed class ConciergeReadTools(
         var rows = new List<(string Team, string Member, string? Run, string Model, long In, long Out, long CacheRead, bool Unread)>();
         using (var c = Storage.Db.Open(connectionString))
         {
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT member, run_key, model, input_tokens, output_tokens, cache_read_tokens FROM usage_events WHERE at >= $since;";
-            cmd.Parameters.AddWithValue("$since", since);
+            using var cmd = c.Command("SELECT member, run_key, model, input_tokens, output_tokens, cache_read_tokens FROM usage_events WHERE at >= $since;",
+                ("$since", since));
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
                 var member = r.IsDBNull(0) ? "(unknown)" : r.GetString(0);
                 var slash = member.IndexOf('/');
-                rows.Add((slash < 0 ? member : member[..slash], slash < 0 ? member : member[(slash + 1)..], r.IsDBNull(1) ? null : r.GetString(1),
+                rows.Add((slash < 0 ? member : member[..slash], slash < 0 ? member : member[(slash + 1)..], r.StringOrNull(1),
                     r.IsDBNull(2) ? "(unknown model)" : r.GetString(2), r.IsDBNull(3) ? 0 : r.GetInt64(3), r.IsDBNull(4) ? 0 : r.GetInt64(4),
                     r.IsDBNull(5) ? 0 : r.GetInt64(5), r.IsDBNull(3) && r.IsDBNull(4)));
             }
@@ -885,7 +885,7 @@ public sealed class ConciergeReadTools(
         yield return Tool("git_tidy_plan", "The tidy plan of a team's branches (or every team's): every branch of each writable repository, here, on origin (as of the last fetch) and in member clones, in exactly one class: " +
                                            "merged; contained (not merged, but every commit already has an equivalent in the base, e.g. cherry-picked: the proof is git cherry's answer; deletes like a merged one, no unmerged_ok); " +
                                            "working (a member's working branch, in use: kept); moved (the team's copy has commits the member's clone no longer has: the clone was reset or rebased; git_branch_realign fixes it); " +
-                                           "own-work (commits of its own: needs a look); origin-only (only on origin, not in the base); scratch (a member clone's local-only branch). Reads only; use it for 'tidy branches'.",
+                                           "own-work (commits of its own: needs a look); origin-only (only on origin, not in the base); scratch (a member clone's local-only branch). Reads only; use it for 'tidy branches', then in the same turn call git_branches_delete and git_branch_realign without confirm for the lists the person says yes to.",
             ("team", "string", "Only this team (optional).", false));
         yield return Tool("git_merge_preview", "What the Git dialog's Merge to main would do for a team now, in the dialog's own words: fast-forward, a merge commit, or a conflict " +
                                                "(nothing changes); the commits that would land and the files they change. Reads only (origin as of the last fetch). " +

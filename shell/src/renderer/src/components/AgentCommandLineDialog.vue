@@ -15,7 +15,7 @@ const lines = ref<CommandLines | null>(null);
 const error = ref<string | null>(null);
 
 onMounted(async () => {
-  try { lines.value = await api.call<CommandLines>('agents.commandLine', { cli: props.cli }); }
+  try { lines.value = await api.call('agents.commandLine', { cli: props.cli }); }
   catch (e) { error.value = errorText(e); }
 });
 </script>

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ItemTime, DeliverableCounts, DeliverableDetail, DeliverableRow, DeliverablesListAnswer, TeamSummary, YawbleApi } from '../../src/shared/api';
@@ -445,7 +446,7 @@ describe('the Deliverables page', () => {
 
   it('says when the core cut ended rows off (truncated)', async () => {
     const f = fake();
-    const call = f.api.call;
+    const call = asLoose(f.api.call);
     f.api.call = (async (m: string, p: any) => (m === 'deliverables.list' ? { ...(await call(m, p)) as object, truncated: true } : call(m, p))) as YawbleApi['call'];
     const w = await page(f);
     expect(w.get('[data-test=deliverables-truncated]').text()).toContain('newest 500');
@@ -455,7 +456,7 @@ describe('the Deliverables page', () => {
   it('a team filter the core no longer knows (no_such_team) goes back to every team', async () => {
     history.replaceState(null, '', '/#deliverables?t=9');
     const f = fake();
-    const call = f.api.call;
+    const call = asLoose(f.api.call);
     f.api.call = (async (m: string, p: any) => {
       if (m === 'deliverables.list' && p.teamId === 9) { f.calls.push({ method: m, params: p }); throw Object.assign(new Error('no such team'), { code: 'no_such_team' }); }
       return call(m, p);

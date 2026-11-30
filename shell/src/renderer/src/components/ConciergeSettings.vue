@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { ConciergeDefaults, YawbleApi } from '../../../shared/api';
+import type { TeamLessons, YawbleApi } from '../../../shared/api';
+import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../../../shared/api';
+import { openSkill } from '../skillLink';
 import { errorText, resolveApi } from '../api';
 import { useAgentOptions } from '../agentOptions';
 import { savedConciergeAgent } from '../conciergeDefault';
@@ -8,7 +10,8 @@ import { readOnly } from '../remoteAccess';
 import LoadingNote from './LoadingNote.vue';
 
 // Settings > Concierge: the agent new Concierge conversations start on. Saved as soon as it is picked; existing
-// conversations keep their own agent.
+// conversations keep their own agent. And the Concierge's lessons (its concierge_retros skill, kept by its own
+// retrospectives), as Team settings shows a team's: how many, the last write, and a link to read or edit them.
 const props = defineProps<{ api?: YawbleApi }>();
 const api = resolveApi(props.api);
 const agentOptions = useAgentOptions(api);
@@ -19,13 +22,23 @@ const error = ref<string | null>(null);
 const saving = ref(false);
 const saved = ref(false);
 
+const lessons = ref<TeamLessons | null>(null);
+const day = (iso: string | null) => { if (!iso) return ''; const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(); };
+function lessonsText(l: TeamLessons): string {
+  if (l.version === 0 && l.skillId === null) return 'Lessons: none yet. The Concierge keeps them after a plan in which something cost time.';
+  const by = l.writer === PERSON_WRITER ? ' by you' : l.writer ? " by the Concierge's retrospective" : '';
+  return `Lessons: ${l.count}` + (l.updatedAt ? `, last updated ${day(l.updatedAt)}${by}` : '');
+}
+
 onMounted(async () => {
   try {
-    const d = await api.call<ConciergeDefaults>('concierge.defaults');
+    const d = await api.call('concierge.defaults');
     value.value = d.defaultAgent ?? null;
     savedConciergeAgent.value = value.value;
     loaded.value = true;
   } catch (e) { error.value = errorText(e); }
+  // An older core has no lessons of the Concierge: the block is then not shown.
+  try { lessons.value = await api.call(SKILLS_CONCIERGE_LESSONS); } catch { lessons.value = null; }
 });
 
 async function pick(next: string | null) {
@@ -66,6 +79,12 @@ function onChange(e: Event) {
       </select>
       <span v-if="saved" class="muted small" data-test="concierge-defaults-saved">Saved</span>
     </label>
+    <div v-if="lessons" class="lessons" data-test="concierge-lessons">
+      <h3>Lessons</h3>
+      <p class="small"><span data-test="concierge-lessons-line">{{ lessonsText(lessons) }}</span>
+        <template v-if="lessons.skillId !== null"> · <a href="#" data-test="concierge-lessons-link" @click.prevent="openSkill(null, CONCIERGE_RETROS)">Read or edit them in Settings &gt; Skills</a></template></p>
+      <p class="muted small">Every turn of the Concierge gets its lessons (the concierge_retros skill) in its prompt, for any team. Each team keeps its own as well.</p>
+    </div>
   </section>
 </template>
 

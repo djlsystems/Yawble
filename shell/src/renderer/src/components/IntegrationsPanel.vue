@@ -2,8 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { confirmDialog } from '../confirm';
 import type { IntegrationInfo, YawbleApi, TeamSummary } from '../../../shared/api';
-import { errorText, resolveApi } from '../api';
-import IntegrationDialog from './IntegrationDialog.vue';
+import { callByName, errorText, resolveApi } from '../api';
+import { IntegrationDialog } from '../lazy';
 import ApisPanel from './ApisPanel.vue';
 import ConnectionsPanel from './ConnectionsPanel.vue';
 import McpServersPanel from './McpServersPanel.vue';
@@ -14,7 +14,7 @@ import BusyLabel from './BusyLabel.vue';
 /**
  * Integrations: the person's own CLIs and MCP servers (two sub-tabs), offered to the agents of the teams they choose and run on
  * this computer under rules. Each card's Edit opens one dialog: sign-in, which teams, and the checklist of what may run.
- * Host tasks stay below the tabs.
+ * Programs agents may run stay below the tabs.
  */
 const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[]; initialTab?: 'cli' | 'api' | 'mcp' | 'connections' | null }>();
 const api = resolveApi(props.api);
@@ -37,7 +37,7 @@ const loaded = ref(false); // the first integrations.list answered (or failed)
 
 async function load() {
   try {
-    list.value = (await api.call<{ integrations: IntegrationInfo[] }>('integrations.list', {})).integrations;
+    list.value = (await api.call('integrations.list', {})).integrations;
     error.value = null;
   } catch (e) { error.value = errorText(e); }
   finally { loaded.value = true; }
@@ -45,12 +45,12 @@ async function load() {
 /** Exactly the CLIs the person added or configured (they have an integration row); the rest of the catalog is reached through "+ Add CLI". */
 const shown = computed(() => list.value.filter((i) => i.configured));
 
-async function call(name: string, method: string, params: Record<string, unknown>) {
+async function call(name: string, method: 'integrations.remove' | 'integrations.detect', params: Record<string, unknown>) {
   if (busy.value !== null) return false;
   busy.value = name;
   busyMethod.value = method;
   error.value = null;
-  try { await api.call(method, { name, ...params }); await load(); return true; }
+  try { await callByName(api, method, { name, ...params }); await load(); return true; }
   catch (e) { error.value = errorText(e); return false; }
   finally { busy.value = null; busyMethod.value = null; }
 }

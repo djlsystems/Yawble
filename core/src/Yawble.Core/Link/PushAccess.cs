@@ -26,6 +26,9 @@ public static class PushAccess
             Integrations.NetworkAskService.ChangedEvent,
             Integrations.ToolAskService.ChangedEvent,
             Integrations.FolderAskService.ChangedEvent,
+            // The same for the screens' own reads (teams.agents, monitor.snapshot, deliverables.list, app.overview), with no data.
+            Ui.ChangeEvents.TeamsEvent,
+            Ui.ChangeEvents.OverviewEvent,
             // A Concierge chat's reply as it streams and the updates posted to it: what concierge.get reads.
             Concierge.ConciergeService.TurnEvent,
             Concierge.ConciergeService.UpdateEvent,

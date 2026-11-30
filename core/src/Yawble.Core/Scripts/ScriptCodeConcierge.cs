@@ -197,10 +197,12 @@ public sealed class ScriptCodeConcierge
             ScriptWorkingCopy.Empty(copy);
             ScriptWorkingCopy.CopyTree(before, copy);
 
-            var context = Path.Combine(root, "home", ContextFolder);
+            // The agent writes its home: what the turn is given there is written through no link it left.
+            var home = Path.Combine(root, "home");
+            var context = Path.Combine(home, ContextFolder);
             ScriptWorkingCopy.Empty(context);
             var skillPath = Path.Combine(context, "scripts-skill.md");
-            File.WriteAllText(skillPath, _skill());
+            Ops.HostWrites.WriteAllText(home, skillPath, _skill());
             var last = (runAs is null ? _scripts.RunsOfScript(script.Id, 20) : _scripts.Runs(runAs.Id, 20))
                 .FirstOrDefault(r => r.Working && r.Status != ScriptRunStatus.Running);
             string? lastRun = null, lastRunPath = null;
@@ -209,7 +211,7 @@ public sealed class ScriptCodeConcierge
                 lastRun = $"Run {last.Id} ({(last.Test ? "a Test run" : "a run")} of the working files, as team {last.Team}): {last.Status}"
                     + (last.ExitCode is { } code ? $", exit code {code}" : "") + (last.Reason is { Length: > 0 } reason ? $". {reason}" : "");
                 lastRunPath = Path.Combine(context, "last-run.txt");
-                File.WriteAllText(lastRunPath, $"{lastRun}\n\n{_scripts.Run(last.Id)?.Log ?? last.Log}");
+                Ops.HostWrites.WriteAllText(home, lastRunPath, $"{lastRun}\n\n{_scripts.Run(last.Id)?.Log ?? last.Log}");
             }
 
             // The script's Debug run, when it is paused: where, and its call stack and values as they are now.
@@ -221,7 +223,7 @@ public sealed class ScriptCodeConcierge
                 {
                     var read = await ScriptDebugText.PausedAsync(session, pause, frame: null, open: null, ct);
                     pausedPath = Path.Combine(context, "paused-run.txt");
-                    File.WriteAllText(pausedPath, read + "\n");
+                    Ops.HostWrites.WriteAllText(home, pausedPath, read + "\n");
                 }
                 catch (ScriptProblem) { pausedPath = null; } // the run went on meanwhile: the place alone is told
             }

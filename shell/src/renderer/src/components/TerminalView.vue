@@ -1,9 +1,11 @@
 <script setup lang="ts">
+// xterm's stylesheet comes with the terminal: both are fetched when the first terminal is shown.
+import '@xterm/xterm/css/xterm.css';
 import { readOnly } from '../remoteAccess';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { CoreEvent, YawbleApi, TerminalSessionInfo, TerminalSnapshot } from '../../../shared/api';
+import type { CoreEvent, YawbleApi, TerminalSessionInfo } from '../../../shared/api';
 import { resolveApi } from '../api';
 import { base64Bytes as bytes } from '../base64';
 import { hideTerminal, showTerminal } from '../terminalChannels';
@@ -72,7 +74,7 @@ async function attach() {
     shown = props.channel;
     showTerminal(api, shown);
   }
-  const snap = await api.call<TerminalSnapshot>('terminal.attach', { channel: props.channel });
+  const snap = await api.call('terminal.attach', { channel: props.channel });
   term?.reset();
   mirror.value = '';
   write(bytes(snap.replay));

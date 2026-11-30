@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Monitor;
 
@@ -87,12 +88,10 @@ public sealed class CodeEvents(string connectionString, TimeProvider? clock = nu
         var now = Text(_clock.GetUtcNow());
         foreach (var e in events)
         {
-            using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = """
+            using var cmd = c.Command(tx, """
                 INSERT OR IGNORE INTO code_events (kind, team, member, branch, sha, message, files, at, recorded_at, deliverable_id, extra)
                 VALUES ($k, $t, $m, $b, $s, $msg, $f, $at, $r, $w, $x);
-                """;
+                """);
             var extra = new JsonObject();
             if (e.Into is not null) extra["into"] = e.Into;
             if (e.Branches is not null) extra["branches"] = new JsonArray([.. e.Branches.Select(b => (JsonNode?)b)]);
@@ -145,8 +144,8 @@ public sealed class CodeEvents(string connectionString, TimeProvider? clock = nu
                 into = (string?)x["into"];
                 branches = x["branches"] is JsonArray a ? [.. a.Select(n => (string)n!)] : null;
             }
-            list.Add(new CodeEvent(r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetString(4), r.GetString(5),
-                r.GetString(6), ParseFiles(r.GetString(7)), Parse(r.GetString(8)), r.IsDBNull(10) ? null : r.GetInt64(10), into, branches)
+            list.Add(new CodeEvent(r.GetString(1), r.GetString(2), r.StringOrNull(3), r.GetString(4), r.GetString(5),
+                r.GetString(6), ParseFiles(r.GetString(7)), Parse(r.GetString(8)), r.LongOrNull(10), into, branches)
             {
                 Id = r.GetInt64(0),
                 RecordedAt = Parse(r.GetString(9)),

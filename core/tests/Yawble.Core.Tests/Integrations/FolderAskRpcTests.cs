@@ -123,7 +123,8 @@ public sealed class FolderAskRpcTests : IAsyncLifetime
         var after = await Overview();
         Assert.Equal((1, baseline.NeedsYou + 1), (after.FolderAsks, after.NeedsYou));
 
-        var again = await Ask(ada, Sessions.ToUpperInvariant());
+        // The same folder asked for again: spelled in capitals where the file system takes that for the same folder.
+        var again = await Ask(ada, OperatingSystem.IsLinux() ? Sessions : Sessions.ToUpperInvariant());
         Assert.Contains("already waiting", again);
         Assert.Equal(1, _changed); // no push for a repeat
         Assert.Single(_asks.Asks());
@@ -131,6 +132,21 @@ public sealed class FolderAskRpcTests : IAsyncLifetime
     }
 
     // ------------------------------------------------------------------ routing
+
+    [Fact]
+    public async Task RemovingAMember_ClosesItsWaitingFolderAsk_AndSaysSo()
+    {
+        var (_, _, ada, _) = await Team();
+        await Ask(ada, Sessions);
+        Assert.Single(_asks.Asks());
+        _changed = 0;
+
+        // Removed by the bus itself (as an agent's or the Concierge's tool removes one), through no call of the window.
+        await _bus.RemoveMemberAsync(ada.Id, Ct);
+
+        Assert.Empty(_asks.Asks());
+        Assert.Equal(1, _changed); // Needs you reads again
+    }
 
     [Fact]
     public async Task FolderMethods_GoThroughRpcDispatcherToFolderAskService_NotUiRpc()

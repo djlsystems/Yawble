@@ -31,12 +31,7 @@ public static class BackupConnections
         try
         {
             using var c = Db.Open(connectionString);
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT id, name, kind FROM connections ORDER BY id;";
-            using var r = cmd.ExecuteReader();
-            var list = new List<BackupConnection>();
-            while (r.Read()) list.Add(new BackupConnection(r.GetInt64(0), r.GetString(1), r.GetString(2), []));
-            return list;
+            return c.Query("SELECT id, name, kind FROM connections ORDER BY id;", r => new BackupConnection(r.GetInt64(0), r.GetString(1), r.GetString(2), []));
         }
         catch (SqliteException) { return []; }
     }

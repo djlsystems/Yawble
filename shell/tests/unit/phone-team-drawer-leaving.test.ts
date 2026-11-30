@@ -5,11 +5,14 @@
 // Documents and Deliverables back. A fake matchMedia gives the width; the API is a scripted fake (no core, no network).
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { screensLoaded } from './screens-loaded';
 import { nextTick } from 'vue';
 import App from '../../src/renderer/src/App.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
 import type { TeamSummary, YawbleApi } from '../../src/shared/api';
+
+beforeEach(screensLoaded);
 
 type Listener = (e: { matches: boolean }) => void;
 const screen = { width: 1280, listeners: new Set<Listener>() };

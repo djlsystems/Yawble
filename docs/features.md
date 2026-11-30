@@ -6,7 +6,7 @@ side by side in one team. Each agent run is isolated in its own sandbox (Microso
 
 The sidebar has **Concierge**, **Documents**, **Backlog**, **Teams**, **Kanban board**, **Monitor** and **Logs**, and the run-slots line at its bottom. **Settings** is the gear button at the top right, just right of the theme switch (on a phone, at the right of the top bar); **File > Settings** and Ctrl+, open it too.
 
-While something waits for you (a member's question, an approval, or a network, tool or folder request), a **bell** with the count shows in the title bar, between the theme switch and the Settings gear. Click it for the list: each thing that waits with its team, newest first. Choosing one opens that team's page. The same bell with the team's own count marks the team on its row in the sidebar and on its tile in the Teams list. The bell is not there when nothing waits.
+While something waits for you (a member's question, an approval, a program to run on this computer, or a network, tool or folder request), a **bell** with the count shows in the title bar, between the theme switch and the Settings gear. Click it for the list: each thing that waits with its team, newest first. Choosing one opens that team's page. The same bell with the team's own count marks the team on its row in the sidebar and on its tile in the Teams list. The bell is not there when nothing waits.
 
 The window has light and dark themes: the sun or moon button right of the Cloud Link icon in the title bar switches them (also **View > Theme** and **Toggle theme**); until you choose, the theme follows the OS, and **Theme: Use system setting** follows it again. The Monitor is always dark.
 
@@ -149,13 +149,25 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     size), and refuses a write when the text changed since that run read it (the person edited it meanwhile), so the
     Manager reads it again and merges into the person's text: a person's edit is never reset.
   - Live at once, no approval: every run of that team, the Manager's and the members', gets the text in its prompt under
-    "Lessons from this team's earlier work". No other team's runs get it, and the Concierge does not.
+    "Lessons from this team's earlier work". No other team's runs get it; the Concierge reads it when it looks, and keeps its own (below).
   - **Settings > Skills**: team_retros is an ordinary team skill there: read it, edit it (your edit is kept by the next
     retro), see who last wrote it ("the retro of deliverable <id>" or you) and its versions, newest first. Every write, the
     Manager's or yours, is kept as a version (who, which deliverable, when; the last 100); **Restore** brings an older text back
     as a new version.
   - **Team settings > General** shows "Lessons: n, last updated <date> by the retro of deliverable <id>" (or "by you"), with
     a link that opens the skill in Settings > Skills; "Lessons: none yet" before the first.
+
+The Concierge learns the same way, across every team. When a plan it carried out in a chat comes to its end and
+something in it cost time (a program that failed or could not run, an approved action that failed), it gets one more
+turn in that chat for a retrospective: it keeps at most three lessons, or none, and says in a sentence what it kept.
+Its lessons are one text, the **concierge_retros** skill, under headings by where a lesson applies (all teams, a kind
+of work such as deploys, one team). Every turn of the Concierge gets that text in its prompt, so a lesson from one
+team's deploy is there for another team's. **Settings > Concierge** says how many lessons there are and when they
+were last written, and links to the text in **Settings > Skills**, where you edit it and restore an earlier version
+exactly as you do a team's. The Concierge never overwrites an edit of yours it has not read. Tell it a lesson in a
+chat ("keep this as a lesson: ...") and it keeps it at once. It can read a team's own lessons, and does not change
+them. What the app could not do is not kept as a lesson: the Concierge says so in its answer, as something for the
+backlog.
 
 ## Agent CLIs
 
@@ -681,7 +693,7 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     backups...). Every member's activity is auditable here. Audit entries keep the team and member names they were
     written with, so an entry about a team or member deleted since still says who it was about.
   - **Accountability**: **Audit** (every change made from the window, a Cloud Link viewer, the Concierge or a paired
-    program; reads are not recorded), **Cloud Link**, **Tool calls**, **Approvals**, **Agent changes**, **Host tasks**.
+    program; reads are not recorded), **Cloud Link**, **Tool calls**, **Approvals**, **Agent changes**, **Programs run on this computer**.
   - **Security**: **Network** and **Runs** (how each sandboxed run ended). Network is what each run's gateway
     decided: host connections allowed and refused, errors and requests answered with anything other than 2xx,
     credential problems, rate limits, and each run's first successful model request per model host (`model`, `grok`,
@@ -864,10 +876,31 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
 Your CLIs (such as `gh`, `git` and `az`), local and remote MCP servers, web APIs described by OpenAPI, and websites
 can be offered to teams' agents as tools. Every call runs on this computer, under rules: allowed, ask first, or off.
 Calls that ask first wait for your approval. Sign-ins are Connections kept in the OS credential store, which agents
-never see. Host tasks run named programs for a team, under a standing approval.
-Host tasks can take environment variables from Connections (such as `GH_TOKEN` for a release script); the value is
-masked in the log and never reaches an agent. See
-[Connections and integrations](connections-and-integrations.md).
+never see.
+
+**A program on this computer.** A deploy, a release or an installer runs outside the sandbox, so an agent cannot run
+it: the Concierge or a team's Manager asks you (a member asks its Manager). The request shows under the bell as
+**Program to run**, in Needs you on the team's page and in the Board's **Needs You** lane. It says who asks and why
+and shows exactly what runs: the program's full path, each argument, the folder, a repository script with its
+branch, the time limit, and any secret by its Connection's name. You answer **Allow once**, **Always allow for this
+team** or **Don't allow**. Always allow remembers the exact command and the contents of the files it names, and asks
+again, saying what changed, when either changes. A script in a team repository runs only from its base branch with a
+clean checkout; a file that differs from its commit only in its line endings (as git writes text files on Windows)
+does not count as changed. When the Concierge asked, the result is posted in that chat and the Concierge then says
+what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
+from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
+after eight such steps in a row it waits for you to write. An action of the Concierge that cannot simply be
+undone (merging a pull request, deleting branches, archiving or deleting a team, a health fix that removes something)
+waits the same way: as a request above the chat and under the bell with **Approve** and **Don't approve**, at this
+computer only, with no "always" choice. Approve runs exactly what was listed, once; if what it would change moved on
+since, nothing runs and the new list waits. The outcome is posted in the chat and the Concierge carries on from there.
+Typing yes in the chat still works. When a program fails and its output does not show why, the
+Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
+waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
+holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
+**Revoke** and **Advanced** on each entry and **Add a program yourself**. A program can take a secret from a
+Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
+[Connections and integrations](connections-and-integrations.md#programs-agents-may-run).
 
 ## Triggers
 
@@ -983,7 +1016,7 @@ the part that needs judgment.
   - **Run** runs the working files for real, as the Run as team. **Stop** ends a going run. The first time a script
     is run for real on a team, Run asks once and says it plainly: every tell is sent and every integration call
     happens. Once the script ran for real on that team (from the designer, a trigger or a tell), Run starts at once.
-  - **A test run** is a run with tells, host tasks and integration calls that change something simulated; what the
+  - **A test run** is a run with tells, host tasks (programs on this computer) and integration calls that change something simulated; what the
     script itself writes to files or runs as commands is real. The script's own Concierge tries its changes this way,
     the app's Concierge tries a script this way when you ask it to, and a paired program can too (see below); the
     designer itself starts only real runs. A test run is in the output's list of runs of the team it ran as, marked
@@ -1102,7 +1135,7 @@ the part that needs judgment.
   | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
   | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
   | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web APIs, under the team's rule for it, or of a mailbox turned on for the team |
-  | `await hostTask(name).run({ reason })` | Runs one of the team's host tasks and returns its outcome |
+  | `await hostTask(name).run({ reason })` | Runs one of the programs you let the team run on this computer (a host task), by its name, and returns its outcome |
   | `await heavyWork(fn, what)` | Runs `fn` while holding the heavy-work lease, and returns what `fn` returns |
   | `folders.data`, `folders.documents` | The script's own data folder on that team and the team's documents |
 
@@ -1124,10 +1157,12 @@ the part that needs judgment.
     with your note. The wait does not count toward the script's timeout. When the run ends first, the request is
     withdrawn. In a Test run a changing call is not sent and not asked for: its output says `would call`, and that a
     live run waits for your approval first.
-  - `hostTask(name).run()` asks for one of the team's host tasks (see [Integrations](#integrations)) under the rules an agent of the
-    team has: the same checks of your checkout, the same approval and the same limits. With your standing approval
-    (**Always**) the task starts at once; else the request waits in Needs you for **Run once** or **Always**, shown
-    as asked by the script's member, and the run's output says it waits. The call waits for your answer and for the
+  - `hostTask(name).run()` asks for one of the programs you let the team run on this computer (see
+    [Integrations](#integrations)), by its name on that list, under the rules an agent of the team has: the same
+    checks of your checkout, the same answer from you and the same limits. When you always allow it, it starts at
+    once; else the request waits in Needs you for **Allow once** or **Always allow for this team**, shown as asked by
+    the script's member, and the run's output says it waits. A script runs only what is on the list: a new program
+    is asked for by the team's Manager or the Concierge. The call waits for your answer and for the
     task to end; that time does not count toward the script's timeout.
     - It returns `{ ok, exitCode, timedOut, stoppedBy, seconds, output, log, run, task, commit, checkAfter }`: `ok` is
       true for exit code 0 with no time-out and no stop, `output` is the last 40 lines, and `log` is the file with all
@@ -1244,8 +1279,8 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own
   `SHA256SUMS-linux`. Linux builds are not signed: the tarball's SHA-256 must match that list, and it must hold one
   app folder with nothing inside that leads outside it. **Restart to update** quits the app, a copy of the install's
-  `apply-update.sh` waits until nothing runs from the install, runs the new `install.sh` over the same folder and starts
-  Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you
+  `apply-update.sh`, in a new temporary folder that only you can open, waits until nothing runs from the install,
+  runs the new `install.sh` over the same folder and starts Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you
   may change (the default `~/.local/opt/yawble`). A system-wide install in `/opt`, or a run from source, gets a link
   to the release page.
 - An older version of Yawble does not open data that a newer version has changed. It says so, changes nothing and
@@ -1313,7 +1348,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Teams | **Default agents** for new teams (the Manager's name and agent, and optional members, each ticked **On new teams** or offered as a one-click add), and **Member names**: the list new members' first names come from, with **Generate** for a country |
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit |
-| Integrations | CLIs, APIs, MCP servers, Connections, host tasks |
+| Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
 | Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
 | Health | The doctor |

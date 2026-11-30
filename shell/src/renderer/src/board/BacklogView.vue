@@ -3,7 +3,8 @@ import { vChange } from '../remoteAccess';
 import { computed, onMounted, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import type { BacklogItem, BacklogItemDetail, YawbleApi, TeamSummary } from '../../../shared/api';
-import { errorText, resolveApi } from '../api';
+import { callByName, errorText, resolveApi } from '../api';
+import type { CoreMethod } from '../../../shared/methods';
 import { renderMarkdown } from '../markdown';
 import { ago } from './cards';
 import LoadingNote from '../components/LoadingNote.vue';
@@ -50,7 +51,7 @@ const TitleMax = 200;
 async function load() {
   const t = tab.value;
   try {
-    const got = await api.call<BacklogItem[]>('backlog.list', { archived: t === 'archived' });
+    const got = await api.call('backlog.list', { archived: t === 'archived' });
     if (t !== tab.value) return; // the person switched tabs meanwhile
     items.value = got;
     loaded.value = true;
@@ -61,14 +62,14 @@ async function load() {
 }
 async function loadDetail() {
   if (openId.value === null) { detail.value = null; return; }
-  try { detail.value = await api.call<BacklogItemDetail>('backlog.item', { id: openId.value }); } catch (e) { error.value = errorText(e); }
+  try { detail.value = await api.call('backlog.item', { id: openId.value }); } catch (e) { error.value = errorText(e); }
 }
-async function act<T>(method: string, params: Record<string, unknown>, label = method): Promise<T | null> {
+async function act<T>(method: CoreMethod, params: Record<string, unknown>, label: string = method): Promise<T | null> {
   if (busy.value) return null;
   busy.value = true;
   doing.value = label;
   error.value = null;
-  try { return await api.call<T>(method, params); } catch (e) { error.value = errorText(e); return null; } finally { busy.value = false; doing.value = null; }
+  try { return await callByName<T>(api, method, params); } catch (e) { error.value = errorText(e); return null; } finally { busy.value = false; doing.value = null; }
 }
 function switchTab(t: 'live' | 'archived') {
   if (t === tab.value) return;
@@ -213,7 +214,7 @@ async function update(params: Record<string, unknown>, label = 'save') {
   if (!open.value) return;
   if (await act<BacklogItem>('backlog.edit', { id: open.value.id, ...params }, label)) { await load(); await loadDetail(); }
 }
-async function simple(method: string) {
+async function simple(method: 'backlog.archive' | 'backlog.restore' | 'backlog.delete') {
   if (!open.value) return;
   const id = open.value.id;
   if (await act(method, { id })) { openId.value = null; confirmDelete.value = false; await load(); }

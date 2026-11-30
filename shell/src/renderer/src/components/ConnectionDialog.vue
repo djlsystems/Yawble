@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import { useEscapeClose } from '../escapeClose';
-import type { Connection, YawbleApi, OAuthDiscoverResult, OAuthSignInResult } from '../../../shared/api';
+import type { Connection, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 
 /**
@@ -61,7 +61,7 @@ async function saveWebsite() {
   if (busy.value) return;
   busy.value = true; doing.value = 'save';
   try {
-    const c = await api.call<Connection>('integrations.connectionSave', {
+    const c = await api.call('integrations.connectionSave', {
       kind: 'website', site: site.value.trim(),
       ...(name.value.trim() ? { name: name.value.trim() } : {}),
       ...(savedLogin.value ? { id: savedLogin.value.id } : {}),
@@ -122,7 +122,7 @@ async function find() {
   if (busy.value) return;
   busy.value = true; doing.value = 'find';
   try {
-    const r = await api.call<OAuthDiscoverResult>('integrations.oauthDiscover', { provider: provider.value.trim() });
+    const r = await api.call('integrations.oauthDiscover', { provider: provider.value.trim() });
     if (r.found) {
       found.value = true; issuerHost.value = hostOf(r.issuer); offered.value = r.scopes;
       authorizeUrl.value = r.authorizeUrl; tokenUrl.value = r.tokenUrl; ticked.value = new Set();
@@ -139,7 +139,7 @@ async function oauthSignIn() {
   if (busy.value) return;
   busy.value = true; doing.value = 'oauth'; oauthProgress.value = true;
   try {
-    const r = await api.call<OAuthSignInResult>('integrations.oauthSignIn', {
+    const r = await api.call('integrations.oauthSignIn', {
       ...(editing ? { connectionId: editing.id } : {}),
       ...(name.value.trim() ? { name: name.value.trim() } : {}),
       ...(provider.value.trim() ? { provider: provider.value.trim() } : {}),
@@ -149,7 +149,7 @@ async function oauthSignIn() {
     clientSecret.value = '';
     let granted: number | null = null;
     try {
-      const c = (await api.call<Connection[]>('integrations.connections', {})).find((x) => x.id === r.connection.id);
+      const c = (await api.call('integrations.connections', {})).find((x) => x.id === r.connection.id);
       if (c) { granted = (c.fields.find((f) => f.key === 'granted_scopes')?.shown ?? '').split(/[\s,]+/).filter(Boolean).length; emit('saved', c); }
     } catch { /* the card follows connections.changed */ }
     oauthResult.value = `${r.connection.status === 'works' ? 'works' : r.connection.status === 'needs_reconnect' ? 'needs reconnect' : 'untested'}${granted !== null ? `, ${granted} ${granted === 1 ? 'scope' : 'scopes'} granted` : ''}`;
@@ -165,7 +165,7 @@ async function saveOAuth() {
   if (busy.value) return;
   busy.value = true; doing.value = 'save';
   try {
-    const c = await api.call<Connection>('integrations.connectionSave', {
+    const c = await api.call('integrations.connectionSave', {
       id: editing.id, name: name.value.trim(), secrets: clientSecret.value ? { client_secret: clientSecret.value } : {},
     });
     clientSecret.value = '';
@@ -204,7 +204,7 @@ async function saveEmail() {
   if (busy.value) return;
   busy.value = true; doing.value = 'save';
   try {
-    const c = await api.call<Connection>('integrations.connectionSave', {
+    const c = await api.call('integrations.connectionSave', {
       kind: 'email',
       ...(editing ? { id: editing.id } : {}),
       ...(name.value.trim() ? { name: name.value.trim() } : {}),
@@ -241,7 +241,7 @@ async function save() {
   if (busy.value) return;
   busy.value = true; doing.value = 'save';
   try {
-    const c = await api.call<Connection>('integrations.connectionSave', params);
+    const c = await api.call('integrations.connectionSave', params);
     emit('saved', c);
     emit('close');
   } catch (e) { error.value = errorText(e); }

@@ -6,6 +6,7 @@ using Yawble.Core.Bus;
 using Yawble.Core.Gateway;
 using Yawble.Core.Ipc;
 using Yawble.Core.Policy;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -140,6 +141,13 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
 
     public Action? Changed { get; set; }
 
+    /// <summary>
+    /// Called when a waiting ask's count went up and nothing else of it changed (the gateway refused the same host
+    /// again). It answers at once. Kept apart from <see cref="Changed"/>, which an agent that retries in a loop would
+    /// call on every refusal: the core turns this one into its "something changed" event, a burst of refusals into one.
+    /// </summary>
+    public Action? Repeated { get; set; }
+
     public static bool Handles(string method) => method.StartsWith("network.", StringComparison.Ordinal);
 
     private sealed record Who(long MemberId, long TeamId, string Team, string Name)
@@ -196,20 +204,20 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
             using var c = Open();
             // At most MaxWaitingPerMember different hosts wait for the person per member: past that a new host stays a plain
             // refusal (a repeat of one already waiting still counts up), so one agent cannot fill Needs you.
-            if (Scalar(c, "SELECT count(*) FROM network_asks WHERE team_id = $t AND member = $m AND state = 'pending' AND host <> $h;",
+            if (c.Scalar("SELECT count(*) FROM network_asks WHERE team_id = $t AND member = $m AND state = 'pending' AND host <> $h;",
                     ("$t", who.TeamId), ("$m", who.Qualified), ("$h", h)) is long waiting && waiting >= MaxWaitingPerMember
-                && Scalar(c, "SELECT count(*) FROM network_asks WHERE team_id = $t AND member = $m AND state = 'pending' AND host = $h;",
+                && c.Scalar("SELECT count(*) FROM network_asks WHERE team_id = $t AND member = $m AND state = 'pending' AND host = $h;",
                     ("$t", who.TeamId), ("$m", who.Qualified), ("$h", h)) is 0L)
                 return new Raised(HostAskOutcome.None, null, h,
                     $"{MaxWaitingPerMember} of your requests already wait for the person; wait for their answers before asking for another host");
             // The 24-hour deny is the member's, by its id: a later hire with the same name is asked again.
-            if (Scalar(c, "SELECT decided_at FROM network_asks WHERE member_id = $id AND host = $h AND state = 'denied' ORDER BY decided_at DESC LIMIT 1;",
+            if (c.Scalar("SELECT decided_at FROM network_asks WHERE member_id = $id AND host = $h AND state = 'denied' ORDER BY decided_at DESC LIMIT 1;",
                     ("$id", who.MemberId), ("$h", h)) is string denied
                 && DateTimeOffset.TryParse(denied, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var deniedAt)
                 && now - deniedAt < DenyQuiet)
                 return new Raised(HostAskOutcome.Denied, null, h, null, deniedAt + DenyQuiet);
             // A plain-http refusal's method wins over CONNECT's or none, so the card can say only https is forwarded.
-            using var cmd = Command(c,
+            using var cmd = c.Command(
                 """
                 INSERT INTO network_asks (at, team_id, member, member_id, host, reason, method, path_sample, count, last_seen, deliverable, causation_seq)
                 VALUES ($now, $t, $m, $mid, $h, $r, $method, $p, 1, $now, $w, $c)
@@ -230,8 +238,9 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
             id = r.GetInt64(0);
             count = r.GetInt64(1);
         }
-        // a repeat of the gateway's refusal changes only the count: no push for it (a restore loop would flood the window)
+        // A repeat of the gateway's refusal changes only the count: it is told of apart (a restore loop would flood the window).
         if (count == 1 || reason is not null) Changed?.Invoke();
+        else Repeated?.Invoke();
         return new Raised(count == 1 ? HostAskOutcome.Asked : HostAskOutcome.Pending, id, h);
     }
 
@@ -260,12 +269,12 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
 
     // ------------------------------------------------------------------ reading
 
-    public int PendingCount() => (int)(long)(Scalar(null, "SELECT count(*) FROM network_asks WHERE state = 'pending';") ?? 0L);
+    public int PendingCount() => (int)(long)(Scalar("SELECT count(*) FROM network_asks WHERE state = 'pending';") ?? 0L);
 
     public IReadOnlyList<NetworkAskRow> Asks(bool pendingOnly = true, long? teamId = null)
     {
         using var c = Open();
-        using var cmd = Command(c,
+        using var cmd = c.Command(
             "SELECT a.id, a.at, a.team_id, COALESCE(t.name, ''), a.member, a.host, a.reason, a.method, a.path_sample, a.count, a.last_seen, a.deliverable, a.causation_seq, " +
             "a.state, a.scope, a.decided_by, a.decided_via, a.decided_at, a.note, a.member_id FROM network_asks a LEFT JOIN teams t ON t.id = a.team_id WHERE 1 = 1" +
             (pendingOnly ? " AND a.state = 'pending'" : "") + (teamId is null ? "" : " AND a.team_id = $t") + " ORDER BY a.id;",
@@ -273,9 +282,9 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         using var r = cmd.ExecuteReader();
         var list = new List<NetworkAskRow>();
         while (r.Read())
-            list.Add(new NetworkAskRow(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5), S(r, 6), S(r, 7), S(r, 8),
-                (int)r.GetInt64(9), r.GetString(10), r.IsDBNull(11) ? null : r.GetInt64(11), r.IsDBNull(12) ? null : r.GetInt64(12), r.GetString(13), S(r, 14),
-                S(r, 15), S(r, 16), S(r, 17), S(r, 18), r.IsDBNull(19) ? null : r.GetInt64(19)));
+            list.Add(new NetworkAskRow(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5), r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8),
+                (int)r.GetInt64(9), r.GetString(10), r.LongOrNull(11), r.LongOrNull(12), r.GetString(13), r.StringOrNull(14),
+                r.StringOrNull(15), r.StringOrNull(16), r.StringOrNull(17), r.StringOrNull(18), r.LongOrNull(19)));
         return list;
     }
 
@@ -504,9 +513,9 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
             const string Close = "UPDATE network_asks SET state = $s, scope = $scope, decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE state = 'pending'";
             (string, object?)[] Args(string? n, long target) => [("$s", allow ? "allowed" : "denied"), ("$scope", allow ? choice : null), ("$by", who.User), ("$via", who.Via), ("$now", now), ("$note", n), ("$id", target)];
             // exactly one answer wins: a second one (the window and a cloud viewer at once) finds nothing waiting
-            if (Exec(c, tx, Close + " AND id = $id;", Args(cleanNote, id)) == 0) throw new ArgumentException($"network request {id} is not waiting");
+            if (c.Exec(tx, Close + " AND id = $id;", Args(cleanNote, id)) == 0) throw new ArgumentException($"network request {id} is not waiting");
             // Only the asks listed (and whose members were reached) before the writes; one answered meanwhile is not claimed.
-            var also = others.Where(o => Exec(c, tx, Close + " AND id = $id;", Args($"covered by network request {id}", o.Id)) > 0).ToList();
+            var also = others.Where(o => c.Exec(tx, Close + " AND id = $id;", Args($"covered by network request {id}", o.Id)) > 0).ToList();
             tx.Commit();
             closed = [ask, .. also];
         }
@@ -669,7 +678,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     private Who? Find(string team, string member)
     {
         using var c = Open();
-        using var cmd = Command(c, "SELECT m.id, t.id, t.name, m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE t.name = $t AND m.name = $m;", ("$t", team), ("$m", member));
+        using var cmd = c.Command("SELECT m.id, t.id, t.name, m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE t.name = $t AND m.name = $m;", ("$t", team), ("$m", member));
         using var r = cmd.ExecuteReader();
         return r.Read() ? new Who(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3)) : null;
     }
@@ -679,7 +688,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     {
         if (ask.MemberId is not { } id) return Find(ask.Team, ask.MemberName);
         using var c = Open();
-        using var cmd = Command(c, "SELECT m.id, t.id, t.name, m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE m.id = $id AND t.id = $t;", ("$id", id), ("$t", ask.TeamId));
+        using var cmd = c.Command("SELECT m.id, t.id, t.name, m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE m.id = $id AND t.id = $t;", ("$id", id), ("$t", ask.TeamId));
         using var r = cmd.ExecuteReader();
         return r.Read() ? new Who(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3)) : null;
     }
@@ -690,7 +699,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     /// </summary>
     public static int CloseForRemovedMember(SqliteConnection c, SqliteTransaction? tx, long memberId, long teamId, string qualified, string now)
     {
-        using var cmd = Command(c,
+        using var cmd = c.Command(
             "UPDATE network_asks SET state = 'closed', decided_by = $by, decided_via = $via, decided_at = $now, note = $note " +
             "WHERE state = 'pending' AND (member_id = $id OR (member_id IS NULL AND team_id = $t AND member = $m));",
             ("$by", Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser), ("$via", Provenance.Actor.Current?.Via ?? Provenance.Actor.Host), ("$now", now),
@@ -700,7 +709,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     }
 
     private string? ManagerOf(long teamId) =>
-        Scalar(null, "SELECT name FROM members WHERE team_id = $t AND role = 'manager' LIMIT 1;", ("$t", teamId)) as string;
+        Scalar("SELECT name FROM members WHERE team_id = $t AND role = 'manager' LIMIT 1;", ("$t", teamId)) as string;
 
     private SqliteConnection Open()
     {
@@ -708,37 +717,11 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         return c;
     }
 
-    private static SqliteCommand Command(SqliteConnection c, string sql, params (string Name, object? Value)[] args)
+    private object? Scalar(string sql, params (string Name, object? Value)[] args)
     {
-        var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
-        return cmd;
+        using var c = Open();
+        return c.Scalar(sql, args);
     }
-
-    private object? Scalar(SqliteConnection? within, string sql, params (string Name, object? Value)[] args)
-    {
-        var c = within ?? Open();
-        try
-        {
-            using var cmd = Command(c, sql, args);
-            var v = cmd.ExecuteScalar();
-            return v is DBNull ? null : v;
-        }
-        finally
-        {
-            if (within is null) c.Dispose();
-        }
-    }
-
-    private static int Exec(SqliteConnection c, SqliteTransaction tx, string sql, params (string Name, object? Value)[] args)
-    {
-        using var cmd = Command(c, sql, args);
-        cmd.Transaction = tx;
-        return cmd.ExecuteNonQuery();
-    }
-
-    private static string? S(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
 
     private static string Stamp(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 

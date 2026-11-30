@@ -3,9 +3,9 @@ import { computed, onMounted, ref, watch } from 'vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useEscapeClose } from '../escapeClose';
-import type { Connection, McpServerInfo, YawbleApi } from '../../../shared/api';
+import type { Connection, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
-import ConnectionDialog from './ConnectionDialog.vue';
+import { ConnectionDialog } from '../lazy';
 
 /**
  * Add an MCP server: import what Claude Code, Claude Desktop, Cursor or VS Code already have, or fill a simple form (on this computer, or
@@ -44,14 +44,14 @@ const sourcesText = (c: Candidate) => `from ${c.sources.join(', ')}`;
 const scanned = ref(false);
 async function scan() {
   if (remote.value) return;
-  try { candidates.value = await api.call<Candidate[]>('integrations.mcpImportScan', {}); } catch { candidates.value = []; } finally { scanned.value = true; }
+  try { candidates.value = await (api.call('integrations.mcpImportScan', {}) as Promise<Candidate[]>); } catch { candidates.value = []; } finally { scanned.value = true; }
 }
 async function importSelected() {
   if (tickedKeys.value.length === 0 || importing.value) return;
   importing.value = true;
   error.value = null;
   try {
-    const r = await api.call<{ imported: string[]; alreadyAdded?: string[]; missing?: string[]; failed?: { key: string; name: string; error: string }[] }>(
+    const r = await api.call(
       'integrations.mcpImport', { keys: tickedKeys.value });
     imported.value = r.imported ?? [];
     importNotes.value = [
@@ -111,7 +111,7 @@ function addRow(init: Partial<EnvRow> = {}) { envRows.value = [...envRows.value,
 function removeRow(id: number) { envRows.value = envRows.value.filter((r) => r.id !== id); }
 async function loadConnections() {
   if (remote.value) return;
-  try { connections.value = await api.call<Connection[]>('integrations.connections', {}); } catch { connections.value = []; }
+  try { connections.value = await api.call('integrations.connections', {}); } catch { connections.value = []; }
 }
 function onPick(v: string) {
   if (v === 'new') { newConnection.value = true; return; }
@@ -140,7 +140,7 @@ async function doFill() {
   try {
     const text = pasteText.value;
     pasteText.value = '';
-    const r = await api.call<{ drafts: Draft[] }>('integrations.mcpParse', { text });
+    const r = await (api.call('integrations.mcpParse', { text }) as Promise<{ drafts: Draft[] }>);
     const list = r?.drafts ?? [];
     if (list.length === 0) info.value = 'That doesn’t look like an MCP config';
     else if (list.length === 1) apply(list[0]!);
@@ -245,7 +245,7 @@ async function saveAndDiscover() {
 }
 
 async function loadNames() {
-  try { existingNames.value = (await api.call<McpServerInfo[]>('integrations.mcpList', {})).map((s) => s.name.toLowerCase()); } catch { existingNames.value = []; }
+  try { existingNames.value = (await api.call('integrations.mcpList', {})).map((s) => s.name.toLowerCase()); } catch { existingNames.value = []; }
 }
 onMounted(() => { void scan(); void loadConnections(); void loadNames(); });
 useEscapeClose(() => emit('close'));

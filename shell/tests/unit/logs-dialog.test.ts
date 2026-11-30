@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -350,7 +351,7 @@ describe('LogsDialog: the Member filter on a member, a team or the app', () => {
   it('TheApp_NarrowsTheSourceValues_AndClearingItWidensThemAgain', async () => {
     const { api, calls } = fakeApi();
     // The app's own rows: no Runs and no team; the fake core answers app:true with only those.
-    const inner = api.call;
+    const inner = asLoose(api.call);
     api.call = (async (method: string, params?: Record<string, unknown>) => {
       if (method === 'logs.values' && params?.app) { calls.push({ method, params }); return (params.column === 'source' ? ['Audit'] : []) as any; }
       return inner(method, params);
@@ -384,7 +385,7 @@ describe('LogsDialog: the Member filter on a member, a team or the app', () => {
   it('PickingATeamOrClearFilters_AfterApp_WidensTheSourceValuesAgain', async () => {
     // The other two ways app goes away.
     const { api, calls } = fakeApi();
-    const inner = api.call;
+    const inner = asLoose(api.call);
     api.call = (async (method: string, params?: Record<string, unknown>) => {
       if (method === 'logs.values' && params?.app) { calls.push({ method, params }); return (params.column === 'source' ? ['Audit'] : []) as any; }
       return inner(method, params);
@@ -477,7 +478,7 @@ describe('LogsDialog paging and counting', () => {
   function pagingApi(entries: number, counted: { total: number | null; totalAtLeast?: number | null } | 'fails', hang = Infinity) {
     const calls: { method: string; params: any }[] = [];
     const { api } = fakeApi();
-    const inner = api.call;
+    const inner = asLoose(api.call);
     api.call = (async (method: string, params?: Record<string, any>) => {
       if (method !== 'logs.query') return inner(method, params);
       calls.push({ method, params });

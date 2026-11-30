@@ -97,7 +97,7 @@ function fill(d: GlobalPolicyDoc) {
 }
 
 onMounted(async () => {
-  try { fill(await api.call<GlobalPolicyDoc>('policy.getGlobal')); } catch (e) { loadError.value = errorText(e); }
+  try { fill(await api.call('policy.getGlobal')); } catch (e) { loadError.value = errorText(e); }
 });
 
 // The caps that are not enforced (memory, CPU, processes): not shown or edited; a stored value goes back unchanged.
@@ -130,7 +130,7 @@ async function save() {
         heavyWorkAtOnce: num(f.heavyWorkAtOnce, 'Heavy work at once')!,
       },
     };
-    fill(await api.call<GlobalPolicyDoc>('policy.saveGlobal', { policy }));
+    fill(await api.call('policy.saveGlobal', { policy }));
     saved.value = true;
     emit('changed');
   } catch (e) {

@@ -1,4 +1,5 @@
 using Acornima;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Scripts;
 
@@ -59,12 +60,9 @@ public static class ScriptChecks
         else if (!mailbox) n = n[4..].Trim();
         if (n.Length == 0) return false;
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT (SELECT COUNT(*) FROM apis WHERE $api AND name = $n COLLATE NOCASE) + (SELECT COUNT(*) FROM email_integrations WHERE $mailbox AND name = $n COLLATE NOCASE);";
-        cmd.Parameters.AddWithValue("$n", n);
-        cmd.Parameters.AddWithValue("$api", api ? 1 : 0);
-        cmd.Parameters.AddWithValue("$mailbox", mailbox ? 1 : 0);
-        return cmd.ExecuteScalar() is long count && count > 0;
+        return c.ScalarLong(
+            "SELECT (SELECT COUNT(*) FROM apis WHERE $api AND name = $n COLLATE NOCASE) + (SELECT COUNT(*) FROM email_integrations WHERE $mailbox AND name = $n COLLATE NOCASE);",
+            ("$n", n), ("$api", api ? 1 : 0), ("$mailbox", mailbox ? 1 : 0)) > 0;
     }
 
     /// <summary>Every integration a script may name, by name: the web APIs and websites (kind "api") and the mailboxes (kind "email").</summary>
