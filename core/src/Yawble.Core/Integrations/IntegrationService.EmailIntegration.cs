@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Yawble.Core.Connections;
 using Yawble.Core.Email;
 using Yawble.Core.Ipc;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -67,7 +68,7 @@ public sealed partial class IntegrationService
         {
             cmd.CommandText = "SELECT id, name, connection_id, enabled_all FROM email_integrations ORDER BY name COLLATE NOCASE;";
             using var r = cmd.ExecuteReader();
-            while (r.Read()) rows.Add((r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetInt64(2), r.GetInt64(3) != 0));
+            while (r.Read()) rows.Add((r.GetInt64(0), r.GetString(1), r.LongOrNull(2), r.GetInt64(3) != 0));
         }
         return rows.Select(x => new EmailIntegrationView(x.Id, x.Name, x.Conn, x.Conn is { } cid ? connections?.Get(cid)?.Name : null, x.All, EmailTeamsOf(x.Id))).ToList();
     }
@@ -140,13 +141,7 @@ public sealed partial class IntegrationService
     private List<long> EmailTeamsOf(long emailId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT team_id FROM email_integration_teams WHERE email_id = $e ORDER BY team_id;";
-        cmd.Parameters.AddWithValue("$e", emailId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<long>();
-        while (r.Read()) list.Add(r.GetInt64(0));
-        return list;
+        return c.Query("SELECT team_id FROM email_integration_teams WHERE email_id = $e ORDER BY team_id;", r => r.GetInt64(0), ("$e", emailId));
     }
 
     // ------------------------------------------------------------------ a script's call

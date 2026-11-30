@@ -175,7 +175,8 @@ public sealed class CodexHostSession
     private static string B64(JsonObject o) =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes(o.ToJsonString())).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    private static JsonObject? JwtClaims(string jwt)
+    /// <summary>A token's claims, read without checking its signature; null when it is not a token with JSON claims.</summary>
+    internal static JsonObject? JwtClaims(string jwt)
     {
         var parts = jwt.Split('.');
         if (parts.Length < 2) return null;

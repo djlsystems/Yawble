@@ -4,13 +4,14 @@ import { wheelZoom, zoom } from './zoom';
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { copyFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { realpathSync, rmSync, statSync } from 'node:fs';
 import { documentPath, inside, runsWhenOpened } from './open-document';
-import { linuxUpdatePlan } from './linux-update';
+import { copyUpdateScript, linuxUpdatePlan, privateUpdateFolder } from './linux-update';
 import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine } from './diagnostic-log';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
 import { appFolder } from './app-folder';
-import { Channels, isUiMethod, runningWords, type Overview } from '../shared/api';
+import { Channels, runningWords, type Overview } from '../shared/api';
+import { windowMayCall } from '../shared/methods';
 import { AppTray, applyStartAtLogin, needsYouToast, ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
 import { CoreClient } from './core-client';
 import { DataFolderInUseError, locateCore, locateInstallDir, startCore, type RunningCore } from './core-process';
@@ -369,7 +370,9 @@ app.whenReady().then(async () => {
   ipcMain.handle(Channels.getInfo, async () => (await requireClient()).call('core.getInfo'));
   ipcMain.handle(Channels.getAvailableBackends, async () => (await requireClient()).call('sandbox.getAvailableBackends'));
   ipcMain.handle(Channels.call, async (e, method: unknown, params: unknown) => {
-    if (!isUiMethod(method)) throw new Error(`not a method the window may call: ${String(method)}`);
+    // The exact names in CORE_METHODS; an agent's terminal window reaches only the few its page calls.
+    const terminalWindow = [...terminalWindows.values()].some((w) => !w.isDestroyed() && w.webContents === e.sender);
+    if (!windowMayCall(method, terminalWindow)) throw new Error(`not a method the window may call: ${String(method)}`);
     const args = params && typeof params === 'object' && !Array.isArray(params) ? (params as Record<string, unknown>) : undefined;
     // A terminal's output goes to the windows that show it: noted here, before the call leaves, so the page misses
     // nothing printed after the replay it is about to read.
@@ -466,8 +469,9 @@ app.whenReady().then(async () => {
     const { path: installer } = (await (await requireClient()).call('updates.installer')) as { path: string };
     if (process.platform === 'linux') {
       // Linux: a copy of the install's apply-update.sh replaces the install from the tarball once the app has quit.
-      const plan = linuxUpdatePlan(app.getPath('exe'), installer, os.tmpdir(), dataDir, process.pid);
-      copyFileSync(plan.script, plan.copy);
+      // The copy runs from a new folder only this user can enter, so nobody else can plant or change it.
+      const plan = linuxUpdatePlan(app.getPath('exe'), installer, privateUpdateFolder(os.tmpdir()), dataDir);
+      copyUpdateScript(plan);
       report(`updating: running ${plan.program} ${plan.args.join(' ')}`);
       spawn(plan.program, plan.args, { detached: true, stdio: 'ignore' }).unref();
     } else {

@@ -2,7 +2,7 @@
 import { computed, inject, ref, watch } from 'vue';
 import type { YawbleApi, TerminalSessionInfo } from '../../../shared/api';
 import { PaneHeaderKey } from '../terminalPane';
-import TerminalView from './TerminalView.vue';
+import { TerminalView } from '../lazy';
 import TranscriptView from './TranscriptView.vue';
 
 // One terminal channel, shown Formatted (a headless run's JSON events as a person reads them) or Raw (the terminal

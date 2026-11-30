@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Scripts;
 
@@ -40,22 +41,20 @@ public sealed class ScriptProposals(string connectionString, TimeProvider? clock
         string kind = ScriptProposalKind.New, long? scriptId = null)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = """
+        return Get((long)c.Scalar("""
             INSERT INTO script_proposals (team_id, name, does, replaces, trigger, files, proposed_by, created_at, kind, script_id)
             VALUES ($t, $n, $d, $r, $g, $f, $by, $now, $k, $s) RETURNING id;
-            """;
-        cmd.Parameters.AddWithValue("$t", teamId);
-        cmd.Parameters.AddWithValue("$n", name);
-        cmd.Parameters.AddWithValue("$d", does);
-        cmd.Parameters.AddWithValue("$r", replaces);
-        cmd.Parameters.AddWithValue("$g", (object?)trigger ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$f", (object?)files?.ToJsonString() ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$by", proposedBy);
-        cmd.Parameters.AddWithValue("$now", Now());
-        cmd.Parameters.AddWithValue("$k", kind);
-        cmd.Parameters.AddWithValue("$s", (object?)scriptId ?? DBNull.Value);
-        return Get((long)cmd.ExecuteScalar()!)!;
+            """,
+            ("$t", teamId),
+            ("$n", name),
+            ("$d", does),
+            ("$r", replaces),
+            ("$g", trigger),
+            ("$f", files?.ToJsonString()),
+            ("$by", proposedBy),
+            ("$now", Now()),
+            ("$k", kind),
+            ("$s", scriptId))!)!;
     }
 
     public ScriptProposal? Get(long id) => Query("WHERE p.id = $a", ("$a", id)).SingleOrDefault();
@@ -72,29 +71,18 @@ public sealed class ScriptProposals(string connectionString, TimeProvider? clock
     public bool Answer(long id, string state, long? scriptId = null)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE script_proposals SET state = $s, script_id = COALESCE($i, script_id), answered_at = $now WHERE id = $id AND state = 'open';";
-        cmd.Parameters.AddWithValue("$s", state);
-        cmd.Parameters.AddWithValue("$i", (object?)scriptId ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$now", Now());
-        cmd.Parameters.AddWithValue("$id", id);
-        return cmd.ExecuteNonQuery() > 0;
+        return c.Exec("UPDATE script_proposals SET state = $s, script_id = COALESCE($i, script_id), answered_at = $now WHERE id = $id AND state = 'open';",
+            ("$s", state), ("$i", scriptId), ("$now", Now()), ("$id", id)) > 0;
     }
 
     private string Now() => _clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
 
-    private List<ScriptProposal> Query(string tail, params (string, object)[] args)
+    private List<ScriptProposal> Query(string tail, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT {Columns} FROM script_proposals p JOIN teams t ON t.id = p.team_id {tail};";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        using var r = cmd.ExecuteReader();
-        var list = new List<ScriptProposal>();
-        while (r.Read())
-            list.Add(new ScriptProposal(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
-                r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)) as JsonObject, r.GetString(8), r.GetString(9),
-                r.IsDBNull(10) ? null : r.GetInt64(10), r.GetString(11), r.IsDBNull(12) ? null : r.GetString(12), r.GetString(13)));
-        return list;
+        return c.Query($"SELECT {Columns} FROM script_proposals p JOIN teams t ON t.id = p.team_id {tail};",
+            r => new ScriptProposal(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
+                r.StringOrNull(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)) as JsonObject, r.GetString(8), r.GetString(9),
+                r.LongOrNull(10), r.GetString(11), r.StringOrNull(12), r.GetString(13)), args);
     }
 }

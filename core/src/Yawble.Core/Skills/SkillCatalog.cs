@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Skills;
 
@@ -118,19 +119,9 @@ public sealed partial class SkillCatalog(string connectionString)
             if (teamId is not null) del.Parameters.AddWithValue("$t", teamId);
             del.ExecuteNonQuery();
         }
-        using (var ins = c.CreateCommand())
-        {
-            ins.Transaction = tx;
-            ins.CommandText = "INSERT INTO skills (name, description, roles, body, team_id, updated_at) VALUES ($n, $d, $r, $b, $t, $u);";
-            ins.Parameters.AddWithValue("$n", n);
-            ins.Parameters.AddWithValue("$d", d);
-            ins.Parameters.AddWithValue("$r", string.Join(' ', r));
-            ins.Parameters.AddWithValue("$b", b);
-            ins.Parameters.AddWithValue("$t", (object?)teamId ?? DBNull.Value);
-            ins.Parameters.AddWithValue("$u", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-            ins.ExecuteNonQuery();
-        }
-        if (teamId is { } team && n == TeamRetros.Name) AddVersion(c, tx, team, n, b, stamp);
+        c.Exec(tx, "INSERT INTO skills (name, description, roles, body, team_id, updated_at) VALUES ($n, $d, $r, $b, $t, $u);",
+            ("$n", n), ("$d", d), ("$r", string.Join(' ', r)), ("$b", b), ("$t", teamId), ("$u", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)));
+        if (ConciergeRetros.IsVersioned(n, teamId)) AddVersion(c, tx, teamId, n, b, stamp);
         tx.Commit();
         return (teamId is null ? Custom(null) : Custom(teamId)).Single(s => s.Name == n);
     }
@@ -139,16 +130,13 @@ public sealed partial class SkillCatalog(string connectionString)
     public bool Delete(long id)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "DELETE FROM skills WHERE id = $id;";
-        cmd.Parameters.AddWithValue("$id", id);
-        return cmd.ExecuteNonQuery() > 0;
+        return c.Exec("DELETE FROM skills WHERE id = $id;", ("$id", id)) > 0;
     }
 
     public static string CheckName(string name)
     {
         var n = (name ?? "").Trim();
-        if (n == TeamRetros.Name) return n; // The one name with an underscore, the team's lessons
+        if (n is TeamRetros.Name or ConciergeRetros.Name) return n; // The names with an underscore: a team's lessons, the Concierge's
         if (n.Length is 0 or > 64 || !n.All(ch => ch is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-') || n.StartsWith('-') || n.EndsWith('-'))
             throw new ArgumentException("a skill name is 1-64 lower-case letters, digits and hyphens, e.g. 'release-notes'");
         return n;
@@ -170,7 +158,7 @@ public sealed partial class SkillCatalog(string connectionString)
         while (r.Read())
         {
             list.Add(new Skill(r.GetString(1), r.GetString(2), r.GetString(3).Split(' ', StringSplitOptions.RemoveEmptyEntries), r.GetString(4),
-                SkillKinds.Custom, r.IsDBNull(5) ? null : r.GetInt64(5), r.IsDBNull(6) ? null : r.GetString(6), r.GetInt64(0), r.GetString(7)));
+                SkillKinds.Custom, r.LongOrNull(5), r.StringOrNull(6), r.GetInt64(0), r.GetString(7)));
         }
         return list;
     }

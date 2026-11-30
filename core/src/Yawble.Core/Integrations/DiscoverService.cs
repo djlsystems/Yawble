@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -99,7 +100,7 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
     private string? StoredPath(long integrationId)
     {
         using var c = _store.Open();
-        return DiscoverStore.Scalar(c, null, "SELECT path FROM integrations WHERE id = $i;", ("$i", integrationId)) is string { Length: > 0 } p && File.Exists(p) ? p : null;
+        return c.Scalar("SELECT path FROM integrations WHERE id = $i;", ("$i", integrationId)) is string { Length: > 0 } p && File.Exists(p) ? p : null;
     }
 
     /// <summary>Runs the CLI's own status command (as Detect does) and stores what it says: "signed in: ..." or "not signed in: ...".</summary>
@@ -109,7 +110,7 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
         try { text = IntegrationService.StatusText(await CliRunner.RunAsync(path, entry.StatusArgs, cwd, entry.Env, TimeSpan.FromSeconds(30), ct)); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or IOException) { return; }
         using var c = _store.Open();
-        DiscoverStore.Run(c, null, "UPDATE integrations SET status = $s, updated_at = $now WHERE id = $i;",
+        c.Exec("UPDATE integrations SET status = $s, updated_at = $now WHERE id = $i;",
             ("$s", text), ("$now", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)), ("$i", integrationId));
     }
 
@@ -331,7 +332,7 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
             else if (mine is not null) { _store.RemoveChoice(c, tx, mine); removed++; }
             else if (ownRule.Pattern is not null && ownRule.Decision == Decisions.Allow)
             {
-                DiscoverStore.Run(c, tx, "DELETE FROM integration_rules WHERE id = $id;", ("$id", ownRule.Id));
+                c.Exec(tx, "DELETE FROM integration_rules WHERE id = $id;", ("$id", ownRule.Id));
                 removed++;
             }
         }
@@ -499,8 +500,8 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
         using (var c = _store.Open())
         {
             using var tx = c.BeginTransaction();
-            DiscoverStore.Run(c, tx, "DELETE FROM integration_rules WHERE integration_id = $i AND team_id IS $t AND pattern = $p COLLATE NOCASE;", ("$i", id), ("$t", teamId), ("$p", line));
-            DiscoverStore.Run(c, tx, "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, $p, $d, $now);",
+            c.Exec(tx, "DELETE FROM integration_rules WHERE integration_id = $i AND team_id IS $t AND pattern = $p COLLATE NOCASE;", ("$i", id), ("$t", teamId), ("$p", line));
+            c.Exec(tx, "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, $p, $d, $now);",
                 ("$i", id), ("$t", teamId), ("$p", line), ("$d", decision), ("$now", now));
             tx.Commit();
         }
@@ -592,7 +593,7 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
     private long? IntegrationId(string name)
     {
         using var c = _store.Open();
-        var v = DiscoverStore.Scalar(c, null, "SELECT id FROM integrations WHERE name = $n;", ("$n", name));
+        var v = c.Scalar("SELECT id FROM integrations WHERE name = $n;", ("$n", name));
         return v is null ? null : Convert.ToInt64(v, CultureInfo.InvariantCulture);
     }
 
@@ -600,8 +601,8 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
     {
         using var c = _store.Open();
         var now = _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
-        DiscoverStore.Run(c, null, "INSERT OR IGNORE INTO integrations (kind, name, created_at, updated_at) VALUES ('cli', $n, $now, $now);", ("$n", name), ("$now", now));
-        return Convert.ToInt64(DiscoverStore.Scalar(c, null, "SELECT id FROM integrations WHERE name = $n;", ("$n", name)), CultureInfo.InvariantCulture);
+        c.Exec("INSERT OR IGNORE INTO integrations (kind, name, created_at, updated_at) VALUES ('cli', $n, $now, $now);", ("$n", name), ("$now", now));
+        return c.ScalarLong("SELECT id FROM integrations WHERE name = $n;", ("$n", name));
     }
 
     /// <summary>A name that may become a CLI integration: a command name, and not a system program (Ruling 11).</summary>

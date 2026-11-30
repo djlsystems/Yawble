@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Yawble.Core.Monitor;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
 
@@ -441,18 +442,15 @@ public sealed partial class TeamRepos
             try { into = (string?)(JsonNode.Parse(r.GetString(4)) as JsonObject)?["into"]; }
             catch (System.Text.Json.JsonException) { }
         }
-        return new RecordedEvent(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetInt64(3), into);
+        return new RecordedEvent(r.GetString(0), r.StringOrNull(1), r.GetString(2), r.LongOrNull(3), into);
     }
 
     /// <summary>The branch the commit was on when the person deleted it (the newest such record), or null.</summary>
     private string? DeletedFromOf(string team, string sha)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT branch FROM code_events WHERE team = $t COLLATE NOCASE AND kind = 'branch-deleted' AND sha = $s ORDER BY id DESC LIMIT 1;";
-        cmd.Parameters.AddWithValue("$t", team);
-        cmd.Parameters.AddWithValue("$s", sha.ToLowerInvariant());
-        return cmd.ExecuteScalar() as string;
+        return c.Scalar("SELECT branch FROM code_events WHERE team = $t COLLATE NOCASE AND kind = 'branch-deleted' AND sha = $s ORDER BY id DESC LIMIT 1;",
+            ("$t", team), ("$s", sha.ToLowerInvariant())) as string;
     }
 
     /// <summary>
@@ -488,22 +486,15 @@ public sealed partial class TeamRepos
     private string? ManagerOf(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT name FROM members WHERE team_id = $t AND role = 'manager' ORDER BY id LIMIT 1;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        return cmd.ExecuteScalar() as string;
+        return c.Scalar("SELECT name FROM members WHERE team_id = $t AND role = 'manager' ORDER BY id LIMIT 1;", ("$t", teamId)) as string;
     }
 
     /// <summary>The member's card in that deliverable (the newest), as the board keeps it.</summary>
     private long? CardOf(string team, string member, long deliverable)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $w ORDER BY id DESC LIMIT 1;";
-        cmd.Parameters.AddWithValue("$t", team);
-        cmd.Parameters.AddWithValue("$m", member);
-        cmd.Parameters.AddWithValue("$w", deliverable);
-        return cmd.ExecuteScalar() is long id ? id : null;
+        return c.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $w ORDER BY id DESC LIMIT 1;",
+            ("$t", team), ("$m", member), ("$w", deliverable)) is long id ? id : null;
     }
 
     /// <summary>The member a members/&lt;team&gt;/&lt;name&gt; branch (or origin's copy) belongs to: the member whose clone is on it, else the member whose name it is.</summary>
@@ -515,9 +506,7 @@ public sealed partial class TeamRepos
         if (!branch.StartsWith(BranchPrefix, StringComparison.Ordinal) || slash < 0) return null;
         var slug = branch[(slash + 1)..];
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT name FROM members WHERE team_id = $t ORDER BY id;";
-        cmd.Parameters.AddWithValue("$t", teamId);
+        using var cmd = c.Command("SELECT name FROM members WHERE team_id = $t ORDER BY id;", ("$t", teamId));
         using var r = cmd.ExecuteReader();
         while (r.Read())
             if (SlugOf(r.GetString(0)) == slug) return r.GetString(0);

@@ -48,7 +48,7 @@ const results = computed<GuardrailResult[]>(() => {
 
 async function load() {
   try {
-    state.value = await api.call<GuardrailState>('guardrail.get', subject.value);
+    state.value = await api.call('guardrail.get', subject.value);
     error.value = null;
   } catch (e) {
     error.value = errorText(e);

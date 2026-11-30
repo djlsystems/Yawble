@@ -28,7 +28,7 @@ onMounted(async () => {
   let lastError: string | null = null;
   for (const t of props.teams) {
     try {
-      const c = await api.call<CommitShow>('git.commitShow', { team: t, sha: props.sha, ...repoOf(t) });
+      const c = await api.call('git.commitShow', { team: t, sha: props.sha, ...repoOf(t) });
       last = c; team.value = t; lastError = null;
       if (c?.found) break;
     } catch (e) {
@@ -70,7 +70,7 @@ async function openFile(file: CommitFile) {
   diffLoading.value = true;
   try {
     // Errors (gone, no_such_file, bad_params, git_failed, remote_refused) carry the core's own plain message.
-    const d = await api.call<CommitDiff>('git.commitDiff', { team: team.value, sha: shown.sha, path: file.path, ...repoOf(team.value) });
+    const d = await api.call('git.commitDiff', { team: team.value, sha: shown.sha, path: file.path, ...repoOf(team.value) });
     if (openPath.value === file.path) diff.value = d;
   } catch (e) {
     if (openPath.value === file.path) diffError.value = (e as Error)?.message ?? String(e);

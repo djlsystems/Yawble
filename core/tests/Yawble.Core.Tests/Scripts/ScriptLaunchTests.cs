@@ -87,12 +87,12 @@ public sealed class ScriptLaunchTests : IDisposable
         Assert.False(Directory.Exists(launch.RunFolder));
     }
 
-    /// <summary>A request's text with its own run token, run key and gateway port taken out.</summary>
+    /// <summary>A request's text with its own run token, run key, gateway port and (on macOS) the run's own temp folder taken out.</summary>
     private static string Scrub(string text, JsonObject request)
     {
         var token = Env(request).First(e => e.StartsWith("YAWBLE_RUN_TOKEN=", StringComparison.Ordinal))["YAWBLE_RUN_TOKEN=".Length..];
         text = text.Replace(token, "<token>");
-        return System.Text.RegularExpressions.Regex.Replace(text, @"127\.0\.0\.1:\d+|""port"":\d+|r-[0-9a-f]{24}", "<run>");
+        return System.Text.RegularExpressions.Regex.Replace(text, @"127\.0\.0\.1:\d+|""port"":\d+|r-[0-9a-f]{24}|yr-[0-9a-f]{8}", "<run>");
     }
 
     [Fact]

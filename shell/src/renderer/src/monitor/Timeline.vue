@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { feedKindOf, spaced, type FeedRow } from './model';
-import { Palette } from './scene';
+import { Palette } from './palette';
 import { StepLook, type StepKind, type StepRow } from './steps';
 import { axisTicks, timeOf, toneOfRow } from './timeline';
 import { shortSha, type CodeEvent } from './codemap';

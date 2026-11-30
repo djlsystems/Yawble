@@ -17,7 +17,16 @@ The app works fully without it. Nothing is attached until you pair.
    browser with the code filled in.
 4. On the site, sign in (or create an account), choose a workgroup and attach the computer. The code works for
    10 minutes.
-5. The app shows **Connected**. You can close the dialog.
+5. Back in the app, the Cloud Link dialog opens by itself and asks **Connect this computer?** It shows the account
+   that attached the computer, its organization and group, the name the computer has there, and the site. Check that
+   it is your account and your group.
+6. Press **Connect this computer**. The app shows **Connected**. You can close the dialog.
+
+The computer does not connect before step 6. People with full access in that group can do from a browser what you can
+do in the window, including run programs on the computer, so the app asks you on the computer itself. **Do not
+connect** declines: nothing is kept, the computer never connects, and the site is told to detach it. Closing the app
+before you answer declines too. Only the app's own window can answer; the Concierge, a paired program and an agent
+cannot.
 
 You never paste anything into the app. If the code expires before it is used, press **Pair again** for a new one.
 **Cancel** stops a pairing in progress.
@@ -37,8 +46,8 @@ and who is viewing.
 - The computer's id and secret from pairing are kept in the app's data folder. They are never shown.
 - When the connection drops, the app reconnects on its own, waiting a little longer each time (up to 30 seconds).
   The status reads **Not connected (retrying)** meanwhile.
-- The app's state reads one of: **Not attached**, **Pairing**, **Connecting…**, **Connected**,
-  **Not connected (retrying)**.
+- The app's state reads one of: **Not attached**, **Pairing**, **Waiting for your answer**, **Connecting…**,
+  **Connected**, **Not connected (retrying)**.
 
 ## What a remote viewer can do
 
@@ -95,7 +104,7 @@ A read-only viewer sees the same screens and gets the same live updates. The rem
 
 - see the overview, teams, members, the Monitor, deliverables, goals and the questions waiting;
 - read the board, the backlog, cards and the team's documents;
-- see integrations, their requests and calls, host tasks and their runs, network and tool requests;
+- see integrations, their requests and calls, the programs agents may run and their runs, network and tool requests;
 - read the logs, the backup list, the agents and their versions, settings and policies as shown;
 - watch the org dashboard: the computer's summary and its live logs (below);
 - browse members' code (when **Show members' code to cloud viewers** is on).
@@ -122,7 +131,7 @@ These updates are marked `read`; every other one, and any the list does not name
 
 | Event | What it is |
 |---|---|
-| `board.changed`, `lease.changed`, `network.asksChanged`, `tools.asksChanged`, `folder.asksChanged` | "Ask again": no data. |
+| `board.changed`, `lease.changed`, `network.asksChanged`, `tools.asksChanged`, `folder.asksChanged`, `teams.changed`, `overview.changed` | "Ask again": no data. |
 | `concierge.turn`, `concierge.update` | A Concierge chat's reply as it streams, and updates posted to it. |
 | `org.summaryChanged`, `logs.tailEntry` | The org dashboard's summary and live logs (below). |
 | `code.changed` | A change in a member's code, for a code browser a cloud viewer opened. |
@@ -398,7 +407,8 @@ are off, a viewer also cannot:
 
 - open or use a host terminal;
 - add or change an MCP server (that defines a program the computer runs);
-- define a host task;
+- set up a program agents may run, or allow for the first time a program an agent asked for (once you allowed it
+  on the computer, a later request for it can be answered from the site);
 - detect, enable, discover or save rules for a CLI the app does not know and that is not already an integration on
   this computer.
 

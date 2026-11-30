@@ -7,12 +7,14 @@ import type { Overview, TeamAlert } from '../../shared/api';
 const KindWords: Record<string, string> = {
   question: 'Question',
   approval: 'Approval',
+  program: 'Program to run',
   host: 'Network access',
   tool: 'Tool to install',
   folder: 'Folder access',
+  action: 'Action to approve',
 };
 
-/** "Question", "Approval", "Network access", "Tool to install", "Folder access"; anything else reads "Needs you". */
+/** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve"; anything else reads "Needs you". */
 export const alertKindSays = (kind: string): string => KindWords[kind] ?? 'Needs you';
 
 /** Everything that waits for the person, newest first. */

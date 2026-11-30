@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { IntegrationInfo, YawbleApi, TeamSummary, WatchInfo } from '../../../shared/api';
+import type { YawbleApi, TeamSummary, WatchInfo } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -23,8 +23,8 @@ const form = ref({ name: '', integration: 'gh', args: 'pr list --state open --js
 
 async function load() {
   try {
-    watches.value = await api.call<WatchInfo[]>('integrations.watches', { teamId: props.team.id });
-    const list = (await api.call<{ integrations: IntegrationInfo[] }>('integrations.list', {})).integrations;
+    watches.value = await api.call('integrations.watches', { teamId: props.team.id });
+    const list = (await api.call('integrations.list', {})).integrations;
     clis.value = list.filter((i) => i.all || i.teams.includes(props.team.id)).map((i) => i.name);
     if (!clis.value.includes(form.value.integration) && clis.value.length) form.value.integration = clis.value[0];
     error.value = null;

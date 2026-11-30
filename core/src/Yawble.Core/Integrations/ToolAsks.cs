@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
 using Yawble.Core.Launch;
+using Yawble.Core.Storage;
 using Yawble.Core.Teams;
 
 namespace Yawble.Core.Integrations;
@@ -342,7 +343,7 @@ public sealed class ToolAskService
         using var c = Open();
         using var tx = c.BeginTransaction();
         var interrupted = new List<long>();
-        using (var cmd = Command(c, "SELECT id FROM tool_asks WHERE state = 'installing' ORDER BY id;"))
+        using (var cmd = c.Command("SELECT id FROM tool_asks WHERE state = 'installing' ORDER BY id;"))
         {
             cmd.Transaction = tx;
             using var r = cmd.ExecuteReader();
@@ -350,7 +351,7 @@ public sealed class ToolAskService
         }
         foreach (var id in interrupted)
         {
-            Exec(c, tx, "UPDATE tool_asks SET state = 'pending', error = 'the app closed while it was installing; try again', last_result = 'failed' WHERE id = $id AND state = 'installing';", ("$id", id));
+            c.Exec(tx, "UPDATE tool_asks SET state = 'pending', error = 'the app closed while it was installing; try again', last_result = 'failed' WHERE id = $id AND state = 'installing';", ("$id", id));
             Event(c, tx, id, "failed", null, null, InterruptedDetail);
         }
         tx.Commit();
@@ -397,24 +398,24 @@ public sealed class ToolAskService
             // The ask and the Not now hold are per package (winget id), not per catalog name: every name of the same package
             // finds the same ask and the same hold.
             var (inList, inArgs) = InNames(ToolCatalog.SamePackage(entry));
-            if (Scalar(c, $"SELECT decided_at FROM tool_asks WHERE team_id = $t AND tool IN ({inList}) AND state = 'dismissed' ORDER BY decided_at DESC LIMIT 1;",
+            if (c.Scalar($"SELECT decided_at FROM tool_asks WHERE team_id = $t AND tool IN ({inList}) AND state = 'dismissed' ORDER BY decided_at DESC LIMIT 1;",
                     [("$t", member.TeamId), .. inArgs]) is string dismissed
                 && DateTimeOffset.TryParse(dismissed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at)
                 && now - at < NotNowQuiet)
                 return $"refused: the person chose Not now for {entry.DisplayName}; your team is not asked about it again before {at + NotNowQuiet:yyyy-MM-dd HH:mm} UTC. " +
                        "Carry on without it, or hand back blocked on it.";
             // An open ask for the package under any of its names counts up; otherwise a new ask under the name asked for.
-            var open = Scalar(c, $"SELECT id FROM tool_asks WHERE team_id = $t AND tool IN ({inList}) AND state IN ('pending', 'installing') ORDER BY id LIMIT 1;",
+            var open = c.Scalar($"SELECT id FROM tool_asks WHERE team_id = $t AND tool IN ({inList}) AND state IN ('pending', 'installing') ORDER BY id LIMIT 1;",
                 [("$t", member.TeamId), .. inArgs]) as long?;
             using var tx = c.BeginTransaction();
             using (var cmd = open is { } openId
-                       ? Command(c,
+                       ? c.Command(
                            """
                            UPDATE tool_asks SET count = count + 1, last_seen = $now, member = $m, reason = $r, deliverable = $w, causation_seq = $c
                            WHERE id = $id RETURNING id, count;
                            """,
                            ("$now", Stamp(now)), ("$m", qualified), ("$r", clean), ("$w", deliverable), ("$c", causation), ("$id", openId))
-                       : Command(c,
+                       : c.Command(
                        """
                        INSERT INTO tool_asks (at, team_id, tool, member, reason, count, last_seen, deliverable, causation_seq)
                        VALUES ($now, $t, $tool, $m, $r, 1, $now, $w, $c)
@@ -445,12 +446,12 @@ public sealed class ToolAskService
 
     // ------------------------------------------------------------------ reading
 
-    public int PendingCount() => (int)(long)(Scalar(null, "SELECT count(*) FROM tool_asks WHERE state IN ('pending', 'installing');") ?? 0L);
+    public int PendingCount() => (int)(long)(Scalar("SELECT count(*) FROM tool_asks WHERE state IN ('pending', 'installing');") ?? 0L);
 
     public IReadOnlyList<ToolAskRow> Asks(bool openOnly = true, long? teamId = null)
     {
         using var c = Open();
-        using var cmd = Command(c,
+        using var cmd = c.Command(
             "SELECT a.id, a.at, a.team_id, COALESCE(t.name, ''), a.tool, a.member, a.reason, a.count, a.last_seen, a.deliverable, a.causation_seq, a.state, " +
             "a.attempts, a.error, a.decided_by, a.decided_via, a.decided_at, a.note, a.last_result FROM tool_asks a LEFT JOIN teams t ON t.id = a.team_id WHERE 1 = 1" +
             (openOnly ? " AND a.state IN ('pending', 'installing')" : "") + (teamId is null ? "" : " AND a.team_id = $t") + " ORDER BY a.id;",
@@ -458,9 +459,9 @@ public sealed class ToolAskService
         using var r = cmd.ExecuteReader();
         var list = new List<ToolAskRow>();
         while (r.Read())
-            list.Add(new ToolAskRow(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5), S(r, 6), (int)r.GetInt64(7),
-                r.GetString(8), r.IsDBNull(9) ? null : r.GetInt64(9), r.IsDBNull(10) ? null : r.GetInt64(10), r.GetString(11), (int)r.GetInt64(12), S(r, 13),
-                S(r, 14), S(r, 15), S(r, 16), S(r, 17), S(r, 18)));
+            list.Add(new ToolAskRow(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5), r.StringOrNull(6), (int)r.GetInt64(7),
+                r.GetString(8), r.LongOrNull(9), r.LongOrNull(10), r.GetString(11), (int)r.GetInt64(12), r.StringOrNull(13),
+                r.StringOrNull(14), r.StringOrNull(15), r.StringOrNull(16), r.StringOrNull(17), r.StringOrNull(18)));
         return list;
     }
 
@@ -576,7 +577,7 @@ public sealed class ToolAskService
             ask = Asks().FirstOrDefault(a => a.Id == id && a.State == "pending") ?? throw new ArgumentException($"tool request {id} is not waiting");
             using var c = Open();
             using var tx = c.BeginTransaction();
-            if (Exec(c, tx, "UPDATE tool_asks SET state = 'dismissed', decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
+            if (c.Exec(tx, "UPDATE tool_asks SET state = 'dismissed', decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
                     ("$by", who.User), ("$via", who.Via), ("$now", Stamp(_clock.GetUtcNow())), ("$note", cleanNote), ("$id", id)) == 0)
                 throw new ArgumentException($"tool request {id} is not waiting");
             Event(c, tx, id, "not now", who.User, who.Via, cleanNote);
@@ -639,7 +640,7 @@ public sealed class ToolAskService
             {
                 using var c = Open();
                 using var tx = c.BeginTransaction();
-                if (Exec(c, tx, "UPDATE tool_asks SET state = 'installing', attempts = attempts + 1, error = NULL, last_result = NULL WHERE id = $id AND state = 'pending';", ("$id", id)) == 0)
+                if (c.Exec(tx, "UPDATE tool_asks SET state = 'installing', attempts = attempts + 1, error = NULL, last_result = NULL WHERE id = $id AND state = 'pending';", ("$id", id)) == 0)
                     throw new ArgumentException($"tool request {id} is not waiting");
                 Event(c, tx, id, "install", who.User, who.Via, command);
                 tx.Commit();
@@ -714,7 +715,7 @@ public sealed class ToolAskService
         {
             using var c = Open();
             using var tx = c.BeginTransaction();
-            Exec(c, tx, "UPDATE tool_asks SET error = $e, last_result = $r WHERE id = $id AND state = 'pending';", ("$e", message), ("$r", code), ("$id", id));
+            c.Exec(tx, "UPDATE tool_asks SET error = $e, last_result = $r WHERE id = $id AND state = 'pending';", ("$e", message), ("$r", code), ("$id", id));
             tx.Commit();
         }
         Changed?.Invoke();
@@ -734,7 +735,7 @@ public sealed class ToolAskService
             var now = Stamp(_clock.GetUtcNow());
             foreach (var a in closed)
             {
-                Exec(c, tx, "UPDATE tool_asks SET state = 'installed', error = NULL, last_result = NULL, decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE id = $id;",
+                c.Exec(tx, "UPDATE tool_asks SET state = 'installed', error = NULL, last_result = NULL, decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE id = $id;",
                     ("$by", who.User), ("$via", who.Via), ("$now", now), ("$note", a.Id == ask.Id ? null : $"installed by tool request {ask.Id}"), ("$id", a.Id));
                 Event(c, tx, a.Id, "installed", who.User, who.Via, a.Id == ask.Id ? detail : $"installed by tool request {ask.Id}");
             }
@@ -770,7 +771,7 @@ public sealed class ToolAskService
         {
             using var c = Open();
             using var tx = c.BeginTransaction();
-            Exec(c, tx, "UPDATE tool_asks SET state = 'pending', error = $e, last_result = $r WHERE id = $id AND state IN ('pending', 'installing');",
+            c.Exec(tx, "UPDATE tool_asks SET state = 'pending', error = $e, last_result = $r WHERE id = $id AND state IN ('pending', 'installing');",
                 ("$e", Clip(message, 1000)), ("$r", result ?? phase), ("$id", id));
             Event(c, tx, id, "failed", who.User, who.Via, detail ?? message);
             tx.Commit();
@@ -814,22 +815,22 @@ public sealed class ToolAskService
     // ------------------------------------------------------------------ the store
 
     private void Event(SqliteConnection c, SqliteTransaction tx, long askId, string kind, string? by, string? via, string? detail) =>
-        Exec(c, tx, "INSERT INTO tool_ask_events (ask_id, at, kind, by_user, via, detail) VALUES ($a, $at, $k, $by, $via, $d);",
+        c.Exec(tx, "INSERT INTO tool_ask_events (ask_id, at, kind, by_user, via, detail) VALUES ($a, $at, $k, $by, $via, $d);",
             ("$a", askId), ("$at", Stamp(_clock.GetUtcNow())), ("$k", kind), ("$by", by), ("$via", via), ("$d", detail is null ? null : Clip(detail, 1000)));
 
     /// <summary>What happened to one ask, oldest first: (kind, at, by, via, detail).</summary>
     public IReadOnlyList<(string Kind, string At, string? By, string? Via, string? Detail)> Events(long askId)
     {
         using var c = Open();
-        using var cmd = Command(c, "SELECT kind, at, by_user, via, detail FROM tool_ask_events WHERE ask_id = $a ORDER BY id;", ("$a", askId));
+        using var cmd = c.Command("SELECT kind, at, by_user, via, detail FROM tool_ask_events WHERE ask_id = $a ORDER BY id;", ("$a", askId));
         using var r = cmd.ExecuteReader();
         var list = new List<(string, string, string?, string?, string?)>();
-        while (r.Read()) list.Add((r.GetString(0), r.GetString(1), S(r, 2), S(r, 3), S(r, 4)));
+        while (r.Read()) list.Add((r.GetString(0), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3), r.StringOrNull(4)));
         return list;
     }
 
     private string? ManagerOf(long teamId) =>
-        Scalar(null, "SELECT name FROM members WHERE team_id = $t AND role = 'manager' LIMIT 1;", ("$t", teamId)) as string;
+        Scalar("SELECT name FROM members WHERE team_id = $t AND role = 'manager' LIMIT 1;", ("$t", teamId)) as string;
 
     private SqliteConnection Open()
     {
@@ -837,41 +838,15 @@ public sealed class ToolAskService
         return c;
     }
 
-    private static SqliteCommand Command(SqliteConnection c, string sql, params (string Name, object? Value)[] args)
+    private object? Scalar(string sql, params (string Name, object? Value)[] args)
     {
-        var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
-        return cmd;
-    }
-
-    private object? Scalar(SqliteConnection? within, string sql, params (string Name, object? Value)[] args)
-    {
-        var c = within ?? Open();
-        try
-        {
-            using var cmd = Command(c, sql, args);
-            var v = cmd.ExecuteScalar();
-            return v is DBNull ? null : v;
-        }
-        finally
-        {
-            if (within is null) c.Dispose();
-        }
-    }
-
-    private static int Exec(SqliteConnection c, SqliteTransaction tx, string sql, params (string Name, object? Value)[] args)
-    {
-        using var cmd = Command(c, sql, args);
-        cmd.Transaction = tx;
-        return cmd.ExecuteNonQuery();
+        using var c = Open();
+        return c.Scalar(sql, args);
     }
 
     /// <summary>Parameters for "tool IN (...)": the placeholders and their values.</summary>
     private static (string List, (string Name, object? Value)[] Args) InNames(IReadOnlyList<string> names) =>
         (string.Join(", ", names.Select((_, i) => $"$n{i}")), names.Select((n, i) => ($"$n{i}", (object?)n)).ToArray());
-
-    private static string? S(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
 
     private static string Stamp(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 

@@ -113,7 +113,7 @@ import { trigger, settings, saved, log, output, tell, integration, hostTask, hea
 | `await tell(member, text, options)` | Tells an agent of the team. `options.wait` waits for its closing summary; `options.reply` is the shape the answer must have; `options.attach` is a list of full file paths; `options.timeoutSec` |
 | `await tell({ team }, text, options)` | Tells another team's Manager, where Settings allows it |
 | `await integration(name).call(operation, args)` | Calls an operation of one of the team's integrations: a web API gives `{ status, body }`, a mailbox gives the operation's own result |
-| `await hostTask(name).run({ reason })` | Runs one of the team's host tasks (a program the person defined, run on the computer itself) and returns its outcome: `ok`, `exitCode`, `timedOut`, `stoppedBy`, `seconds`, `output` (its last lines), `log` (the file with all of it) |
+| `await hostTask(name).run({ reason })` | Runs one of the programs the person lets the team run on the computer itself (a host task, by its name on that list) and returns its outcome: `ok`, `exitCode`, `timedOut`, `stoppedBy`, `seconds`, `output` (its last lines), `log` (the file with all of it) |
 | `await heavyWork(fn, what)` | Runs `fn` while holding the heavy-work lease (a full build, a whole test suite) and returns what `fn` returns; `what` names the step |
 | `folders.data` | The script's own folder for its files |
 | `folders.documents` | The team's documents |
@@ -146,8 +146,9 @@ for (const m of mail.messages) log(m.receivedAt, m.from.address, m.subject);
 if (mail.messages.length) await saved.set('lastId', mail.messages.at(-1).id);
 ```
 
-A step that must run outside the sandbox (signing, a deploy, a release) is one of the team's host tasks, started with
-`hostTask`. It is asked for as an agent's `task_run` is: under the person's standing approval it starts at once, else
+A step that must run outside the sandbox (signing, a deploy, a release) is a host task: one of the programs the person
+lets the team run on the computer (the Manager asks for a new one with `program_request`; the person allows it). A
+script starts one by its name with `hostTask`. When the person always allows it, it starts at once, else
 the call waits for their yes in Needs you. The call then waits for the task to end; none of that time counts toward
 the script's timeout. A task that ran and failed is returned with `ok` false; the call throws only when nothing ran
 (refused, declined). A script gives the task's name and a reason, never arguments or environment.

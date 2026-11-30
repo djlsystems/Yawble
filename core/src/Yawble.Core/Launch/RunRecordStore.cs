@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Launch;
 
@@ -34,10 +35,7 @@ public sealed class RunRecordStore(string connectionString, TimeProvider? clock 
     public string? LastVersion(string cli)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT cli_version FROM run_records WHERE cli = $c AND cli_version IS NOT NULL ORDER BY id DESC LIMIT 1;";
-        cmd.Parameters.AddWithValue("$c", cli);
-        return cmd.ExecuteScalar() as string;
+        return c.Scalar("SELECT cli_version FROM run_records WHERE cli = $c AND cli_version IS NOT NULL ORDER BY id DESC LIMIT 1;", ("$c", cli)) as string;
     }
 
     /// <summary>The newest records first, optionally one member's.</summary>
@@ -89,40 +87,36 @@ public sealed class RunRecordStore(string connectionString, TimeProvider? clock 
 
     public IReadOnlyList<Record> All() => Query("");
 
-    private IReadOnlyList<Record> Query(string where, params (string, object)[] args)
+    private IReadOnlyList<Record> Query(string where, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"""
+        using var cmd = c.Command($"""
             SELECT run_key, bus_run_id, team, member, cli, kind, backend, sandbox_pid, end_class, exit_code, sandbox_timed_out,
                    kill_latency_ms, tree_survived, duration_ms, reason, guardrails, started_at, ended_at,
                    agent, model, model_source, cli_version, argv, base_commit
             FROM run_records {where} ORDER BY id;
-            """;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+            """,
+            args);
         using var r = cmd.ExecuteReader();
         var list = new List<Record>();
         while (r.Read())
         {
-            list.Add(new Record(r.GetString(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4),
-                r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetInt32(7), r.IsDBNull(8) ? null : r.GetString(8),
-                r.IsDBNull(9) ? null : r.GetInt32(9), r.GetInt64(10) != 0, r.IsDBNull(11) ? null : r.GetInt64(11), r.GetInt64(12) != 0,
-                r.IsDBNull(13) ? null : r.GetInt64(13), r.IsDBNull(14) ? null : r.GetString(14), r.GetString(15), r.GetString(16),
-                r.IsDBNull(17) ? null : r.GetString(17),
-                r.IsDBNull(18) ? null : r.GetString(18), r.IsDBNull(19) ? null : r.GetString(19), r.IsDBNull(20) ? null : r.GetString(20),
-                r.IsDBNull(21) ? null : r.GetString(21), r.IsDBNull(22) ? null : r.GetString(22),
-                r.IsDBNull(23) ? null : r.GetString(23)));
+            list.Add(new Record(r.GetString(0), r.LongOrNull(1), r.GetString(2), r.GetString(3), r.GetString(4),
+                r.GetString(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetInt32(7), r.StringOrNull(8),
+                r.IsDBNull(9) ? null : r.GetInt32(9), r.GetInt64(10) != 0, r.LongOrNull(11), r.GetInt64(12) != 0,
+                r.LongOrNull(13), r.StringOrNull(14), r.GetString(15), r.GetString(16),
+                r.StringOrNull(17),
+                r.StringOrNull(18), r.StringOrNull(19), r.StringOrNull(20),
+                r.StringOrNull(21), r.StringOrNull(22),
+                r.StringOrNull(23)));
         }
         return list;
     }
 
-    private int Exec(string sql, params (string, object)[] args)
+    private int Exec(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        return cmd.ExecuteNonQuery();
+        return c.Exec(sql, args);
     }
 
     private SqliteConnection Open()

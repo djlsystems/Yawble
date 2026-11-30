@@ -64,7 +64,7 @@ export async function flush(): Promise<void> {
   await Promise.all(chunks.map(async (chunk) => {
     try {
       if (!api) throw new Error('no api');
-      const answer = await api.call<CommitsResolved>(GIT_COMMITS_RESOLVE, { ids: chunk });
+      const answer = await api.call(GIT_COMMITS_RESOLVE, { ids: chunk });
       for (const id of chunk) cache.set(id, answerMatches(answer, id));
     } catch {
       // Not answered (an older core, a dropped socket, a refusal): the IDs stay text for this session.

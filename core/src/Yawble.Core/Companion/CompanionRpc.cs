@@ -10,7 +10,7 @@ namespace Yawble.Core.Companion;
 /// a Cloud Link viewer (RemoteAccess also refuses these by name), the Concierge, a trigger, an agent and the companion
 /// itself are all refused. Nothing here ever carries a key, a key hash or a confirmation token.
 /// </summary>
-public sealed class CompanionRpc(CompanionService service, Func<JsonObject> status)
+public sealed class CompanionRpc(CompanionService service, Func<JsonObject> status, Concierge.ConciergeApprovals? concierge = null)
 {
     public const string WindowOnly = "yawble-companion is managed in the app's window on this computer";
 
@@ -22,7 +22,21 @@ public sealed class CompanionRpc(CompanionService service, Func<JsonObject> stat
         switch (method)
         {
             case "companion.list":
-                return service.ListForWindow();
+            {
+                // The Concierge's own requests for approval are listed and decided with the clients': one place to answer.
+                var list = service.ListForWindow();
+                var actions = list["actions"] as JsonArray ?? [];
+                foreach (var e in concierge?.Open() ?? [])
+                    actions.Add(new JsonObject
+                    {
+                        ["id"] = e.Id, ["client"] = Concierge.ConciergeApprovals.Asker, ["tool"] = e.Tool, ["plan"] = Concierge.ConciergeReadTools.Scrub(e.Plan),
+                        ["asked"] = e.Asked.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                        ["expires"] = (e.Asked + Concierge.ConciergeApprovals.Life).ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                        ["state"] = e.State == Concierge.ConciergeApprovals.State.Running ? "running" : "pending",
+                        ["team"] = e.Team,
+                    });
+                return list;
+            }
             case "companion.status":
                 return status();
             case "companion.decidePairing":
@@ -38,11 +52,19 @@ public sealed class CompanionRpc(CompanionService service, Func<JsonObject> stat
             }
             case "companion.decideAction":
             {
+                if (concierge is not null && concierge.Has(Id(p)))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var decided = concierge.Decide(Id(p), Approve(p), Actor.Current.User ?? Actor.LocalUser)
+                                  ?? throw new RpcException("not_found", $"there is no request '{Id(p)}'");
+                    return StatusJson(decided);
+                }
                 return StatusJson(await service.DecideActionAsync(Id(p), Approve(p), ct).ConfigureAwait(false));
             }
             case "companion.actionStatus":
             {
                 // A read only: decides nothing (the window's way to learn how an approved run ended).
+                if (concierge?.Get(Id(p)) is { } own) return StatusJson(own);
                 var s = service.StatusForWindow(Id(p)) ?? throw new RpcException("not_found", $"there is no request '{Id(p)}'");
                 return StatusJson(s);
             }
@@ -63,6 +85,15 @@ public sealed class CompanionRpc(CompanionService service, Func<JsonObject> stat
         ["plan"] = s.Plan,
         ["result"] = s.Result,
         ["nextId"] = s.NextId,
+    };
+
+    private static JsonObject StatusJson(Concierge.ConciergeApprovals.Entry e) => new()
+    {
+        ["id"] = e.Id,
+        ["state"] = e.State.ToString().ToLowerInvariant(),
+        ["plan"] = Concierge.ConciergeReadTools.Scrub(e.Plan),
+        ["result"] = e.Result is { } r ? Concierge.ConciergeReadTools.Scrub(r) : null,
+        ["nextId"] = e.NextId,
     };
 
     private static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

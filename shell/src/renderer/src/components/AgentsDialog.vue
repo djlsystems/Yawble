@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { createPoll, type Poll } from '../usePoll';
 import { AGENT_TEST_CHANGED } from '../../../shared/api';
-import type { AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, DetectedCli, YawbleApi } from '../../../shared/api';
+import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, DetectedCli, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import { cliLabel } from '../agentClis';
 import { freeCopyName, type AgentDraft } from '../agentArgs';
@@ -71,7 +71,7 @@ async function detect(quiet = false) {
   if (!quiet) detecting.value = true;
   if (!quiet) error.value = null;
   try {
-    clis.value = await api.call<DetectedCli[]>('agents.detect');
+    clis.value = await api.call('agents.detect');
   } catch (e) {
     if (!quiet) error.value = errorText(e);
   } finally {
@@ -106,14 +106,14 @@ function onFocus() { void detect(true); }
 async function loadAgents() {
   if (api.remote) return;
   try {
-    profiles.value = await api.call<AgentProfileRow[]>('agentProfiles.list');
+    profiles.value = await api.call('agentProfiles.list');
   } catch (e) {
     error.value = errorText(e);
     agentsLoading.value = false;
     return;
   }
   const builtIns = profiles.value.filter((p) => !p.custom).map((p) => p.name);
-  const found = await Promise.all(builtIns.map((cli) => api.call<AgentVersionStatus>('agents.versionStatus', { cli }).catch(() => null)));
+  const found = await Promise.all(builtIns.map((cli) => api.call('agents.versionStatus', { cli }).catch(() => null)));
   const next: Record<string, AgentVersionStatus> = {};
   builtIns.forEach((cli, i) => { if (found[i]) next[cli] = found[i]!; });
   versions.value = next;
@@ -128,7 +128,7 @@ async function loadSessions() {
   if (api.remote) return;
   const asked = ++sessionsAsked; // a reply to an older ask (answered after a newer one) is dropped
   try {
-    const list = await api.call<AgentTestSession[]>('agents.testSessions');
+    const list = await api.call('agents.testSessions');
     if (asked === sessionsAsked) sessions.value = list;
   } catch { /* an older core: no chip */ }
 }
@@ -176,7 +176,7 @@ async function session(t: Tile, diagnostic: boolean) {
   try {
     const params: Record<string, unknown> = { cli: cliId, diagnostic };
     if (t.custom) params.agent = t.profile.name;
-    const started = await api.call<AgentTestStarted>('agents.test', params);
+    const started = await api.call('agents.test', params);
     testing.value = { cliId, channel: started.channel, runId: started.runId };
     // Shown in the window's terminal pane, like every other terminal; its Stop (and ✕) ends this session.
     showChannelTerminal(started.channel, paneTitle(diagnostic, t.title), stopper(cliId, started.runId));

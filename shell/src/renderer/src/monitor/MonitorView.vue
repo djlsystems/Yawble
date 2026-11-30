@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { usePoll } from '../usePoll';
+import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { deliverableTime, type AgentCard, type NetworkAsk, type ToolAsk, type YawbleApi, type Overview, type DeliverableItem, type DeliverableSummary } from '../../../shared/api';
 import { openDeliverablesPage, deliverableItems } from '../deliverables/page';
 import { groupAsks, hostsLabel } from '../networkAskGroups';
@@ -379,20 +379,25 @@ let oneCall = true;
 async function membersInOneCall(teams: Overview['teams']): Promise<TeamSnapshot[] | null> {
   if (teams.length === 0) return [];
   if (!oneCall) return null;
-  const got = await api.call<unknown>('monitor.snapshot').catch(() => null);
+  const got = await api.call('monitor.snapshot').catch(() => null);
   if (!Array.isArray(got)) { oneCall = false; return null; }
   const byId = new Map((got as { id: number; members?: AgentCard[] }[]).map((t) => [t?.id, t]));
   if (teams.some((t) => !Array.isArray(byId.get(t.id)?.members))) return null;
   return teams.map((t) => teamOf(t.id, t.name, byId.get(t.id)!.members!));
 }
+// Whether an agent may be writing steps or commits now: a run or an interactive session holds a slot. True until the
+// first read, and when the core does not say.
+let agentsBusy = true;
 async function snapshot() {
-  const overview = await api.call<Overview>('app.overview');
+  const overview = await api.call('app.overview');
+  noteChangeEvents(api, overview);
+  agentsBusy = typeof overview.slots?.running !== 'number' || overview.slots.running > 0;
   heavy.value = heavyLine(overview.heavy);
   const next: TeamSnapshot[] = await membersInOneCall(overview.teams) ?? await Promise.all(overview.teams.map(async (t) =>
-    teamOf(t.id, t.name, await api.call<AgentCard[]>('teams.agents', { teamId: t.id }).catch(() => [] as AgentCard[]))));
+    teamOf(t.id, t.name, await (api.call('teams.agents', { teamId: t.id }) as Promise<AgentCard[]>).catch(() => [] as AgentCard[]))));
   live.reconcile(next, performance.now());
-  teams.value = next;
-  scene?.setTeams(next);
+  setIfChanged(teams, next); // the same teams and members again draw nothing
+  scene?.setTeams(teams.value);
   // A focused team that is gone (deleted, archived) leaves the focus.
   if (focus.value && !next.some((t) => t.id === focus.value!.id)) leaveFocus();
 }
@@ -406,7 +411,7 @@ async function deliverableFeed(first: boolean, news: Set<string>): Promise<void>
   const due = teams.value.filter((t) => first || news.has(t.name.toLowerCase()) || wall - (deliverablesAt.get(t.id) ?? -Infinity) >= DeliverablePollMs);
   await Promise.all(due.map(async (t) => {
     try {
-      const list = await api.call<DeliverableSummary[]>('bus.deliverables', { teamId: t.id, limit: DeliverablesShown });
+      const list = await api.call('bus.deliverables', { teamId: t.id, limit: DeliverablesShown });
       deliverablesAt.set(t.id, Date.now());
       live.setDeliverables(t.name, Array.isArray(list) ? list : []);
     } catch { deliverablesAt.set(t.id, Date.now()); }
@@ -423,7 +428,7 @@ function openDeliverable(teamId: number, deliverable?: number) {
 
 /** The bus feed: new rows animate live (not those read at the start), and all join the timeline. */
 async function feed(first: boolean): Promise<FeedRow[]> {
-  const page = await api.call<{ end: number; messages: FeedRow[] }>('monitor.messages', { after, limit: first ? 500 : 200 });
+  const page = await (api.call('monitor.messages', { after, limit: first ? 500 : 200 }) as Promise<{ end: number; messages: FeedRow[] }>);
   after = Math.max(after, page.end);
   if (!first) for (const row of page.messages) live.apply(row, performance.now(), mode.value === 'live');
   if (page.messages.length) rows.value = mergeByTime([...rows.value], page.messages);
@@ -440,7 +445,7 @@ async function stepFeed(first: boolean): Promise<StepRow[]> {
   const got: StepRow[] = [];
   try {
     for (let page = 0; page < (first ? 12 : 3); page++) {
-      const res = await api.call<{ end: number; pending: boolean; steps: unknown[] }>('monitor.steps', { after: stepAfter, sinceMinutes: MaxWindowMinutes, limit: 3000 });
+      const res = await (api.call('monitor.steps', { after: stepAfter, sinceMinutes: MaxWindowMinutes, limit: 3000 }) as Promise<{ end: number; pending: boolean; steps: unknown[] }>);
       for (const raw of res.steps ?? []) { const s = readStep(raw); if (s) got.push(s); }
       stepAfter = Math.max(stepAfter, res.end ?? 0);
       if (!res.pending) break;
@@ -469,11 +474,11 @@ async function codeFeed(first: boolean): Promise<CodeEvent[]> {
   let got: CodeEvent[] = [];
   try {
     if (codeMode === 'all') {
-      try { got = readCodeEvents(await api.call<unknown>('monitor.codeEvents', { since })); }
+      try { got = readCodeEvents(await api.call('monitor.codeEvents', { since })); }
       catch { codeMode = 'team'; }
     }
     if (codeMode === 'team')
-      for (const t of teams.value) got.push(...readCodeEvents(await api.call<unknown>('monitor.codeEvents', { team: t.name, since })));
+      for (const t of teams.value) got.push(...readCodeEvents(await api.call('monitor.codeEvents', { team: t.name, since })));
   } catch {
     codeMode = 'off';
     return [];
@@ -492,8 +497,8 @@ async function codeFeed(first: boolean): Promise<CodeEvent[]> {
 /**
  * The network, tool and folder asks waiting for the person (network.asks, pending; tools.asks, pending or installing;
  * folder.asks, pending), read the
- * way Needs you reads them (NetworkAsks.vue, ToolAsks.vue): at the start, on network.asksChanged / tools.asksChanged and
- * on a slow poll. One You item per Needs-you item (a member's network asks on one domain are one, groupAsks), handed to
+ * way Needs you reads them (NetworkAsks.vue, ToolAsks.vue): at the start, on network.asksChanged / tools.asksChanged /
+ * folder.asksChanged and on a poll. One You item per Needs-you item (a member's network asks on one domain are one, groupAsks), handed to
  * the live model's setAsks, which counts them on the You node and flies a new one to it. Those waiting at the start
  * do not fly. A read that fails (an older core, a remote view that may not read it) counts as none of that kind.
  */
@@ -501,18 +506,16 @@ const AsksPollMs = 5000;
 let asksLoading = false;
 let asksAgain = false;
 let asksFirst = true;
-let asksAt = 0;
 async function loadAsks(): Promise<void> {
   if (asksLoading) { asksAgain = true; return; }
   asksLoading = true;
   try {
     do {
       asksAgain = false;
-      asksAt = Date.now();
       const [net, tools, folders] = await Promise.all([
-        api.call<NetworkAsk[]>('network.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as NetworkAsk[]),
-        api.call<ToolAsk[]>('tools.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as ToolAsk[]),
-        api.call<FolderAsk[]>('folder.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as FolderAsk[]),
+        api.call('network.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as NetworkAsk[]),
+        api.call('tools.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as ToolAsk[]),
+        api.call('folder.asks', {}).then((r) => (Array.isArray(r) ? r : []), () => [] as FolderAsk[]),
       ]);
       const asks: { key: string; kind: AskKind; team: string; member: string | null; label: string | null }[] = [
         ...groupAsks(net.filter((a) => a && a.state === 'pending')).map((g) => ({
@@ -585,9 +588,14 @@ async function tick(first = false) {
   return ok; // false slows the poll down
 }
 // The mount reads first (tick(true), then the asks); both polls start after that.
-const wallPoll = usePoll(() => tick(), props.pollMs ?? 1200, { autoStart: false, immediate: false });
-// The asks' slow poll (a repeated refusal's count changes without an event), as Needs you polls them.
-const asksPoll = usePoll(() => (Date.now() - asksAt >= AsksPollMs ? loadAsks() : undefined), 1000, { autoStart: false, immediate: false });
+// From a core that sends change events the wall reads when the bus moves or something app.overview counts changes (a
+// new ask among them: its read here plays the ask flying to the You node), and every 15 s beside that. While an agent
+// runs it keeps its interval: steps and commits are told of by no event.
+const wallPoll = usePoll(() => tick(), props.pollMs ?? 1200,
+  { autoStart: false, immediate: false, on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED], fastWhile: () => agentsBusy } });
+// The asks' poll, as Needs you polls them: every 5 s from a core that sends no change events; on overview.changed
+// (an ask raised, closed or counted again, by any path) and every 15 s beside it from one that sends them.
+const asksPoll = usePoll(() => loadAsks(), AsksPollMs, { autoStart: false, immediate: false, on: { api, events: [OVERVIEW_CHANGED] } });
 
 // ---------- the replay ----------
 

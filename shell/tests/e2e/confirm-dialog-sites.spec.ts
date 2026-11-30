@@ -12,7 +12,7 @@
 //  - a click on the backdrop cancels too;
 //  - OK does the action (the API call is made once);
 //  - no browser dialog (page 'dialog' event) and no page error at any point.
-// Sites: triggers delete, team member remove, skill delete, task delete, CLI integration remove, API remove (+ the
+// Sites: triggers delete, team member remove, skill delete, revoking a program agents may run, CLI integration remove, API remove (+ the
 // "Also delete the connection" follow-up on desktop), MCP server remove (+ follow-up on desktop), connection remove
 // (desktop), Discover scope switch with unsaved changes, IntegrationDialog Close with unsaved changes.
 //
@@ -259,8 +259,8 @@ const SITES: Site[] = [
   {
     id: 'task-delete',
     setup: async (page) => { await openSettings(page, 'open-integrations'); await expect(page.locator('[data-test=tasks]')).toContainText('npm test'); },
-    opener: (page) => page.locator('[data-test=tasks] button.danger', { hasText: 'Delete' }).first(),
-    message: 'Delete the task e2e? Its run records stay.', ok: 'Delete', method: 'tasks.delete',
+    opener: (page) => page.locator('[data-test=tasks] [data-test=task-revoke]').first(),
+    message: 'Revoke npm test? An agent must ask you again before it runs. Its run records stay.', ok: 'Revoke', method: 'tasks.delete',
     kept: async (page) => { await expect(page.locator('[data-test=tasks]')).toContainText('npm test'); },
   },
   {

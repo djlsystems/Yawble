@@ -54,6 +54,8 @@ public sealed class ScriptLaunch(string exported, string main, INodeProgram node
     /// <summary>Where this run's copy of the script is, once made.</summary>
     public string? RunFolder { get; private set; }
 
+    private string? _workspace;
+
     public JsonObject Rewrite(LaunchProbeContext context)
     {
         var layout = context.Layout;
@@ -62,13 +64,16 @@ public sealed class ScriptLaunch(string exported, string main, INodeProgram node
 
         RunKey = context.RunKey;
         var folder = Path.Combine(layout.Workspace, RunFolderName, context.RunKey);
+        // The member's runs write its workspace: the run's folder is made only below plain folders, never through a link.
+        Ops.HostWrites.CreateDirectory(layout.Workspace, folder);
+        _workspace = layout.Workspace;
         RunFolder = folder;
         CopyTree(exported, folder);
         WriteModule(Path.Combine(folder, "node_modules", "yawble"));
         var entry = Path.Combine(folder, main.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(entry)) throw new LaunchProbeRefusedException($"the script's main file {main} is not there");
         var data = Path.Combine(layout.Workspace, "data");
-        Directory.CreateDirectory(data);
+        Ops.HostWrites.CreateDirectory(layout.Workspace, data);
 
         var request = (JsonObject)context.Request.DeepClone();
         var process = (JsonObject)request["process"]!;
@@ -86,10 +91,14 @@ public sealed class ScriptLaunch(string exported, string main, INodeProgram node
         return request;
     }
 
-    /// <summary>Removes this run's copy of the script (after the launch returned, however it ended).</summary>
+    /// <summary>
+    /// Removes this run's copy of the script (after the launch returned, however it ended). Nothing is removed through
+    /// a link the run left where its folder is.
+    /// </summary>
     public void CleanUp()
     {
-        if (RunFolder is not { } folder || !Directory.Exists(folder)) return;
+        if (RunFolder is not { } folder || _workspace is not { } workspace) return;
+        if (Ops.PathLinks.FirstLink(workspace, Path.GetRelativePath(workspace, folder)) is not null || !Directory.Exists(folder)) return;
         try { Directory.Delete(folder, recursive: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }

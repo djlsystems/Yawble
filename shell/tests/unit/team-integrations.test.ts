@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
@@ -59,8 +59,9 @@ describe('team Integrations tab', () => {
     expect(w.find('[data-test=team-int-other]').exists()).toBe(false);
     expect(w.find('[data-test=team-int-gh]').text()).toContain('7 actions: 4 allowed, 2 ask first');
     await w.find('[data-test=team-int-edit-gh]').trigger('click');
+    // The dialog's file is fetched when it is first opened.
+    await vi.waitFor(() => expect(w.findComponent(IntegrationDialog).exists()).toBe(true));
     const d = w.findComponent(IntegrationDialog);
-    expect(d.exists()).toBe(true);
     expect(d.props()).toMatchObject({ kind: 'cli', name: 'gh', initialScope: 3 });
   });
 

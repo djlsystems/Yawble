@@ -37,6 +37,10 @@ internal static class TestTemp
         var chosen = Choose(
             Environment.GetEnvironmentVariable(Variable),
             Path.GetTempPath(),
+            // macOS: the temp folder is the per-user temp folder, where the sandbox request grants only a run's own
+            // folder; a test's member folders there would make every launch fail to start.
+            leaveTemp: OperatingSystem.IsMacOS(),
+            home:
             // The variables first: a sandbox sets them to the member's home, while the known folder (from the
             // account) is the person's own profile, which the sandbox cannot write.
             Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME") is { Length: > 0 } home
@@ -61,12 +65,14 @@ internal static class TestTemp
 
     /// <summary>
     /// The root to use instead of the current temp folder, or null to keep it: the variable when set, else a short
-    /// folder in <paramref name="home"/> when <paramref name="currentTemp"/> is deep.
+    /// folder in <paramref name="home"/> when <paramref name="currentTemp"/> is deep or <paramref name="leaveTemp"/>
+    /// says the temp folder cannot hold the tests' folders (macOS).
     /// </summary>
-    public static string? Choose(string? variable, string currentTemp, string? home)
+    public static string? Choose(string? variable, string currentTemp, string? home, bool leaveTemp = false)
     {
         if (!string.IsNullOrWhiteSpace(variable)) return Path.GetFullPath(variable.Trim());
         var temp = Path.TrimEndingDirectorySeparator(currentTemp);
+        if (leaveTemp && !string.IsNullOrEmpty(home)) return Path.Combine(home, HomeFolderName);
         if (temp.Length <= DeepTemp || string.IsNullOrEmpty(home)) return null;
         var shortRoot = Path.Combine(home, HomeFolderName);
         return shortRoot.Length < temp.Length ? shortRoot : null;

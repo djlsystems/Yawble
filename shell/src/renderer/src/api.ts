@@ -1,4 +1,5 @@
 import type { TeamFolder, TeamFolders, TeamHosts, YawbleApi } from '../../shared/api';
+import type { CoreCallByName, CoreMethod } from '../../shared/methods';
 
 /** window.yawble, or the one a test passes in. */
 export function resolveApi(api?: YawbleApi): YawbleApi {
@@ -6,21 +7,29 @@ export function resolveApi(api?: YawbleApi): YawbleApi {
 }
 
 /**
+ * A call whose method a wrapper is given and whose params the wrapper puts together (it adds the team's id, or a
+ * name, to what its own caller passes): the method is one of the map's names, the params are not checked against it.
+ */
+export function callByName<T = any>(api: Pick<YawbleApi, 'call'>, method: CoreMethod, params?: Record<string, unknown>): Promise<T> {
+  return (api as { call: CoreCallByName }).call<T>(method, params);
+}
+
+/**
  * The team's network allow list, oldest first (policy.teamHosts). Both windows send it through call: the desktop's
  * preload bridge and a remote view's socket (the Cloud Link allows policy.*).
  */
 export function teamHosts(api: YawbleApi, teamId: number): Promise<TeamHosts> {
-  return api.call<TeamHosts>('policy.teamHosts', { teamId });
+  return api.call('policy.teamHosts', { teamId });
 }
 
 /** Takes a host off the team's list (policy.removeTeamHost; the core audits it) and answers the list as it is now. A host not on it: not_found. */
 export function removeTeamHost(api: YawbleApi, teamId: number, host: string): Promise<TeamHosts> {
-  return api.call<TeamHosts>('policy.removeTeamHost', { teamId, host });
+  return api.call('policy.removeTeamHost', { teamId, host });
 }
 
 /** The team's folder list, oldest first (policy.teamFolders). */
 export function teamFolders(api: YawbleApi, teamId: number): Promise<TeamFolders> {
-  return api.call<TeamFolders>('policy.teamFolders', { teamId });
+  return api.call('policy.teamFolders', { teamId });
 }
 
 /**
@@ -28,12 +37,12 @@ export function teamFolders(api: YawbleApi, teamId: number): Promise<TeamFolders
  * every member and audits it), and answers the list as it is now. A folder that may not be granted: policy_refused, with the reason.
  */
 export function addTeamFolder(api: YawbleApi, teamId: number, path: string, access: TeamFolder['access']): Promise<TeamFolders> {
-  return api.call<TeamFolders>('policy.addTeamFolder', { teamId, path, access });
+  return api.call('policy.addTeamFolder', { teamId, path, access });
 }
 
 /** Takes a folder off the team's list (policy.removeTeamFolder; the core audits it) and answers the list as it is now. A folder not on it: not_found. */
 export function removeTeamFolder(api: YawbleApi, teamId: number, path: string): Promise<TeamFolders> {
-  return api.call<TeamFolders>('policy.removeTeamFolder', { teamId, path });
+  return api.call('policy.removeTeamFolder', { teamId, path });
 }
 
 /** An IPC error as the person should read it (Electron prefixes "Error invoking remote method ..."). */

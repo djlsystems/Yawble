@@ -8,6 +8,7 @@ using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Connections;
 using Yawble.Core.Ipc;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -123,10 +124,10 @@ public sealed partial class IntegrationService
         var list = new List<ApiRecord>();
         while (r.Read())
         {
-            string? S(int i) => r.IsDBNull(i) ? null : r.GetString(i);
+            string? S(int i) => r.StringOrNull(i);
             JsonObject? auth = null;
             try { auth = S(7) is { } a ? JsonNode.Parse(a) as JsonObject : null; } catch (System.Text.Json.JsonException) { }
-            list.Add(new ApiRecord(r.GetInt64(0), r.GetString(1), r.GetString(2), S(3), S(4), S(5), r.IsDBNull(6) ? null : r.GetInt64(6), auth, S(8), r.GetInt64(9) == 1, r.GetInt64(10), r.GetString(11)));
+            list.Add(new ApiRecord(r.GetInt64(0), r.GetString(1), r.GetString(2), S(3), S(4), S(5), r.LongOrNull(6), auth, S(8), r.GetInt64(9) == 1, r.GetInt64(10), r.GetString(11)));
         }
         return list;
     }
@@ -136,13 +137,7 @@ public sealed partial class IntegrationService
     private IReadOnlyList<long> ApiTeamsOf(long apiId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT team_id FROM api_teams WHERE api_id = $a ORDER BY team_id;";
-        cmd.Parameters.AddWithValue("$a", apiId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<long>();
-        while (r.Read()) list.Add(r.GetInt64(0));
-        return list;
+        return c.Query("SELECT team_id FROM api_teams WHERE api_id = $a ORDER BY team_id;", r => r.GetInt64(0), ("$a", apiId));
     }
 
     private static string? AuthType(JsonObject? auth) => OptStr(auth, "type");
@@ -526,9 +521,8 @@ public sealed partial class IntegrationService
     private List<ApiOp> ApiOps(long apiId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT path, method, route, summary, class, params, gone, scopes FROM api_commands WHERE api_id = $a ORDER BY path;";
-        cmd.Parameters.AddWithValue("$a", apiId);
+        using var cmd = c.Command("SELECT path, method, route, summary, class, params, gone, scopes FROM api_commands WHERE api_id = $a ORDER BY path;",
+            ("$a", apiId));
         using var r = cmd.ExecuteReader();
         var list = new List<ApiOp>();
         while (r.Read())
@@ -546,14 +540,9 @@ public sealed partial class IntegrationService
     private List<CliRule> ApiRulesOf(long apiId, long? teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, pattern, decision FROM api_rules WHERE api_id = $a AND team_id IS $t ORDER BY id;";
-        cmd.Parameters.AddWithValue("$a", apiId);
-        cmd.Parameters.AddWithValue("$t", (object?)teamId ?? DBNull.Value);
-        using var r = cmd.ExecuteReader();
-        var list = new List<CliRule>();
-        while (r.Read()) list.Add(new CliRule(r.GetString(1), r.GetString(2), teamId is null ? "global" : "team", r.GetInt64(0)));
-        return list;
+        return c.Query("SELECT id, pattern, decision FROM api_rules WHERE api_id = $a AND team_id IS $t ORDER BY id;",
+            r => new CliRule(r.GetString(1), r.GetString(2), teamId is null ? "global" : "team", r.GetInt64(0)),
+            ("$a", apiId), ("$t", teamId));
     }
 
     /// <summary>A sign-in action is refused whatever the rules say; any other is decided on its exact id, the team's rules first.</summary>
@@ -1245,12 +1234,6 @@ public sealed partial class IntegrationService
     private List<long> ApiRuleTeams(long apiId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT DISTINCT team_id FROM api_rules WHERE api_id = $a AND team_id IS NOT NULL;";
-        cmd.Parameters.AddWithValue("$a", apiId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<long>();
-        while (r.Read()) list.Add(r.GetInt64(0));
-        return list;
+        return c.Query("SELECT DISTINCT team_id FROM api_rules WHERE api_id = $a AND team_id IS NOT NULL;", r => r.GetInt64(0), ("$a", apiId));
     }
 }

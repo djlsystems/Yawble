@@ -52,7 +52,7 @@ async function setRunLimit(e: Event) {
   if (n === settings.value?.runLimit) return;
   saving.value = true;
   try {
-    settings.value = await api.call<Settings>('scripts.setAppSettings', { runLimit: n });
+    settings.value = await (api.call('scripts.setAppSettings', { runLimit: n }) as Promise<Settings>);
   } catch (err) {
     error.value = errorText(err);
     box.value = String(settings.value?.runLimit ?? '');

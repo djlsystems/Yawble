@@ -55,6 +55,8 @@ async function board(page: Page) {
   const nav = page.locator('[data-test=nav-board]').first();
   if (!(await nav.isVisible())) await page.locator('[aria-controls=app-drawer]').first().click();
   await nav.click();
+  // The board's file is fetched when the board is first opened: its cards are there before the lanes are looked at.
+  await expect(page.locator('[data-test=board-card-3]')).toBeAttached({ timeout: 15_000 });
   // a phone shows one lane at a time: card 3 is In Progress
   const tab = page.getByRole('tab', { name: /In Progress/ });
   if (await tab.isVisible()) await tab.click();

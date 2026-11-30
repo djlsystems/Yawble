@@ -25,14 +25,14 @@ const error = ref<string | null>(null);
 const note = ref<string | null>(null);
 
 async function load() {
-  try { proposals.value = await api.call<ScriptProposal[]>('scripts.proposals', {}); }
+  try { proposals.value = await (api.call('scripts.proposals', {}) as Promise<ScriptProposal[]>); }
   catch { /* an older core has none */ }
 }
 
 const answer = (p: ScriptProposal, how: 'create' | 'later' | 'never') => busy.run(`proposal-${p.id}`, async () => {
   error.value = null; note.value = null;
   try {
-    const r = await api.call<{ script?: ScriptSummary; skipped?: string[] }>('scripts.proposalAnswer', { id: p.id, answer: how });
+    const r = await (api.call('scripts.proposalAnswer', { id: p.id, answer: how }) as Promise<{ script?: ScriptSummary; skipped?: string[] }>);
     if (r.skipped?.length) note.value = `Left out of the draft: ${r.skipped.join('; ')}`;
     await load();
     if (how === 'create' && r.script) emit('created', r.script);

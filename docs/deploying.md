@@ -11,6 +11,10 @@ Each release on the [Releases](https://github.com/djlsystems/Yawble/releases) pa
   (Azure Artifact Signing), except the files their own maker signed (the .NET runtime and the sandbox, by
   Microsoft). Publisher rules (AppLocker, App Control for Business, Smart App Control) can allow it by that publisher.
 - **Checked:** `SHA256SUMS` lists the installer's SHA-256.
+- **Runs only its own code:** the installed `yawble.exe` loads the app from `resources\app.asar` only, and checks
+  that file against a hash stored in the signed executable (macOS does the same; Linux does not check the file): a
+  changed `app.asar` stops the app at start. The environment variables `ELECTRON_RUN_AS_NODE` and `NODE_OPTIONS` and
+  the `--inspect` arguments have no effect on it, on every system.
 
 ## Installing for everyone on a computer
 

@@ -16,6 +16,7 @@
 //      bin/   yawble-bridge, yawble-grok-auth and yawble-guardcheck (the guardrail check's probe), native AOT (the core's RunLayout.AppBinDir),
 //             and yawble, the companion client (Claude Code's MCP server and a CLI; README "Using Yawble from Claude Code")
 // 2. Build the shell (`npm run build` in shell/, so shell/out matches this checkout) and package it with Electron and that payload under resources/:
+//    The Electron fuses are set and the app's archive carries an integrity record (fuses.mjs), on every OS, signed or not.
 //      Windows  NSIS setup .exe, per-user, no admin, with an uninstaller in Settings > Apps
 //      macOS    .app in a .dmg and a .zip, arm64 only; ad-hoc signed (mac-adhoc-sign.cjs) unless --sign
 //      Linux    .tar.gz with install.sh / uninstall.sh and install-apparmor.sh (root, once)
@@ -175,6 +176,9 @@ const name = macSign ? `Yawble-${buildVersion}-mac-${archName}` : sign ? `Yawble
 // inventory tools; electron-builder writes package.json's, and yyyy.mm.dd.N is not semver), and customUnInstall
 // removes the person's data on a real uninstall (never on an update; "Keep my data" and --keep-data keep it).
 const { nsisInclude: nsisIncludeText } = await import('./nsis-include.mjs');
+const { flipAppFuses, verifyPackagedApp, validatesIntegrity } = await import('./fuses.mjs');
+// The packed app's Electron: the executable (Windows, Linux) or the .app bundle (macOS). Set when it is packed.
+let packedApp = null;
 const nsisInclude = path.join(stage, 'installer.nsh');
 writeFileSync(nsisInclude, nsisIncludeText({ buildVersion }));
 const config = {
@@ -265,7 +269,14 @@ const config = {
   },
   // A Developer ID build signs the disk image too (notarized and stapled after the build, below).
   dmg: { artifactName: `${name}.\${ext}`, writeUpdateInfo: false, sign: macSign },
-  ...(macSign ? {} : { afterPack: path.join(here, 'mac-adhoc-sign.cjs') }),
+  // The packed app, before electron-builder edits and signs it: the Electron fuses are set (fuses.mjs), which changes
+  // the binary, so every signature comes after. An unsigned Mac build is then ad-hoc signed (mac-adhoc-sign.cjs).
+  afterPack: async (context) => {
+    const packager = context.packager;
+    packedApp = path.join(context.appOutDir, os === 'win' ? `${packager.appInfo.productFilename}.exe` : os === 'osx' ? `${packager.appInfo.productFilename}.app` : packager.executableName);
+    await flipAppFuses(packedApp, os);
+    if (os === 'osx' && !macSign) await require('./mac-adhoc-sign.cjs').default(context);
+  },
   linux: {
     target: [{ target: 'tar.gz', arch: [archName] }],
     artifactName: `${name}.\${ext}`,
@@ -283,6 +294,14 @@ const platform = { win: builder.Platform.WINDOWS, osx: builder.Platform.MAC, lin
 rmSync(out, { recursive: true, force: true });
 const files = await builder.build({ targets: platform.createTarget(null, arch), config, publish: 'never', projectDir: here });
 const installers = files.filter((f) => !f.endsWith('.blockmap') && !f.endsWith('.yml'));
+// The app as the installer holds it, after resource editing and signing: its fuses are set, and where Electron
+// validates the archive (Windows, macOS) its integrity record is app.asar's real header hash. Files are read; nothing runs.
+{
+  if (!packedApp) throw new Error('electron-builder packed no app, so its fuses are not set');
+  const { fuses } = await verifyPackagedApp(packedApp, os);
+  console.log(`\nfuses: ${Object.entries(fuses).map(([n, v]) => `${n}=${v}`).join(', ')}`);
+  console.log(validatesIntegrity(os) ? 'integrity: the app carries the header hash of app.asar and validates it at start' : 'integrity: Electron does not validate app.asar on Linux');
+}
 if (signing) {
   if (signing.failures.length > 0) throw new Error(`signing failed for ${signing.failures.length} file(s) packed into the installer: ${signing.failures.join(', ')}`);
   // electron-builder logs a file it could not sign and carries on; every file that ships is checked here instead.

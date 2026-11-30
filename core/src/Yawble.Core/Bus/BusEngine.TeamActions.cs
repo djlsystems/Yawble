@@ -94,7 +94,7 @@ public sealed partial class BusEngine
             var row = TeamRow(team);
             var quiet = Quiet(row.Id);
             if (!quiet.Quiet) throw new BusRefusal("not_quiet", NotQuiet(row.Name, quiet));
-            foreach (var m in _store.TeamMembers(row.Id)) _statusLines.Remove(m.Id);
+            foreach (var m in _store.TeamMembers(row.Id)) _statusLines.TryRemove(m.Id, out _);
             var root = Repos?.TeamRoot(row.Name);
             Integrations?.ForgetTeam(row.Id, row.Name);
             _store.InTransaction(() => _store.DeleteTeam(row.Id));

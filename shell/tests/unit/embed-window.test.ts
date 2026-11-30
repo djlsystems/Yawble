@@ -42,6 +42,9 @@ function fakeMedia(width: number) {
 }
 
 const realParent = Object.getOwnPropertyDescriptor(window, 'parent');
+/** The windows a test mounted: each is unmounted before the document is emptied, so a page whose file arrives after the
+ *  test has nothing left to draw into. */
+const mounted: { unmount(): void }[] = [];
 
 /** A page at `search`, framed by a fake parent that records what is posted to it. */
 async function page(search: string, opts: { width?: number; stored?: string } = {}) {
@@ -56,6 +59,7 @@ async function page(search: string, opts: { width?: number; stored?: string } = 
   const calls: { method: string; params: unknown }[] = [];
   const App = (await import('../../src/renderer/src/App.vue')).default;
   const w = mount(App, { props: { api: api(calls), pollMs: 60_000 }, attachTo: document.body });
+  mounted.push(w);
   await flushPromises();
   const send = async (data: unknown, from: unknown = parent, origin = location.origin) => {
     window.dispatchEvent(new MessageEvent('message', { data, origin, source: from as any }));
@@ -67,6 +71,7 @@ async function page(search: string, opts: { width?: number; stored?: string } = 
 describe('embed mode in the window (App.vue)', { timeout: 30_000 }, () => {
   beforeEach(() => { vi.resetModules(); localStorage.clear(); sessionStorage.clear(); document.documentElement.removeAttribute('data-theme'); });
   afterEach(() => {
+    for (const w of mounted.splice(0)) w.unmount();
     document.body.innerHTML = '';
     delete (window as any).yawble;
     vi.unstubAllGlobals();
@@ -134,7 +139,8 @@ describe('embed mode in the window (App.vue)', { timeout: 30_000 }, () => {
     expect(navs().at(-1)!.chats[0].active).toBe(false);
     expect(navs().at(-1)!.places.find((p: any) => p.active)?.id).toBe('concierge');
     await send({ type: 'yawble.navigate', to: { kind: 'place', id: 'logs' } });
-    expect(document.querySelector('[data-test=logs]')).not.toBeNull();
+    // The Logs page's file is fetched when the page is first opened.
+    await vi.waitFor(() => expect(document.querySelector('[data-test=logs]')).not.toBeNull());
     await send({ type: 'yawble.navigate', to: { kind: 'chatAction', id: 'c1', action: 'delete' } });
     const ok = document.querySelector<HTMLButtonElement>('[data-test=confirm-ok]');
     expect(document.querySelector('[data-test=confirm-message]')?.textContent).toBe('Delete this chat?');

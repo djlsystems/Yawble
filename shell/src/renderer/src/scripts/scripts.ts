@@ -8,8 +8,8 @@ export interface ScriptsAppSettings { tellOtherTeams: boolean }
 
 /** The core's app settings for scripts: read them (scripts.appSettings), and set what is given (scripts.setAppSettings). */
 export const scriptsSettingsApi = (api: YawbleApi) => ({
-  get: () => api.call<ScriptsAppSettings>('scripts.appSettings'),
-  set: (settings: ScriptsAppSettings) => api.call<ScriptsAppSettings>('scripts.setAppSettings', { ...settings }),
+  get: () => (api.call('scripts.appSettings') as Promise<ScriptsAppSettings>),
+  set: (settings: ScriptsAppSettings) => (api.call('scripts.setAppSettings', { ...settings }) as Promise<ScriptsAppSettings>),
 });
 
 export interface ScriptRun {

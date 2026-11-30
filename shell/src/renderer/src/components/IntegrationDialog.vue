@@ -4,7 +4,7 @@ import { confirmDialog } from '../confirm';
 import { useEscapeClose } from '../escapeClose';
 import type { ApiPeekResult, ApiRow, Connection, IntegrationInfo, McpServerInfo, YawbleApi, TeamSummary } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
-import ConnectionDialog from './ConnectionDialog.vue';
+import { ConnectionDialog } from '../lazy';
 import DiscoverChecklist from './DiscoverChecklist.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -239,7 +239,7 @@ async function lookUp() {
   busy.value = true;
   doing.value = 'lookup';
   try {
-    const r = await api.call<ApiPeekResult>('integrations.apiPeek', { url: source.value.trim() });
+    const r = await api.call('integrations.apiPeek', { url: source.value.trim() });
     peek.value = r;
     form.value.name = r.name;
     form.value.baseUrl = r.serviceUrl ?? '';
@@ -269,12 +269,12 @@ async function setFill(fieldKey: string, param: string) {
 }
 
 async function loadApi() {
-  const row = (await api.call<ApiRow[]>('integrations.apiList', {})).find((a) => a.name.toLowerCase() === apiName.value.toLowerCase()) ?? null;
+  const row = (await api.call('integrations.apiList', {})).find((a) => a.name.toLowerCase() === apiName.value.toLowerCase()) ?? null;
   applyApi(row);
 }
 async function loadConnections() {
   if (remote.value) return;
-  try { connections.value = await api.call<Connection[]>('integrations.connections', {}); } catch { connections.value = []; }
+  try { connections.value = await api.call('integrations.connections', {}); } catch { connections.value = []; }
 }
 
 /** Saves the addresses (the first time this creates the API), then reads its description. */
@@ -287,13 +287,13 @@ async function discover() {
     const name = apiName.value || form.value.name.trim();
     let before = new Set<string>();
     if (!apiName.value) {
-      try { before = new Set((await api.call<ApiRow[]>('integrations.apiList', {})).map((a) => a.name.toLowerCase())); } catch { /* then Cancel keeps it, to be safe */ before = new Set(['*']); }
+      try { before = new Set((await api.call('integrations.apiList', {})).map((a) => a.name.toLowerCase())); } catch { /* then Cancel keeps it, to be safe */ before = new Set(['*']); }
     }
     if (!apiName.value && name && before.has(name.toLowerCase())) {
       error.value = `an API named ${name} already exists; edit it instead`;
       return;
     }
-    const r = await api.call<{ ok: boolean; name: string }>('integrations.apiSave', {
+    const r = await api.call('integrations.apiSave', {
       ...(name ? { name } : {}),
       ...(isWebsite.value ? { kind: 'website', url: form.value.baseUrl.trim(), connectionId: pick.value !== '' ? Number(pick.value) : null } : {
         baseUrl: form.value.baseUrl.trim(),
@@ -344,7 +344,7 @@ async function saveAll() {
         if (f.secret) { if (v) secrets[f.key] = v; return { key: f.key, label: f.label, secret: true }; }
         return { key: f.key, label: f.label, secret: false, value: v };
       });
-      const c = await api.call<Connection>('integrations.connectionSave', { name: uniqueConnectionName(), fields, secrets, reuseIdentical: true });
+      const c = await api.call('integrations.connectionSave', { name: uniqueConnectionName(), fields, secrets, reuseIdentical: true });
       connectionId = c.id;
       secretValues.value = {};
       connections.value = [...connections.value.filter((x) => x.id !== c.id), c];
@@ -372,8 +372,8 @@ async function saveAll() {
 async function load() {
   try {
     if (isApi.value) { if (apiName.value) await loadApi(); await loadConnections(); }
-    else if (isMcp.value) mcpInfo.value = (await api.call<McpServerInfo[]>('integrations.mcpList', {})).find((s) => s.name === props.name) ?? null;
-    else cliInfo.value = (await api.call<{ integrations: IntegrationInfo[] }>('integrations.list', {})).integrations.find((i) => i.name === props.name) ?? null;
+    else if (isMcp.value) mcpInfo.value = (await api.call('integrations.mcpList', {})).find((s) => s.name === props.name) ?? null;
+    else cliInfo.value = (await api.call('integrations.list', {})).integrations.find((i) => i.name === props.name) ?? null;
   } catch (e) { error.value = errorText(e); } finally { loaded.value = true; }
 }
 
@@ -399,7 +399,7 @@ async function openLogin() {
   busy.value = true;
   doing.value = 'login';
   try {
-    const r = await api.call<{ ok: boolean; command: string }>('integrations.openLogin', { name: props.name });
+    const r = await api.call('integrations.openLogin', { name: props.name });
     note.value = `A terminal opened. Sign in there${r?.command ? ` (${r.command})` : ''}, then press Discover / Re-discover.`;
   } catch (e) { error.value = errorText(e); } finally { busy.value = false; }
 }

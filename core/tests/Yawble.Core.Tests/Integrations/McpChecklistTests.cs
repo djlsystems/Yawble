@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Gateway;
 using Yawble.Core.Integrations;
+using Yawble.Core.Storage;
 using Yawble.Core.Tests.Bus;
 using Xunit;
 
@@ -329,8 +330,8 @@ public class McpChecklistTests
         Assert.Equal(Decisions.Allow, choices["delta"].Decision); // unchanged: kept
         // each choice still owns exactly one mcp_rules row, and the credential's is gone
         using var c = store.Open();
-        Assert.Equal(3L, DiscoverStore.Scalar(c, null, "SELECT count(*) FROM mcp_rules WHERE server_id = $s;", ("$s", s)));
-        Assert.Equal(0L, DiscoverStore.Scalar(c, null, "SELECT count(*) FROM mcp_rules WHERE pattern = 'gamma';"));
+        Assert.Equal(3L, c.Scalar("SELECT count(*) FROM mcp_rules WHERE server_id = $s;", ("$s", s)));
+        Assert.Equal(0L, c.Scalar("SELECT count(*) FROM mcp_rules WHERE pattern = 'gamma';"));
     }
 
     [Fact]

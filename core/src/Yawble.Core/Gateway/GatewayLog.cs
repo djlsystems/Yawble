@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Gateway;
 
@@ -206,24 +207,22 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
         lock (_lock)
         {
             using var connection = Storage.Db.OpenLog(connectionString);
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = """
+            id = (long)connection.Scalar("""
                 INSERT INTO gateway_events (run_id, member, at, kind, guardrail, vhost, method, target, status, detail, count)
                 VALUES ($run, $member, $at, $kind, $guardrail, $vhost, $method, $target, $status, $detail, $count);
                 SELECT last_insert_rowid();
-                """;
-            cmd.Parameters.AddWithValue("$run", (object?)e.RunId ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$member", (object?)e.Member ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$at", e.At.ToString("O", CultureInfo.InvariantCulture));
-            cmd.Parameters.AddWithValue("$kind", e.Kind);
-            cmd.Parameters.AddWithValue("$guardrail", e.Guardrail ? 1 : 0);
-            cmd.Parameters.AddWithValue("$vhost", (object?)e.Vhost ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$method", (object?)e.Method ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$target", (object?)Truncate(e.Target, 2048) ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$status", (object?)e.Status ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$detail", (object?)Truncate(e.Detail, 4096) ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$count", e.Count);
-            id = (long)cmd.ExecuteScalar()!;
+                """,
+                ("$run", e.RunId),
+                ("$member", e.Member),
+                ("$at", e.At.ToString("O", CultureInfo.InvariantCulture)),
+                ("$kind", e.Kind),
+                ("$guardrail", e.Guardrail ? 1 : 0),
+                ("$vhost", e.Vhost),
+                ("$method", e.Method),
+                ("$target", Truncate(e.Target, 2048)),
+                ("$status", e.Status),
+                ("$detail", Truncate(e.Detail, 4096)),
+                ("$count", e.Count))!;
         }
         Written?.Invoke(e);
         return id;
@@ -235,10 +234,7 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
         lock (_lock)
         {
             using var connection = Storage.Db.OpenLog(connectionString);
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = "UPDATE gateway_events SET count = count + 1 WHERE id = $id;";
-            cmd.Parameters.AddWithValue("$id", id);
-            return cmd.ExecuteNonQuery() == 1;
+            return connection.Exec("UPDATE gateway_events SET count = count + 1 WHERE id = $id;", ("$id", id)) == 1;
         }
     }
 
@@ -248,25 +244,23 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
         lock (_lock)
         {
             using var connection = Storage.Db.OpenLog(connectionString);
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = """
+            connection.Exec("""
                 INSERT INTO usage_events (at, run_key, run_number, member, vhost, path, status, model, input_tokens, output_tokens,
                                           cache_read_tokens, cache_write_tokens)
                 VALUES ($at, $key, $run, $member, $vhost, $path, $status, $model, $in, $out, $cr, $cw);
-                """;
-            cmd.Parameters.AddWithValue("$at", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
-            cmd.Parameters.AddWithValue("$key", (object?)runKey ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$run", (object?)runNumber ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$member", (object?)member ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$vhost", vhost);
-            cmd.Parameters.AddWithValue("$path", Truncate(path, 512)!);
-            cmd.Parameters.AddWithValue("$status", status);
-            cmd.Parameters.AddWithValue("$model", (object?)u.Model ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$in", (object?)u.InputTokens ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$out", (object?)u.OutputTokens ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$cr", (object?)u.CacheReadTokens ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$cw", (object?)u.CacheWriteTokens ?? DBNull.Value);
-            cmd.ExecuteNonQuery();
+                """,
+                ("$at", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)),
+                ("$key", runKey),
+                ("$run", runNumber),
+                ("$member", member),
+                ("$vhost", vhost),
+                ("$path", Truncate(path, 512)!),
+                ("$status", status),
+                ("$model", u.Model),
+                ("$in", u.InputTokens),
+                ("$out", u.OutputTokens),
+                ("$cr", u.CacheReadTokens),
+                ("$cw", u.CacheWriteTokens));
         }
     }
 
@@ -283,16 +277,16 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
         while (reader.Read())
         {
             list.Add(new GatewayEvent(
-                reader.IsDBNull(0) ? null : reader.GetInt64(0),
-                reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.LongOrNull(0),
+                reader.StringOrNull(1),
                 DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture),
                 reader.GetString(3),
                 reader.GetInt64(4) != 0,
-                reader.IsDBNull(5) ? null : reader.GetString(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6),
-                reader.IsDBNull(7) ? null : reader.GetString(7),
+                reader.StringOrNull(5),
+                reader.StringOrNull(6),
+                reader.StringOrNull(7),
                 reader.IsDBNull(8) ? null : reader.GetInt32(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9)) { Count = reader.GetInt32(10) });
+                reader.StringOrNull(9)) { Count = reader.GetInt32(10) });
         }
         return list;
     }

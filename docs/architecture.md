@@ -74,7 +74,8 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   holding only `*.sock` files and nested `yawble-*` folders, with no socket that answers. It deletes only dead sockets
   and empty folders (`Lifetime/RuntimeFolders.cs`).
 - **Renderer.** `contextIsolation` and Chromium's sandbox are on; the renderer reaches the core only through
-  `window.yawble` and only for the UI method prefixes the main process allows.
+  `window.yawble` and only for the core methods the main process allows: the exact names listed in
+  `shell/src/shared/methods.ts`, and for an agent's terminal window only the terminal's own few.
 
 ## Storage
 
@@ -93,8 +94,10 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   AES-256-GCM by `Teams/TeamEnvVault.cs`). The key is one entry in the credential store (`team-env.key`). Values found
   unencrypted are encrypted at each start. Without the key a value reads as unset: no run gets it, and Team settings >
   Environment asks for it again.
-- Host tasks (`core/src/Yawble.Core/Tasks/`): definitions, approvals and `host_task_runs`. How to set up a project's
-  release and deploy jobs as host tasks: [Release and deploy host tasks](host-tasks-release.md).
+- Programs agents may run (`core/src/Yawble.Core/Tasks/`): each team's list (`host_tasks`), what **Always allow**
+  remembers (`host_task_approvals`) and the runs (`host_task_runs`). A request of the Concierge or a Manager
+  (`program_request`) makes an entry that allows nothing until the person answers. Release and deploy jobs:
+  [Release and deploy programs](host-tasks-release.md).
 - Backups: a daily automatic copy and on-demand backups in `<data>/backups/`; restore is staged and applied at the
   next start. A folder in the data folder that the app does not use is moved at start, whole and unchanged, to
   `<data>/backups/unused-<name>-<date>-<time>` (`Storage/LeftoverDataFolder.cs`); nothing in it is deleted.
@@ -215,10 +218,16 @@ gets only the run token; two cases place the sign-in itself inside the sandbox.
   - **Codex in a terminal session (interactive):** Codex's terminal UI needs an HTTPS backend, which the gateway's
     plain-HTTP host is not. The person's `~/.codex/auth.json` is copied into the member's `home/.codex/` before the
     session, and Codex talks to OpenAI's hosts by `CONNECT`. The copy holds the real access and refresh tokens and the
-    agent can read it. After the session a copy the CLI refreshed is written back over the host's file; the copy
-    itself stays in the member's folder until the member's next headless run writes its placeholder over it. A session
-    that starts from a sign-in more than 7 days old (one the CLI may refresh) holds a lease until it ends, and other
-    Codex sessions wait for it, so two never refresh the same token (`SignInCopy`).
+    agent can read it and write it. After the session the tokens of a copy the CLI refreshed are written into the
+    host's file, and nothing else of the copy is: the copy must be a plain file (no link), at most 256 KB, in the
+    shape of a Codex sign-in, with a later `last_refresh` that is not ahead of the clock, and for the same account as
+    the host's file (the same `account_id`, and an id token and access token that name the same subject, account and
+    user). The core cannot check the vendor's signature offline; a token the vendor accepts carries its true claims,
+    so a copy that passes cannot move the person to another account, and a forged one only fails at the vendor until
+    the person signs in again. A copy that is refused leaves the host's file as it is, with the reason in the core's
+    log. The copy itself stays in the member's folder until the member's next headless run writes its placeholder over
+    it. A session that starts from a sign-in more than 7 days old (one the CLI may refresh) holds a lease until it
+    ends, and other Codex sessions wait for it, so two never refresh the same token (`SignInCopy`).
   - **Antigravity (Windows):** its sign-in is in Windows Credential Manager, which a sandbox cannot read. The launcher
     reads the entry at each launch and writes it to the member's `home/.gemini/antigravity-cli/antigravity-oauth-token`,
     where the CLI reads it. It holds the real tokens, the agent can read it, and it is not removed after the run. On
@@ -271,6 +280,12 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
   after the kill is recorded.
 - After a run, a CLI credential file that is not the expected placeholder for that run is deleted and recorded as a
   guardrail event.
+- The core runs as the person, outside the sandbox, and an agent writes its member's `home/`. Everything the core
+  writes, reads back or deletes there for a run (seeded config, the Codex placeholder and sign-in copy, the
+  Antigravity sign-in, a script run's folder, the post-run check) goes through `Ops/HostWrites`: a folder on the path
+  that is a symbolic link or junction refuses the call, a file is written to a new temp file beside it and renamed
+  over it, and a link at the file's own name is replaced or removed, never followed. A run whose home holds such a
+  folder link does not start, and its card names the path.
 - Credential failures come from the gateway log, not the exit code, so the card shows the real reason.
 
 ## Scripts

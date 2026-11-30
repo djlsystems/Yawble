@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -39,7 +40,7 @@ public sealed partial class DiscoverService
         if (s.OfferedAll || s.Teams.Contains(teamId)) return;
         if (_store.McpChoices(s.Id).Any(ch => ch.TeamId == teamId) || _store.McpRules(s.Id).Any(r => r.TeamId == teamId)) return;
         using var c = _store.Open();
-        var team = Convert.ToString(DiscoverStore.Scalar(c, null, "SELECT name FROM teams WHERE id = $t;", ("$t", teamId)), CultureInfo.InvariantCulture) ?? $"team {teamId}";
+        var team = c.ScalarString("SELECT name FROM teams WHERE id = $t;", ("$t", teamId)) ?? $"team {teamId}";
         throw new ArgumentException($"{team} is not offered {server.Trim()}: offer it first");
     }
 
@@ -119,7 +120,7 @@ public sealed partial class DiscoverService
                 if (mine is not null) { _store.RemoveMcpChoice(c, tx, mine); removed++; }
                 else if (ownRule.Pattern is not null)
                 {
-                    DiscoverStore.Run(c, tx, "DELETE FROM mcp_rules WHERE id = $id;", ("$id", ownRule.Id));
+                    c.Exec(tx, "DELETE FROM mcp_rules WHERE id = $id;", ("$id", ownRule.Id));
                     removed++;
                 }
                 continue;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults, TeamDefaultsSaved, YawbleApi } from '../../../shared/api';
+import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import { useAgentOptions } from '../agentOptions';
 import { readOnly, vChange } from '../remoteAccess';
@@ -33,7 +33,7 @@ const models = useAgentModels(api);
 const roles = ref<RoleRow[] | null>(null);
 const hireList = reactive<HireRow[]>([]);
 const hasHireList = ref(false);
-async function loadRoles() { try { roles.value = await api.call<RoleRow[]>('roles.list'); } catch { roles.value = null; } }
+async function loadRoles() { try { roles.value = await api.call('roles.list'); } catch { roles.value = null; } }
 
 const saving = ref(false);
 const saveError = ref<string | null>(null);
@@ -64,7 +64,7 @@ function apply(d: TeamDefaults) {
 }
 
 async function load() {
-  apply(await api.call<TeamDefaults>('teams.defaults'));
+  apply(await api.call('teams.defaults'));
   loaded.value = true;
 }
 
@@ -90,7 +90,7 @@ async function save() {
   saveError.value = null;
   saved.value = false;
   try {
-    const r = await api.call<TeamDefaultsSaved>('teams.setDefaults', {
+    const r = await api.call('teams.setDefaults', {
       manager: { name: manager.name.trim() || 'Manager', cli: manager.cli },
       members: members.filter((m) => m.name.trim()).map((m) => ({ name: m.name.trim(), cli: m.cli, onNewTeams: m.onNewTeams })),
       memberNamesText: namesText.value,
@@ -113,7 +113,7 @@ async function generate() {
   generating.value = true;
   generateError.value = null;
   try {
-    const r = await api.call<{ names: string[] }>('teams.generateNames', { country: country.value });
+    const r = await api.call('teams.generateNames', { country: country.value });
     const names = (r?.names ?? []).map((n) => String(n).trim()).filter(Boolean);
     if (names.length === 0) generateError.value = 'The agent gave no names. Try again.';
     else {

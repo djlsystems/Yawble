@@ -64,12 +64,7 @@ public static class SchemaMigrator
                 using var tx = connection.BeginTransaction();
                 Execute(connection, tx, sql);
                 if (keysOff) CheckForeignKeys(connection, tx, name);
-                using var record = connection.CreateCommand();
-                record.Transaction = tx;
-                record.CommandText = "INSERT INTO schema_migrations (name, applied_at) VALUES ($n, $t);";
-                record.Parameters.AddWithValue("$n", name);
-                record.Parameters.AddWithValue("$t", DateTimeOffset.UtcNow.ToString("O"));
-                record.ExecuteNonQuery();
+                connection.Exec(tx, "INSERT INTO schema_migrations (name, applied_at) VALUES ($n, $t);", ("$n", name), ("$t", DateTimeOffset.UtcNow.ToString("O")));
                 tx.Commit();
             }
             finally
@@ -85,9 +80,7 @@ public static class SchemaMigrator
 
     private static void CheckForeignKeys(SqliteConnection connection, SqliteTransaction tx, string name)
     {
-        using var cmd = connection.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "PRAGMA foreign_key_check;";
+        using var cmd = connection.Command(tx, "PRAGMA foreign_key_check;");
         using var reader = cmd.ExecuteReader();
         if (reader.Read())
             throw new InvalidOperationException($"migration {name} left a broken foreign key in {reader.GetString(0)}");
@@ -113,10 +106,7 @@ public static class SchemaMigrator
 
     private static void Execute(SqliteConnection connection, SqliteTransaction? tx, string sql)
     {
-        using var cmd = connection.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        cmd.ExecuteNonQuery();
+        connection.Exec(tx, sql);
     }
 }
 

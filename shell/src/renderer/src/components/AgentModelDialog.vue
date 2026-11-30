@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { AgentModelList, AgentProfileRow, YawbleApi } from '../../../shared/api';
+import type { AgentProfileRow, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -22,7 +22,7 @@ const saving = ref(false);
 const incomplete = ref(false); // Custom… with no name
 
 onMounted(async () => {
-  try { models.value = modelOptions(await api.call<AgentModelList>('agents.models', { cli: props.agent.baseCli })); }
+  try { models.value = modelOptions(await api.call('agents.models', { cli: props.agent.baseCli })); }
   catch (e) { error.value = errorText(e); }
   modelsReady.value = true;
 });
