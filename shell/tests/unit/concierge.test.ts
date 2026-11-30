@@ -2,11 +2,14 @@
 import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { screensLoaded } from './screens-loaded';
 import App from '../../src/renderer/src/App.vue';
 import type { CoreEvent, Conversation, ConversationSummary, YawbleApi } from '../../src/shared/api';
 import { renderMarkdown } from '../../src/renderer/src/markdown';
 import ChatMessage from '../../src/renderer/src/components/ChatMessage.vue';
 import { forgetDrafts } from '../../src/renderer/src/conciergeDrafts';
+
+beforeEach(screensLoaded);
 
 // The chat-first window: the Concierge is home, chats are listed in the sidebar, a turn's reply streams in.
 function fakeCore() {
