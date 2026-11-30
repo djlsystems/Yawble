@@ -673,9 +673,7 @@ public sealed class ConciergeActions(
     {
         var team = await TeamAsync(args.Text("team", trim: false), ct);
         var list = await repos(team, ct);
-        var want = args.OptText("repo", trim: false) ?? "main";
-        return (team, list.FirstOrDefault(r => string.Equals(r.Name, want, StringComparison.OrdinalIgnoreCase))
-                      ?? throw new ArgumentException($"{team.Name} has no repository '{want}'. It has: {string.Join(", ", list.Select(r => r.Name))}"));
+        return (team, ConciergeReadTools.RepoNamed(list, args.OptText("repo", trim: false), r => r.Name, team.Name));
     }
 
     private async Task<TeamSummary> TeamAsync(string name, CancellationToken ct)

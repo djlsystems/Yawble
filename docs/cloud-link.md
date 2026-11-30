@@ -419,7 +419,7 @@ agent CLIs remotely.
 
 **Show members' code to cloud viewers** is on by default. It lets viewers use the read-only code browser of each
 member's working copy. Files that may hold secrets are never shown. Turn it off to refuse every code browser call
-from the site.
+from the site, and the Concierge's reading of a team's code in a turn started from the site.
 
 ### Concierge over Cloud Link
 
