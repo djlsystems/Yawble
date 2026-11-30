@@ -873,7 +873,11 @@ and shows exactly what runs: the program's full path, each argument, the folder,
 branch, the time limit, and any secret by its Connection's name. You answer **Allow once**, **Always allow for this
 team** or **Don't allow**. Always allow remembers the exact command and the contents of the files it names, and asks
 again, saying what changed, when either changes. A script in a team repository runs only from its base branch with a
-clean checkout. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
+clean checkout; a file that differs from its commit only in its line endings (as git writes text files on Windows)
+does not count as changed. When the Concierge asked, the result is posted in that chat and the Concierge then says
+what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
+from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
+after eight such steps in a row it waits for you to write. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
 **Revoke** and **Advanced** on each entry and **Add a program yourself**. A program can take a secret from a
 Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
 [Connections and integrations](connections-and-integrations.md#programs-agents-may-run).
