@@ -1012,7 +1012,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
     private static string Str(JsonObject? p, string n) => p?[n]?.GetValue<string>() ?? throw new RpcException("bad_params", $"'{n}' is required");
     private static string? OptStr(JsonObject? p, string n) => p?[n] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
-    private static long? OptLong(JsonObject? p, string n) => p?[n] is JsonValue v && Ui.UiRpc.WholeNumber(v, out var l) ? l : null;
+    private static long? OptLong(JsonObject? p, string n) => p?[n] is JsonValue v && Ipc.RpcArgs.WholeNumber(v, out var l) ? l : null;
 
     private SqliteConnection Open()
     {
