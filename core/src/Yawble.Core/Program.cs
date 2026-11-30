@@ -465,6 +465,8 @@ var agentChangeLog = new Yawble.Core.Agents.Profiles.AgentChangeLog($"Data Sourc
         ? (fromSettings, $"model from your {Yawble.Core.Policy.AgentClis.DisplayName(changedCli)} settings") : null);
 agentProfileStore = new Yawble.Core.Agents.Profiles.AgentProfileStore($"Data Source={dbPath}", agentChangeLog, new Yawble.Core.Agents.Profiles.SqliteAgentUsage($"Data Source={dbPath}"), defaults: agentDefaults);
 bus.AgentChanges = agentChangeLog;
+// A member refused again and again for its bus write rate, and a team's documents folder over its limits, each get an audit line.
+bus.Audit = new Yawble.Core.Provenance.AuditLog($"Data Source={dbPath}");
 // The member panes' agent pill: the model each member runs (set, the agent's default, or the one its last run used).
 ui.Models = new Yawble.Core.Agents.MemberModels($"Data Source={dbPath}", agentResolver, agentDefaults, cliModelSettings);
 var agentProfileRpc = new Yawble.Core.Agents.Profiles.AgentProfileRpc(agentProfileStore, agentChangeLog);
