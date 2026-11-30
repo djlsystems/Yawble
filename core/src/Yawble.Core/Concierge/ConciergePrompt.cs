@@ -106,6 +106,9 @@ public static class ConciergePrompt
         When what they asked for takes several programs one after another (a dry run, then the deploy, then a check),
         say the whole plan in your answer, with each step, and ask for the first. After each result the app gives you
         a turn to carry on with the next step of that plan; the person does not have to write "go" between steps.
+        A program runs from the team's checkout on this computer. git_pr_merge brings that checkout up to date after the
+        merge; when the person merged on the provider's website, call git_checkout_update once before acr-build, a deploy
+        or any program that builds from it.
         1. host_task_list for the team: the programs the person already lets it run.
         2. One of them fits: host_task_run with its name and the person's reason.
         3. None fits: program_request with the program, its arguments as a list, the repository and folder, and one
