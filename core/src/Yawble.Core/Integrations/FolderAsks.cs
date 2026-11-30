@@ -1,10 +1,10 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
 using Yawble.Core.Policy;
 using Yawble.Core.Storage;
+using static Yawble.Core.Integrations.PersonAsks;
 using MemberRef = Yawble.Core.Bus.MemberRef;
 
 namespace Yawble.Core.Integrations;
@@ -184,16 +184,15 @@ public sealed class FolderAskService
     /// <summary>Pushed when an ask is raised or answered: Needs you, the You node and the Monitor refresh.</summary>
     public const string ChangedEvent = "folder.asksChanged";
 
-    private readonly string _cs;
     private readonly PolicyStore _policies;
     private readonly Func<long, CancellationToken, Task<RunLayout>> _layoutFor;
     private readonly Func<long, CancellationToken, Task<IReadOnlyList<string>>> _otherTeamFolders;
-    private readonly NetworkAskTell _tell;
     private readonly Func<string, bool> _exists;
     private readonly Func<string, string>? _canonicalize;
     private readonly TimeProvider _clock;
+    // The part every ask for the person shares: the database, who may answer, the answer's claim, the ask's events, the tell.
+    private readonly PersonAsks _asks;
     private readonly Lock _lock = new();
-    private readonly HashSet<long> _answering = [];
 
     /// <param name="layoutFor">The member's run layout (by member id), as its next run gets it.</param>
     /// <param name="otherTeamFolders">By team id: every OTHER team's repositories and documents folders.</param>
@@ -203,14 +202,13 @@ public sealed class FolderAskService
         Func<long, CancellationToken, Task<IReadOnlyList<string>>> otherTeamFolders, NetworkAskTell tell, Func<string, bool>? exists = null,
         Func<string, string>? canonicalize = null, TimeProvider? clock = null)
     {
-        _cs = connectionString;
         _policies = policies;
         _layoutFor = layoutFor;
         _otherTeamFolders = otherTeamFolders;
-        _tell = tell;
         _exists = exists ?? Directory.Exists;
         _canonicalize = canonicalize;
         _clock = clock ?? TimeProvider.System;
+        _asks = new PersonAsks(connectionString, tell, _clock, "folder request", "folder_ask_events");
     }
 
     public Action? Changed { get; set; }
@@ -257,7 +255,7 @@ public sealed class FolderAskService
     /// <summary>A team's member by name (its Manager when no name is given), or null.</summary>
     private MemberRef? MemberOfTeam(string team, string? member)
     {
-        using var c = Open();
+        using var c = _asks.Open();
         var named = !string.IsNullOrWhiteSpace(member);
         using var cmd = c.Command(
             "SELECT m.id, t.id, t.name, m.name, m.role FROM members m JOIN teams t ON t.id = m.team_id WHERE t.name = $t COLLATE NOCASE AND " +
@@ -307,7 +305,7 @@ public sealed class FolderAskService
         bool first;
         lock (_lock)
         {
-            using var c = Open();
+            using var c = _asks.Open();
             var open = Asks(c, openOnly: true, teamId: target.TeamId)
                 .FirstOrDefault(a => a.MemberId == target.Id && a.Access == wanted && paths.Same(a.Path, resolved));
             using var tx = c.BeginTransaction();
@@ -315,7 +313,7 @@ public sealed class FolderAskService
             {
                 id = open.Id;
                 first = false;
-                Event(c, tx, id, "asked again", null, Provenance.Actor.Agent, $"{askedBy}: {clean}");
+                _asks.Event(c, tx, id, "asked again", null, Provenance.Actor.Agent, $"{askedBy}: {clean}");
             }
             else
             {
@@ -331,7 +329,7 @@ public sealed class FolderAskService
                     id = (long)cmd.ExecuteScalar()!;
                 }
                 first = true;
-                Event(c, tx, id, "asked", null, Provenance.Actor.Agent, $"{askedBy} for {target.Qualified}: {FolderAccess.Words(wanted)} {resolved}: {clean}");
+                _asks.Event(c, tx, id, "asked", null, Provenance.Actor.Agent, $"{askedBy} for {target.Qualified}: {FolderAccess.Words(wanted)} {resolved}: {clean}");
             }
             tx.Commit();
         }
@@ -384,7 +382,7 @@ public sealed class FolderAskService
         }
         if (string.Equals(name, caller.Name, StringComparison.OrdinalIgnoreCase)) return caller;
         if (caller.Role != MemberRole.Manager) return null;
-        using var c = Open();
+        using var c = _asks.Open();
         using var cmd = c.Command("SELECT m.id, m.name, m.role FROM members m WHERE m.team_id = $t AND m.name = $n COLLATE NOCASE;", ("$t", caller.TeamId), ("$n", name));
         using var r = cmd.ExecuteReader();
         return r.Read()
@@ -400,11 +398,11 @@ public sealed class FolderAskService
 
     // ------------------------------------------------------------------ reading
 
-    public int PendingCount() => (int)(long)(Scalar("SELECT count(*) FROM folder_asks WHERE state = 'pending';") ?? 0L);
+    public int PendingCount() => (int)(long)(_asks.Scalar("SELECT count(*) FROM folder_asks WHERE state = 'pending';") ?? 0L);
 
     public IReadOnlyList<FolderAskRow> Asks(bool openOnly = true, long? teamId = null)
     {
-        using var c = Open();
+        using var c = _asks.Open();
         return Asks(c, openOnly, teamId);
     }
 
@@ -480,31 +478,21 @@ public sealed class FolderAskService
     /// </summary>
     public async Task<JsonObject> AnswerAsync(long id, string choice, string? note, CancellationToken ct, string? scope = null)
     {
-        var who = Provenance.Actor.Current ?? Provenance.Actor.Window;
         // Never without the person's click: an agent, the Concierge, a trigger or a paired program cannot answer.
-        if (who.Via is not (Provenance.Actor.App or Provenance.Actor.Cloud))
-            throw new ArgumentException("a folder request is answered by the person, in Needs you");
+        var who = _asks.Person();
         var c0 = (choice ?? "").Trim().ToLowerInvariant();
         if (c0 is not (FolderAccess.ReadWrite or FolderAccess.Read or FolderAccess.Deny)) throw new ArgumentException($"'{choice}' is not a choice (readwrite, read or deny)");
         var s0 = FolderScope.Parse(scope) ?? throw new ArgumentException($"'{scope}' is not a scope (member, team or everywhere)");
-        lock (_lock)
-            if (!_answering.Add(id)) throw new ArgumentException($"folder request {id} is being answered already");
-        try
-        {
+        using (_asks.Answering(id))
             return await AnswerClaimedAsync(id, c0, note, who, ct, s0);
-        }
-        finally
-        {
-            lock (_lock) _answering.Remove(id);
-        }
     }
 
     private async Task<JsonObject> AnswerClaimedAsync(long id, string choice, string? note, Provenance.Actor who, CancellationToken ct, string scope)
     {
-        var ask = Asks().FirstOrDefault(a => a.Id == id) ?? throw new ArgumentException($"folder request {id} is not waiting");
+        var ask = Asks().FirstOrDefault(a => a.Id == id) ?? throw _asks.NotWaiting(id);
         if (!FolderAccess.ChoicesFor(ask.Access).Contains(choice))
             throw new ArgumentException($"folder request {id} asks for read-only access; it cannot be granted read-write");
-        var cleanNote = string.IsNullOrWhiteSpace(note) ? null : Clip(note.Trim(), 500);
+        var cleanNote = CleanNote(note);
         var approve = choice != FolderAccess.Deny;
         if (!approve) scope = FolderScope.Member;
         if (approve)
@@ -523,14 +511,14 @@ public sealed class FolderAskService
 
         lock (_lock)
         {
-            using var c = Open();
+            using var c = _asks.Open();
             using var tx = c.BeginTransaction();
             // exactly one answer wins: a second one (the window and a cloud viewer at once) finds nothing waiting
             if (c.Exec(tx, "UPDATE folder_asks SET state = $s, granted_access = $g, decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
                     ("$s", approve ? "approved" : "denied"), ("$g", approve ? choice : null), ("$by", who.User), ("$via", who.Via),
                     ("$now", Stamp(_clock.GetUtcNow())), ("$note", cleanNote), ("$id", id)) == 0)
-                throw new ArgumentException($"folder request {id} is not waiting");
-            Event(c, tx, id, approve ? "approved" : "denied", who.User, who.Via,
+                throw _asks.NotWaiting(id);
+            _asks.Event(c, tx, id, approve ? "approved" : "denied", who.User, who.Via,
                 (approve ? $"{FolderAccess.Words(choice)} {ask.Path} for {covers}" : $"{FolderAccess.Words(ask.Access)} {ask.Path} for {ask.Member}") +
                 (cleanNote is null ? "" : $": {cleanNote}"));
             tx.Commit();
@@ -542,20 +530,20 @@ public sealed class FolderAskService
         var wake = ask.AskedBy != ConciergeAsker;
         if (wake && approve)
         {
-            if (ManagerOf(ask.TeamId) is { } manager)
+            if (_asks.ManagerOf(ask.TeamId) is { } manager)
             {
                 var narrowed = choice != ask.Access ? " (asked for read-write; the person granted read-only)" : "";
                 var whoCan = scope == FolderScope.Everywhere ? "Every agent" : scope == FolderScope.Team ? "Every member of the team" : ask.MemberName;
                 var text = $"{whoCan} can now {(choice == FolderAccess.ReadWrite ? "read and write" : "read")} {ask.Path}{narrowed} (folder request {id}); " +
                            "retry what was blocked. It applies to runs that start from now on.";
-                if (await TellAsync(ask.Team, manager, text, ask.CausationSeq, ct)) told = $"{ask.Team}/{manager}";
+                if (await _asks.TellAsync(ask.Team, manager, text, ask.CausationSeq, ct)) told = $"{ask.Team}/{manager}";
             }
         }
         else if (wake)
         {
             var text = $"The person denied {FolderAccess.Words(ask.Access)} access to {ask.Path} for {(ask.AskedBy == ask.Member ? "you" : ask.MemberName)} (folder request {id})" +
                        $"{(cleanNote is null ? "" : $": {cleanNote}")}. Do not reach it another way or ask the person to edit the policy: carry on without it, or hand back blocked on it.";
-            if (await TellAsync(ask.Team, ask.AskedByName, text, ask.CausationSeq, ct)) told = ask.AskedBy;
+            if (await _asks.TellAsync(ask.Team, ask.AskedByName, text, ask.CausationSeq, ct)) told = ask.AskedBy;
         }
         return new JsonObject
         {
@@ -614,13 +602,7 @@ public sealed class FolderAskService
     }
 
     /// <summary>The person at the window or a Cloud Link viewer: never an agent, the Concierge, a trigger or a paired program.</summary>
-    private static Provenance.Actor PersonOnly(string what)
-    {
-        var who = Provenance.Actor.Current ?? Provenance.Actor.Window;
-        if (who.Via is not (Provenance.Actor.App or Provenance.Actor.Cloud))
-            throw new ArgumentException($"{what} is done by the person, in the team's Settings > Folders");
-        return who;
-    }
+    private static Provenance.Actor PersonOnly(string what) => RequirePerson($"{what} is done by the person, in the team's Settings > Folders");
 
     /// <summary>policy.teamFolders: { teamId, folders: [{ path, access, addedBy, addedVia, addedAt }] }, oldest first.</summary>
     public JsonObject TeamFoldersJson(long teamId) => new()
@@ -730,67 +712,11 @@ public sealed class FolderAskService
         return cmd.ExecuteNonQuery();
     }
 
-    private async Task<bool> TellAsync(string team, string member, string text, long? causation, CancellationToken ct)
-    {
-        try
-        {
-            await _tell(team, member, text, causation, ct);
-            return true;
-        }
-        catch (BusRefusal) when (causation is not null)
-        {
-            try
-            {
-                await _tell(team, member, text, null, ct);
-                return true;
-            }
-            catch (BusRefusal) { return false; }
-        }
-        catch (BusRefusal) { return false; }
-    }
-
     // ------------------------------------------------------------------ the store
 
     /// <summary>What happened to one ask, oldest first: (kind, at, by, via, detail).</summary>
-    public IReadOnlyList<(string Kind, string At, string? By, string? Via, string? Detail)> Events(long askId)
-    {
-        using var c = Open();
-        using var cmd = c.Command("SELECT kind, at, by_user, via, detail FROM folder_ask_events WHERE ask_id = $a ORDER BY id;", ("$a", askId));
-        using var r = cmd.ExecuteReader();
-        var list = new List<(string, string, string?, string?, string?)>();
-        while (r.Read()) list.Add((r.GetString(0), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3), r.StringOrNull(4)));
-        return list;
-    }
-
-    private void Event(SqliteConnection c, SqliteTransaction tx, long askId, string kind, string? by, string? via, string? detail) =>
-        c.Exec(tx, "INSERT INTO folder_ask_events (ask_id, at, kind, by_user, via, detail) VALUES ($a, $at, $k, $by, $via, $d);",
-            ("$a", askId), ("$at", Stamp(_clock.GetUtcNow())), ("$k", kind), ("$by", by), ("$via", via), ("$d", detail is null ? null : Clip(detail, 1000)));
+    public IReadOnlyList<(string Kind, string At, string? By, string? Via, string? Detail)> Events(long askId) => _asks.Events(askId);
 
     private bool MemberExists(long memberId, long teamId) =>
-        Scalar("SELECT count(*) FROM members WHERE id = $id AND team_id = $t;", ("$id", memberId), ("$t", teamId)) is > 0L;
-
-    private string? ManagerOf(long teamId) =>
-        Scalar("SELECT name FROM members WHERE team_id = $t AND role = 'manager' LIMIT 1;", ("$t", teamId)) as string;
-
-    private SqliteConnection Open()
-    {
-        var c = Storage.Db.Open(_cs);
-        return c;
-    }
-
-    private object? Scalar(string sql, params (string Name, object? Value)[] args)
-    {
-        using var c = Open();
-        return c.Scalar(sql, args);
-    }
-
-    private static string Stamp(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-
-    private static string Clip(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
-
-    private static long? OptLong(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && (v.TryGetValue<long>(out var l) || (v.TryGetValue<string>(out var s) && long.TryParse(s, CultureInfo.InvariantCulture, out l))) ? l : null;
-
-    private static string? OptStr(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+        _asks.Scalar("SELECT count(*) FROM members WHERE id = $id AND team_id = $t;", ("$id", memberId), ("$t", teamId)) is > 0L;
 }

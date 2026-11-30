@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -7,6 +6,7 @@ using Yawble.Core.Gateway;
 using Yawble.Core.Ipc;
 using Yawble.Core.Policy;
 using Yawble.Core.Storage;
+using static Yawble.Core.Integrations.PersonAsks;
 
 namespace Yawble.Core.Integrations;
 
@@ -120,13 +120,12 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     public const string ChangedEvent = "network.asksChanged";
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    // The part every ask for the person shares: the database, who may answer, the answer's claim, the tell.
+    private readonly PersonAsks _asks = new(connectionString, tell, clock ?? TimeProvider.System, "network request");
     /// <summary>How many different hosts may wait for the person per member at once.</summary>
     public const int MaxWaitingPerMember = 5;
 
     private readonly Lock _lock = new();
-    // The asks an answer is being applied to: claimed before any policy write, so two answers at once (the window and a
-    // cloud viewer) cannot both change the policy; the second is told the request is being answered.
-    private readonly HashSet<long> _answering = [];
 
     /// <summary>
     /// Looks a name up (production: the system resolver). Called only when the person answers with an allow, once per
@@ -201,7 +200,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         {
             if (policy.AllowedFor(who.MemberId, h)) return new Raised(HostAskOutcome.AllowedNextRun, null, h);
             var now = _clock.GetUtcNow();
-            using var c = Open();
+            using var c = _asks.Open();
             // At most MaxWaitingPerMember different hosts wait for the person per member: past that a new host stays a plain
             // refusal (a repeat of one already waiting still counts up), so one agent cannot fill Needs you.
             if (c.Scalar("SELECT count(*) FROM network_asks WHERE team_id = $t AND member = $m AND state = 'pending' AND host <> $h;",
@@ -211,11 +210,9 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
                 return new Raised(HostAskOutcome.None, null, h,
                     $"{MaxWaitingPerMember} of your requests already wait for the person; wait for their answers before asking for another host");
             // The 24-hour deny is the member's, by its id: a later hire with the same name is asked again.
-            if (c.Scalar("SELECT decided_at FROM network_asks WHERE member_id = $id AND host = $h AND state = 'denied' ORDER BY decided_at DESC LIMIT 1;",
-                    ("$id", who.MemberId), ("$h", h)) is string denied
-                && DateTimeOffset.TryParse(denied, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var deniedAt)
-                && now - deniedAt < DenyQuiet)
-                return new Raised(HostAskOutcome.Denied, null, h, null, deniedAt + DenyQuiet);
+            if (QuietUntil(c.Scalar("SELECT decided_at FROM network_asks WHERE member_id = $id AND host = $h AND state = 'denied' ORDER BY decided_at DESC LIMIT 1;",
+                    ("$id", who.MemberId), ("$h", h)), now, DenyQuiet) is { } quietUntil)
+                return new Raised(HostAskOutcome.Denied, null, h, null, quietUntil);
             // A plain-http refusal's method wins over CONNECT's or none, so the card can say only https is forwarded.
             using var cmd = c.Command(
                 """
@@ -269,11 +266,11 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
 
     // ------------------------------------------------------------------ reading
 
-    public int PendingCount() => (int)(long)(Scalar("SELECT count(*) FROM network_asks WHERE state = 'pending';") ?? 0L);
+    public int PendingCount() => (int)(long)(_asks.Scalar("SELECT count(*) FROM network_asks WHERE state = 'pending';") ?? 0L);
 
     public IReadOnlyList<NetworkAskRow> Asks(bool pendingOnly = true, long? teamId = null)
     {
-        using var c = Open();
+        using var c = _asks.Open();
         using var cmd = c.Command(
             "SELECT a.id, a.at, a.team_id, COALESCE(t.name, ''), a.member, a.host, a.reason, a.method, a.path_sample, a.count, a.last_seen, a.deliverable, a.causation_seq, " +
             "a.state, a.scope, a.decided_by, a.decided_via, a.decided_at, a.note, a.member_id FROM network_asks a LEFT JOIN teams t ON t.id = a.team_id WHERE 1 = 1" +
@@ -364,7 +361,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         var rest = ids.Where(i => i != id).Distinct().ToList();
         if (rest.Count == 0) return await AnswerAsync(id, choice, note, ct, domain);
         var waiting = Asks();
-        var first = waiting.FirstOrDefault(a => a.Id == id) ?? throw new ArgumentException($"network request {id} is not waiting");
+        var first = waiting.FirstOrDefault(a => a.Id == id) ?? throw _asks.NotWaiting(id);
         var key = PublicSuffix.RegistrableDomain(first.Host);
         foreach (var other in rest)
         {
@@ -399,7 +396,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
                 var asks = member.ToList();
                 var one = asks[0];
                 var causation = asks.Select(a => a.CausationSeq).FirstOrDefault(s => s is not null);
-                if (await TellAsync(one.Team, one.MemberName, DeniedText(asks, cleanNote), causation, ct)) told.Add(one.Member);
+                if (await _asks.TellAsync(one.Team, one.MemberName, DeniedText(asks, cleanNote), causation, ct)) told.Add(one.Member);
             }
         }
         result["closed"] = new JsonArray(closed.Order().Select(c => (JsonNode?)c).ToArray());
@@ -422,26 +419,16 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     /// <param name="tellDeny">False for a grouped Deny: <see cref="AnswerGroupAsync"/> tells the member once for the group.</param>
     private async Task<JsonObject> AnswerAsync(long id, string choice, string? note, CancellationToken ct, bool domain, bool tellDeny)
     {
-        var who = Provenance.Actor.Current ?? Provenance.Actor.Window;
         // Never without the person's click: an agent, the Concierge, a trigger or a paired program cannot answer.
-        if (who.Via is not (Provenance.Actor.App or Provenance.Actor.Cloud))
-            throw new ArgumentException("a network request is answered by the person, in Needs you");
+        var who = _asks.Person();
         if (!NetworkAskChoices.All.Contains(choice)) throw new ArgumentException($"'{choice}' is not a choice (agent, team, everywhere or deny)");
-        lock (_lock)
-            if (!_answering.Add(id)) throw new ArgumentException($"network request {id} is being answered already");
-        try
-        {
+        using (_asks.Answering(id))
             return await AnswerClaimedAsync(id, choice, note, who, domain, tellDeny, ct);
-        }
-        finally
-        {
-            lock (_lock) _answering.Remove(id);
-        }
     }
 
     private async Task<JsonObject> AnswerClaimedAsync(long id, string choice, string? note, Provenance.Actor who, bool domain, bool tellDeny, CancellationToken ct)
     {
-        var ask = Asks().FirstOrDefault(a => a.Id == id) ?? throw new ArgumentException($"network request {id} is not waiting");
+        var ask = Asks().FirstOrDefault(a => a.Id == id) ?? throw _asks.NotWaiting(id);
         if (NetworkAskFilter.Problem(ask.Host) is { } problem) throw new ArgumentException(problem);
         var allow = choice != NetworkAskChoices.Deny;
         // What is written: the host, or for a domain allow "*.<registrable domain>". The registrable domain itself (the
@@ -507,13 +494,13 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         List<NetworkAskRow> closed;
         lock (_lock)
         {
-            using var c = Open();
+            using var c = _asks.Open();
             using var tx = c.BeginTransaction();
             var now = Stamp(_clock.GetUtcNow());
             const string Close = "UPDATE network_asks SET state = $s, scope = $scope, decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE state = 'pending'";
             (string, object?)[] Args(string? n, long target) => [("$s", allow ? "allowed" : "denied"), ("$scope", allow ? choice : null), ("$by", who.User), ("$via", who.Via), ("$now", now), ("$note", n), ("$id", target)];
             // exactly one answer wins: a second one (the window and a cloud viewer at once) finds nothing waiting
-            if (c.Exec(tx, Close + " AND id = $id;", Args(cleanNote, id)) == 0) throw new ArgumentException($"network request {id} is not waiting");
+            if (c.Exec(tx, Close + " AND id = $id;", Args(cleanNote, id)) == 0) throw _asks.NotWaiting(id);
             // Only the asks listed (and whose members were reached) before the writes; one answered meanwhile is not claimed.
             var also = others.Where(o => c.Exec(tx, Close + " AND id = $id;", Args($"covered by network request {id}", o.Id)) > 0).ToList();
             tx.Commit();
@@ -529,7 +516,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
             foreach (var team in closed.GroupBy(a => a.TeamId))
             {
                 var first = team.First();
-                if (ManagerOf(team.Key) is not { } manager) continue;
+                if (_asks.ManagerOf(team.Key) is not { } manager) continue;
                 var names = string.Join(" and ", team.Select(a => a.MemberName).Distinct(StringComparer.OrdinalIgnoreCase));
                 var causation = team.Select(a => a.CausationSeq).FirstOrDefault(s => s is not null);
                 if (await NoticeAsync(team.Key, first.Team, manager, new AllowNotice(target, names, choice, first.Team, causation), ct))
@@ -538,7 +525,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         }
         else if (tellDeny)
         {
-            if (await TellAsync(ask.Team, ask.MemberName, DeniedText([ask], cleanNote), ask.CausationSeq, ct)) told.Add(ask.Member);
+            if (await _asks.TellAsync(ask.Team, ask.MemberName, DeniedText([ask], cleanNote), ask.CausationSeq, ct)) told.Add(ask.Member);
         }
         var answer = new JsonObject
         {
@@ -549,8 +536,6 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         if (allow) answer["allowed"] = target;
         return answer;
     }
-
-    private static string? CleanNote(string? note) => string.IsNullOrWhiteSpace(note) ? null : Clip(note.Trim(), 500);
 
     /// <summary>
     /// What a member is told about a Deny: one ask ("The person denied network access to api.nuget.org (network request
@@ -593,7 +578,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     /// </summary>
     private async Task<bool> NoticeAsync(long teamId, string team, string manager, AllowNotice notice, CancellationToken ct)
     {
-        if (NoticeWindow <= TimeSpan.Zero) return await TellAsync(team, manager, AllowedText([notice]), notice.Causation, ct);
+        if (NoticeWindow <= TimeSpan.Zero) return await _asks.TellAsync(team, manager, AllowedText([notice]), notice.Causation, ct);
         var key = (teamId, manager.ToLowerInvariant());
         NoticeBatch batch;
         lock (_lock)
@@ -622,7 +607,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         try
         {
             // The window outlives the answer, so the answer's token does not apply; it joins the first ask's deliverable that has one.
-            await TellAsync(batch.Team, batch.Manager, AllowedText(items), items.Select(i => i.Causation).FirstOrDefault(c => c is not null), CancellationToken.None);
+            await _asks.TellAsync(batch.Team, batch.Manager, AllowedText(items), items.Select(i => i.Causation).FirstOrDefault(c => c is not null), CancellationToken.None);
         }
         catch (Exception e) { Console.Error.WriteLine($"network asks: telling {batch.Team}/{batch.Manager} a host is allowed failed: {e.Message}"); }
     }
@@ -653,31 +638,11 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     private static string JoinAnd(IReadOnlyList<string> parts) =>
         parts.Count == 1 ? parts[0] : $"{string.Join(", ", parts.Take(parts.Count - 1))} and {parts[^1]}";
 
-    /// <summary>Tells, in the ask's deliverable when it has one (else a new one); false when the member or team is gone.</summary>
-    private async Task<bool> TellAsync(string team, string member, string text, long? causation, CancellationToken ct)
-    {
-        try
-        {
-            await tell(team, member, text, causation, ct);
-            return true;
-        }
-        catch (BusRefusal) when (causation is not null)
-        {
-            try
-            {
-                await tell(team, member, text, null, ct);
-                return true;
-            }
-            catch (BusRefusal) { return false; }
-        }
-        catch (BusRefusal) { return false; }
-    }
-
     // ------------------------------------------------------------------ the store
 
     private Who? Find(string team, string member)
     {
-        using var c = Open();
+        using var c = _asks.Open();
         using var cmd = c.Command("SELECT m.id, t.id, t.name, m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE t.name = $t AND m.name = $m;", ("$t", team), ("$m", member));
         using var r = cmd.ExecuteReader();
         return r.Read() ? new Who(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3)) : null;
@@ -687,7 +652,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     private Who? Asker(NetworkAskRow ask)
     {
         if (ask.MemberId is not { } id) return Find(ask.Team, ask.MemberName);
-        using var c = Open();
+        using var c = _asks.Open();
         using var cmd = c.Command("SELECT m.id, t.id, t.name, m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE m.id = $id AND t.id = $t;", ("$id", id), ("$t", ask.TeamId));
         using var r = cmd.ExecuteReader();
         return r.Read() ? new Who(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3)) : null;
@@ -708,35 +673,10 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         return cmd.ExecuteNonQuery();
     }
 
-    private string? ManagerOf(long teamId) =>
-        Scalar("SELECT name FROM members WHERE team_id = $t AND role = 'manager' LIMIT 1;", ("$t", teamId)) as string;
-
-    private SqliteConnection Open()
-    {
-        var c = Storage.Db.Open(connectionString);
-        return c;
-    }
-
-    private object? Scalar(string sql, params (string Name, object? Value)[] args)
-    {
-        using var c = Open();
-        return c.Scalar(sql, args);
-    }
-
-    private static string Stamp(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-
-    private static string Clip(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
-
-    private static long? OptLong(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && (v.TryGetValue<long>(out var l) || (v.TryGetValue<string>(out var s) && long.TryParse(s, CultureInfo.InvariantCulture, out l))) ? l : null;
-
     private static List<long> OptLongs(JsonObject? p, string name) =>
         p?[name] is JsonArray a
             ? a.Select(n => n is JsonValue v && v.TryGetValue<long>(out var l) ? l : throw new ArgumentException($"{name} is a list of request ids")).ToList()
             : [];
-
-    private static string? OptStr(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
 }
 
 /// <summary>
