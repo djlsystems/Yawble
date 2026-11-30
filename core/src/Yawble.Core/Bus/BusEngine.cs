@@ -117,6 +117,8 @@ public sealed partial class BusEngine : IAsyncDisposable
         _store = store;
         _runner = runner;
         _options = options ?? new BusOptions();
+        _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
+        _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld);
         _hiring = new HiringRules(_store, CheckCli, () => NameRandom);
         _reads = new BusReadModel(_options, () => Board, memberId => _statusLines.GetValueOrDefault(memberId));
         Screens = new BusScreens(this, _reads, new DeliverablesPageReader(_options, () => Board));
@@ -622,7 +624,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     private void Pass()
     {
         SweepTriggersIfDue();
-        SweepExpiryIfDue(); // warn about, and expire, open deliverables nobody works
+        _expiry.SweepExpiryIfDue(); // warn about, and expire, open deliverables nobody works
         Pump();
         if (OfferIdleReminders()) Pump();
         Schedule();
@@ -966,6 +968,12 @@ public sealed partial class BusEngine : IAsyncDisposable
     }
 
     private void Log(string line) => _options.Log?.Invoke(line);
+
+    /// <summary>
+    /// Whether the gate is taken now, by anyone: a semaphore does not say by whom. The classes the engine calls under
+    /// the gate assert it in a debug build.
+    /// </summary>
+    private bool GateIsHeld() => _gate.CurrentCount == 0;
 
     /// <summary>The skills offered to a run's member (its role, its team).</summary>
     internal IReadOnlyList<Skills.Skill> SkillsFor(MemberRef member)

@@ -31,13 +31,18 @@ public sealed partial class BusEngine
     /// <summary>The warning's message type: on the log for the record and so open views refresh; not activity.</summary>
     public const string DeliverableExpiring = "deliverable.expiring";
 
+    /// <summary>The expiry sweep, called under the gate.</summary>
+    private readonly DeliverableExpirySweep _expiry;
+
     /// <summary>
     /// Called (under the gate: it must not call back into the bus) once per warning, after it is recorded: the core posts
     /// it as a Concierge Update.
     /// </summary>
-    public Action<DeliverableExpiryWarning>? ExpiryWarned { get; set; }
-
-    private DateTimeOffset _nextExpirySweep = DateTimeOffset.MinValue;
+    public Action<DeliverableExpiryWarning>? ExpiryWarned
+    {
+        get => _expiry.ExpiryWarned;
+        set => _expiry.ExpiryWarned = value;
+    }
 
     /// <summary>The team's deliverableExpiryDays, within 1-365.</summary>
     private int ExpiryDaysOf(long teamId) => DeliverableIdleness.ExpiryDaysOf(_store, teamId);
@@ -85,89 +90,7 @@ public sealed partial class BusEngine
         WithGate(() => BusReadModel.ExpiryWarnings(_store, [.. LiveRuns], team), ct);
 
     /// <summary>Warns and expires as of <paramref name="now"/> (tests call it with their own clock). The number expired.</summary>
-    public Task<int> SweepExpiryAsync(DateTimeOffset now, CancellationToken ct = default) => WithGate(() => SweepExpiry(now), ct);
-
-    /// <summary>Called by the pump pass (under the gate), at most every <see cref="ExpirySweepInterval"/>.</summary>
-    private void SweepExpiryIfDue()
-    {
-        var wall = DateTimeOffset.UtcNow;
-        if (wall < _nextExpirySweep) return;
-        _nextExpirySweep = wall + ExpirySweepInterval;
-        try { SweepExpiry(_store.Clock.GetUtcNow()); }
-        catch (Exception ex)
-        {
-            Logs.Diag.Warning("bus", $"deliverable expiry sweep failed: {ex.GetType().Name}: {ex.Message}",
-                ("check", "deliverable expiry sweep"), ("exception", ex.GetType().Name));
-        }
-    }
-
-    private int SweepExpiry(DateTimeOffset now)
-    {
-        var expired = 0;
-        var pending = _store.Pending();
-        foreach (var team in _store.Teams())
-        {
-            var days = ExpiryDaysOf(team.Id);
-            // Nothing can be due in a deliverable whose newest message is newer than this: a warning comes at N-1 days of
-            // quiet, and an expiry no sooner than a day after the warning (whose own message is the newest then).
-            var quiet = TimeSpan.FromDays(Math.Min(days - 1, 1));
-            foreach (var w in _store.DeliverablesOf(team.Name, -1))
-            {
-                if (now - w.Last < quiet) continue;
-                if (_store.DeliverableEnded(w.Id)) continue;
-                var thread = _store.Deliverable(w.Id);
-                if (IdleOf(team.Id, w.Id, thread, pending, now) is not { } idle) continue;
-                if (idle is { Question: { } q, Warned: false, WarnAt: { } warnAt } && now >= warnAt) Warn(team.Id, team.Name, w.Id, thread, idle, q, now);
-                else if (now >= idle.ExpiresAt)
-                {
-                    Expire(team.Name, w.Id, thread, idle, now);
-                    expired++;
-                }
-            }
-        }
-        return expired;
-    }
-
-    private void Warn(long teamId, string team, long correlation, IReadOnlyList<Message> thread, IdleDeliverable idle, Message question, DateTimeOffset now)
-    {
-        var expiresAt = Max(idle.IdleSince + TimeSpan.FromDays(idle.Days), now + ExpiryNotice);
-        var text = WarningText(correlation, question.Seq);
-        _store.InTransaction(() =>
-        {
-            _store.SetDeliverableWarned(correlation, idle.IdleSince, now, question.Seq);
-            Publish(new NewMessage(DeliverableExpiring,
-                JsonSerializer.Serialize(new { team, text, question = question.Seq, expiresAt = Iso(expiresAt) }),
-                MessageTypes.HostSource, thread[^1].Seq));
-        });
-        Log($"deliverable {correlation} of {team}: warned that it expires at {Iso(expiresAt)} (waits on question {question.Seq})");
-        try { ExpiryWarned?.Invoke(new DeliverableExpiryWarning(teamId, team, correlation, question.Seq, expiresAt, text)); }
-        catch (Exception ex) { Log($"deliverable {correlation}: posting the expiry warning failed: {ex.Message}"); }
-    }
-
-    private void Expire(string team, long correlation, IReadOnlyList<Message> thread, IdleDeliverable idle, DateTimeOffset now)
-    {
-        _store.InTransaction(() =>
-        {
-            var cancelled = _store.CancelWakes(correlation);
-            Publish(new NewMessage(MessageTypes.DeliverableExpired,
-                JsonSerializer.Serialize(new
-                {
-                    team, reason = "expired", detail = $"no activity for {idle.Days} day{(idle.Days == 1 ? "" : "s")}",
-                    // The recorded end is the last real activity, not the expiry: expiry adds no time to the deliverable.
-                    endedAt = Iso(idle.LastActivity), expiredAt = Iso(now), expiryDays = idle.Days,
-                    question = idle.Question?.Seq, wakesCancelled = cancelled,
-                }),
-                MessageTypes.HostSource, thread[^1].Seq));
-        });
-        Log($"deliverable {correlation} of {team}: expired (no activity since {Iso(idle.IdleSince)})");
-    }
-
-    /// <summary>
-    /// The deliverable's idle state as of <paramref name="now"/>, or null when it is not idle: a run of it is active, a
-    /// delivery in it is pending (queued or running), a wake is set in it, or an automatic resume is due in it.
-    /// </summary>
-    private IdleDeliverable? IdleOf(long teamId, long correlation, IReadOnlyList<Message> thread, IReadOnlyList<BusStore.PendingRow> pending, DateTimeOffset now) =>
-        DeliverableIdleness.IdleOf(_store, LiveRuns, teamId, correlation, thread, pending, now);
+    public Task<int> SweepExpiryAsync(DateTimeOffset now, CancellationToken ct = default) => WithGate(() => _expiry.SweepExpiry(now), ct);
 
     /// <summary>One deliverable as the list shows it (bus.deliverables, team_deliverables, the cloud dashboard).</summary>
     private DeliverableSummary Summary(long teamId, string team, (long Id, DateTimeOffset First, DateTimeOffset Last, int Count) w,
