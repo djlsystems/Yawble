@@ -5,7 +5,7 @@ using Yawble.Core.Bus;
 using Yawble.Core.Gateway;
 using Yawble.Core.Goals;
 using Yawble.Core.Ipc;
-using Yawble.Core.Workflows;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Concierge;
 
@@ -46,35 +46,52 @@ public sealed class ConciergeTools(
     /// <summary>
     /// The tools here that change something. A turn the person did not start (a watch's review of updates, which agents
     /// can steer through what they post) runs none of them: it may read, keep its notes and watches, and recommend.
+    /// The one exception is a turn that carries on after a program's result (<see cref="ConciergeTurn.CarriesOn"/>): it
+    /// may ask for the next program (<see cref="CarryOn"/>), which the person allows as they allow any other.
     /// </summary>
     public static readonly IReadOnlyList<string> Acting =
         ["tell", "answer", "team_create", "team_pause", "team_resume", "deliverable_nudge", "deliverable_close", "deliverable_extend", "backlog_add", "team_repo_add", "team_repo_remove", "backup_now",
-         ConciergeHostTasks.RunTool, .. WorkflowTools.Acting, .. GoalTools.Acting];
+         ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. GoalTools.Acting, .. ScriptChatTools.Acting];
+
+    /// <summary>What a turn that carries on after a program's result may do besides reading: ask for or run a program.</summary>
+    public static readonly IReadOnlyList<string> CarryOn = [ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool];
 
     /// <summary>
     /// The tools here only for the person at this computer (as <see cref="ConciergeActions.LocalOnly"/>): a new team or
     /// repository makes the host clone a folder or address for a sandboxed agent, closing a deliverable ends work, a host
-    /// task runs a program on this computer, and a workflow member acts for the team. A live workflow run is refused by its
-    /// arguments as well (<see cref="WorkflowTools.RemoteRefused"/>); a dry run stays allowed.
+    /// task runs a program on this computer. Every script tool that changes something is here: over the Cloud Link the
+    /// script tools only read.
     /// </summary>
-    public static readonly IReadOnlyList<string> LocalOnly = ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, .. WorkflowTools.LocalOnly];
+    public static readonly IReadOnlyList<string> LocalOnly =
+        ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. ScriptChatTools.Acting];
 
     public static readonly IReadOnlyList<string> ToolNames =
-        ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", "team_create", "notes_read", "notes_write",
+        ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", "team_create", "notes_read", "notes_write", LessonsWriteTool, TeamLessonsTool,
          "watch", "watch_list", "unwatch", "team_deliverables", "deliverable_nudge", "deliverable_close", "deliverable_extend", "team_pause", "team_resume",
          "documents_list", "documents_read", "backlog_add", "team_repos", "team_repo_add", "team_repo_remove",
-         .. ConciergeHostTasks.Names, .. ConciergeReadTools.Names, .. WorkflowTools.Names, .. GoalTools.Names];
+         .. ConciergeHostTasks.Names, .. ConciergeReadTools.Names, .. GoalTools.Names, .. ScriptChatTools.Names];
 
     private readonly ConciergeReadTools _read = new(bus, ui, store.ConnectionString,
         openPrs: actions is null ? null : actions.OpenPullRequestsAsync, remote: Remote(remote));
 
-    /// <summary>The workflow and schema tools, onto the workflows.* / schemas.* RPC.</summary>
-    private readonly WorkflowTools _workflows = new(bus, ui);
-
     /// <summary>The goal tools, onto the goals.* RPC.</summary>
     private readonly GoalTools _goals = new(ui);
 
+    /// <summary>The script tools, onto the scripts and the scripts.* / triggers.* RPC.</summary>
+    private readonly ScriptChatTools _scripts = new(bus, ui);
+
     public const int NotesLimit = 16_000;
+
+    public const string LessonsWriteTool = "concierge_retros_write", TeamLessonsTool = "team_lessons";
+
+    /// <summary>The version of the Concierge's lessons this turn's prompt carried (a write is refused when they changed since); null: none read.</summary>
+    public int? LessonsSeen { get; set; }
+
+    /// <summary>
+    /// Whether this turn asked for a program (a run that started, or a request that waits for the person): the plan
+    /// goes on, so the turn is not its end.
+    /// </summary>
+    public bool AskedForProgram { get; private set; }
 
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)
     {
@@ -151,9 +168,8 @@ public sealed class ConciergeTools(
         using var acting = Provenance.Actor.Use(_actingFor);
         try
         {
-            if (!_turn.ByPerson && Acting.Contains(name)) throw new ArgumentException(ConciergeActions.ReviewRefusal(name));
-            if (_turn.Remote && (LocalOnly.Contains(name) || WorkflowTools.RemoteRefused(name, args)))
-                throw new ArgumentException(ConciergeActions.RemoteRefusal(WorkflowTools.IsLiveRun(name, args) ? name + " with dry_run false (a live run)" : name));
+            if (!_turn.ByPerson && Acting.Contains(name) && !(_turn.CarriesOn && CarryOn.Contains(name))) throw new ArgumentException(ConciergeActions.ReviewRefusal(name));
+            if (_turn.Remote && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
             var text = name switch
             {
                 "team_list" => await TeamListAsync(ct),
@@ -165,6 +181,8 @@ public sealed class ConciergeTools(
                 "team_create" => await CreateAsync(args, ct),
                 "notes_read" => store.Notes() is { Length: > 0 } notes ? notes : "(no notes yet)",
                 "notes_write" => WriteNotes(Required(args, "text")),
+                LessonsWriteTool => WriteLessons(Required(args, "text")),
+                TeamLessonsTool => TeamLessons(await TeamAsync(Required(args, "team"), ct)),
                 "watch" => await WatchAsync(await TeamAsync(Required(args, "team"), ct), Required(args, "what"), Long(args, "deliverable"),
                     Bool(args, "follow_up"), Int(args, "hours"), ct),
                 "watch_list" => WatchList(),
@@ -191,32 +209,19 @@ public sealed class ConciergeTools(
                 ConciergeHostTasks.ListTool => await HostTaskListAsync(args, ct),
                 ConciergeHostTasks.RunTool => await HostTaskRunAsync(args, ct),
                 ConciergeHostTasks.StatusTool => await HostTaskStatusAsync(args, ct),
-                _ when WorkflowTools.Handles(name) => await WorkflowToolAsync(name, args, ct),
+                ConciergeHostTasks.RequestTool => await ProgramRequestAsync(args, ct),
                 _ when GoalTools.Handles(name) => await GoalToolAsync(name, args, ct),
+                _ when ScriptChatTools.Handles(name) => await ScriptToolAsync(name, args, ct),
                 _ when ConciergeReadTools.Handles(name) => await _read.CallAsync(name, args, ct),
                 _ => (actions is null ? null : await actions.TryCallAsync(name, args, ct)) ?? throw new ArgumentException($"unknown tool: {name}"),
             };
+            if (CarryOn.Contains(name) && !text.StartsWith("refused", StringComparison.OrdinalIgnoreCase)) AskedForProgram = true;
             return (text, false);
         }
         catch (Exception e) when (e is ArgumentException or RpcException or BusRefusal)
         {
             return (e is RpcException r ? $"refused ({r.Code}): {r.Message}" : e is BusRefusal b ? $"refused ({b.Code}): {b.Message}" : e.Message, true);
         }
-    }
-
-    /// <summary>
-    /// One workflow tool. Building, checking and dry runs run at once; adding a workflow member and a workflow's first live run
-    /// on a team go through the actions' confirmation flow (the list first, the person's yes in a later turn).
-    /// </summary>
-    private async Task<string> WorkflowToolAsync(string name, JsonObject args, CancellationToken ct)
-    {
-        if (await _workflows.YesNeededAsync(name, args, ct) is not { } yes) return await _workflows.CallAsync(name, args, ct);
-        if (actions is null) throw new ArgumentException($"refused: {name} needs the person's yes, and this chat cannot take one. Nothing was changed; the person can do it in the app.");
-        return await actions.ConfirmAsync(name, args, yes.Plan, yes.Key, async t =>
-        {
-            var done = await _workflows.CallAsync(name, args, t);
-            return done.StartsWith("ok: ", StringComparison.Ordinal) ? done[4..] : done;
-        }, ct);
     }
 
     /// <summary>One goal tool. goal_delete goes through the actions' confirmation flow (what it does first, the person's yes in a later turn).</summary>
@@ -231,8 +236,26 @@ public sealed class ConciergeTools(
         }, ct);
     }
 
+    /// <summary>
+    /// One script tool. Reads, working-file changes and Test runs run at once. Creating a script, saving one, a live run,
+    /// turning a trigger on, changing settings and allowing an API action go through the actions' confirmation flow (the plan first, the person's
+    /// yes in a later turn); the call then runs as this turn's actor carrying that yes, which the scripts.* calls require.
+    /// </summary>
+    private async Task<string> ScriptToolAsync(string name, JsonObject args, CancellationToken ct)
+    {
+        // A paused Debug run's call stack and values are for a turn at this computer; any other turn reads where it is paused.
+        if (await _scripts.YesNeededAsync(name, args, ct) is not { } yes) return await _scripts.CallAsync(name, args, ct, placeOnly: _turn.Remote);
+        if (actions is null) throw new ArgumentException($"refused: {name} needs the person's yes, and this chat cannot take one. Nothing was changed; the person can do it on the Scripts page.");
+        return await actions.ConfirmAsync(name, args, yes.Plan, yes.Key, async t =>
+        {
+            using var approved = Provenance.Actor.Use(_actingFor with { ApprovedBy = _actingFor.User ?? Provenance.Actor.LocalUser });
+            var done = await _scripts.CallAsync(name, args, t);
+            return done.StartsWith("ok: ", StringComparison.Ordinal) ? done[4..] : done;
+        }, ct);
+    }
+
     private ConciergeHostTasks HostTasks() =>
-        actions?.HostTasks ?? throw new ArgumentException("host tasks are not available on this computer (no team repositories yet)");
+        actions?.HostTasks ?? throw new ArgumentException("running a program for a team is not available on this computer (no team repositories yet)");
 
     private async Task<string> HostTaskListAsync(JsonObject args, CancellationToken ct)
     {
@@ -246,6 +269,13 @@ public sealed class ConciergeTools(
         var tasks = HostTasks();
         var team = await TeamAsync(Required(args, "team"), ct);
         return await tasks.RunAsync(team.Id, team.Name, args, _turn, ct);
+    }
+
+    private async Task<string> ProgramRequestAsync(JsonObject args, CancellationToken ct)
+    {
+        var tasks = HostTasks();
+        var team = await TeamAsync(Required(args, "team"), ct);
+        return await tasks.RequestAsync(team.Id, team.Name, args, _turn, ct);
     }
 
     private async Task<string> HostTaskStatusAsync(JsonObject args, CancellationToken ct)
@@ -317,7 +347,7 @@ public sealed class ConciergeTools(
         foreach (var t in teams)
         {
             var decisions = (await bus.OpenDecisionsAsync(t.Name, ct)).Count;
-            sb.AppendLine($"- {t.Name}: {t.Members} agents, {t.Running} running, {t.Queued} queued, {decisions} open decision(s); repository {t.RepoPath ?? "(none)"}");
+            sb.AppendLine($"- {t.Name}: {t.MembersText}, {t.Running} running, {t.Queued} queued, {decisions} open decision(s); repository {t.RepoPath ?? "(none)"}");
         }
         return sb.ToString().TrimEnd();
     }
@@ -341,6 +371,20 @@ public sealed class ConciergeTools(
         {
             sb.AppendLine("Open decisions (answer with the answer tool):");
             foreach (var d in decisions) sb.AppendLine($"- question {d.Seq} from {From(d)}: {Field(d, "question")}");
+        }
+        if (bus.FolderAsks is { } folders)
+        {
+            // What the team's Settings > Folders lists, and the folder requests still waiting for the person.
+            var granted = folders.TeamFolderLines(team.Id);
+            sb.AppendLine(granted.Count == 0 ? "Team folders (outside its own folders, for every member): none."
+                : "Team folders (outside its own folders; every member has them from its next run; the person changes them in the team's Settings > Folders):");
+            foreach (var l in granted) sb.AppendLine(l);
+            var waiting = folders.PendingLines(team.Id);
+            if (waiting.Count > 0)
+            {
+                sb.AppendLine("Folder requests waiting for the person (answered in Needs you, not from here):");
+                foreach (var l in waiting) sb.AppendLine(l);
+            }
         }
         return sb.ToString().TrimEnd();
     }
@@ -476,6 +520,32 @@ public sealed class ConciergeTools(
                "Its members get it from their next run; tell the Manager it is there.";
     }
 
+    /// <summary>The Concierge's lessons, written whole (Skills/ConciergeRetros.cs): versioned, never over an edit it has not seen.</summary>
+    private string WriteLessons(string text)
+    {
+        var catalog = new Skills.SkillCatalog(store.ConnectionString);
+        try
+        {
+            var written = catalog.WriteConciergeRetros(text, LessonsSeen);
+            LessonsSeen = written.Version;
+            return $"ok: lessons saved (version {written.Version}, {Skills.TeamRetros.CountLessons(written.Body)} lessons). They are in every later turn's prompt; " +
+                   $"the person reads and edits them in Settings > Skills ({Skills.ConciergeRetros.Name}).";
+        }
+        catch (Skills.TeamRetrosRefusal e) when (e.Code == "changed")
+        {
+            // The text as it is now comes with the refusal, and counts as read: the next write merges into it.
+            var now = catalog.ConciergeRetrosNow();
+            LessonsSeen = now.Version;
+            throw new ArgumentException($"{e.Message}\nThe text now:\n{now.Body}");
+        }
+    }
+
+    /// <summary>A team's own lessons (its team_retros): what its Manager kept from the team's retrospectives.</summary>
+    private string TeamLessons(TeamSummary team) =>
+        new Skills.SkillCatalog(store.ConnectionString).TeamRetrosNow(team.Id).Body is { } body
+            ? $"{team.Name}'s lessons (kept by its Manager; every run of the team reads them):\n{body}"
+            : $"{team.Name} has kept no lessons yet.";
+
     private string WriteNotes(string text)
     {
         if (text.Length > NotesLimit) throw new ArgumentException($"the notes are limited to {NotesLimit} characters; keep them short");
@@ -531,7 +601,7 @@ public sealed class ConciergeTools(
     [
         Tool("team_list", "Every team on this computer: agents, running, queued, open decisions, repository."),
         Tool("team_current", "The team the person has in focus in this conversation, if any (a hint, not a limit)."),
-        Tool("team_status", "One team: each agent's state and what it says, its queue, and the open decisions waiting for the person.",
+        Tool("team_status", "One team: each agent's state and what it says, its queue, the open decisions waiting for the person, the team's folders (Settings > Folders) and its waiting folder requests.",
             ("team", "string", "The team's name.", true)),
         Tool("team_activity", "One team's latest messages: who was told what, progress, hand-backs, completions, failures.",
             ("team", "string", "The team's name.", true), ("limit", "integer", "How many messages (default 25, at most 100).", false)),
@@ -595,8 +665,12 @@ public sealed class ConciergeTools(
         Tool("notes_read", "Your notes: what you keep across conversations with the person (preferences, what was dispatched, decisions)."),
         Tool("notes_write", "Replace your notes. Keep them short and current; write after dispatching work, a decision, or learning a preference.",
             ("text", "string", "The whole new notes text (markdown).", true)),
-        .. WorkflowTools.Definitions().Select(d => d!.DeepClone()),
+        Tool(LessonsWriteTool, "Replace your lessons: what you should do differently next time, for any team (in your prompt as \"Lessons from your earlier work\"). " +
+                               $"Write them in a retrospective (skills_get {Skills.ConciergeRetros.HowTo}), or when the person tells you a lesson to keep. Every write is a version the person can restore.",
+            ("text", "string", "The whole new lessons text (markdown: headings by where a lesson applies, one \"- \" line per lesson).", true)),
+        Tool(TeamLessonsTool, "A team's own lessons, kept by its Manager's retrospectives.", ("team", "string", "The team's name.", true)),
         .. GoalTools.Definitions(),
+        .. ScriptChatTools.Definitions().Select(d => d!.DeepClone()),
     ];
 
     private const string ImagesParameter =

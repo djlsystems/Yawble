@@ -1,4 +1,5 @@
 import type { AvailableBackend, CoreEvent, CoreInfo, YawbleApi } from '../../shared/api';
+import { createChunkedCall } from './chunkedCall';
 import { openMemberTerminalById } from './memberTerminal';
 
 interface Pending {
@@ -11,6 +12,9 @@ interface Pending {
  * it relays the core's JSON-RPC unchanged ({id, method, params} out; {id, result} or {id, error} and pushes {event,
  * data} in). A call is sent at once or it fails: calls made while the first connection opens wait for it; when a
  * connection closes every waiting call fails, and until the next one is open a new call fails at once.
+ *
+ * No message is large: a file or long text in a call goes to the core in pieces first (chunkedCall.ts), so whatever
+ * relays the socket can keep its messages small.
  */
 export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleApi {
   const pending = new Map<number, Pending>();
@@ -29,6 +33,8 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleA
     ws.onopen = () => {
       starting = false;
       retry = 500;
+      // The computer behind a new connection may run another version: ask again whether it takes files in pieces.
+      chunked.reset();
       for (const text of queue.splice(0)) ws.send(text);
       for (const l of listeners) l({ event: 'remote.connected', data: null });
     };
@@ -60,7 +66,7 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleA
   };
   connect();
 
-  const call = <T>(method: string, params?: Record<string, unknown>): Promise<T> =>
+  const send = <T>(method: string, params?: Record<string, unknown>): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       const open = socket?.readyState === WebSocket.OPEN;
       if (!open && !starting) { reject(new Error(CLOSED)); return; }
@@ -70,6 +76,8 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleA
       if (open) socket!.send(text);
       else queue.push(text);
     });
+  const chunked = createChunkedCall(send);
+  const call = chunked.call;
 
   return {
     remote: true,

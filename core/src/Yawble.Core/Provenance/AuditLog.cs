@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Provenance;
 
@@ -29,12 +30,14 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "defaultModels", "sources", "query", "values", "retention", "prunePreview", "who", "catalog",
         // The team's network allow list as shown (its Remove, policy.removeTeamHost, is audited).
         "teamHosts",
+        // The team's folder list as shown (policy.addTeamFolder and policy.removeTeamFolder are audited).
+        "teamFolders",
         // The policy editors' host check (FloorRules.HostProblem for each entry typed).
         "checkHosts",
         // Settings > Teams and Settings > Concierge as saved (teams.defaults, concierge.defaults); setDefaults and generateNames are audited.
         "defaults",
         // A team skill's kept versions (skills.versions) and Team settings' "Lessons" line (teams.lessons); skills.restore is audited.
-        "versions", "lessons",
+        "versions", "lessons", "conciergeLessons",
     };
 
     /// <summary>Calls that read a setting, or set it when they carry its value: by method, the field that sets it.</summary>
@@ -58,8 +61,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     /// </summary>
     private static readonly HashSet<string> ReadMethods = new(StringComparer.Ordinal)
     {
-        // The Monitor's code map, polled about once a second.
-        "monitor.codeEvents",
+        // The Monitor's wall and its code map, each polled about once a second.
+        "monitor.snapshot", "monitor.codeEvents",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.
@@ -83,12 +86,22 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.hireList",
         // Opening and closing the read-only Code view change nothing (a download is recorded).
         "code.open", "code.close",
-        // A workflow or schema exported as a file, a workflow member and its saved state, and one workflow run in full.
-        "workflows.export", "schemas.export", "workflows.memberGet", "workflows.memberState", "workflows.memberFiles", "workflows.run",
-        // The designer's action catalog, a document rewritten to real integration names (nothing saved) and where a schema is used.
-        "workflows.catalog", "workflows.useRealNames", "schemas.usage",
-        // Settings > Workflows read-out (tellOtherTeams); workflows.setSettings is audited.
-        "workflows.settings",
+        // Settings > Scripts read-out (tellOtherTeams, runLimit); scripts.setAppSettings is audited.
+        "scripts.appSettings",
+        // One script run in full, the starters a new script is made from, and a script's saved version read out as one file.
+        "scripts.runGet", "scripts.starters", "scripts.integrations", "scripts.export",
+        // The Managers' proposals of scripts that wait for the person (answering one is recorded).
+        "scripts.proposals",
+        // A script's working files as the editor writes them while the person types: nothing runs them until scripts.save,
+        // which is recorded (as are a run from the editor, a restore and a delete).
+        "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.newFolder",
+        // The pieces of a file on its way in: the call the file is for (docs.upload, a message with images) is recorded.
+        "uploads.begin", "uploads.chunk", "uploads.cancel",
+        // A script's chat with its code concierge (a message to it, a stop, an undo and its agent are recorded).
+        "scripts.codeChat",
+        // A script's breakpoints as the person clicks them, where a Debug run is paused, and what the person does in a
+        // paused run (a step, an expression, a value opened): the Debug run's start and its stop are recorded.
+        "scripts.breakpoints", "scripts.breakpointsSet", "scripts.debugState", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties",
     };
 
     /// <summary>A call that only reads, by its name alone.</summary>
@@ -161,13 +174,7 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         _ => null,
     };
 
-    private static string? Scalar(SqliteConnection c, string sql, object id)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.Parameters.AddWithValue("$id", id);
-        return cmd.ExecuteScalar() is { } v and not DBNull ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;
-    }
+    private static string? Scalar(SqliteConnection c, string sql, object id) => c.ScalarString(sql, ("$id", id));
 
     private static string? Text(JsonObject p, string key) => p[key] is JsonValue v && v.ToString() is { Length: > 0 } s ? s : null;
 
@@ -235,16 +242,14 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         try
         {
             using var c = Storage.Db.OpenLog(connectionString);
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "INSERT INTO audit_log (at, via, user_name, client, method, target, outcome) VALUES ($at, $via, $user, $client, $method, $target, $outcome);";
-            cmd.Parameters.AddWithValue("$at", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
-            cmd.Parameters.AddWithValue("$via", actor.Via);
-            cmd.Parameters.AddWithValue("$user", (object?)actor.User ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$client", (object?)actor.Client ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$method", method);
-            cmd.Parameters.AddWithValue("$target", (object?)target ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$outcome", outcome.Length > 300 ? outcome[..300] : outcome);
-            cmd.ExecuteNonQuery();
+            c.Exec("INSERT INTO audit_log (at, via, user_name, client, method, target, outcome) VALUES ($at, $via, $user, $client, $method, $target, $outcome);",
+                ("$at", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)),
+                ("$via", actor.Via),
+                ("$user", actor.User),
+                ("$client", actor.Client),
+                ("$method", method),
+                ("$target", target),
+                ("$outcome", outcome.Length > 300 ? outcome[..300] : outcome));
         }
         catch (SqliteException)
         {
@@ -257,13 +262,11 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     public IReadOnlyList<Row> Recent(int limit = 100)
     {
         using var c = Storage.Db.OpenLog(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT at, via, user_name, method, target, outcome, client FROM audit_log ORDER BY id DESC LIMIT $n;";
-        cmd.Parameters.AddWithValue("$n", limit);
+        using var cmd = c.Command("SELECT at, via, user_name, method, target, outcome, client FROM audit_log ORDER BY id DESC LIMIT $n;", ("$n", limit));
         using var r = cmd.ExecuteReader();
         var rows = new List<Row>();
         while (r.Read())
-            rows.Add(new Row(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6)));
+            rows.Add(new Row(r.GetString(0), r.GetString(1), r.StringOrNull(2), r.GetString(3), r.StringOrNull(4), r.GetString(5), r.StringOrNull(6)));
         return rows;
     }
 }

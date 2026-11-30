@@ -101,8 +101,8 @@ public sealed class TeamDocuments(TeamRepos repos)
         var file = Resolve(root, path, mustExist: false);
         if (Directory.Exists(file)) throw new DocumentsException("is_a_folder", $"'{path}' is a folder");
         if (Encoding.UTF8.GetByteCount(text) > MaxUploadBytes) throw new DocumentsException("too_large", "at most 25 MB");
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(file, text);
+        // Agents write this folder: the file is written below plain folders only, and replaces a link at its own name.
+        Ops.HostWrites.WriteAllText(root, file, text);
         return Read(team, Relative(root, file));
     }
 
@@ -122,13 +122,15 @@ public sealed class TeamDocuments(TeamRepos repos)
         {
             var stem = Path.GetFileNameWithoutExtension(clean);
             var ext = Path.GetExtension(clean);
-            for (var i = 2; File.Exists(target) || Directory.Exists(target); i++) target = Path.Combine(dir, $"{stem} ({i}){ext}");
+            // A link counts as a name already there (a dangling one too): the upload gets the next free name.
+            for (var i = 2; File.Exists(target) || Directory.Exists(target) || Ops.PathLinks.IsLink(target); i++) target = Path.Combine(dir, $"{stem} ({i}){ext}");
         }
-        else if (Directory.Exists(target))
+        else if (Directory.Exists(target) && !Ops.PathLinks.IsLink(target))
         {
             throw new DocumentsException("is_a_folder", $"'{clean}' is a folder");
         }
-        File.WriteAllBytes(target, bytes);
+        // Replacing a name that is a link replaces the link itself; what it points at is not written.
+        Ops.HostWrites.WriteAllBytes(root, target, bytes);
         return new JsonObject { ["path"] = Relative(root, target) };
     }
 

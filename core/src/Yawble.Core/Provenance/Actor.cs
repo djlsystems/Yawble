@@ -15,7 +15,11 @@ public sealed record Actor(string Via, string? User)
     /// <summary>For Via External: the paired companion client that called (audit_log.client).</summary>
     public string? Client { get; init; }
 
-    /// <summary>For Via External: the person who approved this exact call in the app's window (the only thing that unlocks restore and backup-now for an external client).</summary>
+    /// <summary>
+    /// The person who said yes to this exact call. For Via External: in the app's window (the only thing that unlocks restore
+    /// and backup-now for an external client). For Via Concierge: in the chat, to the plan a script tool showed. Creating a
+    /// script, saving one and changing its settings pass for the Concierge and an external client only with it.
+    /// </summary>
     public string? ApprovedBy { get; init; }
 
     private static readonly AsyncLocal<Actor?> Ambient = new();
@@ -37,7 +41,10 @@ public sealed record Actor(string Via, string? User)
     /// <summary>A read-only viewer (a workgroup Visitor, Link.RemoteAccess.Read).</summary>
     public bool ReadOnly => Access == "read";
 
-    public static Actor CloudViewer(string user, string access = "full") => new(Cloud, user) { Access = access };
+    /// <summary>For Via Cloud: the viewer's connection, as the site names it (every open view has its own). A file sent in pieces belongs to it.</summary>
+    public string? Session { get; init; }
+
+    public static Actor CloudViewer(string user, string access = "full", string? session = null) => new(Cloud, user) { Access = access, Session = session };
 
     /// <summary>A paired companion client (e.g. Claude Code) acting through the control endpoint, on behalf of the local account.</summary>
     public static Actor ExternalClient(string client) => new(External, LocalUser) { Client = client };

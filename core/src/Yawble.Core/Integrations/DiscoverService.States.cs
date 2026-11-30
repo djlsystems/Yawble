@@ -1,4 +1,5 @@
 using System.Globalization;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -46,10 +47,8 @@ public sealed partial class DiscoverService
     internal (bool All, IReadOnlyList<long> Teams) Offered(long integrationId)
     {
         using var c = _store.Open();
-        var all = Convert.ToInt64(DiscoverStore.Scalar(c, null, "SELECT enabled_all FROM integrations WHERE id = $i;", ("$i", integrationId)), CultureInfo.InvariantCulture) == 1;
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT team_id FROM integration_teams WHERE integration_id = $i ORDER BY team_id;";
-        cmd.Parameters.AddWithValue("$i", integrationId);
+        var all = c.ScalarLong("SELECT enabled_all FROM integrations WHERE id = $i;", ("$i", integrationId)) == 1;
+        using var cmd = c.Command("SELECT team_id FROM integration_teams WHERE integration_id = $i ORDER BY team_id;", ("$i", integrationId));
         using var r = cmd.ExecuteReader();
         var teams = new List<long>();
         while (r.Read()) teams.Add(r.GetInt64(0));
@@ -69,7 +68,7 @@ public sealed partial class DiscoverService
         if (all || teams.Contains(teamId)) return;
         if (_store.Choices(id).Any(ch => ch.TeamId == teamId) || _store.Rules(id).Any(r => r.TeamId == teamId)) return;
         using var c = _store.Open();
-        var team = Convert.ToString(DiscoverStore.Scalar(c, null, "SELECT name FROM teams WHERE id = $t;", ("$t", teamId)), CultureInfo.InvariantCulture) ?? $"team {teamId}";
+        var team = c.ScalarString("SELECT name FROM teams WHERE id = $t;", ("$t", teamId)) ?? $"team {teamId}";
         throw new ArgumentException($"{team} is not offered {name}: offer it first");
     }
 
@@ -138,7 +137,7 @@ public sealed partial class DiscoverService
                 if (mine is not null) { _store.RemoveChoice(c, tx, mine); removed++; }
                 else if (ownRule.Pattern is not null)
                 {
-                    DiscoverStore.Run(c, tx, "DELETE FROM integration_rules WHERE id = $id;", ("$id", ownRule.Id));
+                    c.Exec(tx, "DELETE FROM integration_rules WHERE id = $id;", ("$id", ownRule.Id));
                     removed++;
                 }
                 continue;

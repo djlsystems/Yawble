@@ -28,7 +28,7 @@ async function openFile(f: CommitFile) {
   const p = props.preview;
   try {
     if (!p.diffFrom || !p.diffTo) throw new Error('the preview gave no commits to compare');
-    const d = await props.api.call<CommitDiff>(GIT_MERGE_DIFF, { ...props.params, from: p.diffFrom, to: p.diffTo, path: f.path });
+    const d = await props.api.call(GIT_MERGE_DIFF, { ...props.params, from: p.diffFrom, to: p.diffTo, path: f.path });
     if (openPath.value === f.path) diff.value = d;
   } catch (e) {
     if (openPath.value === f.path) diffError.value = (e as Error)?.message ?? String(e);

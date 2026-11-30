@@ -6,7 +6,7 @@ const api: YawbleApi = {
   getInfo: () => ipcRenderer.invoke('core:getInfo'),
   getAvailableBackends: () => ipcRenderer.invoke('sandbox:getAvailableBackends'),
   // Plain JSON only: a Vue reactive proxy cannot be structured-cloned, and the core takes JSON anyway.
-  call: (method, params) => ipcRenderer.invoke('core:call', method, params ? JSON.parse(JSON.stringify(params)) : null),
+  call: (method, ...params) => ipcRenderer.invoke('core:call', method, params[0] ? JSON.parse(JSON.stringify(params[0])) : null),
   onEvent: (listener) => {
     const handler = (_e: IpcRendererEvent, event: CoreEvent) => listener(event);
     ipcRenderer.on('core:event', handler);
@@ -21,6 +21,7 @@ const api: YawbleApi = {
   shellSettings: () => ipcRenderer.invoke('shell:settings'),
   setShellSettings: (patch) => ipcRenderer.invoke('shell:setSettings', patch ? JSON.parse(JSON.stringify(patch)) : {}),
   openDocuments: (teamId) => ipcRenderer.invoke('window:openDocuments', teamId),
+  openDocument: (teamId, path) => ipcRenderer.invoke('window:openDocument', teamId, path),
   windowCommand: (command) => ipcRenderer.send('window:command', command),
   installUpdate: () => ipcRenderer.invoke('app:installUpdate'),
   updateInfo: () => ipcRenderer.invoke('app:updateInfo'),

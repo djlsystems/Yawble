@@ -55,7 +55,7 @@ describe('task env connections: the UI reads the core JSON as sent', () => {
     });
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    await w.findAll('[data-test=task-linux-release] button').find((b) => b.text() === 'Edit')!.trigger('click');
+    await w.find('[data-test=task-linux-release] [data-test=task-advanced]').trigger('click');
     await flushPromises();
     const row = w.find('[data-test=task-binding-0]');
     // The bound Connection exists: it must not be offered as "(not found)", and its field must be a real choice.
@@ -98,7 +98,7 @@ describe('task env connections: a run refused for a binding (spec point 3)', () 
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
     await w.find('[data-test=task-run-21] td').trigger('click');
-    expect(w.text()).toContain('refused at start');
+    expect(w.text()).toContain('did not start');
     expect(w.text()).toContain('the Connection was removed');
     expect(w.text()).not.toContain('Not set in your environment: GH_TOKEN ← Connection');
   });
@@ -164,7 +164,7 @@ describe('task env connections: the stored binding in the editor', () => {
     });
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    await w.findAll('[data-test=task-linux-release] button').find((b) => b.text() === 'Edit')!.trigger('click');
+    await w.find('[data-test=task-linux-release] [data-test=task-advanced]').trigger('click');
     await flushPromises();
     const conn = w.find('[data-test=task-binding-0] [data-test=binding-connection]').element as HTMLSelectElement;
     expect(conn.options[conn.selectedIndex]!.text).toContain('GitHub release (Yawble)');

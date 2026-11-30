@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, useId, watch } from 'vue';
-import type { DetectedCli, YawbleApi, TerminalSessionInfo } from '../../../shared/api';
+import type { YawbleApi, TerminalSessionInfo } from '../../../shared/api';
 import BusyLabel from './BusyLabel.vue';
 import { resolveApi } from '../api';
 import { usePhone } from '../phone';
@@ -69,7 +69,7 @@ async function checkSignIn() {
   if (!cli || !api) { notSignedIn.value = null; return; }
   const asked = ++signInAsked; // a reply to an older ask (another target) is dropped
   try {
-    const found = (await api.call<DetectedCli[]>('agents.detect')).find((c) => c.cliId === cli);
+    const found = (await api.call('agents.detect')).find((c) => c.cliId === cli);
     if (asked !== signInAsked) return;
     notSignedIn.value = found?.found && found.signIn?.status === 'not-signed-in' ? { detail: paneDetail(found.signIn.detail) } : null;
   } catch {

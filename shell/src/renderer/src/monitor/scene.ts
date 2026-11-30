@@ -1,12 +1,13 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Force, type Simulation, type SimulationNodeDatum } from 'd3-force';
 import { LayoutDefaults, type LayoutSettings } from './layout';
+import { Palette } from './palette';
 import { avatarSheet, initials, loadAvatarSheet, memberAvatar, tileSource, type MemberState } from '../faces/faces';
-import { DoingMs, memberKey, RunEndShowMs, teamKey, spaced, deliverableKey, type Effect, type MonitorModel, type TeamSnapshot, type Tone } from './model';
+import { DoingMs, memberKey, RunEndShowMs, teamKey, spaced, deliverableKey, type Effect, type MonitorModel, type TeamSnapshot } from './model';
 import type { DeliverableSummary } from '../../../shared/api';
 import { drawHandbackMark, drawStepIcon, drawDeliverableIcon } from './icons';
 import { StepLook } from './steps';
 import {
-  commitPhase, CommitLifeMs, DefaultLimits, fileLight, idleFade, layoutTeamMap, LightMs, MapPastMembers, mapRoomOf, MaxMapNodes, popScale, shortSha,
+  commitPhase, CommitLifeMs, DefaultLimits, fileLight, idleFade, layoutTeamMap, LightMs, MapPastMembers, mapRoomOf, MaxMapNodes, PopMs, popScale, shortSha,
   type MapFile, type TeamMapView,
 } from './codemap';
 import { busyMembers, nodeLabelFont, placeDeliverableLabels, deliverableNodeLabel, deliverableNodeLook, type LabelAsk, type LabelBox, type LabelObstacle, type PlacedLabel } from './deliverables';
@@ -23,6 +24,8 @@ import { capEffects, DensityCaps, focusAlpha, isDensity, onYouNode, pulsePeriodM
  * data-settled="true" while the layout is at rest, data-camera-idle="true" while the camera is where it aims.
  * setDensity caps the effects drawn per frame; setFocus zooms to one team and dims the rest; under reduced motion
  * nothing turns, travels or pulses.
+ * Frames follow the screen while something on the wall moves; while the wall is at rest (atRest) one is drawn every
+ * RestTickMs, and whatever changes the wall (wake) brings the next frame at once.
  */
 
 interface Node extends SimulationNodeDatum {
@@ -56,12 +59,6 @@ interface MapNode {
   id: string; kind: 'file' | 'folder' | 'more' | 'rest'; team: Node; x: number; y: number;
   file?: MapFile; folder?: string; label: string; heat: number; files: MapFile[];
 }
-
-const Palette = {
-  ground: '#070b14', ink: '#e2e8f0', inkDim: '#94a3b8',
-  tell: '#38bdf8', start: '#22d3ee', progress: '#a5b4fc', done: '#34d399', handback: '#fbbf24', fail: '#f43f5e', stopped: '#94a3b8',
-  blocked: '#fb923c', decision: '#c4b5fd', person: '#f9a8d4', edit: '#a3e635', commit: '#fde047',
-} satisfies Record<Tone | 'ground' | 'ink' | 'inkDim', string>;
 
 const Life: Record<Effect['kind'], number> = {
   comet: 1100, burst: 1400, ripple: 1100, float: 2600, step: 2600, you: 1500, wfdone: 2600, commit: CommitLifeMs, merge: 1800, push: 1600,
@@ -267,6 +264,14 @@ export function aimsAtEverything(pinned: boolean, now: number, movedAt: number, 
   return pinned ? now < fitUntil : now - movedAt > RefitAfterMs;
 }
 
+/**
+ * How often (ms) a frame is drawn while the wall is at rest: often enough for the territories' slow breathing and for a
+ * change nobody announced (the model's own data, the window's pixel ratio) to show within a quarter of a second.
+ */
+export const RestTickMs = 250;
+/** How many label widths are kept (textWidth) before they are measured afresh. */
+const MaxWidthsKept = 4000;
+
 /** The forces' energy at or under which the scene stops ticking them: the layout is at rest. */
 export const RestAlpha = 0.001;
 /**
@@ -320,6 +325,8 @@ export class MonitorScene {
   /** The person's force multipliers (monitor/layout.ts); the scene's own values until setLayout. */
   private layout: LayoutSettings = { ...LayoutDefaults };
   private raf = 0;
+  /** The wait for the next frame while the wall is at rest (RestTickMs); null while frames follow the screen. */
+  private restTimer: ReturnType<typeof setTimeout> | null = null;
   private last = 0;
   private dpr = 1;
   private w = 0;
@@ -353,11 +360,22 @@ export class MonitorScene {
   private focusId: number | null = null;
   /** The effects drawn in the last frame (capped by density and focus), for the tests and the hover. */
   drawn: Effect[] = [];
-  effects: Effect[] = [];
+  /** The effects alive on the wall. A new list, or a push onto this one, wakes the wall. */
+  get effects(): Effect[] { return this.fx; }
+  set effects(list: Effect[]) { this.fx = this.heard(list); this.wake(); }
+  private fx: Effect[] = this.heard([]);
   /** The model whose files and "now" lines are drawn (the live one, or a replay's). */
-  model: MonitorModel | null = null;
+  get model(): MonitorModel | null { return this.shown; }
+  set model(m: MonitorModel | null) { this.shown = m; this.wake(); }
+  private shown: MonitorModel | null = null;
   /** In a replay, the members' states as they were (the snapshots say how they are now); null live. */
-  stateOf: ((key: string) => MemberState) | null = null;
+  get stateOf(): ((key: string) => MemberState) | null { return this.statesThen; }
+  set stateOf(f: ((key: string) => MemberState) | null) { this.statesThen = f; this.wake(); }
+  private statesThen: ((key: string) => MemberState) | null = null;
+  /** Frames drawn so far, for the tests. */
+  frames = 0;
+  /** Whether the last frame found the wall at rest (atRest): the next one comes after RestTickMs, or at once on wake(). */
+  resting = false;
   onHover: (h: SceneHover | null) => void = () => {};
   onPick: (key: string | null) => void = () => {};
   /** A deliverable node was clicked (not dragged): its team and its deliverable's id. */
@@ -375,13 +393,14 @@ export class MonitorScene {
       .force('collide', forceCollide<Node>().radius((n) => n.r + (n.kind === 'team' ? 30 : n.kind === 'wf' ? 10 : 24)))
       .stop();
     this.applyLayout();
-    void loadAvatarSheet();
+    void loadAvatarSheet().then(() => this.wake()); // the faces take the initials' place
     this.listen();
-    this.raf = requestAnimationFrame(this.frame);  }
+    this.raf = requestAnimationFrame(this.frame);
+  }
 
   destroy(): void {
     this.destroyed = true;
-    cancelAnimationFrame(this.raf);
+    this.unschedule();
     this.sim.stop();
     this.unlisten?.();
   }
@@ -390,6 +409,7 @@ export class MonitorScene {
   get reduced(): boolean { return this.reducedMotion; }
   setReducedMotion(on: boolean): void {
     this.reducedMotion = on;
+    this.wake();
   }
 
   /** How many effects the wall draws per frame, and how many code-map files and commit dots: calm, normal or lively (the default). */
@@ -397,6 +417,7 @@ export class MonitorScene {
     if (!isDensity(level) || level === this.density) return;
     this.density = level;
     this.mapLayouts = { ...this.mapLayouts, at: -Infinity }; // the maps' views are worked out again with the new cap
+    this.wake();
   }
   get densityLevel(): Density { return this.density; }
 
@@ -427,7 +448,7 @@ export class MonitorScene {
 
   /** What the You node keeps clear of (canvas CSS px; the view measures its Legend button and controls). */
   private youKeepOut: KeepOut[] = [];
-  setYouKeepOut(rects: readonly KeepOut[]): void { this.youKeepOut = rects.map((k) => ({ ...k })); }
+  setYouKeepOut(rects: readonly KeepOut[]): void { this.youKeepOut = rects.map((k) => ({ ...k })); this.wake(); }
   /** The You node's place now: inside the wall, clear of the view's controls. */
   private youNode(): { x: number; y: number; r: number } { return youNodeAt(this.w, this.h, this.youKeepOut); }
 
@@ -438,6 +459,7 @@ export class MonitorScene {
     this.applyLayout();
     if (moved) this.rebuild(); // new homes: the teams move there, and a fit follows them
     this.sim.alpha(Math.max(this.sim.alpha(), 0.5));
+    this.wake();
   }
 
   /** The forces, at the scene's own values times the person's multipliers. Setting an accessor again makes d3 read it again. */
@@ -467,6 +489,7 @@ export class MonitorScene {
   setTeams(teams: TeamSnapshot[]): void {
     this.teamList = teams;
     this.rebuild();
+    this.wake(); // the same members may say something new (a state, a queue, a status line)
   }
 
   /** The nodes from the teams and the model's deliverables (none in a replay): new ones born near their hub. */
@@ -673,17 +696,19 @@ export class MonitorScene {
 
   /** A team hub's name pill (drawTeamPill): 34 px above the hub, its name's width + 18 wide, 22 high. */
   private pillBox(n: Node): LabelBox {
-    this.ctx.font = `700 13px ${this.family()}`;
-    const w = this.ctx.measureText(n.name).width + 18;
+    const font = `700 13px ${this.family()}`;
+    this.ctx.font = font;
+    const w = this.textWidth(font, n.name) + 18;
     return { x: n.x! - w / 2, y: n.y! - 34, w, h: 22 };
   }
 
   /** A member's name under its disc (as drawMember writes it, at most 22 characters). */
   private memberNameBox(n: Node): LabelBox {
-    this.ctx.font = `500 11px ${this.family()}`;
+    const font = `500 11px ${this.family()}`;
+    this.ctx.font = font;
     const ring = n.r + 5;
     const name = spaced(n.name);
-    const nw = this.ctx.measureText(name.length > 22 ? name.slice(0, 21) + '…' : name).width;
+    const nw = this.textWidth(font, name.length > 22 ? name.slice(0, 21) + '…' : name);
     return { x: n.x! - nw / 2, y: n.y! + ring + 6, w: nw, h: 13 };
   }
 
@@ -745,31 +770,33 @@ export class MonitorScene {
     return fresh;
   }
 
-  setPicked(key: string | null): void { this.picked = key; }
+  setPicked(key: string | null): void { this.picked = key; this.wake(); }
 
   /** Fits everything on the next frames (double-click, the Fit button); pinned, only this once. */
-  fit(): void { this.movedAt = -Infinity; this.fitUntil = performance.now() + FitOnceMs; }
+  fit(): void { this.movedAt = -Infinity; this.fitUntil = performance.now() + FitOnceMs; this.wake(); }
 
   /** Auto fit (false: fits everything unless the person moved the wall in the last 12 s) or pinned (true: never on its own). */
-  setPinned(on: boolean): void { this.pinned = on; this.fitUntil = -Infinity; if (!on) this.movedAt = -Infinity; }
+  setPinned(on: boolean): void { this.pinned = on; this.fitUntil = -Infinity; if (!on) this.movedAt = -Infinity; this.wake(); }
 
   /** Whether the camera aims at everything this frame. */
   private fitting(now: number): boolean { return aimsAtEverything(this.pinned, now, this.movedAt, this.fitUntil); }
 
   /** The person moved the wall: auto fit waits 12 s; a one-off fit under way stops. */
-  private moved(): void { this.movedAt = performance.now(); this.fitUntil = -Infinity; }
+  private moved(): void { this.movedAt = performance.now(); this.fitUntil = -Infinity; this.wake(); }
 
   // ---------- the frame ----------
   /** Set by destroy(): no frame draws or asks for another after it. */
   private destroyed = false;
   private frame = (now: number) => {
-    // One frame loop only: a frame called while another is already asked for (a test driving frames by hand) takes its place.
-    cancelAnimationFrame(this.raf);
+    // One frame loop only: a frame called while another is already asked for or waited for (a test driving frames by
+    // hand) takes its place.
+    this.unschedule();
     if (this.destroyed) return;
     this.raf = requestAnimationFrame(this.frame);
     const dt = this.last ? Math.min(100, now - this.last) : 16;
     this.last = now;
     this.dt = dt;
+    this.fontFamily = null; // read once per frame (family)
     this.model?.tidy(now);
     if (this.wfFrom.model !== this.model || this.wfFrom.rev !== (this.model?.deliverablesRev ?? -1) || this.mapRoom !== this.wantedRoom) this.rebuild();
     this.resize();
@@ -780,12 +807,87 @@ export class MonitorScene {
     this.cam.x += (this.target.x - this.cam.x) * ease;
     this.cam.y += (this.target.y - this.cam.y) * ease;
     this.cam.k += (this.target.k - this.cam.k) * ease;
-    this.effects = this.effects.filter((e) => now - e.at < this.life(e));
-    this.drawn = capEffects(this.effects, this.density, this.focusTeam());
+    if (this.fx.some((e) => now - e.at >= this.life(e))) this.fx = this.heard(this.fx.filter((e) => now - e.at < this.life(e)));
+    this.drawn = capEffects(this.fx, this.density, this.focusTeam());
     this.draw(now);
     this.settleSpacing(now);
     this.markStill();
+    // At rest the next frame waits RestTickMs instead of following the screen; wake() cuts the wait short.
+    this.resting = this.atRest(now);
+    if (this.resting) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      this.restTimer = setTimeout(this.restTick, RestTickMs);
+    }
   };
+
+  /**
+   * The wait at rest is over: the next frame is asked for (a hidden page gets none, so it draws nothing). A frame after
+   * a wait eases by one screen frame's worth (last 0), not by the wait's length: a camera move starts as gently from
+   * rest as from a moving wall.
+   */
+  private restTick = () => {
+    this.restTimer = null;
+    this.last = 0;
+    if (!this.destroyed) this.raf = requestAnimationFrame(this.frame);
+  };
+
+  /** Drops the frame asked for and the wait at rest, whichever is pending. */
+  private unschedule(): void {
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    if (this.restTimer !== null) { clearTimeout(this.restTimer); this.restTimer = null; }
+  }
+
+  /**
+   * Something that shows on the wall changed: the next frame is drawn at once instead of after the wait at rest. Every
+   * setter, every pointer and wheel event, a resize of the canvas and a push onto the effects call it. It does nothing
+   * while frames follow the screen already.
+   */
+  wake(): void {
+    if (this.destroyed || this.restTimer === null) return;
+    clearTimeout(this.restTimer);
+    this.restTimer = null;
+    this.resting = false;
+    this.last = 0;
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** Makes a push onto an effects list wake the wall (the view pushes onto the list it reads from `effects`). */
+  private heard(list: Effect[]): Effect[] {
+    Object.defineProperty(list, 'push', {
+      value: (...more: Effect[]) => { const n = Array.prototype.push.apply(list, more); this.wake(); return n; },
+      enumerable: false, configurable: true, writable: true,
+    });
+    return list;
+  }
+
+  /**
+   * Whether nothing on the wall moves after this frame, so the next may wait RestTickMs: the layout settled and the
+   * camera where it aims (markStill), no effect alive, no replay (its states and map follow its own clock), no command
+   * ring or "now" line showing, no map file lit, popping or fading, and (unless under reduced motion, where these are
+   * steady marks) nothing waiting for the person (the You node glows), every member idle with nothing queued and no
+   * work pulse, and no deliverable being worked. When in doubt it says no: a frame too many costs little, a stale
+   * wall misleads.
+   */
+  private atRest(now: number): boolean {
+    if (!this.settled || !this.cameraIdle || this.fx.length || this.statesThen || this.mapRoom !== this.wantedRoom) return false;
+    const model = this.shown;
+    if (model && (model.runs.size || model.doing.size)) return false;
+    for (const m of this.mapNodes) {
+      if (this.mapFade(m) < 1) return false;
+      for (const f of m.files) if (now - Math.max(f.editShown, f.readShown) < LightMs || now - f.bornShown < PopMs) return false;
+    }
+    if (this.reducedMotion) return true;
+    if (model && model.needYouItems().length) return false;
+    for (const n of this.nodes.values()) {
+      if (n.kind === 'member') {
+        if ((n.state ?? 'idle') !== 'idle' || (n.queued ?? 0) > 0) return false;
+        if (model && pulsePeriodMs(model.stepRate(n.key, now)) !== null) return false;
+      } else if (n.kind === 'wf' && n.wf && deliverableNodeLook(n.wf, !!model?.blockedWfs.has(n.key)).status === 'working') return false;
+    }
+    return true;
+  }
 
   /** Whether the layout is at rest (layoutAtRest) and the camera where it aims (cameraAtTarget), as of the last frame. */
   settled = false;
@@ -829,13 +931,14 @@ export class MonitorScene {
     // The other teams' code maps (a node and its label, as clusters() counts them): a label stays in its own cluster.
     // Every team's own map too, as drawn (a folder's box and, zoomed in, its name; a file's dot).
     const mapNames = k > 0.55;
-    c.font = `600 10px ${family}`;
+    const folderFont = `600 10px ${family}`;
+    c.font = folderFont;
     for (const m of this.mapNodes) {
       obstacles.push({ x: m.x - 40, y: m.y - 10, w: 80, h: 20, owner: m.team.team.toLowerCase() });
       if (m.kind === 'folder') {
         obstacles.push({ x: m.x - 7, y: m.y - 6, w: 14, h: 12 });
         if (mapNames) {
-          const fw = c.measureText(m.label.length > 24 ? m.label.slice(0, 23) + '…' : m.label).width;
+          const fw = this.textWidth(folderFont, m.label.length > 24 ? m.label.slice(0, 23) + '…' : m.label);
           obstacles.push({ x: m.x - fw / 2, y: m.y - 19, w: fw, h: 12 });
         }
       } else {
@@ -861,13 +964,14 @@ export class MonitorScene {
         full: deliverableNodeLabel(n.wf, { zoom: k, phone: this.phone }),
       });
     }
-    c.font = `600 ${font}px ${family}`;
-    return { font, labels: placeDeliverableLabels(asks, (t) => c.measureText(t).width, font * 1.2, obstacles) };
+    const labelFont = `600 ${font}px ${family}`;
+    c.font = labelFont;
+    return { font, labels: placeDeliverableLabels(asks, (t) => this.textWidth(labelFont, t), font * 1.2, obstacles) };
   }
 
   /** On a phone (the window phone-wide, narrowScreen.ts), zoomed out, the deliverable nodes say only "#id". */
   private phone = false;
-  setPhone(on: boolean): void { this.phone = on; }
+  setPhone(on: boolean): void { this.phone = on; this.wake(); }
 
   private resize(): void {
     const dpr = window.devicePixelRatio || 1;
@@ -912,6 +1016,7 @@ export class MonitorScene {
   }
 
   private draw(now: number): void {
+    this.frames++;
     const c = this.ctx;
     const motion = this.reduced ? 0 : 1;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -1109,8 +1214,9 @@ export class MonitorScene {
     c.fillText('You', x, y + 0.5);
     if (count > 0) {
       const label = count > 99 ? '99+' : String(count);
-      c.font = `700 10px ${this.family()}`;
-      const bw = Math.max(16, c.measureText(label).width + 8);
+      const countFont = `700 10px ${this.family()}`;
+      c.font = countFont;
+      const bw = Math.max(16, this.textWidth(countFont, label) + 8);
       const bx = x + r * 0.7, by = y - r * 0.7;
       c.fillStyle = color;
       roundRect(c, bx - bw / 2, by - 8, bw, 16, 8); c.fill();
@@ -1458,9 +1564,10 @@ export class MonitorScene {
       c.strokeStyle = look.color; c.fillStyle = look.color;
       drawStepIcon(c, e.step, x, y, 11);
       if (captions && e.caption) {
-        c.font = `500 10px ${this.family()}`;
+        const captionFont = `500 10px ${this.family()}`;
+        c.font = captionFont;
         c.textAlign = 'left'; c.textBaseline = 'middle';
-        const w = c.measureText(e.caption).width;
+        const w = this.textWidth(captionFont, e.caption);
         c.fillStyle = 'rgba(7, 11, 20, 0.78)';
         roundRect(c, x + 11, y - 7, w + 10, 14, 7); c.fill();
         c.fillStyle = look.color;
@@ -1788,11 +1895,12 @@ export class MonitorScene {
     const t = (now - e.at) / Life.float;
     c.globalAlpha = t < 0.15 ? t / 0.15 : 1 - Math.max(0, t - 0.6) / 0.4;
     c.fillStyle = Palette[e.color];
-    c.font = `600 10.5px ${this.family()}`;
+    const floatFont = `600 10.5px ${this.family()}`;
+    c.font = floatFont;
     c.textAlign = 'center'; c.textBaseline = 'bottom';
     const fy = n.y! - n.r - 10 - lift - lane * 13 - t * 26 * (motion || 0.4);
     // A dark pill under the words, so they read over the step icons and file lines.
-    const w = c.measureText(e.text).width;
+    const w = this.textWidth(floatFont, e.text);
     const a = c.globalAlpha;
     c.globalAlpha = a * 0.75;
     c.fillStyle = Palette.ground;
@@ -1803,8 +1911,24 @@ export class MonitorScene {
     c.globalAlpha = 1;
   }
 
+  /** The canvas's font family, read from its style once per frame (the frame clears it). */
+  private fontFamily: string | null = null;
   private family(): string {
-    return getComputedStyle(this.canvas).fontFamily || 'system-ui, sans-serif';
+    return (this.fontFamily ??= getComputedStyle(this.canvas).fontFamily || 'system-ui, sans-serif');
+  }
+
+  /** Each text's width by font, as measured once: a label's width does not change from frame to frame. */
+  private widths = new Map<string, number>();
+  /** How wide `text` is in `font` (which the context is set to). The widths kept are dropped when a font finishes loading. */
+  private textWidth(font: string, text: string): number {
+    const key = `${font}\n${text}`;
+    let w = this.widths.get(key);
+    if (w === undefined) {
+      if (this.widths.size >= MaxWidthsKept) this.widths.clear();
+      w = this.ctx.measureText(text).width;
+      this.widths.set(key, w);
+    }
+    return w;
   }
 
   private neighbours(key: string): Set<string> {
@@ -1870,7 +1994,7 @@ export class MonitorScene {
   }
 
   /** Forgets every map node's place (a replay starts, or live comes back). */
-  clearFiles(): void { this.mapPos.clear(); this.mapNodes = []; this.mapById.clear(); this.hoverMap = null; this.hoverCommit = null; this.commitSpots = []; this.mapLayouts = { rev: -1, at: -Infinity, model: null, list: [] }; }
+  clearFiles(): void { this.mapPos.clear(); this.mapNodes = []; this.mapById.clear(); this.hoverMap = null; this.hoverCommit = null; this.commitSpots = []; this.mapLayouts = { rev: -1, at: -Infinity, model: null, list: [] }; this.wake(); }
 
   private listen(): void {
     const cv = this.canvas;
@@ -1879,6 +2003,7 @@ export class MonitorScene {
       return [e.clientX - b.left, e.clientY - b.top] as const;
     };
     const move = (e: PointerEvent) => {
+      this.wake(); // the hover, a drag or a pan
       if (touchMove(e)) return;
       const [sx, sy] = local(e);
       if (this.drag) {
@@ -1932,6 +2057,7 @@ export class MonitorScene {
       this.onHover({ key: n.key, kind: n.kind, team: n.team, name: n.name, state: n.state, statusLine: n.statusLine, queued: n.queued, x: hx, y: hy - n.r * this.cam.k });
     };
     const down = (e: PointerEvent) => {
+      this.wake();
       if (touchDown(e)) return;
       const [sx, sy] = local(e);
       // On the You node: no pick (the view sees a plain click there and opens Needs you); a drag from it pans.
@@ -1954,6 +2080,7 @@ export class MonitorScene {
       if (n && n.kind !== 'wf') { this.picked = n.key; this.onPick(n.key); }
     };
     const up = (e: PointerEvent) => {
+      this.wake();
       if (touchUp(e)) return;
       const node = this.drag?.node;
       if (node?.kind === 'wf') {
@@ -1963,7 +2090,7 @@ export class MonitorScene {
       if (this.drag?.node) { this.drag.node.fx = null; this.drag.node.fy = null; }
       this.drag = null;
     };
-    const leave = () => { this.hover = null; this.hoverMap = null; this.hoverCommit = null; this.hoverYou = false; this.onHover(null); };
+    const leave = () => { this.hover = null; this.hoverMap = null; this.hoverCommit = null; this.hoverYou = false; this.onHover(null); this.wake(); };
     // Touch (an iPad, a touch screen): two fingers pinch to zoom and move together to pan, the point between them staying
     // under them; a double tap fits everything. One finger drags as the mouse does.
     const touches = new Map<number, readonly [number, number]>();
@@ -2016,6 +2143,7 @@ export class MonitorScene {
       return false;
     };
     const wheel = (e: WheelEvent) => {
+      this.wake();
       e.preventDefault();
       const [sx, sy] = local(e);
       const [wx, wy] = this.toWorld(sx, sy);
@@ -2033,7 +2161,15 @@ export class MonitorScene {
     cv.addEventListener('pointerleave', leave);
     cv.addEventListener('wheel', wheel, { passive: false });
     cv.addEventListener('dblclick', dbl);
+    // A canvas that changes size is drawn at its new size at once; a font that finishes loading changes the labels' widths.
+    const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => this.wake()) : null;
+    sized?.observe(cv);
+    const fonts = typeof document === 'object' ? document.fonts : undefined;
+    const fontsIn = () => { this.widths.clear(); this.wake(); };
+    fonts?.addEventListener?.('loadingdone', fontsIn);
     this.unlisten = () => {
+      sized?.disconnect();
+      fonts?.removeEventListener?.('loadingdone', fontsIn);
       cv.removeEventListener('pointermove', move);
       cv.removeEventListener('pointerdown', down);
       cv.removeEventListener('pointerup', up);

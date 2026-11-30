@@ -114,11 +114,7 @@ public sealed class BackupService
         try
         {
             if (File.Exists(target)) throw new IOException($"a backup named {name} already exists");
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.CommandText = $"VACUUM INTO '{partial.Replace("'", "''")}';";
-                cmd.ExecuteNonQuery();
-            }
+            connection.Exec($"VACUUM INTO '{partial.Replace("'", "''")}';");
             // The copy is checked before it gets a backup's name: a damaged file never sits among the backups.
             var check = QuickCheck(partial);
             if (check != "ok") throw new InvalidOperationException($"the new backup failed its check ({check}) and was deleted");
@@ -192,10 +188,8 @@ public sealed class BackupService
         try
         {
             using var c = Db.Open(_connectionString);
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT value FROM app_meta WHERE key = $k;";
-            cmd.Parameters.AddWithValue("$k", KeepDailySetting);
-            if (cmd.ExecuteScalar() is string s && int.TryParse(s, out var n) && n >= 1) return Math.Min(n, 365);
+            var stored = c.Scalar("SELECT value FROM app_meta WHERE key = $k;", ("$k", KeepDailySetting));
+            if (stored is string s && int.TryParse(s, out var n) && n >= 1) return Math.Min(n, 365);
         }
         catch (SqliteException) { }
         return DefaultKeepDaily;
@@ -205,11 +199,8 @@ public sealed class BackupService
     {
         if (count < 1 || count > 365) throw new ArgumentOutOfRangeException(nameof(count), "keep between 1 and 365 daily backups");
         using var c = Db.Open(_connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "INSERT INTO app_meta (key, value) VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = $v;";
-        cmd.Parameters.AddWithValue("$k", KeepDailySetting);
-        cmd.Parameters.AddWithValue("$v", count.ToString(CultureInfo.InvariantCulture));
-        cmd.ExecuteNonQuery();
+        c.Exec("INSERT INTO app_meta (key, value) VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = $v;",
+            ("$k", KeepDailySetting), ("$v", count.ToString(CultureInfo.InvariantCulture)));
     }
 
     /// <summary>
@@ -335,9 +326,7 @@ public sealed class BackupService
     private static string QuickCheckOf(string file)
     {
         using var check = Db.OpenBare($"Data Source={file};Mode=ReadOnly;Pooling=False");
-        using var cmd = check.CreateCommand();
-        cmd.CommandText = "PRAGMA quick_check;";
-        return cmd.ExecuteScalar() as string ?? "no answer";
+        return check.Scalar("PRAGMA quick_check;") as string ?? "no answer";
     }
 
     /// <summary>
@@ -372,9 +361,7 @@ public sealed class BackupService
                 try
                 {
                     using var c = Db.OpenBare(_connectionString);
-                    using var cmd = c.CreateCommand();
-                    cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
-                    cmd.ExecuteNonQuery();
+                    c.Exec("PRAGMA wal_checkpoint(TRUNCATE);");
                 }
                 catch (SqliteException) { /* a damaged or held database is moved aside as it is, if it can be */ }
                 SqliteConnection.ClearAllPools();

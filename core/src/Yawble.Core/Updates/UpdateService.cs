@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Updates;
 
@@ -66,11 +67,19 @@ public static class ReleaseVersion
 /// On Linux (os "linux") the file is the release's tarball, listed in SHA256SUMS-linux, and it has no signature: its
 /// SHA-256 and its layout (<see cref="LinuxTarballCheck"/>) are checked, and the shell's apply-update.sh installs it over
 /// an install.sh install. Where the app cannot replace itself (canInstall false) the release's page is offered.
+/// With publisher keys (sumsKeys, <see cref="ReleaseSignature"/>) the checksum file itself must carry the publisher's
+/// signature, in the release's file of the same name ending in .sig, before anything is downloaded.
 /// </summary>
 public sealed class UpdateService(
     string dataDir, string connectionString, string currentVersion, IReleaseFeed feed, IInstallerCheck check,
-    bool canInstall, string arch, TimeProvider? clock = null, Action<string>? log = null, Func<bool>? managed = null, string os = "win")
+    bool canInstall, string arch, TimeProvider? clock = null, Action<string>? log = null, Func<bool>? managed = null, string os = "win",
+    IReadOnlyList<string>? sumsKeys = null)
 {
+    private readonly IReadOnlyList<string> _sumsKeys = sumsKeys ?? [];
+
+    /// <summary>Whether the release's checksum file must be signed by the publisher (publisher keys are given).</summary>
+    public bool ChecksSumsSignature => _sumsKeys.Count > 0;
+
     public const string ManagedMessage = "updates to this app are managed by your organization";
 
     /// <summary>Whether the organization manages updates (<see cref="UpdatePolicy"/>): then the app checks nothing.</summary>
@@ -115,7 +124,7 @@ public sealed class UpdateService(
                 ["available"] = _latest is not null && ReleaseVersion.IsNewer(_latest.Version, currentVersion),
                 ["notesUrl"] = _latest?.PageUrl ?? ReleasesUrl,
                 ["canInstall"] = canInstall,
-                ["checksPublisher"] = check.ChecksPublisher,
+                ["checksPublisher"] = check.ChecksPublisher || ChecksSumsSignature,
                 ["auto"] = Auto(),
                 ["managed"] = Managed,
                 ["checkedAt"] = _checkedAt,
@@ -136,20 +145,13 @@ public sealed class UpdateService(
     public bool Auto()
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT value FROM app_meta WHERE key = @k;";
-        cmd.Parameters.AddWithValue("@k", AutoSetting);
-        return cmd.ExecuteScalar() is not string v || v != "false";
+        return c.Scalar("SELECT value FROM app_meta WHERE key = @k;", ("@k", AutoSetting)) is not string v || v != "false";
     }
 
     public void SetAuto(bool on)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "INSERT INTO app_meta (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = @v;";
-        cmd.Parameters.AddWithValue("@k", AutoSetting);
-        cmd.Parameters.AddWithValue("@v", on ? "true" : "false");
-        cmd.ExecuteNonQuery();
+        c.Exec("INSERT INTO app_meta (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = @v;", ("@k", AutoSetting), ("@v", on ? "true" : "false"));
     }
 
     // ------------------------------------------------------------------ check, download
@@ -217,7 +219,13 @@ public sealed class UpdateService(
             Set("error", $"release {release.Version} has no {name} with a {SumsName} for this computer");
             return;
         }
-        if (!FromThisRepository(asset.Url) || !FromThisRepository(sums.Url))
+        var signature = release.Assets.FirstOrDefault(a => a.Name == SumsName + ReleaseSignature.Suffix);
+        if (ChecksSumsSignature && signature is null)
+        {
+            Set("error", $"release {release.Version} has no {SumsName + ReleaseSignature.Suffix}: its {SumsName} is not signed by the publisher");
+            return;
+        }
+        if (!FromThisRepository(asset.Url) || !FromThisRepository(sums.Url) || (ChecksSumsSignature && !FromThisRepository(signature!.Url)))
         {
             Set("error", "the release's files are not on this app's GitHub Releases");
             return;
@@ -228,7 +236,13 @@ public sealed class UpdateService(
         lock (_lock) { _downloaded = 0; _size = asset.Size; _state = "downloading"; _error = null; }
         try
         {
-            var expected = ExpectedHash(await feed.ReadTextAsync(sums.Url, ct).ConfigureAwait(false), name);
+            var sumsText = await feed.ReadTextAsync(sums.Url, ct).ConfigureAwait(false);
+            if (ChecksSumsSignature && !ReleaseSignature.Valid(sumsText, await feed.ReadTextAsync(signature!.Url, ct).ConfigureAwait(false), _sumsKeys))
+            {
+                Set("error", $"{SumsName} is not signed by the publisher; nothing was downloaded");
+                return;
+            }
+            var expected = ExpectedHash(sumsText, name);
             if (expected is null) { Set("error", $"{SumsName} does not list {name}"); return; }
             File.Delete(part);
             await feed.DownloadAsync(asset.Url, part, n => { lock (_lock) _downloaded = n; }, ct).ConfigureAwait(false);

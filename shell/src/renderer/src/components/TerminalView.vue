@@ -1,14 +1,19 @@
 <script setup lang="ts">
+// xterm's stylesheet comes with the terminal: both are fetched when the first terminal is shown.
+import '@xterm/xterm/css/xterm.css';
 import { readOnly } from '../remoteAccess';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { CoreEvent, YawbleApi, TerminalSessionInfo, TerminalSnapshot } from '../../../shared/api';
+import type { CoreEvent, YawbleApi, TerminalSessionInfo } from '../../../shared/api';
 import { resolveApi } from '../api';
+import { base64Bytes as bytes } from '../base64';
+import { hideTerminal, showTerminal } from '../terminalChannels';
 import { terminalLinkHandler } from '../terminalLinks';
 
 // One terminal channel rendered with xterm.js: attach = replay the buffer, then stream pushes.
 // Pushes carry "end" (bytes ever written), so bytes already in the replay are never written twice.
+// A channel's output is pushed to this page only while one of its terminals shows the channel (terminalChannels.ts).
 /** noInput: a member's pane on the team page - it shows a session but never types into it. */
 const props = defineProps<{ channel: string; api?: YawbleApi; rows?: number; noInput?: boolean }>();
 const emit = defineEmits<{ session: [TerminalSessionInfo | null]; text: [string] }>();
@@ -25,14 +30,8 @@ let inputEnabled = false;
 let lastStart: string | null = null;
 const decoder = new TextDecoder();
 let off: (() => void) | null = null;
+let shown: string | null = null; // the channel this terminal is counted for among the page's terminals
 let resizeObserver: ResizeObserver | null = null;
-
-function bytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
 
 function write(data: Uint8Array) {
   if (data.length === 0) return;
@@ -70,7 +69,12 @@ function session(s: TerminalSessionInfo | null) {
 async function attach() {
   end = -1;
   held = [];
-  const snap = await api.call<TerminalSnapshot>('terminal.attach', { channel: props.channel });
+  if (shown !== props.channel) {
+    if (shown !== null) hideTerminal(api, shown);
+    shown = props.channel;
+    showTerminal(api, shown);
+  }
+  const snap = await api.call('terminal.attach', { channel: props.channel });
   term?.reset();
   mirror.value = '';
   write(bytes(snap.replay));
@@ -131,6 +135,8 @@ watch(mirror, (t) => emit('text', t));
 
 onBeforeUnmount(() => {
   off?.();
+  if (shown !== null) hideTerminal(api, shown);
+  shown = null;
   resizeObserver?.disconnect();
   term?.dispose();
 });

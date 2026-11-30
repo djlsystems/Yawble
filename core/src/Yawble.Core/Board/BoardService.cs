@@ -117,32 +117,37 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     private static bool IsOfTheMessage(Exception e) =>
         e is Microsoft.Data.Sqlite.SqliteException sql ? sql.SqliteErrorCode is 18 or 19 or 20 or 25 : e is not OperationCanceledException;
 
-    public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
+    /// <summary>How a missing argument of these methods reads.</summary>
+    private static readonly ArgErrors Missing = new(Required: "missing '{0}'", Number: "missing '{0}'");
+
+    public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct) => HandleAsync(method, new RpcArgs(p, Missing), ct);
+
+    private async Task<JsonNode?> HandleAsync(string method, RpcArgs p, CancellationToken ct)
     {
         await ProjectAsync(ct); // what the person sees includes everything said so far
         return method switch
         {
-            "board.list" => await ListAsync(OptStr(p, "team"), Bool(p, "cleared"), Bool(p, "includeCleared"), ct),
+            "board.list" => await ListAsync(p.OptText("team", trim: false), p.Flag("cleared"), p.Flag("includeCleared"), ct),
             "board.clearDone" => ClearDone(Ids(p, "ids")),
-            "board.restore" => Restore(Long(p, "id")),
-            "board.card" => await CardAsync(Long(p, "id"), ct),
-            "board.move" => await MoveAsync(Long(p, "id"), Str(p, "lane"), OptStr(p, "note"), ct),
-            "board.edit" => await EditAsync(Long(p, "id"), OptStr(p, "title"), OptStr(p, "status"), OptStr(p, "note"), ct),
-            "board.comment" => await CommentAsync(Long(p, "id"), Str(p, "text"), ct),
-            "timeline.get" => await TimelineAsync(OptLong(p, "card"), OptLong(p, "deliverable"), ct),
+            "board.restore" => Restore(p.Long("id")),
+            "board.card" => await CardAsync(p.Long("id"), ct),
+            "board.move" => await MoveAsync(p.Long("id"), p.Str("lane"), p.OptText("note", trim: false), ct),
+            "board.edit" => await EditAsync(p.Long("id"), p.OptText("title", trim: false), p.OptText("status", trim: false), p.OptText("note", trim: false), ct),
+            "board.comment" => await CommentAsync(p.Long("id"), p.Str("text"), ct),
+            "timeline.get" => await TimelineAsync(p.OptLong("card"), p.OptLong("deliverable"), ct),
 
-            "backlog.list" => Items(store.Items(p?["archived"] is JsonValue a && a.TryGetValue<bool>(out var ar) && ar)),
-            "backlog.add" => ItemJson(store.AddItem(Required(Str(p, "title"), "a title"), OptStr(p, "body") ?? "", OptStr(p, "team"))),
-            "backlog.edit" => EditItem(Long(p, "id"), OptStr(p, "title"), OptStr(p, "body"), OptStr(p, "state"), OptStr(p, "team")),
-            "backlog.move" => MoveItem(Long(p, "id"), Str(p, "direction")),
-            "backlog.archive" => ItemJson(Save(ItemOr(Long(p, "id")) with { ArchivedAt = store.Now() })),
-            "backlog.restore" => ItemJson(Save(ItemOr(Long(p, "id")) with { ArchivedAt = null })),
-            "backlog.delete" => new JsonObject { ["deleted"] = store.DeleteItem(Long(p, "id")) },
-            "backlog.dispatch" => await DispatchItemAsync(Long(p, "id"), Long(p, "teamId"), p?["again"] is JsonValue g && g.TryGetValue<bool>(out var again) && again, ct),
-            "backlog.item" => await ItemDetailAsync(Long(p, "id"), ct),
-            "backlog.position" => PlaceItem(Long(p, "id"), OptLong(p, "after"), OptLong(p, "before")),
-            "backlog.dispatchNew" => await DispatchNewAsync(Long(p, "id"), Required(OptStr(p, "name"), "the new team's name"), OptStr(p, "managerCli"),
-                OptStr(p, "repoPath"), OptStr(p, "repoUrl"), ct),
+            "backlog.list" => Items(store.Items(p.Flag("archived"))),
+            "backlog.add" => ItemJson(store.AddItem(Required(p.Str("title"), "a title"), p.OptText("body", trim: false) ?? "", p.OptText("team", trim: false))),
+            "backlog.edit" => EditItem(p.Long("id"), p.OptText("title", trim: false), p.OptText("body", trim: false), p.OptText("state", trim: false), p.OptText("team", trim: false)),
+            "backlog.move" => MoveItem(p.Long("id"), p.Str("direction")),
+            "backlog.archive" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = store.Now() })),
+            "backlog.restore" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = null })),
+            "backlog.delete" => new JsonObject { ["deleted"] = store.DeleteItem(p.Long("id")) },
+            "backlog.dispatch" => await DispatchItemAsync(p.Long("id"), p.Long("teamId"), p.Flag("again"), ct),
+            "backlog.item" => await ItemDetailAsync(p.Long("id"), ct),
+            "backlog.position" => PlaceItem(p.Long("id"), p.OptLong("after"), p.OptLong("before")),
+            "backlog.dispatchNew" => await DispatchNewAsync(p.Long("id"), Required(p.OptText("name", trim: false), "the new team's name"), p.OptText("managerCli", trim: false),
+                p.OptText("repoPath", trim: false), p.OptText("repoUrl", trim: false), ct),
             _ => throw new RpcException("method_not_found", $"unknown method '{method}'"),
         };
     }
@@ -168,12 +173,13 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     /// </summary>
     private async Task<JsonNode> ListAsync(string? team, bool cleared, bool includeCleared, CancellationToken ct)
     {
-        var teams = await bus.TeamsAsync(ct);
+        // A screen's read (the board is polled while it is open): the teams, cards and questions are read without the bus gate.
+        var teams = await bus.TeamsForScreenAsync(ct);
         var running = new Dictionary<string, (string State, string? Attention, string? Lease, string? LeaseWhat, int? LeasePosition, long? DecisionId)>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in teams.Where(t => team is null || string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
         {
-            var cards = await bus.AgentCardsAsync(t.Id, ct);
-            var asking = (await bus.OpenDecisionsAsync(t.Name, ct)).Select(m => m.Source[(m.Source.IndexOf('/') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var cards = await bus.AgentCardsForScreenAsync(t.Id, ct);
+            var asking = (await bus.OpenDecisionsForScreenAsync(t.Name, ct)).Select(m => m.Source[(m.Source.IndexOf('/') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var reports = await bus.LatestReportsAsync(t.Name, ct);
             foreach (var c in cards) running[$"{t.Name}/{c.Member.Name}"] = (c.State, Ui.UiRpc.Attention(c, asking, reports), c.Lease, c.LeaseWhat, c.LeasePosition, c.DecisionId);
         }
@@ -406,7 +412,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     {
         var item = ItemOr(id);
         var node = ItemJson(item);
-        var teams = await bus.TeamsAsync(ct);
+        // A screen's read (an open item is polled): the teams and their deliverables are read without the bus gate.
+        var teams = await bus.TeamsForScreenAsync(ct);
         var deliverables = new Dictionary<string, IReadOnlyList<DeliverableSummary>>(StringComparer.OrdinalIgnoreCase);
         var list = new JsonArray();
         foreach (var d in store.Dispatches(id))
@@ -417,7 +424,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             {
                 if (!deliverables.TryGetValue(team.Name, out var known))
                 {
-                    try { known = await bus.DeliverablesAsync(team.Name, 200, ct, time: false); }
+                    try { known = await bus.DeliverablesForScreenAsync(team.Name, 200, ct, time: false); }
                     catch (Exception e) when (e is BusRefusal or ArgumentException or InvalidOperationException) { known = []; }
                     deliverables[team.Name] = known;
                 }
@@ -447,8 +454,9 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     public async Task<string> BoardToolAsync(RunContext run, JsonObject args, CancellationToken ct)
     {
         await ProjectAsync(ct);
+        RpcArgs a = args;
         var team = run.Member.Team;
-        var action = OptStr(args, "action") ?? "show";
+        var action = a.OptText("action", trim: false) ?? "show";
         switch (action)
         {
             case "show" when args["card"] is not null:
@@ -484,18 +492,18 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             case "plan":
             {
                 if (run.Member.Role != MemberRole.Manager) throw new BusRefusal("not_allowed", "only the Manager plans cards");
-                var title = Required(OptStr(args, "title"), "a title");
-                var itemLabel = OptStr(args, "item") is { } l && BoardStore.ItemId(l) is { } iid ? BoardStore.Label(iid) : null;
-                var card = store.AddCard(team, null, itemLabel, title, OptStr(args, "body") ?? "", "queued", Lanes.Todo, run.Deliverable == 0 ? null : run.Deliverable);
+                var title = Required(a.OptText("title", trim: false), "a title");
+                var itemLabel = a.OptText("item", trim: false) is { } l && BoardStore.ItemId(l) is { } iid ? BoardStore.Label(iid) : null;
+                var card = store.AddCard(team, null, itemLabel, title, a.OptText("body", trim: false) ?? "", "queued", Lanes.Todo, run.Deliverable == 0 ? null : run.Deliverable);
                 store.AddTrail(card.Id, run.Member.Name, "planned", title);
                 return $"ok: planned card {card.Id} \"{card.Title}\" in To Do, unassigned. Give it to a member with tell (member, instruction, card: {card.Id}).";
             }
             case "move":
             {
                 var card = TeamCard(args, team);
-                var lane = OptStr(args, "lane") ?? throw new BusRefusal("bad_params", "move needs a lane: todo, in-progress, blocked or done");
+                var lane = a.OptText("lane", trim: false) ?? throw new BusRefusal("bad_params", "move needs a lane: todo, in-progress, blocked or done");
                 if (!Lanes.IsLane(lane)) throw new BusRefusal("bad_params", "lane is todo, in-progress, blocked or done");
-                var note = OptStr(args, "note");
+                var note = a.OptText("note", trim: false);
                 // Anyone but the tester itself (the Manager, a developer) closing a tester's card the
                 // tester has not tested says why, on the card.
                 var untested = lane == Lanes.Done && card.Lane != Lanes.Done
@@ -513,15 +521,15 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             case "comment":
             {
                 var card = TeamCard(args, team);
-                store.AddTrail(card.Id, run.Member.Name, "comment", Required(OptStr(args, "text"), "text"));
+                store.AddTrail(card.Id, run.Member.Name, "comment", Required(a.OptText("text", trim: false), "text"));
                 return $"ok: commented on card {card.Id}.";
             }
             case "edit":
             {
                 if (run.Member.Role != MemberRole.Manager) throw new BusRefusal("not_allowed", "only the Manager edits cards");
                 var card = TeamCard(args, team);
-                var title = OptStr(args, "title");
-                var body = OptStr(args, "body");
+                var title = a.OptText("title", trim: false);
+                var body = a.OptText("body", trim: false);
                 if (title is null && body is null) throw new BusRefusal("bad_params", "edit needs a new title, a new body, or both");
                 store.Save(card with { Title = title ?? card.Title, Body = body ?? card.Body });
                 store.AddTrail(card.Id, run.Member.Name, "edited", title is not null ? $"Retitled: {title}" : "Rescoped the card");
@@ -538,7 +546,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     /// </summary>
     public string BacklogTool(RunContext run, JsonObject args)
     {
-        var action = OptStr(args, "action") ?? (OptStr(args, "item") is null ? "list" : "show");
+        RpcArgs a = args;
+        var action = a.OptText("action", trim: false) ?? (a.OptText("item", trim: false) is null ? "list" : "show");
         if (action == "list")
         {
             var mine = store.Items().Where(i => string.Equals(i.Team, run.Member.Team, StringComparison.OrdinalIgnoreCase)
@@ -549,12 +558,12 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         if (action == "add")
         {
             if (run.Member.Role != MemberRole.Manager) throw new BusRefusal("not_allowed", "only the Manager adds backlog items");
-            var title = Required(OptStr(args, "title"), "a title");
-            var added = store.AddItem(title, OptStr(args, "body") ?? "", run.Member.Team);
+            var title = Required(a.OptText("title", trim: false), "a title");
+            var added = store.AddItem(title, a.OptText("body", trim: false) ?? "", run.Member.Team);
             return $"ok: added {added.Label} \"{added.Title}\" for the person to review (pending). It is not work until the person decides.";
         }
         if (action != "show") throw new BusRefusal("bad_params", "action is list, show or add");
-        var id = BoardStore.ItemId(OptStr(args, "item")) ?? throw new BusRefusal("bad_params", "backlog show needs item, e.g. B007");
+        var id = BoardStore.ItemId(a.OptText("item", trim: false)) ?? throw new BusRefusal("bad_params", "backlog show needs item, e.g. B007");
         var item = store.Item(id);
         if (item is null || !string.Equals(item.DispatchedTeam, run.Member.Team, StringComparison.OrdinalIgnoreCase))
             throw new BusRefusal("not_found", $"{BoardStore.Label(id)} was not dispatched to your team");
@@ -575,8 +584,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
 
     private CardRow TeamCard(JsonObject args, string team)
     {
-        var id = args["card"] is JsonValue v && (Ui.UiRpc.WholeNumber(v, out var n) || (v.TryGetValue<string>(out var s) && long.TryParse(s, out n))) ? n
-            : throw new BusRefusal("bad_params", "which card? (card: its id)");
+        var id = new RpcArgs(args).OptLong("card", fromText: true) ?? throw new BusRefusal("bad_params", "which card? (card: its id)");
         var card = store.Card(id);
         if (card is null || !string.Equals(card.Team, team, StringComparison.OrdinalIgnoreCase)) throw new BusRefusal("not_found", $"your team has no card {id}");
         return card;
@@ -622,23 +630,6 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     private static string Required(string? s, string what) =>
         string.IsNullOrWhiteSpace(s) ? throw new RpcException("bad_params", $"{what} is needed") : s.Trim();
 
-    private static string Str(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new RpcException("bad_params", $"missing '{name}'");
-
-    private static string? OptStr(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
-
-    private static IReadOnlyList<long> Ids(JsonObject? p, string name)
-    {
-        if (p?[name] is not JsonArray a) throw new RpcException("bad_params", $"missing '{name}' (the card ids to clear)");
-        return a.Select(n => n is JsonValue v && Ui.UiRpc.WholeNumber(v, out var l) ? l : throw new RpcException("bad_params", $"'{name}' holds card ids")).ToList();
-    }
-
-    private static bool Bool(JsonObject? p, string name) => p?[name] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-
-    private static long? OptLong(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && Ui.UiRpc.WholeNumber(v, out var l) ? l : null;
-
-    private static long Long(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && Ui.UiRpc.WholeNumber(v, out var l) ? l : throw new RpcException("bad_params", $"missing '{name}'");
+    private static IReadOnlyList<long> Ids(RpcArgs p, string name) =>
+        p[name] is JsonArray ? p.Longs(name, $"'{name}' holds card ids") : throw p.Bad($"missing '{name}' (the card ids to clear)");
 }

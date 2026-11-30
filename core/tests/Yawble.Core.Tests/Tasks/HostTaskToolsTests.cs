@@ -95,7 +95,7 @@ public class HostTaskToolsTests
         using var f = new TaskFixture();
         string? listed = null, extra = null, first = null, again = null, noReason = null;
         string[]? names = null;
-        var runner = new ScriptedRunner().On("Beta/Ada", async (run, ct) =>
+        var runner = new ScriptedRunner().On("Beta/Manager", async (run, ct) =>
         {
             if (run.Items[0].Payload.Contains("exit ")) return RunResult.Ok; // woken with the result
             names = (await ToolList(run)).Select(t => t!["name"]!.GetValue<string>()).ToArray();
@@ -118,8 +118,8 @@ public class HostTaskToolsTests
         await engine.AddMemberAsync("Beta", "Ada", ct: Ct);
         await tasks.SaveAsync(team, f.Def(), Ct);
         await engine.StartAsync(Ct);
-        var root = await engine.PersonTellAsync("Beta", "Ada", "run the build", ct: Ct);
-        await Wait.UntilAsync(() => again is not null, "Ada's calls");
+        var root = await engine.PersonTellAsync("Beta", "Manager", "run the build", ct: Ct);
+        await Wait.UntilAsync(() => again is not null, "the Manager's calls");
 
         Assert.Contains("task_run", names!);
         Assert.Contains("task_list", names!);
@@ -142,13 +142,13 @@ public class HostTaskToolsTests
         using (Actor.Use(Actor.Window))
             await integrations.DispatchAsync("integrations.approve", new JsonObject { ["id"] = askId, ["always"] = true }, Ct);
         using var store = f.Db.OpenStore();
-        await Wait.UntilAsync(() => store.Deliverable(root.Seq).Any(m => m.Type == MessageTypes.InstructionPrefix + "Beta/Ada" && Payload.Field(m, "text")?.Contains("task build: exit") == true),
-            "Ada woken with the result");
-        var told = store.Deliverable(root.Seq).Last(m => m.Type == MessageTypes.InstructionPrefix + "Beta/Ada");
+        await Wait.UntilAsync(() => store.Deliverable(root.Seq).Any(m => m.Type == MessageTypes.InstructionPrefix + "Beta/Manager" && Payload.Field(m, "text")?.Contains("task build: exit") == true),
+            "the Manager woken with the result");
+        var told = store.Deliverable(root.Seq).Last(m => m.Type == MessageTypes.InstructionPrefix + "Beta/Manager");
         Assert.Contains("task build: exit 0", Payload.Field(told, "text"));
         Assert.Contains("hello", Payload.Field(told, "text"));
         var record = Assert.Single(tasks.Store.Runs(tasks.Store.Task(team, "build")!.Id));
-        Assert.Equal("Beta/Ada", record.RequestedBy);
+        Assert.Equal("Beta/Manager", record.RequestedBy);
         Assert.Equal("always", await tasks.ApprovalStateAsync(tasks.Store.Task(team, "build")!, Ct));
 
         var calls = (JsonArray)(await integrations.DispatchAsync("integrations.calls", null, Ct))!;

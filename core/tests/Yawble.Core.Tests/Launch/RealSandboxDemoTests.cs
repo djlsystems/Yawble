@@ -127,8 +127,8 @@ public class RealSandboxDemoTests
         Assert.True(failed.Count == 0, string.Join("\n", failed));
         foreach (var who in new[] { "payments-refactor/ada", "payments-refactor/ben", "docs-site/cy", "docs-site/dee" })
             Assert.Contains(messages, m => m.Type == MessageTypes.Handback && m.Source == who);
-        // No message crosses teams.
-        foreach (var m in messages.Where(m => m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal) && m.Source != MessageTypes.PersonSource))
+        // No message crosses teams (the person's instructions and the app's own, such as a retro's, come from no team).
+        foreach (var m in messages.Where(m => m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal) && m.Source is not (MessageTypes.PersonSource or MessageTypes.HostSource)))
             Assert.Equal(m.Source.Split('/')[0], m.Type[MessageTypes.InstructionPrefix.Length..].Split('/')[0], StringComparer.OrdinalIgnoreCase);
         Assert.Equal(3, maxLive);
         Assert.True(maxQueued > 0, "nothing ever queued behind the 3 slots");

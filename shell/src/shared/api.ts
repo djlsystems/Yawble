@@ -1,5 +1,7 @@
 // What the renderer may ask for, through the preload bridge (window.yawble): two read-only calls (getInfo,
-// getAvailableBackends), the screens' calls (core methods under UI_METHOD_PREFIXES), core pushes, and two window helpers.
+// getAvailableBackends), the screens' calls (the core methods named in methods.ts), core pushes, and two window helpers.
+import type { CoreArgs, CoreMethod, CoreResult } from './methods';
+
 export interface SandboxInfo {
   sdkVersion: string;
   nativeVersion: string;
@@ -130,8 +132,8 @@ export interface CoreEvent {
 export interface YawbleApi {
   getInfo(): Promise<CoreInfo>;
   getAvailableBackends(): Promise<AvailableBackend[]>;
-  /** A core method of the screens (teams., members., policy., credentials., terminal., ...). */
-  call<T = any>(method: string, params?: Record<string, unknown>): Promise<T>;
+  /** A core method of the screens, by its name in CORE_METHODS (methods.ts): the name picks the params and the answer. */
+  call<M extends CoreMethod>(method: M, ...params: CoreArgs<M>): Promise<CoreResult<M>>;
   /** Core pushes; returns the unsubscribe function. */
   onEvent(listener: (event: CoreEvent) => void): () => void;
   /** Opens (or focuses) the agent's terminal window (a remote view's; the desktop shows terminals in its right pane). */
@@ -162,12 +164,22 @@ export interface YawbleApi {
   setShellSettings?(patch: Partial<ShellSettings>): Promise<ShellSettings>;
   /** Opens a team's documents folder in the system's file manager (desktop window only). */
   openDocuments?(teamId: number): Promise<void>;
+  /**
+   * Opens one of a team's documents with the system's default program for it (desktop window only). A file that would
+   * run as a program or a script is shown in its folder instead: the answer is "shown" then, "opened" otherwise.
+   */
+  openDocument?(teamId: number, path: string): Promise<'opened' | 'shown'>;
 }
 
 /** The Cloud Link's state (core Link/CloudLink.cs, link.status and the link.state push). */
 export interface LinkStatus {
-  state: 'off' | 'pairing' | 'connecting' | 'connected' | 'offline';
+  state: 'off' | 'pairing' | 'confirm' | 'connecting' | 'connected' | 'offline';
   url: string | null;
+  /**
+   * State confirm: the site attached this computer and the core waits for the person's Connect (link.confirm) or Do not
+   * connect (link.cancel) in this window. Who attached it (account: null when the site does not say) and where.
+   */
+  confirm?: { account: string | null; org: string | null; workgroup: string | null; instanceName: string | null } | null;
   /** The cloud site the dialog offers first (https://cloud.yawble.ai/). */
   defaultUrl?: string;
   /** While pairing: the site's pair page with the code filled in, opened in the person's browser. */
@@ -200,6 +212,7 @@ export const Channels = {
   shellSettings: 'shell:settings',
   setShellSettings: 'shell:setSettings',
   openDocuments: 'window:openDocuments',
+  openDocument: 'window:openDocument',
   windowCommand: 'window:command',
   setTheme: 'window:setTheme',
   installUpdate: 'app:installUpdate',
@@ -223,8 +236,15 @@ export interface LogSourceInfo {
   /** Whether its rows carry a level and it offers the Level filter (logs.query level; debug hidden by default). */
   levels?: boolean;
 }
-/** A page of a log (logs.query). total: on the first page only. next: the offset of the next page, null at the end. */
-export interface LogPage { rows: Record<string, string | number | null>[]; total: number | null; asOf: string; next: number | null }
+/**
+ * A page of a log (logs.query). total: how many entries the list has, on the first page, when it was counted; null
+ * otherwise. totalAtLeast: set in place of total for a list too long to count to its end ("10,000+"). next: the offset
+ * of the next page, null at the end. after: where this page ended, sent back with the next page's query (a list newest
+ * first by time); a core that does not page this way gives none.
+ */
+export interface LogPage {
+  rows: Record<string, string | number | null>[]; total: number | null; totalAtLeast?: number | null; asOf: string; next: number | null; after?: string | null;
+}
 /** The teams and members for the filters (logs.who). key: "Team/Name". */
 export interface LogWho { teams: string[]; members: { team: string; name: string; key: string }[] }
 /** What pruning would delete (logs.prunePreview). */
@@ -261,7 +281,8 @@ export interface CompanionClientInfo { name: string; level: CompanionLevel; pair
 export interface CompanionPairing { id: string; name: string; level: CompanionLevel; code: string; expires: string }
 /** A destructive call waiting for the person: `plan` is agent-influenced text, always shown as plain text. */
 /** A companion request waiting for the person. `asked` is when it was made (ISO UTC, like `expires`; an older core leaves it out). */
-export interface CompanionAction { id: string; client: string; tool: string; plan: string; expires: string; asked?: string; state: 'pending' | 'running' }
+/** client "Concierge": the Concierge's own request for approval, made in a chat (team: the team it names, when it names one). */
+export interface CompanionAction { id: string; client: string; tool: string; plan: string; expires: string; asked?: string; state: 'pending' | 'running'; team?: string | null }
 export interface CompanionList { clients: CompanionClientInfo[]; pairings: CompanionPairing[]; actions: CompanionAction[] }
 /** companion.decideAction and companion.actionStatus (a read only): running for an approval just made (the run goes on in the core; companion.changed says when it ends),
  *  else how the request ended (changed: the list moved on, nextId is the new request). */
@@ -325,13 +346,6 @@ export interface UpdateStatus {
  */
 export interface UpdateInfo { allUsers: boolean; admin: boolean; otherUsers: number }
 
-/** The only core methods the renderer may reach through Channels.call (checked again in Electron main). */
-export const UI_METHOD_PREFIXES = ['app.', 'monitor.', 'board.', 'backlog.', 'teams.', 'members.', 'bus.', 'policy.', 'credentials.', 'hostTerminal.', 'terminal.', 'guardrail.', 'agents.', 'agentProfiles.', 'skills.', 'triggers.', 'git.', 'link.', 'concierge.', 'docs.', 'integrations.', 'tasks.', 'ops.', 'companion.', 'code.', 'logs.', 'updates.', 'network.', 'tools.', 'folder.', 'timeline.', 'deliverables.', 'workflows.', 'schemas.', 'roles.', 'goals.'] as const;
-
-export function isUiMethod(method: unknown): method is string {
-  return typeof method === 'string' && UI_METHOD_PREFIXES.some((p) => method.startsWith(p)) && /^[a-zA-Z.]+$/.test(method);
-}
-
 // ---- shapes of the core's answers (Ui/UiRpc.cs) ----
 
 /** One supported agent CLI as installed on this computer right now (core Agents/DetectedCli.cs, agents.detect). */
@@ -387,6 +401,8 @@ export interface TeamSummary {
   id: number; name: string; repoPath: string | null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */
   waiting?: number;
+  /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */
+  scripts?: number;
 }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
@@ -598,10 +614,10 @@ export type ConnectionKind = 'secret' | 'oauth' | 'website' | 'email';
 export interface Connection {
   id: number; name: string; kind: ConnectionKind; fields: ConnectionField[];
   status: 'untested' | 'works' | 'needs_reconnect'; statusReason: string | null; testedAt: string | null; usedBy: string[];
-  /** The host tasks with an environment variable from this Connection; removing it stops them starting. Absent from an older core. */
+  /** The programs agents may run that take a secret from this Connection; removing it stops them starting. Absent from an older core. */
   usedByTasks?: ConnectionTaskUse[];
 }
-/** A host task that binds a Connection: its team and its name. */
+/** A program agents may run that takes a secret from a Connection: its team and its name. */
 export interface ConnectionTaskUse { teamId: number; taskName: string }
 /** A web service added by its URL (integrations.apiList). `signIn` says what to ask for, from the spec's auth; null when the auth is not known yet. */
 export interface ApiRow {
@@ -622,7 +638,7 @@ export interface ApiRow {
   oauth?: { authorizeUrl: string | null; tokenUrl: string | null; openIdConnectUrl?: string | null; neededScopes: string[]; missingScopes: string[] } | null;
   status: string | null; all: boolean; teams: number[]; counts: DiscoverChecklistData['counts'] | null;
 }
-/** integrations.emailList: a mailbox (an email account Connection) that workflows on the teams it is turned on for can read. */
+/** integrations.emailList: a mailbox (an email account Connection) that scripts on the teams it is turned on for can read. */
 export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: unknown; enabledAll: boolean; teamIds: number[] }
 /** integrations.apiPeek { url }: what Add API fills in from one address (nothing is saved). */
 export type ApiPeekResult =
@@ -644,12 +660,21 @@ export interface WatchInfo {
   id: number; teamId: number; name: string; integration: string; args: string[]; keyField: string; eventName: string; intervalSec: number;
   enabled: boolean; nextDueAt: string | null; lastOutcome: string | null; lastReason: string | null;
 }
-/** What an ask about a host task shows the person. */
+/** A secret a program gets, by where it comes from: the Connection's name and field, and the variable it arrives in. Never a value. */
+export interface TaskAskSecret { env: string; connection: string; field: string }
+/** What a request to run a program shows the person: exactly what would run. */
 export interface TaskAskDetail {
   commit: string; program: string; workdir: string; args: string[]; timeout_s: number; env_names: string[]; pin_mode: 'files' | 'commit';
   pinned: string[]; warnings: string[]; standingApproval: boolean;
   /** Each binding as shown ("GH_TOKEN ← Connection 'Name' (field)"): names only, never a value. */
   env_from_connections?: string[];
+  /** Who asks: concierge, manager, member, script or companion (absent: read from the ask's requester key). */
+  asker?: string | null;
+  /** 'request': an agent asked for this program; 'person': the person set it up and an agent asks to run it. */
+  origin?: 'person' | 'request';
+  /** Where it runs: a repository of the team (repo, branch; scripts: its files the command names) or one of the team's folders. */
+  place?: 'repo' | 'folder'; repo?: string | null; branch?: string | null; scripts?: string[];
+  secrets?: TaskAskSecret[];
   changed?: {
     approvedCommit: string; currentCommit: string; diffAvailable: boolean; definitionHashChanged: boolean; filesHashChanged: boolean;
     definition: { field: string; old: string | null; new: string | null }[];
@@ -657,10 +682,11 @@ export interface TaskAskDetail {
     commits?: string | null; stat?: string | null;
   };
 }
-/** A call waiting for the person's approval (integrations.asks). Host-task asks have task = true and a detail. */
+/** A call waiting for the person's approval (integrations.asks). A request to run a program has task = true, a detail, its team's name and who asks. */
 export interface IntegrationAsk {
   id: number; at: string; integration: string; teamId: number; member: string; command: string; reason: string; deliverable: number;
   repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string; detail?: TaskAskDetail | null;
+  team?: string | null; asker?: string | null;
 }
 export interface HostTaskDef {
   name: string; repo: string; program: string; args: string[]; workdir: string; timeoutSeconds: number; envNames: string[]; watch: string[];
@@ -671,11 +697,13 @@ export interface HostTaskDef {
   description?: string;
   /** What to check once it has run, e.g. a health URL. Omitted when empty. */
   checkAfter?: string;
+  /** The full path of the team's folder it runs in, for a program that runs outside every repository. Omitted otherwise. */
+  folder?: string | null;
 }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
 export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
-/** A host task run record (tasks.runs / integrations.taskRuns). */
+/** The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). */
 export interface TaskRun {
   id: number; task: string; teamId: number; state: 'running' | 'done' | 'interrupted' | 'refused'; startedAt: string; endedAt: string | null; commit: string | null;
   headAfter: string | null; definitionHash: string | null; filesHash: string | null; program: string | null; exitCode: number | null; timedOut: boolean;
@@ -686,22 +714,45 @@ export interface HostTaskInfo {
   id: number; def: HostTaskDef; commandLine: string; approval: 'asks' | 'always' | 'always-but-changed'; approvedAt: string | null; approvedCommit: string | null;
   approvedBy: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; problem: string | null;
   runningRunId: number | null; pendingAskId: number | null; lastRun: TaskRun | null; updatedAt: string; updatedBy: string | null;
+  /** Who made the entry: the person by hand, or a request (askedBy: the requester's key; reason: its sentence). */
+  origin?: 'person' | 'request'; askedBy?: string | null; reason?: string | null;
+  /** False while a request's entry waits for the person's first answer. */
+  allowed?: boolean;
 }
 export interface TaskPreview {
   problem: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; commandLineOnly: boolean;
 }
-export interface RunSlots { running: number; limit: number; queued: number }
+/** scripts: how many of the running are a script's run, which holds a slot as an agent's does (older cores omit it). */
+export interface RunSlots { running: number; limit: number; queued: number; scripts?: number }
+/** What holds the run slots, in words: "No agents running", "2 agents running", "2 agents, 1 script running", "1 script running". */
+export function runningWords(running: number, scripts = 0): string {
+  const s = Math.max(0, Math.min(scripts, running));
+  const a = Math.max(0, running - s);
+  const agents = `${a} agent${a === 1 ? '' : 's'}`;
+  const script = `${s} script${s === 1 ? '' : 's'}`;
+  if (a === 0 && s === 0) return 'No agents running';
+  return `${a === 0 ? script : s === 0 ? agents : `${agents}, ${script}`} running`;
+}
 /** folderAsks: folder asks waiting for the person (folder.asks), already counted in needsYou. Older cores omit it. */
 /** newest: the newest question or request waiting for the person, with its team; null or absent when none (or an older core). */
-export interface Overview { slots: RunSlots; teams: TeamSummary[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
+/**
+ * One thing waiting for the person (app.overview's alerts, newest first): a member's open question, an approval, or a
+ * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder. team / teamId: whose it is (null
+ * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
+ */
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
+/** changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly. */
+export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
 /**
- * A folder an agent asked to read or write with request_folder, waiting for the person in Needs you (folder.asks; core:
- * Integrations/FolderAsks.cs; contract: docs/folder-asks.md). member is the member the access is for, askedBy who asked
- * (the member itself, or its Manager), both "Team/Name". path: the resolved absolute path. exists: whether the folder
- * exists now (while pending; the value when it was asked once answered). choices: what the person may answer (empty once
- * answered). grantedAccess: what was granted (approved only). state closed: the member was removed while it waited.
+ * A folder an agent asked to read or write with request_folder, or the Concierge asked for with folder_request, waiting
+ * for the person in Needs you (folder.asks; core: Integrations/FolderAsks.cs; contract: docs/folder-asks.md). member is
+ * the member the access is for ("Team/Name"), askedBy who asked: the member itself or its Manager ("Team/Name"), or
+ * "Concierge". path: the resolved absolute path. exists: whether the folder exists now (while pending; the value when it
+ * was asked once answered). choices: what the person may answer (empty once answered). scopes: whom an approval may
+ * cover (empty once answered; absent from a core that grants the member only). grantedAccess: what was granted (approved
+ * only). state closed: the member was removed while it waited.
  */
 export interface FolderAsk {
   id: number; at: string; teamId: number; team: string; memberId: number; member: string; memberName: string; askedBy: string;
@@ -709,9 +760,23 @@ export interface FolderAsk {
   state: 'pending' | 'approved' | 'denied' | 'closed'; grantedAccess: 'read' | 'readwrite' | null;
   decidedBy: string | null; decidedVia: string | null; decidedAt: string | null; note: string | null; deliverable: number | null;
   choices: FolderAskChoice[];
+  scopes?: FolderAskScope[];
 }
-/** folder.answer {id, choice, note?}'s reply: told is who was told ("Team/Name": the Manager after an approval, the asker after a deny), or null. */
-export interface FolderAnswer { ok: boolean; id: number; choice: FolderAskChoice; path: string; member: string; grantedAccess: 'read' | 'readwrite' | null; told: string | null }
+/**
+ * Whom an approval of a folder ask covers: the ask's member (the default), every member of its team (the team's folder
+ * list, later hires too), or every agent of every team (the global policy).
+ */
+export type FolderAskScope = 'member' | 'team' | 'everywhere';
+/** askedBy of a folder ask the Concierge raised for the person. */
+export const FOLDER_ASK_CONCIERGE = 'Concierge';
+/**
+ * folder.answer {id, choice, note?, scope?}'s reply: told is who was told ("Team/Name": the Manager after an approval, the
+ * asker after a deny), or null; scope is where an approval was written (null for a deny).
+ */
+export interface FolderAnswer {
+  ok: boolean; id: number; choice: FolderAskChoice; path: string; member: string; grantedAccess: 'read' | 'readwrite' | null; told: string | null;
+  scope?: FolderAskScope | null;
+}
 export const FOLDER_ASKS = 'folder.asks';
 export const FOLDER_ANSWER = 'folder.answer';
 /** Pushed when a folder ask is raised or answered: Needs you, the You node and the Monitor refresh. */
@@ -741,6 +806,13 @@ export interface HostProblem { host: string; problem: string | null }
 export interface TeamHost { host: string; addedBy: string; addedVia: string | null; addedAt: string }
 /** policy.teamHosts {teamId} and policy.removeTeamHost {teamId, host}: the team's list, oldest first. */
 export interface TeamHosts { teamId: number; hosts: TeamHost[] }
+/**
+ * One folder on a team's folder list (policy.teamFolders; core: Policy/PolicyStore.cs): a folder outside the members' own
+ * folders that every member of the team may read (read) or read and write (readwrite). addedVia: how it was added (app, cloud).
+ */
+export interface TeamFolder { path: string; access: 'read' | 'readwrite'; addedBy: string; addedVia: string | null; addedAt: string }
+/** policy.teamFolders {teamId}, policy.addTeamFolder {teamId, path, access} and policy.removeTeamFolder {teamId, path}: the team's list, oldest first. */
+export interface TeamFolders { teamId: number; folders: TeamFolder[] }
 /**
  * network.answer's reply: closed lists every ask the answer closed (the team's or everyone's for that host or domain).
  * allowed: what the policy now lists, the host or the domain allow ("*.digicert.com"); a grouped answer lists each, comma separated.
@@ -794,7 +866,7 @@ export interface ToolInstallProgress {
 }
 /** tools.checkAgain { id }: looks for the ask's program again after the person installed it; installs nothing. */
 export function checkToolAgain(api: Pick<YawbleApi, 'call'>, id: number): Promise<ToolInstallResult> {
-  return api.call<ToolInstallResult>('tools.checkAgain', { id });
+  return api.call('tools.checkAgain', { id });
 }
 /** One holder of the heavy-work lease, or one run waiting for it (core: Bus/BusEngine.Lease.cs). since: ISO time. */
 export interface LeaseEntry { team: string; member: string; what: string; since: string; position?: number | null }
@@ -811,7 +883,13 @@ export interface Skill {
 
 /** A team's lessons, the team-scoped skill the Manager's retrospectives keep (team_retros_write). */
 export const TEAM_RETROS = 'team_retros';
-/** A team skill's kept versions, newest first ({ teamId, name } → SkillVersion[]). */
+/** The Concierge's lessons, the global skill its own retrospectives keep (concierge_retros_write). */
+export const CONCIERGE_RETROS = 'concierge_retros';
+/** Settings > Concierge's "Lessons: n, last updated ..." line ({} → TeamLessons; deliverable is always null). */
+export const SKILLS_CONCIERGE_LESSONS = 'skills.conciergeLessons';
+/** The writer of a version the Concierge wrote in a retrospective. */
+export const CONCIERGE_WRITER = 'concierge';
+/** A versioned skill's kept versions, newest first ({ teamId, name } → SkillVersion[]; teamId null: the Concierge's lessons). */
 export const SKILLS_VERSIONS = 'skills.versions';
 /** Brings a version's text back as the current text, a new version by the person ({ id } → Skill). */
 export const SKILLS_RESTORE = 'skills.restore';
@@ -821,17 +899,18 @@ export const TEAMS_LESSONS = 'teams.lessons';
 export const PERSON_WRITER = 'person';
 /** One kept write of a team skill (core: Skills/TeamRetros.cs). */
 export interface SkillVersion {
-  id: number; teamId: number; name: string; version: number; body: string;
+  id: number; teamId: number | null; name: string; version: number; body: string;
   writer: string; deliverable: number | null; restoredFrom: number | null; writtenAt: string;
 }
 /** A team's lessons: how many (list lines), and the last write (version 0 and nulls: none yet). */
 export interface TeamLessons {
   count: number; version: number; updatedAt: string | null; writer: string | null; deliverable: number | null; skillId: number | null;
 }
-/** Who wrote a version, as a person reads it: "you (Settings > Skills)", "the retro of deliverable 12" or the writer's name. */
+/** Who wrote a version, as a person reads it: "you (Settings > Skills)", "the retro of deliverable 12", "the Concierge's retrospective" or the writer's name. */
 export function writerText(v: { writer: string | null; deliverable: number | null; restoredFrom?: number | null }): string {
   if (v.writer === PERSON_WRITER) return v.restoredFrom ? `you (restored version ${v.restoredFrom})` : 'you (Settings > Skills)';
   if (v.deliverable !== null) return `the retro of deliverable ${v.deliverable}`;
+  if (v.writer === CONCIERGE_WRITER) return "the Concierge's retrospective";
   return v.writer ?? 'unknown';
 }
 
@@ -1094,8 +1173,8 @@ export interface AgentCard {
   net?: string; wallTimeout?: string; loosened?: string[]; policyProblems?: string[];
   /** The member has a working copy (clone) on this computer: its card offers the Code browser (teams.agents). */
   hasClone?: boolean;
-  /** 'workflow' for a workflow member (its tile reads workflows.memberGet); absent from an older core: an agent. */
-  kind?: 'agent' | 'workflow';
+  /** 'script' for a script's member (its tile shows the script and its runs); absent from an older core: an agent. */
+  kind?: 'agent' | 'script';
   /** The deliverables the member's current run works on (their numbers), oldest first; [] when not running; absent from an older core. */
   runDeliverables?: number[];
 }
@@ -1151,6 +1230,8 @@ export interface MemberPolicyView {
   loosenApprovedAt: string | null;
   /** The member's team's network allow list (policy.teamHosts has who added each and when). */
   teamHosts?: string[];
+  /** The member's team's folder list (policy.teamFolders has who added each and when). */
+  teamFolders?: { path: string; access: 'read' | 'readwrite' }[];
   effective: {
     readonly: string[]; readwrite: string[]; denied: string[]; allowHosts: string[];
     compute: ComputeValues; clipboard: string; loosened: string[]; notes: string[];
@@ -1180,7 +1261,7 @@ export interface TerminalBanner {
 }
 
 /** A failed run's class (core Bus/Messages.cs FailureClasses); a string for a class this shell does not know. */
-export type RunFailureClass = 'failed' | 'timeout' | 'idle' | 'stopped' | 'credential' | 'start_failed' | 'interrupted' | 'rate' | (string & {});
+export type RunFailureClass = 'failed' | 'timeout' | 'idle' | 'stopped' | 'credential' | 'start_failed' | 'interrupted' | 'rate' | 'not_brought_in' | (string & {});
 
 /**
  * Whether a run (a member's last run, a feed row, a run row) was stopped by the person: failure class "stopped",

@@ -26,6 +26,7 @@ public static class TeamPrompt
         if (skills.Count > 0)
             lines.Add("Other skills you can load with skills_get when they apply: " + string.Join("; ", skills.Select(x => $"{x.Name} ({x.Description})")));
         lines.AddRange(LessonLines(run.Lessons()));
+        lines.AddRange(run.Engine.Scripts?.PromptLines(run.Member) ?? []);
         if (run.Checkout is { } c)
         {
             lines.Add(run.Member.Role == MemberRole.Manager

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi, TeamSummary } from '../../../shared/api';
-import { errorText } from '../api';
+import { callByName, errorText } from '../api';
+import type { CoreMethod } from '../../../shared/methods';
 import { useBusy } from '../busy';
-import { teamState } from '../teamState';
+import { memberCounts, teamState } from '../teamState';
 import { availableWidth, renderedWidth, tileSize } from '../teamTileSize';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
+import AlertMark from './AlertMark.vue';
 import TeamStateChip from './TeamStateChip.vue';
 import TeamMembers from './TeamMembers.vue';
 import TeamDeliverables from './TeamDeliverables.vue';
@@ -18,7 +20,8 @@ import { openDeliverablesPage } from '../deliverables/page';
 // The Teams page: one grid of equally sized tiles (every team, then "New team"), resized together by the grip on any
 // of them (teamTileSize.ts). A tile is the header (name, state, counts), a row of icon buttons, then the recent
 // deliverables, which scroll inside the tile. The tile's buttons: settings, pause/resume, archive, delete (two clicks).
-const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void }>();
+/** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name). */
+const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<number, number> }>();
 const emit = defineEmits<{ open: [teamId: number, panel?: 'deliverables', deliverable?: number]; settings: [team: TeamSummary]; 'new-team': [] }>();
 
 const cards = useBusy();
@@ -28,11 +31,11 @@ const confirmDelete = ref<number | null>(null);
 const showArchived = ref(false);
 const failure = ref<string | null>(null);
 
-function teamAction(method: string, teamId: number, params: Record<string, unknown> = {}) {
+function teamAction(method: CoreMethod, teamId: number, params: Record<string, unknown> = {}) {
   return cards.run('card', async () => {
     failure.value = null;
     try {
-      await props.api.call(method, { teamId, ...params });
+      await callByName(props.api, method, { teamId, ...params });
       confirmDelete.value = null;
     } catch (e) { failure.value = errorText(e); }
     await props.refresh();
@@ -88,8 +91,8 @@ watch(phone, () => void fit());
         <!-- Running: a dotted outline whose dots move clockwise, just inside the edge (the card clips its overflow). -->
         <RunningOutline v-if="teamState(t) === 'running'" :radius="11.5" />
         <button class="card-open" :data-test="`team-open-${t.name}`" @click="emit('open', t.id)">
-          <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><TeamStateChip :team="t" data-test="team-state" /></span>
-          <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :fallback="`${t.members} agents · ${t.running} running · ${t.queued} queued`" />
+          <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><AlertMark :count="teamAlerts?.[t.id] ?? 0" /><TeamStateChip :team="t" data-test="team-state" /></span>
+          <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :fallback="`${memberCounts(t)} · ${t.running} running · ${t.queued} queued`" />
         </button>
         <div class="card-actions" :class="{ normal: confirmDelete !== t.id }" data-test="card-actions">
           <template v-if="confirmDelete !== t.id">
@@ -126,7 +129,7 @@ watch(phone, () => void fit());
         <div class="team-card archived" data-test="archived-team-card">
           <button class="card-open" @click="emit('open', t.id)">
             <strong class="card-name" :title="t.name">{{ t.name }}</strong>
-            <span class="muted small">archived · {{ t.members }} agents</span>
+            <span class="muted small">archived · {{ memberCounts(t) }}</span>
           </button>
           <div class="card-actions" :class="{ normal: confirmDelete !== t.id }" data-test="card-actions">
             <template v-if="confirmDelete !== t.id">

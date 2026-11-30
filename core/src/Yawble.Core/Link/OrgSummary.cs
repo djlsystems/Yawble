@@ -20,9 +20,10 @@ public sealed record OrgAgent(string Member, string Role, string State, bool Las
     bool LastRunStopped = false, string? WaitsFor = null);
 
 /// <summary>A team and its agents; <paramref name="DeliverableExpiryDays"/> is its setting (an open deliverable nobody works expires after it).
-/// <paramref name="WaitingOnYou"/>: how many of its agents have an open needs_decision (TeamSummary.Waiting).</summary>
+/// <paramref name="WaitingOnYou"/>: how many of its agents have an open needs_decision (TeamSummary.Waiting).
+/// <paramref name="Scripts"/>: how many scripts the team has; a script's member is never among <paramref name="Agents"/>.</summary>
 public sealed record OrgTeam(string Name, bool Paused, bool Archived, IReadOnlyList<OrgAgent> Agents,
-    int DeliverableExpiryDays = Bus.BusEngine.DefaultDeliverableExpiryDays, int WaitingOnYou = 0);
+    int DeliverableExpiryDays = Bus.BusEngine.DefaultDeliverableExpiryDays, int WaitingOnYou = 0, int Scripts = 0);
 
 /// <summary>
 /// A deliverable. <paramref name="State"/> is one of <see cref="OrgSummary.DeliverableStates"/>; <paramref name="Item"/> is the
@@ -117,6 +118,8 @@ public static class OrgSummary
             ["paused"] = t.Paused,
             ["archived"] = t.Archived,
             ["deliverableExpiryDays"] = t.DeliverableExpiryDays,
+            // The team's scripts, counted apart: none of them is in agents, running or waiting below.
+            ["scripts"] = t.Scripts,
             ["agents"] = new JsonObject
             {
                 ["total"] = t.Agents.Count,

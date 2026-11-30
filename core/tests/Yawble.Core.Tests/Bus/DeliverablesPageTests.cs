@@ -376,7 +376,7 @@ public class DeliverablesPageTests
     private static readonly HashSet<string> Categories =
         ["agent-working", "waiting-on-you", "stalled", "waiting-for-slot", "waiting-on-teammate", "blocked", "scheduled", "not-started", "idle", "was-done"];
 
-    /// <summary>A started engine with the given run slots; <c>workflow</c> scripts the runner before the engine exists.</summary>
+    /// <summary>A started engine with the given run slots; <c>arrange</c> scripts the runner before the engine exists.</summary>
     private sealed class Live : IAsyncDisposable
     {
         public TempDb Db { get; } = new();
@@ -388,10 +388,10 @@ public class DeliverablesPageTests
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Dictionary<string, long> Teams { get; } = [];
 
-        public static async Task<Live> CreateAsync(int slots, Action<Live> workflow, params string[] teams)
+        public static async Task<Live> CreateAsync(int slots, Action<Live> arrange, params string[] teams)
         {
             var rig = new Live();
-            workflow(rig);
+            arrange(rig);
             rig.Store = rig.Db.OpenStore();
             rig.Engine = new BusEngine(rig.Store, rig.Runner, new BusOptions { MaxConcurrentAgents = () => slots, IdleOffer = false, SafetyPoll = TimeSpan.FromMilliseconds(100) });
             rig.Board = new BoardStore(rig.Db.ConnectionString);

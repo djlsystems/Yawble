@@ -98,6 +98,26 @@ public class TeamCleanupTests
     }
 
     [Fact]
+    public async Task DeletingATeam_SaysItsWaitingAsksAreGone_OnceTheyAre()
+    {
+        using var db = new TempDb();
+        await using var engine = new BusEngine(db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
+        await using var integrations = new IntegrationService(db.ConnectionString, engine);
+        engine.Integrations = integrations;
+        var (alpha, _) = await Seed(engine, db.ConnectionString);
+        Run(db.ConnectionString, $"""
+            INSERT INTO network_asks (at, team_id, member, host, count, last_seen) VALUES ('x', {alpha}, 'Alpha/Ada', 'api.nuget.org', 1, 'x');
+            """);
+        // What a screen that reads on the call finds: the team's asks of every kind, as counted then.
+        var seen = new List<(int Approvals, long Hosts)>();
+        integrations.AsksChanged = () => seen.Add((integrations.PendingCount(alpha), Count(db.ConnectionString, $"SELECT count(*) FROM network_asks WHERE team_id = {alpha}")));
+
+        await engine.DeleteTeamAsync("Alpha", Ct);
+
+        Assert.Equal([(0, 0L)], seen);
+    }
+
+    [Fact]
     public async Task ArchivingATeamKeepsItsIntegrationState()
     {
         using var db = new TempDb();
@@ -124,6 +144,9 @@ public class TeamCleanupTests
         using var db = new TempDb();
         await using var engine = new BusEngine(db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
         await using var integrations = new IntegrationService(db.ConnectionString, engine);
+        // What a screen that reads on the call finds: the asks still waiting, as counted then.
+        var seen = new List<int>();
+        integrations.AsksChanged = () => seen.Add(integrations.PendingCount());
         engine.Integrations = integrations;
         var (alpha, beta) = await Seed(engine, db.ConnectionString);
         var mine = Count(db.ConnectionString, $"SELECT count(*) FROM integration_asks WHERE integration = '{integration}'");
@@ -134,6 +157,7 @@ public class TeamCleanupTests
 
         Assert.Equal(0, Count(db.ConnectionString, $"SELECT count(*) FROM integration_asks WHERE integration = '{integration}'"));
         Assert.Equal(others, Count(db.ConnectionString, $"SELECT count(*) FROM integration_asks"));
+        Assert.Equal([(int)others], seen); // told of once, with its asks gone
         Assert.Equal(mine, Count(db.ConnectionString,
             $"SELECT count(*) FROM integration_calls WHERE integration = '{integration}' AND decision = 'cancelled' AND rule = '{why}'"));
         Assert.Equal(1, Count(db.ConnectionString, $"SELECT count(*) FROM integration_calls WHERE integration = '{integration}' AND team = 'Alpha' AND member = 'Alpha/Ada'"));

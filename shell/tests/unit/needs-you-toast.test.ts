@@ -10,6 +10,8 @@ describe('the needs-you notification', () => {
       .toBe('3 things waiting for you. Newest: a question from payments: Ship the release today?');
     expect(needsYouToast(1, { kind: 'approval', title: 'api:twilio CreateMessage', team: 'Alpha' }))
       .toBe('1 thing waiting for you. Newest: a tool call to approve from Alpha: api:twilio CreateMessage');
+    expect(needsYouToast(1, { kind: 'program', title: 'pwsh.exe -File scripts/deploy.ps1', team: 'Site' }))
+      .toBe('1 thing waiting for you. Newest: a program to run on this computer from Site: pwsh.exe -File scripts/deploy.ps1');
     expect(needsYouToast(2, { kind: 'host', title: 'pypi.org', team: 'web' })).toBe('2 things waiting for you. Newest: a host to allow from web: pypi.org');
     expect(needsYouToast(2, { kind: 'tool', title: 'nodejs-lts', team: 'web' })).toBe('2 things waiting for you. Newest: a tool to install from web: nodejs-lts');
     expect(needsYouToast(2, { kind: 'folder', title: 'C:\\data', team: 'web' })).toBe('2 things waiting for you. Newest: a folder request from web: C:\\data');

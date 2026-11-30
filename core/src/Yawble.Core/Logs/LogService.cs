@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Logs;
 
@@ -9,13 +10,47 @@ namespace Yawble.Core.Logs;
 /// <paramref name="To"/> are ISO times (inclusive, compared as text). <paramref name="AsOf"/>: the time the first page
 /// was read, so later pages are of the same list while new entries arrive. <paramref name="App"/>: only the rows about no
 /// team and no member (the activity log's "app" rows); a source without such rows has none.
+/// <paramref name="After"/>: the "after" a page gave, to read the page that follows it (newest first by time only; then
+/// <paramref name="Offset"/> is only added to the answer's "next").
+/// <paramref name="Part"/>: null the page and its total; <see cref="RowsOnly"/> the page, with a total only when it costs
+/// nothing more (the page is the whole list); <see cref="TotalOnly"/> the total and no rows. A reader that wants the page
+/// at once asks for the two apart.
 /// <paramref name="Level"/> (a source with levels: All activity and the Diagnostics log): null or "default" every level but debug; "all"
 /// every level; "error", "warning", "info" or "debug" that level only.
 /// </summary>
 public sealed record LogQuery(
     string Source, string? Team = null, string? Member = null, string? From = null, string? To = null, string? Text = null,
     IReadOnlyDictionary<string, string>? Filters = null, string? Sort = null, bool Descending = true, int Offset = 0,
-    int Limit = 100, string? AsOf = null, bool App = false, string? Level = null);
+    int Limit = 100, string? AsOf = null, bool App = false, string? Level = null, string? After = null, string? Part = null)
+{
+    public const string RowsOnly = "rows";
+    public const string TotalOnly = "total";
+}
+
+/// <summary>
+/// Where a page of a log read newest first ended: its last row's time and id. As text (the page's "after") it is given
+/// back to read the page that follows.
+/// </summary>
+public sealed record LogCursor(string At, object Id)
+{
+    /// <summary>The cursor a page gave, or null for none; anything else is refused.</summary>
+    public static LogCursor? Parse(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try
+        {
+            if (JsonNode.Parse(text) is JsonArray { Count: 2 } pair && pair[0] is JsonValue at && at.TryGetValue<string>(out var time) && pair[1] is JsonValue id)
+            {
+                if (id.TryGetValue<long>(out var number)) return new LogCursor(time, number);
+                if (id.TryGetValue<string>(out var name)) return new LogCursor(time, name);
+            }
+        }
+        catch (System.Text.Json.JsonException) { }
+        throw new ArgumentException("after is the \"after\" of the page before");
+    }
+
+    public override string ToString() => new JsonArray(At, Id is long number ? JsonValue.Create(number) : JsonValue.Create(Convert.ToString(Id, CultureInfo.InvariantCulture))).ToJsonString();
+}
 
 /// <summary>What pruning a source before a cutoff would delete.</summary>
 public sealed record LogPrunePreview(string Source, string Title, string Cutoff, long Count, string? Oldest, string? Newest, string Loss, long Files);
@@ -32,6 +67,9 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public string DataDir => dataDir;
+
+    /// <summary>Called with each statement <see cref="Query"/> is about to run on the database, for a test to read its plan.</summary>
+    internal Action<SqliteCommand>? BeforeRead { get; set; }
 
     // ------------------------------------------------------------------ the sources
 
@@ -92,33 +130,122 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         var select = string.Join(", ", s.Columns.Select(col => $"{col.Sql} AS \"{col.Key}\""));
         // A source with levels also gives each row's level, after its columns.
         if (s.LevelSql is not null) select += $", {s.LevelSql} AS level";
-        cmd.CommandText = $"SELECT {s.RowId} AS _id, {select} FROM {s.From} WHERE {where} ORDER BY {sort.Sql} {dir}, {s.RowId} {dir} LIMIT @limit OFFSET @offset;";
-        cmd.Parameters.AddWithValue("@limit", limit + 1);
-        cmd.Parameters.AddWithValue("@offset", offset);
+        var head = $"SELECT {s.RowId} AS _id, {select} FROM {s.From} WHERE {where}";
+        var sortIndex = 1 + s.Columns.ToList().IndexOf(sort);
+        var limitParam = cmd.Parameters.AddWithValue("@limit", limit + 1);
         var rows = new JsonArray();
-        var more = false;
-        using (var r = cmd.ExecuteReader())
+        var keys = new List<LogCursor>();
+
+        // Reads the statement's rows onto the page, and each one's sort value and id as the database holds them.
+        void Read()
         {
+            BeforeRead?.Invoke(cmd);
+            using var r = cmd.ExecuteReader();
             while (r.Read())
             {
-                if (rows.Count == limit) { more = true; break; }
                 var row = new JsonObject { ["_id"] = Value(r, 0)?.ToString() };
                 for (var i = 0; i < s.Columns.Count; i++) row[s.Columns[i].Key] = Value(r, i + 1);
                 if (s.LevelSql is not null) row["level"] = Value(r, s.Columns.Count + 1);
                 rows.Add(LogRedaction.Row(row));
+                keys.Add(new LogCursor(Convert.ToString(r.GetValue(sortIndex), CultureInfo.InvariantCulture) ?? "", r.GetValue(0)));
             }
         }
-        long? total = null;
-        if (offset == 0)
+
+        // Newest first by time, the list's own order: a page starts after the last row of the one before (its time and
+        // id, given back as "after"), so no row before it is read again. Any other order, and a later page asked for by
+        // offset alone, skips the rows before it.
+        var newestFirst = q.Descending && sort.Sql == s.Time;
+        var after = newestFirst ? LogCursor.Parse(q.After) : null;
+        if (q.Part == LogQuery.TotalOnly) return Page(rows, null, asOf, null).With(Count(cmd, s, where));
+        if (newestFirst && (after is not null || offset == 0))
         {
-            cmd.CommandText = $"SELECT COUNT(*) FROM {s.From} WHERE {where};";
-            total = (long)cmd.ExecuteScalar()!;
+            if (after is not null)
+            {
+                head += $" AND {s.Time} <= @afterAt AND ({s.Time} < @afterAt OR {s.RowId} < @afterId)";
+                cmd.Parameters.AddWithValue("@afterAt", after.At);
+                cmd.Parameters.AddWithValue("@afterId", after.Id);
+            }
+            var order = $" ORDER BY {s.Time} DESC, {s.RowId} DESC LIMIT @limit;";
+            var from = cmd.Parameters.Add("@spanFrom", SqliteType.Text);
+            var before = cmd.Parameters.Add("@spanBefore", SqliteType.Text);
+            // One stretch of time after another, back from the newest, until the page is full: each statement's rows are
+            // older than the last one's, so together they are the list in order.
+            string? previous = null;
+            foreach (var bound in SpanBounds(s, q, after?.At ?? asOf).Append(null))
+            {
+                cmd.CommandText = head + (bound is null ? "" : $" AND {s.Time} >= @spanFrom") + (previous is null ? "" : $" AND {s.Time} < @spanBefore") + order;
+                from.Value = (object?)bound ?? DBNull.Value;
+                before.Value = (object?)previous ?? DBNull.Value;
+                limitParam.Value = limit + 1 - rows.Count;
+                Read();
+                if (rows.Count > limit) break;
+                previous = bound;
+            }
         }
-        return Page(rows, total, asOf, more ? offset + limit : null);
+        else
+        {
+            cmd.CommandText = head + $" ORDER BY {sort.Sql} {dir}, {s.RowId} {dir} LIMIT @limit OFFSET @offset;";
+            limitParam.Value = limit + 1;
+            cmd.Parameters.AddWithValue("@offset", offset);
+            Read();
+        }
+        var more = rows.Count > limit;
+        if (more) rows.RemoveAt(limit);
+
+        var page = Page(rows, null, asOf, more ? offset + limit : null, more && newestFirst ? keys[limit - 1].ToString() : null);
+        // The first page says how long the list is. A page that is not full is the whole list; a longer one is counted.
+        if (offset == 0 && after is null)
+        {
+            if (!more) page["total"] = (long)rows.Count;
+            else if (q.Part != LogQuery.RowsOnly) page.With(Count(cmd, s, where));
+        }
+        return page;
     }
 
-    private static JsonObject Page(JsonArray rows, long? total, string asOf, int? next) =>
-        new() { ["rows"] = rows, ["total"] = total, ["asOf"] = asOf, ["next"] = next };
+    /// <summary>
+    /// How many entries match, counted up to <see cref="CountCap"/>: past it the answer is "at least that many"
+    /// (AtLeast), so a long log is not read to its end for a number.
+    /// </summary>
+    private (long? Total, long? AtLeast) Count(SqliteCommand cmd, LogSource s, string where)
+    {
+        cmd.CommandText = $"SELECT COUNT(*) FROM (SELECT 1 FROM {s.From} WHERE {where} LIMIT {CountCap + 1});";
+        BeforeRead?.Invoke(cmd);
+        var n = (long)cmd.ExecuteScalar()!;
+        return n > CountCap ? (null, CountCap) : (n, null);
+    }
+
+    /// <summary>The most entries a page's total counts. A list longer than this says "at least this many" (totalAtLeast).</summary>
+    public const int CountCap = 10_000;
+
+    /// <summary>
+    /// How far back from the newest entry each read of a source with <see cref="LogSource.ReadsInSpans"/> reaches, in
+    /// turn: the last day, then the rest of the last week, and so on, then everything older. A stretch with a time bound
+    /// at both ends reaches each table through its time index, so a page of recent entries costs the same however much
+    /// older history the log holds.
+    /// </summary>
+    private static readonly TimeSpan[] Spans = [TimeSpan.FromDays(1), TimeSpan.FromDays(7), TimeSpan.FromDays(30), TimeSpan.FromDays(180)];
+
+    /// <summary>
+    /// The lower time bounds of the stretches a page is read in, newest first, counted back from <paramref name="newest"/>
+    /// (the time the list is as of, the To filter if that is earlier, or the last row of the page before). None for a
+    /// source read in one go, when the person set From (their own lower bound), or when the time does not parse.
+    /// </summary>
+    private static IEnumerable<string?> SpanBounds(LogSource s, LogQuery q, string newest)
+    {
+        if (!s.ReadsInSpans || !string.IsNullOrWhiteSpace(q.From)) return [];
+        if (!string.IsNullOrWhiteSpace(q.To) && string.CompareOrdinal(q.To, newest) < 0) newest = q.To;
+        if (!DateTimeOffset.TryParse(newest, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var at)) return [];
+        return Spans.Select(span => (string?)(at - span).ToString("O", CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    /// A page: its rows; total, the length of the whole list when the page says it (the first page), else null;
+    /// totalAtLeast, set in place of total for a list longer than <see cref="CountCap"/>; asOf, the time the list is of;
+    /// next, the offset of the page that follows, null at the end; after, what to give back as "after" to read that
+    /// page from where this one ended (a list newest first by time), else null.
+    /// </summary>
+    private static JsonObject Page(JsonArray rows, long? total, string asOf, int? next, string? after = null) =>
+        new() { ["rows"] = rows, ["total"] = total, ["totalAtLeast"] = null, ["asOf"] = asOf, ["next"] = next, ["after"] = after };
 
     /// <summary>The WHERE clause for a query, its parameters added to <paramref name="cmd"/>.</summary>
     private static string Where(LogSource s, LogQuery q, string asOf, SqliteCommand cmd, SqliteConnection c)
@@ -186,9 +313,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         else member = null;
         if (string.IsNullOrWhiteSpace(team)) return (null, null, null, null, null);
         long? teamId = null, memberId = null;
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id FROM teams WHERE name = @t COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("@t", team);
+        using var cmd = c.Command("SELECT id FROM teams WHERE name = @t COLLATE NOCASE;", ("@t", team));
         if (cmd.ExecuteScalar() is long t) teamId = t;
         if (name is not null && teamId is not null)
         {
@@ -295,6 +420,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         list.Sort((a, b) => string.CompareOrdinal(a[sortIndex] ?? "", b[sortIndex] ?? ""));
         if (q.Descending) list.Reverse();
         var page = new JsonArray();
+        if (q.Part == LogQuery.TotalOnly) return Page(page, list.Count, asOf, null);
         foreach (var (e, i) in list.Skip(offset).Take(limit).Select((e, i) => (e, i)))
         {
             var row = new JsonObject { ["_id"] = $"{offset + i}" };
@@ -313,10 +439,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     {
         var s = LogSources.Find(LogSources.Activity)!;
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT t.rid, t.at, t.source, t.member, t.event, t.details FROM {s.From} WHERE t.at >= @since AND t.source <> 'Model usage' ORDER BY t.at, t.rid LIMIT @limit;";
-        cmd.Parameters.AddWithValue("@since", since);
-        cmd.Parameters.AddWithValue("@limit", limit);
+        using var cmd = c.Command($"SELECT t.rid, t.at, t.source, t.member, t.event, t.details FROM {s.From} WHERE t.at >= @since AND t.source <> 'Model usage' ORDER BY t.at, t.rid LIMIT @limit;",
+            ("@since", since), ("@limit", limit));
         var list = new List<(string, LogTailEntry)>();
         using var r = cmd.ExecuteReader();
         while (r.Read())
@@ -373,10 +497,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         string? oldest = null, newest = null;
         foreach (var t in p.Tables)
         {
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = $"SELECT COUNT(*), MIN({t.TimeColumn}), MAX({t.TimeColumn}) {(t.FileColumn is null ? "" : $", COUNT({t.FileColumn})")} FROM {t.Table} WHERE {PruneWhere(t)};";
-            cmd.Parameters.AddWithValue("@cutoff", cutoff);
-            cmd.Parameters.AddWithValue("@quietSince", quietSince);
+            using var cmd = c.Command($"SELECT COUNT(*), MIN({t.TimeColumn}), MAX({t.TimeColumn}) {(t.FileColumn is null ? "" : $", COUNT({t.FileColumn})")} FROM {t.Table} WHERE {PruneWhere(t)};",
+                ("@cutoff", cutoff), ("@quietSince", quietSince));
             using var r = cmd.ExecuteReader();
             r.Read();
             count += r.GetInt64(0);
@@ -415,19 +537,13 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         {
             if (t.FileColumn is not null)
             {
-                using var files = c.CreateCommand();
-                files.Transaction = tx;
-                files.CommandText = $"SELECT {t.FileColumn} FROM {t.Table} WHERE {PruneWhere(t)} AND {t.FileColumn} IS NOT NULL;";
-                files.Parameters.AddWithValue("@cutoff", cutoff);
-                files.Parameters.AddWithValue("@quietSince", quietSince);
+                using var files = c.Command(tx, $"SELECT {t.FileColumn} FROM {t.Table} WHERE {PruneWhere(t)} AND {t.FileColumn} IS NOT NULL;",
+                    ("@cutoff", cutoff), ("@quietSince", quietSince));
                 using var r = files.ExecuteReader();
                 while (r.Read()) DeleteFile(r.GetString(0));
             }
-            using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = $"DELETE FROM {t.Table} WHERE rowid IN (SELECT rowid FROM {t.Table} WHERE {PruneWhere(t)} LIMIT {PruneChunk});";
-            cmd.Parameters.AddWithValue("@cutoff", cutoff);
-            cmd.Parameters.AddWithValue("@quietSince", quietSince);
+            using var cmd = c.Command(tx, $"DELETE FROM {t.Table} WHERE rowid IN (SELECT rowid FROM {t.Table} WHERE {PruneWhere(t)} LIMIT {PruneChunk});",
+                ("@cutoff", cutoff), ("@quietSince", quietSince));
             int n;
             do
             {
@@ -466,10 +582,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     private int RetentionDays(string source, int? defaultDays)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT value FROM app_meta WHERE key = @k;";
-        cmd.Parameters.AddWithValue("@k", RetentionPrefix + source);
-        return cmd.ExecuteScalar() is string v && int.TryParse(v, CultureInfo.InvariantCulture, out var days) ? days : defaultDays ?? 0;
+        var stored = c.Scalar("SELECT value FROM app_meta WHERE key = @k;", ("@k", RetentionPrefix + source));
+        return stored is string v && int.TryParse(v, CultureInfo.InvariantCulture, out var days) ? days : defaultDays ?? 0;
     }
 
     /// <summary>Keeps <paramref name="source"/> for <paramref name="days"/> days (0: forever; at least 1 otherwise).</summary>
@@ -479,11 +593,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         if (LogSources.Find(source) is { Prune: null } kept) throw new ArgumentException($"{kept.Title} is kept: {kept.KeptBecause}");
         if (days < 0 || days > 3650) throw new ArgumentException("days is 0 (keep forever) to 3650");
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "INSERT INTO app_meta (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = @v;";
-        cmd.Parameters.AddWithValue("@k", RetentionPrefix + source);
-        cmd.Parameters.AddWithValue("@v", days.ToString(CultureInfo.InvariantCulture));
-        cmd.ExecuteNonQuery();
+        c.Exec("INSERT INTO app_meta (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = @v;",
+            ("@k", RetentionPrefix + source), ("@v", days.ToString(CultureInfo.InvariantCulture)));
     }
 
     /// <summary>The cutoff for keeping <paramref name="days"/> days, as of now.</summary>
@@ -536,10 +647,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         using var tx = c.BeginTransaction();
         foreach (var ids in gone.Chunk(500))
         {
-            using var del = c.CreateCommand();
-            del.Transaction = tx;
-            del.CommandText = $"DELETE FROM transcripts WHERE run_id IN ({string.Join(", ", ids.Select(id => id.ToString(CultureInfo.InvariantCulture)))});";
-            del.ExecuteNonQuery();
+            c.Exec(tx, $"DELETE FROM transcripts WHERE run_id IN ({string.Join(", ", ids.Select(id => id.ToString(CultureInfo.InvariantCulture)))});");
         }
         tx.Commit();
         return gone.Count;
@@ -584,4 +692,15 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     }
 
     private static string Escape(string text) => text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+}
+
+/// <summary>Sets a page's count.</summary>
+file static class PageCount
+{
+    public static JsonObject With(this JsonObject page, (long? Total, long? AtLeast) count)
+    {
+        page["total"] = count.Total;
+        page["totalAtLeast"] = count.AtLeast;
+        return page;
+    }
 }

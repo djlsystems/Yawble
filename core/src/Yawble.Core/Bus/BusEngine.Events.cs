@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Triggers;
+using Yawble.Core.Scripts;
 
 namespace Yawble.Core.Bus;
 
@@ -20,14 +21,14 @@ public sealed partial class BusEngine
         WithGate(() =>
         {
             var now = _store.Clock.GetUtcNow();
-            var team = _store.Teams().FirstOrDefault(t => t.Id == teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}");
+            var team = _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}");
             Publish(new NewMessage(EventPrefix + name, JsonSerializer.Serialize(new { team = team.Name, @event = name, item }), source));
             var fired = 0;
             foreach (var row in _store.Triggers(teamId).Where(t => t.Enabled && t.Schedule.Kind == TriggerKinds.Event && t.EventName is { } p
                          && Yawble.Core.Integrations.CliRules.Matches(p, name)))
             {
                 var what = $"Event {name}:\n{Describe(item)}";
-                var fire = Fire(row, now, what, Workflows.Running.WorkflowPayloads.EventItem(name, item));
+                var fire = Fire(row, now, what, ScriptPayloads.EventItem(name, item));
                 _store.RecordTriggerOutcome(row.Id, fire.Outcome == "fired" ? now : null, null, fire.Outcome, fire.Reason, fire.Seq, row.MissedCount);
                 if (fire.Outcome == "fired") fired++;
             }

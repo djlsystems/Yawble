@@ -14,6 +14,10 @@ namespace Yawble.Core.Ipc;
 /// time. Two things stay in order: the calls on one terminal channel (<see cref="LaneOf"/>) run one after the other
 /// as they were sent, and pushed events keep their publish order. At most <see cref="MaxInFlight"/> requests of a
 /// connection run at once: the next one is not read until one of them is answered.
+///
+/// A terminal channel's output is pushed to a connection only while the connection follows the channel: from its
+/// terminal.attach (followed before the attach is answered, so nothing printed after the replay is missed) until its
+/// terminal.detach, which the server answers itself, or until the connection ends.
 /// </summary>
 public sealed class IpcServer : IAsyncDisposable
 {
@@ -45,6 +49,9 @@ public sealed class IpcServer : IAsyncDisposable
     /// effect in the order they were sent, so each waits for the one before it; calls of different channels, and all
     /// other calls, do not wait for each other.
     /// </summary>
+    /// <summary>The call with which a connection stops following a terminal channel's output: {channel}.</summary>
+    public const string DetachMethod = "terminal.detach";
+
     internal static string? LaneOf(string method, JsonObject? parameters) =>
         method.StartsWith("terminal.", StringComparison.Ordinal) && parameters?["channel"] is JsonValue v && v.TryGetValue<string>(out var channel)
             ? channel
@@ -109,6 +116,11 @@ public sealed class IpcServer : IAsyncDisposable
         var writeLock = new SemaphoreSlim(1, 1);
         var inFlight = new SemaphoreSlim(MaxInFlight, MaxInFlight);
         var lanes = new Dictionary<string, Task>(StringComparer.Ordinal); // each terminal channel's newest call
+        var followed = new HashSet<string>(StringComparer.Ordinal); // the terminal channels this connection attached to
+        bool Follows(string channel)
+        {
+            lock (followed) return followed.Contains(channel);
+        }
         var authenticated = false;
         IDisposable? subscription = null;
         IDisposable? hostSubscription = null;
@@ -141,8 +153,23 @@ public sealed class IpcServer : IAsyncDisposable
                         : Error(id, "unauthorized", "the first request must be auth with this launch's token");
                     await SendAsync(stream, writeLock, response).ConfigureAwait(false);
                     if (!authenticated) return;
-                    subscription = _events?.Subscribe(message => SendAsync(stream, writeLock, message));
+                    subscription = _events?.Subscribe(message => SendAsync(stream, writeLock, message), Follows);
                     continue;
+                }
+
+                if (method == DetachMethod)
+                {
+                    if (LaneOf(method, parameters) is { } left)
+                    {
+                        lock (followed) followed.Remove(left);
+                    }
+                    await SendAsync(stream, writeLock, Ok(id, new JsonObject { ["ok"] = true })).ConfigureAwait(false);
+                    continue;
+                }
+                // Followed here, before the attach runs: output printed after the replay is read is already on its way.
+                if (method == "terminal.attach" && LaneOf(method, parameters) is { } attached)
+                {
+                    lock (followed) followed.Add(attached);
                 }
 
                 if (method == "hostBridge.hello" && _websites is not null)
@@ -175,7 +202,7 @@ public sealed class IpcServer : IAsyncDisposable
                     // the window closed a sign-in: the check runs in the background (its reply comes back on this very connection), so return at once
                     if (bridge is null)
                         response = Error(id, "forbidden", "not the bridge");
-                    else if (parameters?["connectionId"] is JsonValue cv && Ui.UiRpc.WholeNumber(cv, out var signedInId))
+                    else if (parameters?["connectionId"] is JsonValue cv && RpcArgs.WholeNumber(cv, out var signedInId))
                     {
                         _signedIn?.Invoke(signedInId);
                         response = Ok(id, new JsonObject { ["ok"] = true });

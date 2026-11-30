@@ -1,19 +1,23 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { companionHome, removeCompanionHomes } from './companion-home';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
-// The first-run journey: with no config files, a person connects a
-// Claude subscription and an Anthropic API key, signs in to Grok, adds an xAI key, flips both switches, creates
-// two teams (one mixing Claude Code and Grok), changes one agent's policy, opens its terminal during a run and
-// sees live output with the effective-policy banner, closes and reopens the window and gets the replay.
+// The first-run journey: with no config files, a person opens Settings > Agents and sees the agent CLIs found on this
+// computer, with their versions and sign-in state; signs in to Grok in their own terminal and sees the app pick it
+// up; runs Claude Code's Test; creates two teams (one mixing Claude Code and Grok); changes one agent's policy and
+// sees its effective policy; sets the global run limit; gives the Manager work and watches a member's terminal live,
+// leaves it and comes back to the replay from the start of the run; stops the member and types into an interactive
+// session in its terminal window.
 //
-// Credentials are the real credential service, here its 0600 file fallback in the test's own
-// data folder. The host panes run the CLIs the app detects (first on PATH), which here are STUB claude and grok
-// workflows in a temp folder put first on PATH: the stub `claude setup-token` prints a made-up token, the stub
-// `grok login` writes a made-up session into GROK_HOME. Runs use the core's fake-pty runner
-// (YAWBLE_RUNNER=fake-pty). Every credential below is a made-up string; no real CLI or credential is used or read.
+// Nothing real is read or used. The CLIs the app detects (first on PATH) are STUB claude and grok scripts in a temp
+// folder: each answers --version, and the stub `grok login` writes a made-up session. HOME is a scratch folder in the
+// test's install folder, holding a made-up Claude Code sign-in file, so the sign-in checks never see the person's own.
+// Runs use the core's fake-pty runner (YAWBLE_RUNNER=fake-pty), and the credential service keeps anything it stores
+// in its owner-only file in the test's own data folder (YAWBLE_CREDENTIAL_STORE=file). Every credential is a made-up
+// string.
 const shellDir = path.resolve(__dirname, '..', '..');
 const shots = process.env.YAWBLE_E2E_SHOTS ?? path.join(shellDir, 'test-results', 'first-run');
 
@@ -35,24 +39,29 @@ async function expectSaved(page: Page, okSel: string, errSel: string, text?: str
   if (text) await expect(ok).toContainText(text);
 }
 
-/** A folder of stub claude and grok "installed on the host" (put first on PATH, where the detector looks first). */
+/**
+ * A folder of stub claude and grok "installed on the host" (put first on PATH, where the detector looks first). They are
+ * Node.js scripts, which the detector follows to Node.js and asks for their version as it does a CLI installed with npm.
+ */
 function stubClis(root: string): string {
   const stubs: Record<string, string> = {
     claude: [
-      '#!/bin/sh',
-      '[ "$1" = "setup-token" ] || { echo "stub claude: only setup-token" >&2; exit 2; }',
-      'echo "STUB claude setup-token (e2e): no browser, no Anthropic account"',
-      'echo "Your OAuth token (valid for one year):"',
-      'echo "fake-oauth-token-e2e-0001"',
-      'echo "Store this token securely."',
+      '#!/usr/bin/env node',
+      "if (process.argv.includes('--version')) { console.log('2.1.30 (Claude Code)'); process.exit(0); }",
+      "console.error('stub claude (e2e): answers --version only'); process.exit(2);",
     ].join('\n'),
     grok: [
-      '#!/bin/sh',
-      '[ "$1" = "login" ] || exit 0',
-      'echo "STUB grok login (e2e): GROK_HOME=$GROK_HOME"',
-      'exp=$(( $(date +%s) + 21600 ))',
-      'printf \'{"https://auth.x.ai::00000000-0000-0000-0000-000000000000":{"access_token":"fake-grok-session-e2e-0001","refresh_token":"fake-refresh-e2e","auth_mode":"oauth","expires_at":%s}}\' "$exp" > "$GROK_HOME/auth.json"',
-      'echo "Signed in to Grok."',
+      '#!/usr/bin/env node',
+      "const fs = require('node:fs'); const path = require('node:path');",
+      "if (process.argv.includes('--version')) { console.log('grok 0.1.200 (stub e2e)'); process.exit(0); }",
+      "if (process.argv[2] === 'login') {",
+      "  const dir = process.env.GROK_HOME || path.join(process.env.HOME, '.grok');",
+      "  fs.mkdirSync(dir, { recursive: true });",
+      "  const expires = Math.floor(Date.now() / 1000) + 21600;",
+      "  fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ 'https://auth.x.ai::00000000-0000-0000-0000-000000000000': { access_token: 'fake-grok-session-e2e-0001', refresh_token: 'fake-refresh-e2e', auth_mode: 'oauth', expires_at: expires } }));",
+      "  console.log('Signed in to Grok.'); process.exit(0);",
+      "}",
+      "console.error('stub grok (e2e): answers --version and login only'); process.exit(2);",
     ].join('\n'),
   };
   const dir = path.join(root, 'host-clis');
@@ -99,8 +108,8 @@ async function terminalFor(_app: ElectronApplication, main: Page, agent: string)
   return term;
 }
 
-test('first run: credentials, two teams, one agent\'s policy, a live terminal and its replay', async () => {
-  test.skip(process.platform === 'win32', 'the stub claude and grok are shell scripts');
+test('first run: Settings > Agents, two teams, one agent\'s policy, a live terminal and its replay', async () => {
+  test.skip(process.platform === 'win32', 'the stub claude and grok are scripts started by their #! line');
   test.setTimeout(180_000);
   mkdirSync(shots, { recursive: true });
   const root = mkdtempSync(path.join(os.tmpdir(), 'yawble-e2e5-'));
@@ -110,12 +119,18 @@ test('first run: credentials, two teams, one agent\'s policy, a live terminal an
   const install = mkdtempSync(path.join(os.tmpdir(), 'yawble-e2e5-install-'));
   const clis = stubClis(install);
   const realCheck = installProbe(install);
+  // The scratch HOME: Claude Code's sign-in file holds a made-up session; Grok has none until its stub login writes one.
+  const home = path.join(install, 'home');
+  mkdirSync(path.join(home, '.claude'), { recursive: true });
+  writeFileSync(path.join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fake-claude-session-e2e-0001' } }));
   const extra = process.env.YAWBLE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
+  // Variables that would point a CLI's sign-in or the app's config outside the scratch HOME are left out.
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
+    !['CLAUDE_CONFIG_DIR', 'GROK_HOME', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'].includes(k)));
   const app = await electron.launch({
     args: [...extra, shellDir],
-    env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: dataDir, YAWBLE_INSTALL_DIR: install, PATH: `${clis}${path.delimiter}${process.env.PATH}`, YAWBLE_RUNNER: 'fake-pty', YAWBLE_CREDENTIAL_STORE: 'file', YAWBLE_FAKE_RUN_TICKS: '0',
-      // The real check probes the person's home (~/.ssh, ~/.claude, ~/.grok); point it at a scratch one, never a real login.
-      ...(realCheck ? { HOME: path.join(install, 'home') } : {}) } as Record<string, string>,
+    env: { ...inherited, ...companionHome(), YAWBLE_DATA_DIR: dataDir, YAWBLE_INSTALL_DIR: install, PATH: `${clis}${path.delimiter}${process.env.PATH}`, YAWBLE_RUNNER: 'fake-pty', YAWBLE_CREDENTIAL_STORE: 'file', YAWBLE_FAKE_RUN_TICKS: '0',
+      HOME: home } as Record<string, string>,
   });
   try {
     const main = await app.firstWindow();
@@ -126,99 +141,103 @@ test('first run: credentials, two teams, one agent\'s policy, a live terminal an
     await expect(main.locator('[data-test=no-teams]')).toBeVisible();
     await shot(main, '01-first-start');
 
-    // ---- Agents: a live agents.detect against this computer's real PATH (found or not depends on the machine).
+    // ---- Settings > Agents: both stubs are found with the version they print. Claude Code is signed in (its sign-in
+    // file is in the scratch HOME); Grok is not, and its tile and its terminal say how to sign in.
     await main.locator('[data-test=settings-gear]').click();
     await main.locator('[data-test=open-agents]').click();
-    for (const cli of ['claude', 'grok']) {
-      const row = main.locator(`[data-test=agent-cli-${cli}]`);
-      await expect(row.locator('[data-test=cli-found]')).toHaveText(/^(Found|Not found)$/, { timeout: 30_000 });
-      if ((await row.locator('[data-test=cli-found]').textContent()) === 'Found') await expect(row.locator(`[data-test=test-${cli}]`)).toBeVisible();
-      else await expect(row.locator('[data-test=cli-install-help]')).toContainText('https://');
+    const claudeTile = main.locator('[data-test=agent-cli-claude]');
+    const grokTile = main.locator('[data-test=agent-cli-grok]');
+    await expect(claudeTile.locator('[data-test=cli-found]')).toHaveText('Found', { timeout: 30_000 });
+    await expect(claudeTile.locator('[data-test=cli-path]')).toHaveText(path.join(clis, 'claude'));
+    await expect(claudeTile.locator('[data-test=cli-version]')).toHaveText('2.1.30');
+    await expect(claudeTile.locator('[data-test=cli-signin]')).toHaveAttribute('data-status', 'signed-in');
+    await expect(claudeTile.locator('[data-test=cli-signin]')).toContainText(path.join(home, '.claude', '.credentials.json'));
+    await expect(claudeTile.locator('[data-test=cli-problems]')).toHaveCount(0);
+    await expect(grokTile.locator('[data-test=cli-found]')).toHaveText('Found');
+    await expect(grokTile.locator('[data-test=cli-path]')).toHaveText(path.join(clis, 'grok'));
+    await expect(grokTile.locator('[data-test=cli-version]')).toHaveText('0.1.200');
+    await expect(grokTile.locator('[data-test=cli-signin]')).toHaveAttribute('data-status', 'not-signed-in');
+    await expect(grokTile.locator('[data-test=cli-signin]')).toContainText(`${path.join(home, '.grok', 'auth.json')} is missing`);
+    await expect(grokTile.locator('[data-test=cli-problems]')).toHaveCount(0);
+    await shot(main, '02-agents-detected');
+
+    // Grok's Terminal opens in the terminal pane, which says Grok is not signed in.
+    await grokTile.locator('[data-test=terminal-grok]').click();
+    const pane = main.locator('[data-test=terminal-pane]');
+    await expect(pane.locator('[data-test=terminal-pane-title]')).toHaveText('Terminal · Grok Build (xAI) · global policy');
+    await expect(pane.locator('[data-test=terminal-pane-signin]')).toContainText('Not signed in: run grok in your own terminal and sign in');
+    await shot(main, '03-grok-terminal-not-signed-in');
+
+    // The person signs in to Grok in their own terminal (the stub grok writes a made-up session into the scratch HOME):
+    // the pane's notice goes away by itself, and Detect again shows the tile signed in.
+    execFileSync(path.join(clis, 'grok'), ['login'], { env: { PATH: process.env.PATH ?? '', HOME: home } });
+    await expect(pane.locator('[data-test=terminal-pane-signin]')).toHaveCount(0, { timeout: 15_000 });
+    await main.locator('[data-test=terminal-pane-close]').click();
+    await main.locator('[data-test=agents-redetect]').click();
+    await expect(grokTile.locator('[data-test=cli-signin]')).toHaveAttribute('data-status', 'signed-in', { timeout: 30_000 });
+    await expect(grokTile.locator('[data-test=cli-signin]')).toContainText(path.join(home, '.grok', 'auth.json'));
+
+    // Claude Code's Test: the pane shows the exact command line and the run starting in the sandbox with the detected
+    // version. By default the install folder holds none of the launcher's folders (bin/, roles/), so the sandbox
+    // refuses to start it and says which are missing. With the opt-in probe installed (see installProbe) they exist,
+    // and the session starts in the sandbox and ends (the stub answers nothing but --version).
+    await claudeTile.locator('[data-test=test-claude]').click();
+    await expect(pane.locator('[data-test=terminal-pane-title]')).toHaveText('Test · Claude Code · global policy');
+    await expect(pane).toContainText(`${path.join(clis, 'claude')} --strict-mcp-config`);
+    await expect(pane).toContainText(`claude test: starting ${path.join(clis, 'claude')} 2.1.30 in the sandbox (global policy)`);
+    if (!realCheck) {
+      await expect(pane).toContainText('the session did not start', { timeout: 30_000 });
+      await expect(pane).toContainText(`granted path(s) missing on the host`);
+      await expect(pane).toContainText(path.join(install, 'bin'));
+    } else {
+      await expect(pane).toContainText('interactive session in the sandbox', { timeout: 60_000 });
+      await expect(pane).toContainText('sandbox ended', { timeout: 60_000 });
     }
-    await shot(main, '01b-agents-detected');
+    await shot(main, '04-claude-test');
+    await main.locator('[data-test=terminal-pane-close]').click();
+    await expect(main.locator('[data-test=terminal-pane-title]')).toHaveCount(0);
+    // No made-up sign-in value is ever shown.
+    await expect(main.locator('body')).not.toContainText('fake-claude-session-e2e-0001');
+    await expect(main.locator('body')).not.toContainText('fake-grok-session-e2e-0001');
     await main.locator('[data-test=nav-teams]').click();
 
-    // ---- Settings → Model credentials
-    await main.locator('[data-test=open-credentials]').click();
-    // No Secret Service on the test host: the owner-only file fallback, with its one-time warning.
-    await expect(main.locator('[data-test=cred-storage-warning]')).toContainText('only your account can read');
-    await expect(main.locator('[data-test=cred-fake-note]')).toHaveCount(0);
-    await main.locator('[data-test=connect-claude]').click();
-    await expect(main.locator('[data-test=claude-section] [data-test=terminal-mirror]')).toContainText('fake-oauth-token-e2e-0001');
-    await shot(main, '02a-claude-setup-token-host-pane');
-    await main.locator('[data-test=setup-token-input]').fill('fake-oauth-token-e2e-0001');
-    await main.locator('[data-test=save-setup-token]').click();
-    await expect(main.locator('[data-test=claude-sub-status]')).toContainText('Connected');
-    await expect(main.locator('[data-test=claude-sub-status]')).toContainText('expires');
-    await main.locator('[data-test=anthropic-key-input]').fill('fake-anthropic-key-e2e-0001');
-    await main.locator('[data-test=save-anthropic-key]').click();
-    await expect(main.locator('[data-test=anthropic-key-status]')).toContainText('Saved');
-
-    await main.locator('[data-test=grok-sign-in]').click();
-    await expect(main.locator('[data-test=grok-section] [data-test=terminal-mirror]')).toContainText('Signed in to Grok.');
-    await expect(main.locator('[data-test=grok-login-status]')).toContainText('Signed in');
-    await expect(main.locator('[data-test=grok-login-status]')).toContainText('last refresh');
-    await main.locator('[data-test=xai-key-input]').fill('fake-xai-key-e2e-0001');
-    await main.locator('[data-test=save-xai-key]').click();
-    await expect(main.locator('[data-test=xai-key-status]')).toContainText('Saved');
-
-    // Flip both switches, and back again for Claude.
-    await main.locator('[data-test=claude-mode-apiKey]').check();
-    await expect(main.locator('[data-test=claude-mode]')).toContainText('the API key');
-    await main.locator('[data-test=grok-mode-apiKey]').check();
-    await expect(main.locator('[data-test=grok-mode]')).toContainText('the xAI API key');
-    await shot(main, '02-credentials-both-switched-to-api-keys');
-    await main.locator('[data-test=claude-mode-subscription]').check();
-    await expect(main.locator('[data-test=claude-mode]')).toContainText('the subscription');
-    await main.locator('[data-test=grok-mode-login]').check();
-    await expect(main.locator('[data-test=grok-mode]')).toContainText('your Grok login');
-    await shot(main, '03-credentials-subscription-and-grok-login');
-    // The pane is gone once the token is saved; no value ever comes back from the core.
-    await expect(main.locator('body')).not.toContainText('fake-oauth-token-e2e-0001');
-    await expect(main.locator('body')).not.toContainText('fake-anthropic-key-e2e-0001');
-    await expect(main.locator('body')).not.toContainText('fake-xai-key-e2e-0001');
-    // They reached the real credential service: the owner-only file and the host Grok home, never the database.
-    const credFile = path.join(dataDir, 'credentials', 'credentials.json');
-    expect(statSync(credFile).mode & 0o777).toBe(0o600);
-    const stored = readFileSync(credFile, 'utf8');
-    for (const v of ['fake-oauth-token-e2e-0001', 'fake-anthropic-key-e2e-0001', 'fake-xai-key-e2e-0001']) expect(stored).toContain(v);
-    expect(readFileSync(path.join(root, 'grok-home', 'auth.json'), 'utf8')).toContain('fake-grok-session-e2e-0001');
-    expect(readFileSync(path.join(dataDir, 'yawble.db')).includes('fake-oauth-token-e2e-0001')).toBe(false);
-    await main.locator('[data-test=modal-close]').click();
-
-    // ---- Two teams: one all Claude Code, one mixed
+    // ---- Two teams: one all Claude Code, one mixed. A member's name is its job and a first name; the app keeps it as
+    // one word ("Developer Ben" is DeveloperBen).
     await main.locator('[data-test=new-team]').first().click();
     await main.locator('[data-test=team-name]').fill('docs-site');
     await main.locator('[data-test=team-repo]').fill(path.join(root, 'repos', 'docs-site'));
-    await main.locator('[data-test=member-name-0]').fill('Cleo');
+    await main.locator('[data-test=add-member-row]').click();
+    await main.locator('[data-test=member-name-0]').fill('Writer Cleo');
     await main.locator('[data-test=create-team]').click();
-    await expect(main.locator('[data-test=team-title]')).toContainText('Team docs-site · 2 agents');
+    await expect(main.locator('[data-test=team-title]')).toHaveText(/^Team docs-site.* · 2 agents · /);
 
     await main.locator('[data-test=new-team]').first().click();
     await main.locator('[data-test=team-name]').fill('payments');
     await main.locator('[data-test=team-repo]').fill(path.join(root, 'repos', 'payments'));
-    await main.locator('[data-test=member-name-0]').fill('Ada');
     await main.locator('[data-test=add-member-row]').click();
-    await main.locator('[data-test=member-name-1]').fill('Ben');
+    await main.locator('[data-test=member-name-0]').fill('Developer Ada');
+    await main.locator('[data-test=add-member-row]').click();
+    await main.locator('[data-test=member-name-1]').fill('Developer Ben');
     await main.locator('[data-test=member-cli-1]').selectOption('grok');
-    await shot(main, '04-new-mixed-team');
+    await shot(main, '05-new-mixed-team');
     await main.locator('[data-test=create-team]').click();
-    await expect(main.locator('[data-test=team-title]')).toContainText('Team payments · 3 agents');
-    await expect(main.locator('[data-test=agent-Ben] [data-test=agent-cli]')).toHaveText('grok');
-    await expect(main.locator('[data-test=agent-Ada] [data-test=agent-cli]')).toHaveText('claude');
+    await expect(main.locator('[data-test=team-title]')).toHaveText(/^Team payments.* · 3 agents · /);
+    await expect(main.locator('[data-test=agent-DeveloperBen] [data-test=agent-cli]')).toHaveText('grok/default');
+    await expect(main.locator('[data-test=agent-DeveloperAda] [data-test=agent-cli]')).toHaveText('claude/default');
     await expect(main.locator('[data-test=team-item]')).toHaveCount(2);
 
-    // Add and remove an agent.
-    // The New member tile, last in the member grid, opens the add form.
+    // Add and remove an agent. The New member tile, last in the member grid, opens the add form; Remove asks first.
     await main.locator('[data-test=member-card-new]').click();
-    await main.locator('[data-test=add-agent-name]').fill('Temp');
+    await main.locator('[data-test=add-agent-name]').fill('Tester Kit');
     await main.locator('[data-test=add-agent]').click();
-    await expect(main.locator('[data-test=agent-Temp]')).toBeVisible();
-    await memberAction(main, 'Temp', 'remove-agent');
-    await expect(main.locator('[data-test=agent-Temp]')).toHaveCount(0);
+    await expect(main.locator('[data-test=agent-TesterKit]')).toBeVisible();
+    await memberAction(main, 'TesterKit', 'remove-agent');
+    await expect(main.locator('[data-test=confirm-message]')).toHaveText('Remove TesterKit from payments? Its queued instructions are dropped.');
+    await main.locator('[data-test=confirm-ok]').click();
+    await expect(main.locator('[data-test=agent-TesterKit]')).toHaveCount(0);
 
     // ---- Change one agent's policy: Ben (Grok) gets a 15-minute timeout, and a confirmed loosening.
-    await memberAction(main, 'Ben', 'open-settings');
+    await memberAction(main, 'DeveloperBen', 'open-settings');
     await main.locator('[data-test=tab-policy]').click();
     // The tighten-only override table is under Advanced (collapsed while the member has no override).
     await main.locator('[data-test=policy-advanced-toggle]').click();
@@ -238,29 +257,32 @@ test('first run: credentials, two teams, one agent\'s policy, a live terminal an
     await main.locator('[data-test=preview-loosen]').click();
     await expect(main.locator('[data-test=loosen-preview-item]')).toHaveText(['network.allowHosts + registry.npmjs.org']);
     await main.locator('[data-test=confirm-loosen]').scrollIntoViewIfNeeded();
-    await shot(main, '05-agent-policy-loosen-preview');
+    await shot(main, '06-agent-policy-loosen-preview');
     await main.locator('[data-test=confirm-loosen]').click();
     await expect(main.locator('[data-test=loosen-current]')).toContainText('registry.npmjs.org');
     await expect(main.locator('[data-test=effective-network-allowHosts]')).toHaveText('registry.npmjs.org');
     await main.locator('[data-test=policy-table]').scrollIntoViewIfNeeded();
-    await shot(main, '06-agent-policy-saved');
+    await shot(main, '07-agent-policy-saved');
     await main.locator('[data-test=modal-close]').click();
-    await expect(main.locator('[data-test=agent-Ben] [data-test=agent-timeout]')).toHaveText('15 min');
-    await expect(main.locator('[data-test=agent-Ben] [data-test=loosened-chip]')).toHaveCount(0); // no marker on the pane
-    await expect(main.locator('[data-test=agent-Ada] [data-test=agent-timeout]')).toHaveText('2 h');
+    // The change is Ben's alone: Ada's Policy tab still shows the inherited timeout and no added host.
+    await memberAction(main, 'DeveloperAda', 'open-settings');
+    await main.locator('[data-test=tab-policy]').click();
+    await expect(main.locator('[data-test=effective-compute-wallTimeoutSec]')).toHaveText('7200');
+    await expect(main.locator('[data-test=effective-network-allowHosts]')).not.toContainText('registry.npmjs.org');
+    await main.locator('[data-test=modal-close]').click();
 
-    // ---- The agent's settings, Guardrails tab, through Electron main's method
-    // allow-list to the core. By default this e2e installs no yawble-guardcheck probe (and runs no real sandbox), so the core
-    // answers why the check is off and Run is disabled. With YAWBLE_E2E_GUARDCHECK_DIR (see installProbe) the window
+    // ---- Ben's effective policy, on his settings' Guardrails tab, through Electron main's method allow-list to the
+    // core. By default this e2e installs no yawble-guardcheck probe (and runs no real sandbox), so the core answers
+    // why the check is off and Run is disabled. With YAWBLE_E2E_GUARDCHECK_DIR (see installProbe) the window
     // runs the real check in the sandbox and it must pass. The check itself is covered by RealSandboxGuardrailTests.
-    await memberAction(main, 'Ben', 'open-settings');
+    await memberAction(main, 'DeveloperBen', 'open-settings');
     await main.locator('[data-test=tab-guardrails]').click();
     await expect(main.locator('[data-test=tab-guardrails]')).toHaveClass(/on/);
-    await expect(main.locator('[data-test=guardrail-panel]')).toContainText("Ben's effective policy");
+    await expect(main.locator('[data-test=guardrail-panel]')).toContainText("DeveloperBen's effective policy");
     if (!realCheck) {
       await expect(main.locator('[data-test=guardrail-unavailable]')).toContainText(/the sandbox launcher is off|the probe is not installed/);
       await expect(main.locator('[data-test=guardrail-run]')).toBeDisabled();
-      await shot(main, '06b-agent-guardrail-check-unavailable');
+      await shot(main, '08-agent-guardrail-check-unavailable');
     } else {
       await expect(main.locator('[data-test=guardrail-none]')).toBeVisible();
       await main.locator('[data-test=guardrail-run]').click();
@@ -269,7 +291,7 @@ test('first run: credentials, two teams, one agent\'s policy, a live terminal an
       if (verdict !== 'PASSED') throw new Error(`the guardrail check ${verdict}:\n${await main.locator('[data-test=guardrail-panel]').innerText()}`);
       await expect(main.locator('[data-test=guardrail-summary]')).toContainText('0 unexpected');
       await expect(main.locator('[data-test=guardrail-result-gateway\\.connect-allowed-host]')).toContainText('ALLOWED');
-      await shot(main, '06b-agent-guardrail-check-real-sandbox');
+      await shot(main, '08-agent-guardrail-check-real-sandbox');
     }
     await main.locator('[data-test=modal-close]').click();
 
@@ -279,46 +301,48 @@ test('first run: credentials, two teams, one agent\'s policy, a live terminal an
     await main.locator('[data-test=global-maxConcurrentAgents]').fill('3');
     await main.locator('[data-test=save-global]').click();
     await expectSaved(main, '[data-test=global-saved]', '[data-test=global-error]');
-    await shot(main, '07-global-policy');
+    await shot(main, '09-global-policy');
     await main.locator('[data-test=nav-teams]').click();
     await expect(main.locator('[data-test=slots]')).toContainText('/ 3 in use');
+    await main.locator('[data-test=team-item]', { hasText: 'payments' }).click();
+    await expect(main.locator('[data-test=team-title]')).toHaveText(/^Team payments/);
 
     // ---- A run: tell the Manager; it splits the work to Ada and Ben, who run until stopped.
     await main.locator('[data-test=tell-text]').fill('Add a refunds endpoint and its test');
     await main.locator('[data-test=tell-send]').click();
-    await expect(main.locator('[data-test=agent-Ben] [data-test=agent-state]')).toContainText('Running', { timeout: 30_000 });
-    await expect(main.locator('[data-test=slots]')).toContainText('in use');
-    await shot(main, '08-team-running');
+    await expect(main.locator('[data-test=agent-DeveloperBen] [data-test=agent-face-state]')).toHaveText('Running', { timeout: 30_000 });
+    await expect(main.locator('[data-test=agent-DeveloperAda] [data-test=agent-face-state]')).toHaveText('Running');
+    await expect(main.locator('[data-test=slots]')).toHaveText('Run slots: 2 / 3 in use · 0 queued');
+    await shot(main, '10-team-running');
 
-    // ---- Ben's terminal during the run, in its pane: just the live output (no bar, no Policy).
-    let term = await terminalFor(app, main, 'Ben');
-    await expect(term.locator('[data-test=agent-name]')).toContainText('Ben');
-    await expect(term.locator('[data-test=banner]')).toHaveCount(0);
+    // ---- Ben's terminal during the run, in his pane: the live output of his run.
+    let term = await terminalFor(app, main, 'DeveloperBen');
+    await expect(term.locator('[data-test=agent-name]')).toHaveText('Developer Ben');
     const mirror = term.locator('[data-test=terminal-mirror]');
     await expect(mirror).toContainText('$ grok -p (batch of 1');
     await expect(mirror).toContainText('● step 2');
     await expect(mirror).toContainText('● step 4'); // still growing: live
-    await shot(main, '09-terminal-live');
+    await shot(main, '11-terminal-live');
     const before = (await mirror.textContent()) ?? '';
     await term.locator('[data-test=member-view-activity]').click();
 
-    // ---- Reopen: the replay comes back (everything shown before, from the start of the run), then live again.
-    // The pane is off its terminal (closed, so the reopen below attaches again from the start of the run).
+    // ---- Back to the terminal: the replay comes back (everything shown before, from the start of the run), then live
+    // again. On the Activity tab the pane's terminal is closed, so going back attaches again from the start of the run.
     await expect(term.locator('[data-test=member-terminal]')).toHaveCount(0);
-    term = await terminalFor(app, main, 'Ben');
+    term = await terminalFor(app, main, 'DeveloperBen');
     const mirror2 = term.locator('[data-test=terminal-mirror]');
     await expect(mirror2).toContainText('$ grok -p (batch of 1');
     await expect.poll(async () => ((await mirror2.textContent()) ?? '').startsWith(before)).toBe(true);
     const stepsBefore = (before.match(/● step \d+/g) ?? []).length;
     await expect.poll(async () => (((await mirror2.textContent()) ?? '').match(/● step \d+/g) ?? []).length).toBeGreaterThan(stepsBefore + 1);
-    await shot(main, '10-terminal-reopened-replay');
+    await shot(main, '12-terminal-reopened-replay');
 
     // ---- Stop, then an interactive session (the fake-pty runner's) in Ben's terminal window: the pane never takes input.
-    await memberAction(main, 'Ben', 'stop');
+    await memberAction(main, 'DeveloperBen', 'stop');
     await expect(mirror2).toContainText('stopped by the person');
     await expect(term.locator('[data-test=agent-state]')).toContainText('stopped: by the person');
     const opened = app.waitForEvent('window');
-    await memberAction(main, 'Ben', 'open-interactive-cli');
+    await memberAction(main, 'DeveloperBen', 'open-interactive-cli');
     const win = await opened;
     await win.locator('[data-test=open-interactive]').click();
     await expect(win.locator('[data-test=terminal-state]')).toContainText('input on');
@@ -328,13 +352,13 @@ test('first run: credentials, two teams, one agent\'s policy, a live terminal an
     await expect(win.locator('[data-test=terminal-mirror]')).toContainText('you said "hello"');
     // The pane mirrors the session, read only.
     await expect(mirror2).toContainText('you said "hello"');
-    await shot(win, '11-terminal-interactive');
+    await shot(win, '13-terminal-interactive');
     await win.locator('[data-test=terminal-stop]').click();
     await win.close();
     await term.locator('[data-test=member-view-report]').click();
 
-    await expect(main.locator('[data-test=agent-Ben] [data-test=agent-state]')).toContainText('stopped: by the person');
-    await shot(main, '12-team-after-stop');
+    await expect(main.locator('[data-test=agent-DeveloperBen] [data-test=agent-state]')).toContainText('stopped: by the person');
+    await shot(main, '14-team-after-stop');
   } finally {
     await app.close();
     removeCompanionHomes();

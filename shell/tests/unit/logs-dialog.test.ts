@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -350,7 +351,7 @@ describe('LogsDialog: the Member filter on a member, a team or the app', () => {
   it('TheApp_NarrowsTheSourceValues_AndClearingItWidensThemAgain', async () => {
     const { api, calls } = fakeApi();
     // The app's own rows: no Runs and no team; the fake core answers app:true with only those.
-    const inner = api.call;
+    const inner = asLoose(api.call);
     api.call = (async (method: string, params?: Record<string, unknown>) => {
       if (method === 'logs.values' && params?.app) { calls.push({ method, params }); return (params.column === 'source' ? ['Audit'] : []) as any; }
       return inner(method, params);
@@ -384,7 +385,7 @@ describe('LogsDialog: the Member filter on a member, a team or the app', () => {
   it('PickingATeamOrClearFilters_AfterApp_WidensTheSourceValuesAgain', async () => {
     // The other two ways app goes away.
     const { api, calls } = fakeApi();
-    const inner = api.call;
+    const inner = asLoose(api.call);
     api.call = (async (method: string, params?: Record<string, unknown>) => {
       if (method === 'logs.values' && params?.app) { calls.push({ method, params }); return (params.column === 'source' ? ['Audit'] : []) as any; }
       return inner(method, params);
@@ -467,5 +468,91 @@ describe('the window process diagnostic log', () => {
       err.mockRestore();
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// A core that pages by "after" and counts apart from the page: logs.query part "rows" gives the page with no total for a
+// list longer than it, part "total" gives the count, and each page says where it ended.
+describe('LogsDialog paging and counting', () => {
+  /** entries: the list's length. counted: what part "total" answers. hang: a page from this offset on never arrives. */
+  function pagingApi(entries: number, counted: { total: number | null; totalAtLeast?: number | null } | 'fails', hang = Infinity) {
+    const calls: { method: string; params: any }[] = [];
+    const { api } = fakeApi();
+    const inner = asLoose(api.call);
+    api.call = (async (method: string, params?: Record<string, any>) => {
+      if (method !== 'logs.query') return inner(method, params);
+      calls.push({ method, params });
+      if (params?.part === 'total') {
+        if (counted === 'fails') throw new Error('no count');
+        return { rows: [], asOf: params.asOf, next: null, ...counted };
+      }
+      const offset = (params?.offset as number) ?? 0;
+      if (offset >= hang) return new Promise(() => {});
+      const n = Math.min(100, entries - offset);
+      const more = offset + n < entries;
+      return { rows: rowsOf(n, offset), total: more ? null : (offset === 0 ? n : null), totalAtLeast: null, asOf: '2026-11-13T12:00:00Z', next: more ? offset + n : null, after: more ? `["at",${offset + n - 1}]` : null };
+    }) as YawbleApi['call'];
+    return { api, calls };
+  }
+  const params = (calls: { method: string; params: any }[]) => calls.map((c) => c.params);
+
+  it('AsksForThePageAlone_ThenForItsCount_AsOfTheSamePage', async () => {
+    const { api, calls } = pagingApi(250, { total: 250 });
+    const w = mount(LogsDialog, { props: { api }, attachTo: document.body });
+    await flushPromises();
+    expect(params(calls)[0]).toMatchObject({ source: 'activity', offset: 0, part: 'rows' });
+    const counts = params(calls).filter((p) => p.part === 'total');
+    expect(counts).toHaveLength(1);
+    expect(counts[0]).toMatchObject({ source: 'activity', offset: 0, asOf: '2026-11-13T12:00:00Z', sort: 'at', descending: true });
+    expect(w.get('[data-test=logs-count]').text()).toBe('250 entries');
+    w.unmount();
+  });
+
+  it('ReadsEachLaterPageFromWhereTheLastOneEnded', async () => {
+    const { api, calls } = pagingApi(250, { total: 250 });
+    const w = mount(LogsDialog, { props: { api }, attachTo: document.body });
+    await flushPromises();
+    while (w.find('[data-test=logs-more]').exists()) { await w.find('[data-test=logs-more]').trigger('click'); await flushPromises(); }
+    expect(w.findAll('[data-test=logs-row]')).toHaveLength(250);
+    const pages = params(calls).filter((p) => p.part !== 'total');
+    expect(pages.map((p) => [p.offset, p.after])).toEqual([[0, undefined], [100, '["at",99]'], [200, '["at",199]']]);
+    // Another order starts again from the first page, with no "after".
+    await w.get('[data-test=logs-sort-event]').trigger('click');
+    await flushPromises();
+    expect(params(calls).filter((p) => p.sort === 'event')[0]).toMatchObject({ offset: 0, after: undefined });
+    w.unmount();
+  });
+
+  it('AListTooLongToCount_SaysAtLeastHowMany_AndItsLengthOnceItsEndIsShown', async () => {
+    const hanging = pagingApi(250, { total: null, totalAtLeast: 10000 }, 200);
+    const w = mount(LogsDialog, { props: { api: hanging.api }, attachTo: document.body });
+    await flushPromises();
+    expect(w.findAll('[data-test=logs-row]')).toHaveLength(200);
+    expect(w.get('[data-test=logs-count]').text()).toBe(`${(10000).toLocaleString()}+ entries, 200 shown`);
+    w.unmount();
+
+    const whole = pagingApi(250, { total: null, totalAtLeast: 10000 });
+    const w2 = mount(LogsDialog, { props: { api: whole.api }, attachTo: document.body });
+    await flushPromises();
+    expect(w2.findAll('[data-test=logs-row]')).toHaveLength(250);
+    expect(w2.get('[data-test=logs-count]').text()).toBe('250 entries');
+    w2.unmount();
+  });
+
+  it('AShortList_IsNotCountedApart_AndACountThatFailsLeavesTheEntries', async () => {
+    const short = pagingApi(3, { total: 999 });
+    const w = mount(LogsDialog, { props: { api: short.api }, attachTo: document.body });
+    await flushPromises();
+    expect(params(short.calls).filter((p) => p.part === 'total')).toHaveLength(0);
+    expect(w.get('[data-test=logs-count]').text()).toBe('3 entries');
+    w.unmount();
+
+    const failing = pagingApi(250, 'fails', 100);
+    const w2 = mount(LogsDialog, { props: { api: failing.api }, attachTo: document.body });
+    await flushPromises();
+    expect(w2.findAll('[data-test=logs-row]')).toHaveLength(100);
+    expect(w2.find('[data-test=logs-error]').exists()).toBe(false);
+    expect(w2.get('[data-test=logs-count]').text()).toBe('');
+    w2.unmount();
   });
 });

@@ -6,7 +6,8 @@ import { COMPANION_LEVEL_TEXT, levelsUpTo } from '../../src/renderer/src/compani
 import CompanionAsks from '../../src/renderer/src/components/CompanionAsks.vue';
 import CompanionPanel from '../../src/renderer/src/components/CompanionPanel.vue';
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
-import { isUiMethod, type CoreEvent, type YawbleApi } from '../../src/shared/api';
+import { type CoreEvent, type YawbleApi } from '../../src/shared/api';
+import { isUiMethod } from '../../src/shared/methods';
 
 // A fake API only: no core, no network. Each method answers from `answers`; anything else fails the call.
 function fakeApi(answers: Record<string, (params: any) => unknown>, extra: Partial<YawbleApi> = {}) {
@@ -97,7 +98,24 @@ describe('CompanionAsks', () => {
     const outcome = w.get('[data-test=companion-outcome]');
     expect(outcome.attributes('data-state')).toBe('done');
     expect(outcome.text()).toContain('Merged <script>x</script>');
-    expect(outcome.element.querySelector('workflow')).toBeNull();
+    expect(outcome.element.querySelector('script')).toBeNull();
+    w.unmount();
+  });
+
+  it('TheConciergesOwnRequest_IsNamedAsTheConcierges_WithItsTeam_AndApproveOrDontApprove', async () => {
+    const { api, calls } = fakeApi({
+      'companion.list': () => list({ actions: [{ ...action('Merge pull request #3'), id: 'c1', client: 'Concierge', tool: 'git_pr_merge', team: 'DJL Websites System' }] }),
+      'companion.decideAction': () => ({ id: 'c1', state: 'denied', plan: 'Merge pull request #3', result: null, nextId: null }),
+    });
+    const w = mount(CompanionAsks, { props: { api, pollMs: 60_000 } });
+    await flushPromises();
+    const card = w.get('[data-test=companion-action]');
+    expect(card.get('h3').text()).toContain('The Concierge asks to run git_pr_merge for DJL Websites System');
+    expect(card.findAll('.buttons button').map((b) => b.text())).toEqual(['Approve', "Don't approve"]);
+    await card.get('[data-test=companion-deny]').trigger('click');
+    await flushPromises();
+    expect(calls.find(c => c.method === 'companion.decideAction')?.params).toEqual({ id: 'c1', approve: false });
+    expect(w.get('[data-test=companion-outcome]').text()).toContain('Not approved. Nothing ran.');
     w.unmount();
   });
 

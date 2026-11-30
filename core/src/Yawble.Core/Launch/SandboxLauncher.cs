@@ -5,6 +5,7 @@ using Yawble.Core.Agents;
 using Yawble.Core.Bus;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Policy;
+using Yawble.Core.Storage;
 using PolicyMember = Yawble.Core.Policy.MemberRef;
 
 namespace Yawble.Core.Launch;
@@ -191,20 +192,19 @@ public sealed class SqliteMemberDirectory(string connectionString, Agents.Profil
 
     public IReadOnlyList<PolicyMember> All() => Query("").Select(m => new PolicyMember(m.Team, m.Name)).ToList();
 
-    private List<LaunchMember> Query(string where, params (string, object)[] args)
+    private List<LaunchMember> Query(string where, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT m.id, t.name, m.name, m.cli, t.env, s.model, t.allow_localhost FROM members m JOIN teams t ON t.id = m.team_id LEFT JOIN member_settings s ON s.member_id = m.id {where} ORDER BY m.id;";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        using var cmd = c.Command($"SELECT m.id, t.name, m.name, m.cli, t.env, s.model, t.allow_localhost FROM members m JOIN teams t ON t.id = m.team_id LEFT JOIN member_settings s ON s.member_id = m.id {where} ORDER BY m.id;",
+            args);
         using var r = cmd.ExecuteReader();
         var list = new List<LaunchMember>();
         while (r.Read())
         {
             // members.cli is a built-in's id or a custom agent's name: the custom one brings its argv changes and default model.
             var agent = Agents.Profiles.AgentResolvers.Resolve(_agents, r.GetString(3));
-            list.Add(new LaunchMember(r.GetInt64(0), r.GetString(1), r.GetString(2), agent.Cli, Teams.TeamEnvVault.Read(envVault, r.IsDBNull(4) ? null : r.GetString(4)).Values,
-                r.IsDBNull(5) ? null : r.GetString(5), agent.RecordedAgent, agent.Argv, agent.Custom ? agent.DefaultModel : null,
+            list.Add(new LaunchMember(r.GetInt64(0), r.GetString(1), r.GetString(2), agent.Cli, Teams.TeamEnvVault.Read(envVault, r.StringOrNull(4)).Values,
+                r.StringOrNull(5), agent.RecordedAgent, agent.Argv, agent.Custom ? agent.DefaultModel : null,
                 AllowLocalhost: !r.IsDBNull(6) && r.GetInt64(6) != 0));
         }
         return list;
@@ -527,7 +527,7 @@ public sealed class SandboxLauncher(
         if (request.Bus is { } busRun && probe is null) busRun.IdleClock = activity;
         var runNumber = request.Bus?.RunId ?? LocalRunNumbers.Next();
         // The token outlives the wall-clock limit by a grace, and is revoked anyway when the gateway is disposed.
-        var tokenLifetime = TimeSpan.FromSeconds(policy.Compute.WallTimeoutSec) + TimeSpan.FromMinutes(5);
+        var tokenLifetime = (probe is { OwnWallClock: true } ? probe.MaxWall : TimeSpan.FromSeconds(policy.Compute.WallTimeoutSec)) + TimeSpan.FromMinutes(5);
         IRunGateway gateway;
         try
         {
@@ -587,20 +587,14 @@ public sealed class SandboxLauncher(
                     {
                         var placeholder = codexHostAuth is null ? null : new Credentials.CodexHostSession(codexHostAuth, () => null).PlaceholderAuthJson(token)
                             ?? throw new InvalidOperationException("Codex's sign-in on this computer could not be read: run 'codex login' in your own terminal");
-                        var file = AgentPresets.CodexAuthFile(layout);
-                        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                        File.WriteAllText(file, placeholder ?? "{}");
+                        Ops.HostWrites.WriteAllText(layout.Workspace, AgentPresets.CodexAuthFile(layout), placeholder ?? "{}");
                     }
                     // Codex: a copy of the person's sign-in in the member's own Codex home (copied back if refreshed).
                     if (probe is null && layout.CliInstall.SignInCopies.Count > 0)
-                        signInCopy = await SignInCopy.PrepareAsync(layout, _clock, null, ct);
+                        signInCopy = await SignInCopy.PrepareAsync(layout, _clock, log is null ? null : line => log($"{runKey}: {line}"), ct);
                     // Antigravity: the person's sign-in where agy reads it when the OS store is denied (the member's own home).
                     if (antigravitySignIn is not null)
-                    {
-                        var file = AgentPresets.AntigravityTokenFile(layout);
-                        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                        File.WriteAllText(file, antigravitySignIn);
-                    }
+                        Ops.HostWrites.WriteAllText(layout.Workspace, AgentPresets.AntigravityTokenFile(layout), antigravitySignIn);
                     var submitted = compiled.Request;
                     if (probe is not null)
                     {
@@ -651,9 +645,15 @@ public sealed class SandboxLauncher(
                     // An interactive session waits on the person, not on progress calls: no idle watchdog for it. A probe
                     // makes no progress calls and is bounded by its own wall clock instead.
                     var idle = kind == RunKind.Headless && probe is null ? compiled.Compute.IdleTimeoutSec : 0;
-                    var wall = probe is null
-                        ? compiled.Compute.WallTimeoutSec
-                        : Math.Min(compiled.Compute.WallTimeoutSec, (int)Math.Ceiling(probe.MaxWall.TotalSeconds));
+                    var probeWall = probe is null ? 0 : (int)Math.Min(int.MaxValue, Math.Ceiling(probe.MaxWall.TotalSeconds));
+                    var wall = probe is null ? compiled.Compute.WallTimeoutSec
+                        : probe.OwnWallClock ? probeWall
+                        : Math.Min(compiled.Compute.WallTimeoutSec, probeWall);
+                    if (probe?.Output is { } sink)
+                    {
+                        output.Data += sink;
+                        errors!.Data += sink;
+                    }
                     // A headless agent run ends once the CLI's final answer is out, even if a leftover process keeps the CLI
                     // waiting (FinalAnswer). Not for a probe (its script is not a CLI) nor an interactive session.
                     var answer = kind == RunKind.Headless && probe is null && FinalAnswer.Detects(member.Cli) ? new FinalAnswer(member.Cli, _clock) : null;
@@ -748,9 +748,15 @@ public static class LocalRunNumbers
     public static long Next() => Interlocked.Decrement(ref s_last);
 }
 
-/// <summary>The member's three folders and the seeded config. Owner-only on Unix.</summary>
+/// <summary>
+/// The member's three folders and the seeded config. Owner-only on Unix. An agent writes the member's home, so every
+/// seed is written through <see cref="Ops.HostWrites"/>: no link an earlier run left there is followed.
+/// </summary>
 public static class RunFolders
 {
+    /// <summary>A file a CLI keeps there is merged with its seed up to this size; a larger one is replaced by the seed.</summary>
+    public const long MaxMergedBytes = 16 * 1024 * 1024;
+
     public static void Prepare(RunLayout layout, IReadOnlyList<SeedFile> seeds)
     {
         foreach (var dir in layout.ImplicitReadwrite) CreateOwnerOnly(dir);
@@ -762,27 +768,29 @@ public static class RunFolders
             foreach (var sub in new[] { "Local", "Roaming" }) CreateOwnerOnly(Path.Combine(layout.Workspace, "AppData", sub));
         foreach (var seed in seeds)
         {
-            CreateOwnerOnly(Path.GetDirectoryName(seed.Path)!);
-            File.WriteAllText(seed.Path, MergeJsonSeed(seed));
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(seed.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            Ops.HostWrites.CreateDirectory(layout.Workspace, Path.GetDirectoryName(seed.Path)!);
+            Ops.HostWrites.WriteAllText(layout.Workspace, seed.Path, MergeJsonSeed(seed, layout.Workspace));
         }
     }
 
     /// <summary>
     /// A JSON seed is merged into what the CLI already wrote there (Claude keeps its own state in .claude.json),
-    /// with the seed's keys winning; anything else is written as is.
+    /// with the seed's keys winning; anything else is written as is. What is there is read only when it is a plain
+    /// file below <paramref name="root"/>: a link there could name any file of the person's, whose content would then
+    /// land in the member's home, so it is not read and the seed alone is written.
     /// </summary>
-    public static string MergeJsonSeed(SeedFile seed)
+    public static string MergeJsonSeed(SeedFile seed, string root)
     {
-        if (!seed.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || !File.Exists(seed.Path)) return seed.Content;
+        if (!seed.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return seed.Content;
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(seed.Path)) is not JsonObject existing || JsonNode.Parse(seed.Content) is not JsonObject wanted)
+            if (Ops.HostWrites.Read(root, seed.Path, MaxMergedBytes) is not { } kept) return seed.Content;
+            if (JsonNode.Parse(kept) is not JsonObject existing || JsonNode.Parse(seed.Content) is not JsonObject wanted)
                 return seed.Content;
             Merge(existing, wanted);
             return existing.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
         }
-        catch (System.Text.Json.JsonException)
+        catch (Exception e) when (e is System.Text.Json.JsonException or Ops.HostWriteRefusedException)
         {
             return seed.Content;
         }

@@ -13,21 +13,21 @@ const checking = ref(false);
 const error = ref<string | null>(null);
 
 async function load() {
-  try { status.value = await props.api.call<UpdateStatus>('updates.status'); }
+  try { status.value = await props.api.call('updates.status'); }
   catch (e) { error.value = errorText(e); return false; }
 }
 
 async function check() {
   checking.value = true;
   error.value = null;
-  try { status.value = await props.api.call<UpdateStatus>('updates.check'); }
+  try { status.value = await props.api.call('updates.check'); }
   catch (e) { error.value = errorText(e); }
   finally { checking.value = false; }
 }
 
 async function setAuto(on: boolean) {
   error.value = null;
-  try { status.value = await props.api.call<UpdateStatus>('updates.setAuto', { on }); }
+  try { status.value = await props.api.call('updates.setAuto', { on }); }
   catch (e) { error.value = errorText(e); }
 }
 

@@ -397,7 +397,7 @@ public class HostTaskEnvBindingTests
         using (Actor.Use(Actor.CloudViewer("remote")))
         {
             var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.preview", Preview(id.ToString()), Ct));
-            Assert.Contains("only be defined or changed on the computer", e.Message);
+            Assert.Contains("only be set or changed on the computer", e.Message);
             Assert.DoesNotContain("Secret Corp Deploy Key", e.Message);
         }
     }

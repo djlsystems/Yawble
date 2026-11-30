@@ -18,16 +18,22 @@ public sealed record TaskPreview(string? ProgramResolved, string? Commit, PinSet
 public sealed record TaskEvaluation(HostTask Task, TaskRepoInfo Repo, RepoGit Git, string Commit, string ProgramResolved, string? ProgramRelative, string Workdir,
     string DefinitionJson, string DefinitionHash, PinSet Pins, string FilesHash, string WorkdirPath)
 {
+    /// <summary>True when it runs in a repository: the base branch and clean checkout rule applies. False: it runs in a folder of the team outside every repository.</summary>
+    public bool InRepo { get; init; } = true;
+
     public bool Covers(ApprovalRow? a) =>
         a is not null && a.DefinitionHash == DefinitionHash
         && (Task.Def.PinMode == PinModes.Commit ? a.CommitSha == Commit : a.FilesHash == FilesHash);
 }
 
 /// <summary>
-/// Host tasks, the core: the person's named programs, run on this computer on the base branch of the
-/// person's own checkout, only when it is clean, and only under an approval tied to what will execute. The agent side
-/// (<see cref="RequestAsync"/>) names a task and gives a reason; it can supply nothing else. Results reach the agent as a
-/// wake-up through <c>wake</c>. This class has no UI and no tool surface: <see cref="HostTaskRpc"/> wires those.
+/// Host tasks, the core: the programs a team may have run on this computer, outside any sandbox, only under the
+/// person's approval tied to what will execute. An entry is set up by the person, or made by a request of the Concierge
+/// or the team's Manager (<see cref="RequestProgramAsync"/>: a program, its arguments, where, and why), which allows
+/// nothing until the person answers it. An agent, a script or the Concierge asks for an entry to run by its name
+/// (<see cref="RequestAsync"/>) and can supply nothing else. A program that runs in a repository runs on the base
+/// branch of the person's own checkout, only when it is clean. Results reach the asker as a wake-up through
+/// <c>wake</c>. This class has no UI and no tool surface: <see cref="HostTaskRpc"/> wires those.
 /// </summary>
 public sealed class HostTaskService
 {
@@ -38,6 +44,9 @@ public sealed class HostTaskService
     internal TimeSpan SecondLength { get; set; } = TimeSpan.FromSeconds(1);
 
     public const int DeclineCooldownMinutes = 10, MaxAsksPerTeamPerHour = 5, KeepLogsPerTask = 20;
+
+    /// <summary>The note of an ask closed because what would run changed while it waited: a fresh ask of the same requester replaces it.</summary>
+    public const string ReplacedNote = "stale: the code or the definition changed while the request waited";
 
     private readonly HostTaskStore _store;
     private readonly HostGit _git;
@@ -75,6 +84,24 @@ public sealed class HostTaskService
 
     public HostTaskStore Store => _store;
 
+    /// <summary>Where the app keeps the az.cmd it puts first on a program's PATH (<see cref="TaskProcess.PutUtf8AzureCliFirst"/>). Null: none.</summary>
+    public string? ShimDir { get; set; }
+
+    /// <summary>The names of a team's repositories ("main" first). Null: only "main".</summary>
+    public Func<long, IReadOnlyList<string>>? RepoNamesOf { get; set; }
+
+    /// <summary>
+    /// A team's folders outside its repositories where a program may be run: its documents folder and the folders on its
+    /// list (the team's settings). Null: none.
+    /// </summary>
+    public Func<long, IReadOnlyList<string>>? TeamFoldersOf { get; set; }
+
+    /// <summary>
+    /// Whether a Cloud Link viewer may define a program this computer runs (host terminals are allowed for the Cloud
+    /// Link). Null or false: a program an agent asked for is allowed the first time on the computer itself.
+    /// </summary>
+    public Func<bool>? CloudMayDefine { get; set; }
+
     /// <summary>The Connections bindings are checked against and read from (null: none on this host).</summary>
     public Connections.ConnectionService? Connections => _connections;
 
@@ -82,7 +109,11 @@ public sealed class HostTaskService
     public long LogCapBytes { get; set; } = 50L * 1024 * 1024;
 
     /// <summary>On app start: a run left 'running' means the app died; the job object killed its process.</summary>
-    public int Recover() => _store.MarkInterrupted();
+    public int Recover()
+    {
+        _store.DeleteUnansweredLeftOver();
+        return _store.MarkInterrupted();
+    }
 
     private static Actor Who => Actor.Current ?? Actor.Window;
 
@@ -102,9 +133,8 @@ public sealed class HostTaskService
         def = HostTaskRules.ValidateBindings(def, _connections);
         var (eval, refusal) = await EvaluateAsync(new HostTask(0, teamId, def, "", null), strict: false, ct);
         if (refusal is not null) throw new ArgumentException(refusal.Message);
-        if (def.PinMode == PinModes.Files && eval!.Pins.CommandLineOnly && !def.CommandLineOnly)
-            throw new ArgumentException("nothing but the command line can be pinned for this task (no script, no package files, and the watch list is empty); "
-                + "add watch paths, use pin mode 'commit', or confirm that only the command line is pinned");
+        // Nothing but the command line to pin (no script, no package files, no extra files): the entry says so itself.
+        if (def.PinMode == PinModes.Files && eval!.Pins.CommandLineOnly) def = def with { CommandLineOnly = true };
         return _store.Save(teamId, def, Who.User);
     }
 
@@ -132,7 +162,11 @@ public sealed class HostTaskService
     /// <c>task_run(name, reason)</c>: refused (a precondition, said in terms of what the person must fix), already waiting, asked, or
     /// started on a standing approval. Returns at once; the outcome of a run arrives as a wake-up.
     /// </summary>
-    public async Task<TaskRequestResult> RequestAsync(long teamId, string name, string reason, string member, long deliverable, long causationSeq, CancellationToken ct = default)
+    /// <param name="mayAsk">False for an asker that may not put a request before the person (a member that is not the
+    /// Manager): the entry runs when "always" covers it, and is refused otherwise.</param>
+    /// <param name="askerKind">Who asks, for the request's card: "manager", "member", "concierge", "companion" or "script"; null: read from the requester's key.</param>
+    public async Task<TaskRequestResult> RequestAsync(long teamId, string name, string reason, string member, long deliverable, long causationSeq, CancellationToken ct = default,
+        bool mayAsk = true, string? askerKind = null)
     {
         var task = _store.Task(teamId, name?.Trim() ?? "");
         if (task is null)
@@ -177,7 +211,13 @@ public sealed class HostTaskService
             if (reservation is null) return Refused(task, 8, busyNow!);
             var runId = await StartRunAsync(reservation, eval, null, member, deliverable, causationSeq, "allow", Actor.Current, ct);
             return new TaskRequestResult(RequestKind.Started,
-                $"started: run {runId} of task {task.Def.Name} at {TaskPinning.Short(eval.Commit)} (standing approval). You will be woken with the result.", RunId: runId);
+                $"started: run {runId} of task {task.Def.Name}{At(eval.Commit)} (standing approval). You will be woken with the result.", RunId: runId);
+        }
+
+        if (!mayAsk)
+        {
+            _store.Call(task, member, deliverable, "deny", "only the Manager asks", null, Actor.Current);
+            return Refused(task, 0, MemberMayNotAsk);
         }
 
         if (_store.AsksSince(teamId, _clock.GetUtcNow().AddHours(-1)) >= MaxAsksPerTeamPerHour)
@@ -185,16 +225,159 @@ public sealed class HostTaskService
             _store.Call(task, member, deliverable, "deny", "too many requests", null, Actor.Current);
             return Refused(task, 0, "too many task requests from this team in the last hour; say what you need in your report instead.");
         }
-        var askId = await CreateAskAsync(task, eval, approval, member, reason, deliverable, causationSeq, ct);
+        var askId = await CreateAskAsync(task, eval, approval, member, reason, deliverable, causationSeq, ct, askerKind);
         _store.Call(task, member, deliverable, "asked", null, null, Actor.Current);
         return new TaskRequestResult(RequestKind.Asked,
             $"asked: task {task.Def.Name} waits for the person (request {askId}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
     }
 
+    /// <summary>What a member that is not its team's Manager is told when the program it wants would have to be put before the person.</summary>
+    public const string MemberMayNotAsk = "only your team's Manager may ask the person to run a program on their computer. "
+        + "Ask your Manager: say which program, its arguments, the folder it runs in and why.";
+
+    private static string At(string? commit) => string.IsNullOrEmpty(commit) ? "" : $" at {TaskPinning.Short(commit)}";
+
+    // ------------------------------------------------------------------ a request for a program the person has not allowed yet
+
+    /// <summary>
+    /// <c>program_request</c>: the Concierge or a team's Manager asks to have a program run. A command the team's list
+    /// already holds (the same program, arguments, place and secret) is asked for by its entry, so "always" runs it at
+    /// once. Anything else makes an entry that allows nothing, and a request the person answers: Allow once, Always allow
+    /// for this team, or Don't allow (which removes the entry). Refused before it reaches the person: a shell line, a
+    /// place that is not the team's, a program or folder that is not there, a repository that is not on its base branch
+    /// with a clean checkout, a secret that cannot be read, and a command the person declined a moment ago.
+    /// </summary>
+    public async Task<TaskRequestResult> RequestProgramAsync(long teamId, ProgramRequest request, string requester, string askerKind, long deliverable, long causationSeq,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Reason))
+            throw new ArgumentException("give a reason: one sentence in plain words on why this program needs to run (the person reads it on the request)");
+        if (string.IsNullOrWhiteSpace(request.Program)) throw new ArgumentException("which program? Give its name or its full path");
+        var def = DefinitionOf(teamId, request);
+        HostTaskRules.Validate(def);
+        def = HostTaskRules.ValidateBindings(def, _connections);
+
+        var listed = _store.Tasks(teamId).Where(t => SameCommand(t.Def, def)).OrderByDescending(t => t.Allowed).FirstOrDefault();
+        if (listed is not null)
+            return await RequestAsync(teamId, listed.Def.Name, request.Reason, requester, deliverable, causationSeq, ct, askerKind: askerKind);
+
+        def = def with { Name = FreeName(teamId, request.Name, def) };
+        var probe = new HostTask(0, teamId, def, "", null) { Origin = TaskOrigins.Request, AskedBy = requester, Reason = request.Reason, Allowed = false, Confirmed = false };
+        var (eval, refusal) = await EvaluateAsync(probe, strict: true, ct);
+        if (refusal is not null) return new TaskRequestResult(RequestKind.Refused, $"refused: {refusal.Message}", Precondition: refusal.Precondition);
+        if (_store.LastDeclineOf(teamId, eval!.DefinitionHash) is { } d
+            && DateTimeOffset.TryParse(d.At, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+            && _clock.GetUtcNow() - at < TimeSpan.FromMinutes(DeclineCooldownMinutes))
+            return new TaskRequestResult(RequestKind.Refused, $"refused: the person did not allow this program a moment ago{(string.IsNullOrWhiteSpace(d.Note) ? "" : $": {d.Note.Trim()}")}. "
+                + $"Do not ask again for {DeclineCooldownMinutes} minutes; carry on without it or say what you need.", Precondition: 0);
+        if (_store.AsksSince(teamId, _clock.GetUtcNow().AddHours(-1)) >= MaxAsksPerTeamPerHour)
+            return new TaskRequestResult(RequestKind.Refused, "refused: too many requests to run a program from this team in the last hour; say what you need instead.", Precondition: 0);
+
+        var entry = _store.Save(teamId, def, null, (requester, request.Reason.Trim()));
+        TaskRequestResult result;
+        try
+        {
+            result = await RequestAsync(teamId, entry.Def.Name, request.Reason, requester, deliverable, causationSeq, ct, askerKind: askerKind);
+        }
+        catch
+        {
+            DropIfNeverAllowed(entry.Id);
+            throw;
+        }
+        if (result.Kind == RequestKind.Refused) DropIfNeverAllowed(entry.Id);
+        return result;
+    }
+
+    /// <summary>Removes an entry a request made when the person never allowed it and no request waits for it: nothing stays allowed, nothing stays listed.</summary>
+    private void DropIfNeverAllowed(long taskId)
+    {
+        if (_store.TaskById(taskId) is { Allowed: false } entry && _store.PendingAsk(entry.Id) is null) _store.Delete(entry.Id);
+    }
+
+    /// <summary>The entry a request describes: the place resolved to a repository of the team or one of its folders, and the secret to a Connection.</summary>
+    private HostTaskDef DefinitionOf(long teamId, ProgramRequest r)
+    {
+        var folder = string.IsNullOrWhiteSpace(r.Folder) ? null : r.Folder.Trim();
+        var repo = string.IsNullOrWhiteSpace(r.Repo) ? null : r.Repo.Trim();
+        var workdir = ".";
+        string? teamFolder = null;
+        if (folder is not null && Path.IsPathFullyQualified(folder))
+        {
+            if (repo is not null) throw new ArgumentException("give a repository and a folder inside it, or the full path of one of the team's folders, not both");
+            var full = Path.GetFullPath(folder);
+            if (RepoHolding(teamId, full) is { } held)
+            {
+                repo = held.Name;
+                var relative = Path.GetRelativePath(held.Info.Path, full).Replace('\\', '/');
+                workdir = relative.Length == 0 ? "." : relative;
+            }
+            else
+            {
+                repo = "";
+                teamFolder = full;
+            }
+        }
+        else
+        {
+            repo ??= "main";
+            workdir = folder ?? ".";
+        }
+        var bindings = new List<EnvBinding>();
+        if (r.Secret is { } secret)
+        {
+            if (_connections is null) throw new ArgumentException("Connections are not available on this computer, so no secret can come from one");
+            var wanted = secret.Connection.Trim();
+            var connection = _connections.List().FirstOrDefault(c => string.Equals(c.Name, wanted, StringComparison.OrdinalIgnoreCase)
+                    || c.Id.ToString(CultureInfo.InvariantCulture) == wanted)
+                ?? throw new ArgumentException($"there is no Connection named '{wanted}' (the person adds one in Settings > Integrations > Connections)");
+            bindings.Add(new EnvBinding(secret.Env.Trim(), connection.Id.ToString(CultureInfo.InvariantCulture), secret.Field.Trim(), connection.Name));
+        }
+        return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
+        {
+            EnvFromConnections = bindings, Folder = teamFolder,
+        };
+    }
+
+    /// <summary>The same program, arguments, place and secrets (the name, the time limit and the notes aside).</summary>
+    private static bool SameCommand(HostTaskDef a, HostTaskDef b)
+    {
+        static string Dir(string w) => w.Replace('\\', '/').Trim('/') is { Length: > 0 } d && d != "." ? d : "";
+        var paths = TrackedTree.PathComparison;
+        return string.Equals(a.Program.Trim(), b.Program.Trim(), paths) && a.Args.SequenceEqual(b.Args, StringComparer.Ordinal)
+            && string.Equals(a.Folder ?? "", b.Folder ?? "", paths)
+            && (a.Folder is not null || (string.Equals(a.Repo, b.Repo, StringComparison.OrdinalIgnoreCase) && string.Equals(Dir(a.Workdir), Dir(b.Workdir), paths)))
+            && a.EnvFromConnections.Select(x => (x.Name, x.ConnectionId, x.Field)).Order().SequenceEqual(b.EnvFromConnections.Select(x => (x.Name, x.ConnectionId, x.Field)).Order());
+    }
+
+    /// <summary>The entry's name: the asked one when it is free, else one made from the program and its first plain argument, numbered when taken.</summary>
+    private string FreeName(long teamId, string? asked, HostTaskDef def)
+    {
+        static string Word(string text) => new string([.. Path.GetFileNameWithoutExtension(text.Replace('\\', '/').Split('/')[^1]).ToLowerInvariant()
+            .Select(ch => ch is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '.' or '_' or '-' ? ch : '-')]).Trim('-', '.', '_');
+        string name;
+        if (!string.IsNullOrWhiteSpace(asked))
+        {
+            name = asked.Trim().ToLowerInvariant();
+            HostTaskRules.Validate(def with { Name = name });
+            if (_store.Task(teamId, name) is not null)
+                throw new ArgumentException($"'{name}' is already the name of another program this team may run; leave the name out or choose another");
+            return name;
+        }
+        var first = def.Args.FirstOrDefault(a => a.Length > 0 && !a.StartsWith('-') && !a.StartsWith('/'));
+        name = Word(def.Program);
+        if (first is not null && Word(first) is { Length: > 0 } second) name = name.Length == 0 ? second : $"{name}-{second}";
+        if (name.Length == 0) name = "program";
+        if (name.Length > 32) name = name[..32].TrimEnd('-', '.', '_');
+        var free = name;
+        for (var n = 2; _store.Task(teamId, free) is not null; n++) free = $"{name}-{n}";
+        return free;
+    }
+
     private static TaskRequestResult Refused(HostTask task, int precondition, string message) =>
         new(RequestKind.Refused, $"refused: task {task.Def.Name}: {message}", Precondition: precondition);
 
-    private async Task<long> CreateAskAsync(HostTask task, TaskEvaluation eval, ApprovalRow? approval, string member, string reason, long deliverable, long causation, CancellationToken ct)
+    private async Task<long> CreateAskAsync(HostTask task, TaskEvaluation eval, ApprovalRow? approval, string member, string reason, long deliverable, long causation, CancellationToken ct,
+        string? askerKind = null)
     {
         var detail = new JsonObject
         {
@@ -204,16 +387,36 @@ public sealed class HostTaskService
             ["pinned"] = new JsonArray(eval.Pins.Files.Select(f => (JsonNode?)f.Path).ToArray()),
             ["warnings"] = new JsonArray(eval.Pins.Warnings.Select(w => (JsonNode?)w).ToArray()),
             ["standingApproval"] = approval is not null,
+            // What the request's card says in plain words: who asks, where it runs, which script of the repository, which secrets.
+            ["asker"] = askerKind, ["origin"] = task.Origin,
+            ["place"] = eval.InRepo ? "repo" : "folder",
+            ["repo"] = eval.InRepo ? task.Def.Repo : null, ["branch"] = eval.InRepo ? eval.Repo.BaseBranch : null,
+            ["scripts"] = new JsonArray(eval.InRepo ? [.. eval.Pins.Files.Where(f => !Path.IsPathFullyQualified(f.Path) && IsNamed(eval, f.Path)).Select(f => (JsonNode?)f.Path)] : []),
+            ["secrets"] = new JsonArray(task.Def.EnvFromConnections.Select(b => (JsonNode?)new JsonObject { ["env"] = b.Name, ["connection"] = b.ConnectionName, ["field"] = b.Field }).ToArray()),
         };
         if (approval is not null)
-            detail["changed"] = await TaskPinning.DescribeChangeAsync(approval, eval.DefinitionJson, eval.Pins, eval.Commit, eval.DefinitionHash, eval.FilesHash, task.Def.PinMode, eval.Git, ct);
+            detail["changed"] = await TaskPinning.DescribeChangeAsync(approval, eval.DefinitionJson, eval.Pins, eval.Commit, eval.DefinitionHash, eval.FilesHash, task.Def.PinMode,
+                eval.InRepo ? eval.Git : null, ct);
         return _store.InsertAsk(task, member, reason, deliverable, causation, eval.Commit, eval.DefinitionHash, eval.FilesHash, detail.ToJsonString());
+    }
+
+    /// <summary>Whether a pinned file of the repository is one the command itself names: its program or one of its arguments.</summary>
+    private static bool IsNamed(TaskEvaluation eval, string path) =>
+        string.Equals(path, eval.ProgramRelative, TrackedTree.PathComparison)
+        || eval.Task.Def.Args.Any(a => string.Equals(TaskPinning.Resolve(eval.Workdir, a), path, TrackedTree.PathComparison));
+
+    /// <summary>Who asked, as the waiting request's card says it (null: read from the requester's key).</summary>
+    private static string? AskerKindOf(TaskAskRow ask)
+    {
+        if (ask.DetailJson is null) return null;
+        try { return JsonNode.Parse(ask.DetailJson)?["asker"]?.GetValue<string>(); }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { return null; }
     }
 
     // ------------------------------------------------------------------ the person's decision
 
     /// <summary>
-    /// Approves a waiting ask: "Run once", or with <paramref name="always"/> "Always for this team" (pinned at the hashes shown).
+    /// Approves a waiting ask: "Allow once", or with <paramref name="always"/> "Always allow for this team" (pinned at the hashes shown).
     /// Everything is recomputed first: if the base commit, either hash or the checkout differs from what the ask showed, nothing
     /// runs, the ask is closed as stale and a fresh one (with the new diff) replaces it.
     /// </summary>
@@ -230,18 +433,24 @@ public sealed class HostTaskService
             return new TaskRequestResult(RequestKind.Refused, "refused: the task no longer exists", Precondition: 1);
         }
 
+        // A program an agent asked for is defined by the agent: over the Cloud Link it is allowed under the rule for defining one.
+        if (who.Via == Actor.Cloud && !task.Confirmed && CloudMayDefine?.Invoke() != true)
+            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet: "
+                + "allow it there the first time, or allow host terminals for the Cloud Link");
+
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null)
         {
             _store.CloseAsk(askId, "declined", $"stale: {refusal.Message}", who);
+            DropIfNeverAllowed(task.Id);
             await WakeAsync(ask, $"The person approved request {askId} for task {task.Def.Name}, but it could not run and nothing ran: {refusal.Message}");
             return Refused(task, refusal.Precondition, refusal.Message);
         }
 
         if (eval!.Commit != ask.CommitSha || eval.DefinitionHash != ask.DefinitionHash || eval.FilesHash != ask.FilesHash)
         {
-            _store.CloseAsk(askId, "declined", "stale: the code or the definition changed while the request waited", who);
-            var fresh = await CreateAskAsync(task, eval, _store.Approval(task.Id), ask.Member, ask.Reason, ask.Deliverable, ask.CausationSeq, ct);
+            _store.CloseAsk(askId, "declined", ReplacedNote, who);
+            var fresh = await CreateAskAsync(task, eval, _store.Approval(task.Id), ask.Member, ask.Reason, ask.Deliverable, ask.CausationSeq, ct, AskerKindOf(ask));
             await WakeAsync(ask, $"Request {askId} for task {task.Def.Name} went stale (the base branch or the task changed before the person decided), so nothing ran. "
                 + $"A fresh request {fresh}, showing what changed, waits for the person.");
             return new TaskRequestResult(RequestKind.Asked,
@@ -251,6 +460,7 @@ public sealed class HostTaskService
         if (BindingRefusal(eval, askId, ask.Member, ask.Deliverable, who) is { } unbound)
         {
             _store.CloseAsk(askId, "declined", $"stale: {unbound}", who);
+            DropIfNeverAllowed(task.Id);
             await WakeAsync(ask, $"The person approved request {askId} for task {task.Def.Name}, but {unbound}");
             return Refused(task, 9, unbound);
         }
@@ -262,6 +472,7 @@ public sealed class HostTaskService
             reservation.Dispose();
             throw new ArgumentException($"request {askId} is not waiting");
         }
+        _store.MarkAllowed(task.Id, here: who.Via == Actor.App);
         if (always) _store.SetApproval(task.Id, eval.DefinitionHash, eval.FilesHash, eval.DefinitionJson, TaskPinning.FilesJson(eval.Pins.Files), eval.Commit, who);
         var runId = await StartRunAsync(reservation, eval, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who, ct);
         return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{(always ? " (Always for this team stored)" : "")}", askId, runId);
@@ -273,15 +484,40 @@ public sealed class HostTaskService
         if (ask is null || ask.State != "pending") throw new ArgumentException($"request {askId} is not waiting");
         var who = Who;
         _store.CloseAsk(askId, "declined", string.IsNullOrWhiteSpace(note) ? null : note.Trim(), who);
-        if (_store.TaskById(ask.TaskId) is { } task) _store.Call(task, ask.Member, ask.Deliverable, "declined", null, null, who);
-        await WakeAsync(ask, $"The person declined your request to run task {ask.TaskName} (request {askId})"
-            + (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try another way; carry on without it or say what you need.");
+        if (_store.TaskById(ask.TaskId) is { } task)
+        {
+            _store.Call(task, ask.Member, ask.Deliverable, "declined", null, null, who);
+            DropIfNeverAllowed(task.Id); // a request the person does not allow leaves nothing allowed and nothing listed
+        }
+        await WakeAsync(new TaskWake(ask.TeamId, ask.Member, ask.Deliverable, ask.CausationSeq, $"The person declined your request to run task {ask.TaskName} (request {askId})"
+            + (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try another way; carry on without it or say what you need.") { Declined = true });
+    }
+
+    /// <summary>
+    /// Withdraws a waiting ask whose requester no longer waits for it (a script run that ended): closed like a stale one
+    /// (so it is no decline and starts no pause), noted in the call log, and nobody is woken. False when it no longer waited.
+    /// </summary>
+    public bool WithdrawAsk(long askId, string why)
+    {
+        var ask = _store.Ask(askId);
+        if (ask is null || ask.State != "pending") return false;
+        if (!_store.CloseAsk(askId, "declined", $"stale: withdrawn, {why}", null)) return false;
+        if (_store.TaskById(ask.TaskId) is { } task)
+        {
+            _store.Call(task, ask.Member, ask.Deliverable, "cancelled", why, null, null);
+            DropIfNeverAllowed(task.Id);
+        }
+        return true;
     }
 
     /// <summary>The person runs their own task from the Tasks tab: same preconditions and records, no ask, no agent to wake.</summary>
     public async Task<TaskRequestResult> RunNowAsync(long teamId, string name, CancellationToken ct = default)
     {
         var task = _store.Task(teamId, name) ?? throw new ArgumentException($"no task named '{name}'");
+        // An entry a request made runs only once the person answered that request, and over the Cloud Link only under the rule for allowing it.
+        if (!task.Allowed) throw new ArgumentException("this program waits for your answer to its request: answer the request first");
+        if (Who.Via == Actor.Cloud && !task.Confirmed && CloudMayDefine?.Invoke() != true)
+            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet: run it there, or allow host terminals for the Cloud Link");
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null) return Refused(task, refusal.Precondition, refusal.Message);
         if (BindingRefusal(eval!, null, null, 0, Who) is { } unbound) return Refused(task, 9, unbound);
@@ -329,16 +565,93 @@ public sealed class HostTaskService
 
     // ------------------------------------------------------------------ evaluation: the preconditions, then the hashes
 
+    /// <summary>The team's repository that holds a full path, or null.</summary>
+    private (string Name, TaskRepoInfo Info)? RepoHolding(long teamId, string full)
+    {
+        foreach (var name in RepoNamesOf?.Invoke(teamId) ?? ["main"])
+            if (_repoOf(teamId, name) is { } info && IsInside(info.Path, full)) return (name, info);
+        return null;
+    }
+
+    private bool IsTeamFolder(long teamId, string full) => (TeamFoldersOf?.Invoke(teamId) ?? []).Any(f => f.Length > 0 && IsInside(f, full));
+
+    /// <summary>
+    /// The argument that names a path inside a repository of the team other than <paramref name="own"/> (null: any of
+    /// them), with that repository's name; null when none does. A repository's file runs only from its own repository,
+    /// where the base branch, the clean checkout and the pin of its contents apply.
+    /// </summary>
+    private (string Arg, string Repo)? ArgInAnotherRepo(long teamId, HostTaskDef def, string workdirPath, string? own)
+    {
+        foreach (var a in def.Args)
+        {
+            if (a.Length == 0 || a.StartsWith('-') || a.IndexOfAny(Path.GetInvalidPathChars()) >= 0) continue;
+            string full;
+            try { full = Path.GetFullPath(Path.Combine(workdirPath, a)); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+            if (RepoHolding(teamId, full) is { } held && !string.Equals(held.Name, own, StringComparison.OrdinalIgnoreCase) && (File.Exists(full) || Directory.Exists(full)))
+                return (a, held.Name);
+        }
+        return null;
+    }
+
     private async Task<(TaskEvaluation? Eval, TaskRefusal? Refusal)> EvaluateAsync(HostTask task, bool strict, CancellationToken ct)
+    {
+        try
+        {
+            return task.Def.Folder is null ? await EvaluateInRepoAsync(task, strict, ct) : EvaluateInFolder(task);
+        }
+        catch (ArgumentException e)
+        {
+            return (null, new TaskRefusal(6, e.Message)); // a file the command names cannot be pinned
+        }
+    }
+
+    /// <summary>A program that runs in one of the team's folders outside every repository: no commit, its files pinned by their bytes.</summary>
+    private (TaskEvaluation? Eval, TaskRefusal? Refusal) EvaluateInFolder(HostTask task)
+    {
+        var def = task.Def;
+        var folder = Path.GetFullPath(def.Folder!);
+        if (!Directory.Exists(folder)) return (null, new TaskRefusal(5, $"the folder {folder} does not exist on this computer."));
+        if (RepoHolding(task.TeamId, folder) is { } inRepo)
+            return (null, new TaskRefusal(5, $"the folder {folder} is inside the team's repository '{inRepo.Name}': name that repository and the folder inside it."));
+        if (!IsTeamFolder(task.TeamId, folder))
+            return (null, new TaskRefusal(5, $"the folder {folder} is not one of this team's folders. A program runs in a repository of the team, in the team's documents folder, "
+                + "or in a folder on the team's list (the team's settings, Folders)."));
+        string resolved;
+        string? outside = null;
+        var program = def.Program.Trim();
+        if (program.Contains('/') || program.Contains('\\') || Path.IsPathRooted(program))
+        {
+            var full = Path.GetFullPath(Path.Combine(folder, program));
+            if (RepoHolding(task.TeamId, full) is { } programRepo)
+                return (null, new TaskRefusal(6, $"the program {full} is a file of the team's repository '{programRepo.Name}': it runs only from that repository (name it as the place)."));
+            if (!File.Exists(full)) return (null, new TaskRefusal(6, $"the program {full} is not a file on this computer."));
+            resolved = outside = full;
+        }
+        else
+        {
+            var found = CliRunner.Find(program);
+            if (found is null) return (null, new TaskRefusal(6, $"the program '{program}' was not found on the PATH of this computer. The person must install it, or give its full path."));
+            resolved = Path.GetFullPath(found);
+        }
+        if (ArgInAnotherRepo(task.TeamId, def, folder, null) is { } arg)
+            return (null, new TaskRefusal(6, $"the argument '{arg.Arg}' names a path in the team's repository '{arg.Repo}': a repository's files run only from that repository (name it as the place)."));
+        var (defJson, defHash) = TaskPinning.Definition(task.TeamId, def, resolved);
+        var pins = new PinSet(TaskPinning.OutsideFiles(outside, def.Args, folder, p => RepoHolding(task.TeamId, p) is not null), []);
+        var place = new TaskRepoInfo(folder, "");
+        return (new TaskEvaluation(task, place, new RepoGit(_git, folder), "", resolved, null, "", defJson, defHash, pins, TaskPinning.FilesHash(pins.Files), folder) { InRepo = false }, null);
+    }
+
+    private async Task<(TaskEvaluation? Eval, TaskRefusal? Refusal)> EvaluateInRepoAsync(HostTask task, bool strict, CancellationToken ct)
     {
         var def = task.Def;
         var repo = _repoOf(task.TeamId, def.Repo);
         if (repo is null || !Directory.Exists(repo.Path))
-            return (null, new TaskRefusal(2, $"the repository '{def.Repo}' is not available for this team on this computer. The person must fix the task or the team's repositories."));
+            return (null, new TaskRefusal(2, $"the repository '{def.Repo}' is not a repository of this team on this computer."));
         var git = new RepoGit(_git, repo.Path);
         var inside = await git.TryAsync(ct, "rev-parse", "--is-inside-work-tree");
         if (inside.ExitCode != 0 || inside.Stdout != "true")
-            return (null, new TaskRefusal(2, $"{repo.Path} is not a git work tree. The person must fix the repository."));
+            return (null, new TaskRefusal(2, $"{repo.Path} is not a git work tree."));
 
         string? commit;
         if (strict)
@@ -347,16 +660,16 @@ public sealed class HostTaskService
             var onBase = head.ExitCode == 0 && head.Stdout == "refs/heads/" + repo.BaseBranch;
             if (!onBase)
                 return (null, new TaskRefusal(3, $"the checkout {repo.Path} is on {(head.ExitCode == 0 ? head.Stdout.Replace("refs/heads/", "") : "a detached HEAD")}, "
-                    + $"not the base branch {repo.BaseBranch}. Tasks run only on the base branch: the person must switch it."));
+                    + $"not the base branch {repo.BaseBranch}. A program in a repository runs only on its base branch (code the person merged): the person must switch the checkout to it."));
             commit = await git.RevAsync("HEAD", ct);
-            var status = await git.TryAsync(ct, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none");
+            var status = await git.ChangesAsync(ct);
             if (status.ExitCode != 0)
                 return (null, new TaskRefusal(4, $"git could not check {repo.Path}: {status.Stderr}"));
             if (status.Stdout.Length > 0)
             {
                 var lines = status.Stdout.Split('\n');
                 return (null, new TaskRefusal(4, $"the checkout {repo.Path} has uncommitted or untracked files ({string.Join("; ", lines.Take(5).Select(l => l.Trim()))}"
-                    + (lines.Length > 5 ? $"; and {lines.Length - 5} more" : "") + "). Tasks run only on a clean checkout: the person must commit, stash or remove them."));
+                    + (lines.Length > 5 ? $"; and {lines.Length - 5} more" : "") + "). A program in a repository runs only on a clean checkout: the person must commit, stash or remove them."));
             }
         }
         else
@@ -373,30 +686,54 @@ public sealed class HostTaskService
         if (!HostTaskRules.IsInsideRelative(def.Workdir) || !IsInside(repo.Path, workdirPath) || !Directory.Exists(workdirPath) || PathHasLink(repo.Path, workdirPath)
             || (workdir.Length > 0 && !tree.HasDirectory(workdir)))
             return (null, new TaskRefusal(5, $"the working folder '{def.Workdir}' is not a tracked folder inside {repo.Path} at {TaskPinning.Short(commit)} "
-                + "(it is missing, outside the repository, or reached through a link). The person must fix the task."));
+                + "(it is missing, outside the repository, or reached through a link)."));
 
         string resolved;
-        string? relative = null;
+        string? relative = null, outside = null;
         var program = def.Program.Trim();
-        if (program.Contains('/') || program.Contains('\\') || Path.IsPathRooted(program))
+        if (Path.IsPathFullyQualified(program) && !IsInside(repo.Path, Path.GetFullPath(program)))
+        {
+            // A program given by its full path outside this repository: any program on this computer, pinned by its bytes.
+            var full = Path.GetFullPath(program);
+            if (RepoHolding(task.TeamId, full) is { } programRepo)
+                return (null, new TaskRefusal(6, $"the program {full} is a file of the team's repository '{programRepo.Name}': it runs only from that repository (name it as the place)."));
+            if (!File.Exists(full)) return (null, new TaskRefusal(6, $"the program {full} is not a file on this computer."));
+            resolved = outside = full;
+        }
+        else if (program.Contains('/') || program.Contains('\\') || Path.IsPathRooted(program))
         {
             var full = Path.GetFullPath(Path.Combine(repo.Path, program));
             if (!IsInside(repo.Path, full) || !File.Exists(full) || PathHasLink(repo.Path, full))
-                return (null, new TaskRefusal(6, $"the program '{program}' is not a regular file inside {repo.Path} (or it is reached through a link). The person must fix the task."));
+                return (null, new TaskRefusal(6, $"the program '{program}' is not a regular file inside {repo.Path} (or it is reached through a link)."));
             relative = Path.GetRelativePath(repo.Path, full).Replace('\\', '/');
             if (!tree.Has(relative))
-                return (null, new TaskRefusal(6, $"the program '{relative}' is not tracked at {TaskPinning.Short(commit)}: it cannot be pinned, so it cannot run."));
+                return (null, new TaskRefusal(6, $"the program '{relative}' is not tracked at {TaskPinning.Short(commit)}: commit and merge it first, so that what runs is code the person merged."));
             resolved = full;
         }
         else
         {
             var found = CliRunner.Find(program);
-            if (found is null) return (null, new TaskRefusal(6, $"the program '{program}' was not found on the PATH of this computer. The person must install it or fix the task."));
+            if (found is null) return (null, new TaskRefusal(6, $"the program '{program}' was not found on the PATH of this computer. The person must install it, or give its full path."));
             resolved = Path.GetFullPath(found);
         }
 
+        if (ArgInAnotherRepo(task.TeamId, def, workdirPath, def.Repo) is { } arg)
+            return (null, new TaskRefusal(6, $"the argument '{arg.Arg}' names a path in the team's repository '{arg.Repo}': a repository's files run only from that repository (name it as the place)."));
+
         var (defJson, defHash) = TaskPinning.Definition(task.TeamId, def, resolved);
         var pins = TaskPinning.Compute(def, workdir, relative, tree);
+        // Also pinned: an argument that names a tracked file of this repository by its full path, and the files the
+        // command names outside every repository (by their bytes).
+        var more = new List<(string Path, string Blob)>(pins.Files);
+        foreach (var a in def.Args.Where(a => a.Length > 0 && a.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Path.IsPathFullyQualified(a)))
+        {
+            var full = Path.GetFullPath(a);
+            if (!IsInside(repo.Path, full)) continue;
+            var inRepo = Path.GetRelativePath(repo.Path, full).Replace('\\', '/');
+            if (tree.Files.TryGetValue(inRepo, out var blob) && !more.Any(f => string.Equals(f.Path, inRepo, TrackedTree.PathComparison))) more.Add((inRepo, blob));
+        }
+        more.AddRange(TaskPinning.OutsideFiles(outside, def.Args, workdirPath, p => RepoHolding(task.TeamId, p) is not null || IsInside(repo.Path, p)));
+        if (more.Count != pins.Files.Count) pins = pins with { Files = [.. more.OrderBy(f => f.Path, StringComparer.Ordinal)] };
         return (new TaskEvaluation(task, repo, git, commit, resolved, relative, workdir, defJson, defHash, pins, TaskPinning.FilesHash(pins.Files), workdirPath), null);
     }
 
@@ -489,13 +826,27 @@ public sealed class HostTaskService
         try
         {
             // The recheck an instant before spawning: still on the base branch at the commit the decision was made for, still clean.
-            var head = await eval.Git.RevAsync("HEAD", ct);
-            var dirty = (await eval.Git.TryAsync(ct, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")).Stdout.Length > 0;
-            if (head != eval.Commit || dirty)
+            var head = eval.Commit;
+            var dirty = false;
+            string? changed = null;
+            if (eval.InRepo)
             {
-                var why = head != eval.Commit ? "the checkout moved to another commit" : "the checkout is no longer clean";
+                head = await eval.Git.RevAsync("HEAD", ct) ?? "";
+                dirty = (await eval.Git.ChangesAsync(ct)).Stdout.Length > 0;
+                if (head != eval.Commit) changed = "the checkout moved to another commit";
+                else if (dirty) changed = "the checkout is no longer clean";
+            }
+            // A file pinned by its bytes (outside every repository) is read again: it is the file that runs.
+            if (changed is null && eval.Pins.Files.Any(f => Path.IsPathFullyQualified(f.Path)))
+            {
+                var (again, _) = await EvaluateAsync(task, strict: true, ct);
+                if (again is null || again.FilesHash != eval.FilesHash || again.DefinitionHash != eval.DefinitionHash) changed = "a file the command runs changed";
+            }
+            if (changed is not null)
+            {
+                var why = changed;
                 var refused = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, null, who);
-                _store.FinishRun(refused, "refused", null, false, null, 0, false, null, null, head, dirty);
+                _store.FinishRun(refused, "refused", null, false, null, 0, false, null, null, eval.InRepo ? head : null, eval.InRepo ? dirty : null);
                 _store.Call(task, member, deliverable, "deny", "checkout changed before start", _store.Run(refused), who);
                 reservation.Dispose();
                 if (member is not null) await WakeAsync(new TaskWake(task.TeamId, member, deliverable, causation, $"task {task.Def.Name}: nothing ran, {why} between the decision and the start. Ask again."));
@@ -512,6 +863,7 @@ public sealed class HostTaskService
                 return refusedRun;
             }
             var (env, missing, secrets) = TaskProcess.BuildEnvironment(task.Def.EnvNames, _readEnv);
+            if (ShimDir is { } shims) TaskProcess.PutUtf8AzureCliFirst(env, shims);
             foreach (var (name, value) in bound)
             {
                 env[name] = value;
@@ -559,8 +911,10 @@ public sealed class HostTaskService
             {
                 error = e.Message;
             }
-            var headAfter = await SafeAsync(() => eval.Git.RevAsync("HEAD", CancellationToken.None));
-            var dirtyAfter = await SafeAsync(async () => (await eval.Git.TryAsync(CancellationToken.None, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")).Stdout.Length > 0);
+            var headAfter = eval.InRepo ? await SafeAsync(() => eval.Git.RevAsync("HEAD", CancellationToken.None)) : null;
+            bool? dirtyAfter = eval.InRepo
+                ? await SafeAsync(async () => (bool?)((await eval.Git.ChangesAsync(CancellationToken.None)).Stdout.Length > 0))
+                : null;
             _store.FinishRun(runId, "done", result?.ExitCode, result?.TimedOut ?? false, result?.KilledBy, result?.OutputBytes, result?.Truncated ?? false,
                 result is null ? null : options.LogPath, result?.LogSha256, headAfter, dirtyAfter);
             var run = _store.Run(runId)!;
@@ -594,15 +948,15 @@ public sealed class HostTaskService
     private string WakeText(HostTask task, TaskRunRow run, TaskProcessResult? r, string? error, TaskProcessOptions o, string? headAfter, bool? dirtyAfter, List<string> missing)
     {
         var sb = new StringBuilder();
-        var sha = TaskPinning.Short(run.CommitSha ?? "");
+        var sha = At(run.CommitSha);
         if (r is null) sb.Append($"task {task.Def.Name}: could not start: {CliRunner.Redact(error ?? "unknown error")}");
-        else if (r.TimedOut) sb.Append($"task {task.Def.Name}: timed out after {task.Def.TimeoutSeconds}s (process tree stopped) at {sha}");
-        else if (r.KilledBy == "person") sb.Append($"task {task.Def.Name}: stopped by the person after {r.Duration.TotalSeconds:0}s at {sha}");
-        else sb.Append($"task {task.Def.Name}: exit {r.ExitCode} in {r.Duration.TotalSeconds:0}s at {sha}");
+        else if (r.TimedOut) sb.Append($"task {task.Def.Name}: timed out after {task.Def.TimeoutSeconds}s (process tree stopped){sha}");
+        else if (r.KilledBy == "person") sb.Append($"task {task.Def.Name}: stopped by the person after {r.Duration.TotalSeconds:0}s{sha}");
+        else sb.Append($"task {task.Def.Name}: exit {r.ExitCode} in {r.Duration.TotalSeconds:0}s{sha}");
         sb.AppendLine();
         if (missing.Count > 0) sb.AppendLine($"Not set in the person's environment (passed as absent): {string.Join(", ", missing)}.");
         if (r?.Truncated == true) sb.AppendLine($"Output was cut in the log at {o.LogCapBytes / (1024 * 1024)} MB.");
-        if (headAfter is not null && run.CommitSha is not null && headAfter != run.CommitSha) sb.AppendLine("The checkout moved to another commit during the run.");
+        if (headAfter is not null && !string.IsNullOrEmpty(run.CommitSha) && headAfter != run.CommitSha) sb.AppendLine("The checkout moved to another commit during the run.");
         if (dirtyAfter == true) sb.AppendLine("The checkout was left with uncommitted changes.");
         if (r is not null && r.Tail.Length > 0)
         {

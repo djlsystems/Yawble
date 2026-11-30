@@ -160,13 +160,39 @@ public class CommandLineCallRowTests
     }
 
     [Fact]
+    public async Task ACallThatStopsWaiting_SaysSo_ApprovedOrDeclined()
+    {
+        await using var r = await Rig.Make();
+        await r.AddFakeCli("az");
+        // What a screen that reads on the call finds: how many calls wait, as counted then.
+        var seen = new List<int>();
+        r.Integrations.AsksChanged = () => { lock (seen) seen.Add(r.Integrations.PendingCount()); };
+        async Task<long> Asked()
+        {
+            Assert.StartsWith("asked:", await r.Call("az", "communication", "sms", "send", "--sender", "+15550009876", "--recipient", "+15550001234", "--message", "hello"));
+            return ((JsonArray)(await r.Rpc("integrations.asks", new JsonObject { ["teamId"] = r.Alpha }))!).Single()!["id"]!.GetValue<long>();
+        }
+
+        var first = await Asked();
+        await r.Rpc("integrations.approve", new JsonObject { ["id"] = first, ["remember"] = "once" });
+        lock (seen) Assert.Equal([1, 0], seen); // it waits; approved, it does not
+
+        var second = await Asked();
+        await r.Rpc("integrations.decline", new JsonObject { ["id"] = second, ["note"] = "not this one" });
+        lock (seen) Assert.Equal([1, 0, 1, 0], seen);
+    }
+
+    [Fact]
     public async Task AnAskedThenApprovedAzCall_ItsRowKeepsPhonesToTheLast4_AndMultiLineWordsAsTheirLength()
     {
         await using var r = await Rig.Make();
         await r.AddFakeCli("az");
+        var waiting = 0;
+        r.Integrations.AsksChanged = () => waiting++;
 
         var asked = await r.Call("az", "communication", "sms", "send", "--sender", "+15550009876", "--recipient", "+15550001234", "--message", "Your code is 4411");
         Assert.StartsWith("asked:", asked);
+        Assert.Equal(1, waiting); // a call that waits for the person says so: app.overview counts it
         var ask = (JsonObject)Assert.Single((JsonArray)(await r.Rpc("integrations.asks", new JsonObject { ["teamId"] = r.Alpha }))!)!;
         await r.Rpc("integrations.approve", new JsonObject { ["id"] = ask["id"]!.GetValue<long>(), ["remember"] = "once" });
         await Wait.UntilAsync(() => r.Integrations.PendingCount() == 0 && r.Scalar("SELECT count(*) FROM integration_calls WHERE integration = 'az' AND decision = 'approved'") == 1,

@@ -86,6 +86,46 @@ public static class TaskProcess
         return (env, missing, secrets);
     }
 
+    /// <summary>
+    /// Windows: puts a folder first on the child's PATH whose az.cmd starts the Azure CLI's Python in UTF-8 mode, so an
+    /// az that a script starts writes any character to its piped output (<see cref="CliRunner.AzureCliDirect"/> says
+    /// why the installed az.cmd cannot). Nothing changes when the PATH has no Azure CLI or the folder cannot be written.
+    /// </summary>
+    public static void PutUtf8AzureCliFirst(Dictionary<string, string> env, string shimDir)
+    {
+        if (!OperatingSystem.IsWindows() || !env.TryGetValue("PATH", out var path)) return;
+        string? python = null;
+        foreach (var dir in path.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string az;
+            try { az = Path.Combine(dir.Trim('"'), "az.cmd"); }
+            catch (ArgumentException) { continue; }
+            if (!File.Exists(az)) continue;
+            if (CliRunner.AzureCliDirect(az, []) is var (found, _)) python = found;
+            break; // the first az on the PATH is the one a script would start
+        }
+        // cmd.exe expands % in a batch file's own lines: such a path is left to the installed az.cmd.
+        if (python is null || python.Contains('%') || python.Contains('"')) return;
+        try
+        {
+            Directory.CreateDirectory(shimDir);
+            var file = Path.Combine(shimDir, "az.cmd");
+            var text = $"@SET AZ_INSTALLER=MSI\r\n@\"{python}\" -X utf8 -IBm azure.cli %*\r\n";
+            if (!File.Exists(file) || File.ReadAllText(file) != text) File.WriteAllText(file, text);
+            env["PATH"] = shimDir + ";" + path;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>
+    /// A line of output as it is logged: without the terminal's control sequences (colours, erase-line) a program
+    /// writes even to a pipe, which are noise to a reader of the log and to an agent.
+    /// </summary>
+    public static string Plain(string line) => line.Contains('\u001b') ? ControlSequence.Replace(line, "") : line;
+
+    private static readonly System.Text.RegularExpressions.Regex ControlSequence =
+        new(@"\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\-_])", System.Text.RegularExpressions.RegexOptions.Compiled);
+
     /// <summary>The variables <see cref="BuildEnvironment"/> sets to fixed values for every child.</summary>
     public static readonly string[] RuntimeSet = ["TERM", "CI", "NO_COLOR"];
 
@@ -138,7 +178,7 @@ public static class TaskProcess
         void Take(string? line)
         {
             if (line is null) return;
-            var text = Redact(line, o.SecretValues);
+            var text = Redact(Plain(line), o.SecretValues);
             var data = Encoding.UTF8.GetBytes(text + "\n");
             lock (gate)
             {

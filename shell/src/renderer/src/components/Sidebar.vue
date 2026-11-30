@@ -5,8 +5,9 @@ import wordmark from '../assets/yawble-logo-light.png';
 import wordmarkDark from '../assets/yawble-logo-dark.png';
 import mark from '../assets/yawble-mark.png';
 import { computed, nextTick, ref } from 'vue';
-import type { ConversationSummary, RunSlots, TeamSummary } from '../../../shared/api';
+import { runningWords, type ConversationSummary, type RunSlots, type TeamSummary } from '../../../shared/api';
 import Icon from './Icon.vue';
+import AlertMark from './AlertMark.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import type { MenuItem as MenuBarItem } from './MenuBar.vue';
@@ -16,7 +17,7 @@ import type { MenuItem as MenuBarItem } from './MenuBar.vue';
 // Embedded in the cloud page (remote.html?embed=1) this pane is not drawn at all; the same content goes to the cloud as
 // data (embed.ts buildNav, yawble.nav) and the cloud's clicks come back to App.vue's handlers for this pane's emits. A
 // place, a badge or a chat action added here goes into buildNav too (tests/unit/embed.test.ts compares the two).
-export type View = 'concierge' | 'goals' | 'documents' | 'backlog' | 'deliverables' | 'teams' | 'board' | 'monitor' | 'workflows' | 'logs' | 'settings';
+export type View = 'concierge' | 'goals' | 'documents' | 'backlog' | 'deliverables' | 'teams' | 'board' | 'monitor' | 'scripts' | 'logs' | 'settings';
 export type MenuItem = 'agents' | 'skills' | 'globalPolicy' | 'integrations' | 'system' | 'link';
 
 const props = defineProps<{
@@ -44,6 +45,8 @@ const props = defineProps<{
   openTeamName?: string | null;
   /** How many deliverables are open across the teams (the Deliverables badge); null: not known. */
   openDeliverables?: number | null;
+  /** How many things wait for the person in each team, by team id (the bell on a team's row). */
+  teamAlerts?: Record<number, number>;
 }>();
 /** Any team with work running now: the Teams and Deliverables badges turn green and pulse until every team is idle. */
 const runningTeams = computed(() => props.teams.filter((t) => (t.running ?? 0) > 0).length);
@@ -57,7 +60,7 @@ const emit = defineEmits<{
 const railPlaces: { view: View; label: string; icon: string }[] = [
   { view: 'concierge', label: 'Concierge', icon: 'spark' }, { view: 'teams', label: 'Teams', icon: 'teams' },
   { view: 'goals', label: 'Goals', icon: 'goals' }, { view: 'deliverables', label: 'Deliverables', icon: 'deliverable' }, { view: 'backlog', label: 'Backlog', icon: 'backlog' },
-  { view: 'board', label: 'Kanban board', icon: 'board' }, { view: 'workflows', label: 'Workflows', icon: 'workflows' },
+  { view: 'board', label: 'Kanban board', icon: 'board' }, { view: 'scripts', label: 'Scripts', icon: 'terminal' },
   { view: 'documents', label: 'Documents', icon: 'docs' }, { view: 'monitor', label: 'Monitor', icon: 'monitor' },
 ];
 
@@ -88,7 +91,7 @@ function finishRename(id: string) {
       <button v-for="p in railPlaces" :key="p.view" class="rail-btn" :class="{ on: view === p.view }" :title="p.label" :data-test="`rail-${p.view}`"
         @click="emit('go', p.view)">
         <Icon :name="p.icon" />
-        <span v-if="p.view === 'teams' && slots?.running" class="rail-badge live" title="agents running">{{ slots.running }}</span>
+        <span v-if="p.view === 'teams' && slots?.running" class="rail-badge live" data-test="rail-running" :title="runningWords(slots.running, slots.scripts)">{{ slots.running }}</span>
         <span v-else-if="p.view === 'deliverables' && openDeliverables" class="rail-badge" :class="{ live: anyRunning }" data-test="rail-deliverables-count" :title="`${openDeliverables} open`">{{ openDeliverables }}</span>
       </button>
       <button class="rail-btn" :class="{ on: view === 'logs' }" title="Logs" data-test="rail-logs" @click="emit('logs')"><Icon name="logs" /></button>
@@ -121,7 +124,7 @@ function finishRename(id: string) {
       <button class="item" :class="{ on: view === 'deliverables' }" data-test="nav-deliverables" @click="emit('go', 'deliverables')"><Icon name="deliverable" />Deliverables<span v-if="openDeliverables" class="badge" :class="{ live: anyRunning }" data-test="nav-deliverables-count" :title="`${openDeliverables} open deliverable${openDeliverables === 1 ? '' : 's'}${anyRunning ? ', work running' : ', nothing running'}`">{{ openDeliverables }}</span></button>
       <button class="item" :class="{ on: view === 'backlog' }" data-test="nav-backlog" @click="emit('go', 'backlog')"><Icon name="backlog" />Backlog</button>
       <button class="item" :class="{ on: view === 'board' }" data-test="nav-board" @click="emit('go', 'board')"><Icon name="board" />Kanban board</button>
-      <button class="item" :class="{ on: view === 'workflows' }" data-test="nav-workflows" @click="emit('go', 'workflows')"><Icon name="workflows" />Workflows</button>
+      <button class="item" :class="{ on: view === 'scripts' }" data-test="nav-scripts" @click="emit('go', 'scripts')"><Icon name="terminal" />Scripts</button>
       <button class="item" :class="{ on: view === 'documents' }" data-test="nav-documents" @click="emit('go', 'documents')"><Icon name="docs" />Documents</button>
       <button class="item" :class="{ on: view === 'monitor' }" data-test="nav-monitor" @click="emit('go', 'monitor')"><Icon name="monitor" />Monitor</button>
       <button class="item" :class="{ on: view === 'logs' }" data-test="nav-logs" @click="emit('logs')"><Icon name="logs" />Logs</button>
@@ -133,6 +136,7 @@ function finishRename(id: string) {
       <button v-for="t in teams" :key="t.id" class="item small" :class="{ on: view === 'teams' && teamId === t.id }" data-test="team-item" @click="emit('openTeam', t.id)">
         <span class="dot" :class="{ busy: t.running > 0 }" :data-state="teamState(t)" :title="teamStateLabel[teamState(t)]" />
         <span class="label">{{ t.name }}</span>
+        <AlertMark :count="teamAlerts?.[t.id] ?? 0" :size="12" />
         <span v-if="t.running || t.queued" class="team-pills" data-test="team-counts">
           <span v-if="t.running" class="tpill running" data-test="team-running" :title="`${t.running} running`">{{ t.running }}</span>
           <span v-if="t.queued" class="tpill queued" data-test="team-queued" :title="`${t.queued} queued`">{{ t.queued }}</span>

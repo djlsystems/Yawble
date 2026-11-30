@@ -26,10 +26,20 @@ public sealed class UiRpc(
     Monitor.StepFeed? steps = null,
     Monitor.CodeEvents? codeEvents = null)
 {
-    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "workflows.", "schemas.", "roles."];
+    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "scripts.", "roles."];
 
     /// <summary>Other things that need the person, counted in app.overview's needsYou (the doctor's failing checks).</summary>
     public Func<int>? ExtraNeedsYou { get; set; }
+
+    /// <summary>More things waiting for the person, for the bell's list: when each was asked, its kind, a short title and its team's name.</summary>
+    public Func<IEnumerable<(DateTimeOffset At, string Kind, string Title, string? Team)>>? ExtraAlerts { get; set; }
+
+    /// <summary>
+    /// Whether this core publishes <see cref="Ui.ChangeEvents"/>. app.overview then says changeEvents: true, and a
+    /// screen that hears it reads on those events and polls slowly; without it a screen polls as fast as it does for a
+    /// core that sends none.
+    /// </summary>
+    public bool ChangeEvents { get; set; }
 
     /// <summary>teams.agents' agentModel per card: the model the member's pill names and where the name comes from.</summary>
     public Agents.MemberModels? Models { get; set; }
@@ -50,21 +60,24 @@ public sealed class UiRpc(
     /// <summary>{ teamId, team (id or name), repo? (an extra's name; absent: main), kind, commit?, branch?, file?, from?, to?, pr? } -> { url: string|null }.</summary>
     public const string WebLinkMethod = "git.webLink";
 
-    /// <summary>The workflow library, schemas, runs and workflow members ("workflows." and "schemas."); null: not in this core.</summary>
-    public WorkflowsRpc? Workflows { get; set; }
+    /// <summary>Scripts, their files, versions and runs ("scripts."); null: not in this core.</summary>
+    public ScriptsRpc? Scripts { get; set; }
 
-    public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
+    public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct) => HandleAsync(method, p, ct);
+
+    private async Task<JsonNode?> HandleAsync(string method, RpcArgs p, CancellationToken ct)
     {
-        if (WorkflowsRpc.Handles(method))
-            return await (Workflows ?? throw new RpcException("unavailable", "workflows are not available in this core")).DispatchAsync(method, p, ct);
+        if (ScriptsRpc.Handles(method))
+            return await (Scripts ?? throw new RpcException("unavailable", "scripts are not available in this core")).DispatchAsync(method, p.Object, ct);
         try
         {
             return method switch
             {
                 "app.overview" => await OverviewAsync(ct),
 
-                "monitor.messages" => await MonitorMessagesAsync(OptLong(p, "after") ?? 0, (int)(OptLong(p, "limit") ?? 200), ct),
-                "monitor.steps" => MonitorSteps(OptLong(p, "after") ?? 0, (int)(OptLong(p, "sinceMinutes") ?? 30), (int)(OptLong(p, "limit") ?? 2000)),
+                "monitor.snapshot" => await MonitorSnapshotAsync(ct),
+                "monitor.messages" => await MonitorMessagesAsync(p.OptLong("after") ?? 0, (int)(p.OptLong("limit") ?? 200), ct),
+                "monitor.steps" => MonitorSteps(p.OptLong("after") ?? 0, (int)(p.OptLong("sinceMinutes") ?? 30), (int)(p.OptLong("limit") ?? 2000)),
                 "monitor.codeEvents" => MonitorCodeEvents(p),
 
                 "teams.list" => S(await bus.TeamsAsync(ct)),
@@ -73,132 +86,139 @@ public sealed class UiRpc(
                 "teams.defaults" => S(await bus.TeamDefaultsAsync(ct)),
                 "teams.setDefaults" => S(await SetTeamDefaultsAsync(p, ct)),
                 "teams.generateNames" => await GenerateNamesAsync(p, ct),
-                "teams.agents" => await AgentsAsync(Long(p, "teamId"), ct),
+                "teams.agents" => await AgentsAsync(p.Long("teamId"), ct),
                 // Settings > Teams > Roles: the role catalog; Team settings > Hiring: who the team's Manager may hire.
                 "roles.list" => S(await bus.RolesAsync(ct)),
-                "roles.save" => S(await bus.SaveRoleAsync(new RoleRow(OptStr(p, "name") ?? "", OptStr(p, "job") ?? "", OptStr(p, "agent") ?? "", OptStr(p, "model")),
-                    OptStr(p, "originalName"), ct)),
-                "roles.remove" => await Then(bus.RemoveRoleAsync(Str(p, "name"), ct)),
+                "roles.save" => S(await bus.SaveRoleAsync(new RoleRow(p.OptStr("name") ?? "", p.OptStr("job") ?? "", p.OptStr("agent") ?? "", p.OptStr("model")),
+                    p.OptStr("originalName"), ct)),
+                "roles.remove" => await Then(bus.RemoveRoleAsync(p.Str("name"), ct)),
                 "teams.hireList" => S(await bus.HireListAsync(await HireListTeamAsync(p, ct), ct)),
-                "teams.setHireList" => S(await bus.SetHireListAsync(await HireListTeamAsync(p, ct), HireRows(p?["rows"]) ?? [], ct)),
-                "docs.list" => Docs().List(await TeamNameOf(Long(p, "teamId"), ct), OptStr(p, "path")),
-                "docs.read" => Docs().Read(await TeamNameOf(Long(p, "teamId"), ct), Str(p, "path")),
-                "docs.write" => Docs().Write(await TeamNameOf(Long(p, "teamId"), ct), Str(p, "path"), Str(p, "text")),
-                "docs.upload" => Docs().Upload(await TeamNameOf(Long(p, "teamId"), ct), OptStr(p, "path"), Str(p, "name"), Str(p, "base64"), p?["replace"]?.GetValue<bool>() == true),
-                "docs.mkdir" => Docs().MakeFolder(await TeamNameOf(Long(p, "teamId"), ct), OptStr(p, "path"), Str(p, "name")),
-                "docs.rename" => Docs().Rename(await TeamNameOf(Long(p, "teamId"), ct), Str(p, "path"), Str(p, "name")),
-                "docs.delete" => await DeleteDocAsync(Long(p, "teamId"), Str(p, "path"), ct),
+                "teams.setHireList" => S(await bus.SetHireListAsync(await HireListTeamAsync(p, ct), HireRows(p["rows"]) ?? [], ct)),
+                "docs.list" => Docs().List(await TeamNameOf(p.Long("teamId"), ct), p.OptStr("path")),
+                "docs.read" => Docs().Read(await TeamNameOf(p.Long("teamId"), ct), p.Str("path")),
+                "docs.write" => Docs().Write(await TeamNameOf(p.Long("teamId"), ct), p.Str("path"), p.Str("text")),
+                "docs.upload" => Docs().Upload(await TeamNameOf(p.Long("teamId"), ct), p.OptStr("path"), p.Str("name"), p.Str("base64"), p["replace"]?.GetValue<bool>() == true),
+                "docs.mkdir" => Docs().MakeFolder(await TeamNameOf(p.Long("teamId"), ct), p.OptStr("path"), p.Str("name")),
+                "docs.rename" => Docs().Rename(await TeamNameOf(p.Long("teamId"), ct), p.Str("path"), p.Str("name")),
+                "docs.delete" => await DeleteDocAsync(p.Long("teamId"), p.Str("path"), ct),
                 // { teamId, path }: a text document becomes a pending backlog item (backlog.add's answer) and is removed, all or nothing.
-                "docs.moveToBacklog" => await MoveDocToBacklogAsync(Long(p, "teamId"), Str(p, "path"), ct),
-                "docs.folder" => new JsonObject { ["path"] = Docs().Root(await TeamNameOf(Long(p, "teamId"), ct)) },
-                "teams.pause" => await Then(bus.PauseTeamAsync(await TeamNameOf(Long(p, "teamId"), ct), ct)),
-                "teams.resume" => await Then(bus.ResumeTeamAsync(await TeamNameOf(Long(p, "teamId"), ct), ct)),
-                "teams.quiet" => S(await bus.TeamQuietAsync(await TeamNameOf(Long(p, "teamId"), ct), ct)),
-                "teams.archive" => await Then(bus.ArchiveTeamAsync(await TeamNameOf(Long(p, "teamId"), ct), ct)),
-                "teams.unarchive" => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(Long(p, "teamId"), ct), ct)),
-                "teams.delete" => await DeleteTeamAsync(Long(p, "teamId"), Str(p, "confirm"), ct),
-                "teams.reset" => S(await bus.ResetTeamAsync(await TeamNameOf(Long(p, "teamId"), ct),
-                    (p?["members"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
-                    new TeamResetOptions(Flag(p, "dropWaiting"), Flag(p, "clearHome"), Flag(p, "removeClone"), Flag(p, "clearDocuments")), ct)),
-                "teams.syncToBase" => await SyncSettingAsync(Long(p, "teamId"), p?["on"] is JsonValue sv && sv.TryGetValue<bool>(out var son) ? son : null, ct),
-                "teams.push" => PushSetting(Long(p, "teamId"), p?["on"] is JsonValue pv && pv.TryGetValue<bool>(out var pon) ? pon : null),
+                "docs.moveToBacklog" => await MoveDocToBacklogAsync(p.Long("teamId"), p.Str("path"), ct),
+                "docs.folder" => new JsonObject { ["path"] = Docs().Root(await TeamNameOf(p.Long("teamId"), ct)) },
+                "teams.pause" => await Then(bus.PauseTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)),
+                "teams.resume" => await Then(bus.ResumeTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)),
+                "teams.quiet" => S(await bus.TeamQuietAsync(await TeamNameOf(p.Long("teamId"), ct), ct)),
+                "teams.archive" => await Then(bus.ArchiveTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)),
+                "teams.unarchive" => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)),
+                "teams.delete" => await DeleteTeamAsync(p.Long("teamId"), p.Str("confirm"), ct),
+                "teams.reset" => S(await bus.ResetTeamAsync(await TeamNameOf(p.Long("teamId"), ct),
+                    (p["members"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
+                    new TeamResetOptions(p.Flag("dropWaiting"), p.Flag("clearHome"), p.Flag("removeClone"), p.Flag("clearDocuments")), ct)),
+                "teams.syncToBase" => await SyncSettingAsync(p.Long("teamId"), p.OptBool("on"), ct),
+                "teams.push" => PushSetting(p.Long("teamId"), p.OptBool("on")),
                 // { teamId } reads the team's deliverableExpiryDays (default 3), { teamId, days: 1-365 } sets it; both return { days }.
                 "teams.deliverableExpiry" => await DeliverableExpiryAsync(p, ct),
                 // { teamId } reads "Allow localhost (macOS)" (off by default), { teamId, on } sets it; both return { on }.
                 "teams.localhost" => await LocalhostSettingAsync(p, ct),
                 // Over the Cloud Link the names are shown and every value is TeamEnv.HiddenValue, on the read and on a save's
                 // answer; a save that sends that text back for a variable keeps the variable's stored value.
-                "teams.env" => S(EnvFor(await bus.TeamEnvAsync(await TeamNameOf(Long(p, "teamId"), ct), ct))),
-                "teams.setEnv" => S(EnvFor(await bus.SetTeamEnvAsync(await TeamNameOf(Long(p, "teamId"), ct), EnvEntries(p), ct, hiddenValues: ViaCloud))),
-                "teams.approvals" => S(await bus.TeamApprovalsAsync(await TeamNameOf(Long(p, "teamId"), ct), ct)),
-                "teams.addApproval" => S(await bus.AddTeamApprovalAsync(await TeamNameOf(Long(p, "teamId"), ct), Str(p, "text"),
+                "teams.env" => S(EnvFor(await bus.TeamEnvAsync(await TeamNameOf(p.Long("teamId"), ct), ct))),
+                "teams.setEnv" => S(EnvFor(await bus.SetTeamEnvAsync(await TeamNameOf(p.Long("teamId"), ct), EnvEntries(p), ct, hiddenValues: ViaCloud))),
+                "teams.approvals" => S(await bus.TeamApprovalsAsync(await TeamNameOf(p.Long("teamId"), ct), ct)),
+                "teams.addApproval" => S(await bus.AddTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Str("text"),
                     Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)),
-                "teams.removeApproval" => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(Long(p, "teamId"), ct), Long(p, "id"), ct)),
-                "teams.repos" => await TeamReposListAsync(Long(p, "teamId"), ct),
-                "teams.addRepo" => await AddRepoAsync(Long(p, "teamId"), p, ct),
-                "teams.removeRepo" => await RemoveRepoAsync(Long(p, "teamId"), Str(p, "name"), ct),
+                "teams.removeApproval" => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("id"), ct)),
+                "teams.repos" => await TeamReposListAsync(p.Long("teamId"), ct),
+                "teams.addRepo" => await AddRepoAsync(p.Long("teamId"), p, ct),
+                "teams.removeRepo" => await RemoveRepoAsync(p.Long("teamId"), p.Str("name"), ct),
                 // A repository's provider override and link pattern (Team settings > Repositories).
-                "teams.setRepo" => await SetRepoAsync(Long(p, "teamId"), p, ct),
+                "teams.setRepo" => await SetRepoAsync(p.Long("teamId"), p, ct),
                 "git.webLink" => await WebLinkAsync(p, ct),
 
-                "members.get" => S(await MemberAsync(Long(p, "memberId"), ct)),
-                "members.add" => S(await bus.AddMemberAsync(Long(p, "teamId"), Str(p, "name"), Str(p, "cli"), ct)),
-                "members.remove" => await RemoveMemberAsync(Long(p, "memberId"), ct),
-                "members.update" => S(await bus.UpdateMemberAsync(Long(p, "memberId"), Str(p, "cli"), OptStr(p, "instructions") ?? "",
-                    OptStr(p, "model") ?? "", OptStr(p, "credential") ?? "default", ct)),
+                "members.get" => S(await MemberAsync(p.Long("memberId"), ct)),
+                "members.add" => S(await bus.AddMemberAsync(p.Long("teamId"), p.Str("name"), p.Str("cli"), ct)),
+                "members.remove" => await RemoveMemberAsync(p.Long("memberId"), ct),
+                "members.update" => S(await bus.UpdateMemberAsync(p.Long("memberId"), p.Str("cli"), p.OptStr("instructions") ?? "",
+                    p.OptStr("model") ?? "", p.OptStr("credential") ?? "default", ct)),
 
-                "bus.tellManager" => await TellManagerAsync(Long(p, "teamId"), OptStr(p, "text") ?? "", ct, Attachments.Read(p)),
-                "bus.decisions" => await DecisionsAsync(Long(p, "teamId"), ct),
+                "bus.tellManager" => await TellManagerAsync(p.Long("teamId"), p.OptStr("text") ?? "", ct, Attachments.Read(p.Object)),
+                "bus.decisions" => await DecisionsAsync(p.Long("teamId"), ct),
                 // optionIndex (0-based, optional) picks one of the decision's options: its reply is the answer (text, when
                 // also given, follows it), and its action, if any, is applied first as Team settings would (teams.localhost).
-                "bus.answer" => await AnswerAsync(Long(p, "teamId"), Long(p, "seq"), OptionIndex(p) is not null ? OptStr(p, "text") ?? "" : Str(p, "text"),
-                    ct, Attachments.Read(p), OptionIndex(p)),
-                "bus.deliverables" => S(await bus.DeliverablesAsync(await TeamNameOf(Long(p, "teamId"), ct), (int)(OptLong(p, "limit") ?? 30), ct)),
-                "bus.closeDeliverable" => S(await bus.CloseDeliverableAsync(await TeamNameOf(Long(p, "teamId"), ct), Long(p, "deliverable"), OptStr(p, "reason"), ct)),
-                "bus.stopDeliverable" => new JsonObject { ["stopped"] = await bus.StopDeliverableAsync(await TeamNameOf(Long(p, "teamId"), ct), Long(p, "deliverable"), ct) },
-                "bus.nudgeDeliverable" => S(await bus.NudgeDeliverableAsync(await TeamNameOf(Long(p, "teamId"), ct), Long(p, "deliverable"), OptStr(p, "note"), ct)),
+                "bus.answer" => await AnswerAsync(p.Long("teamId"), p.Long("seq"), OptionIndex(p) is not null ? p.OptStr("text") ?? "" : p.Str("text"),
+                    ct, Attachments.Read(p.Object), OptionIndex(p)),
+                "bus.deliverables" => S(await bus.DeliverablesForScreenAsync(await ScreenTeamNameOf(p.Long("teamId"), ct), (int)(p.OptLong("limit") ?? 30), ct)),
+                "bus.closeDeliverable" => S(await bus.CloseDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("reason"), ct)),
+                "bus.stopDeliverable" => new JsonObject { ["stopped"] = await bus.StopDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), ct) },
+                "bus.nudgeDeliverable" => S(await bus.NudgeDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("note"), ct)),
                 // Extend: resets an open deliverable's idle clock. teamId is optional (the deliverable names its team).
                 "deliverableExtend" or "bus.deliverableExtend" => S(await ExtendAsync(p, ct)),
                 // The Deliverables page: every team's deliverables, and one in full (reads only).
                 "deliverables.list" => await DeliverablesListAsync(p, ct),
-                "deliverables.get" => await DeliverableGetAsync(Long(p, "deliverable"), ct),
+                "deliverables.get" => await DeliverableGetAsync(p.Long("deliverable"), ct),
                 // Goals: the person's names for what deliverables are for (the Goals page, a deliverable's goal picker).
                 "goals.list" => GoalsJson(await bus.GoalsOverviewAsync(ct)),
-                "goals.save" => GoalJson(await bus.SaveGoalAsync(OptLong(p, "id"), OptStr(p, "name"), OptStr(p, "description"), ct)),
-                "goals.delete" => await DeleteGoalAsync(Long(p, "id"), ct),
+                "goals.save" => GoalJson(await bus.SaveGoalAsync(p.OptLong("id"), p.OptStr("name"), p.OptStr("description"), ct)),
+                "goals.delete" => await DeleteGoalAsync(p.Long("id"), ct),
                 "goals.assign" => await AssignGoalAsync(p, ct),
 
                 "policy.getGlobal" => policies.GetGlobal().ToJson(),
                 "policy.saveGlobal" => await SaveGlobalAsync(p, ct),
-                "policy.getMember" => await MemberPolicyAsync(Long(p, "memberId"), ct),
+                "policy.getMember" => await MemberPolicyAsync(p.Long("memberId"), ct),
                 "policy.saveOverride" => await SaveOverrideAsync(p, ct),
                 "policy.previewLoosen" => await PreviewLoosenAsync(p, ct),
                 "policy.saveLoosen" => await SaveLoosenAsync(p, ct),
                 // The team's network allow list (0041): "Allow for this team" adds to it; the team's settings list it with Remove.
-                "policy.teamHosts" => await TeamHostsAsync(Long(p, "teamId"), ct),
-                "policy.removeTeamHost" => await RemoveTeamHostAsync(Long(p, "teamId"), Str(p, "host"), ct),
+                "policy.teamHosts" => await TeamHostsAsync(p.Long("teamId"), ct),
+                "policy.removeTeamHost" => await RemoveTeamHostAsync(p.Long("teamId"), p.Str("host"), ct),
+                // The team's folder list (0064): Team settings > Folders lists it, adds to it and removes from it; a folder
+                // ask answered for the whole team adds to it too. Only the person adds or removes.
+                "policy.teamFolders" => await TeamFoldersAsync(p.Long("teamId"), ct),
+                "policy.addTeamFolder" => await AddTeamFolderAsync(p.Long("teamId"), p.Str("path"), p.Str("access"), ct),
+                "policy.removeTeamFolder" => await RemoveTeamFolderAsync(p.Long("teamId"), p.Str("path"), ct),
                 // The policy editors' check of each host typed: the floor's own rule, so the window never validates a second way.
                 "policy.checkHosts" => CheckHosts(p),
 
                 "credentials.status" => S(credentials.Status()),
-                "credentials.setClaudeSetupToken" => Then(() => credentials.SetClaudeSetupToken(Str(p, "token"))),
-                "credentials.setAnthropicApiKey" => Then(() => credentials.SetAnthropicApiKey(Str(p, "key"))),
-                "credentials.setXaiApiKey" => Then(() => credentials.SetXaiApiKey(Str(p, "key"))),
-                "credentials.remove" => Then(() => credentials.Remove(Str(p, "which"))),
-                "credentials.setMode" => Then(() => credentials.SetMode(Str(p, "cli"), Str(p, "mode"))),
+                "credentials.setClaudeSetupToken" => Then(() => credentials.SetClaudeSetupToken(p.Str("token"))),
+                "credentials.setAnthropicApiKey" => Then(() => credentials.SetAnthropicApiKey(p.Str("key"))),
+                "credentials.setXaiApiKey" => Then(() => credentials.SetXaiApiKey(p.Str("key"))),
+                "credentials.remove" => Then(() => credentials.Remove(p.Str("which"))),
+                "credentials.setMode" => Then(() => credentials.SetMode(p.Str("cli"), p.Str("mode"))),
 
-                "hostTerminal.start" => await StartHostTerminalAsync(Str(p, "kind"), ct),
+                "hostTerminal.start" => await StartHostTerminalAsync(p.Str("kind"), ct),
 
                 "terminal.attach" => terminals.Attach(Channel(p)),
-                "terminal.input" => new JsonObject { ["accepted"] = terminals.Input(Channel(p), Encoding.UTF8.GetBytes(Str(p, "data"))) },
-                "terminal.resize" => Done(() => terminals.Resize(Channel(p), (int)Long(p, "cols"), (int)Long(p, "rows"))),
-                "terminal.banner" => await BannerAsync(Long(p, "memberId"), ct),
-                "terminal.openInteractive" => await OpenInteractiveAsync(Long(p, "memberId"), SizeOf(p), ct),
-                "terminal.stop" => await StopAsync(Long(p, "memberId"), ct),
+                "terminal.input" => new JsonObject { ["accepted"] = terminals.Input(Channel(p), Encoding.UTF8.GetBytes(p.Str("data"))) },
+                "terminal.resize" => Done(() => terminals.Resize(Channel(p), (int)p.Long("cols"), (int)p.Long("rows"))),
+                "terminal.banner" => await BannerAsync(p.Long("memberId"), ct),
+                "terminal.openInteractive" => await OpenInteractiveAsync(p.Long("memberId"), SizeOf(p), ct),
+                "terminal.stop" => await StopAsync(p.Long("memberId"), ct),
 
                 "skills.list" => S(Catalog().All()),
-                "skills.save" => S(Catalog().Save(Str(p, "name"), Str(p, "description"),
-                    (p?["roles"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? ""), Str(p, "body"),
-                    p?["teamId"] is JsonValue t && t.TryGetValue<long>(out var team) ? team : null)),
-                "skills.delete" => new JsonObject { ["deleted"] = Catalog().Delete(Long(p, "id")) },
-                // A team skill's kept versions (team_retros: the Manager's retros and the person's edits), newest first; Restore.
-                "skills.versions" => S(Catalog().Versions(Long(p, "teamId"), Str(p, "name"))),
-                "skills.restore" => S(Catalog().Restore(Long(p, "id"))),
-                "teams.lessons" => S(Catalog().Lessons(Long(p, "teamId"))),
+                "skills.save" => S(Catalog().Save(p.Str("name"), p.Str("description"),
+                    (p["roles"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? ""), p.Str("body"),
+                    p["teamId"] is JsonValue t && t.TryGetValue<long>(out var team) ? team : null)),
+                "skills.delete" => new JsonObject { ["deleted"] = Catalog().Delete(p.Long("id")) },
+                // A versioned skill's kept versions, newest first (a team's team_retros: the Manager's retros and the person's
+                // edits; without a team, the Concierge's concierge_retros); Restore.
+                "skills.versions" => S(Catalog().Versions(p.OptLong("teamId"), p.Str("name"))),
+                "skills.conciergeLessons" => S(Catalog().ConciergeLessons()),
+                "skills.restore" => S(Catalog().Restore(p.Long("id"))),
+                "teams.lessons" => S(Catalog().Lessons(p.Long("teamId"))),
 
-                "triggers.list" => S(await bus.TriggersAsync(Long(p, "teamId"), ct)),
+                "triggers.list" => S(await bus.TriggersAsync(p.Long("teamId"), ct)),
                 "triggers.save" => S(await bus.SaveTriggerAsync(TriggerDraftOf(p), ct)),
-                "triggers.delete" => new JsonObject { ["deleted"] = await bus.DeleteTriggerAsync(Long(p, "id"), ct) },
-                "triggers.runNow" => S(await bus.RunTriggerNowAsync(Long(p, "id"), ct)),
+                "triggers.delete" => new JsonObject { ["deleted"] = await bus.DeleteTriggerAsync(p.Long("id"), ct) },
+                "triggers.runNow" => S(await bus.RunTriggerNowAsync(p.Long("id"), ct)),
                 "triggers.preview" => TriggerPreview(TriggerDraftOf(p, preview: true).Schedule),
 
                 // "repo": one of the team's writable extra repositories by name (0022); absent, the main one.
-                "git.status" => await GitAsync(p, (r, id, name) => r.GitStatusAsync(id, name, ct, OptStr(p, "repo")), ct),
-                "git.fetch" => await GitAsync(p, (r, id, name) => r.GitFetchAsync(id, name, ct, OptStr(p, "repo")), ct),
-                "git.bringCurrent" => await GitAsync(p, (r, id, name) => r.GitBringBaseCurrentAsync(id, name, ct, OptStr(p, "repo")), ct),
-                "git.merge" => await GitAsync(p, (r, id, name) => r.GitMergeTeamToBaseAsync(id, name, ct, OptStr(p, "repo")), ct),
+                "git.status" => await GitAsync(p, (r, id, name) => r.GitStatusAsync(id, name, ct, p.OptStr("repo")), ct),
+                "git.fetch" => await GitAsync(p, (r, id, name) => r.GitFetchAsync(id, name, ct, p.OptStr("repo")), ct),
+                "git.bringCurrent" => await GitAsync(p, (r, id, name) => r.GitBringBaseCurrentAsync(id, name, ct, p.OptStr("repo")), ct),
+                "git.merge" => await GitAsync(p, (r, id, name) => r.GitMergeTeamToBaseAsync(id, name, ct, p.OptStr("repo")), ct),
                 "git.sync" => await GitAsync(p, (r, id, name) => r.SyncNowAsync(id, name, ct), ct),
-                "git.askTeam" => await AskTeamAsync(Long(p, "teamId"), ct, OptStr(p, "repo")),
+                "git.askTeam" => await AskTeamAsync(p.Long("teamId"), ct, p.OptStr("repo")),
                 "git.deleteBranches" => await DeleteBranchesAsync(p, ct),
                 "git.tidyPlan" => await TidyPlanAsync(p, ct),
                 "git.branchRealign" => await BranchRealignAsync(p, ct),
@@ -250,23 +270,23 @@ public sealed class UiRpc(
 
     // ---------------------------------------------------------------- triggers
 
-    /// <summary>triggers.save's parameters as a draft (also read by the workflow_trigger_set tool, so both read one shape).</summary>
-    internal static TriggerDraft TriggerDraftOf(JsonObject? p, bool preview = false)
+    /// <summary>triggers.save's parameters as a draft (also read by the script_trigger_set tool, so both read one shape).</summary>
+    internal static TriggerDraft TriggerDraftOf(RpcArgs p, bool preview = false)
     {
-        long? OptLong(string name) => p?[name] is JsonValue v && v.TryGetValue<long>(out var l) ? l : null;
-        bool Flag(string name, bool fallback) => p?[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
-        var fireAt = OptStr(p, "fireAt") is { Length: > 0 } at
+        long? OptLong(string name) => p[name] is JsonValue v && v.TryGetValue<long>(out var l) ? l : null;
+        bool Flag(string name, bool fallback) => p.OptBool(name) ?? fallback;
+        var fireAt = p.OptStr("fireAt") is { Length: > 0 } at
             ? DateTimeOffset.Parse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal)
             : (DateTimeOffset?)null;
-        var schedule = new Triggers.TriggerSchedule(Str(p, "kind"), (int?)OptLong("intervalSec"), OptStr(p, "cron"), OptStr(p, "timezone"), fireAt);
-        return new TriggerDraft(OptLong("id"), preview ? 0 : Long(p, "memberId"), preview ? "" : Str(p, "name"), schedule,
-            preview ? "" : Str(p, "instruction"), Flag("onlyWhenIdle", true), Flag("enabled", true),
-            OptStr(p, "wakeManager") ?? Triggers.WakeManagerPolicy.OnHandbackOrFailure,
-            OptStr(p, "watchRoot") is { } root ? new Triggers.FolderWatch(root, OptStr(p, "watchPath") ?? "", OptStr(p, "watchGlob"),
+        var schedule = new Triggers.TriggerSchedule(p.Str("kind"), (int?)OptLong("intervalSec"), p.OptStr("cron"), p.OptStr("timezone"), fireAt);
+        return new TriggerDraft(OptLong("id"), preview ? 0 : p.Long("memberId"), preview ? "" : p.Str("name"), schedule,
+            preview ? "" : p.Str("instruction"), Flag("onlyWhenIdle", true), Flag("enabled", true),
+            p.OptStr("wakeManager") ?? Triggers.WakeManagerPolicy.OnHandbackOrFailure,
+            p.OptStr("watchRoot") is { } root ? new Triggers.FolderWatch(root, p.OptStr("watchPath") ?? "", p.OptStr("watchGlob"),
                 (int)(OptLong("quietSec") ?? Triggers.FolderWatch.DefaultQuietSec),
                 // "Fire on": absent on a new trigger means added files; absent on an edit keeps the trigger's own.
-                OptStr(p, "fireOn") ?? (OptLong("id") is null ? Triggers.FolderWatch.Added : "")) : null,
-            OptStr(p, "eventName"));
+                p.OptStr("fireOn") ?? (OptLong("id") is null ? Triggers.FolderWatch.Added : "")) : null,
+            p.OptStr("eventName"));
     }
 
     private static JsonNode TriggerPreview(Triggers.TriggerSchedule s)
@@ -297,6 +317,7 @@ public sealed class UiRpc(
         }
         needsYou += bus.Integrations?.PendingCount() ?? 0; // calls waiting for the person's approval
         NewestAsks(newest, teams);
+        foreach (var (at, kind, title, team) in ExtraAlerts?.Invoke() ?? []) newest.Add(new(at, kind, title, team));
         var networkAsks = bus.NetworkAsks?.PendingCount() ?? 0; // hosts agents were refused, waiting for the person (network.asks)
         needsYou += networkAsks;
         var toolAsks = bus.ToolAsks?.PendingCount() ?? 0; // tools agents asked the person to install (tools.asks)
@@ -311,9 +332,9 @@ public sealed class UiRpc(
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
-        return new JsonObject
+        var overview = new JsonObject
         {
-            ["slots"] = S(await bus.RunSlotsAsync(ct)),
+            ["slots"] = S(await bus.RunSlotsForScreenAsync(ct)),
             // The heavy-work lease: who holds it for what since when, and who waits (the Monitor's "Heavy work" line).
             ["heavy"] = S(await bus.LeaseSnapshotAsync(ct)),
             ["teams"] = S(teams),
@@ -323,11 +344,24 @@ public sealed class UiRpc(
             ["networkAsks"] = networkAsks,
             ["toolAsks"] = toolAsks,
             ["folderAsks"] = folderAsks,
+            // Each question and request waiting for the person, newest first (at most 50): { kind, title, team, teamId, at }.
+            // The window's bell lists them and marks their teams.
+            ["alerts"] = new JsonArray([.. newest.OrderByDescending(n => n.At).Take(50).Select(n => (JsonNode)new JsonObject
+            {
+                ["kind"] = n.Kind,
+                ["title"] = n.Title.Length <= 120 ? n.Title : n.Title[..120] + "…",
+                ["team"] = n.Team,
+                ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Id,
+                ["at"] = n.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            })]),
             // The newest question or request waiting for the person: { kind, title, team, at }; null when none has a time (or none waits).
             ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
                 ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
                 : null,
         };
+        // This core tells the screens when to read again (teams.changed, overview.changed).
+        if (ChangeEvents) overview["changeEvents"] = true;
+        return overview;
     }
 
     private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team);
@@ -342,7 +376,10 @@ public sealed class UiRpc(
         }
         try
         {
-            foreach (var a in bus.Integrations?.Asks(null, pendingOnly: true) ?? [])
+            // A program an agent asks to run on this computer is its own kind, named by its command line.
+            foreach (var a in bus.Integrations?.HostTasks?.Service.Store.PendingAsks() ?? [])
+                Add(a.At, "program", Tasks.HostTaskRpc.AskTitle(a), TeamName(a.TeamId));
+            foreach (var a in (bus.Integrations?.Asks(null, pendingOnly: true) ?? []).Where(a => !a.Integration.StartsWith("task:", StringComparison.Ordinal)))
                 Add(a.At, "approval", $"{a.Integration} {a.Action ?? (a.Args.Count > 0 ? a.Args[0] : "")}".Trim(), TeamName(a.TeamId));
             foreach (var a in bus.NetworkAsks?.Asks() ?? []) Add(a.At, "host", a.Host, a.Team);
             foreach (var a in bus.ToolAsks?.Asks() ?? []) Add(a.At, "tool", a.Tool, a.Team);
@@ -352,11 +389,11 @@ public sealed class UiRpc(
     }
 
     /// <summary>teams.hireList / teams.setHireList name the team as team (its id or name) or teamId.</summary>
-    private async Task<long> HireListTeamAsync(JsonObject? p, CancellationToken ct)
+    private async Task<long> HireListTeamAsync(RpcArgs p, CancellationToken ct)
     {
-        if (OptLong(p, "teamId") is { } id) return id;
-        if (OptLong(p, "team") is { } byId) return byId;
-        var name = OptStr(p, "team") ?? throw new RpcException("bad_params", "team is required");
+        if (p.OptLong("teamId") is { } id) return id;
+        if (p.OptLong("team") is { } byId) return byId;
+        var name = p.OptStr("team") ?? throw new RpcException("bad_params", "team is required");
         return (await bus.TeamsAsync(ct)).FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))?.Id
             ?? throw new RpcException("no_such_team", $"there is no team {name}");
     }
@@ -364,7 +401,7 @@ public sealed class UiRpc(
     /// <summary>Hire list rows [{role, agent, model|null}] (null when the field is absent).</summary>
     private static List<HireListRow>? HireRows(JsonNode? rows) =>
         rows is JsonArray a
-            ? a.Select(r => new HireListRow(OptStr(r as JsonObject, "role") ?? "", OptStr(r as JsonObject, "agent") ?? "", OptStr(r as JsonObject, "model"))).ToList()
+            ? a.Select(r => new RpcArgs(r)).Select(r => new HireListRow(r.OptStr("role") ?? "", r.OptStr("agent") ?? "", r.OptStr("model"))).ToList()
             : null;
 
     /// <summary>
@@ -374,16 +411,16 @@ public sealed class UiRpc(
     /// or the team is refused before anything is made. A member row's role names it (when it has no name), gives its agent
     /// (when it has none) and its standing job.
     /// </summary>
-    private async Task<JsonNode?> CreateTeamAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> CreateTeamAsync(RpcArgs p, CancellationToken ct)
     {
-        var name = Str(p, "name");
-        var members = p?["members"] is JsonArray given
+        var name = p.Str("name");
+        var members = p["members"] is JsonArray given
             ? given.Select(n => (Name: n?["name"]?.GetValue<string>() ?? "", Cli: n?["cli"]?.GetValue<string>())).ToList()
             : null;
-        var roles = p?["members"] is JsonArray withRoles ? withRoles.Select(n => OptStr(n as JsonObject, "role")).ToList() : null;
-        var plan = await bus.PlanNewTeamAsync(OptStr(p, "managerName"), OptStr(p, "managerCli"), members, ct, roles, HireRows(p?["hireList"]));
-        var repoPath = OptStr(p, "repoPath");
-        if (OptStr(p, "repoUrl") is { Length: > 0 } url)
+        var roles = p["members"] is JsonArray withRoles ? withRoles.Select(n => new RpcArgs(n).OptStr("role")).ToList() : null;
+        var plan = await bus.PlanNewTeamAsync(p.OptStr("managerName"), p.OptStr("managerCli"), members, ct, roles, HireRows(p["hireList"]));
+        var repoPath = p.OptStr("repoPath");
+        if (p.OptStr("repoUrl") is { Length: > 0 } url)
         {
             // A repository from a URL: cloned first (with the person's git), then used like a folder they picked.
             if ((await bus.TeamsAsync(ct)).Any(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
@@ -402,14 +439,14 @@ public sealed class UiRpc(
     /// the rows' order; a job word alone got a first name added, so the row is found by its planned name). A blank model
     /// leaves the agent's default. Set like Member settings does (members.update), so the change log records it.
     /// </summary>
-    private async Task SetNewTeamModelsAsync(long teamId, NewTeamPlan plan, JsonObject? p, CancellationToken ct)
+    private async Task SetNewTeamModelsAsync(long teamId, NewTeamPlan plan, RpcArgs p, CancellationToken ct)
     {
         static string Key(string n) { try { return Teams.MemberNames.IdFor(n); } catch (ArgumentException) { return n.Trim(); } }
         var wanted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (p?["members"] is JsonArray given)
+        if (p["members"] is JsonArray given)
             for (var i = 0; i < given.Count && i < plan.Members.Count; i++)
-                if (OptStr(given[i] as JsonObject, "model")?.Trim() is { Length: > 0 } model) wanted[Key(plan.Members[i].Name)] = model;
-        var managerModel = OptStr(p, "managerModel")?.Trim();
+                if (new RpcArgs(given[i]).OptStr("model")?.Trim() is { Length: > 0 } model) wanted[Key(plan.Members[i].Name)] = model;
+        var managerModel = p.OptStr("managerModel")?.Trim();
         if (wanted.Count == 0 && string.IsNullOrEmpty(managerModel)) return;
         foreach (var row in (await bus.AllMemberRowsAsync(ct)).Where(r => r.TeamId == teamId))
         {
@@ -420,23 +457,22 @@ public sealed class UiRpc(
     }
 
     /// <summary>teams.setDefaults {manager?: {name, cli}, members?: [{name, cli, onNewTeams}], memberNamesText?, country?, hireList?: [{role, agent, model}]} -> {saved, rejected}.</summary>
-    private Task<TeamDefaultsSaved> SetTeamDefaultsAsync(JsonObject? p, CancellationToken ct)
+    private Task<TeamDefaultsSaved> SetTeamDefaultsAsync(RpcArgs p, CancellationToken ct)
     {
-        var manager = p?["manager"] is JsonObject m
-            ? new ManagerDefault(OptStr(m, "name") ?? "", OptStr(m, "cli") ?? "")
+        var manager = p.OptObj("manager") is not null
+            ? new ManagerDefault(p.Sub("manager").OptStr("name") ?? "", p.Sub("manager").OptStr("cli") ?? "")
             : null;
-        var members = p?["members"] is JsonArray rows
-            ? rows.Select(r => new MemberDefault(OptStr(r as JsonObject, "name") ?? "", OptStr(r as JsonObject, "cli") ?? "claude",
+        var members = p["members"] is JsonArray rows
+            ? rows.Select(r => new MemberDefault(new RpcArgs(r).OptStr("name") ?? "", new RpcArgs(r).OptStr("cli") ?? "claude",
                 r?["onNewTeams"] is JsonValue v && v.TryGetValue<bool>(out var on) && on)).ToList()
             : null;
-        var text = p?["memberNamesText"] is JsonValue t && t.TryGetValue<string>(out var s) ? s : null;
-        return bus.SetTeamDefaultsAsync(manager, members, text, OptStr(p, "country"), ct, HireRows(p?["hireList"]));
+        return bus.SetTeamDefaultsAsync(manager, members, p.OptStr("memberNamesText"), p.OptStr("country"), ct, HireRows(p["hireList"]));
     }
 
     /// <summary>teams.generateNames {country} -> {names}: popular first names of the country from the Concierge's default agent, not saved.</summary>
-    private async Task<JsonNode?> GenerateNamesAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> GenerateNamesAsync(RpcArgs p, CancellationToken ct)
     {
-        var country = Teams.MemberNameList.Country(Str(p, "country")) ?? throw new RpcException("bad_country", $"'{Str(p, "country")}' is not a country of the list");
+        var country = Teams.MemberNameList.Country(p.Str("country")) ?? throw new RpcException("bad_country", $"'{p.Str("country")}' is not a country of the list");
         var generate = bus.NameGenerator ?? throw new RpcException("unavailable", "generating names needs the app's agents");
         var names = await generate(country.Code, ct);
         return new JsonObject { ["names"] = new JsonArray(names.Select(n => (JsonNode?)n).ToArray()) };
@@ -444,8 +480,8 @@ public sealed class UiRpc(
 
     private async Task<JsonNode?> AgentsAsync(long teamId, CancellationToken ct)
     {
-        var cards = await bus.AgentCardsAsync(teamId, ct);
-        var everyone = await bus.AllMemberRowsAsync(ct);
+        var cards = await bus.AgentCardsForScreenAsync(teamId, ct);
+        var everyone = await bus.AllMemberRowsForScreenAsync(ct);
         var team = cards.FirstOrDefault()?.Member.Team;
         // A card carries its member's open question (DecisionId): who is asking needs no second read of the questions.
         var asking = cards.Where(c => c.DecisionId is not null).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -458,8 +494,8 @@ public sealed class UiRpc(
             var node = S(card)!.AsObject();
             node["attention"] = Attention(card, asking, reports);
             node["hasClone"] = Code.CodeHost.HasClone(bus.Repos, card.Member);
-            // A workflow member's tile is the workflow's (workflows.memberGet), not an agent's.
-            node["kind"] = bus.WorkflowMembers?.IsWorkflowMember(card.Member.Id) == true ? "workflow" : "agent";
+            // A script's member's tile is the script's (scripts.get), not an agent's.
+            node["kind"] = bus.ScriptMembers?.IsScriptMember(card.Member.Id) == true ? "script" : "agent";
             if (Models is { } models) node["agentModel"] = Agents.MemberModels.Json(models.For(card.Member));
             try
             {
@@ -483,6 +519,29 @@ public sealed class UiRpc(
     /// report said it is blocked), "failed" (its last run failed), "stopped" (the person stopped its last run: shown
     /// quietly, not as a failure); null when nothing. The faces' rings show it.
     /// </summary>
+    /// <summary>
+    /// monitor.snapshot: every team as the Monitor draws it, [{ id, name, members }], in the order app.overview lists
+    /// the teams. A member is its card as teams.agents sends it with its attention, without what only the team page
+    /// shows (policy, model, clone): the Monitor asks once for all the teams and nothing is worked out that it does not draw.
+    /// </summary>
+    private async Task<JsonNode?> MonitorSnapshotAsync(CancellationToken ct)
+    {
+        var list = new JsonArray();
+        foreach (var team in await bus.MonitorSnapshotAsync(ct))
+        {
+            var asking = team.Cards.Where(c => c.DecisionId is not null).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var members = new JsonArray();
+            foreach (var card in team.Cards)
+            {
+                var node = S(card)!.AsObject();
+                node["attention"] = Attention(card, asking, team.Reports);
+                members.Add(node);
+            }
+            list.Add(new JsonObject { ["id"] = team.Id, ["name"] = team.Name, ["members"] = members });
+        }
+        return list;
+    }
+
     internal static string? Attention(AgentCard card, IReadOnlySet<string> asking, IReadOnlyDictionary<string, Message> reports)
     {
         if (asking.Contains(card.Member.Name)) return "decision";
@@ -526,17 +585,17 @@ public sealed class UiRpc(
     /// files: [{path, status, oldPath?}], at, recordedAt, deliverableId?, into?, branches?}]. since/until are ISO times
     /// filtering <c>at</c>; after is an id cursor. Without a store there are none.
     /// </summary>
-    private JsonArray MonitorCodeEvents(JsonObject? p)
+    private JsonArray MonitorCodeEvents(RpcArgs p)
     {
         var array = new JsonArray();
         if (codeEvents is null) return array;
-        static DateTimeOffset? Time(JsonObject? p, string key)
+        static DateTimeOffset? Time(RpcArgs p, string key)
         {
-            if (OptStr(p, key) is not { } text) return null;
+            if (p.OptStr(key) is not { } text) return null;
             return DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var t)
                 ? t : throw new RpcException("bad_params", $"{key} must be an ISO time");
         }
-        foreach (var e in codeEvents.Read(OptStr(p, "team"), Time(p, "since"), Time(p, "until"), OptLong(p, "after") ?? 0, (int)(OptLong(p, "limit") ?? 2000)))
+        foreach (var e in codeEvents.Read(p.OptStr("team"), Time(p, "since"), Time(p, "until"), p.OptLong("after") ?? 0, (int)(p.OptLong("limit") ?? 2000)))
             array.Add(e.ToJson());
         return array;
     }
@@ -627,9 +686,9 @@ public sealed class UiRpc(
         return (repos, team);
     }
 
-    private async Task<JsonNode?> GitAsync<T>(JsonObject? p, Func<Teams.TeamRepos, long, string, Task<T>> action, CancellationToken ct)
+    private async Task<JsonNode?> GitAsync<T>(RpcArgs p, Func<Teams.TeamRepos, long, string, Task<T>> action, CancellationToken ct)
     {
-        var (repos, team) = await GitTeamAsync(Long(p, "teamId"), ct);
+        var (repos, team) = await GitTeamAsync(p.Long("teamId"), ct);
         try
         {
             return S(await action(repos, team.Id, team.Name));
@@ -645,19 +704,19 @@ public sealed class UiRpc(
     /// git_branches_delete. Without confirm: {plan, token, empty}, nothing changed. With confirm: the plan is made again and
     /// run only when its key is the token shown, {result}; otherwise error "stale" (show the plan again).
     /// </summary>
-    private async Task<JsonNode?> DeleteBranchesAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> DeleteBranchesAsync(RpcArgs p, CancellationToken ct)
     {
-        static List<string> Names(JsonObject? p, string key) =>
-            (p?[key] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "").Where(s => s.Length > 0).Distinct().ToList();
+        static List<string> Names(RpcArgs p, string key) =>
+            (p[key] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "").Where(s => s.Length > 0).Distinct().ToList();
         var branches = Names(p, "branches");
         // An empty list would mean "every merged branch" to the planner: the dialog always names them.
         if (branches.Count == 0) throw new RpcException("bad_params", "name the branches to delete");
-        var (repos, team) = await GitTeamAsync(Long(p, "teamId"), ct);
+        var (repos, team) = await GitTeamAsync(p.Long("teamId"), ct);
         var members = (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member.Name).ToList();
         Teams.TeamGitDelete done;
         try
         {
-            done = await repos.GitDeleteBranchesAsync(team.Id, team.Name, members, OptStr(p, "repo"), branches, Flag(p, "remote"), Names(p, "unmergedOk"), OptStr(p, "confirm"), ct);
+            done = await repos.GitDeleteBranchesAsync(team.Id, team.Name, members, p.OptStr("repo"), branches, p.Flag("remote"), Names(p, "unmergedOk"), p.OptStr("confirm"), ct);
         }
         catch (Exception e) when (e is Teams.GitException or ArgumentException or InvalidOperationException)
         {
@@ -670,10 +729,10 @@ public sealed class UiRpc(
     }
 
     /// <summary>The team of a tidy call, by teamId (as every git RPC) or by its name (team).</summary>
-    private async Task<(Teams.TeamRepos Repos, TeamSummary Team)> TidyTeamAsync(JsonObject? p, CancellationToken ct)
+    private async Task<(Teams.TeamRepos Repos, TeamSummary Team)> TidyTeamAsync(RpcArgs p, CancellationToken ct)
     {
-        if (OptLong(p, "teamId") is { } id) return await GitTeamAsync(id, ct);
-        var name = OptStr(p, "team") ?? throw new RpcException("bad_params", "teamId (or team) is required");
+        if (p.OptLong("teamId") is { } id) return await GitTeamAsync(id, ct);
+        var name = p.OptStr("team") ?? throw new RpcException("bad_params", "teamId (or team) is required");
         var team = (await bus.TeamsAsync(ct)).FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
                    ?? throw new RpcException("no_such_team", $"there is no team '{name}'");
         return await GitTeamAsync(team.Id, ct);
@@ -683,7 +742,7 @@ public sealed class UiRpc(
     /// git.tidyPlan {teamId | team} -> {repos:[{repo, branches:[{name, where:[local|origin|clone:&lt;member&gt;], class, proof?,
     /// commits?[{sha,subject}], teamSha?, cloneSha?, member?}], notes?}]}. Reads only.
     /// </summary>
-    private async Task<JsonNode?> TidyPlanAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> TidyPlanAsync(RpcArgs p, CancellationToken ct)
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
         Teams.TeamGitTidyPlan plan;
@@ -727,19 +786,19 @@ public sealed class UiRpc(
     /// the person's yes. Refused with code <c>running</c> while the member runs (or has its interactive session open),
     /// <c>stale</c> when the commits are not the ones shown, and the other refusals' own codes.
     /// </summary>
-    private async Task<JsonNode?> BranchRealignAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> BranchRealignAsync(RpcArgs p, CancellationToken ct)
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
-        var memberName = OptStr(p, "member") is { Length: > 0 } m ? m : throw new RpcException("bad_params", "member is required");
+        var memberName = p.OptStr("member") is { Length: > 0 } m ? m : throw new RpcException("bad_params", "member is required");
         var member = (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member).FirstOrDefault(x => string.Equals(x.Name, memberName.Trim(), StringComparison.OrdinalIgnoreCase))
                      ?? throw new RpcException("no_such_member", $"{team.Name} has no member '{memberName}'");
         Teams.TeamGitRealign done;
         try
         {
-            done = await repos.GitBranchRealignAsync(team.Id, team.Name, OptStr(p, "repo"), member.Name, async token =>
+            done = await repos.GitBranchRealignAsync(team.Id, team.Name, p.OptStr("repo"), member.Name, async token =>
                 await bus.ActiveRunOfAsync(member.Id, token) is { } run ? $"run {run}"
                 : terminals.IsLive(TerminalHub.MemberChannel(member.Id)) ? "its interactive session is open" : null,
-                expectOld: OptStr(p, "expectOld"), expectNew: OptStr(p, "expectNew"), ct: ct);
+                expectOld: p.OptStr("expectOld"), expectNew: p.OptStr("expectNew"), ct: ct);
         }
         catch (Teams.TeamGitRefusal e)
         {
@@ -761,11 +820,11 @@ public sealed class UiRpc(
     /// is, where it is, its files. {found: false, goneReason, sha} when git does not have it. codeShown is true here; the
     /// Cloud Link sets it false when members' code is not shown to cloud viewers (and refuses git.commitDiff).
     /// </summary>
-    private async Task<JsonNode?> CommitShowAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> CommitShowAsync(RpcArgs p, CancellationToken ct)
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
-        var sha = OptStr(p, "sha") ?? throw new RpcException("bad_params", "sha is required");
-        return await CommitCallAsync(async () => (await repos.GitCommitShowAsync(team.Id, team.Name, sha, ct, OptStr(p, "repo"))).ToJson());
+        var sha = p.OptStr("sha") ?? throw new RpcException("bad_params", "sha is required");
+        return await CommitCallAsync(async () => (await repos.GitCommitShowAsync(team.Id, team.Name, sha, ct, p.OptStr("repo"))).ToJson());
     }
 
     /// <summary>
@@ -773,12 +832,12 @@ public sealed class UiRpc(
     /// parent), as hunks of lines for side-by-side and inline views; binary or too large: a summary and no hunks.
     /// Errors: gone (git no longer has the commit), no_such_file (the commit does not change that path).
     /// </summary>
-    private async Task<JsonNode?> CommitDiffAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> CommitDiffAsync(RpcArgs p, CancellationToken ct)
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
-        var sha = OptStr(p, "sha") ?? throw new RpcException("bad_params", "sha is required");
-        var path = OptStr(p, "path") ?? throw new RpcException("bad_params", "path is required");
-        return await CommitCallAsync(async () => (await repos.GitCommitDiffAsync(team.Id, team.Name, sha, path, ct, OptStr(p, "repo"))).ToJson());
+        var sha = p.OptStr("sha") ?? throw new RpcException("bad_params", "sha is required");
+        var path = p.OptStr("path") ?? throw new RpcException("bad_params", "path is required");
+        return await CommitCallAsync(async () => (await repos.GitCommitDiffAsync(team.Id, team.Name, sha, path, ct, p.OptStr("repo"))).ToJson());
     }
 
     /// <summary>
@@ -786,9 +845,9 @@ public sealed class UiRpc(
     /// team's repositories (no team: every team's), {max, results:[{id, valid, matches:[{team, teamId, repo, fullId,
     /// shortId, title, pushed}]}], errors?}. At most <see cref="Teams.TeamRepos.MaxResolveIds"/> distinct IDs. Reads only.
     /// </summary>
-    private async Task<JsonNode?> CommitsResolveAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> CommitsResolveAsync(RpcArgs p, CancellationToken ct)
     {
-        if (p?["ids"] is not JsonArray array) throw new RpcException("bad_params", "ids is required: an array of commit IDs");
+        if (p["ids"] is not JsonArray array) throw new RpcException("bad_params", "ids is required: an array of commit IDs");
         var ids = new List<string>();
         foreach (var item in array)
         {
@@ -797,7 +856,7 @@ public sealed class UiRpc(
         }
         Teams.TeamRepos repos;
         List<(long, string)> teams;
-        if (OptLong(p, "teamId") is not null || OptStr(p, "team") is not null)
+        if (p.OptLong("teamId") is not null || p.OptStr("team") is not null)
         {
             var (r, team) = await TidyTeamAsync(p, ct);
             repos = r;
@@ -812,22 +871,22 @@ public sealed class UiRpc(
     }
 
     /// <summary>git.commitRange {team | teamId, repo?, from, to, limit?}: the commits on to that from lacks (the pair a count gives), newest first.</summary>
-    private async Task<JsonNode?> CommitRangeAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> CommitRangeAsync(RpcArgs p, CancellationToken ct)
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
-        var from = OptStr(p, "from") ?? throw new RpcException("bad_params", "from is required");
-        var to = OptStr(p, "to") ?? throw new RpcException("bad_params", "to is required");
-        var limit = OptLong(p, "limit") is { } l ? (int)Math.Clamp(l, 1, Teams.GitPreviews.MaxLimit) : (int?)null;
-        return await CommitCallAsync(async () => S(await repos.GitCommitRangeAsync(team.Id, team.Name, from, to, limit, ct, OptStr(p, "repo")))!.AsObject());
+        var from = p.OptStr("from") ?? throw new RpcException("bad_params", "from is required");
+        var to = p.OptStr("to") ?? throw new RpcException("bad_params", "to is required");
+        var limit = p.OptLong("limit") is { } l ? (int)Math.Clamp(l, 1, Teams.GitPreviews.MaxLimit) : (int?)null;
+        return await CommitCallAsync(async () => S(await repos.GitCommitRangeAsync(team.Id, team.Name, from, to, limit, ct, p.OptStr("repo")))!.AsObject());
     }
 
     /// <summary>git.mergePreview {team | teamId, repo?}: what Merge to main would do, its commits and combined diff; nothing moves.</summary>
-    private async Task<JsonNode?> MergePreviewAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> MergePreviewAsync(RpcArgs p, CancellationToken ct)
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
         return await CommitCallAsync(async () =>
         {
-            var preview = await repos.GitMergePreviewAsync(team.Id, team.Name, ct, OptStr(p, "repo"));
+            var preview = await repos.GitMergePreviewAsync(team.Id, team.Name, ct, p.OptStr("repo"));
             var o = S(preview)!.AsObject();
             o["files"] = new JsonArray([.. preview.Files.Select(f => (JsonNode)f.ToJson())]);
             return o;
@@ -835,21 +894,21 @@ public sealed class UiRpc(
     }
 
     /// <summary>git.mergeDiff {team | teamId, repo?, from, to, path}: one file of a merge preview's combined diff, shaped as git.commitDiff.</summary>
-    private async Task<JsonNode?> MergeDiffAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> MergeDiffAsync(RpcArgs p, CancellationToken ct)
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
-        var from = OptStr(p, "from") ?? throw new RpcException("bad_params", "from is required");
-        var to = OptStr(p, "to") ?? throw new RpcException("bad_params", "to is required");
-        var path = OptStr(p, "path") ?? throw new RpcException("bad_params", "path is required");
-        return await CommitCallAsync(async () => (await repos.GitMergeDiffAsync(team.Id, team.Name, from, to, path, ct, OptStr(p, "repo"))).ToJson());
+        var from = p.OptStr("from") ?? throw new RpcException("bad_params", "from is required");
+        var to = p.OptStr("to") ?? throw new RpcException("bad_params", "to is required");
+        var path = p.OptStr("path") ?? throw new RpcException("bad_params", "path is required");
+        return await CommitCallAsync(async () => (await repos.GitMergeDiffAsync(team.Id, team.Name, from, to, path, ct, p.OptStr("repo"))).ToJson());
     }
 
     /// <summary>git.deletePreview {team | teamId, repo?, branch}: what deleting the local branch loses.</summary>
-    private async Task<JsonNode?> DeletePreviewAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> DeletePreviewAsync(RpcArgs p, CancellationToken ct)
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
-        var branch = OptStr(p, "branch") ?? throw new RpcException("bad_params", "branch is required");
-        return await CommitCallAsync(async () => S(await repos.GitDeletePreviewAsync(team.Id, team.Name, branch, ct, OptStr(p, "repo")))!.AsObject());
+        var branch = p.OptStr("branch") ?? throw new RpcException("bad_params", "branch is required");
+        return await CommitCallAsync(async () => S(await repos.GitDeletePreviewAsync(team.Id, team.Name, branch, ct, p.OptStr("repo")))!.AsObject());
     }
 
     private static async Task<JsonNode?> CommitCallAsync(Func<Task<JsonObject>> read)
@@ -888,8 +947,6 @@ public sealed class UiRpc(
         return await TellManagerAsync(teamId, text, ct);
     }
 
-    private static bool Flag(JsonObject? p, string name) => p?[name] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-
     /// <summary>Reads, or sets, whether the team's branches are pushed to its repository's origin after runs.</summary>
     private JsonNode PushSetting(long teamId, bool? on)
     {
@@ -902,15 +959,15 @@ public sealed class UiRpc(
     /// teams.localhost: reads, or sets with "on" (true or false; anything else is refused), the team's "Allow localhost
     /// (macOS)". A set is audited and is a full-access change (RemoteAccess: refused for a Visitor).
     /// </summary>
-    private async Task<JsonNode> LocalhostSettingAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode> LocalhostSettingAsync(RpcArgs p, CancellationToken ct)
     {
         bool? on = null;
-        if (p?["on"] is { } raw)
+        if (p["on"] is { } raw)
         {
             if (raw is not JsonValue v || !v.TryGetValue<bool>(out var b)) throw new RpcException("bad_request", "on must be true or false");
             on = b;
         }
-        return new JsonObject { ["on"] = await bus.TeamLocalhostAsync(await TeamNameOf(Long(p, "teamId"), ct), on, ct) };
+        return new JsonObject { ["on"] = await bus.TeamLocalhostAsync(await TeamNameOf(p.Long("teamId"), ct), on, ct) };
     }
 
     /// <summary>
@@ -923,7 +980,7 @@ public sealed class UiRpc(
         var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
         if (on is { } v) repos.SetSyncsToBase(teamId, v);
         Teams.TeamBehind? behind = null;
-        if ((await bus.TeamsAsync(ct)).FirstOrDefault(t => t.Id == teamId) is { } team)
+        if ((await bus.TeamsForScreenAsync(ct)).FirstOrDefault(t => t.Id == teamId) is { } team)
         {
             try { behind = await repos.BehindBaseAsync(teamId, team.Name, DateTimeOffset.UtcNow, ct); }
             catch (Exception e) when (e is Teams.GitException or IOException or InvalidOperationException) { }
@@ -986,16 +1043,16 @@ public sealed class UiRpc(
     /// gitlab, bitbucket, azuredevops, gitea, none; null, "" or "auto": no override, detect), linkPattern (null or "":
     /// none) } -> the repository's entry as in teams.repos, or {} when the main repository is not made yet.
     /// </summary>
-    private async Task<JsonNode?> SetRepoAsync(long teamId, JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> SetRepoAsync(long teamId, RpcArgs p, CancellationToken ct)
     {
         var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
         await TeamNameOf(teamId, ct);
-        var wire = OptStr(p, "provider");
+        var wire = p.OptStr("provider");
         Teams.RepoProviderKind? provider = null;
         if (!string.IsNullOrWhiteSpace(wire) && !string.Equals(wire.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
             provider = Teams.RepoProviders.FromWire(wire) ?? throw new RpcException("invalid", $"unknown provider '{wire}': use github, gitlab, bitbucket, azuredevops, gitea or none");
-        var name = OptStr(p, "name");
-        try { repos.SetHostSetting(teamId, name, provider, OptStr(p, "linkPattern")); }
+        var name = p.OptStr("name");
+        try { repos.SetHostSetting(teamId, name, provider, p.OptStr("linkPattern")); }
         catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
         if (!string.IsNullOrWhiteSpace(name) && repos.ExtrasOf(teamId).FirstOrDefault(e => string.Equals(e.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)) is { } extra)
             return await ExtraRepoJsonAsync(repos, teamId, extra, ct);
@@ -1003,13 +1060,13 @@ public sealed class UiRpc(
     }
 
     /// <summary>git.webLink: the web address of a commit, branch, file, compare or pull request, or { url: null }.</summary>
-    private async Task<JsonNode?> WebLinkAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> WebLinkAsync(RpcArgs p, CancellationToken ct)
     {
         // team: the team's id or its name (teamId also taken).
-        long? id = OptLong(p, "teamId") ?? OptLong(p, "team");
-        if (id is null && OptStr(p, "team") is { } t && long.TryParse(t, out var parsed)) id = parsed;
+        long? id = p.OptLong("teamId") ?? p.OptLong("team");
+        if (id is null && p.OptStr("team") is { } t && long.TryParse(t, out var parsed)) id = parsed;
         var (repos, team) = id is { } teamId ? await GitTeamAsync(teamId, ct) : await TidyTeamAsync(p, ct);
-        var kind = OptStr(p, "kind")?.Trim().ToLowerInvariant() switch
+        var kind = p.OptStr("kind")?.Trim().ToLowerInvariant() switch
         {
             "commit" => Teams.WebLinkKind.Commit,
             "branch" => Teams.WebLinkKind.Branch,
@@ -1018,24 +1075,24 @@ public sealed class UiRpc(
             "pr" => Teams.WebLinkKind.Pr,
             var k => throw new RpcException("bad_params", $"kind must be commit, branch, file, compare or pr (not '{k}')"),
         };
-        var req = new Teams.WebLinkRequest(kind, OptStr(p, "commit")?.Trim(), OptStr(p, "branch")?.Trim(), OptStr(p, "file")?.Trim(),
-            OptStr(p, "from")?.Trim(), OptStr(p, "to")?.Trim(), OptLong(p, "pr") ?? (long.TryParse(OptStr(p, "pr"), out var n) ? n : null));
+        var req = new Teams.WebLinkRequest(kind, p.OptStr("commit")?.Trim(), p.OptStr("branch")?.Trim(), p.OptStr("file")?.Trim(),
+            p.OptStr("from")?.Trim(), p.OptStr("to")?.Trim(), p.OptLong("pr") ?? (long.TryParse(p.OptStr("pr"), out var n) ? n : null));
         try
         {
-            return new JsonObject { ["url"] = await repos.GitWebLinkAsync(team.Id, OptStr(p, "repo"), req, ct) };
+            return new JsonObject { ["url"] = await repos.GitWebLinkAsync(team.Id, p.OptStr("repo"), req, ct) };
         }
         catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
         catch (Exception e) when (e is Teams.GitException or IOException) { throw new RpcException("git_failed", e.Message); }
     }
 
-    private async Task<JsonNode?> AddRepoAsync(long teamId, JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> AddRepoAsync(long teamId, RpcArgs p, CancellationToken ct)
     {
         var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
         var team = await TeamNameOf(teamId, ct);
-        var writable = p?["writable"] is not JsonValue w || !w.TryGetValue<bool>(out var wb) || wb; // writable unless said otherwise
+        var writable = p.OptBool("writable") ?? true; // writable unless said otherwise
         try
         {
-            var added = await repos.AddExtraAsync(teamId, team, OptStr(p, "name"), OptStr(p, "path"), OptStr(p, "url"), writable, ct);
+            var added = await repos.AddExtraAsync(teamId, team, p.OptStr("name"), p.OptStr("path"), p.OptStr("url"), writable, ct);
             return new JsonObject { ["name"] = added.Name, ["path"] = added.Path, ["writable"] = added.Writable, ["baseBranch"] = added.BaseBranch };
         }
         catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
@@ -1145,8 +1202,8 @@ public sealed class UiRpc(
     /// <summary>A team's variables as the caller may see them: whole in the window, names only (values hidden) over the Cloud Link.</summary>
     private static IReadOnlyDictionary<string, string> EnvFor(IReadOnlyDictionary<string, string> env) => ViaCloud ? Teams.TeamEnv.Hidden(env) : env;
 
-    private static List<KeyValuePair<string, string>> EnvEntries(JsonObject? p) =>
-        (p?["entries"] as JsonArray ?? []).OfType<JsonObject>()
+    private static List<KeyValuePair<string, string>> EnvEntries(RpcArgs p) =>
+        (p["entries"] as JsonArray ?? []).OfType<JsonObject>()
             .Select(e => new KeyValuePair<string, string>((e["name"]?.GetValue<string>() ?? "").Trim(), e["value"]?.GetValue<string>() ?? ""))
             .Where(e => e.Key.Length > 0).ToList();
 
@@ -1156,14 +1213,14 @@ public sealed class UiRpc(
     public const int DeliverableMessages = 30;
 
     /// <summary>deliverables.list {teamId?, q?, state?, goal? (a goal's id, or "none"), limit?}: {deliverables, counts, truncated, backlog, now}.</summary>
-    private async Task<JsonNode> DeliverablesListAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode> DeliverablesListAsync(RpcArgs p, CancellationToken ct)
     {
-        if (p?["limit"] is JsonValue lv && !WholeNumber(lv, out _)) throw new RpcException("bad_params", "limit must be a number");
-        long? teamId = p?["teamId"] is null ? null : Long(p, "teamId");
+        if (p["limit"] is JsonValue lv && !RpcArgs.WholeNumber(lv, out _)) throw new RpcException("bad_params", "limit must be a number");
+        long? teamId = p["teamId"] is null ? null : p.Long("teamId");
         if (bus.Board is { } board) await board.ProjectAsync(ct); // the cards and times include everything said so far
         var (assigned, goals) = await bus.DeliverableGoalsAsync(ct);
         var include = GoalFilter(p, assigned, goals);
-        var page = await bus.DeliverablesPageAsync(teamId, OptStr(p, "q"), OptStr(p, "state"), (int)(OptLong(p, "limit") ?? BusEngine.DefaultPageLimit), include, ct);
+        var page = await bus.DeliverablesPageAsync(teamId, p.OptStr("q"), p.OptStr("state"), (int)(p.OptLong("limit") ?? BusEngine.DefaultPageLimit), include, ct);
         return new JsonObject
         {
             ["deliverables"] = new JsonArray([.. page.Rows.Select(r => (JsonNode)WithGoal(DeliverableRowJson(r), r.Summary.Id, assigned, goals))]),
@@ -1220,9 +1277,9 @@ public sealed class UiRpc(
     }
 
     /// <summary>deliverables.list's goal filter: a goal's id (its deliverables), "none" (the Unassigned ones), or absent (all).</summary>
-    private static Func<long, bool>? GoalFilter(JsonObject? p, IReadOnlyDictionary<long, long> assigned, IReadOnlyDictionary<long, Goals.Goal> goals)
+    private static Func<long, bool>? GoalFilter(RpcArgs p, IReadOnlyDictionary<long, long> assigned, IReadOnlyDictionary<long, Goals.Goal> goals)
     {
-        if (p?["goal"] is not JsonValue v) return null;
+        if (p["goal"] is not JsonValue v) return null;
         if (v.TryGetValue<string>(out var s))
         {
             if (string.Equals(s.Trim(), "none", StringComparison.OrdinalIgnoreCase)) return d => !assigned.ContainsKey(d);
@@ -1230,7 +1287,7 @@ public sealed class UiRpc(
                 throw new RpcException("bad_params", "goal must be a goal's id or \"none\"");
             return ById(parsed);
         }
-        return WholeNumber(v, out var id) ? ById(id) : throw new RpcException("bad_params", "goal must be a goal's id or \"none\"");
+        return RpcArgs.WholeNumber(v, out var id) ? ById(id) : throw new RpcException("bad_params", "goal must be a goal's id or \"none\"");
 
         // A goal deleted since the page asked (another window, the Concierge): its deliverables are none, not an error.
         Func<long, bool> ById(long id) => d => goals.ContainsKey(id) && assigned.TryGetValue(d, out var g) && g == id;
@@ -1271,11 +1328,11 @@ public sealed class UiRpc(
         new JsonObject { ["deleted"] = id, ["unassigned"] = (long)await bus.DeleteGoalAsync(id, ct) };
 
     /// <summary>goals.assign {deliverable, goal: id|null}: {deliverable, goal: {id, name}|null}.</summary>
-    private async Task<JsonNode> AssignGoalAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode> AssignGoalAsync(RpcArgs p, CancellationToken ct)
     {
-        var deliverable = Long(p, "deliverable");
-        if (p is null || !p.ContainsKey("goal")) throw new RpcException("bad_params", "goal is required (a goal's id, or null for Unassigned)");
-        long? goal = p["goal"] is null ? null : Long(p, "goal");
+        var deliverable = p.Long("deliverable");
+        if (p.Object?.ContainsKey("goal") != true) throw new RpcException("bad_params", "goal is required (a goal's id, or null for Unassigned)");
+        long? goal = p["goal"] is null ? null : p.Long("goal");
         var g = await bus.AssignGoalAsync(deliverable, goal, ct);
         return new JsonObject { ["deliverable"] = deliverable, ["goal"] = g is null ? null : new JsonObject { ["id"] = g.Id, ["name"] = g.Name } };
     }
@@ -1327,20 +1384,24 @@ public sealed class UiRpc(
     private async Task<string> TeamNameOf(long teamId, CancellationToken ct) =>
         (await bus.TeamsAsync(ct)).SingleOrDefault(t => t.Id == teamId)?.Name ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
 
+    /// <summary>The same name for a call a screen polls: read without the bus gate.</summary>
+    private async Task<string> ScreenTeamNameOf(long teamId, CancellationToken ct) =>
+        (await bus.TeamsForScreenAsync(ct)).SingleOrDefault(t => t.Id == teamId)?.Name ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
+
     /// <summary>deliverableExtend({ deliverable, teamId? }): the deliverable as the list shows it after the Extend.</summary>
-    private async Task<DeliverableSummary> ExtendAsync(JsonObject? p, CancellationToken ct)
+    private async Task<DeliverableSummary> ExtendAsync(RpcArgs p, CancellationToken ct)
     {
-        var deliverable = Long(p, "deliverable");
-        var team = OptLong(p, "teamId") is { } teamId ? await TeamNameOf(teamId, ct)
+        var deliverable = p.Long("deliverable");
+        var team = p.OptLong("teamId") is { } teamId ? await TeamNameOf(teamId, ct)
             : await bus.DeliverableTeamAsync(deliverable, ct) ?? throw new RpcException("no_such_deliverable", $"there is no deliverable {deliverable}");
         return await bus.ExtendDeliverableAsync(team, deliverable, ct);
     }
 
     /// <summary>teams.deliverableExpiry: a get-or-set like teams.push; "days" (a whole number 1-365) sets it.</summary>
-    private async Task<JsonObject> DeliverableExpiryAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonObject> DeliverableExpiryAsync(RpcArgs p, CancellationToken ct)
     {
-        var team = await TeamNameOf(Long(p, "teamId"), ct);
-        var days = p?["days"] switch
+        var team = await TeamNameOf(p.Long("teamId"), ct);
+        var days = p["days"] switch
         {
             null => (int?)null,
             JsonValue v when v.TryGetValue<int>(out var d) => d,
@@ -1357,11 +1418,12 @@ public sealed class UiRpc(
 
     private async Task<JsonNode?> DecisionsAsync(long teamId, CancellationToken ct)
     {
-        var team = (await bus.TeamsAsync(ct)).SingleOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
+        // A screen's read (a team's page polls it): nothing of it runs under the bus gate. An answer is checked under it.
+        var team = (await bus.TeamsForScreenAsync(ct)).SingleOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
         // The question a deliverable about to expire waits on carries the warning (its Needs-you line) and when it expires.
-        var warnings = await bus.ExpiryWarningsAsync(team.Name, ct);
+        var warnings = await bus.ExpiryWarningsForScreenAsync(team.Name, ct);
         var list = new JsonArray();
-        foreach (var m in await bus.OpenDecisionsAsync(team.Name, ct))
+        foreach (var m in await bus.OpenDecisionsForScreenAsync(team.Name, ct))
         {
             var ask = DecisionAsk.Read(m.Payload);
             var row = new JsonObject
@@ -1428,10 +1490,10 @@ public sealed class UiRpc(
     }
 
     /// <summary>bus.answer's optionIndex: absent, or a whole number (anything else is refused).</summary>
-    private static int? OptionIndex(JsonObject? p) => p?["optionIndex"] switch
+    private static int? OptionIndex(RpcArgs p) => p["optionIndex"] switch
     {
         null => null,
-        JsonValue v when WholeNumber(v, out var l) && l is >= 0 and <= int.MaxValue => (int)l,
+        JsonValue v when RpcArgs.WholeNumber(v, out var l) && l is >= 0 and <= int.MaxValue => (int)l,
         _ => throw new RpcException("bad_params", "optionIndex must be the option's number, from 0"),
     };
 
@@ -1498,9 +1560,9 @@ public sealed class UiRpc(
     private MergeResult Effective(MemberRow m, IReadOnlyList<MemberRow> everyone) =>
         policies.Effective(m.Id, layouts.For(m, everyone), machineMemoryMb);
 
-    private async Task<JsonNode?> SaveGlobalAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> SaveGlobalAsync(RpcArgs p, CancellationToken ct)
     {
-        var doc = p?["policy"] as JsonObject ?? throw new RpcException("bad_params", "policy is required");
+        var doc = p.Obj("policy");
         var policy = GlobalPolicy.Parse(doc.ToJsonString());
         policies.SaveGlobal(policy, layouts.Sample(await bus.AllMemberRowsAsync(ct)));
         // A raised app.maxConcurrentAgents admits the next queued entries now, not at the next admission.
@@ -1526,6 +1588,11 @@ public sealed class UiRpc(
             ["loosenApprovedAt"] = stored.LoosenApprovedAt?.ToString("O"),
             // The member's team's network allow list (policy.teamHosts has who added each and when).
             ["teamHosts"] = S(policies.TeamHostsOfMember(memberId)),
+            // The member's team's folder list (policy.teamFolders has who added each and when).
+            ["teamFolders"] = new JsonArray(policies.TeamFoldersOfMember(memberId).Select(f => (JsonNode?)new JsonObject
+            {
+                ["path"] = f.Path, ["access"] = f.Write ? Integrations.FolderAccess.ReadWrite : Integrations.FolderAccess.Read,
+            }).ToArray()),
             ["effective"] = new JsonObject
             {
                 ["readonly"] = S(e.Readonly),
@@ -1552,22 +1619,22 @@ public sealed class UiRpc(
         };
     }
 
-    private async Task<(MemberRow Member, RunLayout Layout, PolicyPatch Patch)> PatchArgs(JsonObject? p, string key, PatchKind kind, CancellationToken ct)
+    private async Task<(MemberRow Member, RunLayout Layout, PolicyPatch Patch)> PatchArgs(RpcArgs p, string key, PatchKind kind, CancellationToken ct)
     {
-        var member = await MemberAsync(Long(p, "memberId"), ct);
+        var member = await MemberAsync(p.Long("memberId"), ct);
         var layout = layouts.For(member, await bus.AllMemberRowsAsync(ct));
-        var json = p?[key] is JsonObject o ? o.ToJsonString() : null;
+        var json = p.OptObj(key)?.ToJsonString();
         return (member, layout, PolicyPatch.Parse(json, kind));
     }
 
-    private async Task<JsonNode?> SaveOverrideAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> SaveOverrideAsync(RpcArgs p, CancellationToken ct)
     {
         var (member, layout, patch) = await PatchArgs(p, "override", PatchKind.Override, ct);
         policies.SaveOverride(member.Id, patch, layout);
         return await MemberPolicyAsync(member.Id, ct);
     }
 
-    private async Task<JsonNode?> PreviewLoosenAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> PreviewLoosenAsync(RpcArgs p, CancellationToken ct)
     {
         var (member, layout, patch) = await PatchArgs(p, "loosen", PatchKind.Loosen, ct);
         return new JsonObject { ["loosened"] = S(policies.PreviewLoosen(member.Id, patch, layout)) };
@@ -1591,9 +1658,9 @@ public sealed class UiRpc(
     /// policy.checkHosts {hosts: [..]}: [{ host, problem }] in the order given, problem null when the entry may be on an
     /// allowHosts list (an exact host, or "*.example.com" over a registrable domain): <see cref="FloorRules.HostProblem"/>.
     /// </summary>
-    internal static JsonArray CheckHosts(JsonObject? p)
+    internal static JsonArray CheckHosts(RpcArgs p)
     {
-        var hosts = (p?["hosts"] as JsonArray ?? throw new RpcException("bad_params", "hosts is required (a list of host names)"))
+        var hosts = (p["hosts"] as JsonArray ?? throw new RpcException("bad_params", "hosts is required (a list of host names)"))
             .Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").Take(500).ToList();
         return new JsonArray(hosts.Select(h => (JsonNode?)new JsonObject { ["host"] = h, ["problem"] = FloorRules.HostProblem(h) }).ToArray());
     }
@@ -1607,10 +1674,53 @@ public sealed class UiRpc(
         return await TeamHostsAsync(teamId, ct);
     }
 
-    private async Task<JsonNode?> SaveLoosenAsync(JsonObject? p, CancellationToken ct)
+    private Integrations.FolderAskService TeamFolderService =>
+        bus.FolderAsks ?? throw new RpcException("unavailable", "team folders are not available in this core");
+
+    /// <summary>policy.teamFolders {teamId}: { teamId, folders: [{ path, access: read | readwrite, addedBy, addedVia, addedAt }] }, oldest first.</summary>
+    private async Task<JsonNode?> TeamFoldersAsync(long teamId, CancellationToken ct)
+    {
+        await TeamNameOf(teamId, ct);
+        return TeamFolderService.TeamFoldersJson(teamId);
+    }
+
+    /// <summary>
+    /// policy.addTeamFolder {teamId, path, access: read | readwrite}: adds the folder to the team's list, or changes the
+    /// access of one on it, for the person only; every member of the team has it from its next run. A refusal (code
+    /// "policy_refused") lists every reason and writes nothing. Answers as policy.teamFolders.
+    /// </summary>
+    private async Task<JsonNode?> AddTeamFolderAsync(long teamId, string path, string access, CancellationToken ct)
+    {
+        await TeamNameOf(teamId, ct);
+        try
+        {
+            return await TeamFolderService.AddTeamFolderAsync(teamId, path, access, ct);
+        }
+        catch (ArgumentException e)
+        {
+            throw new RpcException("bad_params", e.Message);
+        }
+    }
+
+    /// <summary>policy.removeTeamFolder {teamId, path}: takes it off the team's list, for the person only (the dispatcher audits the call); answers as policy.teamFolders.</summary>
+    private async Task<JsonNode?> RemoveTeamFolderAsync(long teamId, string path, CancellationToken ct)
+    {
+        await TeamNameOf(teamId, ct);
+        try
+        {
+            return TeamFolderService.RemoveTeamFolder(teamId, path)
+                ?? throw new RpcException("not_found", $"'{path.Trim()}' is not on this team's folder list");
+        }
+        catch (ArgumentException e)
+        {
+            throw new RpcException("bad_params", e.Message);
+        }
+    }
+
+    private async Task<JsonNode?> SaveLoosenAsync(RpcArgs p, CancellationToken ct)
     {
         var (member, layout, patch) = await PatchArgs(p, "loosen", PatchKind.Loosen, ct);
-        var confirmed = (p?["confirmed"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").ToList();
+        var confirmed = (p["confirmed"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").ToList();
         policies.SaveLoosen(member.Id, patch, layout, confirmed);
         return await MemberPolicyAsync(member.Id, ct);
     }
@@ -1619,9 +1729,11 @@ public sealed class UiRpc(
 
     private async Task<JsonNode?> BannerAsync(long memberId, CancellationToken ct)
     {
-        var member = await MemberAsync(memberId, ct);
-        var merged = Effective(member, await bus.AllMemberRowsAsync(ct));
-        var card = (await bus.AgentCardsAsync(member.TeamId, ct)).Single(c => c.Member.Id == memberId);
+        // A screen's read (a member's terminal window polls it): the member, its team and its card are read without the bus gate.
+        var everyone = await bus.AllMemberRowsForScreenAsync(ct);
+        var member = everyone.SingleOrDefault(m => m.Id == memberId) ?? throw new RpcException("no_such_member", $"there is no member {memberId}");
+        var merged = Effective(member, everyone);
+        var card = (await bus.AgentCardsForScreenAsync(member.TeamId, ct)).Single(c => c.Member.Id == memberId);
         return new JsonObject
         {
             ["memberId"] = memberId,
@@ -1641,9 +1753,9 @@ public sealed class UiRpc(
     }
 
     /// <summary>The optional cols/rows of a session start, clamped like terminal.resize; null when absent.</summary>
-    private static Launch.PtySize? SizeOf(JsonObject? p) =>
-        p?["cols"] is null || p["rows"] is null ? null
-            : new Launch.PtySize((ushort)Math.Clamp(Long(p, "rows"), 2, 500), (ushort)Math.Clamp(Long(p, "cols"), 2, 1000));
+    private static Launch.PtySize? SizeOf(RpcArgs p) =>
+        p["cols"] is null || p["rows"] is null ? null
+            : new Launch.PtySize((ushort)Math.Clamp(p.Long("rows"), 2, 500), (ushort)Math.Clamp(p.Long("cols"), 2, 1000));
 
     private async Task<JsonNode?> OpenInteractiveAsync(long memberId, Launch.PtySize? size, CancellationToken ct)
     {
@@ -1679,9 +1791,9 @@ public sealed class UiRpc(
 
     // ---------------------------------------------------------------- plumbing
 
-    private static string Channel(JsonObject? p)
+    private static string Channel(RpcArgs p)
     {
-        var channel = Str(p, "channel");
+        var channel = p.Str("channel");
         if (!channel.StartsWith("member:", StringComparison.Ordinal) && !channel.StartsWith("host:", StringComparison.Ordinal)
             && !channel.StartsWith(Agents.AgentTestSessions.ChannelPrefix, StringComparison.Ordinal))
             throw new RpcException("bad_params", $"no terminal channel '{channel}'");
@@ -1703,28 +1815,4 @@ public sealed class UiRpc(
     private Skills.SkillCatalog Catalog() => skills ?? throw new RpcException("unavailable", "skills are not available in this core");
 
     private static JsonNode? S<T>(T value) => JsonSerializer.SerializeToNode(value, RpcDispatcher.Json);
-
-    private static string Str(JsonObject? p, string key) =>
-        OptStr(p, key) ?? throw new RpcException("bad_params", $"{key} is required");
-
-    private static string? OptStr(JsonObject? p, string key) =>
-        p?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-
-    private static long? OptLong(JsonObject? p, string name) => p?[name] is JsonValue v && WholeNumber(v, out var l) ? l : null;
-
-    private static long Long(JsonObject? p, string key) =>
-        p?[key] is JsonValue v && WholeNumber(v, out var l) ? l : throw new RpcException("bad_params", $"{key} must be a number");
-
-    /// <summary>
-    /// A whole number, however the value was made: parsed from JSON (the window, the cloud) or built in memory by the
-    /// core itself (the Concierge's tools pass an int, which a JsonValue does not convert to long on its own).
-    /// </summary>
-    internal static bool WholeNumber(JsonValue v, out long l)
-    {
-        if (v.TryGetValue(out l)) return true;
-        if (v.TryGetValue<int>(out var i)) { l = i; return true; }
-        if (v.TryGetValue<double>(out var d) && d == Math.Floor(d) && Math.Abs(d) < 9e15) { l = (long)d; return true; }
-        l = 0;
-        return false;
-    }
 }

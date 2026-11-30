@@ -1,15 +1,11 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
 import type { LogColumn, LogPage, LogPrunePreview, LogSourceInfo, LogWho, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 import LoadingNote from './LoadingNote.vue';
 import { useNarrow } from '../narrowScreen';
-import { workflowsApi } from '../workflows/api';
-import type { RunDetail } from '../workflows/types';
-// Loaded when a run is opened: the run view brings the flowchart library with it.
-const WorkflowRunView = defineAsyncComponent(() => import('./workflows/WorkflowRunView.vue').then((m) => m.default));
 
 /**
  * Logs: every log the app keeps, one at a time, as a table that filters, sorts and loads pages as it scrolls. On this
@@ -42,7 +38,11 @@ const descending = ref(true);
 
 const rows = ref<LogPage['rows']>([]);
 const total = ref<number | null>(null);
+/** A list too long to count to its end: it has at least this many entries (the count line says "10,000+"). */
+const atLeast = ref<number | null>(null);
 const next = ref<number | null>(null);
+/** Where the last page ended (a list newest first by time): the next page is read from there. */
+const after = ref<string | null>(null);
 const asOf = ref<string | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
@@ -112,8 +112,20 @@ function query(offset: number) {
     offset,
     limit: pageSize,
     asOf: offset > 0 ? asOf.value ?? undefined : undefined,
+    after: offset > 0 ? after.value ?? undefined : undefined,
   };
 }
+
+/** The count line: the list's length, "10,000+" for one too long to count, and how many of them are shown. */
+const countText = computed(() => {
+  const shown = rows.value.length;
+  const entries = (n: number, plus = '') => `${n.toLocaleString()}${plus} ${n === 1 && !plus ? 'entry' : 'entries'}`;
+  // The whole list is on the screen: its length is known, counted or not.
+  const whole = total.value ?? (next.value === null && (atLeast.value !== null || shown > 0) && !loading.value && !error.value ? shown : null);
+  if (whole !== null) return entries(whole) + (shown < whole ? `, ${shown.toLocaleString()} shown` : '');
+  if (atLeast.value !== null) return `${entries(Math.max(atLeast.value, shown), '+')}, ${shown.toLocaleString()} shown`;
+  return '';
+});
 
 /** The first page again, for the current source, filters and sort. */
 async function reload() {
@@ -122,19 +134,33 @@ async function reload() {
   error.value = null;
   open.value = null;
   try {
-    const page = await props.api.call<LogPage>('logs.query', query(0));
+    // The page alone: it is shown at once, and a list longer than the page is counted by a call of its own.
+    const page = await props.api.call('logs.query', { ...query(0), part: 'rows' });
     if (mine !== seq) return;
     rows.value = page.rows;
     total.value = page.total;
+    atLeast.value = page.totalAtLeast ?? null;
     next.value = page.next;
+    after.value = page.after ?? null;
     asOf.value = page.asOf;
+    if (page.next !== null && total.value === null && atLeast.value === null) void count(mine);
     await nextTick();
     void fill();
   } catch (e) {
-    if (mine === seq) { error.value = errorText(e); rows.value = []; total.value = null; next.value = null; }
+    if (mine === seq) { error.value = errorText(e); rows.value = []; total.value = null; atLeast.value = null; next.value = null; after.value = null; }
   } finally {
     if (mine === seq) loading.value = false;
   }
+}
+
+/** How long the list is, as of its first page. The count line stays empty when this fails. */
+async function count(mine: number) {
+  try {
+    const page = await props.api.call('logs.query', { ...query(0), asOf: asOf.value ?? undefined, part: 'total' });
+    if (mine !== seq) return;
+    total.value = page.total;
+    atLeast.value = page.totalAtLeast ?? null;
+  } catch { /* the entries are shown; only their number is missing */ }
 }
 
 /** The next page, if there is one and none is loading. */
@@ -143,10 +169,11 @@ async function more() {
   const mine = seq;
   loading.value = true;
   try {
-    const page = await props.api.call<LogPage>('logs.query', query(next.value));
+    const page = await props.api.call('logs.query', query(next.value));
     if (mine !== seq) return;
     rows.value = [...rows.value, ...page.rows];
     next.value = page.next;
+    after.value = page.after ?? null;
   } catch (e) {
     if (mine === seq) error.value = errorText(e);
   } finally {
@@ -174,7 +201,7 @@ function sortBy(key: string) {
 async function loadValues() {
   for (const c of filterColumns.value) {
     try {
-      values[c.key] = await props.api.call<string[]>('logs.values', {
+      values[c.key] = await props.api.call('logs.values', {
         source: sourceId.value, column: c.key,
         team: member.value ? undefined : team.value || undefined,
         member: member.value || undefined,
@@ -214,8 +241,8 @@ onBeforeUnmount(() => clearTimeout(typing));
 onMounted(async () => {
   try {
     [sources.value, who.value] = await Promise.all([
-      props.api.call<LogSourceInfo[]>('logs.sources'),
-      props.api.call<LogWho>('logs.who').catch(() => ({ teams: [], members: [] })),
+      props.api.call('logs.sources'),
+      props.api.call('logs.who').catch(() => ({ teams: [], members: [] })),
     ]);
     if (!sources.value.some((s) => s.id === sourceId.value)) sourceId.value = sources.value[0]?.id ?? 'activity';
     sort.value = columns.value[0]?.key ?? 'at';
@@ -241,24 +268,6 @@ function when(iso: string): string {
 
 function memberLabel(key: string) { return key.slice(key.indexOf('/') + 1); }
 
-// ------------------------------------------------------------------ a workflow run's view (Workflow runs)
-
-/** The Workflow runs log: its 'run' column is the workflow run's id, which opens that run's view. */
-const runLinks = computed(() => sourceId.value === 'workflows' && columns.value.some((c) => c.key === 'run'));
-function runIdOf(row: LogPage['rows'][number], c: LogColumn): number | null {
-  if (!runLinks.value || c.key !== 'run') return null;
-  const id = Number(row[c.key]);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
-const runView = ref<RunDetail | null>(null);
-const runError = ref<string | null>(null);
-async function openRun(id: number) {
-  runError.value = null;
-  try { runView.value = await workflowsApi(props.api).run(id); }
-  catch (e) { runError.value = errorText(e); }
-}
-watch(sourceId, () => { runView.value = null; runError.value = null; });
-
 // ------------------------------------------------------------------ prune and retention (this computer only)
 
 const ages = [7, 14, 30, 90, 180, 365];
@@ -274,7 +283,7 @@ async function preview() {
   pruneBusy.value = true;
   error.value = null;
   pruneDone.value = null;
-  try { pruning.value = await props.api.call<LogPrunePreview>('logs.prunePreview', { source: sourceId.value, ...cutoff() }); }
+  try { pruning.value = await props.api.call('logs.prunePreview', { source: sourceId.value, ...cutoff() }); }
   catch (e) { error.value = errorText(e); }
   finally { pruneBusy.value = false; }
 }
@@ -283,7 +292,7 @@ async function prune() {
   if (!pruning.value) return;
   pruneBusy.value = true;
   try {
-    const r = await props.api.call<{ deleted: number }>('logs.prune', { source: pruning.value.source, before: pruning.value.cutoff, confirm: true });
+    const r = await props.api.call('logs.prune', { source: pruning.value.source, before: pruning.value.cutoff, confirm: true });
     pruneDone.value = `Deleted ${r.deleted.toLocaleString()} ${r.deleted === 1 ? 'entry' : 'entries'} from ${pruning.value.title}.`;
     pruning.value = null;
     panel.value = null;
@@ -300,7 +309,7 @@ async function setRetention(s: LogSourceInfo, days: number) {
   saving.value = s.id;
   error.value = null;
   try {
-    const r = await props.api.call<{ retentionDays: number }>('logs.setRetention', { source: s.id, days });
+    const r = await props.api.call('logs.setRetention', { source: s.id, days });
     s.retentionDays = r.retentionDays;
   } catch (e) { error.value = errorText(e); }
   finally { saving.value = null; }
@@ -436,16 +445,9 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
 
       <p v-if="pruneDone" class="ok small" data-test="logs-pruned">{{ pruneDone }}</p>
       <p v-if="error" class="error small" data-test="logs-error">{{ error }}</p>
-      <p class="count muted small" data-test="logs-count">
-        <template v-if="total !== null">{{ total.toLocaleString() }} {{ total === 1 ? 'entry' : 'entries' }}<template v-if="rows.length < total">, {{ rows.length.toLocaleString() }} shown</template></template>
-      </p>
+      <p class="count muted small" data-test="logs-count">{{ countText }}</p>
 
-      <p v-if="runError" class="error small" data-test="logs-run-error">{{ runError }}</p>
-      <section v-if="runView" class="run" data-test="logs-run">
-        <div class="row"><button type="button" class="ghost" data-test="logs-run-back" @click="runView = null">← Workflow runs</button></div>
-        <WorkflowRunView :run="runView" :api="api" />
-      </section>
-      <div v-show="!runView" ref="scroller" class="scroll" data-test="logs-scroll" @scroll.passive="onScroll">
+      <div ref="scroller" class="scroll" data-test="logs-scroll" @scroll.passive="onScroll">
         <div :id="phoneToolsId" class="phone-tools" data-test="logs-phone-tools"></div>
         <template v-if="phone">
           <ol class="cards" data-test="logs-cards">
@@ -457,9 +459,7 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
                   <template v-if="open === String(r._id) || cell(r, c)">
                     <dt>{{ c.label }}</dt>
                     <dd :class="c.kind">
-                      <button v-if="runIdOf(r, c)" type="button" class="link" :data-test="`logs-run-link-${runIdOf(r, c)}`" :aria-label="`Open workflow run ${runIdOf(r, c)}`"
-                        @click.stop="openRun(runIdOf(r, c)!)" @keydown.enter.stop>{{ cell(r, c) }}</button>
-                      <template v-else>{{ open === String(r._id) ? (r[c.key] ?? '') : cell(r, c) }}</template>
+                      {{ open === String(r._id) ? (r[c.key] ?? '') : cell(r, c) }}
                     </dd>
                   </template>
                 </template>
@@ -481,9 +481,7 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
             <template v-for="r in rows" :key="String(r._id)">
               <tr class="entry" :class="{ open: open === String(r._id) }" data-test="logs-row" @click="open = open === String(r._id) ? null : String(r._id)">
                 <td v-for="c in columns" :key="c.key" :class="c.kind" :title="r[c.key] === null ? '' : String(r[c.key])">
-                  <button v-if="runIdOf(r, c)" type="button" class="link" :data-test="`logs-run-link-${runIdOf(r, c)}`" :aria-label="`Open workflow run ${runIdOf(r, c)}`"
-                    @click.stop="openRun(runIdOf(r, c)!)">{{ cell(r, c) }}</button>
-                  <template v-else>{{ cell(r, c) }}</template>
+                  {{ cell(r, c) }}
                 </td>
               </tr>
               <tr v-if="open === String(r._id)" class="detail" data-test="logs-detail">
@@ -516,8 +514,6 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
 .bar button.on { background: var(--hover); }
 /* Prune… and Retention… are the bar's own buttons at desktop width (the wrapper takes no box); on a phone, the ⋯ menu. */
 .actions { display: contents; }
-.run { flex: 1 1 0; min-height: 0; overflow: auto; }
-button.link { background: none; border: 0; padding: 0; color: var(--accent, inherit); text-decoration: underline; cursor: pointer; font: inherit; }
 .filters label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .filters select { max-width: 220px; }
 .about { margin: 0; }

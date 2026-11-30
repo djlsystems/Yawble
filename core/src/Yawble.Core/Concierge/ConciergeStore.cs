@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Concierge;
 
@@ -59,11 +60,7 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
                      "DELETE FROM concierge_conversations WHERE id = $id;",
                  })
         {
-            using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = sql;
-            cmd.Parameters.AddWithValue("$id", id);
-            deleted = cmd.ExecuteNonQuery();
+            deleted = c.Exec(tx, sql, ("$id", id));
         }
         tx.Commit();
         return deleted > 0;
@@ -76,28 +73,13 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
         var now = Now();
         using var c = Open();
         using var tx = c.BeginTransaction();
-        using (var touch = c.CreateCommand())
-        {
-            touch.Transaction = tx;
-            touch.CommandText = "UPDATE concierge_conversations SET updated_at = $now WHERE id = $id;";
-            touch.Parameters.AddWithValue("$now", now);
-            touch.Parameters.AddWithValue("$id", conversationId);
-            touch.ExecuteNonQuery();
-        }
-        using var add = c.CreateCommand();
-        add.Transaction = tx;
-        add.CommandText = """
+        c.Exec(tx, "UPDATE concierge_conversations SET updated_at = $now WHERE id = $id;", ("$now", now), ("$id", conversationId));
+        var id = c.ScalarLong(tx, """
             INSERT INTO concierge_messages (conversation_id, role, text, at, state, error, tools, cli, run_key)
             VALUES ($c, $r, $t, $at, $s, $e, $tools, $cli, $rk) RETURNING id;
-            """;
-        foreach (var (n, v) in new (string, object)[]
-                 {
-                     ("$c", conversationId), ("$r", role), ("$t", text), ("$at", now), ("$s", (object?)state ?? DBNull.Value),
-                     ("$e", (object?)error ?? DBNull.Value), ("$tools", JsonSerializer.Serialize(tools ?? [], Json)),
-                     ("$cli", (object?)cli ?? DBNull.Value), ("$rk", (object?)runKey ?? DBNull.Value),
-                 })
-            add.Parameters.AddWithValue(n, v);
-        var id = Convert.ToInt64(add.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+            """,
+            ("$c", conversationId), ("$r", role), ("$t", text), ("$at", now), ("$s", state), ("$e", error),
+            ("$tools", JsonSerializer.Serialize(tools ?? [], Json)), ("$cli", cli), ("$rk", runKey));
         tx.Commit();
         return id;
     }
@@ -105,18 +87,17 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
     public IReadOnlyList<ConciergeMessageRow> Messages(string conversationId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, conversation_id, role, text, at, state, error, tools, cli, run_key, team, kind, seq FROM concierge_messages WHERE conversation_id = $c ORDER BY id;";
-        cmd.Parameters.AddWithValue("$c", conversationId);
+        using var cmd = c.Command("SELECT id, conversation_id, role, text, at, state, error, tools, cli, run_key, team, kind, seq FROM concierge_messages WHERE conversation_id = $c ORDER BY id;",
+            ("$c", conversationId));
         using var r = cmd.ExecuteReader();
         var list = new List<ConciergeMessageRow>();
         while (r.Read())
         {
             list.Add(new ConciergeMessageRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4),
-                r.IsDBNull(5) ? null : r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6),
+                r.StringOrNull(5), r.StringOrNull(6),
                 JsonSerializer.Deserialize<List<ConciergeToolUse>>(r.GetString(7), Json) ?? [],
-                r.IsDBNull(8) ? null : r.GetString(8), r.IsDBNull(9) ? null : r.GetString(9),
-                r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? null : r.GetString(11), r.IsDBNull(12) ? null : r.GetInt64(12)));
+                r.StringOrNull(8), r.StringOrNull(9),
+                r.StringOrNull(10), r.StringOrNull(11), r.LongOrNull(12)));
         }
         return list;
     }
@@ -165,18 +146,17 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
     public void AdvanceWatches(long seq) =>
         Exec("UPDATE concierge_watches SET since_seq = $s WHERE state = 'active' AND since_seq < $s;", ("$s", seq));
 
-    private IReadOnlyList<WatchRow> Watches(string where, params (string, object)[] args)
+    private IReadOnlyList<WatchRow> Watches(string where, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT id, conversation_id, team, deliverable, what, follow_up, since_seq, created_at, expires_at, state, ended_at FROM concierge_watches {where};";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        using var cmd = c.Command($"SELECT id, conversation_id, team, deliverable, what, follow_up, since_seq, created_at, expires_at, state, ended_at FROM concierge_watches {where};",
+            args);
         using var r = cmd.ExecuteReader();
         var list = new List<WatchRow>();
         while (r.Read())
         {
-            list.Add(new WatchRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetInt64(3), r.GetString(4),
-                r.GetInt64(5) != 0, r.GetInt64(6), r.GetString(7), r.GetString(8), r.GetString(9), r.IsDBNull(10) ? null : r.GetString(10)));
+            list.Add(new WatchRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.LongOrNull(3), r.GetString(4),
+                r.GetInt64(5) != 0, r.GetInt64(6), r.GetString(7), r.GetString(8), r.GetString(9), r.StringOrNull(10)));
         }
         return list;
     }
@@ -184,26 +164,17 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
     public string Notes()
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT text FROM concierge_notes WHERE id = 1;";
-        return cmd.ExecuteScalar() as string ?? "";
+        return c.Scalar("SELECT text FROM concierge_notes WHERE id = 1;") as string ?? "";
     }
 
     public void SaveNotes(string text) =>
         Exec("INSERT INTO concierge_notes (id, text, updated_at) VALUES (1, $t, $now) ON CONFLICT(id) DO UPDATE SET text = $t, updated_at = $now;",
             ("$t", text), ("$now", Now()));
 
-    private IReadOnlyList<ConversationRow> Conversations(string where, params (string, object)[] args)
+    private IReadOnlyList<ConversationRow> Conversations(string where, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT id, title, cli, team_id, created_at, updated_at, unread FROM concierge_conversations {where};";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        using var r = cmd.ExecuteReader();
-        var list = new List<ConversationRow>();
-        while (r.Read())
-            list.Add(new ConversationRow(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetInt64(3), r.GetString(4), r.GetString(5), r.GetInt32(6)));
-        return list;
+        return c.Query($"SELECT id, title, cli, team_id, created_at, updated_at, unread FROM concierge_conversations {where};", r => new ConversationRow(r.GetString(0), r.GetString(1), r.GetString(2), r.LongOrNull(3), r.GetString(4), r.GetString(5), r.GetInt32(6)), args);
     }
 
     private SqliteConnection Open()
@@ -212,30 +183,21 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
         return c;
     }
 
-    private int Exec(string sql, params (string, object)[] args)
+    private int Exec(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        return cmd.ExecuteNonQuery();
+        return c.Exec(sql, args);
     }
 
-    private T? Scalar<T>(string sql, params (string, object)[] args)
+    private T? Scalar<T>(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        return cmd.ExecuteScalar() is T t ? t : default;
+        return c.Scalar(sql, args) is T t ? t : default;
     }
 
-    private long Scalar(string sql, params (string, object)[] args)
+    private long Scalar(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        return c.ScalarLong(sql, args);
     }
 }

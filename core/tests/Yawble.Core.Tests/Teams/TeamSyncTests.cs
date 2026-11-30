@@ -116,9 +116,12 @@ public class TeamSyncTests
         Commit(repo, "shared.txt", "main version\n", "base changes shared.txt");
         Commit(repo, "other.txt", "o\n", "and more");
 
+        var noted = 0;
+        f.Repos.SyncNotesChanged = () => noted++;
         var r = await f.Repos.SyncBranchesAsync(ada.TeamId, "Alpha", "3", Ct);
 
         Assert.Equal("conflict", r.Outcome);
+        Assert.True(noted > 0, "a note written says so: Needs You counts it");
         Assert.Equal(["shared.txt"], r.Conflicts);
         Assert.Equal(ownBase, AgentGit.Host(repo, "rev-parse", "refs/heads/team/alpha")); // unchanged
         Assert.Equal("", AgentGit.Host(repo, "status", "--porcelain", "--untracked-files=no")); // the person's tree untouched

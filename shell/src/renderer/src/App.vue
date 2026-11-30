@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import TeamsList from './components/TeamsList.vue';
-import TeamManageDialog from './components/TeamManageDialog.vue';
+// Only the Concierge (the place a start opens at), the sidebar and the bars come with the window's first script; every
+// other place and every dialog is fetched when it is first opened (lazy.ts).
+import {
+  BacklogView, BoardView, CommitDialog, DeliverablesView, DocumentsView, GoalsView, LinkDialog, LogsPage, MemberSettingsDialog,
+  MonitorView, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
+} from './lazy';
 import { skillLink } from './skillLink';
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { usePoll } from './usePoll';
-import type { AgentProfileRow, ConversationSummary, DetectedCli, LinkStatus, YawbleApi, Overview, TeamSummary } from '../../shared/api';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
+import type { ConversationSummary, LinkStatus, YawbleApi, Overview, TeamAlert, TeamSummary } from '../../shared/api';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
@@ -12,43 +16,30 @@ import CompanionAsks from './components/CompanionAsks.vue';
 import NetworkAsks from './components/NetworkAsks.vue';
 import ToolAsks from './components/ToolAsks.vue';
 import FolderAsks from './components/FolderAsks.vue';
-import MemberSettingsDialog from './components/MemberSettingsDialog.vue';
-import NewTeamDialog from './components/NewTeamDialog.vue';
-import TeamView from './components/TeamView.vue';
-import LinkDialog from './components/LinkDialog.vue';
 import ConciergeView from './components/ConciergeView.vue';
-import MonitorView from './monitor/MonitorView.vue';
-import BoardView from './board/BoardView.vue';
 import { discussRequest } from './conciergeDiscuss';
-import DocumentsView from './components/DocumentsView.vue';
 import MenuBar, { type Menu, type MenuItem as MenuBarItem } from './components/MenuBar.vue';
-import TerminalPane from './components/TerminalPane.vue';
 import { terminalPane } from './terminalPane';
 import { openMemberTerminal, registerTeamPage } from './memberTerminal';
-import BacklogView from './board/BacklogView.vue';
-// The Deliverables page is loaded when first opened: the window's first paint does not wait for it.
-// A page loaded on first use: when its file is gone (the app was rebuilt or updated while this window stayed open), it
-// says so with a Reload button instead of leaving the page blank.
-const DeliverablesView = defineAsyncComponent({ loader: () => import('./deliverables/DeliverablesView.vue'), errorComponent: PageLoadFailed });
-const GoalsView = defineAsyncComponent({ loader: () => import('./goals/GoalsView.vue'), errorComponent: PageLoadFailed });
 import { backlogRequest, isDeliverablesHash, openDeliverablesPage, deliverablesRequest } from './deliverables/page';
-import { DELIVERABLES_GET, DELIVERABLES_LIST, type DeliverableDetail, type DeliverablesListAnswer } from '../../shared/api';
+import { DELIVERABLES_GET, DELIVERABLES_LIST } from '../../shared/api';
 import Sidebar, { type View } from './components/Sidebar.vue';
-import SettingsView, { type SettingsTab } from './components/SettingsView.vue';
+import type { SettingsTab } from './components/SettingsView.vue';
 import Icon from './components/Icon.vue';
 import LoadingNote from './components/LoadingNote.vue';
 import GitBanner from './components/GitBanner.vue';
-import LogsDialog from './components/LogsDialog.vue';
-import WorkflowsDialog from './components/workflows/WorkflowsDialog.vue';
+import { scriptRequest } from './scripts/scripts';
 import UpdateBanner from './components/UpdateBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
-import TimelineDialog from './timeline/TimelineDialog.vue';
-import CommitDialog from './components/CommitDialog.vue';
-import { commitTeams, gitRequest, installCommitLinks, teamsFor } from './commitView';
+import { commitTarget, commitTeams, gitRequest, installCommitLinks, teamsFor } from './commitView';
+import { timelineTarget } from './timeline/time';
 import { installCommitResolve } from './commitResolve';
 import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
+import AlertBell from './components/AlertBell.vue';
+import { alertCounts, alertsOf } from './teamAlerts';
+import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
 import { pushEscape } from './escapeClose';
@@ -57,7 +48,6 @@ import { loadConciergeDefault, newChatAgent, savedConciergeAgent } from './conci
 import { isEmbed, startEmbedBridge, type EmbedNavState } from './embed';
 import { readOnly } from './remoteAccess';
 import EmbedRenameDialog from './components/EmbedRenameDialog.vue';
-import PageLoadFailed from './components/PageLoadFailed.vue';
 
 // The main window: the sidebar (New chat, the places, the teams, the Concierge chats) and one place at a time. The
 // Concierge is home: a chat with an agent that knows every team. The same screens run in a browser through the
@@ -135,6 +125,7 @@ const linkTitle = computed(() => {
     case 'connecting': return 'Cloud Link: connecting…';
     case 'offline': return `Cloud Link: not connected, retrying${l.error ? ` (${l.error})` : ''}`;
     case 'pairing': return 'Cloud Link: waiting for the pairing code to be entered on the site';
+    case 'confirm': return 'Cloud Link: a cloud site attached this computer and waits for your answer here';
     default: return 'Cloud Link: off. Attach this computer to a cloud site to see and drive it from a browser.';
   }
 });
@@ -146,11 +137,20 @@ const archivedTeams = computed(() => allTeams.value.filter((t) => t.archived));
 const team = computed(() => allTeams.value.find((t) => t.id === selected.value) ?? null);
 /** The team whose page is open: on a phone the drawer offers its Documents and Deliverables. */
 const openTeamName = computed(() => (view.value === 'teams' && team.value ? team.value.name : null));
-/** The drawer's Documents of the open team: the drawer closes and the team page opens that dialog. */
+/** The drawer's Documents of the open team: the drawer closes and the team page opens that dialog. The team page is
+ *  fetched on first use: asked for before it is there, the dialog opens as soon as the page is. */
+const documentsWanted = ref(false);
 function openTeamDocuments() {
   drawerOpen.value = false;
-  teamView.value?.openDocuments();
+  if (teamView.value) teamView.value.openDocuments();
+  else documentsWanted.value = true;
 }
+watch(teamView, (page) => {
+  if (!page || !documentsWanted.value) return;
+  documentsWanted.value = false;
+  page.openDocuments();
+});
+watch([view, selected], () => { documentsWanted.value = false; });
 /** The drawer's Deliverables of the open team: the drawer closes and the Deliverables page opens, filtered to that team. */
 function openTeamDeliverables() {
   drawerOpen.value = false;
@@ -166,36 +166,41 @@ const title = computed(() => {
   if (view.value === 'goals') return 'Goals';
   if (view.value === 'deliverables') return 'Deliverables';
   if (view.value === 'logs') return 'Logs';
-  if (view.value === 'workflows') return 'Workflows';
+  if (view.value === 'scripts') return 'Scripts';
   return view.value === 'board' ? 'Kanban board' : view.value === 'settings' ? 'Settings' : 'Monitor';
 });
 
 async function refresh() {
   try {
-    overview.value = await api.call<Overview>('app.overview');
+    const next = await api.call('app.overview');
+    noteChangeEvents(api, next);
+    setIfChanged(overview, next); // the same answer again draws nothing
     error.value = null;
-    if (selected.value !== null && !overview.value.teams.some((t) => t.id === selected.value)) selected.value = null;
+    if (selected.value !== null && !next.teams.some((t) => t.id === selected.value)) selected.value = null;
   } catch (e) {
     error.value = errorText(e);
   }
 }
 // The first read is the mount's own (below); the poll starts after it, and slows down while the core does not answer.
-const overviewPoll = usePoll(async () => { await refresh(); return error.value === null; }, props.pollMs ?? 1000, { autoStart: false, immediate: false });
+// A core that says so in its answer (changeEvents) tells when to read again: then this reads on its events and every
+// 15 s, not every second. companion.changed: a pairing or a request of yawble-companion is counted here too.
+const overviewPoll = usePoll(async () => { await refresh(); return error.value === null; }, props.pollMs ?? 1000,
+  { autoStart: false, immediate: false, on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED, 'companion.changed'] } });
 
 async function loadConversations() {
   try {
-    conversations.value = await api.call<ConversationSummary[]>('concierge.list');
+    conversations.value = await api.call('concierge.list');
     if (conversationId.value && !conversations.value.some((c) => c.id === conversationId.value)) conversationId.value = null;
   } catch { /* an older core without the Concierge: the list stays empty */ } finally { chatsLoaded.value = true; }
 }
 
 async function loadAgents() {
   try {
-    const found = await api.call<DetectedCli[]>('agents.detect');
+    const found = await api.call('agents.detect');
     agents.value = found.filter((c) => c.found).map((c) => ({ id: c.cliId, label: cliLabel(c.cliId), ready: c.signIn?.status === 'signed-in' }));
   } catch { agents.value = []; } finally { agentsLoaded.value = true; }
   try {
-    const rows = await api.call<AgentProfileRow[]>('agentProfiles.list');
+    const rows = await api.call('agentProfiles.list');
     customAgents.value = rows.filter((r) => r.custom).map((r) => ({ name: r.name, baseCli: r.baseCli }));
   } catch { customAgents.value = []; /* a cloud viewer or an older core: built-ins only */ }
 }
@@ -217,6 +222,26 @@ function openTeam(id: number) {
   selected.value = id;
   focusTeamId.value = id;
 }
+/** What waits for the person (the title bar's bell), and how many per team (the bell on a team's row and tile). */
+const alerts = computed(() => alertsOf(overview.value));
+const teamAlerts = computed(() => alertCounts(alerts.value));
+// The bell's sound, in the app's window only (a remote view is a browser tab, which may not start audio by itself):
+// something new that waits for the person sounds once; what already waits when the window opens does not.
+const alertSoundOn = ref(readAlertSound());
+const alertSound = new AlertSound();
+watch(overview, (o) => { if (o && !api.remote) alertSound.hear(alertsOf(o), alertSoundOn.value); });
+onBeforeUnmount(() => alertSound.destroy());
+/** The bell list's Sound switch: kept, and turning it on plays the sound once so the person knows it. */
+function setAlertSound(on: boolean) {
+  alertSoundOn.value = on;
+  writeAlertSound(on);
+  if (on) alertSound.sample();
+}
+/** A thing chosen in the bell's list: its team's page; one of no team (or of a team that is gone) opens Needs you on the board. */
+function openAlert(a: TeamAlert) {
+  if (a.teamId != null && teams.value.some((t) => t.id === a.teamId)) openTeam(a.teamId);
+  else { focusTeamId.value = null; go('board'); }
+}
 /** The Teams list's card: the team, or (its deliverables) the Deliverables page at the team, at a deliverable when it names one. */
 function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number) {
   if (panel === 'deliverables') openDeliverablesPage(deliverable !== undefined ? { teamId: id, deliverable } : { teamId: id });
@@ -228,13 +253,16 @@ function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number)
 // link). The page / the Backlog take the request as a prop.
 watch(deliverablesRequest, (r) => { if (!r) return; view.value = 'deliverables'; });
 watch(backlogRequest, (r) => { if (!r) return; view.value = 'backlog'; });
+// A script's tile on its team's page: the Scripts page opens with that script.
+watch(scriptRequest, (r) => { if (!r) return; view.value = 'scripts'; });
 /** The sidebar's Deliverables badge: how many are open, across the teams (an older core without deliverables.list: none). */
 const openDeliverables = ref<number | null>(null);
 async function loadOpenDeliverables() {
-  try { openDeliverables.value = (await api.call<DeliverablesListAnswer>(DELIVERABLES_LIST, { state: 'open', limit: 1 }))?.counts?.open ?? null; }
+  try { openDeliverables.value = (await api.call(DELIVERABLES_LIST, { state: 'open', limit: 1 }))?.counts?.open ?? null; }
   catch { openDeliverables.value = null; return false; }
 }
-usePoll(loadOpenDeliverables, Math.max(5000, props.pollMs ?? 5000));
+// A core that sends change events: read when the bus moves (a deliverable opens or closes there), and every 30 s beside that.
+usePoll(loadOpenDeliverables, Math.max(5000, props.pollMs ?? 5000), { on: { api, events: [TEAMS_CHANGED], slowMs: 30_000 } });
 
 /**
  * A link into the remote view (remoteHash.ts): #team={id} opens that team (an unknown or malformed id leaves the view
@@ -249,7 +277,7 @@ async function openFromHash() {
   if (target.kind === 'team') { if (ids.includes(target.team)) openTeam(target.team); return; }
   let teamId: number | null = target.team !== null && ids.includes(target.team) ? target.team : null;
   try {
-    const d = await api.call<DeliverableDetail>(DELIVERABLES_GET, { deliverable: target.deliverable });
+    const d = await api.call(DELIVERABLES_GET, { deliverable: target.deliverable });
     if (d?.deliverable?.id === target.deliverable && typeof d.deliverable.teamId === 'number') teamId = d.deliverable.teamId;
   } catch { /* not known (the page says so) or an older core: the hint, if any */ }
   openDeliverablesPage({ teamId, deliverable: target.deliverable });
@@ -261,7 +289,7 @@ async function openFromHash() {
 async function findMember(memberId: number, teamId?: number): Promise<{ teamId: number; team: string; member: string } | null> {
   const known = allTeams.value.find((t) => t.id === teamId);
   for (const t of known ? [known] : allTeams.value) {
-    const cards = await api.call<{ member: { id: number; name: string } }[]>('teams.agents', { teamId: t.id }).catch(() => []);
+    const cards = await (api.call('teams.agents', { teamId: t.id }) as Promise<{ member: { id: number; name: string } }[]>).catch(() => []);
     const c = Array.isArray(cards) ? cards.find((x) => x.member?.id === memberId) : undefined;
     if (c) return { teamId: t.id, team: t.name, member: c.member.name };
   }
@@ -359,8 +387,14 @@ function changed() {
 
 onMounted(() => {
   if (!api.remote) {
-    offs.push(api.onEvent((e) => { if (e.event === 'link.state') link.value = e.data as LinkStatus; }));
-    api.call<LinkStatus>('link.status').then((s) => { link.value = s; }).catch(() => {});
+    offs.push(api.onEvent((e) => {
+      if (e.event !== 'link.state') return;
+      const before = link.value?.state;
+      link.value = e.data as LinkStatus;
+      // An attachment that waits for the person's answer brings the Cloud Link dialog up, wherever they are in the app.
+      if (link.value.state === 'confirm' && before !== 'confirm' && dialog.value === null) dialog.value = 'link';
+    }));
+    api.call('link.status').then((s) => { link.value = s; }).catch(() => {});
   }
   // A turn that ends, a review turn the core starts for a watch, or an update posted changes the list (its dots, its order).
   offs.push(api.onEvent((e) => {
@@ -438,7 +472,7 @@ const menus = computed<Menu[]>(() => [
     ]),
     { separator: true },
     { id: 'go:concierge', label: 'Concierge' }, { id: 'go:teams', label: 'Teams' }, { id: 'go:goals', label: 'Goals' }, { id: 'go:deliverables', label: 'Deliverables' }, { id: 'go:backlog', label: 'Backlog' },
-    { id: 'go:board', label: 'Kanban board' }, { id: 'go:workflows', label: 'Workflows' }, { id: 'go:documents', label: 'Documents' }, { id: 'go:monitor', label: 'Monitor' }, { id: 'go:logs', label: 'Logs' },
+    { id: 'go:board', label: 'Kanban board' }, { id: 'go:scripts', label: 'Scripts' }, { id: 'go:documents', label: 'Documents' }, { id: 'go:monitor', label: 'Monitor' }, { id: 'go:logs', label: 'Logs' },
     ...(desktop ? [
       { separator: true } as const,
       { id: 'zoomIn', label: 'Zoom in', keys: `${mod}=` }, { id: 'zoomOut', label: 'Zoom out', keys: `${mod}-` }, { id: 'zoomReset', label: 'Actual size', keys: `${mod}0` },
@@ -545,7 +579,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       :team-id="selected" :slots="overview?.slots ?? null" :remote="!!api.remote" :loading="{ teams: !overview && !error, chats: !chatsLoaded }" :removing="removingChat"
       @new-chat="newChat" @open-conversation="openConversation" @open-team="openTeam" @go="go"
       @rename="rename" @remove="remove" @new-team="drawerOpen = false; dialog = 'newTeam'" @collapse="phone ? (drawerOpen = false) : (collapsed = true)" @expand="collapsed = false"
-      @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-deliverables="openDeliverables" @team-documents="openTeamDocuments" @team-deliverables="openTeamDeliverables" />
+      @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-deliverables="openDeliverables" :team-alerts="teamAlerts" @team-documents="openTeamDocuments" @team-deliverables="openTeamDeliverables" />
 
     <main class="main">
       <header class="bar">
@@ -565,6 +599,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         </button>
         <!-- Embedded: the cloud page's theme is shown (yawble.theme), so there is no switch here; the gear stays. -->
         <ThemeToggle v-if="!embed" />
+        <!-- The bell sits between the theme switch and the gear, only while something waits for the person. -->
+        <AlertBell :alerts="alerts" :sound="api.remote ? null : alertSoundOn" @open="openAlert" @sound="setAlertSound" />
         <!-- Settings is this gear at the top right, just right of the theme switch (desktop window, remote view, phone). -->
         <button class="ghost gear" :class="{ on: view === 'settings' }" type="button" data-testid="settings-gear" data-test="settings-gear" title="Settings" aria-label="Settings"
           :aria-current="view === 'settings' ? 'page' : undefined" @click="go('settings')"><Icon name="settings" :size="18" /></button>
@@ -586,7 +622,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       </div>
 
       <div class="content">
-      <div class="place">
+      <div id="app-place" class="place">
         <ConciergeView v-if="view === 'concierge'" :conversation-id="conversationId" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded"
           :default-cli="defaultCli" :focus-team-id="focusTeamId" :api="api" :draft="conciergeDraft" @drafted="conciergeDraft = null"
           @opened="conversationId = $event; loadConversations()" @changed="loadConversations" />
@@ -596,15 +632,15 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 @changed="refresh" @deleted="selected = null; refresh()"
             @discuss="discuss(team.id, $event)" />
           <TeamsList v-else-if="overview" class="team-grid-wrap" :teams="teams" :archived="archivedTeams" :api="api" :poll-ms="pollMs" :refresh="refresh"
-            @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
+            :team-alerts="teamAlerts" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
           <p v-else-if="error" class="error pad" data-test="teams-error">The teams could not be loaded: {{ error }}</p>
           <div v-else class="pad" data-test="loading"><LoadingNote text="Loading teams (starting the core)…" /></div>
         </section>
 
         <GoalsView v-else-if="view === 'goals'" :api="api" :poll-ms="pollMs" />
         <DocumentsView v-else-if="view === 'documents'" :teams="teams" :archived="archivedTeams" :api="api" :loading="!overview && !error" />
-        <LogsDialog v-else-if="view === 'logs'" page :api="api" />
-        <WorkflowsDialog v-else-if="view === 'workflows'" page :api="api" :teams="teams" />
+        <LogsPage v-else-if="view === 'logs'" page :api="api" />
+        <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" />
         <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
           @open-needs-you="focusTeamId = null; go('board')" />
         <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
@@ -624,9 +660,10 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       @deleted="manageTeam = null; refresh()" />
     <LinkDialog v-if="dialog === 'link'" :api="api" @close="dialog = null" @changed="link = $event" />
     <MemberSettingsDialog v-if="settingsFor !== null" :key="`${settingsFor}-${settingsTab}`" :member-id="settingsFor" :initial-tab="settingsTab" :api="api" :poll-ms="pollMs" @close="settingsFor = null" @changed="changed" />
-    <TimelineDialog :api="api" />
+    <!-- Each of these two shows only while it has something to show, so its file is fetched at the first one. -->
+    <TimelineDialog v-if="timelineTarget" :api="api" />
     <!-- Any commit ID clicked anywhere opens here, over whatever dialog showed it. -->
-    <CommitDialog :api="api" />
+    <CommitDialog v-if="commitTarget" :api="api" />
     <CommitChooser />
     <ConfirmDialog />
     <EmbedRenameDialog v-if="embedRename" :title="embedRename.title" @done="embedRename.resolve($event)" />
@@ -673,7 +710,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 .own-bar.mac :deep(.brand .logo) { display: none; }
 .own-bar.mac.collapsed :deep(.rail) { padding-top: 34px; } /* the traffic lights sit over the rail's top */
 .content { flex: 1; min-height: 0; display: flex; }
-.place { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.place { flex: 1; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
 .teams-place { height: 100%; overflow: auto; padding: 4px 24px 24px; }
 .team-grid-wrap { max-width: none; }
 .small { font-size: 12.5px; }

@@ -1,0 +1,89 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import type { TeamAlert } from '../../../shared/api';
+import AlertMark from './AlertMark.vue';
+import { alertKindSays, alertsSay } from '../teamAlerts';
+
+// The title bar's bell, between the theme switch and the Settings gear. It shows only while something waits for the
+// person. A click lists what waits, newest first, each with its team; choosing one opens that team's page (one with
+// no team opens Needs you on the board). In the app's window the list has a Sound switch: whether something new that
+// waits makes a sound (sound: on, off, or null where there is no sound to switch, a remote view).
+const props = defineProps<{ alerts: TeamAlert[]; sound?: boolean | null }>();
+const emit = defineEmits<{ open: [alert: TeamAlert]; sound: [on: boolean] }>();
+
+const open = ref(false);
+const root = ref<HTMLElement | null>(null);
+/** Where the list hangs: under the bell, its right edge at the bell's, never past the window's edges (a phone). */
+const place = ref<Record<string, string>>({});
+function toggle() {
+  open.value = !open.value;
+  if (!open.value || !root.value) return;
+  const r = root.value.getBoundingClientRect();
+  const width = Math.min(360, window.innerWidth - 24);
+  const right = Math.min(Math.max(12, window.innerWidth - r.right), window.innerWidth - 12 - width);
+  place.value = { top: `${Math.round(r.bottom + 6)}px`, right: `${Math.round(right)}px`, width: `${width}px` };
+}
+
+function choose(a: TeamAlert) {
+  open.value = false;
+  emit('open', a);
+}
+function ago(at: string | null): string {
+  if (!at) return '';
+  const ms = Date.now() - Date.parse(at);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  return h < 24 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
+}
+const outside = (e: Event) => { if (open.value && root.value && !root.value.contains(e.target as Node)) open.value = false; };
+const esc = (e: KeyboardEvent) => { if (open.value && e.key === 'Escape') { open.value = false; e.stopPropagation(); } };
+onMounted(() => { document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', esc, true); });
+onBeforeUnmount(() => { document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', esc, true); });
+// Nothing waits any more: the list closes with the bell.
+watch(() => props.alerts.length, (n) => { if (n === 0) open.value = false; });
+</script>
+
+<template>
+  <div v-if="alerts.length" ref="root" class="alert-bell" data-test="alert-bell">
+    <button class="bell-btn" type="button" data-test="alert-bell-button" :title="alertsSay(alerts.length)" :aria-label="alertsSay(alerts.length)"
+      aria-haspopup="menu" :aria-expanded="open" @click="toggle">
+      <AlertMark :count="alerts.length" :size="16" />
+    </button>
+    <div v-if="open" class="bell-list" role="menu" data-test="alert-list" :style="place">
+      <p class="bell-head">
+        <span>{{ alertsSay(alerts.length) }}</span>
+        <button v-if="sound != null" class="bell-sound" type="button" role="switch" :aria-checked="sound" data-test="alert-sound"
+          :title="sound ? 'A sound plays when something new needs you. Click to turn it off.' : 'No sound plays when something new needs you. Click to turn it on.'"
+          @click="emit('sound', !sound)">Sound {{ sound ? 'on' : 'off' }}</button>
+      </p>
+      <button v-for="(a, i) in alerts" :key="i" class="bell-row" type="button" role="menuitem" data-test="alert-row" @click="choose(a)">
+        <span class="bell-team" data-test="alert-team">{{ a.team ?? 'Needs you' }}</span>
+        <span class="bell-kind">{{ alertKindSays(a.kind) }}<template v-if="ago(a.at)"> · {{ ago(a.at) }}</template></span>
+        <span class="bell-title" data-test="alert-title">{{ a.title }}</span>
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.alert-bell { position: relative; display: inline-flex; -webkit-app-region: no-drag; }
+/* As the theme switch and the gear beside it. */
+.bell-btn { display: inline-flex; align-items: center; padding: 5px 6px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+.bell-btn:hover { background: var(--hover); }
+.bell-list { position: fixed; z-index: 1000; max-height: min(60vh, 480px); overflow-y: auto;
+  padding: 6px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-menu); }
+.bell-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 8px 6px; font-size: 12px; color: var(--muted); }
+.bell-sound { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.bell-sound[aria-checked="true"] { color: var(--ink); }
+.bell-sound:hover { background: var(--hover); }
+.bell-row { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink);
+  text-align: left; cursor: pointer; }
+.bell-row:hover, .bell-row:focus-visible { background: var(--hover); }
+.bell-team { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bell-kind { font-size: 12px; color: var(--state-decision); white-space: nowrap; }
+.bell-title { grid-column: 1 / -1; font-size: 13px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+@media (max-width: 640px) { .bell-row { padding: 12px 8px; } }
+</style>

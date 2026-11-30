@@ -193,6 +193,281 @@ public class ConciergeWatchTests
         Assert.Equal(1, summary["watching"]!.GetValue<int>());
     }
 
+    // ------------------------------------------------------------------ carrying on after a program's result
+
+    private static Yawble.Core.Tasks.TaskWake Result(string conversation, string text, bool declined = false) =>
+        new(1, $"{ConciergeService.Team}/{conversation}", 0, 0, text) { Declined = declined };
+
+    /// <summary>The person writes in the chat at this computer (or over the Cloud Link), and that turn comes to its end.</summary>
+    private static async Task<string> PersonSays(Rig rig, string text, bool atThisComputer = true)
+    {
+        JsonNode? sent;
+        using (Yawble.Core.Provenance.Actor.Use(atThisComputer ? Yawble.Core.Provenance.Actor.Window : Yawble.Core.Provenance.Actor.CloudViewer("pat")))
+            sent = await rig.Service.DispatchAsync("concierge.send", new JsonObject { ["text"] = text }, Ct);
+        var id = sent!["id"]!.GetValue<string>();
+        await TurnsOver(rig, id, 1);
+        return id;
+    }
+
+    private static Task TurnsOver(Rig rig, string id, int turns) =>
+        Wait.UntilAsync(() => rig.Store.Messages(id).Count(m => m.Role == "assistant") >= turns && TurnIsOver(rig, id), $"turn {turns} over");
+
+    private static bool TurnIsOver(Rig rig, string id)
+    {
+        try
+        {
+            var state = rig.Service.DispatchAsync("concierge.get", new JsonObject { ["id"] = id }, Ct).GetAwaiter().GetResult();
+            return state?["turn"] is null || state["turn"]!["state"]?.GetValue<string>() != "running";
+        }
+        catch (Yawble.Core.Ipc.RpcException) { return false; }
+    }
+
+    private static int Launches(Rig rig)
+    {
+        lock (rig.Launched) return rig.Launched.Count;
+    }
+
+    private static async Task<(string Text, bool IsError)> InTurn(LaunchRequest turn, string tool, JsonObject args) =>
+        await ((ConciergeTools)turn.Tools!).CallToolAsync(tool, args, Ct);
+
+    [Fact]
+    public async Task AProgramsResult_GivesTheConciergeATurnThatMayAskForTheNextProgram()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "dry run, then deploy alpha");
+
+        Assert.True(rig.Service.TryPostTaskUpdate(Result(id, "task dry-run: exit 0 after 12s"), "alpha"));
+        await rig.Service.TickAsync(Ct);
+
+        await Wait.UntilAsync(() => Launches(rig) == 2, "the turn after the result");
+        var turn = rig.Launched[1];
+        Assert.Contains("task dry-run: exit 0", turn.Prompt!);
+        Assert.Contains("a program you asked for in this chat came to its end", turn.Prompt!);
+        Assert.DoesNotContain("In this turn you cannot act", turn.Prompt!);
+        var (run, _) = await InTurn(turn, ConciergeHostTasks.RunTool, new JsonObject { ["team"] = "alpha", ["task"] = "deploy", ["reason"] = "the next step" });
+        Assert.DoesNotContain("this turn was not started by a message from the person", run);
+        var (tell, tellError) = await InTurn(turn, "tell", new JsonObject { ["team"] = "alpha", ["instruction"] = "x" });
+        Assert.True(tellError);
+        Assert.Contains("this turn was not started by a message from the person", tell);
+    }
+
+    /// <summary>Ticks until the chat's turn number <paramref name="count"/> has started (a follow-up is due an instant after its Update is posted).</summary>
+    private static Task TurnStarts(Rig rig, int count, string what) =>
+        Wait.UntilAsync(() => { rig.Service.TickAsync(Ct).GetAwaiter().GetResult(); return Launches(rig) >= count; }, what);
+
+    private static async Task Decided(Rig rig, ConciergeApprovals approvals, string id, string answer, bool isError, int updates)
+    {
+        approvals.Run = (_, _, _) => Task.FromResult((answer, isError));
+        var request = approvals.Request(id, "git_pr_merge", new JsonObject { ["team"] = "alpha", ["pr"] = updates }, $"Merge pull request #{updates}", $"key{updates}", null, "alpha");
+        approvals.Decide(request, approve: true, "pat");
+        await Wait.UntilAsync(() => rig.Store.Messages(id).Count(m => m.Role == "update") == updates, $"outcome {updates} in the chat");
+    }
+
+    [Fact]
+    public async Task WhenAPlanEndsWellAfterSomethingCostTime_TheConciergeGetsARetrospectiveTurn_Once()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "merge the two PRs of alpha");
+        using var approvals = Requests(rig, "");
+
+        // A failure: the turn after it carries on, and is no end to look back on.
+        await Decided(rig, approvals, id, "failed: the merge was refused by a branch rule", isError: true, updates: 1);
+        await TurnStarts(rig, 2, "the turn after the failure");
+        await TurnsOver(rig, id, 2);
+        await rig.Service.TickAsync(Ct);
+        Assert.Equal(2, Launches(rig));
+
+        // A success after it, and a turn that asks for nothing more: the plan ended, so the next turn is its retrospective.
+        await Decided(rig, approvals, id, "ok: merged", isError: false, updates: 2);
+        await TurnStarts(rig, 3, "the turn after the success");
+        Assert.Contains("the person answered a request for approval you made", rig.Launched[2].Prompt!);
+        await TurnsOver(rig, id, 3);
+        await TurnStarts(rig, 4, "the retrospective");
+        var retro = rig.Launched[3];
+        Assert.Contains("Do its retrospective now", retro.Prompt!);
+        Assert.Contains("skills_get concierge-retrospective", retro.Prompt!);
+
+        // It keeps a lesson, and acts on nothing.
+        var (kept, keptError) = await InTurn(retro, ConciergeTools.LessonsWriteTool, new JsonObject { ["text"] = "## Git and pull requests\n- Read the branch rules before asking to merge. (2026-11-29, alpha)" });
+        Assert.False(keptError, kept);
+        Assert.StartsWith("ok: lessons saved (version 1, 1 lessons)", kept);
+        var (tell, tellError) = await InTurn(retro, "tell", new JsonObject { ["team"] = "alpha", ["instruction"] = "x" });
+        Assert.True(tellError, tell);
+        var (how, _) = await InTurn(retro, "skills_get", new JsonObject { ["name"] = "concierge-retrospective" });
+        Assert.Contains("# The Concierge's retrospective", how);
+
+        await TurnsOver(rig, id, 4);
+        await rig.Service.TickAsync(Ct);
+        await rig.Service.TickAsync(Ct);
+        Assert.Equal(4, Launches(rig));
+
+        // The lesson is in the next turn's prompt.
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window))
+            await rig.Service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "thanks" }, Ct);
+        await TurnsOver(rig, id, 5);
+        Assert.Contains("## Lessons from your earlier work", rig.Launched[4].Prompt!);
+        Assert.Contains("Read the branch rules before asking to merge", rig.Launched[4].Prompt!);
+    }
+
+    [Fact]
+    public async Task APlanWhereNothingCostTime_HasNoRetrospective()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "merge PR 1 of alpha");
+        using var approvals = Requests(rig, "");
+
+        await Decided(rig, approvals, id, "ok: merged", isError: false, updates: 1);
+        await TurnStarts(rig, 2, "the turn after the success");
+        await TurnsOver(rig, id, 2);
+        await rig.Service.TickAsync(Ct);
+        await rig.Service.TickAsync(Ct);
+
+        Assert.Equal(2, Launches(rig));
+        Assert.DoesNotContain("## Lessons from your earlier work", rig.Launched[1].Prompt!);
+    }
+
+    [Fact]
+    public async Task TheLessonsAreWrittenWhole_NeverOverAnEditNotSeen_AndATeamsOwnLessonsCanBeRead()
+    {
+        await using var rig = await Rig.StartAsync();
+        await PersonSays(rig, "keep this lesson: check file modes before a deploy from Windows");
+        var turn = rig.Launched[0];
+        var skills = new Yawble.Core.Skills.SkillCatalog(rig.Db.ConnectionString);
+
+        var (first, firstError) = await InTurn(turn, ConciergeTools.LessonsWriteTool, new JsonObject { ["text"] = "- Check file modes before a deploy from Windows." });
+        Assert.False(firstError, first);
+
+        var own = skills.ConciergeRetrosSkill()!;
+        skills.Save(own.Name, own.Description, own.Roles, own.Body + "\n- The person's own line.", null);
+        var (refused, refusedError) = await InTurn(turn, ConciergeTools.LessonsWriteTool, new JsonObject { ["text"] = "- Only mine." });
+        Assert.True(refusedError);
+        Assert.Contains("The text now:", refused);
+        Assert.Contains("The person's own line.", refused);
+        // The refusal showed the text as it is: a write that merges into it goes through.
+        var (merged, mergedError) = await InTurn(turn, ConciergeTools.LessonsWriteTool, new JsonObject { ["text"] = own.Body + "\n- The person's own line.\n- Mine too." });
+        Assert.False(mergedError, merged);
+        Assert.Equal(3, skills.ConciergeLessons().Count);
+
+        var (none, _) = await InTurn(turn, ConciergeTools.TeamLessonsTool, new JsonObject { ["team"] = "alpha" });
+        Assert.Equal("alpha has kept no lessons yet.", none);
+        var alpha = (await rig.Bus.TeamsAsync(Ct)).Single(t => t.Name == "alpha");
+        skills.WriteTeamRetros(alpha.Id, "- Build before the e2e specs. (2026-11-29, deliverable 7)", "Manager", 7, null);
+        var (theirs, _) = await InTurn(turn, ConciergeTools.TeamLessonsTool, new JsonObject { ["team"] = "alpha" });
+        Assert.Contains("Build before the e2e specs", theirs);
+    }
+
+    /// <summary>The service's requests, with the approved call itself a stand-in that answers <paramref name="answer"/>.</summary>
+    private static ConciergeApprovals Requests(Rig rig, string answer, bool isError = false)
+    {
+        var approvals = new ConciergeApprovals(new ConfirmationBook());
+        rig.Service.Attach(approvals);
+        approvals.Run = (_, _, _) => Task.FromResult((answer, isError));
+        return approvals;
+    }
+
+    [Fact]
+    public async Task AnApprovedAction_IsPostedInItsChat_AndTheConciergeGetsATurnToCarryOn()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "merge PR 3 of alpha, then pull and deploy");
+        using var approvals = Requests(rig, "ok: merged pull request #3 into main");
+        var request = approvals.Request(id, "git_pr_merge", new JsonObject { ["team"] = "alpha", ["pr"] = 3 }, "Merge pull request #3", "key", null, "alpha");
+
+        approvals.Decide(request, approve: true, "pat");
+
+        await Wait.UntilAsync(() => rig.Store.Messages(id).Any(m => m.Role == "update"), "the outcome in the chat");
+        var update = rig.Store.Messages(id).Single(m => m.Role == "update");
+        Assert.Contains("**alpha** · git_pr_merge: approved by the person in the app, and done", update.Text);
+        Assert.Contains("merged pull request #3", update.Text);
+        await TurnStarts(rig, 2, "the turn after the approval");
+        var turn = rig.Launched[1];
+        Assert.Contains("the person answered a request for approval you made", turn.Prompt!);
+        var (run, _) = await InTurn(turn, ConciergeHostTasks.RunTool, new JsonObject { ["team"] = "alpha", ["task"] = "pull", ["reason"] = "the next step" });
+        Assert.DoesNotContain("this turn was not started by a message from the person", run);
+    }
+
+    [Fact]
+    public async Task DontApprove_IsOnlyPosted_AndARequestThatWaitsIsToldInThePrompt()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "merge PR 3 of alpha");
+        using var approvals = Requests(rig, "ok: never run");
+        var request = approvals.Request(id, "git_pr_merge", new JsonObject { ["team"] = "alpha", ["pr"] = 3 }, "Merge pull request #3", "key", null, "alpha");
+
+        // While it waits, the person's next message tells the Concierge of it.
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window))
+            await rig.Service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "what is waiting?" }, Ct);
+        await TurnsOver(rig, id, 2);
+        Assert.Contains("## Waiting for the person's click", rig.Launched[1].Prompt!);
+        Assert.Contains($"git_pr_merge (request {request})", rig.Launched[1].Prompt!);
+
+        approvals.Decide(request, approve: false, "pat");
+
+        var update = rig.Store.Messages(id).Single(m => m.Role == "update");
+        Assert.Contains("the person chose Don't approve; nothing was done", update.Text);
+        await rig.Service.TickAsync(Ct);
+        await rig.Service.TickAsync(Ct);
+        Assert.Equal(2, Launches(rig));
+    }
+
+    [Fact]
+    public async Task AnAnswerOfDontAllow_IsOnlyPosted()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "deploy alpha");
+
+        Assert.True(rig.Service.TryPostTaskUpdate(Result(id, "The person declined your request to run task deploy (request 4).", declined: true), "alpha"));
+        await rig.Service.TickAsync(Ct);
+        await rig.Service.TickAsync(Ct);
+
+        Assert.Single(rig.Store.Messages(id), m => m.Role == "update");
+        Assert.Equal(1, Launches(rig));
+    }
+
+    [Fact]
+    public async Task WhenThePersonWroteOverTheCloudLink_TheTurnAfterAResultOnlyReviews()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "how did the deploy go?", atThisComputer: false);
+
+        Assert.True(rig.Service.TryPostTaskUpdate(Result(id, "task deploy: exit 0 after 40s"), "alpha"));
+        await rig.Service.TickAsync(Ct);
+
+        await Wait.UntilAsync(() => Launches(rig) == 2, "the review turn");
+        var turn = rig.Launched[1];
+        Assert.Contains("In this turn you cannot act", turn.Prompt!);
+        var (run, runError) = await InTurn(turn, ConciergeHostTasks.RunTool, new JsonObject { ["team"] = "alpha", ["task"] = "deploy", ["reason"] = "again" });
+        Assert.True(runError);
+        Assert.Contains("this turn was not started by a message from the person", run);
+    }
+
+    [Fact]
+    public async Task AfterManyTurnsInARowWithoutThePerson_AResultIsReviewedOnly_UntilTheyWriteAgain()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await PersonSays(rig, "run the whole release of alpha");
+
+        for (var n = 1; n <= ConciergeService.MaxCarryOnTurns + 1; n++)
+        {
+            Assert.True(rig.Service.TryPostTaskUpdate(Result(id, $"task step-{n}: exit 0 after 1s"), "alpha"));
+            await rig.Service.TickAsync(Ct);
+            await Wait.UntilAsync(() => Launches(rig) == n + 1, $"turn after result {n}");
+            await TurnsOver(rig, id, n + 1);
+        }
+
+        Assert.Contains("a program you asked for in this chat came to its end", rig.Launched[ConciergeService.MaxCarryOnTurns].Prompt!);
+        Assert.Contains("In this turn you cannot act", rig.Launched[ConciergeService.MaxCarryOnTurns + 1].Prompt!);
+
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window))
+            await rig.Service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "carry on" }, Ct);
+        var turns = ConciergeService.MaxCarryOnTurns + 3;
+        await TurnsOver(rig, id, turns);
+        Assert.True(rig.Service.TryPostTaskUpdate(Result(id, "task step-last: exit 0 after 1s"), "alpha"));
+        await rig.Service.TickAsync(Ct);
+        await Wait.UntilAsync(() => Launches(rig) == turns + 1, "the turn after the person wrote again");
+        Assert.Contains("a program you asked for in this chat came to its end", rig.Launched[turns].Prompt!);
+    }
+
     private static async Task<string> CallAsync(ConciergeTools tools, string name, JsonObject args)
     {
         var reply = await tools.HandleAsync(Encoding.UTF8.GetBytes(new JsonObject

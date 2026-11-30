@@ -27,13 +27,17 @@ public sealed record LinkSettings(
 /// <list type="bullet">
 /// <item>Attaching: the core asks the site for a short pairing code and shows it; the person types it on the site (in
 ///   the group the instance should join). Nothing is pasted into the app. The site answers the core's poll with this
-///   instance's id and secret, kept in the data folder.</item>
+///   instance's id and secret and with who attached it. The core then waits (state "confirm"): the window shows the
+///   account, organisation and workgroup that attached and says what people there can do on this computer, and only the
+///   person's Connect in the window keeps the id and secret (in the data folder) and opens the connection. Do not
+///   connect, or the app closing first, drops them and tells the site to detach.</item>
 /// <item>Connected: ONE outbound WebSocket (no listening port). The site relays each viewer's JSON-RPC call
 ///   ({type:"call", session, id, method, params, user, access}); the core answers it through the same dispatcher as the
 ///   desktop window, after <see cref="RemoteAccess"/>. "access" is the viewer's: "full", or "read" (a workgroup Visitor), who may only
 ///   call reads; a call with any other value, or none, is refused. While anyone is viewing, the core's pushes (terminal output,
 ///   state) go up as {type:"event", event, data, access}: "access" is the least access a viewer needs to receive that
-///   push (<see cref="PushAccess"/>), "read" or "full", for the site to deliver it by.</item>
+///   push (<see cref="PushAccess"/>), "read" or "full", for the site to deliver it by. A terminal's output goes up only
+///   for the channels a viewer attached to (a terminal.attach call that was not refused), until nobody is viewing.</item>
 /// <item>Every remote call that changes something is written to cloud-link-audit.log with who made it.</item>
 /// </list>
 /// </summary>
@@ -57,7 +61,12 @@ public sealed class CloudLink : IAsyncDisposable
     private string _state = "off";
     private string? _error;
     private (string Url, string Code, string ExpiresAt)? _pairing;
+    /// <summary>An attachment the site made that waits for the person's Connect in the window: kept in memory only.</summary>
+    private (LinkSettings Settings, string? Account)? _awaiting;
     private string[] _viewers = [];
+    // The terminal channels viewers attached to: their output goes up. Emptied when the site says nobody is viewing; kept
+    // over a reconnect, so a terminal a viewer still has open goes on printing.
+    private readonly HashSet<string> _terminalsViewed = new(StringComparer.Ordinal);
     private string? _cloudVersion;
     private CancellationTokenSource? _work;
     private Task _running = Task.CompletedTask;
@@ -128,8 +137,18 @@ public sealed class CloudLink : IAsyncDisposable
         {
             return new JsonObject
             {
-                ["state"] = _state, // off | pairing | connecting | connected | offline
-                ["url"] = _settings?.Url ?? _pairing?.Url,
+                ["state"] = _state, // off | pairing | confirm | connecting | connected | offline
+                ["url"] = _settings?.Url ?? _pairing?.Url ?? _awaiting?.Settings.Url,
+                // While the attachment waits for the person's Connect: who attached this computer, and where.
+                ["confirm"] = _awaiting is { } w
+                    ? new JsonObject
+                    {
+                        ["account"] = w.Account,
+                        ["org"] = w.Settings.Org,
+                        ["workgroup"] = w.Settings.Workgroup,
+                        ["instanceName"] = w.Settings.InstanceName,
+                    }
+                    : null,
                 ["defaultUrl"] = DefaultSiteUrl,
                 ["pairUrl"] = _pairing is { } p ? PairPageUrl(p.Url, p.Code) : null,
                 ["machineName"] = Environment.MachineName,
@@ -169,6 +188,7 @@ public sealed class CloudLink : IAsyncDisposable
         lock (_lock)
         {
             if (_settings is not null) throw new RpcException("busy", "this computer is already attached; detach it first");
+            if (_awaiting is not null) throw new RpcException("busy", "an attachment waits for your answer; connect it or decline it first");
         }
         using var response = await Http.PostAsJsonAsync(new Uri(site, "api/link/pair"), new JsonObject
         {
@@ -195,16 +215,63 @@ public sealed class CloudLink : IAsyncDisposable
         return Status();
     }
 
-    public void CancelPairing()
+    /// <summary>
+    /// Stops a pairing: the code is forgotten. An attachment that waits for the person's Connect is declined: nothing
+    /// of it is kept, and the site is told to detach this computer (best effort).
+    /// </summary>
+    public async Task CancelPairingAsync(CancellationToken ct)
+    {
+        LinkSettings? declined;
+        lock (_lock)
+        {
+            if (_state is not ("pairing" or "confirm")) return;
+            declined = _awaiting?.Settings;
+            _work?.Cancel();
+            _pairing = null;
+            _awaiting = null;
+            _state = "off";
+            _error = null;
+        }
+        PublishState();
+        if (declined is null) return;
+        _log?.Invoke($"Cloud Link: the attachment to {declined.Url} ({declined.Org}, {declined.Workgroup}) was declined in the window");
+        await TellDetachAsync(declined, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The person's Connect in the window: the attachment that waited is kept (id and secret in the data folder) and the
+    /// connection opens. Refused when nothing waits.
+    /// </summary>
+    public JsonObject ConfirmPairing()
     {
         lock (_lock)
         {
-            if (_state != "pairing") return;
-            _work?.Cancel();
-            _pairing = null;
-            _state = "off";
+            if (_awaiting is not { } w) throw new RpcException("bad_state", "no attachment waits for your answer");
+            _settings = w.Settings;
+            _awaiting = null;
+            Save(w.Settings);
+            _state = "connecting";
+            _error = null;
+            _log?.Invoke($"Cloud Link: attached to {w.Settings.Url} as {w.Settings.InstanceName} ({w.Settings.Org}, {w.Settings.Workgroup}){(w.Account is null ? "" : $" by {w.Account}")}, confirmed in the window");
+            Restart(ConnectLoopAsync);
         }
         PublishState();
+        return Status();
+    }
+
+    /// <summary>Tells the site this computer is detached. Best effort: a site that cannot be reached is logged.</summary>
+    private async Task TellDetachAsync(LinkSettings s, CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(s.Url), "api/link/detach"));
+            request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {s.InstanceId}.{s.Secret}");
+            using var _ = await Http.SendAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+        {
+            _log?.Invoke($"Cloud Link: the site was not told about the detach: {e.Message}");
+        }
     }
 
     /// <summary>Detaches this computer: closes the link, tells the site (best effort), forgets the id and secret.</summary>
@@ -217,29 +284,24 @@ public sealed class CloudLink : IAsyncDisposable
             _work?.Cancel();
         }
         try { await _running.ConfigureAwait(false); } catch (OperationCanceledException) { }
-        if (s is not null)
-        {
-            try
-            {
-                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(s.Url), "api/link/detach"));
-                request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {s.InstanceId}.{s.Secret}");
-                using var _ = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
-            {
-                _log?.Invoke($"Cloud Link: the site was not told about the detach: {e.Message}");
-            }
-        }
+        if (s is not null) await TellDetachAsync(s, ct).ConfigureAwait(false);
         lock (_lock)
         {
             _settings = null;
             _pairing = null;
+            _awaiting = null;
             _viewers = [];
             _state = "off";
             _error = null;
             TryDelete(_settingsFile);
         }
         PublishState();
+    }
+
+    /// <summary>Whether a Cloud Link viewer may define a program this computer runs ("allow host terminals").</summary>
+    public bool AllowsHostTerminals
+    {
+        get { lock (_lock) return _settings?.AllowHostTerminals ?? false; }
     }
 
     public void SetAllowHostTerminals(bool allow)
@@ -315,14 +377,17 @@ public sealed class CloudLink : IAsyncDisposable
                     var body = (await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false))!;
                     var settings = new LinkSettings(site.ToString(), body["instanceId"]!.GetValue<string>(), body["secret"]!.GetValue<string>(),
                         body["instanceName"]?.GetValue<string>(), body["org"]?.GetValue<string>(), body["workgroup"]?.GetValue<string>());
+                    // Nothing is kept and nothing connects yet: the person sees who attached and answers in the window.
+                    var account = (body["attachedBy"] as JsonValue)?.TryGetValue<string>(out var by) == true && !string.IsNullOrWhiteSpace(by) ? by.Trim() : null;
                     lock (_lock)
                     {
-                        _settings = settings;
+                        _awaiting = (settings, account);
                         _pairing = null;
-                        Save(settings);
+                        _state = "confirm";
+                        _error = null;
                     }
-                    _log?.Invoke($"Cloud Link: attached to {site} as {settings.InstanceName} ({settings.Workgroup})");
-                    await ConnectLoopAsync(ct).ConfigureAwait(false);
+                    _log?.Invoke($"Cloud Link: {site} attached this computer as {settings.InstanceName} ({settings.Org}, {settings.Workgroup}){(account is null ? "" : $" by {account}")}; waiting for Connect in the window");
+                    PublishState();
                     return;
                 }
             }
@@ -416,7 +481,7 @@ public sealed class CloudLink : IAsyncDisposable
         {
             if (Volatile.Read(ref watching) == 0 || ws.State != WebSocketState.Open) return;
             if (PushMessage(message, ShowCode) is { } push) await Send(push).ConfigureAwait(false);
-        });
+        }, ViewsTerminal);
         try
         {
             await Send(Hello()).ConfigureAwait(false);
@@ -436,6 +501,7 @@ public sealed class CloudLink : IAsyncDisposable
                     case "viewers":
                         var users = (message["users"] as JsonArray ?? []).Select(u => u?.GetValue<string>() ?? "?").ToArray();
                         Volatile.Write(ref watching, users.Length);
+                        if (users.Length == 0) NobodyViews();
                         lock (_lock) _viewers = users;
                         PublishState();
                         ViewersNow(users);
@@ -529,6 +595,18 @@ public sealed class CloudLink : IAsyncDisposable
     internal string? SessionAccess(string session) => _sessionAccess.TryGetValue(session, out var a) ? a : null;
 
     /// <summary>One relayed call: checked against <see cref="RemoteAccess"/> for this viewer's access, run, audited and answered.</summary>
+    /// <summary>Whether a viewer attached to this terminal channel since somebody began viewing: its output goes up.</summary>
+    internal bool ViewsTerminal(string channel)
+    {
+        lock (_terminalsViewed) return _terminalsViewed.Contains(channel);
+    }
+
+    /// <summary>The site says nobody is viewing: no terminal's output goes up until a viewer attaches again.</summary>
+    internal void NobodyViews()
+    {
+        lock (_terminalsViewed) _terminalsViewed.Clear();
+    }
+
     internal async Task AnswerAsync(JsonObject call, Func<JsonObject, Task> send, CancellationToken ct)
     {
         var method = call["method"]?.GetValue<string>() ?? "";
@@ -544,7 +622,8 @@ public sealed class CloudLink : IAsyncDisposable
             try { await send(reply).ConfigureAwait(false); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
             return;
         }
-        if ((call["session"] as JsonValue)?.TryGetValue<string>(out var session) == true) _sessionAccess[session] = access;
+        var session = (call["session"] as JsonValue)?.TryGetValue<string>(out var named) == true ? named : null;
+        if (session is not null) _sessionAccess[session] = access;
         bool allowHost, showCode;
         lock (_lock)
         {
@@ -558,11 +637,17 @@ public sealed class CloudLink : IAsyncDisposable
         }
         else
         {
+            // An attach that is allowed: the channel's output goes up from here on (before the replay is read, so
+            // nothing printed after it is missed).
+            if (method == "terminal.attach" && Ipc.IpcServer.LaneOf(method, parameters) is { } channel)
+            {
+                lock (_terminalsViewed) _terminalsViewed.Add(channel);
+            }
             try
             {
                 parameters?.Parent?.AsObject().Remove("params");
                 // The call runs as this viewer: what it records says the cloud, and who.
-                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access));
+                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access, session));
                 var result = await _dispatch(method, parameters, ct).ConfigureAwait(false);
                 // The remote view learns its access from the app info it already asks for (the window never sees this field).
                 if (method == "core.getInfo" && result is JsonObject info) info["remoteAccess"] = access;

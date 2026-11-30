@@ -36,7 +36,8 @@ public sealed class RpcDispatcher(
     Integrations.NetworkAskService? networkAsks = null,
     Integrations.ToolAskService? toolAsks = null,
     Yawble.Core.Link.OrgSummaryService? orgSummary = null,
-    Integrations.FolderAskService? folderAsks = null)
+    Integrations.FolderAskService? folderAsks = null,
+    Uploads.UploadRpc? uploads = null)
 {
     /// <summary>
     /// A call as the person (or a cloud viewer) made it: run as <paramref name="actor"/>, so whatever it records carries
@@ -49,6 +50,28 @@ public sealed class RpcDispatcher(
         var names = audit?.Names(method, parameters);
         try
         {
+            return await RunAsync(actor, method, parameters, names, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Whatever the call's end: one that fails half way may have changed something too.
+            if (Changed is not null && !Provenance.AuditLog.IsReadOnly(method, parameters)) Changed();
+        }
+    }
+
+    /// <summary>
+    /// Called when a call that changes something ends (one the audit log records; never a read, so never a screen's
+    /// poll): the core tells the screens to read again. It answers at once.
+    /// </summary>
+    public Action? Changed { get; set; }
+
+    private async Task<JsonNode?> RunAsync(Provenance.Actor actor, string method, JsonObject? parameters, string? names, CancellationToken ct)
+    {
+        try
+        {
+            // A file or long text sent in pieces is put into the call here, so the call runs and is recorded as if
+            // it had carried the content itself.
+            uploads?.Resolve(actor, method, parameters);
             var result = await DispatchAsync(method, parameters, ct).ConfigureAwait(false);
             audit?.Record(actor, method, parameters, "done", names);
             return result;
@@ -94,12 +117,17 @@ public sealed class RpcDispatcher(
             // The Cloud Link (optional, generic): attach this instance to a cloud site by a pairing code.
             "link.status" => Task.FromResult<JsonNode?>(Link().Status()),
             "link.pair" => PairAsync(parameters, ct),
-            "link.cancel" => Task.FromResult<JsonNode?>(Then(() => Link().CancelPairing())),
+            "link.cancel" => CancelPairingAsync(ct),
+            // The person's Connect on an attachment that waits: the app's own window only (never the Concierge, a
+            // companion or an agent, and link. is refused remotely).
+            "link.confirm" => Task.FromResult<JsonNode?>(ConfirmPairing()),
             "link.forget" => ForgetAsync(ct),
             "link.setAllowHostTerminals" => Task.FromResult<JsonNode?>(Then(() => Link().SetAllowHostTerminals(parameters?["allow"]?.GetValue<bool>() ?? false))),
             // Settings > Cloud Link, "Show members' code to cloud viewers" (the window only: link. is refused remotely).
             "link.setShowCode" => Task.FromResult<JsonNode?>(Then(() => Link().SetShowCode(parameters?["show"]?.GetValue<bool>() ?? true))),
             "runs.stop" => StopRunAsync(parameters, ct),
+            // A file on its way in, in pieces (Uploads/UploadRpc.cs).
+            _ when uploads is not null && Uploads.UploadRpc.Handles(method) => uploads.DispatchAsync(method, parameters, ct),
             // The cloud org dashboard's summary of this computer, and its live changes (Link/OrgSummaryService.cs).
             _ when orgSummary is not null && Yawble.Core.Link.OrgSummaryService.Handles(method) => orgSummary.DispatchAsync(method, parameters, ct),
             // The git on this computer: the check, and installing or updating it (Teams/GitRpc.cs).
@@ -116,7 +144,7 @@ public sealed class RpcDispatcher(
             // yawble-companion (Companion/CompanionRpc.cs): pairings, approvals and revocations, the window on this computer only.
             _ when companion is not null && Companion.CompanionRpc.Handles(method) => companion.DispatchAsync(method, parameters, ct),
             // The Board: cards in four lanes and the backlog (Board/BoardService.cs). Before the screens: timeline.get is
-            // the Board's, though timeline. is a screen prefix (UiRpc.Prefixes, the shell's UI_METHOD_PREFIXES).
+            // the Board's, though timeline. is a screen prefix (UiRpc.Prefixes).
             _ when board is not null && Board.BoardService.Handles(method) => board.DispatchAsync(method, parameters, ct),
             _ when ui is not null && Ui.UiRpc.Handles(method) => ui.DispatchAsync(method, parameters, ct),
             // The Concierge: the person's chats with an agent that knows every team (Concierge/ConciergeService.cs).
@@ -145,6 +173,19 @@ public sealed class RpcDispatcher(
 
     private async Task<JsonNode?> PairAsync(JsonObject? p, CancellationToken ct) =>
         await Link().StartPairingAsync(p?["url"]?.GetValue<string>(), ct);
+
+    private async Task<JsonNode?> CancelPairingAsync(CancellationToken ct)
+    {
+        await Link().CancelPairingAsync(ct);
+        return Link().Status();
+    }
+
+    private JsonNode? ConfirmPairing()
+    {
+        if (Provenance.Actor.Current is { } actor && actor.Via != Provenance.Actor.App)
+            throw new RpcException("person_only", "connecting this computer to a cloud site is confirmed in the app's own window");
+        return Link().ConfirmPairing();
+    }
 
     private async Task<JsonNode?> ForgetAsync(CancellationToken ct)
     {
@@ -214,10 +255,10 @@ public sealed class RpcDispatcher(
     /// "stopped" and gives its slot back; with none live, the bus withdraws the member's interactive session that is
     /// still waiting for a slot. Queued instructions stay queued: Stop ends a sandbox, it does not drop work.
     /// </summary>
-    private async Task<JsonNode?> StopRunAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> StopRunAsync(RpcArgs p, CancellationToken ct)
     {
-        var team = p?["team"]?.GetValue<string>() ?? throw new RpcException("bad_params", "team is required");
-        var member = p?["member"]?.GetValue<string>() ?? throw new RpcException("bad_params", "member is required");
+        var team = p.Str("team");
+        var member = p.Str("member");
         var stopped = runs?.Stop(team, member) ?? false;
         if (!stopped && stopQueued is not null) stopped = await stopQueued(team, member, ct);
         return new JsonObject { ["stopped"] = stopped };
@@ -235,8 +276,7 @@ public sealed class RpcDispatcher(
     private Agents.AgentTestSessions AgentTests() =>
         agentTests ?? throw new RpcException("unavailable", "the agent test is not wired in this core");
 
-    private static string Cli(JsonObject? p) =>
-        p?["cli"]?.GetValue<string>() is { Length: > 0 } cli ? cli : throw new RpcException("bad_params", "cli is required");
+    private static string Cli(RpcArgs p) => p.Filled("cli");
 
     /// <summary>agents.test {cli, agent?, diagnostic}: the CLI's (or the custom agent's) interactive session, from the person's window only.</summary>
     private async Task<JsonNode?> TestAgentAsync(JsonObject? p, CancellationToken ct)

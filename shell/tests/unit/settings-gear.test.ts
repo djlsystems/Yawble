@@ -5,6 +5,7 @@
 // App.vue mounted with a fake API. Fakes only.
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { screensLoaded } from './screens-loaded';
 import type { YawbleApi } from '../../src/shared/api';
 
 function api(remote = false): YawbleApi {
@@ -39,7 +40,7 @@ async function page(opts: { remote?: boolean; width?: number } = {}) {
 }
 
 describe('the Settings gear at the top right (App.vue)', { timeout: 30_000 }, () => {
-  beforeEach(() => { vi.resetModules(); localStorage.clear(); sessionStorage.clear(); });
+  beforeEach(async () => { vi.resetModules(); localStorage.clear(); sessionStorage.clear(); await screensLoaded(); });
   afterEach(() => { document.body.innerHTML = ''; delete (window as any).yawble; vi.unstubAllGlobals(); });
 
   for (const [name, opts] of [['desktop window', {}], ['remote view', { remote: true }], ['phone remote view', { remote: true, width: 375 }], ['phone window', { width: 375 }]] as const) {

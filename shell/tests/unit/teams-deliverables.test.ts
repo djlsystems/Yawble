@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screensLoaded } from './screens-loaded';
 import App from '../../src/renderer/src/App.vue';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import type { YawbleApi } from '../../src/shared/api';
+
+beforeEach(screensLoaded);
 
 const wf = (id: number, state: string, busy: string[], lastAt: string) =>
   ({ id, title: `Deliverable number ${id}`, owner: 'Manager', state, undeclared: false, busy, ending: null, startedAt: '', lastAt, messages: 2 });
@@ -95,6 +98,17 @@ describe("each team's card lists its recent deliverables", () => {
     expect(pill.attributes('title')).toBe('2 teams, 1 running');
     expect(pill.classes()).toContain('live'); // green and pulsing while a team has work running
     w.unmount();
+  });
+
+  it("the folded sidebar's running badge says what holds the run slots: agents, and a script's run as a script", () => {
+    const base = { view: 'teams' as const, conversations: [], conversationId: null, teamId: null, teams: [], remote: false, rail: true };
+    const w = mount(Sidebar, { props: { ...base, slots: { running: 3, limit: 4, queued: 0, scripts: 1 } } });
+    expect(w.get('[data-test=rail-running]').text()).toBe('3');
+    expect(w.get('[data-test=rail-running]').attributes('title')).toBe('2 agents, 1 script running');
+    w.unmount();
+    const older = mount(Sidebar, { props: { ...base, slots: { running: 1, limit: 4, queued: 0 } } });
+    expect(older.get('[data-test=rail-running]').attributes('title')).toBe('1 agent running');
+    older.unmount();
   });
 
   it('the Teams and Deliverables badges go back to the usual colour when every team is idle', async () => {

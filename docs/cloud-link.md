@@ -17,7 +17,16 @@ The app works fully without it. Nothing is attached until you pair.
    browser with the code filled in.
 4. On the site, sign in (or create an account), choose a workgroup and attach the computer. The code works for
    10 minutes.
-5. The app shows **Connected**. You can close the dialog.
+5. Back in the app, the Cloud Link dialog opens by itself and asks **Connect this computer?** It shows the account
+   that attached the computer, its organization and group, the name the computer has there, and the site. Check that
+   it is your account and your group.
+6. Press **Connect this computer**. The app shows **Connected**. You can close the dialog.
+
+The computer does not connect before step 6. People with full access in that group can do from a browser what you can
+do in the window, including run programs on the computer, so the app asks you on the computer itself. **Do not
+connect** declines: nothing is kept, the computer never connects, and the site is told to detach it. Closing the app
+before you answer declines too. Only the app's own window can answer; the Concierge, a paired program and an agent
+cannot.
 
 You never paste anything into the app. If the code expires before it is used, press **Pair again** for a new one.
 **Cancel** stops a pairing in progress.
@@ -32,12 +41,13 @@ and who is viewing.
 - The site relays each viewer's calls over that connection. The app answers them with the same handlers as the
   desktop window, after the checks below.
 - While someone is viewing, the app sends its live updates (terminal output, state changes) up the same connection.
-  Each one says the least access a viewer needs to receive it (below).
+  Each one says the least access a viewer needs to receive it (below). A terminal's output goes up only for the
+  terminals a viewer has opened, until nobody is viewing.
 - The computer's id and secret from pairing are kept in the app's data folder. They are never shown.
 - When the connection drops, the app reconnects on its own, waiting a little longer each time (up to 30 seconds).
   The status reads **Not connected (retrying)** meanwhile.
-- The app's state reads one of: **Not attached**, **Pairing**, **Connecting…**, **Connected**,
-  **Not connected (retrying)**.
+- The app's state reads one of: **Not attached**, **Pairing**, **Waiting for your answer**, **Connecting…**,
+  **Connected**, **Not connected (retrying)**.
 
 ## What a remote viewer can do
 
@@ -56,6 +66,32 @@ computer) reads **enter this value again** instead; a full viewer can type it ag
 Calls from a viewer run as that viewer. Every remote call that changes something, and every refused call, is
 written to `cloud-link-audit.log` in the app's data folder, with the time, the viewer and the method.
 
+### Files and long texts
+
+A remote view sends a large file or a long text to the computer in pieces, so no message on the connection is large.
+This covers a document added or edited in Documents, images attached to a message (to the Concierge, to a Manager,
+with an answer), a script's file, a script made from a file, and a backlog item's text. Anything up to about 256 KB
+goes in one message.
+
+- The view begins with `uploads.begin { size }`; the app answers `{ id, chunkBytes }`. The size is at most 25 MB,
+  the largest document.
+- It sends the pieces in order with `uploads.chunk { id, index, base64 }`. A piece holds at most `chunkBytes`
+  (512 KiB).
+- It then makes the call the content is for, with `uploadId` in place of the content: `docs.upload` (in place of
+  `base64`), `docs.write` and `scripts.write` (`text`), `scripts.import` (`file`), `backlog.add` and `backlog.edit`
+  (`body`), and each image of `images` in `concierge.send`, `bus.tellManager` and `bus.answer` (`base64`). The app
+  puts the content into the call before it runs, so the call is checked, refused and recorded exactly as one that
+  carries the content. `uploads.cancel { id }` drops an upload.
+
+An upload belongs to the view that began it: another view, another person and the app's own window are told it does
+not exist. Only a full viewer can send pieces. A piece out of order, too large or past the size the upload began with
+ends the upload. The pieces wait in `uploads/` in the app's data folder, which no team, member or agent can reach,
+under a name the app makes; an upload nobody adds to for ten minutes is removed, and so is everything there when the
+app starts. One view has at most 8 uploads open, and all views together 32. The pieces are not written to the audit
+log; the call that uses them is.
+
+A view of a computer whose app does not know these calls sends the content in one message.
+
 ## Read-only viewers (Visitors)
 
 The site marks each call with the viewer's access: `full` for an Owner or a workgroup Member, `read` for a workgroup
@@ -68,7 +104,7 @@ A read-only viewer sees the same screens and gets the same live updates. The rem
 
 - see the overview, teams, members, the Monitor, deliverables, goals and the questions waiting;
 - read the board, the backlog, cards and the team's documents;
-- see integrations, their requests and calls, host tasks and their runs, network and tool requests;
+- see integrations, their requests and calls, the programs agents may run and their runs, network and tool requests;
 - read the logs, the backup list, the agents and their versions, settings and policies as shown;
 - watch the org dashboard: the computer's summary and its live logs (below);
 - browse members' code (when **Show members' code to cloud viewers** is on).
@@ -95,7 +131,7 @@ These updates are marked `read`; every other one, and any the list does not name
 
 | Event | What it is |
 |---|---|
-| `board.changed`, `lease.changed`, `network.asksChanged`, `tools.asksChanged`, `folder.asksChanged` | "Ask again": no data. |
+| `board.changed`, `lease.changed`, `network.asksChanged`, `tools.asksChanged`, `folder.asksChanged`, `teams.changed`, `overview.changed` | "Ask again": no data. |
 | `concierge.turn`, `concierge.update` | A Concierge chat's reply as it streams, and updates posted to it. |
 | `org.summaryChanged`, `logs.tailEntry` | The org dashboard's summary and live logs (below). |
 | `code.changed` | A change in a member's code, for a code browser a cloud viewer opened. |
@@ -121,13 +157,13 @@ desktop's side in `shell/src/renderer/src/embed.ts`):
 ```text
 CONTRACT (window.postMessage, both sides check event.origin === location.origin and event.source; anything else is ignored)
 Desktop to cloud: {type:'yawble.nav', version:1, nav} each time anything in it changes, and once on load. nav =
-  { places: [{id, label, icon, badge|null, active, disabled}],   // New chat, Concierge, Teams, Goals, Deliverables, Backlog, Kanban board, Workflows, Documents, Monitor, Logs: the same ids/order as Sidebar.vue
+  { places: [{id, label, icon, badge|null, active, disabled}],   // New chat, Concierge, Teams, Goals, Deliverables, Backlog, Kanban board, Scripts, Documents, Monitor, Logs: the same ids/order as Sidebar.vue
     teams:  [{id, name, dot:'idle'|'running'|'waiting'|'queued'|'paused'|'attention', badge|null, active}],
     canNewTeam: bool,
     chats:  [{id, title, active, busy:'deleting'|null, actions:[{id, label, danger}]}],
     runSlots: string|null,           // the line under the sidebar today
     readOnly: bool }                 // a Visitor's view
-  icon is a short key: newChat, concierge, teams, goals, deliverables, backlog, kanban, workflows, documents, monitor, logs; the cloud draws its own icon for a key it knows.
+  icon is a short key: newChat, concierge, teams, goals, deliverables, backlog, kanban, scripts, documents, monitor, logs; the cloud draws its own icon for a key it knows.
 Cloud to desktop: {type:'yawble.navigate', to:{kind:'place', id} | {kind:'team', id} | {kind:'chat', id} | {kind:'newTeam'} | {kind:'chatAction', id, action}} does exactly what the same click in the desktop sidebar does (including the confirm dialogs for a chat's actions, drawn inside the frame).
 Cloud to desktop: {type:'yawble.theme', theme}.
 Desktop to cloud: {type:'yawble.ready', version:1} once it listens.
@@ -136,8 +172,8 @@ Desktop to cloud: {type:'yawble.ready', version:1} once it listens.
 The values the desktop sends:
 
 - **Places**, in this order, as `id` / `icon`: `newChat` / `newChat`, `concierge` / `concierge`, `teams` / `teams`,
-  `backlog` / `backlog`, `deliverables` / `deliverables`, `board` / `kanban` (label Kanban board), `documents` /
-  `documents`, `monitor` / `monitor`, `workflows` / `workflows` (the Workflows dialog; a Visitor reads the workflows, schemas and runs, and is not offered save, import, delete, schema save or test run), `logs` / `logs`. There is no Terminal and no Help place: an agent's terminal is in
+  `goals` / `goals`, `deliverables` / `deliverables`, `backlog` / `backlog`, `board` / `kanban` (label Kanban board),
+  `scripts` / `scripts` (label Scripts), `documents` / `documents`, `monitor` / `monitor`, `logs` / `logs`. There is no Terminal and no Help place: an agent's terminal is in
   its pane on the team page, and the version and help links are in Settings, which the cloud's own settings button
   opens. Settings itself is not a place. `badge` is a number: Teams has the
   number of teams, Deliverables the number of open deliverables; otherwise, or when it is 0, `null`. `active` is the screen
@@ -207,7 +243,7 @@ still an agent's terminal window.
   },
   "teams": [
     {
-      "name": "web", "paused": false, "archived": false,
+      "name": "web", "paused": false, "archived": false, "scripts": 2,
       "agents": { "total": 5, "running": 1, "queued": 1, "waitsForRun": 1, "held": 0, "pending": 0, "idle": 1, "errored": 1, "stopped": 0, "waitingOnYou": 1 },
       "running": [ { "member": "Manager", "role": "Manager", "doing": "card 7: plan the login page", "since": "2026-11-16T11:55:00Z" } ],
       "waiting": [
@@ -244,7 +280,10 @@ still an agent's terminal window.
 
 - **computer**: the computer's name, `label` (its name on the cloud site; null when not attached), the Yawble version,
   the OS, when the core started and its uptime, the run slots in use and in total, and the runs waiting for a slot.
-- **teams**: every team, by name, paused or archived. `agents` counts its agents: `running`; work not started, by why it waits
+- **teams**: every team, by name, paused or archived. `scripts` counts the scripts enabled on it (a script stands by
+  itself and may be enabled on several teams: each of them counts it); the team's member for a script is not an
+  agent, so it is in none of the agent counts or lists (older cores leave `scripts` out: read absent as 0).
+  `agents` counts its agents: `running`; work not started, by why it waits
   (`queued` only in the run queue, for a run slot; `waitsForRun` a hand-back held until the run that sent it ends; `held`
   the team is paused or archived; `pending` anything else); `idle`, and
   `errored` (idle, and its last run failed; not also counted as idle), and `stopped` (idle agents whose last run the
@@ -330,6 +369,13 @@ The event carries the sections that changed, each in full:
   the `level` the tail gives the same entry, and `logs.query` takes `level` (`default`: every level but debug, `all`,
   or one of `error`, `warning`, `info`, `debug`) for each source whose `logs.sources` entry says `levels: true`
   (All activity and Diagnostics).
+- `logs.query` answers one page of a log: `rows`, `asOf` (the time the list is of; send it back with later pages so
+  they are of the same list), `next` (the `offset` of the next page, null at the end) and, for a list newest first by
+  time, `after`: send it back as `after` with the next page's query and the page is read from where the last one
+  ended, however long the log is. A later page asked for by `offset` alone still works. The first page carries
+  `total`, the list's length; for a list longer than 10,000 entries `total` is null and `totalAtLeast` is 10,000.
+  `part: "rows"` asks for the page without counting the list (it still carries `total` when the page is the whole
+  list) and `part: "total"` for the count alone.
 - Each entry that passes the filter is pushed as the event `logs.tailEntry`, carrying one entry. `logs.query` rows
   and `logs.tailEntry` entries are redacted the same way, by the same code as the window's Logs page: known secrets
   and token-shaped text become `[redacted]`.
@@ -361,7 +407,8 @@ are off, a viewer also cannot:
 
 - open or use a host terminal;
 - add or change an MCP server (that defines a program the computer runs);
-- define a host task;
+- set up a program agents may run, or allow for the first time a program an agent asked for (once you allowed it
+  on the computer, a later request for it can be answered from the site);
 - detect, enable, discover or save rules for a CLI the app does not know and that is not already an integration on
   this computer.
 

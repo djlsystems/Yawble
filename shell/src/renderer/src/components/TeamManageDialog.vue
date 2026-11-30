@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import type { AgentCard, ApiRow, GitProvider, IntegrationInfo, McpServerInfo, RepoProviderInfo, YawbleApi, TeamQuiet, TeamSummary } from '../../../shared/api';
+import type { AgentCard, GitProvider, IntegrationInfo, RepoProviderInfo, YawbleApi, TeamQuiet, TeamSummary } from '../../../shared/api';
 import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/api';
 import { TEAM_LOCALHOST, TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/api';
 import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/api';
@@ -9,10 +9,13 @@ import { useAgentModels } from '../agentModels';
 import { useAgentOptions } from '../agentOptions';
 import { openSkill } from '../skillLink';
 import RepoProviderFields from './RepoProviderFields.vue';
-import { errorText, resolveApi } from '../api';
+import { callByName, errorText, resolveApi } from '../api';
+import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
-import IntegrationDialog from './IntegrationDialog.vue';
+import { IntegrationDialog } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
+import TeamFolders from './TeamFolders.vue';
+import TeamScripts from './TeamScripts.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
@@ -21,14 +24,14 @@ import { vChange } from '../remoteAccess';
 import { envEntries, envHint, envRows, type EnvRow } from '../teamEnv';
 
 /**
- * A team's housekeeping: pause or resume it, who its Manager may hire, its repositories, its environment variables, archive it, delete it. Archive and delete need
+ * A team's housekeeping: pause or resume it, who its Manager may hire, its repositories, its environment variables, its network allows, its folders, archive it, delete it. Archive and delete need
  * a quiet team (nothing running, nothing waiting) and say what is still working when it is not.
  */
 const props = defineProps<{ team: TeamSummary; api?: YawbleApi }>();
 const emit = defineEmits<{ close: []; changed: []; deleted: [] }>();
 const api = resolveApi(props.api);
 
-type Tab = 'general' | 'hiring' | 'state' | 'repos' | 'env' | 'network' | 'integrations' | 'reset' | 'delete';
+type Tab = 'general' | 'hiring' | 'state' | 'repos' | 'env' | 'network' | 'folders' | 'integrations' | 'scripts' | 'reset' | 'delete';
 const tab = ref<Tab>('general');
 const tabs: { id: Tab; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -37,7 +40,9 @@ const tabs: { id: Tab; label: string }[] = [
   { id: 'repos', label: 'Repositories' },
   { id: 'env', label: 'Environment' },
   { id: 'network', label: 'Network' },
+  { id: 'folders', label: 'Folders' },
   { id: 'integrations', label: 'Integrations' },
+  { id: 'scripts', label: 'Scripts' },
   { id: 'reset', label: 'Reset' },
   { id: 'delete', label: 'Delete' },
 ];
@@ -66,12 +71,12 @@ const doing = (method: string) => work.is('act', method);
 // Each tab's data has had its first answer (an error is shown above and ends the loading state too).
 const ready = reactive({ localhost: false, expiry: false, quiet: false, push: false, sync: false, repos: false, approvals: false, env: false, ints: false, members: false, hiring: false });
 
-function act(method: string, params: Record<string, unknown> = {}, done?: (r: any) => void) {
+function act(method: CoreMethod, params: Record<string, unknown> = {}, done?: (r: any) => void) {
   return work.run('act', async () => {
     error.value = null;
     note.value = null;
     try {
-      const r = await api.call(method, { teamId: props.team.id, ...params });
+      const r = await callByName(api, method, { teamId: props.team.id, ...params });
       done?.(r);
       emit('changed');
     } catch (e) { error.value = errorText(e); }
@@ -90,9 +95,9 @@ function applyHire(list: TeamHireRow[]) {
   hireRows.splice(0, hireRows.length, ...list.map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })));
 }
 async function loadHiring() {
-  try { applyHire(await api.call<TeamHireRow[]>('teams.hireList', { teamId: props.team.id, team: props.team.id })); hireMissing.value = false; }
+  try { applyHire(await api.call('teams.hireList', { teamId: props.team.id, team: props.team.id })); hireMissing.value = false; }
   catch { hireMissing.value = true; } finally { ready.hiring = true; }
-  try { roles.value = await api.call<RoleRow[]>('roles.list'); } catch { roles.value = []; }
+  try { roles.value = await api.call('roles.list'); } catch { roles.value = []; }
 }
 const saveHiring = () => act('teams.setHireList', { team: props.team.id, rows: hireRows.map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })) }, () => {
   hireSaved.value = true;
@@ -102,7 +107,7 @@ const saveHiring = () => act('teams.setHireList', { team: props.team.id, rows: h
 // ---- pause / archive
 const quiet = ref<TeamQuiet | null>(null);
 async function checkQuiet() {
-  try { quiet.value = await api.call<TeamQuiet>('teams.quiet', { teamId: props.team.id }); } catch (e) { error.value = errorText(e); } finally { ready.quiet = true; }
+  try { quiet.value = await api.call('teams.quiet', { teamId: props.team.id }); } catch (e) { error.value = errorText(e); } finally { ready.quiet = true; }
 }
 const checkAgain = () => work.run('quiet', checkQuiet);
 
@@ -120,7 +125,7 @@ const baseName = computed(() => repos.value?.main?.baseBranch ?? 'the base branc
 // ---- "Allow localhost (macOS)" (off by default). An older core without it: the block is not shown. A Visitor sees it
 // read-only (v-change); the core refuses a Visitor's set anyway.
 const localhost = ref<{ on: boolean } | null>(null);
-async function loadLocalhost() { try { localhost.value = await api.call<{ on: boolean }>(TEAM_LOCALHOST, { teamId: props.team.id }); } catch { localhost.value = null; } finally { ready.localhost = true; } }
+async function loadLocalhost() { try { localhost.value = await api.call(TEAM_LOCALHOST, { teamId: props.team.id }); } catch { localhost.value = null; } finally { ready.localhost = true; } }
 const setLocalhost = (on: boolean) => act(TEAM_LOCALHOST, { on }, (r: { on: boolean }) => { localhost.value = r; });
 // The warning's `code` spans (the text is kept word for word in TEAM_LOCALHOST_WARNING).
 const localhostWarning = TEAM_LOCALHOST_WARNING.split('`').map((text, i) => ({ text, code: i % 2 === 1 }));
@@ -131,7 +136,7 @@ const expiryDraft = ref<number>(DeliverableExpiryDefaultDays);
 const expirySaved = ref(false);
 async function loadExpiry() {
   try {
-    const r = await api.call<{ days: number }>(TEAM_DELIVERABLE_EXPIRY, { teamId: props.team.id });
+    const r = await api.call(TEAM_DELIVERABLE_EXPIRY, { teamId: props.team.id });
     expiry.value = r?.days ?? DeliverableExpiryDefaultDays;
     expiryDraft.value = expiry.value;
   } catch { expiry.value = null; } finally { ready.expiry = true; }
@@ -145,7 +150,7 @@ const saveExpiry = () => act(TEAM_DELIVERABLE_EXPIRY, { days: expiryDraft.value 
 
 // ---- The team's lessons (its team_retros skill, kept by the Manager's retrospectives). An older core: not shown.
 const lessons = ref<TeamLessons | null>(null);
-async function loadLessons() { try { lessons.value = await api.call<TeamLessons>(TEAMS_LESSONS, { teamId: props.team.id }); } catch { lessons.value = null; } }
+async function loadLessons() { try { lessons.value = await api.call(TEAMS_LESSONS, { teamId: props.team.id }); } catch { lessons.value = null; } }
 const day = (iso: string | null) => { if (!iso) return ''; const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(); };
 const lessonsText = computed(() => {
   const l = lessons.value;
@@ -187,7 +192,7 @@ const removeRepo = (name: string) => act('teams.removeRepo', { name }, () => { r
 // ---- standing approvals ("Always approve for this team" on a question)
 interface Approval { id: number; text: string; createdAt: string; createdBy: string | null }
 const approvals = ref<Approval[]>([]);
-async function loadApprovals() { try { approvals.value = await api.call<Approval[]>('teams.approvals', { teamId: props.team.id }); } catch { approvals.value = []; } finally { ready.approvals = true; } }
+async function loadApprovals() { try { approvals.value = await (api.call('teams.approvals', { teamId: props.team.id }) as Promise<Approval[]>); } catch { approvals.value = []; } finally { ready.approvals = true; } }
 const removeApproval = (id: number) => act('teams.removeApproval', { id }, () => { void loadApprovals(); void loadIntegrations(); });
 
 // ---- environment variables
@@ -195,7 +200,7 @@ const rows = ref<EnvRow[]>([]);
 const envSaved = ref(false);
 async function loadEnv() {
   try {
-    const env = await api.call<Record<string, string>>('teams.env', { teamId: props.team.id });
+    const env = await api.call('teams.env', { teamId: props.team.id });
     rows.value = envRows(env);
   } catch (e) { error.value = errorText(e); } finally { ready.env = true; }
 }
@@ -214,8 +219,8 @@ async function loadIntegrations() {
   const mine = (x: { all: boolean; teams: number[] }) => x.all || x.teams.includes(props.team.id);
   try {
     const [l, m] = await Promise.all([
-      api.call<{ integrations: IntegrationInfo[] }>('integrations.list'),
-      api.call<McpServerInfo[]>('integrations.mcpList'),
+      api.call('integrations.list'),
+      api.call('integrations.mcpList'),
     ]);
     offeredInts.value = [
       ...l.integrations.filter((i) => i.configured && mine(i)).map((i) => ({ kind: 'cli' as const, name: i.name, label: i.label || i.name, counts: intCounts(i.counts) })),
@@ -224,7 +229,7 @@ async function loadIntegrations() {
   } catch (e) { error.value = errorText(e); ready.ints = true; return; }
   ready.ints = true;
   try {
-    const a = await api.call<ApiRow[]>('integrations.apiList');
+    const a = await api.call('integrations.apiList');
     offeredInts.value = [...offeredInts.value, ...a.filter(mine).map((x) => ({ kind: 'api' as const, website: x.kind === 'website', name: x.name, label: x.name, counts: intCounts(x.counts) }))];
   } catch { /* APIs are extra here: the CLIs and MCP servers above still show */ }
 }
@@ -237,7 +242,7 @@ const resetOpts = ref({ dropWaiting: true, clearHome: true, removeClone: false, 
 const resetDone = ref<string | null>(null);
 async function loadMembers() {
   try {
-    const cards = await api.call<AgentCard[]>('teams.agents', { teamId: props.team.id });
+    const cards = await (api.call('teams.agents', { teamId: props.team.id }) as Promise<AgentCard[]>);
     memberNames.value = cards.map((c) => c.member.name);
   } catch (e) { error.value = errorText(e); } finally { ready.members = true; }
 }
@@ -446,6 +451,15 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
       <p class="muted small">Each member's own policy (its override and Loosen…) is in the member's settings, on its Policy tab, next to this list.</p>
     </section>
 
+    <section v-else-if="tab === 'folders'" class="pane" data-test="team-folders-tab">
+      <div class="block"><TeamFolders :team-id="team.id" :team-name="team.name" :api="api" @changed="emit('changed')" /></div>
+      <p class="muted small">A folder for one member only is in that member's settings, on its Policy tab. An agent, or the Concierge for you, can also ask for a folder: you approve it in Needs you, for the member, this team or all teams.</p>
+    </section>
+
+    <section v-else-if="tab === 'scripts'" class="pane" data-test="team-scripts-tab">
+      <div class="block"><TeamScripts :team-id="team.id" :team-name="team.name" :api="api" @changed="emit('changed')" /></div>
+    </section>
+
     <section v-else-if="tab === 'integrations'" class="pane" data-test="team-integrations">
       <LoadingNote v-if="!ready.ints" text="Loading integrations…" />
       <p v-else-if="!offeredInts.length" class="muted" data-test="team-int-empty">No integrations are offered to this team. Offer one in Settings → Integrations.</p>
@@ -502,8 +516,9 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
 </template>
 
 <style scoped>
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
-.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; font-weight: 600; color: var(--ink-soft); }
+/* The tabs stay one row with each label on one line, whatever the system's font: a row wider than the dialog scrolls sideways. */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; overflow-x: auto; scrollbar-width: thin; }
+.tabs button { flex: none; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 8px; font-weight: 600; color: var(--ink-soft); }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
 .pane { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
 .block { border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; }
@@ -543,7 +558,7 @@ label.check input { width: auto; padding: 0; }
 .error { color: var(--bad); }
 /* ---- a phone, like the app's Settings on a phone (SettingsView): the list of sections as full-width 52 px
    rows with a chevron, or one section under a slim sticky Back + title. Nothing is wider than the sheet. */
-.phone .tabs.list { flex-direction: column; flex-wrap: nowrap; gap: 0; border-bottom: 0; border-top: 1px solid var(--line-soft); margin-bottom: 12px; }
+.phone .tabs.list { flex-direction: column; flex-wrap: nowrap; overflow-x: visible; gap: 0; border-bottom: 0; border-top: 1px solid var(--line-soft); margin-bottom: 12px; }
 .phone .tabs.list button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 52px; padding: 0 6px 0 4px;
   border-bottom: 1px solid var(--line-soft); text-align: left; font-weight: 500; color: var(--ink); font-size: 15px; white-space: nowrap; }
 .go-icon { color: var(--muted); font-size: 20px; line-height: 1; }

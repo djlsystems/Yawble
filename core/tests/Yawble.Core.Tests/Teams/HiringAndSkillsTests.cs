@@ -124,7 +124,7 @@ public class HiringAndSkillsTests
     {
         using var db = new TempDb();
         var skills = new SkillCatalog(db.ConnectionString);
-        Assert.Equal(["manager", "member", "board", "dev-tools", "hiring", "integrations", "recovery", "retrospective", "team-git", "test-credentials", "testing-a-web-app", "testing-console-apps", "workflows", "wrap-up", "writing-skills"],
+        Assert.Equal(["manager", "member", "board", "concierge-retrospective", "dev-tools", "hiring", "integrations", "recovery", "retrospective", "scripts", "team-git", "test-credentials", "testing-a-web-app", "testing-console-apps", "wrap-up", "writing-skills"],
             SkillCatalog.BuiltIns.Select(s => s.Name));
         Assert.Contains("integrations", skills.Offered("manager", 1).Select(s => s.Name));
         Assert.Contains("integrations", skills.Offered("member", 1).Select(s => s.Name));
@@ -266,7 +266,10 @@ public class HiringAndSkillsTests
         var hostFile = Path.Combine(home, ".codex", "auth.json");
         Directory.CreateDirectory(Path.GetDirectoryName(hostFile)!);
         var now = DateTimeOffset.UtcNow;
-        static string Auth(DateTimeOffset at, string token) => $$"""{"tokens":{"refresh_token":"{{token}}"},"last_refresh":"{{at:O}}"}""";
+        // Codex's own shape: three tokens, the id and access tokens naming whose they are (the same person in each file here).
+        var whose = "x." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""{"sub":"person"}""")).TrimEnd('=') + ".x";
+        string Auth(DateTimeOffset at, string token) =>
+            $$"""{"tokens":{"id_token":"{{whose}}","access_token":"{{whose}}","refresh_token":"{{token}}"},"last_refresh":"{{at:O}}"}""";
         File.WriteAllText(hostFile, Auth(now.AddDays(-1), "host"));
 
         // the host's own OS: the copy-in and copy-back run on this computer's file system

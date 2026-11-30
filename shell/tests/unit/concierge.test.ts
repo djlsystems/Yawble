@@ -1,11 +1,15 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { screensLoaded } from './screens-loaded';
 import App from '../../src/renderer/src/App.vue';
 import type { CoreEvent, Conversation, ConversationSummary, YawbleApi } from '../../src/shared/api';
 import { renderMarkdown } from '../../src/renderer/src/markdown';
 import ChatMessage from '../../src/renderer/src/components/ChatMessage.vue';
 import { forgetDrafts } from '../../src/renderer/src/conciergeDrafts';
+
+beforeEach(screensLoaded);
 
 // The chat-first window: the Concierge is home, chats are listed in the sidebar, a turn's reply streams in.
 function fakeCore() {
@@ -137,7 +141,7 @@ describe('the Concierge', () => {
 
   it('asks the Concierge about the team in view', async () => {
     const core = fakeCore();
-    const w = mount(App, { props: { api: { ...core.api, call: async (m: string, p?: any) => (m === 'teams.agents' || m === 'bus.decisions' ? [] : core.api.call(m, p)) } as YawbleApi, pollMs: 60_000 } });
+    const w = mount(App, { props: { api: { ...core.api, call: async (m: string, p?: any) => (m === 'teams.agents' || m === 'bus.decisions' ? [] : asLoose(core.api.call)(m, p)) } as YawbleApi, pollMs: 60_000 } });
     await flushPromises();
     await w.get('[data-test=team-item]').trigger('click');
     await flushPromises();
@@ -151,7 +155,7 @@ describe('the Concierge', () => {
 describe('the Teams place', () => {
   it('always opens the list of teams, not the team last looked at', async () => {
     const core = fakeCore();
-    const w = mount(App, { props: { api: { ...core.api, call: async (m: string, p?: any) => (m === 'teams.agents' || m === 'bus.decisions' ? [] : core.api.call(m, p)) } as YawbleApi, pollMs: 60_000 } });
+    const w = mount(App, { props: { api: { ...core.api, call: async (m: string, p?: any) => (m === 'teams.agents' || m === 'bus.decisions' ? [] : asLoose(core.api.call)(m, p)) } as YawbleApi, pollMs: 60_000 } });
     await flushPromises();
     await w.get('[data-test=team-item]').trigger('click');
     await flushPromises();
@@ -206,7 +210,7 @@ describe('keeping tabs', () => {
       turn: null, watches: [watch],
     });
     const calls: string[] = [];
-    const call = core.api.call;
+    const call = asLoose(core.api.call);
     const api: YawbleApi = {
       ...core.api,
       call: async (m: string, p?: any) => {
@@ -247,11 +251,11 @@ describe('keeping tabs', () => {
 });
 
 describe('agent-written markdown', () => {
-  it('is rendered without raw HTML or workflow links', () => {
+  it('is rendered without raw HTML or script elements', () => {
     const html = renderMarkdown('**ok** <img src=x onerror=alert(1)> <script>alert(1)</script> [x](javascript:alert(1)) [y](https://example.com)');
     expect(html).toContain('<strong>ok</strong>');
     expect(html).not.toContain('<img');
-    expect(html).not.toContain('<workflow');
+    expect(html).not.toContain('<script');
     expect(html).not.toContain('href="javascript:');
     expect(html).toContain('href="https://example.com" target="_blank" rel="noopener noreferrer"');
   });

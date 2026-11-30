@@ -50,12 +50,12 @@ const task: HostTaskInfo = {
 };
 const preview = () => ({ problem: null, programResolved: '/usr/bin/bash', commit: 'abcdef12', pinned: [], warnings: [], commandLineOnly: false });
 
-describe('host task editor: Environment from a Connection', () => {
+describe('a program agents may run: a secret from a Connection', () => {
   it('shows a binding as variable ← Connection (field), never a value', async () => {
     const { api } = fakeApi({ 'tasks.list': () => ({ tasks: [task], repos: ['main'] }), 'tasks.runs': () => [] });
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    expect(w.find('[data-test=task-linux-release] [data-test=task-binding-text]').text()).toBe("GH_TOKEN ← Connection 'GitHub release (Yawble)' (token)");
+    expect(w.find('[data-test=task-linux-release] [data-test=task-binding-text]').text()).toBe('Gets the token from your GitHub release (Yawble) connection (as GH_TOKEN).');
     expect(w.html()).not.toContain(SECRET);
     expect(w.html()).not.toContain('gith••');
   });
@@ -100,7 +100,7 @@ describe('host task editor: Environment from a Connection', () => {
     });
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    await w.findAll('[data-test=task-linux-release] button').find((b) => b.text() === 'Edit')!.trigger('click');
+    await w.find('[data-test=task-linux-release] [data-test=task-advanced]').trigger('click');
     await flushPromises();
     // the stored binding is in the form
     expect((w.find('[data-test=task-binding-0] [data-test=binding-name]').element as HTMLInputElement).value).toBe('GH_TOKEN');
@@ -120,24 +120,40 @@ describe('host task editor: Environment from a Connection', () => {
     expect(calls.find((c) => c.method === 'tasks.save')!.params.def.envFromConnections).toEqual([{ name: 'CLOUD_SECRET', connectionId: 9, field: 'secret', connectionName: 'Cloud keys' }]);
   });
 
-  it('refuses a name bound twice or also passed on from the environment', async () => {
+  it('refuses a name used twice, or one the entry also passes on from the person\'s own variables', async () => {
+    const passesOn = { ...task, def: { ...task.def, envNames: ['GH_TOKEN'] } };
     const { api } = fakeApi({
-      'tasks.list': () => ({ tasks: [task], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.preview': preview, 'integrations.connections': () => [release],
+      'tasks.list': () => ({ tasks: [passesOn], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.preview': preview, 'integrations.connections': () => [release],
     });
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    await w.findAll('[data-test=task-linux-release] button').find((b) => b.text() === 'Edit')!.trigger('click');
+    await w.find('[data-test=task-linux-release] [data-test=task-advanced]').trigger('click');
     await flushPromises();
-    await w.find('[data-test=task-env]').setValue('GH_TOKEN');
-    expect(w.find('[data-test=binding-problem]').text()).toContain('also passed on from your environment');
+    expect(w.find('[data-test=task-kept-env]').text()).toContain('GH_TOKEN');
+    expect(w.find('[data-test=binding-problem]').text()).toContain('also passed on from your own variables');
     expect(w.find('[data-test=task-save]').attributes('disabled')).toBeDefined();
+
+    const twice = fakeApi({
+      'tasks.list': () => ({ tasks: [task], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.preview': preview, 'integrations.connections': () => [release],
+    });
+    const v = mount(TasksPanel, { props: { api: twice.api, teams } });
+    await flushPromises();
+    await v.find('[data-test=task-linux-release] [data-test=task-advanced]').trigger('click');
+    await flushPromises();
+    await v.find('[data-test=binding-add]').trigger('click');
+    const second = v.find('[data-test=task-binding-1]');
+    await second.find('[data-test=binding-name]').setValue('GH_TOKEN');
+    await second.find('[data-test=binding-connection]').setValue('7');
+    await flushPromises();
+    expect(v.find('[data-test=binding-problem]').text()).toContain('GH_TOKEN is used twice');
+    expect(v.find('[data-test=task-save]').attributes('disabled')).toBeDefined();
   });
 
   it('over the Cloud Link the bindings show by name only and cannot be changed', async () => {
     const { api, calls } = fakeApi({ 'tasks.list': () => ({ tasks: [task], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.preview': preview }, true);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    await w.findAll('[data-test=task-linux-release] button').find((b) => b.text() === 'Edit')!.trigger('click');
+    await w.find('[data-test=task-linux-release] [data-test=task-advanced]').trigger('click');
     await flushPromises();
     const box = w.find('[data-test=task-bindings]');
     expect(box.find('[data-test=task-binding-text]').text()).toBe("GH_TOKEN ← Connection 'GitHub release (Yawble)' (token)");
@@ -148,13 +164,13 @@ describe('host task editor: Environment from a Connection', () => {
   });
 });
 
-describe('Connections: in use by a host task', () => {
-  it('says which host tasks use a Connection, and removing it warns they will not start', async () => {
+describe('Connections: in use by a program agents may run', () => {
+  it('says which programs use a Connection, and removing it warns they will not start', async () => {
     const confirm = stubConfirm(() => false);
     const { api, calls } = fakeApi({ 'integrations.connections': () => [release, twoSecrets] });
     const w = mount(ConnectionsPanel, { props: { api, teams } });
     await flushPromises();
-    expect(w.find('[data-test=connection-usedby-tasks-7]').text()).toBe('Used by host task linux-release (team Linux Worker): removing it stops it from starting');
+    expect(w.find('[data-test=connection-usedby-tasks-7]').text()).toBe('Used by the program linux-release (team Linux Worker) (Programs agents may run): removing it stops it from starting');
     expect(w.find('[data-test=connection-7] [data-test=connection-usedby]').text()).toBe('');
     expect(w.find('[data-test=connection-usedby-tasks-9]').exists()).toBe(false);
     expect(w.find('[data-test=connection-9] [data-test=connection-usedby]').text()).toBe('not used yet');

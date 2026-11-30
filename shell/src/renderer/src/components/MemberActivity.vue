@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ActivityRow } from '../monitor/model';
-import { Palette } from '../monitor/scene';
+import { Palette } from '../monitor/palette';
 import { ago } from '../monitor/teamActivity';
 import { computed } from 'vue';
 import LoadingNote from './LoadingNote.vue';

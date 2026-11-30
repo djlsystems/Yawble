@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import type { YawbleApi } from '../../src/shared/api';
 
@@ -42,7 +42,7 @@ describe('where the app opens', () => {
   it('a reload of the window keeps the screen the person was on', async () => {
     sessionStorage.setItem('yawble.place', JSON.stringify({ view: 'teams', conversationId: null, teamId: null }));
     const w = mount(App, { props: { api: api(), pollMs: 60_000 } });
-    await flushPromises();
-    expect(w.find('[data-test=team-grid]').exists()).toBe(true);
+    // The Teams list's file loads on first use: it is there a moment after the first render.
+    await vi.waitFor(() => expect(w.find('[data-test=team-grid]').exists()).toBe(true));
   });
 });

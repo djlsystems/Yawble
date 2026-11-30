@@ -46,6 +46,9 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   secret. It starts the core, relays the renderer's calls, forwards the core's pushes and draws windows.
 - **Transport.** A named pipe `\\.\pipe\yawble-<random>` with `CurrentUserOnly` on Windows; a unix socket in a fresh
   0700 folder (socket 0600) on macOS and Linux. No TCP.
+- **Pushes.** The core sends each event to every connection, except what a terminal prints (`terminal.output`): that
+  goes only to a connection that attached to the terminal's channel (`terminal.attach`), until it says
+  `terminal.detach` or closes. The shell passes it on only to the windows that show that terminal.
 - **Frames.** `[u32 big-endian length][u8 kind][payload]`; kind 1 is JSON, kind 2 carries terminal bytes.
 - **Auth.** The shell starts the core with a 256-bit token in `YAWBLE_IPC_TOKEN`. The first request on every
   connection must be `auth` with that token, or the core closes the connection. The core removes the variable from
@@ -71,7 +74,8 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   holding only `*.sock` files and nested `yawble-*` folders, with no socket that answers. It deletes only dead sockets
   and empty folders (`Lifetime/RuntimeFolders.cs`).
 - **Renderer.** `contextIsolation` and Chromium's sandbox are on; the renderer reaches the core only through
-  `window.yawble` and only for the UI method prefixes the main process allows.
+  `window.yawble` and only for the core methods the main process allows: the exact names listed in
+  `shell/src/shared/methods.ts`, and for an agent's terminal window only the terminal's own few.
 
 ## Storage
 
@@ -90,10 +94,13 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   AES-256-GCM by `Teams/TeamEnvVault.cs`). The key is one entry in the credential store (`team-env.key`). Values found
   unencrypted are encrypted at each start. Without the key a value reads as unset: no run gets it, and Team settings >
   Environment asks for it again.
-- Host tasks (`core/src/Yawble.Core/Tasks/`): definitions, approvals and `host_task_runs`. How to set up a project's
-  release and deploy jobs as host tasks: [Release and deploy host tasks](host-tasks-release.md).
+- Programs agents may run (`core/src/Yawble.Core/Tasks/`): each team's list (`host_tasks`), what **Always allow**
+  remembers (`host_task_approvals`) and the runs (`host_task_runs`). A request of the Concierge or a Manager
+  (`program_request`) makes an entry that allows nothing until the person answers. Release and deploy jobs:
+  [Release and deploy programs](host-tasks-release.md).
 - Backups: a daily automatic copy and on-demand backups in `<data>/backups/`; restore is staged and applied at the
-  next start.
+  next start. A folder in the data folder that the app does not use is moved at start, whole and unchanged, to
+  `<data>/backups/unused-<name>-<date>-<time>` (`Storage/LeftoverDataFolder.cs`); nothing in it is deleted.
 
 The app folder (`%LOCALAPPDATA%\Yawble`, `~/Library/Application Support/Yawble`, `~/.local/share/yawble`) holds
 `data/` (database, credentials fallback, logs, transcripts, backups), `teams/` (team repositories, member clones,
@@ -129,6 +136,10 @@ native library.
 - **Policy.** A global policy plus a per-member override. An override only tightens: hosts are intersected, timeouts
   and caps take the minimum, denials are a union, grants must lie inside the grantable roots. Only a separate
   **loosen** block widens, and saving it needs a confirmation that matches the exact list of what it loosens.
+  Two per-team lists are applied to every member of the team as the loosen block is: the team's network allow list
+  (`team_network_allows`) and the team's folder list (`team_folders`, read-only or read-write folders outside the
+  members' own; [folder-asks.md](folder-asks.md)). Each entry is checked against every member before it is written,
+  and a member hired later has both lists from its first run. A denial still wins over a team folder.
 - **Floor rules** nobody can loosen: no model-vendor API or sign-in host, no `*.yawble.internal`, no IP literals, no
   wildcard other than one domain allow (below), no grant that equals, contains or lies inside an implicit denial or the
   app folder.
@@ -207,10 +218,16 @@ gets only the run token; two cases place the sign-in itself inside the sandbox.
   - **Codex in a terminal session (interactive):** Codex's terminal UI needs an HTTPS backend, which the gateway's
     plain-HTTP host is not. The person's `~/.codex/auth.json` is copied into the member's `home/.codex/` before the
     session, and Codex talks to OpenAI's hosts by `CONNECT`. The copy holds the real access and refresh tokens and the
-    agent can read it. After the session a copy the CLI refreshed is written back over the host's file; the copy
-    itself stays in the member's folder until the member's next headless run writes its placeholder over it. A session
-    that starts from a sign-in more than 7 days old (one the CLI may refresh) holds a lease until it ends, and other
-    Codex sessions wait for it, so two never refresh the same token (`SignInCopy`).
+    agent can read it and write it. After the session the tokens of a copy the CLI refreshed are written into the
+    host's file, and nothing else of the copy is: the copy must be a plain file (no link), at most 256 KB, in the
+    shape of a Codex sign-in, with a later `last_refresh` that is not ahead of the clock, and for the same account as
+    the host's file (the same `account_id`, and an id token and access token that name the same subject, account and
+    user). The core cannot check the vendor's signature offline; a token the vendor accepts carries its true claims,
+    so a copy that passes cannot move the person to another account, and a forged one only fails at the vendor until
+    the person signs in again. A copy that is refused leaves the host's file as it is, with the reason in the core's
+    log. The copy itself stays in the member's folder until the member's next headless run writes its placeholder over
+    it. A session that starts from a sign-in more than 7 days old (one the CLI may refresh) holds a lease until it
+    ends, and other Codex sessions wait for it, so two never refresh the same token (`SignInCopy`).
   - **Antigravity (Windows):** its sign-in is in Windows Credential Manager, which a sandbox cannot read. The launcher
     reads the entry at each launch and writes it to the member's `home/.gemini/antigravity-cli/antigravity-oauth-token`,
     where the CLI reads it. It holds the real tokens, the agent can read it, and it is not removed after the run. On
@@ -263,7 +280,45 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
   after the kill is recorded.
 - After a run, a CLI credential file that is not the expected placeholder for that run is deleted and recorded as a
   guardrail event.
+- The core runs as the person, outside the sandbox, and an agent writes its member's `home/`. Everything the core
+  writes, reads back or deletes there for a run (seeded config, the Codex placeholder and sign-in copy, the
+  Antigravity sign-in, a script run's folder, the post-run check) goes through `Ops/HostWrites`: a folder on the path
+  that is a symbolic link or junction refuses the call, a file is written to a new temp file beside it and renamed
+  over it, and a link at the file's own name is replaced or removed, never followed. A run whose home holds such a
+  folder link does not start, and its card names the path.
 - Credential failures come from the gateway log, not the exit code, so the card shows the real reason.
+
+## Scripts
+
+- **On disk.** A script is `data/scripts/<team id>/<key>/`, a git repository the core alone makes and uses (no
+  remote). The working files are what the editor writes; a Save is a commit whose author is the saver (`person`,
+  `cloud`), and `scripts.saved_commit` is the version a trigger or a tell runs. The `scripts` table is an index of
+  the folders; `script_runs`, `script_saved` and `script_tells` hold the runs with the last 256 KB of their output,
+  the saved values, and each run's waiting tells.
+- **A run is a launch.** `ScriptRunner` exports the version, and `ScriptLaunch` rides the launcher's probe path: the
+  script member's own layout, effective policy, gateway, run token and compiled request, with only the command line
+  swapped for `node <main>` on a copy of the files in the member's workspace (`.yawble-script/<run key>/`, removed
+  after the run). The `yawble` module is copied to `node_modules/yawble` beside them. The launch has its own wall
+  clock (30 days) in place of the agents' limit, and no idle watchdog.
+- **The module's calls.** The module posts JSON-RPC to `bus.yawble.internal/mcp` through the run's proxy with the run
+  token; `ScriptBus` is that run's bus endpoint. Who is calling is the run, never an argument. A call that waits (a
+  tell with `wait`) is answered `pending` and polled, so no request stays open.
+- **The bus's seams.** A script's member is a member of kind `script`. The bus hands a trigger's fire aimed at one
+  to the script runner (`IScriptMemberHost`), and `ScriptDispatchRunner` hands it a tell to one
+  (`IScriptMemberRuns`); every other member's run goes to the sandbox launcher.
+- **The code concierge.** A script's chat with an agent (`ScriptCodeConcierge`, `scripts.code*`). A turn is one
+  headless launch through the same launcher, as the member `s-<script id>` of the Concierge's pseudo-team
+  `_concierge`, under the Concierge's policy, with no bus run and no tools (`bus.yawble.internal` answers 404). The run
+  is never granted the script's folder, which lies under `data/` and is denied to every run. Before a turn the core
+  copies the working files (no `.git`, no links) into that member's own `repo/` folder, the run's working directory,
+  and writes the `scripts` skill and the last designer run's output into its `home/code-concierge/`. After the run,
+  `ScriptWorkingCopy.Apply` compares the copy with the files as they were given and writes only the differences into
+  the script through `ScriptFolders`' path rules (inside the folder, no `.git`, no link, 1 MB a file, 500 files; a folder is listed and copied whole, and refused past 20,000 files and folders together); what
+  the rules refuse is left out and named in the chat. The working files as they were just before a turn's changes
+  landed are kept in `data/scripts/.code/<team id>/<key>/undo`, outside the script's repository, for Undo of the
+  latest turn; Undo is refused once `scripts.saved_commit` has moved. While a turn runs, the calls that change the
+  script's files are refused. The chat is `script_code_messages`, deleted with its script; the picked agent is
+  `scripts.code_agent`. The turn streams as `scripts.codeTurn` pushes.
 
 ## Team repositories and git
 

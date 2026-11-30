@@ -108,7 +108,7 @@ describe('change buttons in a read-only view', () => {
     const w = mount(TaskAskCard, { props: { ask: taskAsk } });
     for (const id of ['task-ask-once', 'task-ask-always', 'task-ask-decline'])
       expect((w.get(`[data-test="${id}"]`).element as HTMLButtonElement).disabled).toBe(false);
-    expect(w.get('[data-test="task-ask-always"]').attributes('title')).toContain('Run now');
+    expect(w.get('[data-test="task-ask-always"]').attributes('title')).toContain('Run it now');
     expect(chip()).toBeNull();
   });
 
@@ -119,7 +119,7 @@ describe('change buttons in a read-only view', () => {
     expect(always().disabled).toBe(true);
     applyRemoteAccess('full');
     expect(always().disabled).toBe(false);
-    expect(always().title).toContain('Run now');
+    expect(always().title).toContain('Run it now');
   });
 
   it('stays disabled when the screen re-renders its own :disabled', async () => {

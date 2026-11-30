@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Integrations;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Tasks;
 
@@ -16,16 +17,19 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     // ------------------------------------------------------------------ definitions
 
-    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after";
+    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed";
 
     private static HostTask ReadTask(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1),
         new HostTaskDef(r.GetString(2), r.GetString(3), r.GetString(4), JsonSerializer.Deserialize<string[]>(r.GetString(5)) ?? [], r.GetString(6), r.GetInt32(7),
             JsonSerializer.Deserialize<string[]>(r.GetString(8)) ?? [], JsonSerializer.Deserialize<string[]>(r.GetString(9)) ?? [], r.GetString(10), r.GetInt64(11) == 1)
         {
             EnvFromConnections = JsonSerializer.Deserialize<EnvBinding[]>(r.GetString(14), BindingJson) ?? [],
-            Description = S(r, 15), CheckAfter = S(r, 16),
+            Description = r.StringOrNull(15), CheckAfter = r.StringOrNull(16), Folder = r.StringOrNull(17),
         },
-        r.GetString(12), r.IsDBNull(13) ? null : r.GetString(13));
+        r.GetString(12), r.StringOrNull(13))
+    {
+        Origin = r.GetString(18), AskedBy = r.StringOrNull(19), Reason = r.StringOrNull(20), Allowed = r.GetInt64(21) == 1, Confirmed = r.GetInt64(22) == 1,
+    };
 
     /// <summary>env_from_connections: [{name, connectionId, field, connectionName}], never a value.</summary>
     private static readonly JsonSerializerOptions BindingJson = new(JsonSerializerDefaults.Web);
@@ -38,8 +42,13 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     public HostTask? TaskById(long id) => Query($"SELECT {TaskColumns} FROM host_tasks WHERE id = $i;", ReadTask, ("$i", id)).FirstOrDefault();
 
-    /// <summary>Inserts, or replaces the same name's definition. Editing deletes the approval. Returns the task.</summary>
-    public HostTask Save(long teamId, HostTaskDef d, string? by)
+    /// <summary>
+    /// Inserts, or replaces the same name's definition. Editing deletes the approval. Returns the task.
+    /// <paramref name="request"/>: the entry is made by a request (who asked and why) and nothing is allowed until the
+    /// person answers; null: the person's own entry (an entry a request made keeps who asked and why, and counts as
+    /// allowed and set up on this computer from then on).
+    /// </summary>
+    public HostTask Save(long teamId, HostTaskDef d, string? by, (string AskedBy, string Reason)? request = null)
     {
         var existing = Task(teamId, d.Name);
         var args = JsonSerializer.Serialize(d.Args);
@@ -49,20 +58,24 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         if (existing is null)
         {
             Exec("""
-                INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, env_from_connections, description, check_after, created_at, updated_at, updated_by)
-                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by);
+                INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, env_from_connections, description, check_after, created_at, updated_at, updated_by,
+                    folder, origin, asked_by, reason, allowed, confirmed)
+                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by, $folder, $origin, $asked, $reason, $allowed, $allowed);
                 """, ("$t", teamId), ("$n", d.Name), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env),
                 ("$wa", watch), ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
-                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by));
+                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder),
+                ("$origin", request is null ? TaskOrigins.Person : TaskOrigins.Request), ("$asked", request?.AskedBy), ("$reason", request is null ? null : Clip(request.Value.Reason, 500)),
+                ("$allowed", request is null ? 1 : 0));
         }
         else
         {
             Exec("""
                 UPDATE host_tasks SET repo = $repo, program = $p, args = $a, workdir = $w, timeout_s = $s, env_names = $e, watch = $wa, pin_mode = $m,
-                    command_line_only = $c, env_from_connections = $ef, description = $desc, check_after = $chk, updated_at = $now, updated_by = $by WHERE id = $id;
+                    command_line_only = $c, env_from_connections = $ef, description = $desc, check_after = $chk, updated_at = $now, updated_by = $by, folder = $folder,
+                    allowed = 1, confirmed = 1 WHERE id = $id;
                 """, ("$id", existing.Id), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env), ("$wa", watch),
                 ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
-                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by));
+                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder));
             RevokeApproval(existing.Id);
         }
         return Task(teamId, d.Name)!;
@@ -70,14 +83,27 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     public void Delete(long taskId) => Exec("DELETE FROM host_tasks WHERE id = $i;", ("$i", taskId));
 
+    /// <summary>The person allowed the entry (once or always); <paramref name="here"/>: on this computer itself, not over the Cloud Link.</summary>
+    public void MarkAllowed(long taskId, bool here) =>
+        Exec("UPDATE host_tasks SET allowed = 1, confirmed = max(confirmed, $h) WHERE id = $i;", ("$i", taskId), ("$h", here ? 1 : 0));
+
+    /// <summary>
+    /// Removes every entry a request made that the person never allowed and that no request waits for (the app closed
+    /// between the request and its answer being recorded). Returns how many went.
+    /// </summary>
+    public int DeleteUnansweredLeftOver() => Count("""
+        DELETE FROM host_tasks WHERE allowed = 0
+            AND NOT EXISTS (SELECT 1 FROM integration_asks a WHERE a.task_id = host_tasks.id AND a.state = 'pending');
+        """);
+
     // ------------------------------------------------------------------ the standing approval
 
     public ApprovalRow? Approval(long taskId) => Query(
         "SELECT task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at FROM host_task_approvals WHERE task_id = $i;",
-        r => new ApprovalRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), S(r, 6), S(r, 7), r.GetString(8)),
+        r => new ApprovalRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.StringOrNull(6), r.StringOrNull(7), r.GetString(8)),
         ("$i", taskId)).FirstOrDefault();
 
-    /// <summary>Stores "Always for this team" at the shown hashes, replacing any older one.</summary>
+    /// <summary>Stores "Always allow for this team" at the shown hashes, replacing any older one.</summary>
     public void SetApproval(long taskId, string defHash, string filesHash, string defJson, string filesJson, string commit, Provenance.Actor? who) =>
         Exec("""
             INSERT INTO host_task_approvals (task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at)
@@ -93,7 +119,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     private const string AskColumns = "id, team_id, integration, task_id, member, reason, deliverable, causation_seq, state, note, at, commit_sha, definition_hash, files_hash, detail_json";
 
     private static TaskAskRow ReadAsk(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1), r.GetString(2)["task:".Length..], r.GetInt64(3), r.GetString(4), r.GetString(5),
-        r.GetInt64(6), r.GetInt64(7), r.GetString(8), S(r, 9), r.GetString(10), S(r, 11), S(r, 12), S(r, 13), S(r, 14));
+        r.GetInt64(6), r.GetInt64(7), r.GetString(8), r.StringOrNull(9), r.GetString(10), r.StringOrNull(11), r.StringOrNull(12), r.StringOrNull(13), r.StringOrNull(14));
 
     public TaskAskRow? Ask(long id) => Query($"SELECT {AskColumns} FROM integration_asks WHERE id = $i AND task_id IS NOT NULL;", ReadAsk, ("$i", id)).FirstOrDefault();
 
@@ -104,22 +130,44 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         Query($"SELECT {AskColumns} FROM integration_asks WHERE task_id IS NOT NULL AND state = 'pending' {(teamId is null ? "" : "AND team_id = $t")} ORDER BY id;",
             ReadAsk, ("$t", teamId));
 
-    public long InsertAsk(HostTask task, string member, string reason, long deliverable, long causation, string commit, string defHash, string filesHash, string detailJson) =>
-        Scalar("""
+    /// <summary>
+    /// Called when a task's request for the person's approval starts to wait or stops waiting, whoever closed it (the
+    /// person, a stale closing, a withdrawal): the count in app.overview changed. It answers at once.
+    /// </summary>
+    public Action? AsksChanged { get; set; }
+
+    public long InsertAsk(HostTask task, string member, string reason, long deliverable, long causation, string commit, string defHash, string filesHash, string detailJson)
+    {
+        var id = Scalar("""
             INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, task_id, commit_sha, definition_hash, files_hash, detail_json)
             VALUES ($at, $i, $t, $m, '[]', $r, $w, $c, $task, $commit, $dh, $fh, $d) RETURNING id;
             """, ("$at", Now()), ("$i", "task:" + task.Def.Name), ("$t", task.TeamId), ("$m", member), ("$r", Clip(reason, 500)), ("$w", deliverable), ("$c", causation),
             ("$task", task.Id), ("$commit", commit), ("$dh", defHash), ("$fh", filesHash), ("$d", detailJson));
+        AsksChanged?.Invoke();
+        return id;
+    }
 
     /// <summary>Closes a pending ask. A closed-as-stale ask is 'declined' with a note starting "stale:" (the state column has no other word for it).</summary>
-    public bool CloseAsk(long id, string state, string? note, Provenance.Actor? who) =>
-        Count("UPDATE integration_asks SET state = $s, decided_by = $by, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
+    public bool CloseAsk(long id, string state, string? note, Provenance.Actor? who)
+    {
+        var closed = Count("UPDATE integration_asks SET state = $s, decided_by = $by, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
             ("$s", state), ("$by", who?.User), ("$now", Now()), ("$note", note), ("$id", id)) == 1;
+        if (closed) AsksChanged?.Invoke();
+        return closed;
+    }
 
     /// <summary>When the task's last real decline was, or null (a stale closing is not a decline).</summary>
     public (string At, string? Note)? LastDecline(long taskId) => Query(
         "SELECT decided_at, note FROM integration_asks WHERE task_id = $i AND state = 'declined' AND (note IS NULL OR note NOT LIKE 'stale:%') ORDER BY id DESC LIMIT 1;",
-        r => (r.GetString(0), S(r, 1)), ("$i", taskId)).Select(x => ((string, string?)?)x).FirstOrDefault();
+        r => (r.GetString(0), r.StringOrNull(1)), ("$i", taskId)).Select(x => ((string, string?)?)x).FirstOrDefault();
+
+    /// <summary>
+    /// When the person last declined this exact command for the team (by the hash of what the request showed), or null.
+    /// A declined request's entry is gone, so its decline is found by what was asked, not by the entry.
+    /// </summary>
+    public (string At, string? Note)? LastDeclineOf(long teamId, string definitionHash) => Query(
+        "SELECT decided_at, note FROM integration_asks WHERE team_id = $t AND task_id IS NOT NULL AND definition_hash = $h AND state = 'declined' AND (note IS NULL OR note NOT LIKE 'stale:%') ORDER BY id DESC LIMIT 1;",
+        r => (r.GetString(0), r.StringOrNull(1)), ("$t", teamId), ("$h", definitionHash)).Select(x => ((string, string?)?)x).FirstOrDefault();
 
     public int AsksSince(long teamId, DateTimeOffset since) => (int)Scalar(
         "SELECT count(*) FROM integration_asks WHERE team_id = $t AND task_id IS NOT NULL AND at >= $s;",
@@ -142,9 +190,9 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     private const string RunColumns = "id, task_id, team_id, task_name, state, started_at, ended_at, commit_sha, head_after, definition_hash, files_hash, program_resolved, exit_code, " +
         "timed_out, killed_by, output_bytes, truncated, log_path, log_sha256, dirty_after, ask_id, requested_by, missing_env";
 
-    private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
-        S(r, 6), S(r, 7), S(r, 8), S(r, 9), S(r, 10), S(r, 11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, S(r, 14), r.IsDBNull(15) ? null : r.GetInt64(15),
-        r.GetInt64(16) == 1, S(r, 17), S(r, 18), r.IsDBNull(19) ? null : r.GetInt64(19) == 1, r.IsDBNull(20) ? null : r.GetInt64(20), S(r, 21), S(r, 22));
+    private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
+        r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8), r.StringOrNull(9), r.StringOrNull(10), r.StringOrNull(11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, r.StringOrNull(14), r.LongOrNull(15),
+        r.GetInt64(16) == 1, r.StringOrNull(17), r.StringOrNull(18), r.IsDBNull(19) ? null : r.GetInt64(19) == 1, r.LongOrNull(20), r.StringOrNull(21), r.StringOrNull(22));
 
     public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).FirstOrDefault();
 
@@ -153,6 +201,10 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     public IReadOnlyList<TaskRunRow> RecentRuns(long? teamId, int limit) =>
         Query($"SELECT {RunColumns} FROM host_task_runs {(teamId is null ? "" : "WHERE team_id = $t")} ORDER BY id DESC LIMIT $n;", ReadRun, ("$t", teamId), ("$n", limit));
+
+    /// <summary>The run an approved ask started (null: none is recorded).</summary>
+    public TaskRunRow? RunOfAsk(long askId) =>
+        Query($"SELECT {RunColumns} FROM host_task_runs WHERE ask_id = $a ORDER BY id DESC LIMIT 1;", ReadRun, ("$a", askId)).FirstOrDefault();
 
     public TaskRunRow? RunningRun(long taskId) =>
         Query($"SELECT {RunColumns} FROM host_task_runs WHERE task_id = $i AND state = 'running' LIMIT 1;", ReadRun, ("$i", taskId)).FirstOrDefault();
@@ -181,8 +233,6 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         "UPDATE host_task_runs SET state = 'interrupted', ended_at = $now, killed_by = 'app-exit' WHERE state = 'running';", ("$now", Now()));
 
     // ------------------------------------------------------------------ plumbing
-
-    private static string? S(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
     public static string Clip(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
     private SqliteConnection Open()
@@ -191,21 +241,10 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         return c;
     }
 
-    private static void Bind(SqliteCommand cmd, string sql, (string, object?)[] args)
-    {
-        foreach (var (n, v) in args) if (sql.Contains(n, StringComparison.Ordinal)) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
-    }
-
     private List<T> Query<T>(string sql, Func<SqliteDataReader, T> read, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        Bind(cmd, sql, args);
-        using var r = cmd.ExecuteReader();
-        var list = new List<T>();
-        while (r.Read()) list.Add(read(r));
-        return list;
+        return c.Query(sql, read, args);
     }
 
     private void Exec(string sql, params (string, object?)[] args) => Count(sql, args);
@@ -213,18 +252,12 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     private int Count(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        Bind(cmd, sql, args);
-        return cmd.ExecuteNonQuery();
+        return c.Exec(sql, args);
     }
 
     private long Scalar(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        Bind(cmd, sql, args);
-        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        return c.ScalarLong(sql, args);
     }
 }

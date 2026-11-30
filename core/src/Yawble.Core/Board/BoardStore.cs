@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Board;
 
@@ -52,11 +53,11 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     private const string CardColumns = "id, team, member, item, title, body, status, lane, placed, awaiting_manager, deliverable, created_at, updated_at, cleared_at, ended_at, ended_how, started_at, timeline_rebuilt";
 
     private static CardRow ReadCard(SqliteDataReader r) => new(
-        r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3),
+        r.GetInt64(0), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3),
         r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7), r.GetInt64(8) != 0, r.GetInt64(9) != 0,
-        r.IsDBNull(10) ? null : r.GetInt64(10), r.GetString(11), r.GetString(12), r.IsDBNull(13) ? null : r.GetString(13),
-        r.IsDBNull(14) ? null : r.GetString(14), r.IsDBNull(15) ? null : r.GetString(15),
-        r.IsDBNull(16) ? null : r.GetString(16), r.GetInt64(17) != 0);
+        r.LongOrNull(10), r.GetString(11), r.GetString(12), r.StringOrNull(13),
+        r.StringOrNull(14), r.StringOrNull(15),
+        r.StringOrNull(16), r.GetInt64(17) != 0);
 
     public IReadOnlyList<CardRow> Cards(string? team = null) =>
         Query($"SELECT {CardColumns} FROM board_cards {(team is null ? "" : "WHERE team = $t COLLATE NOCASE")} ORDER BY updated_at DESC, id DESC;",
@@ -123,9 +124,9 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     private const string TimelineColumns = "id, card_id, deliverable, member, kind, at, until, category, done, marker, rebuilt";
 
     private static TimelineLine ReadLine(SqliteDataReader r) => new(
-        r.GetInt64(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.IsDBNull(2) ? null : r.GetInt64(2), r.IsDBNull(3) ? null : r.GetString(3),
-        r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7),
-        r.GetInt64(8) != 0, r.IsDBNull(9) ? null : r.GetString(9), r.GetInt64(10) != 0);
+        r.GetInt64(0), r.LongOrNull(1), r.LongOrNull(2), r.StringOrNull(3),
+        r.GetString(4), r.GetString(5), r.StringOrNull(6), r.StringOrNull(7),
+        r.GetInt64(8) != 0, r.StringOrNull(9), r.GetInt64(10) != 0);
 
     /// <summary>
     /// The card's category now, as a state line, when it differs from its last one (a Scheduled line in between does not
@@ -314,9 +315,9 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     private const string ItemColumns = "id, team, title, body, state, position, archived_at, dispatched_team, dispatched_deliverable, dispatched_at, created_at, updated_at";
 
     private static ItemRow ReadItem(SqliteDataReader r) => new(
-        r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetDouble(5),
-        r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetInt64(8),
-        r.IsDBNull(9) ? null : r.GetString(9), r.GetString(10), r.GetString(11));
+        r.GetInt64(0), r.StringOrNull(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetDouble(5),
+        r.StringOrNull(6), r.StringOrNull(7), r.LongOrNull(8),
+        r.StringOrNull(9), r.GetString(10), r.GetString(11));
 
     public IReadOnlyList<ItemRow> Items(bool archived = false) =>
         Query($"SELECT {ItemColumns} FROM backlog_items WHERE archived_at IS {(archived ? "NOT NULL" : "NULL")} ORDER BY {(archived ? "archived_at DESC" : "position, id")};", ReadItem);
@@ -379,7 +380,7 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
 
     public IReadOnlyList<DispatchRow> Dispatches(long itemId) =>
         Query("SELECT id, item_id, team, deliverable, dispatched_at, dispatched_by FROM backlog_dispatches WHERE item_id = $i ORDER BY id DESC;",
-            r => new DispatchRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5)),
+            r => new DispatchRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.StringOrNull(5)),
             ("$i", itemId));
 
     public int DispatchCount(long itemId) => (int)Scalar("SELECT count(*) FROM backlog_dispatches WHERE item_id = $i;", ("$i", itemId));
@@ -400,7 +401,7 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
             FROM usage_events u JOIN runs r ON r.id = u.run_number WHERE r.correlation_id = $w;
             """, r => (r.GetInt64(0), r.GetInt64(1)), ("$w", deliverable)).FirstOrDefault();
         var span = Query("SELECT min(started_at), max(ended_at) FROM runs WHERE correlation_id = $w;",
-            r => (r.IsDBNull(0) ? null : r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1)), ("$w", deliverable)).FirstOrDefault();
+            r => (r.StringOrNull(0), r.StringOrNull(1)), ("$w", deliverable)).FirstOrDefault();
         return new DeliverableUsage(runs, members, tokens.Item1, tokens.Item2, span.Item1, span.Item2);
     }
 

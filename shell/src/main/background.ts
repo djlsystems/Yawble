@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { PRIVATE_DIR, PRIVATE_FILE } from './private-files';
+import { runningWords } from '../shared/api';
 
 /**
  * Running in the background: the app stays in the system tray when its window is closed, so the teams' work, schedules
@@ -84,23 +85,24 @@ export function startAtLoginRegistered(): boolean {
   return app.getLoginItemSettings({ path: exe, args }).openAtLogin;
 }
 
-/** What the tray says about the work: the overview's run slots and the questions waiting. */
-export interface TrayStatus { running: number; queued: number; needsYou: number }
+/** What the tray says about the work: the overview's run slots (scripts: how many of the running are a script's run) and the questions waiting. */
+export interface TrayStatus { running: number; queued: number; needsYou: number; scripts?: number }
 
 export function statusLine(s: TrayStatus | null): string {
   if (!s) return 'Starting…';
-  const parts = [s.running === 0 ? 'No agents running' : `${s.running} agent${s.running === 1 ? '' : 's'} running`];
+  const parts = [runningWords(s.running, s.scripts)];
   if (s.queued) parts.push(`${s.queued} waiting`);
   if (s.needsYou) parts.push(`${s.needsYou} need${s.needsYou === 1 ? 's' : ''} you`);
   return parts.join(' · ');
 }
 
-/** The newest thing waiting for the person (app.overview newest): a question, a tool-call approval, a host, a tool or a folder request. */
+/** The newest thing waiting for the person (app.overview newest): a question, a tool-call approval, a program to run, a host, a tool or a folder request. */
 export interface NeedsYouNewest { kind: string; title: string; team?: string | null; at?: string }
 
 const NewestKind: Record<string, string> = {
   question: 'a question',
   approval: 'a tool call to approve',
+  program: 'a program to run on this computer',
   host: 'a host to allow',
   tool: 'a tool to install',
   folder: 'a folder request',

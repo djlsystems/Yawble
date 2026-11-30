@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -446,7 +447,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private async Task<string> CallToolTextAsync(RunContext run, string tool, JsonObject args, CancellationToken ct)
     {
         if (Tasks.HostTaskRpc.IsTool(tool))
-            return await (HostTasks ?? throw new ArgumentException("host tasks are not running")).CallToolAsync(run, tool, args, ct);
+            return await (HostTasks ?? throw new ArgumentException("running a program on the person's computer is not available here")).CallToolAsync(run, tool, args, ct);
         if (tool.Contains("__", StringComparison.Ordinal) && McpToolOf(run.Member.TeamId, tool) is var (server, mcpTool))
             return await CallMcpAsync(run, server, mcpTool, args, ct);
         if (tool.StartsWith(ApiToolPrefix, StringComparison.Ordinal) && ApiToolOf(run.Member.TeamId, tool) is { } api)
@@ -643,6 +644,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             if (Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
                 ("$by", who.User), ("$now", Now()), ("$id", id)) == 0)
                 throw new ArgumentException($"request {id} is not waiting");
+            AsksChanged?.Invoke();
             var remembered = decision is not null && server is not null ? RememberAfterApproval(() => Discover.RememberMcp(server.Name, scope, tool, decision)) : null;
             var result = await RunApprovedMcpAsync(ask, ct);
             LogFor(ask, "approved", null, who);
@@ -659,10 +661,24 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 CheckRememberScope(scope);
                 if (ApiRememberProblem(api, action) is { } problem) throw new ArgumentException(problem);
             }
+            // A script's request is answered to its waiting call. One whose run is gone has nothing to answer: it is withdrawn, not run.
+            var scriptCall = ScriptWaiter(id);
+            if (scriptCall is null && IsScriptAsk(ask))
+            {
+                WithdrawScriptAsk(ask, ScriptRunEnded);
+                throw new ArgumentException($"request {id} is not waiting any more: {ScriptRunEnded}");
+            }
             if (Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
                 ("$by", who.User), ("$now", Now()), ("$id", id)) == 0)
                 throw new ArgumentException($"request {id} is not waiting");
+            AsksChanged?.Invoke();
             var remembered = decision is not null && api is not null ? RememberAfterApproval(() => Discover.RememberApi(api.Name, scope, action, decision)) : null;
+            if (scriptCall is not null)
+            {
+                // The script's own call sends the request and gets the result; nobody is told.
+                scriptCall.TrySetResult(new ScriptAskAnswer(true, null, who));
+                return new JsonObject { ["ok"] = true, ["started"] = true, ["remembered"] = remembered };
+            }
             // The decision is recorded; the request is sent in the background on the app's lifetime (never the RPC's token), so the
             // person's click returns at once and a closed window cannot leave the agent unwoken.
             _ = RunApprovedApiInBackgroundAsync(ask, RememberedText(decision, remembered, all), who);
@@ -674,6 +690,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         var path = decision is null ? null : Discover.Remember(row.Name, scope, ask.Args, ask.Action, decision);
         Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
             ("$by", who.User), ("$now", Now()), ("$id", id));
+        AsksChanged?.Invoke();
         var note = decision is null ? "" : RememberedText(decision, path ?? CliRules.Join(ask.Args), all);
         // The decision is recorded; the call itself runs in the background (an image build takes minutes), so the person's
         // click returns at once. The agent is told the result in its deliverable when it ends.
@@ -750,7 +767,14 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         }
         Exec("UPDATE integration_asks SET state = 'declined', decided_by = $by, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
             ("$by", who.User), ("$now", Now()), ("$note", note), ("$id", id));
+        AsksChanged?.Invoke();
         LogFor(ask, "declined", null, who);
+        if (ScriptWaiter(id) is { } scriptCall)
+        {
+            // A script's call fails with the person's note; nobody is told.
+            scriptCall.TrySetResult(new ScriptAskAnswer(false, note, who));
+            return new JsonObject { ["ok"] = true, ["remembered"] = remembered };
+        }
         var what = mcp || isApi ? $"to {ask.Integration[4..]}'s {ask.Args[0]}" : $"`{ask.Integration} {CliRules.Join(ask.Args)}`";
         await Tell(ask, $"The person declined your call {what} (request {id}){RememberedText(Decisions.Deny, remembered, all)}" +
             (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try it another way; carry on without it or say what you need.", ct);
@@ -759,6 +783,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
 
     private async Task Tell(AskRow ask, string text, CancellationToken ct)
     {
+        if (IsScriptAsk(ask)) return; // a tell to a script's member would start the script: its own call has the answer
         var slash = ask.Member.IndexOf('/');
         try { await bus.PersonTellAsync(ask.Member[..slash], ask.Member[(slash + 1)..], text, ask.CausationSeq, ct); }
         catch (BusRefusal) { /* the member or team is gone or archived: the decision is still recorded */ }
@@ -776,7 +801,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         while (r.Read())
             list.Add(new AskRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt64(3), r.GetString(4),
                 JsonSerializer.Deserialize<List<string>>(r.GetString(5)) ?? [], r.GetString(6), r.GetInt64(7), r.GetInt64(8), r.GetString(9),
-                r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? null : r.GetString(11), r.IsDBNull(12) ? null : r.GetString(12), r.IsDBNull(13) ? null : r.GetString(13)));
+                r.StringOrNull(10), r.StringOrNull(11), r.StringOrNull(12), r.StringOrNull(13)));
         return list;
     }
 
@@ -839,7 +864,21 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         Insert(ask.Integration, ask.Member[..ask.Member.IndexOf('/')], ask.Member, ask.Deliverable, ask.Args, decision, null, output, who);
 
     private void Insert(string integration, string? team, string? member, long? deliverable, IReadOnlyList<string> args, string decision, string? rule,
-        CliOutput? output, Provenance.Actor? who, SqliteConnection? within = null, SqliteTransaction? tx = null) =>
+        CliOutput? output, Provenance.Actor? who, SqliteConnection? within = null, SqliteTransaction? tx = null)
+    {
+        InsertCall(integration, team, member, deliverable, args, decision, rule, output, who, within, tx);
+        // Every call that waits for the person is recorded as "asked" here, whatever kind of integration asked.
+        if (decision == "asked") AsksChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Called when a call starts to wait for the person's approval or stops waiting (approved, declined, withdrawn with
+    /// its script run, removed with its team or its integration): the count in app.overview changed. It answers at once.
+    /// </summary>
+    public Action? AsksChanged { get; set; }
+
+    private void InsertCall(string integration, string? team, string? member, long? deliverable, IReadOnlyList<string> args, string decision, string? rule,
+        CliOutput? output, Provenance.Actor? who, SqliteConnection? within, SqliteTransaction? tx) =>
         Exec(within, tx,
             """
             INSERT INTO integration_calls (at, integration, team, member, deliverable, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name)
@@ -854,19 +893,18 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private JsonNode Calls(int limit)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT at, integration, team, member, args, decision, rule, exit_code, duration_ms FROM integration_calls ORDER BY id DESC LIMIT $n;";
-        cmd.Parameters.AddWithValue("$n", Math.Clamp(limit, 1, 500));
+        using var cmd = c.Command("SELECT at, integration, team, member, args, decision, rule, exit_code, duration_ms FROM integration_calls ORDER BY id DESC LIMIT $n;",
+            ("$n", Math.Clamp(limit, 1, 500)));
         using var r = cmd.ExecuteReader();
         var list = new JsonArray();
         while (r.Read())
         {
             list.Add(new JsonObject
             {
-                ["at"] = r.GetString(0), ["integration"] = r.GetString(1), ["team"] = r.IsDBNull(2) ? null : r.GetString(2),
-                ["member"] = r.IsDBNull(3) ? null : r.GetString(3), ["args"] = r.GetString(4), ["decision"] = r.GetString(5),
-                ["rule"] = r.IsDBNull(6) ? null : r.GetString(6), ["exitCode"] = r.IsDBNull(7) ? null : r.GetInt64(7),
-                ["durationMs"] = r.IsDBNull(8) ? null : r.GetInt64(8),
+                ["at"] = r.GetString(0), ["integration"] = r.GetString(1), ["team"] = r.StringOrNull(2),
+                ["member"] = r.StringOrNull(3), ["args"] = r.GetString(4), ["decision"] = r.GetString(5),
+                ["rule"] = r.StringOrNull(6), ["exitCode"] = r.LongOrNull(7),
+                ["durationMs"] = r.LongOrNull(8),
             });
         }
         return list;
@@ -877,25 +915,13 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private IReadOnlyList<IntegrationRow> Rows()
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, kind, name, path, version, manifest, status, enabled_all FROM integrations ORDER BY name;";
-        using var r = cmd.ExecuteReader();
-        var list = new List<IntegrationRow>();
-        while (r.Read())
-            list.Add(new IntegrationRow(r.GetInt64(0), r.GetString(1), r.GetString(2), S(r, 3), S(r, 4), S(r, 5), S(r, 6), r.GetInt64(7) == 1));
-        return list;
+        return c.Query("SELECT id, kind, name, path, version, manifest, status, enabled_all FROM integrations ORDER BY name;", r => new IntegrationRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.StringOrNull(3), r.StringOrNull(4), r.StringOrNull(5), r.StringOrNull(6), r.GetInt64(7) == 1));
     }
 
     private IReadOnlyList<long> TeamsOf(long integrationId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT team_id FROM integration_teams WHERE integration_id = $i ORDER BY team_id;";
-        cmd.Parameters.AddWithValue("$i", integrationId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<long>();
-        while (r.Read()) list.Add(r.GetInt64(0));
-        return list;
+        return c.Query("SELECT team_id FROM integration_teams WHERE integration_id = $i ORDER BY team_id;", r => r.GetInt64(0), ("$i", integrationId));
     }
 
     public IReadOnlyList<IntegrationRow> EnabledFor(long teamId) =>
@@ -907,13 +933,9 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private IReadOnlyList<(CliRule Rule, long? TeamId)> Rules(long integrationId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, team_id, pattern, decision FROM integration_rules WHERE integration_id = $i ORDER BY id;";
-        cmd.Parameters.AddWithValue("$i", integrationId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<(CliRule, long?)>();
-        while (r.Read()) list.Add((new CliRule(r.GetString(2), r.GetString(3), "", r.GetInt64(0)), r.IsDBNull(1) ? null : r.GetInt64(1)));
-        return list;
+        return c.Query("SELECT id, team_id, pattern, decision FROM integration_rules WHERE integration_id = $i ORDER BY id;",
+            r => (new CliRule(r.GetString(2), r.GetString(3), "", r.GetInt64(0)), r.LongOrNull(1)),
+            ("$i", integrationId));
     }
 
     private long Ensure(string name)
@@ -987,11 +1009,10 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     }
 
     private static string Clip(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
-    private static string? S(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
     private string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
     private static string Str(JsonObject? p, string n) => p?[n]?.GetValue<string>() ?? throw new RpcException("bad_params", $"'{n}' is required");
     private static string? OptStr(JsonObject? p, string n) => p?[n] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
-    private static long? OptLong(JsonObject? p, string n) => p?[n] is JsonValue v && Ui.UiRpc.WholeNumber(v, out var l) ? l : null;
+    private static long? OptLong(JsonObject? p, string n) => p?[n] is JsonValue v && Ipc.RpcArgs.WholeNumber(v, out var l) ? l : null;
 
     private SqliteConnection Open()
     {
@@ -1005,20 +1026,12 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private int Exec(SqliteConnection? within, SqliteTransaction? tx, string sql, params (string, object?)[] args)
     {
         using var own = within is null ? Open() : null;
-        var c = within ?? own!;
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) if (sql.Contains(n, StringComparison.Ordinal)) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
-        return cmd.ExecuteNonQuery();
+        return (within ?? own!).Exec(tx, sql, args);
     }
 
     private long Scalar(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) if (sql.Contains(n, StringComparison.Ordinal)) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
-        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        return c.ScalarLong(sql, args);
     }
 }

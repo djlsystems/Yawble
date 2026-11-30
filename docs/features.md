@@ -6,6 +6,8 @@ side by side in one team. Each agent run is isolated in its own sandbox (Microso
 
 The sidebar has **Concierge**, **Documents**, **Backlog**, **Teams**, **Kanban board**, **Monitor** and **Logs**, and the run-slots line at its bottom. **Settings** is the gear button at the top right, just right of the theme switch (on a phone, at the right of the top bar); **File > Settings** and Ctrl+, open it too.
 
+While something waits for you (a member's question, an approval, a program to run on this computer, or a network, tool or folder request), a **bell** with the count shows in the title bar, between the theme switch and the Settings gear. Click it for the list: each thing that waits with its team, newest first. Choosing one opens that team's page. The same bell with the team's own count marks the team on its row in the sidebar and on its tile in the Teams list. The bell is not there when nothing waits.
+
 The window has light and dark themes: the sun or moon button right of the Cloud Link icon in the title bar switches them (also **View > Theme** and **Toggle theme**); until you choose, the theme follows the OS, and **Theme: Use system setting** follows it again. The Monitor is always dark.
 
 ## Teams and members
@@ -55,7 +57,8 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   role's job.
 - **Member settings** has General (CLI, model, credential, instructions) and Policy (see
   [Sandbox and policy](#sandbox-and-policy)).
-- Team **Settings** has the tabs General, Members, Repositories, Environment and Integrations:
+- Team **Settings** has the tabs General, Hiring, Pause and archive, Repositories, Environment, Network, Folders,
+  Integrations, Reset and Delete:
   - **Pause** starts no new runs; a running one finishes; queued work and triggers wait. **Resume** queues it again,
     oldest first.
   - **Archive** keeps a quiet team whole and paused. **Unarchive** brings it back paused.
@@ -146,13 +149,25 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     size), and refuses a write when the text changed since that run read it (the person edited it meanwhile), so the
     Manager reads it again and merges into the person's text: a person's edit is never reset.
   - Live at once, no approval: every run of that team, the Manager's and the members', gets the text in its prompt under
-    "Lessons from this team's earlier work". No other team's runs get it, and the Concierge does not.
+    "Lessons from this team's earlier work". No other team's runs get it; the Concierge reads it when it looks, and keeps its own (below).
   - **Settings > Skills**: team_retros is an ordinary team skill there: read it, edit it (your edit is kept by the next
     retro), see who last wrote it ("the retro of deliverable <id>" or you) and its versions, newest first. Every write, the
     Manager's or yours, is kept as a version (who, which deliverable, when; the last 100); **Restore** brings an older text back
     as a new version.
   - **Team settings > General** shows "Lessons: n, last updated <date> by the retro of deliverable <id>" (or "by you"), with
     a link that opens the skill in Settings > Skills; "Lessons: none yet" before the first.
+
+The Concierge learns the same way, across every team. When a plan it carried out in a chat comes to its end and
+something in it cost time (a program that failed or could not run, an approved action that failed), it gets one more
+turn in that chat for a retrospective: it keeps at most three lessons, or none, and says in a sentence what it kept.
+Its lessons are one text, the **concierge_retros** skill, under headings by where a lesson applies (all teams, a kind
+of work such as deploys, one team). Every turn of the Concierge gets that text in its prompt, so a lesson from one
+team's deploy is there for another team's. **Settings > Concierge** says how many lessons there are and when they
+were last written, and links to the text in **Settings > Skills**, where you edit it and restore an earlier version
+exactly as you do a team's. The Concierge never overwrites an edit of yours it has not read. Tell it a lesson in a
+chat ("keep this as a lesson: ...") and it keeps it at once. It can read a team's own lessons, and does not change
+them. What the app could not do is not kept as a lesson: the Concierge says so in its answer, as something for the
+backlog.
 
 ## Agent CLIs
 
@@ -332,6 +347,30 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   a removed host is gone from the team's next runs (a member's own loosen block keeps what it has). Adding and removing
   are in the audit log. A host in a member's own loosen block stays there until it is removed from that member's
   policy.
+- A team's **folder list** holds folders on this computer, outside the team's own folders, that every member of the
+  team may use: read-only (read the files) or read-write (change them too). Agents and scripts' members both get
+  them, from their next run, and so do members hired later; no other team does.
+  - The team's settings show it on their **Folders** tab: each folder with read-only or read-write, who added it and
+    when. **Add a folder** takes a path (**Browse…** opens the folder picker in the desktop window; a remote view types
+    the path) and read-only or read-write, then says exactly what it gives and waits for **Give the team this
+    folder**. **Remove** asks first; a removed folder is gone from the team's next runs (a member that has it on its
+    own Policy tab keeps it). Adding the same folder with the other access changes its access.
+  - Every folder is checked for every member before it is added. Folders that hold secrets or keys, Yawble's own data,
+    another team's repositories or documents, another member's folder, system folders, a drive root and your user
+    profile folder are refused, with the reason shown; so is a folder your policy denies. Nothing is added then.
+  - A deny still wins: a folder under a path the global policy or a member's override denies is not given to that
+    member, and the team still runs.
+  - A member's card says **loosened** for a team folder, and the member's **Policy** tab lists it as coming from the
+    team. One member's own folders are on that Policy tab.
+  - Only you add or remove a folder, in the window or as a Cloud Link viewer with full access; a Visitor sees the
+    list. An agent, the Concierge and a paired program cannot. Adding and removing are in the audit log.
+- **Folder requests.** An agent that needs a folder outside its own asks for it (read-only or read-write, with its
+  reason); the item waits in **Needs you**. Folders that may never be granted are refused at once and you are not
+  asked. On the item you pick whom an approval covers: **Only <member>** (the default), **Everyone on <team>** (the
+  folder goes on the team's folder list) or **All teams** (it goes into the global policy, for every agent of every
+  team). A line says exactly what the approval gives. **Approve** grants what was asked; a read-write request also
+  offers **Approve read-only**; never more than was asked. **Deny** closes it and the agent is told. An approval
+  applies from the next run, and the team's Manager is told to retry.
 - **Allow localhost (macOS)** is a per-team setting on the team's **Network** tab, off by default. Its warning reads:
   "Agents on this team can open local ports and connect to any service listening on this Mac's localhost (your dev
   servers, local databases). Needed for classic `dotnet test` (VSTest) and some other test runners. While it is on, a
@@ -404,9 +443,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
 - It keeps notes across conversations, and can watch teams and review their updates. A review it starts on its own
   can read and recommend, never act.
 - You can attach images to a message.
-- It builds workflows from a description and sets them up: it adds the workflow member, turns its trigger on
-  (`workflow_trigger_set`) and allows one API action a step needs (`integration_action_allow`), each after your yes in
-  the window (see [Workflows](#workflows)).
+- It builds scripts with you: asked for something a team repeats, it proposes a script, creates it on that team with
+  unsaved files, checks and test-runs it, and asks before it saves it. When a script that fits exists, it offers to
+  enable that script on the team instead (see [Scripts](#scripts)).
 
 ## Goals
 
@@ -421,6 +460,10 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   selected and offers every goal and Unassigned. A filter that hides a ticked row unticks it.
 - A goal's time is the calendar time its deliverables cover together, each from its first message to its end (or now
   while it is open): two deliverables worked side by side for an hour count one hour.
+- The Concierge can ask for a folder for you: tell it which team (and member or script) needs which folder, and it
+  raises a folder request in **Needs you** ("The Concierge asks, for <member>, ..."). You approve it there for that
+  member, the whole team or all teams; the Concierge cannot approve it, add a team folder or remove one. It can tell
+  you which folders a team has and which requests are waiting.
 - The Concierge can list goals, create and rename them, and assign deliverables to them when you ask (it may propose
   goal names from what the teams work on). It deletes a goal only after your yes. Paired companion apps have the same
   tools: listing at the read level, saving and assigning at the act level, deleting at the destructive level (you
@@ -430,8 +473,8 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
 
 - **Kanban board**: four lanes, **To Do**, **In Progress**, **Needs You** and **Done**. Cards come from the teams' work and
   move with its status. You can move a card, comment, or ask the Manager about it. **Needs You** also lists the
-  Connections to reconnect, the network requests and the tool requests waiting for you (see Sandbox and policy), with
-  their buttons. The card a member is working on says **Heavy work** while that member holds the heavy-work lease, and
+  Connections to reconnect, the network requests, the tool requests and the folder requests waiting for you (see
+  Sandbox and policy), with their buttons. The card a member is working on says **Heavy work** while that member holds the heavy-work lease, and
   **Waiting for heavy work** (with its place in the queue) while it waits; the tooltip says what for.
 - **Discuss with the Concierge** sits on a member's question, a network request, a tool request, an open Kanban card,
   the team page's branch sync notice, the Git notice and the not-ready-to-run-agents notice:
@@ -554,7 +597,14 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   size and when it was last modified.
   - Every member reads and writes it as plain files.
   - You can browse, read, edit, upload (up to 25 MB), rename and delete there.
-  - **Move to Backlog** (in a text document's preview, beside Edit): after you confirm, the document becomes a backlog
+  - An open file has one menu button (☰) in its preview: **Edit**, **View source** (HTML), **Open with default
+    program** and **Move to Backlog**.
+  - An **HTML** document is shown formatted. It runs no script and loads nothing from the network, so a page that
+    draws itself with script looks empty there; **View source** shows its text.
+  - **Open with default program** (the desktop window only) opens the file with the program this computer uses for
+    its type: an HTML file in your browser, a PDF in your PDF reader. A file that would run as a program or a script
+    (`.exe`, `.cmd`, `.ps1`, a shortcut, a file with no extension) is shown in its folder and not opened.
+  - **Move to Backlog** (in a text document's menu): after you confirm, the document becomes a backlog
     item for that team and leaves the team's documents; a note "Moved to the backlog as B…" links to the item in the
     Backlog. A Visitor can't use it.
 
@@ -643,7 +693,7 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     backups...). Every member's activity is auditable here. Audit entries keep the team and member names they were
     written with, so an entry about a team or member deleted since still says who it was about.
   - **Accountability**: **Audit** (every change made from the window, a Cloud Link viewer, the Concierge or a paired
-    program; reads are not recorded), **Cloud Link**, **Tool calls**, **Approvals**, **Agent changes**, **Host tasks**.
+    program; reads are not recorded), **Cloud Link**, **Tool calls**, **Approvals**, **Agent changes**, **Programs run on this computer**.
   - **Security**: **Network** and **Runs** (how each sandboxed run ended). Network is what each run's gateway
     decided: host connections allowed and refused, errors and requests answered with anything other than 2xx,
     credential problems, rate limits, and each run's first successful model request per model host (`model`, `grok`,
@@ -662,22 +712,27 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     hour, across that member's runs. Every other row's Times is 1.
   - **Usage**: **Model usage**, tokens per model request (`usage_events`).
   - **Agent output**: **Transcripts**.
-  - **Work history**: **Team messages**, **Board history** and **Workflow runs**. A Workflow runs row's **Workflow run**
-    opens that run's view (each step with its input, output and status, the run's log and its files); **← Workflow runs**
-    goes back to the log.
+  - **Work history**: **Team messages**, **Board history** and **Script runs**. Script runs has one row for each run
+    of a script, test runs included: when it started, the team, the script, what started it (`trigger:<id>`, `tell`,
+    `agent:<member>`, `person`, `concierge`, `program:<name>`, or `test:concierge` and `test:program:<name>` for a
+    test run), what ran (a saved version, the working files or a test run), the outcome
+    (`running`, `succeeded`, `failed`, `timed_out`, `stopped`, `interrupted` or `skipped`), the reason of a run that
+    did not succeed, the exit code, the seconds it took and the run's number. The Team, Script, Ran and Outcome
+    columns filter; the Member filter takes a script's member.
   - **Diagnostics**: what the app itself reported (`<data>/logs/`). Each entry has a time, where it came from (core or
     shell), its message, a **Level** and **Fields**:
     - The levels are error, warning, info and debug. The core gives each of its lines its level; an older line and a
       line the app writes without one (on standard error) get theirs from what they say.
     - Debug is for routine lines: a run admitted, the heavy-work lease held, queued for, handed on or released (a holder
       passing the 30-minute limit is a warning), each clone fetched at start-up, a Grok session check that changed nothing, a trigger that fired a
-      workflow member (with the workflow run it started), the daily prune, and the one line per push to origin (every
+      script's member (with the script run it started), the daily prune, and the one line per push to origin (every
       branch it pushed). They are hidden unless the Level filter asks for them.
     - Fields are `key=value` pairs with the ids the line is about: `level`, `area` (`teams`, `bus`, `lease`, `grok`,
-      `logs`, `link`, `doctor`...) and, where known, `team`, `member`, `deliverable`, `run`, `workflow`, `step`, `action`,
+      `logs`, `link`, `doctor`...) and, where known, `team`, `member`, `deliverable`, `run`, `scriptRun`, `trigger`, `step`, `action`,
       `integration`, `status`, `ms` and `attempt`. A value with a space in it is in double quotes.
-    - At start-up one line says how many clones were fetched and how many were behind ("start-up fetch-back: fetched 23
-      clones, 7 behind"). After that, a clone gets a line only when its state changes. A branch whose work does not merge
+    - At start-up one line says how many clones were fetched, how many were behind and, when there are any, how many
+      had nothing new and were not fetched ("start-up fetch-back: fetched 3 clones, 1 behind, 20 unchanged"). The
+      clones of archived teams are not counted: they are checked and fetched before the member's next run. After that, a clone gets a line only when its state changes. A branch whose work does not merge
       cleanly is a warning. A failed push names the branch, git's exit code and the remote. A failed periodic check
       names the check and the error. When the Cloud Link connection ends, the line gives the exception, how long the
       connection lasted, which connection it was and the delay before the next one.
@@ -689,7 +744,7 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   column and a **Level** filter: every level but debug (the default), one level, or all of them, debug included
   (`logs.query` `level`: `default`, `error`, `warning`, `info`, `debug` or `all`). An All activity entry has the level
   the live tail gives it: a team message by its type (failed is an error; blocked and a decision asked are warnings),
-  a run by how it ended, any other by what it says. The other logs have no levels and no Level filter. Every column sorts either way. Pages load as the table scrolls; a row opens to show every field.
+  a run by how it ended, any other by what it says. The other logs have no levels and no Level filter. Every column sorts either way. Pages load as the table scrolls; a row opens to show every field. The line above the table says how many entries match and how many are shown; a list longer than 10,000 entries says `10,000+`, and its exact length once its end is shown.
 - **Prune…** deletes a log's entries older than a chosen age, or all of them. It first says how many entries and files
   go, their date range, and what is lost, and deletes only after **Delete**. Approvals still waiting for an answer are
   never pruned, and an answered one is kept by when it was answered. Pruning Approvals also removes answered host tool
@@ -697,10 +752,13 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   from the last 24 hours (for the team and that tool under any of its names, such as dotnet-sdk-10 and dotnet-sdk-lts),
   and a host denial from the last 24 hours are kept even when pruning all of it, so the 24-hour quiet holds. Team
   messages and Board history are never pruned: the team pages, deliverables and the Monitor's replay
-  are built from them. Agent changes are never pruned either: they are the lasting record of which CLI and model
+  are built from them. Script runs lose their ended runs older than the chosen age, with each run's output and
+  result; a team's newest 20 ended runs of each script and a run still going are never pruned, and a script's runs
+  all go when the script is deleted, as a team's runs of it do when it is disabled on the team. A run that is gone is said to be gone where its number is asked for (the script's page,
+  `script_result`, `script_run_get`). Agent changes are never pruned: they are the lasting record of which CLI and model
   each agent used.
 - **Retention…** sets how long each log is kept (or forever). Once a day the app deletes what is older. Defaults: a
-  year for accountability, security and usage, 30 days for transcripts, 14 days for diagnostics.
+  year for accountability, security and usage, 30 days for transcripts and script runs, 14 days for diagnostics.
 - Rows are redacted when they are read: known secrets and token-shaped text show as `[redacted]`. The Logs page, `logs.query` over the Cloud Link and the live tail all use the
   same redaction, so a row reads the same everywhere.
 - **Tool calls** keeps, for every integration (web APIs, websites, Email, MCP servers and CLIs such as gh and az), the
@@ -745,9 +803,17 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   Delete, and the section says which member's next start moves it.
 - Clones have no remote and no credential helper. After each run the app cleans the clone's git config and fetches
   the member's branch into the team repository. It never runs git inside a clone an agent used.
+- When a run finishes but its branch cannot be brought in (it does not merge cleanly, a commit message is refused, a
+  file error), the member's card says **Work not brought in** with the reason, and the Manager is told the same. The
+  work stays in the member's clone.
 - When the team repository has an origin, branches are pushed with your own git setup at each run's end. Pushes are
   never forced. The origin can be on any git host, or there can be none: a team repository with no origin keeps
   every branch on this computer.
+- A team's own branches (`team/<team>`, `members/<team>/<name>`) are deleted on origin once their work is all in
+  origin's base branch: right after **Merge**, and at a run's end when the merge happened somewhere else (a pull
+  request merged on the host). They stay in the team repository and the members' clones, are not pushed again while
+  they add nothing, and return to origin with the team's next new work. A branch with work the base lacks, another
+  team's branch and the base branch are never deleted this way. The log records each deleted branch's commit.
 - Everything above works with any git remote, or none: branches, fetch, sync, merge, push, delete and Tidy are plain
   git. What depends on the host is only the web links and pull requests below.
 - Each repository has a **provider**, detected from its origin: GitHub, GitLab (gitlab.com, or a host with "gitlab" in
@@ -810,10 +876,31 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
 Your CLIs (such as `gh`, `git` and `az`), local and remote MCP servers, web APIs described by OpenAPI, and websites
 can be offered to teams' agents as tools. Every call runs on this computer, under rules: allowed, ask first, or off.
 Calls that ask first wait for your approval. Sign-ins are Connections kept in the OS credential store, which agents
-never see. Host tasks run named programs for a team, under a standing approval.
-Host tasks can take environment variables from Connections (such as `GH_TOKEN` for a release script); the value is
-masked in the log and never reaches an agent. See
-[Connections and integrations](connections-and-integrations.md).
+never see.
+
+**A program on this computer.** A deploy, a release or an installer runs outside the sandbox, so an agent cannot run
+it: the Concierge or a team's Manager asks you (a member asks its Manager). The request shows under the bell as
+**Program to run**, in Needs you on the team's page and in the Board's **Needs You** lane. It says who asks and why
+and shows exactly what runs: the program's full path, each argument, the folder, a repository script with its
+branch, the time limit, and any secret by its Connection's name. You answer **Allow once**, **Always allow for this
+team** or **Don't allow**. Always allow remembers the exact command and the contents of the files it names, and asks
+again, saying what changed, when either changes. A script in a team repository runs only from its base branch with a
+clean checkout; a file that differs from its commit only in its line endings (as git writes text files on Windows)
+does not count as changed. When the Concierge asked, the result is posted in that chat and the Concierge then says
+what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
+from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
+after eight such steps in a row it waits for you to write. An action of the Concierge that cannot simply be
+undone (merging a pull request, deleting branches, archiving or deleting a team, a health fix that removes something)
+waits the same way: as a request above the chat and under the bell with **Approve** and **Don't approve**, at this
+computer only, with no "always" choice. Approve runs exactly what was listed, once; if what it would change moved on
+since, nothing runs and the new list waits. The outcome is posted in the chat and the Concierge carries on from there.
+Typing yes in the chat still works. When a program fails and its output does not show why, the
+Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
+waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
+holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
+**Revoke** and **Advanced** on each entry and **Add a program yourself**. A program can take a secret from a
+Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
+[Connections and integrations](connections-and-integrations.md#programs-agents-may-run).
 
 ## Triggers
 
@@ -831,120 +918,329 @@ masked in the log and never reaches an agent. See
   - **Event**: when an integration watch reports a new item.
 - Options: **Only when the agent is idle**, **Enabled**, **Run now**.
 - **Wake the Manager when a run ends**: only on a hand-back or failure (the default), every time, or never.
+- A trigger aimed at a script's member takes no instruction and wakes no Manager: each fire runs the script's saved
+  version with the fire's details as its trigger (see [Scripts](#scripts)).
 
-## Workflows
+## Scripts
 
-- A **workflow** is a JSON document (`yawble-workflow/1`): typed settings, variables, the integrations it requires and a
-  flowchart of steps. The workflow library is global: every workflow is available to every team.
-- Every save of a workflow is kept as a new version. A save is checked (references, types, reachable steps, the actions
-  it requires); one that fails the check is kept as a **draft**, which no member runs. Workflows are exported and
-  imported as `.json` files. A document's top-level `layout` section (the editor's node positions) is kept unchanged
-  through save, get, export and import.
-- **Schemas** are named object types (a JSON Schema subset), also global and versioned. The built-in schemas
-  (TriggerFired, FolderChange, EventItem, EmailMessage, EmailAddress, EmailList, ApiResponse, TellResult) are read-only.
-  TellResult is what a Tell step gives back: `outcome` (sent, done, failed, blocked, timedOut or dryRun), `deliverable`,
-  `reply` (the agent's closing summary) and `data`, typed by the tell's reply schema. A schema save that
-  removes or retypes a field a saved workflow uses is refused, listing each workflow, version and step it would break.
-- The **Schemas** tab shows each schema as a tree of its fields: type, required, description, enum values, and the
-  schemas a field refers to (as an item of a list too). A built-in schema is read-only. Your own schema has a
-  **Design** tab (add, remove and reorder fields; each field's name, type (a native type, `list<…>` or another schema),
-  required, description and enum values) and a **JSON** tab; both edit one schema, checked when it is saved. **Used in**
-  lists the workflows whose latest version uses the schema, with the variables typed with it and the steps that read it.
-- A workflow's `integration` steps name the person's integrations as Settings > Integrations shows them: an Email
-  integration's name (`"use": "Support inbox"`) or a web API's name (`"use": "Twilio"`). The workflow's `requires` (each
-  integration it uses, its kind and the actions its steps call) is derived from the steps on every save and check; a
-  `requires` that does not match the steps is replaced and reported as a warning, never as a reason for a draft.
-- A **workflow member** is a team member whose runs are the core's workflow engine, never an agent CLI. It runs a pinned
-  version of its workflow or the newest version that passes its check, with its own settings. It uses the integrations
-  the workflow names, and each must be turned on for its team; the same integration serves every team it is turned on
-  for. Adding or changing a member whose workflow uses an integration that is not turned on for its team is refused
-  with the reason.
-- **Per-member override**: a member may use another integration of the same kind in place of one the workflow names
-  ("Support inbox → Other inbox"), for example a different mailbox for each team. The override is kept in the member's
-  bindings (`{ "Support inbox": "Other inbox" }`), shown on the member's tile and in its settings, and used by every run
-  of that member. An override to an integration of another kind, or to one not turned on for the member's team, is
-  refused with the reason.
-- Workflows written before real names name each integration by an alias in `requires` (`mail`, `sms`), and each of their
-  members binds every alias to a real integration. They check and run as they always have. **Use real names** in the
-  editor (`workflows.useRealNames`) rewrites such a workflow to the real names, taken from a member's bindings.
-- Every trigger kind starts a workflow member's run, with a structured input: TriggerFired (every, cron, once),
-  FolderChange (the folder and the added, removed and changed files) or EventItem (the event and its item). An
-  instruction told to a workflow member starts a run with its text. Agents' triggers are unchanged.
-- A workflow member runs one run at a time: a trigger that fires during a run is skipped and the skip is listed in its
-  runs. The limit is per member: the same workflow runs at the same time as members of different teams, or as two
-  members of one team. Each member has its own saved variables, data folder, settings, bindings and runs. A trigger's
-  run starts no team deliverable and wakes no Manager; only a Tell step gives the team work.
-- A run uses the version of the workflow it started with, including when it resumes after a restart, even if the workflow
-  is saved again or the member's pinned version changes meanwhile.
-- A run has a timeout (a member setting, 10 minutes by default), a budget of 10,000 steps and a loop cap. Each step's
-  input, output, status and times are kept (shortened, with secrets masked), with the run's log. A run cut off by the
-  app closing resumes from its last completed step when the app starts again.
-- Saved variables are kept per workflow member between runs and change only when a run succeeds; one saved variable
-  can be reset. Three failed runs in a row raise one decision card in Needs you; a run that succeeds, or the
-  person's answer, starts the count again.
-- **Test run** runs a version of a workflow (a draft too) on a sample input and settings for a team, as a dry run by
-  default: changing actions are not performed and are logged as "would ...", and file writes go to a dry-run folder.
-  A test run keeps no saved variables.
-- **Tell** gives work to a team's agents; a workflow never runs an agent itself. A `tell` step names an agent member
-  (`member`, the Manager by default) and a team (`team`, the workflow member's own team by default), and its `text` is the
-  instruction (a template). Telling the Manager starts a deliverable it plans; telling another agent member gives that
-  member one card, in a deliverable the Manager sees but does not plan. The deliverable says which workflow, member and run it
-  came from. Workflow members and the person cannot be told, and a name that is not an agent member of the team when the
-  step runs fails the step.
-  - `wait: false` (the default) goes on at once. `wait: true` saves the run at the step with the state **waiting** until
-    the deliverable is done, fails or is blocked, or the step's `timeout` passes (`24h` by default, at most `7d`). A
-    waiting run holds no run slot, its run timeout stops while it waits, and it resumes after the app restarts. It is
-    still the member's run: triggers that fire meanwhile are skipped and listed. Cancelling the run leaves the deliverable
-    alone.
-  - With `wait`, `reply` names a schema: the agent is asked to end its answer with JSON of that schema, and a reply that
-    does not match fails the step.
-  - `into` gets a `TellResult { outcome, deliverable, reply, data }`: outcome `sent`, `done`, `failed`, `blocked`,
-    `timedOut` or `dryRun`; `reply` is the agent's closing summary; `data` is the reply's JSON, or null.
-  - A run tells at most 5 times by default; **Tells per run** on the member's card sets it (at most 50), and the next
-    tell fails the run. **Settings > Workflows > Workflows may tell other teams** (on by default) turned off fails a tell
-    to another team with that reason.
-  - A dry run or a test run never sends a tell: the log says "would tell Manager of Support: ..." and `into` gets
-    outcome `dryRun`. **Test run** has a **Made-up reply** field for each tell that waits.
-  - In the flowchart, **Tell** is in the palette's **Do** group. Its form has Team (the own team first), Member (the
-    team's agent members, the Manager first), Text and **Wait for the outcome**; Timeout and Reply schema show only
-    when Wait is on, then **Save result into**. Its node reads "tell Manager", "tell Ava (waits)", or "tell Manager of
-    Billing" for another team.
-  - A waiting run shows **waiting** with a link to its deliverable in the Runs tab, the run view and the member's card.
-- **Loop** (`while`) repeats its body while a condition holds. `when` is a condition, as an If has; it is checked
-  before each pass, and when it is false the run goes to `then`. `body` and `then` follow the For each rules: a step
-  in the body with no successor ends that pass. `max` is the most passes, 100 by default and at most 10,000; a loop
-  that passes it fails the run. The run's step budget and timeout still apply.
-  - In the flowchart, **Loop** is in the palette's **Flow** group after **For each** and is drawn as For each is, with
-    its body edge dashed. Its node shows the condition. Its form has the If's condition builder, **Max passes** (empty
-    is 100), Body and Then.
-- **Code** runs a small function in JavaScript (strict mode) for what expressions cannot do. `inputs` are named values
-  (expressions), `inputs.<name>` in the code, as plain JSON. `code` is the body of a function and returns the result;
-  `log(text)` writes a line to the run's log. The code has only `inputs` and `log`: no `require` or `import`, no
-  files, network, timers or host objects. `returns` is a type (native or a schema, `any` by default); a returned value
-  that does not match it fails the step, and `into` takes the value, typed.
-  - Each code step may run 2 seconds and use 64 MB, with a limit on statements and recursion depth. Hitting one fails
-    the step.
-  - The check parses the code: a syntax error is a problem on the step, with its line and column. The code itself is
-    not type-checked. A dry run runs the code (it changes nothing).
-  - In the flowchart, **Code** is in the palette's **Do** group; its node reads "code → Staleness" (the type it
-    returns). Its form has Inputs (a name and a value each, added and removed), the code in a monospace area where Tab
-    indents, **Returns** (a native type or a schema) and **Save result into**.
-- Workflow runs are listed with their state, steps and log, and recorded with the agents' runs. A Visitor on the Cloud
-  Link can read workflows, schemas, workflow members and runs, and cannot change or run any of them.
-- **Building with the Concierge.** The Concierge (and a program paired through the companion) builds, checks, saves
-  and dry-runs workflows with its workflow tools, and adds a workflow member with `workflow_member_add`. Two more tools turn
-  a workflow on:
-  - `workflow_trigger_set { team, member, name, schedule, enabled?, id?, only_when_idle? }` creates or changes a trigger
-    aimed at a workflow member. `schedule` is a trigger's schedule (every, cron, once, event or folder); `enabled` is
-    `true` unless given. Turning a trigger on, or changing the schedule of one that is on, waits for your yes in the
-    window; turning one off does not.
+A script is a folder of JavaScript files that stands by itself. A team uses a script once the script is enabled on
+the team; any number of teams can use the same script, and a script can be used by no team while it is being written.
+Node.js runs a script inside the sandbox of the team it runs as, under the same policy as that team's agents. If the
+steps are known and repeat, make it a script; if it needs judgment, give it to an agent. A script can ask an agent for
+the part that needs judgment.
+
+- **A script, and the teams that use it.**
+  - **The script** is its files, its saved versions with who saved each, its breakpoints and its own Concierge's
+    chat. There is one of each, whichever teams use it. Every team that uses a script runs the same saved version:
+    the last one saved.
+  - **A team's use of it** is the team's own: the script's member on that team, the setting values, the timeout
+    and the most tells per run, the triggers, the saved values, the script's data folder and the list of runs. Two
+    teams' runs of one script never see each other's values, folders or runs.
+  - **A run is always one team's.** It runs in that team's sandbox with that team's folders, network list,
+    integrations and environment. Two teams can run the same script at the same time.
+  - **Unassigned** is a script no team uses yet. You can edit, check and save it. It cannot run until it is enabled
+    on a team.
+- **Enabling a script on a team** gives the team a member for the script (the member has the script's name; a team
+  cannot have two members of one name). There are two places for it, and they do the same thing:
+  - **Team settings > Scripts** lists every script with a switch. On: the team uses the script.
+  - **Teams…** in a script's **⋯** menu on the Scripts page lists every team with a switch.
+  - Enabling is refused, with the names, when the script's `script.json` lists an integration the team does not
+    have (the saved version's `script.json`; the working file's before the first Save).
+  - **Disabling** asks once. It removes the team's member for the script with its triggers, its setting values, its
+    saved values and its runs on that team. The member's data folder stays on disk. The script itself and the other
+    teams that use it are not changed. While the script is running on the team it cannot be disabled there: stop the run first.
+  - A team that is deleted takes its use of each script with it; the scripts stay.
+- **Node.js** is your own install (version 22 or later), like git. A run without it fails with that reason; the
+  Scripts page and the editor work without it.
+- **The Scripts page** (sidebar) lists every script with the teams that use it (or **Unassigned**) and how the last
+  run went.
+  - **New script** asks for the team, a name and what to start from: **Describe it**, a blank script, or a starter
+    (watch a folder, poll a page, ask an agent about each new item, a daily report). The team list has
+    **Unassigned**: with a team the script is made and enabled on it in one step; with Unassigned no team uses it
+    yet. A starter declares the settings it reads; set them in the script's Settings. With **Describe it** you type
+    what the script should do: the script opens in the designer and its Concierge writes it from your description.
+  - **Import…** makes a new script from an exported script file, enabled on the team you pick or Unassigned. It
+    arrives as working files, not saved: nothing runs it until you read it and press Save, and Save checks it like
+    any other script.
+- **A script's tile** on a team's page shows that team's last run of it, names the other teams that use it, and
+  opens it on the Scripts page as that team.
+- **A script is not counted as an agent.** A team's counts say its agents, and the scripts enabled on it apart when
+  it has any ("3 agents · 1 script"), in the Teams list, in what the Concierge reads and in the cloud site's summary.
+- **The designer** opens when you pick a script: its files on the left, the open file in the middle, the run's output
+  below it, and the script's own Concierge on the right (the pane headed **Concierge**; this page calls it the
+  code concierge where it must be told from the app's Concierge). The header has **← Scripts**, the script's name, the teams that use it (or **Unassigned**), **Run as**, **Run**, **Debug**, **Stop**,
+  **History**, **Save** and a **⋯** menu with **Settings**, **Teams…**, **Duplicate**, **Export** and **Delete**.
+  The header says when the script is not saved yet, has unsaved changes, is running, or is paused and where.
+  - **Run as** picks the team the designer works as when more than one team uses the script: Run and Debug run as
+    that team, and Settings, the output and the list of runs are that team's. The pick is remembered for the script.
+    With one team there is nothing to pick and it is not shown.
+  - **An Unassigned script** has Run, Debug and Settings turned off, and a line that says to enable it on a team
+    first, with a link to **Teams…**. Everything else works: the files, Save, History, its Concierge.
+  - **Discard changes** (beside "unsaved changes", for a script that has a saved version) asks once, then puts the
+    working files back as the saved version: every change since the last Save is lost, files added since included.
+  - **Coming back**: leave the page while a script has unsaved changes and the Scripts place opens that script
+    again; with no unsaved changes, or after **← Scripts**, it opens the list.
+  - **The panes' widths**: drag the gap beside the files list or the code concierge to make that pane wider or
+    narrower (or focus it and use the arrow keys); double-click it for the default width. The widths are remembered,
+    and each of the three panes can be made as narrow as a sliver or nearly as wide as the page.
+  - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
+    (up to 1 MB each, at most 500 files); each row has Rename and Delete. A run and the code concierge are given every
+    file and folder, however many folders the script has; a script's folder that holds more than 20,000 files and
+    folders together is not listed, run or copied, and the error says so. A new file's path starts in the folder of the open file,
+    and an upload goes there. Renaming to a path in another folder moves the file.
+  - **The editor** colours JavaScript and JSON, numbers the lines and finds text with Ctrl+F (Cmd+F on a Mac). What
+    you type is written to the script's working files as you go. **Tab** indents the line or the selected lines and
+    **Shift+Tab** outdents them; to leave the editor with the keyboard, press **Esc** and then Tab.
+  - **When someone else changes the open file** (the Concierge, the code concierge, or the same script open in
+    another window), the editor notices. With nothing of yours unwritten it shows the file as it is now. With
+    something you typed that is not written yet it writes nothing and asks: **Reload the file** shows it as it is
+    now and drops what you typed since; **Overwrite it** writes what your editor shows over it. Save, Run,
+    opening another file and a message to the code concierge wait for that choice: the code concierge's Send is
+    off and a line above its box says to choose first.
+  - **`script.json` opens as a form**: the name, what the script does, the main file, what may start it, the
+    settings it declares (name, type, label, default) and the integrations it calls, each picked from a list of
+    the app's web APIs and mailboxes. **Edit as text** shows the
+    file itself.
+  - **Save** checks the files and saves them as a version, which every team that uses the script runs from then
+    on. It refuses a JavaScript file that does not parse, a `script.json` that does not read and a main file that is
+    not there, each with a link to its file and line; the editor marks the line. Every version records who saved it
+    and from where.
+    - **A save that would break a team** is not made. When the script now names an integration that a team using it
+      does not have, a dialog lists those teams and what each lacks, and offers **Cancel** or **Save and disable on**
+      those teams. Cancel saves nothing; then give the team the integration, or take it out of the script. Save and
+      disable disables the script on those teams first (as Disabling above), then saves. A save never leaves a team
+      using a version it cannot run.
+  - **History** lists the saved versions, newest first: when, who saved it and from where (at this computer, or from
+    the cloud view), and which files changed. **Restore** asks first, then puts the working files back as that
+    version. It changes the working files only: the saved version stays what runs until you press Save.
+  - **Run** runs the working files for real, as the Run as team. **Stop** ends a going run. The first time a script
+    is run for real on a team, Run asks once and says it plainly: every tell is sent and every integration call
+    happens. Once the script ran for real on that team (from the designer, a trigger or a tell), Run starts at once.
+  - **A test run** is a run with tells, host tasks (programs on this computer) and integration calls that change something simulated; what the
+    script itself writes to files or runs as commands is real. The script's own Concierge tries its changes this way,
+    the app's Concierge tries a script this way when you ask it to, and a paired program can too (see below); the
+    designer itself starts only real runs. A test run is in the output's list of runs of the team it ran as, marked
+    `test run`, and its line says who started it ("Test run by the script's Concierge", "Test run by the
+    Concierge"). It does not count as the script's first real run.
+  - **Breakpoints**: click left of a line's number in a JavaScript file to set a breakpoint on that line, and again
+    to clear it; **F9** does the same for the line the cursor is on. A breakpoint moves with its line as you type.
+    - Breakpoints are kept with the script in the app, not in its files or its saved versions. They follow a file
+      that is renamed and go with one that is deleted. A script keeps at most 200.
+    - A breakpoint on a line that cannot hold one (a blank line, a comment, an `import`) moves to the next line that
+      can when a Debug run starts, and stays there.
+    - Only a Debug run stops at them. Run, a test run, a trigger, a tell, an agent and the Concierge never do, and a
+      `debugger` statement does nothing in those runs.
+  - **Debug** runs the working files and stops at the breakpoints. It is a run for real, like Run, and asks once
+    before a script's first real run.
+    - **When the run pauses** the editor opens the file and marks the line, the header says where, and a panel
+      opens under the editor.
+    - **Call stack** lists the script's own functions, innermost first. Frames inside Node.js and the Yawble module
+      are folded into one row. Click a frame to see its line and its variables.
+    - **Variables** shows the selected frame's local, closure and module variables. An object opens one level at a
+      time.
+    - **Expression** evaluates what you type in the selected frame and keeps the answers, newest first.
+    - **Continue** (F5) runs to the next breakpoint or the end. **Step over** (F10) runs the line. **Step into**
+      (F11) goes into a function of the script the line calls. **Step out** (Shift+F11) runs to where the current
+      function returns. **Stop** ends the run at once. A step never stops inside Node.js or the Yawble module.
+    - **An uncaught error** pauses the run before it fails, on the line that threw, with the variables as they were
+      at the throw. Continue lets the run fail. An error the script catches does not pause it.
+    - **A `debugger` statement** pauses a Debug run like a breakpoint.
+    - **Time**: the time a run is paused does not count toward the script's timeout. A run left paused for 30
+      minutes with nothing done is stopped, and its reason says so.
+    - **What a paused run holds**: its place among the script runs, the heavy-work lease if it took it, and any
+      tell or approval it waits for. The panel lists them. The heavy-work lease still goes to the next in line after
+      its own 30 minutes.
+    - A breakpoint set or cleared while the run goes applies at once.
+    - Closing the app ends a Debug run; it is not started again.
+    - Debug needs a Node.js with its built-in inspector. A Debug run on one without it fails with that reason; it
+      never runs the script without breakpoints.
+    - Breakpoints and Debug are in the app's own window. A Cloud Link viewer sees the breakpoints, that the run is
+      paused and on which line; it cannot set breakpoints, start a Debug run, step or read the values.
+    - Where the editor is the plain text box, there are no breakpoints.
+  - **The output** arrives as the script prints. A failed run names its error, with a link to the file and line. A
+    list shows earlier runs. An ended run is deleted, with its output, once it is older than 30 days (the Script runs
+    retention in Logs sets another age, or forever); a team's newest 20 ended runs of a script always stay. Drag the bar between the editor and the output to resize it.
+  - **Settings** holds the Run as team's value for each setting the script declares, a timeout in minutes (empty:
+    none) and the most tells one run may send. Each team that uses the script has its own.
+  - **Teams…** lists every team with a switch that says whether it uses the script (see Enabling above).
+  - **Duplicate** makes a new, separate script from this one's saved version (its working files when it was never
+    saved), with the name you give it, Unassigned or enabled on a team you pick. Nothing links the two afterwards.
+    It is saved at once when its files check; a duplicate that names an integration its team does not have stays as
+    working files, not saved, and the page says what is missing. To use the same script on another team, enable it
+    there instead.
+  - **Delete** removes the script with its files, its versions and its chat, and every team's use of it. The
+    question names the teams that use it.
+  - **Export** saves the saved version as one `.yawble-script.json` file, without its history. Files that are not
+    text are left out, and the page names them.
+  - **Concierge**, the pane on the right, is the code concierge: a chat about the open script with an agent you pick. Ask it to build the script, fix
+    an error or change how it works; it edits the script's files for you.
+    - **The agent** is one of the agent CLIs installed on this computer. It starts on the Concierge's default agent;
+      the one you pick is remembered for that script.
+    - **The model** beside the agent is that agent's model for this script: its default, or one of the models the
+      agent offers (the same list as in a team member's settings). The pick is remembered for that script with its
+      agent and used from the next message on; picking another agent starts on that agent's default model.
+    - **A turn** is one sandboxed run of that agent on a copy of the script's working files. It can reach no other
+      script and no team's folders. It has one Yawble tool, a test run (below): it cannot tell an agent, run the
+      script for real, save it, enable it on a team or change its settings or triggers. It is given the `scripts`
+      skill, the teams that use the script, the names of the Run as team's integrations, agent members and host
+      tasks, that team's last run from the designer with its output, and the chat so far. When the
+      script's Debug run is paused as the turn starts, it is also given where the run is paused and its call stack
+      and variables as they were then. It cannot continue, step or stop the run.
+    - **It test-runs its changes.** During a turn it can test-run the script as it stands in its copy, as the Run
+      as team: tells, host tasks and changing integration calls are simulated, and it reads the outcome and the last
+      lines of the output, fixes what failed and runs again. The run is in that team's list of runs as "Test run by
+      the script's Concierge". For an Unassigned script the test run is refused, and its account says to enable the
+      script on a team first.
+    - **While a turn runs** the editor is read-only and a note says this script's Concierge is working. **Stop** ends the
+      turn. When it ends, the files are read again.
+    - **After a turn** the chat shows the agent's short account and the files it added, changed and deleted; click a
+      file's name to open it. A file the script cannot hold (larger than 1 MB, past 500 files, a `.git` folder, a
+      link) is left out, and the chat names it.
+    - **Undo** on the latest turn puts the script's files back exactly as they were before that turn, whatever
+      changed since. It is not offered for earlier turns, and it is refused once you saved since that turn: History
+      has the saved versions.
+    - **Nothing it writes runs on a trigger until you press Save.** Read the change and how its test run went, Run it yourself if you want, then Save.
+    - The chat is kept with the script and shown again when you open it; deleting the script deletes it. The **✕**
+      hides the pane, and **Concierge** in the header shows it again.
+    - A full-access Cloud Link viewer uses it as you do. A Visitor reads the chat.
+  - **On a phone** the designer shows one pane at a time (Files, Editor, Output, Concierge), with a switcher above.
+- **What runs a script**: a trigger aimed at its member on a team, a tell to that member, an agent of that team, or
+  you from the editor. A trigger, a tell or an agent runs the last saved version, never the working files, and
+  nothing until the script is saved once.
+- **One run at a time** per team that uses the script. A trigger that fires while that team's run goes is recorded as skipped; a folder trigger's
+  changes are kept and run as one run when the going run ends. At most four scripts run at once, apart from the
+  agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 16. A run over the
+  number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
+  going finish. A run that a tell started also holds one of the computer's run slots while it goes, as an agent's run
+  does: the status line's **Run slots** counts it, and the tray, the folded sidebar's badge and the question before
+  quitting name it as a script ("2 agents, 1 script running").
+- **No timeout** unless the script has one; the time it waits on an agent, on your approval, on a host task or for
+  the heavy-work lease does not count. No run goes longer than 30
+  days.
+- **After the app restarts**, a run a trigger or a tell started begins again from the top (at most three times in a
+  row); a run from the editor does not. A request for your approval that a run left waiting is withdrawn; the run
+  that begins again asks again. A script keeps its place with saved values.
+- **Three failed runs in a row** on a team put one decision in Needs you, from the script's member on that team.
+- **`script.json`** names the script, its main file (`main.js` unless it says otherwise), the trigger kinds it
+  accepts, the settings it declares and the integrations it calls.
+- **The `yawble` module** is what a script reaches the app through:
+
+  | In a script | What it does |
+  |---|---|
+  | `trigger` | What started the run: its `kind`, and the changed files, the event's item or a tell's text |
+  | `settings` | The setting values of the team the run is for, with the defaults `script.json` declares |
+  | `saved.get(name, fallback)`, `await saved.set(name, value)` | Values kept between that team's runs; a set is stored at once |
+  | `log(...)` | A line in the run's output |
+  | `await output(value)` | The run's result |
+  | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
+  | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
+  | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web APIs, under the team's rule for it, or of a mailbox turned on for the team |
+  | `await hostTask(name).run({ reason })` | Runs one of the programs you let the team run on this computer (a host task), by its name, and returns its outcome |
+  | `await heavyWork(fn, what)` | Runs `fn` while holding the heavy-work lease, and returns what `fn` returns |
+  | `folders.data`, `folders.documents` | The script's own data folder on that team and the team's documents |
+
+  - `reply` is the shape the agent's answer must have, such as `{ tobacco: 'string', confidence: 'number' }`; the
+    answer is read as JSON and checked, and a mismatch fails the call naming the field.
+  - `attach` takes full paths of files in the team's documents or in folders granted to the script or its team.
+  - A run sends at most 20 tells.
+  - **Settings > Scripts > Scripts may tell other teams** (on by default) turned off refuses a tell to another
+    team, with that reason.
+  - A mailbox is called by its name in Settings > Integrations with `list`, `get`, `search`, `thread`, `markRead` or
+    `move` and the arguments in [Connections and integrations](connections-and-integrations.md); the result is plain
+    JSON (`list` gives `{ messages, cursorReset }`). The app signs in; the password never reaches the run. When a
+    mailbox and a web API share a name, `email:name` or `api:name` says which.
+  - After a restart, a run that sends the waiting tell the interrupted run sent is handed that deliverable and no
+    second one is made.
+  - A web API operation the team's rule asks first for waits for your approval, as an agent's call does. The request
+    shows in Needs you as asked by the script's member, and the run's output says what it waits for. **Approve**
+    (once, or always for the team) sends the call and the script goes on with the result; **Decline** fails the call
+    with your note. The wait does not count toward the script's timeout. When the run ends first, the request is
+    withdrawn. In a Test run a changing call is not sent and not asked for: its output says `would call`, and that a
+    live run waits for your approval first.
+  - `hostTask(name).run()` asks for one of the programs you let the team run on this computer (see
+    [Integrations](#integrations)), by its name on that list, under the rules an agent of the team has: the same
+    checks of your checkout, the same answer from you and the same limits. When you always allow it, it starts at
+    once; else the request waits in Needs you for **Allow once** or **Always allow for this team**, shown as asked by
+    the script's member, and the run's output says it waits. A script runs only what is on the list: a new program
+    is asked for by the team's Manager or the Concierge. The call waits for your answer and for the
+    task to end; that time does not count toward the script's timeout.
+    - It returns `{ ok, exitCode, timedOut, stoppedBy, seconds, output, log, run, task, commit, checkAfter }`: `ok` is
+      true for exit code 0 with no time-out and no stop, `output` is the last 40 lines, and `log` is the file with all
+      of it, in the team's documents. A task that ran and failed is returned with `ok` false, not thrown.
+    - The call fails with the reason when nothing ran: the task is refused (no such task, the checkout is not clean
+      or not on its base branch, the task or its checkout is busy, a request already waits, too many requests) or you
+      decline it.
+    - A script gives the task's name and, optionally, a one-line `reason` shown with the request. It cannot give
+      arguments or environment: you defined those.
+    - When the run ends while its request still waits (stopped, timed out, failed, the app closed), the request is
+      withdrawn. A task that already started runs to its end.
+    - A Test run starts nothing: its output says `would run the host task <name>`, and the call returns `null`.
+  - `heavyWork` takes the heavy-work lease that the agents take before a full build or a whole test suite, so a
+    script and the agents do not build at the same time. When the lease is taken, the call waits its turn in the
+    same queue as the agents, and the run's output says so. The lease is given back when `fn` ends or throws, and
+    when the run ends for any reason or is stopped. `what` names the step where the lease is shown (the Monitor's
+    heavy-work line). A lease held for 30 minutes goes to the next in line, and the run's output says so. A Test run
+    takes no lease.
+- A script's files and network are plain Node.js, under the team's folders and its network allow list.
+- You change, save, enable, disable, duplicate, export, import and delete scripts, from the window or as a Cloud Link viewer with full
+  access: the remote view has the same **Scripts** place, with the designer, the code concierge and the runs' output
+  live. A team's agents and a Visitor on the Cloud Link cannot; a Visitor can read scripts, their files, their
+  versions, their runs and the code concierge's chat, with every changing button turned off. The Concierge and a paired program
+  change a script only through their script tools.
+- **The Concierge's script tools** work on any script. A tool takes the script (its name or key) and, where one
+  team's use is meant (a run, a test run, the settings, a trigger), the team; when exactly one team uses the script
+  the team can be left out:
+  - It reads at any time: `scripts_list` (every script, or the scripts enabled on one team, with the teams that use
+    each, saved or not, running or not and the last run), `script_get` (the teams that use it, `script.json` as the
+    app reads it, the file list and the text of the files asked for, at most 60,000 characters a call; with a team,
+    that team's setting values and limits), `script_runs`, `script_run_get` (a run's status, reason, result and the
+    last lines of its output), `script_check` (what a save would refuse, with file and line, and for each team that
+    uses the script an integration it lacks) and `script_paused` (the script's breakpoints and, when its Debug run
+    is paused, where and why, what the run holds, the call stack and one frame's variables, one level deep; `frame`
+    picks another frame and `open` opens one object). It cannot start a Debug run, set a breakpoint, continue, step
+    or stop. Over the Cloud Link `script_paused` says where the run is paused, without the stack or the values.
+  - When you ask from the window on this computer, it writes and deletes working files (`script_write`) and Test runs
+    them as a team (`script_test_run`, with a sample trigger input, setting values for that run and made-up tell
+    replies). These need no yes: working files run only in a Test run or your own Run. A script no team uses is not
+    test-run: the tool says to enable it on a team first. While the code concierge works on a script, `script_write`
+    on that script is refused with that reason, and nothing is changed; it writes again when the turn ends or you
+    stop it.
+  - These wait for your yes to the exact plan, in a later message: `script_create` (a new script with unsaved files;
+    with a team it is enabled on that team, without one it is Unassigned), `script_enable` and `script_disable` (the
+    script on one team; the plan for a disable says what goes with it), `script_save` (checks the working files and
+    saves them as the version triggers, tells and agents run on every team that uses it), `script_run` (a live run
+    of the saved version as one team), `script_trigger_set` (a trigger aimed at the script's member on a team;
+    turning one off needs no yes) and `script_settings_set` (one team's setting values, timeout, most tells per
+    run). A yes to a save holds only for the files as they were shown: files changed since are shown again.
+  - `script_enable` is refused, with the names, when the team lacks an integration the script lists. `script_save`
+    does not save a version that would break a team that uses the script: it answers with those teams and what each
+    lacks, and nothing is changed.
   - `integration_action_allow { team, integration, action }` adds a team allow rule for exactly one API action (its
-    operation id), for a step that failed with `needs approval: allow <action> for <team>`. It always waits for your
-    yes in the window. It is refused for an unknown API or action, an API not turned on for the team, or a sign-in
-    action, and answers "already allowed" when the action already is. It runs only on this computer, never over the
-    Cloud Link.
-  - The tool's answer is the outcome (done, declined or refused); the Concierge tells you what it said and does not
-    ask again in a loop.
+    operation id), so a script's call of it no longer waits for your approval each time. It waits for
+    your yes too. It is refused for an unknown API or action, an API not turned on for the team, or a sign-in
+    action, and answers "already allowed" when the action already is.
+  - A version saved this way is listed in the script's versions as saved by the Concierge, with who said yes.
+  - `script_test_run` and `script_run` wait up to three minutes for the run; a run still going is read with
+    `script_run_get`.
+  - It has no tool to delete or duplicate a script or to answer a Manager's proposal. Over the Cloud Link, and in a
+    review it starts on its own, it only reads.
+- **A team's agents run the scripts enabled on it.** Every run of a team is told of the saved scripts enabled on the
+  team. An agent lists them with `scripts_list` and runs one with `script_run` (a name and, when the script takes
+  one, an input): it gets the run's outcome, its result and the last lines of its output in one tool call, and
+  `script_result` reads a run that was still going. The run is the script's own, as the agent's team, under the
+  script's rules. An agent never runs a script as another team and never reads another team's runs.
+- **A Manager proposes a script** (`script_propose`) when its team keeps doing the same known steps by hand: a name,
+  what it would do, the repeated work it replaces, what should start it, and optionally draft files. One proposal of
+  a team waits at a time. You answer it on the Scripts page: **Create it** makes the script with the draft as unsaved
+  files and enables it on that team, **Not now** closes it, **Don't suggest this again** closes it and tells the
+  Manager so. Nothing a Manager drafted runs until you save it.
+  - A Manager can also ask to use a script that exists and is not enabled on its team (its `scripts_list` names
+    them). The card then says so, and its button is **Enable it on** the team: your yes enables that script on the
+    team, and no second script is made.
+- **The `scripts` skill** (Settings > Skills) holds the practice the Concierge and the Managers follow: when a script
+  fits, how one is laid out, the `yawble` module, and how to keep a run safe to repeat.
+- A script's member on a team has a clone of that team's repositories, like an agent, as its working folder; what a
+  run commits there is brought into the team repository when the run ends.
 
 ## Companion
 
@@ -961,8 +1257,10 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   requests are kept in memory only.
 - It talks only to the running app on this computer. Nothing of it is reachable over Cloud Link.
 - Paired programs are listed and revoked in Settings > Companion.
-- A paired program has the Concierge's workflow tools, `workflow_trigger_set` and `integration_action_allow` among them,
-  with the same yes in the window (see [Workflows](#workflows)).
+- A paired program has the Concierge's script tools (see [Scripts](#scripts)): the reads at `read`, `script_write` and
+  `script_test_run` at `act`, and `script_create`, `script_save`, `script_run`, `script_trigger_set`,
+  `script_settings_set` and `integration_action_allow` at `destructive`, each as a request you approve in the window. A save you approve after the
+  files changed becomes a new request.
 - Setup is in the [README](../README.md).
 
 ## Updates
@@ -981,8 +1279,8 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own
   `SHA256SUMS-linux`. Linux builds are not signed: the tarball's SHA-256 must match that list, and it must hold one
   app folder with nothing inside that leads outside it. **Restart to update** quits the app, a copy of the install's
-  `apply-update.sh` waits until nothing runs from the install, runs the new `install.sh` over the same folder and starts
-  Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you
+  `apply-update.sh`, in a new temporary folder that only you can open, waits until nothing runs from the install,
+  runs the new `install.sh` over the same folder and starts Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you
   may change (the default `~/.local/opt/yawble`). A system-wide install in `/opt`, or a run from source, gets a link
   to the release page.
 - An older version of Yawble does not open data that a newer version has changed. It says so, changes nothing and
@@ -1050,8 +1348,8 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Teams | **Default agents** for new teams (the Manager's name and agent, and optional members, each ticked **On new teams** or offered as a one-click add), and **Member names**: the list new members' first names come from, with **Generate** for a country |
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit |
-| Integrations | CLIs, APIs, MCP servers, Connections, host tasks |
-| Workflows | **Workflows may tell other teams** (on by default): off, a workflow's Tell step to another team fails |
+| Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
+| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
 | Health | The doctor |
 | Companion | `yawble-companion`: the line to add it to Claude Code, paired programs |

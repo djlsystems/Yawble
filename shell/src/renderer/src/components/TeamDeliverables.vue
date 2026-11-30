@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { usePoll } from '../usePoll';
+import { setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { deliverableTime, type YawbleApi, type DeliverableSummary } from '../../../shared/api';
 import LoadingNote from './LoadingNote.vue';
 import OverallTime from '../timeline/OverallTime.vue';
@@ -20,8 +20,8 @@ const failed = ref(false);
 
 async function load() {
   try {
-    const got = await props.api.call<DeliverableSummary[]>('bus.deliverables', { teamId: props.teamId, limit: TileDeliverablesShown });
-    list.value = latestDeliverables(Array.isArray(got) ? got : [], Infinity);
+    const got = await props.api.call('bus.deliverables', { teamId: props.teamId, limit: TileDeliverablesShown });
+    setIfChanged(list, latestDeliverables(Array.isArray(got) ? got : [], Infinity)); // the same list again draws nothing
     failed.value = false;
     void loadItems();
   } catch { failed.value = true; return false; /* keeps what it showed */ }
@@ -40,7 +40,8 @@ async function loadItems() {
 const tip = (w: DeliverableSummary) =>
   `${deliverableLook(w).label} · #${w.id} ${w.title}${w.busy.length ? ` · ${w.busy.join(', ')}` : w.ending ? ` · ${w.ending}` : ''}`;
 
-usePoll(load, Math.max(5000, props.pollMs ?? 5000));
+// A core that sends change events: read when the bus moves, and every 15 s beside that.
+usePoll(load, Math.max(5000, props.pollMs ?? 5000), { on: { api: props.api, events: [TEAMS_CHANGED] } });
 </script>
 
 <template>

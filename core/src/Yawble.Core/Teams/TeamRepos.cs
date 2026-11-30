@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
 
@@ -169,9 +170,7 @@ public sealed partial class TeamRepos
     public TeamRepo? RepoOf(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT path, managed, base_branch FROM team_repos WHERE team_id = $t;";
-        cmd.Parameters.AddWithValue("$t", teamId);
+        using var cmd = c.Command("SELECT path, managed, base_branch FROM team_repos WHERE team_id = $t;", ("$t", teamId));
         using var r = cmd.ExecuteReader();
         return r.Read() ? new TeamRepo(teamId, r.GetString(0), r.GetInt64(1) == 1, r.GetString(2)) : null;
     }
@@ -295,30 +294,20 @@ public sealed partial class TeamRepos
     public bool PushesToOrigin(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT push_to_origin FROM teams WHERE id = $t;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        return cmd.ExecuteScalar() is not long v || v != 0;
+        return c.Scalar("SELECT push_to_origin FROM teams WHERE id = $t;", ("$t", teamId)) is not long v || v != 0;
     }
 
     public void SetPushesToOrigin(long teamId, bool on)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE teams SET push_to_origin = $v WHERE id = $t;";
-        cmd.Parameters.AddWithValue("$v", on ? 1 : 0);
-        cmd.Parameters.AddWithValue("$t", teamId);
-        cmd.ExecuteNonQuery();
+        c.Exec("UPDATE teams SET push_to_origin = $v WHERE id = $t;", ("$v", on ? 1 : 0), ("$t", teamId));
     }
 
     /// <summary>The folder the person picked when creating the team (migration 0006), if any.</summary>
     private string? PickedRepoPath(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT repo_path FROM team_settings WHERE team_id = $t;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        return cmd.ExecuteScalar() is string p && !string.IsNullOrWhiteSpace(p) ? p.Trim() : null;
+        return c.Scalar("SELECT repo_path FROM team_settings WHERE team_id = $t;", ("$t", teamId)) is string p && !string.IsNullOrWhiteSpace(p) ? p.Trim() : null;
     }
 
     private async Task<string?> CurrentBranchAsync(string repo, CancellationToken ct)
@@ -621,7 +610,6 @@ public sealed partial class TeamRepos
             var fetched = await Git.FetchLocalAsync(repoPath,
                 ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", StrictUploadPack, "--", gitDir, $"+{refName}:{staging}"], ct);
             if (fetched.ExitCode != 0) return Fail("could not fetch the member's branch: " + fetched.Stderr);
-            recordFetched(sha);
             var before = await RevAsync(repoPath, refName, ct);
             var (landed, landedBehind) = await LandFetchedAsync(member, repoPath, branch, sha, ct);
             if (landed is not null)
@@ -629,6 +617,9 @@ public sealed partial class TeamRepos
                 AddSyncNote(member.TeamId, landed);
                 return Fail(landed, landed.Contains("does not merge cleanly", StringComparison.Ordinal) ? "conflict" : "failed");
             }
+            // Recorded only when the clone's commit is on the branch (or the branch is ahead of it): the start-up
+            // fetch-back takes fetched_sha to mean that this commit needs nothing more (NothingNewInClones).
+            recordFetched(sha);
             // What the branch gained is the Monitor's truth about the member's files.
             if (recordEvents && await RevAsync(repoPath, refName, ct) is { } after && after != before)
                 await RecordFetchedAsync(member, repoPath, baseBranch, branch, before, after, deliverableId, ct);
@@ -639,8 +630,9 @@ public sealed partial class TeamRepos
             {
                 await UpdateSharedAtAsync(sharedPath, repoPath, baseBranch, ct);
             }
-            catch (GitException e)
+            catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
             {
+                // The branch is in the team repository; only the members' copy of it is stale, until the next update.
                 _log?.Invoke($"team {member.Team}: the shared view of {repoPath} was not updated: {e.Message}");
             }
             return new FetchResult(true, sha, null);
@@ -792,13 +784,19 @@ public sealed partial class TeamRepos
                 File.Move(temp, bundle, overwrite: true);
                 return;
             }
-            catch (IOException) when (attempt < 20)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < BundleSwapAttempts)
             {
-                // A member may be reading the old bundle right now (Windows will not replace an open file).
-                await Task.Delay(250, ct);
+                // A member may be reading the old bundle right now. Windows will not replace an open file, and says so
+                // with either a sharing violation (IOException) or "Access to the path is denied"
+                // (UnauthorizedAccessException), depending on how the reader opened it.
+                await Task.Delay(BundleSwapDelay, ct);
             }
         }
     }
+
+    /// <summary>How often, and how far apart, the new bundle is moved over one a member is still reading.</summary>
+    internal int BundleSwapAttempts = 20;
+    internal TimeSpan BundleSwapDelay = TimeSpan.FromMilliseconds(250);
 
     /// <summary>The bundle of every branch in the shared view, in the shared view's folder (so it is granted with it).</summary>
     public const string SharedBundleFile = "team.bundle";
@@ -821,7 +819,7 @@ public sealed partial class TeamRepos
 
     private sealed class StartTally
     {
-        public int Fetched, Behind;
+        public int Fetched, Behind, Unchanged;
     }
 
     /// <summary>
@@ -846,9 +844,23 @@ public sealed partial class TeamRepos
             ("team", member.Team), ("member", member.Qualified), ("branch", branch), ("sha", Short(sha)), ("status", state), ("detail", detail));
     }
 
+    /// <summary>How many groups of teams the start-up fetch-back works on at once.</summary>
+    internal const int StartUpTeamsAtOnce = 4;
+
     /// <summary>
-    /// At start-up: checks and fetches back every clone, so work of runs the last process left open is visible. Writes one
-    /// summary line ("fetched 23 clones, 7 behind"); each clone's own lines are at debug.
+    /// Members the start-up fetch-back left out because their team is archived (it runs nothing). Each is checked and
+    /// fetched back before its next run (<see cref="FetchBackHeldAsync"/>).
+    /// </summary>
+    private readonly ConcurrentDictionary<long, byte> _heldAtStart = new();
+
+    /// <summary>
+    /// At start-up: checks every clone and fetches back the ones with something new, so work of runs the last process
+    /// left open is visible. Writes one summary line ("fetched 23 clones, 7 behind"); each clone's own lines are at debug.
+    ///
+    /// <para>Members of archived teams are left out and held for <see cref="FetchBackHeldAsync"/>. Every other clone
+    /// gets the git check; its branch is fetched only when the clone's ref files show a commit other than the one
+    /// last brought in (<see cref="NothingNewInClones"/>). Teams are worked on <see cref="StartUpTeamsAtOnce"/> at a
+    /// time, a team's members one after the other; teams that share a host repository are never worked on at once.</para>
     /// </summary>
     public async Task FetchBackAllAsync(IEnumerable<MemberRef> members, CancellationToken ct = default)
     {
@@ -856,17 +868,26 @@ public sealed partial class TeamRepos
         Volatile.Write(ref _startTally, tally);
         try
         {
-            await FetchBackEachAsync(members, ct);
+            var archived = ArchivedTeams();
+            var active = new List<MemberRef>();
+            foreach (var member in members)
+            {
+                if (archived.Contains(member.TeamId)) _heldAtStart[member.Id] = 0;
+                else active.Add(member);
+            }
+            await Parallel.ForEachAsync(StartUpGroups(active), new ParallelOptions { MaxDegreeOfParallelism = StartUpTeamsAtOnce, CancellationToken = ct },
+                async (group, groupCt) => await FetchBackEachAsync(group, tally, groupCt));
         }
         finally
         {
             Volatile.Write(ref _startTally, null);
-            Logs.Diag.Info("teams", $"start-up fetch-back: fetched {tally.Fetched} clone{(tally.Fetched == 1 ? "" : "s")}, {tally.Behind} behind",
-                ("fetched", tally.Fetched), ("behind", tally.Behind));
+            var text = $"start-up fetch-back: fetched {tally.Fetched} clone{(tally.Fetched == 1 ? "" : "s")}, {tally.Behind} behind";
+            if (tally.Unchanged > 0) text += $", {tally.Unchanged} unchanged";
+            Logs.Diag.Info("teams", text, ("fetched", tally.Fetched), ("behind", tally.Behind), ("unchanged", tally.Unchanged));
         }
     }
 
-    private async Task FetchBackEachAsync(IEnumerable<MemberRef> members, CancellationToken ct)
+    private async Task FetchBackEachAsync(IEnumerable<MemberRef> members, StartTally? tally, CancellationToken ct)
     {
         foreach (var member in members)
         {
@@ -874,6 +895,15 @@ public sealed partial class TeamRepos
             try
             {
                 await CheckAndScrubAsync(member, ct);
+                // After the check (it removes what would make the clone unreadable), and only at start-up: a run's
+                // own fetch-back always asks git.
+                if (tally is not null && NothingNewInClones(member))
+                {
+                    Interlocked.Increment(ref tally.Unchanged);
+                    Logs.Diag.Debug("teams", $"{member.Qualified}: nothing new in the clone since its last fetch-back",
+                        ("team", member.Team), ("member", member.Qualified));
+                    continue;
+                }
                 await FetchBackAsync(member, ct);
             }
             catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
@@ -882,6 +912,125 @@ public sealed partial class TeamRepos
             }
         }
     }
+
+    /// <summary>
+    /// Before a run of a member the start-up fetch-back left out (its team is archived at start-up): the git check and the
+    /// fetch-back it did not get, so no run starts in a clone that is unchecked or holds work the team repository lacks.
+    /// Does nothing for any other member. A failure is logged, as at start-up, and the member stays held when the
+    /// call is cancelled.
+    /// </summary>
+    public async Task FetchBackHeldAsync(MemberRef member, CancellationToken ct = default)
+    {
+        if (!_heldAtStart.ContainsKey(member.Id)) return;
+        await FetchBackEachAsync([member], null, ct);
+        _heldAtStart.TryRemove(member.Id, out _);
+    }
+
+    private HashSet<long> ArchivedTeams()
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT id FROM teams WHERE archived_at IS NOT NULL;";
+        using var r = cmd.ExecuteReader();
+        var set = new HashSet<long>();
+        while (r.Read()) set.Add(r.GetInt64(0));
+        return set;
+    }
+
+    /// <summary>
+    /// The members in groups that may be worked on at once: one group per team, and teams whose host repositories
+    /// (the team's own, or a writable extra) are the same folder are in one group, so no two groups run git in the
+    /// same host repository. Members keep their order within a group.
+    /// </summary>
+    internal List<List<MemberRef>> StartUpGroups(IReadOnlyList<MemberRef> members)
+    {
+        var comparer = PathComparison == StringComparison.OrdinalIgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var groups = new List<(HashSet<string> Paths, HashSet<long> Teams)>();
+        foreach (var teamId in members.Select(m => m.TeamId).Distinct())
+        {
+            var paths = new HashSet<string>(comparer);
+            if (RepoOf(teamId) is { } repo) paths.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo.Path)));
+            foreach (var extra in ExtrasOf(teamId).Where(e => e.Writable)) paths.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(extra.Path)));
+            var teams = new HashSet<long> { teamId };
+            foreach (var other in groups.Where(g => g.Paths.Overlaps(paths)).ToList())
+            {
+                groups.Remove(other);
+                paths.UnionWith(other.Paths);
+                teams.UnionWith(other.Teams);
+            }
+            groups.Add((paths, teams));
+        }
+        return [.. groups.Select(g => members.Where(m => g.Teams.Contains(m.TeamId)).ToList())];
+    }
+
+    /// <summary>
+    /// Whether every clone of the member (its own, and its clones of the team's writable extras) has its branch at the
+    /// commit the last fetch-back brought in, with no error left from it. Reads the clones' ref files; runs no git.
+    /// False whenever that cannot be told for certain, and the caller then asks git.
+    /// </summary>
+    private bool NothingNewInClones(MemberRef member)
+    {
+        if (RepoOf(member.TeamId) is not { } repo || Row(member.Id) is not { } row) return false;
+        var checkout = CheckoutOf(member, repo);
+        if (!AtFetched(checkout.ClonePath, checkout.Branch, row.FetchedSha, row.LastError)) return false;
+        foreach (var extra in ExtrasOf(member.TeamId).Where(e => e.Writable))
+        {
+            if (ExtraRow(member.Id, extra.Name) is not { } x) continue;
+            if (!AtFetched(x.Path, x.Branch, x.FetchedSha, x.LastError)) return false;
+        }
+        return true;
+
+        static bool AtFetched(string clonePath, string branch, string? fetchedSha, string? lastError) =>
+            fetchedSha is not null && lastError is null && string.Equals(CloneBranchTip(clonePath, branch), fetchedSha, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The commit a clone's branch is at, read from the clone's own ref files (the loose ref, else packed-refs), or
+    /// null when it cannot be read with certainty: a .git the host must not read (<see cref="CloneGitDirProblem"/>),
+    /// the reftable format, a link anywhere on the way to the ref, a symbolic ref, or anything that is not one full
+    /// commit id. The host only reads these files; it never runs git in the clone.
+    /// </summary>
+    internal static string? CloneBranchTip(string clonePath, string branch)
+    {
+        try
+        {
+            if (CloneGitDirProblem(clonePath) is not null) return null;
+            var gitDir = Path.Combine(clonePath, ".git");
+            if (Path.Exists(Path.Combine(gitDir, "reftable"))) return null;
+            var path = Path.Combine(gitDir, "refs");
+            foreach (var part in ("heads/" + branch).Split('/'))
+            {
+                if (part.Length == 0 || part is "." or "..") return null;
+                path = Path.Combine(path, part);
+                if (IsLink(new FileInfo(path)) || IsLink(new DirectoryInfo(path))) return null;
+            }
+            if (Directory.Exists(path)) return null;
+            if (File.Exists(path))
+            {
+                if (new FileInfo(path).Length > 100) return null;
+                var loose = File.ReadAllText(path).Trim();
+                return IsCommitId(loose) ? loose : null;
+            }
+            var packed = Path.Combine(gitDir, "packed-refs");
+            if (IsLink(new FileInfo(packed)) || !File.Exists(packed)) return null;
+            var wanted = " refs/heads/" + branch;
+            foreach (var line in File.ReadLines(packed))
+            {
+                if (!line.EndsWith(wanted, StringComparison.Ordinal)) continue;
+                var id = line[..^wanted.Length];
+                return IsCommitId(id) ? id : null;
+            }
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A full object id as git writes it: 40 (SHA-1) or 64 (SHA-256) lower-case hex digits.</summary>
+    private static bool IsCommitId(string text) =>
+        text.Length is 40 or 64 && text.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
     // ------------------------------------------------------------------ publishing
 
@@ -894,7 +1043,9 @@ public sealed partial class TeamRepos
     /// Pushes every branch of the member's team repository that origin does not have yet: members' branches and the
     /// team branch, never the base branch or main/master. A member branch origin has behind the team's copy (its commits
     /// reached origin through another branch, a merge into main) is fast-forwarded too. Called after each run's fetch-back (and so after the
-    /// Manager's run in which it declared the deliverable complete). Never forced; a refused branch does not stop the
+    /// Manager's run in which it declared the deliverable complete). The team's own branches that add nothing to origin's
+    /// base branch any more (their work is merged) are not pushed, and are deleted on origin
+    /// (<see cref="DeleteMergedOnOriginLockedAsync"/>). Never forced; a refused branch does not stop the
     /// others; the first transport failure stops the push and names what did not go. Never throws for git: a failed
     /// push is reported, never the run's failure (a transport problem, not an agent fault).
     /// </summary>
@@ -949,8 +1100,16 @@ public sealed partial class TeamRepos
                         && (await Git.TryRunAsync(repo.Path, ["merge-base", "--is-ancestor", "refs/heads/" + branch, "refs/remotes/origin/" + repo.BaseBranch], ct)).ExitCode == 0)
                         isAhead = false;
                 }
+                // The team's own branch whose work is all in origin's base (merged, or only the app's sync merges on top)
+                // says nothing on origin: it is not pushed, and its copy there is deleted below.
+                if (isAhead && IsTeamsOwnBranch(member.Team, branch)
+                    && await RevAsync(repo.Path, "refs/remotes/origin/" + repo.BaseBranch, ct) is { } originBase
+                    && await RevAsync(repo.Path, "refs/heads/" + branch, ct) is { } tip
+                    && await AddsNothingToAsync(repo.Path, tip, originBase, ct))
+                    isAhead = false;
                 if (isAhead) unpublished.Add(branch);
             }
+            await DeleteMergedOnOriginLockedAsync(member.Team, repo.Path, repo.BaseBranch, ct);
             if (unpublished.Count == 0) return TeamPublishReport.Nothing;
 
             var published = new List<string>();
@@ -1019,12 +1178,10 @@ public sealed partial class TeamRepos
     public CloneRow? Row(long memberId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT path, branch, fetched_sha, last_error, last_check FROM member_clones WHERE member_id = $m;";
-        cmd.Parameters.AddWithValue("$m", memberId);
+        using var cmd = c.Command("SELECT path, branch, fetched_sha, last_error, last_check FROM member_clones WHERE member_id = $m;", ("$m", memberId));
         using var r = cmd.ExecuteReader();
         return r.Read()
-            ? new CloneRow(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4))
+            ? new CloneRow(r.GetString(0), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3), r.StringOrNull(4))
             : null;
     }
 
@@ -1036,16 +1193,13 @@ public sealed partial class TeamRepos
         Exec("INSERT OR REPLACE INTO member_clones (member_id, path, branch, created_at) VALUES ($m, $p, $b, $c);",
             ("$m", memberId), ("$p", path), ("$b", branch), ("$c", Now()));
 
-    private void UpdateClone(long memberId, string set, params (string, object)[] args) =>
+    private void UpdateClone(long memberId, string set, params (string, object?)[] args) =>
         Exec($"UPDATE member_clones SET {set} WHERE member_id = $member;", [.. args, ("$member", memberId)]);
 
-    private void Exec(string sql, params (string Name, object Value)[] args)
+    private void Exec(string sql, params (string Name, object? Value)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
-        cmd.ExecuteNonQuery();
+        c.Exec(sql, args);
     }
 
     private SqliteConnection Open()

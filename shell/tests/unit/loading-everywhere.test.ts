@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { screensLoaded } from './screens-loaded';
 import App from '../../src/renderer/src/App.vue';
 import BacklogView from '../../src/renderer/src/board/BacklogView.vue';
 import BoardView from '../../src/renderer/src/board/BoardView.vue';
@@ -13,6 +14,8 @@ import IntegrationDialog from '../../src/renderer/src/components/IntegrationDial
 import HealthPanel from '../../src/renderer/src/components/HealthPanel.vue';
 import CardPanel from '../../src/renderer/src/board/CardPanel.vue';
 import type { BacklogItem, YawbleApi, TeamSummary } from '../../src/shared/api';
+
+beforeEach(screensLoaded);
 
 // The two patterns everywhere: a LoadingNote where content will appear until the FIRST answer (an
 // error replaces it; later polls never bring it back), and a busy button (disabled, spinner, "…ing") while its call

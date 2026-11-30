@@ -58,7 +58,7 @@ const stateLine = computed(() => {
 
 async function refresh() {
   try {
-    banner.value = await api.call<TerminalBanner>('terminal.banner', { memberId: props.memberId });
+    banner.value = await api.call('terminal.banner', { memberId: props.memberId });
     emit('banner', banner.value);
     if (!props.embedded) document.title = banner.value.title;
     error.value = null;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { Overview, UpdateInfo, UpdateStatus, YawbleApi } from '../../../shared/api';
+import type { UpdateInfo, UpdateStatus, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 
@@ -43,14 +43,14 @@ const adminOnly = computed(() => !!info.value?.allUsers && !info.value.admin);
 const percent = computed(() => (status.value && status.value.size > 0 ? Math.min(100, Math.round((status.value.downloaded / status.value.size) * 100)) : null));
 
 async function refresh() {
-  try { status.value = await props.api.call<UpdateStatus>('updates.status'); }
+  try { status.value = await props.api.call('updates.status'); }
   catch { return false; /* an older core: no updates */ }
 }
 
 async function download() {
   busy.value = 'download';
   error.value = null;
-  try { status.value = await props.api.call<UpdateStatus>('updates.download'); }
+  try { status.value = await props.api.call('updates.download'); }
   catch (e) { error.value = errorText(e); }
   finally { busy.value = null; }
 }
@@ -60,7 +60,7 @@ async function install(confirmed = false) {
   error.value = null;
   if (!confirmed) {
     let agents = 0;
-    try { agents = (await props.api.call<Overview>('app.overview')).slots.running; } catch { /* install anyway, as quitting does */ }
+    try { agents = (await props.api.call('app.overview')).slots.running; } catch { /* install anyway, as quitting does */ }
     let others = 0;
     try { others = (await props.api.updateInfo?.())?.otherUsers ?? 0; } catch { /* none known */ }
     if (agents > 0 || others > 0) { confirm.value = { agents, others }; return; }
@@ -75,7 +75,7 @@ async function install(confirmed = false) {
 async function checkNow() {
   told.value = null;
   later.value = null;
-  try { status.value = await props.api.call<UpdateStatus>('updates.check'); }
+  try { status.value = await props.api.call('updates.check'); }
   catch (e) { told.value = errorText(e); return; }
   const s = status.value;
   if (s.state === 'upToDate') told.value = `Yawble ${s.current} is the latest version.`;

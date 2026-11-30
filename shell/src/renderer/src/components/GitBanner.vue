@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { discussWithConcierge, gitPrompt } from '../conciergeDiscuss';
 import { computed, onMounted, ref } from 'vue';
-import type { GitInstallResult, GitStatus, YawbleApi } from '../../../shared/api';
+import type { GitStatus, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 
@@ -35,7 +35,7 @@ const installLabel = computed(() => (status.value?.state === 'missing' ? 'Instal
 async function check() {
   checking.value = true;
   error.value = null;
-  try { status.value = await props.api.call<GitStatus>('git.check'); }
+  try { status.value = await props.api.call('git.check'); }
   catch (e) { error.value = errorText(e); }
   finally { checking.value = false; }
 }
@@ -46,7 +46,7 @@ async function install() {
   message.value = null;
   error.value = null;
   try {
-    const r = await props.api.call<GitInstallResult>('git.install');
+    const r = await props.api.call('git.install');
     status.value = r.status;
     if (r.done) message.value = r.message;
     else error.value = r.message;

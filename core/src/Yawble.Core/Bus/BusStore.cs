@@ -7,6 +7,8 @@ namespace Yawble.Core.Bus;
 /// The bus tables (0002_bus.sql) over one SQLite connection. Not thread-safe: the core opens one store and
 /// <see cref="BusEngine"/> serialises every call through its gate, so the core stays the only writer.
 /// Multi-statement changes go through <see cref="InTransaction{T}"/>, so a crash leaves either all or none.
+/// The screens' reads go through <see cref="Reader"/>: a second store on a read-only connection of its own, which
+/// the engine uses one read at a time without holding the gate.
 /// </summary>
 public sealed partial class BusStore : IDisposable
 {
@@ -14,13 +16,47 @@ public sealed partial class BusStore : IDisposable
     private readonly TimeProvider _clock;
     private SqliteTransaction? _tx;
 
+    /// <summary>Set on a reader: the store it reads beside, which counts the reader's statements as its own.</summary>
+    private readonly BusStore? _primary;
+    private BusStore? _reader;
+    private bool _readerAsked;
+
     public BusStore(string connectionString, TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;
         _connection = Storage.Db.Open(connectionString);
     }
 
-    public void Dispose() => _connection.Dispose();
+    private BusStore(BusStore primary, SqliteConnection connection)
+    {
+        _primary = primary;
+        _clock = primary._clock;
+        _connection = connection;
+    }
+
+    public void Dispose()
+    {
+        _reader?.Dispose();
+        _connection.Dispose();
+    }
+
+    /// <summary>
+    /// This store's reader: a store over the same database file on a read-only connection, opened at the first call and
+    /// closed with this store. It has this store's clock, sees what is committed, and its statements count as this
+    /// store's (<see cref="Queries"/>, <see cref="Statement"/>). Its <see cref="InTransaction{T}"/> is one consistent
+    /// read of the database. Null when the database is not a file a second connection can open (it is in memory, or the
+    /// read-only open fails): the caller then reads through this store. Not thread-safe: one caller at a time.
+    /// </summary>
+    internal BusStore? Reader(Action<string>? log = null)
+    {
+        if (_readerAsked || _primary is not null) return _reader;
+        _readerAsked = true;
+        var cs = new SqliteConnectionStringBuilder(_connection.ConnectionString);
+        if (cs.Mode == SqliteOpenMode.Memory || cs.DataSource is "" or ":memory:") return null;
+        try { _reader = new BusStore(this, Storage.Db.OpenReadOnly(_connection.ConnectionString)); }
+        catch (SqliteException e) { log?.Invoke($"the screens read through the bus connection: a read-only connection could not be opened: {e.Message}"); }
+        return _reader;
+    }
 
     public string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
 
@@ -29,7 +65,8 @@ public sealed partial class BusStore : IDisposable
     public T InTransaction<T>(Func<T> work)
     {
         if (_tx is not null) return work();
-        _tx = _connection.BeginTransaction();
+        // A reader's transaction takes no write lock: it is one snapshot of the committed state.
+        _tx = _primary is null ? _connection.BeginTransaction() : _connection.BeginTransaction(deferred: true);
         try
         {
             var result = work();
@@ -139,6 +176,7 @@ public sealed partial class BusStore : IDisposable
             correlation = seq;
             Exec("UPDATE messages SET correlation_id = $s, origin_seq = $s WHERE seq = $s;", ("$s", seq));
         }
+        NoteInDeliverable(seq, correlation, message.Type, message.Source, at.ToString("O", CultureInfo.InvariantCulture));
         return new Message(seq, message.Type, message.Payload, message.Source, correlation, message.CausationSeq, depth, at);
     });
 
@@ -245,27 +283,57 @@ public sealed partial class BusStore : IDisposable
         return Messages($"WHERE seq > $p AND seq <= $u AND type IN ({string.Join(",", names)})", [.. args]);
     }
 
-    /// <summary>Declared complete, closed by a person or expired: the deliverable has ended (new activity reopens it).</summary>
-    public bool DeliverableEnded(long correlation) =>
-        Scalar<long>(
+    /// <summary>
+    /// Keeps the deliverable's row (deliverable_heads) and its teams (deliverable_teams) in step with the message just
+    /// appended, in the append's transaction: the lists of deliverables and the expiry sweep read those rows, so their
+    /// cost follows the number of deliverables and not the number of messages. The tests on the type and the source are
+    /// SQLite's own, the ones the migration that fills the tables uses.
+    /// </summary>
+    private void NoteInDeliverable(long seq, long correlation, string type, string source, string at)
+    {
+        Exec(
             """
-            SELECT count(*) FROM messages e WHERE e.correlation_id = $c AND e.type IN ($done, $closed, $expired)
-               AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.correlation_id = $c AND n.seq > e.seq AND n.type LIKE 'agent.instruction.%');
+            INSERT INTO deliverable_heads (id, first_at, last_at, n, max_seq, last_end, last_instr, first_member)
+            VALUES ($c, $at, $at, 1, $s,
+                    CASE WHEN $type IN ($done, $closed, $expired) THEN $s END,
+                    CASE WHEN $type LIKE 'agent.instruction.%' THEN $s END,
+                    CASE WHEN instr($source, '/') > 0 THEN $s END)
+            ON CONFLICT(id) DO UPDATE SET
+                first_at = min(first_at, excluded.first_at), last_at = max(last_at, excluded.last_at), n = n + 1,
+                max_seq = max(max_seq, excluded.max_seq),
+                last_end = coalesce(excluded.last_end, last_end), last_instr = coalesce(excluded.last_instr, last_instr),
+                first_member = coalesce(first_member, excluded.first_member);
             """,
-            ("$c", correlation), ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed),
-            ("$expired", MessageTypes.DeliverableExpired)) > 0;
+            ("$c", correlation), ("$at", at), ("$s", seq), ("$type", type), ("$source", source),
+            ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed), ("$expired", MessageTypes.DeliverableExpired));
+        Exec(
+            """
+            INSERT OR IGNORE INTO deliverable_teams (team, deliverable)
+            SELECT lower(substr($source, 1, instr($source, '/') - 1)), $c WHERE instr($source, '/') > 1
+            UNION
+            SELECT lower(substr(substr($type, 19), 1, instr(substr($type, 19), '/') - 1)), $c
+            WHERE $type LIKE 'agent.instruction.%' AND instr(substr($type, 19), '/') > 1;
+            """,
+            ("$c", correlation), ("$type", type), ("$source", source));
+    }
+
+    /// <summary>
+    /// Declared complete, closed by a person or expired: the deliverable has ended (new activity reopens it). Its newest
+    /// end is newer than its newest instruction. One row read.
+    /// </summary>
+    public bool DeliverableEnded(long correlation) =>
+        Scalar<long>("SELECT count(*) FROM deliverable_heads WHERE id = $c AND last_end IS NOT NULL AND (last_instr IS NULL OR last_instr < last_end);",
+            ("$c", correlation)) > 0;
 
     /// <summary>The deliverables that touched a team, newest activity first: id, first and last time, message count.</summary>
     public IReadOnlyList<(long Id, DateTimeOffset First, DateTimeOffset Last, int Count)> DeliverablesOf(string team, int limit)
     {
         using var cmd = Command(
             """
-            SELECT correlation_id, min(occurred_at), max(occurred_at), count(*) FROM messages
-            WHERE correlation_id IN (SELECT DISTINCT correlation_id FROM messages
-                                     WHERE source LIKE $src ESCAPE '!' OR type LIKE $ins ESCAPE '!')
-            GROUP BY correlation_id ORDER BY max(seq) DESC LIMIT $n;
+            SELECT h.id, h.first_at, h.last_at, h.n FROM deliverable_teams t JOIN deliverable_heads h ON h.id = t.deliverable
+            WHERE t.team = lower($team) ORDER BY h.max_seq DESC LIMIT $n;
             """,
-            ("$src", Like(team) + "/%"), ("$ins", Like(MessageTypes.InstructionPrefix + team) + "/%"), ("$n", limit));
+            ("$team", team), ("$n", limit));
         using var r = cmd.ExecuteReader();
         var list = new List<(long, DateTimeOffset, DateTimeOffset, int)>();
         while (r.Read())
@@ -333,6 +401,46 @@ public sealed partial class BusStore : IDisposable
     public long Cursor(string subscriber) =>
         Scalar<long?>("SELECT position FROM cursors WHERE subscriber = $s;", ("$s", subscriber)) ?? 0;
 
+    /// <summary>A subscriber whose cursor is before the end of the log, with the types it is subscribed to.</summary>
+    public sealed record BehindSubscriber(string Subscriber, long Position, IReadOnlyList<string> Types);
+
+    /// <summary>
+    /// The subscribers whose cursor is before <paramref name="end"/>, in subscriber order, each with its position (0
+    /// without a cursor) and its types. One statement, whatever the number of subscribers; empty when all are at the end.
+    /// </summary>
+    public IReadOnlyList<BehindSubscriber> Behind(long end)
+    {
+        using var cmd = Command(
+            """
+            SELECT s.subscriber, s.type, coalesce(c.position, 0)
+            FROM subscriptions s LEFT JOIN cursors c ON c.subscriber = s.subscriber
+            WHERE coalesce(c.position, 0) < $end
+            ORDER BY s.subscriber, s.type;
+            """, ("$end", end));
+        using var r = cmd.ExecuteReader();
+        var order = new List<string>();
+        var map = new Dictionary<string, (long Position, List<string> Types)>(StringComparer.OrdinalIgnoreCase);
+        while (r.Read())
+        {
+            if (!map.TryGetValue(r.GetString(0), out var entry))
+            {
+                map[r.GetString(0)] = entry = (r.GetInt64(2), []);
+                order.Add(r.GetString(0));
+            }
+            entry.Types.Add(r.GetString(1));
+        }
+        return [.. order.Select(s => new BehindSubscriber(s, map[s].Position, map[s].Types))];
+    }
+
+    /// <summary>Moves every subscriber's cursor that is before <paramref name="end"/> to it, in one statement.</summary>
+    public void AdvanceCursors(long end) =>
+        Exec("""
+             INSERT INTO cursors (subscriber, position)
+             SELECT DISTINCT s.subscriber, $end FROM subscriptions s LEFT JOIN cursors c ON c.subscriber = s.subscriber
+             WHERE coalesce(c.position, 0) < $end
+             ON CONFLICT(subscriber) DO UPDATE SET position = max(position, excluded.position);
+             """, ("$end", end));
+
     public void AdvanceCursor(string subscriber, long position) =>
         Exec("""
              INSERT INTO cursors (subscriber, position) VALUES ($s, $p)
@@ -344,7 +452,13 @@ public sealed partial class BusStore : IDisposable
     public void AddPending(string subscriber, long seq) =>
         Exec("INSERT OR IGNORE INTO pending_deliveries (subscriber, seq) VALUES ($s, $q);", ("$s", subscriber), ("$q", seq));
 
-    public sealed record PendingRow(string Subscriber, long Seq, bool Started, long? RunId, long Correlation);
+    /// <summary>
+    /// A pending delivery with what the scheduler asks of its message, read with the row so that no question about a
+    /// row costs a statement: the message's type, source and cause; for a hand-back, the run its payload names
+    /// (<paramref name="HandbackRun"/>, null when it names none); and whether it is a retro item (<see cref="RetroOf(Message)"/>).
+    /// </summary>
+    public sealed record PendingRow(string Subscriber, long Seq, bool Started, long? RunId, long Correlation,
+        string Type, string Source, long? Causation, long? HandbackRun, bool Retro);
 
     public IReadOnlyList<PendingRow> Pending(string? subscriber = null, bool? started = null)
     {
@@ -353,18 +467,36 @@ public sealed partial class BusStore : IDisposable
         if (started is not null) where.Add("p.started = $st");
         using var cmd = Command(
             $"""
-             SELECT p.subscriber, p.seq, p.started, p.run_id, m.correlation_id
+             SELECT p.subscriber, p.seq, p.started, p.run_id, m.correlation_id, m.type, m.source, m.causation_seq,
+                    CASE WHEN m.type = $hb OR instr(m.payload, '"retroOf"') > 0 THEN m.payload END
              FROM pending_deliveries p JOIN messages m ON m.seq = p.seq
              {(where.Count == 0 ? "" : "WHERE " + string.Join(" AND ", where))}
              ORDER BY p.seq;
-             """, ("$s", subscriber), ("$st", started is true ? 1 : 0));
+             """, ("$s", subscriber), ("$st", started is true ? 1 : 0), ("$hb", MessageTypes.Handback));
         using var r = cmd.ExecuteReader();
         var list = new List<PendingRow>();
         while (r.Read())
         {
-            list.Add(new PendingRow(r.GetString(0), r.GetInt64(1), r.GetInt64(2) != 0, r.IsDBNull(3) ? null : r.GetInt64(3), r.GetInt64(4)));
+            // The payload comes only with a hand-back or a possible retro item: the two kinds whose payload is asked.
+            var type = r.GetString(5);
+            var payload = r.IsDBNull(8) ? null : r.GetString(8);
+            list.Add(new PendingRow(r.GetString(0), r.GetInt64(1), r.GetInt64(2) != 0, r.IsDBNull(3) ? null : r.GetInt64(3), r.GetInt64(4),
+                type, r.GetString(6), r.IsDBNull(7) ? null : r.GetInt64(7),
+                payload is not null && type == MessageTypes.Handback ? HandbackRunOf(payload) : null,
+                payload is not null && RetroOf(type, payload) is not null));
         }
         return list;
+    }
+
+    /// <summary>The run a hand-back's payload names (runId); null when it names none or is not a JSON object.</summary>
+    private static long? HandbackRunOf(string payload)
+    {
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.Parse(payload) is System.Text.Json.Nodes.JsonObject o
+                && o["runId"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<long>(out var runId) ? runId : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
     }
 
     public void StartPending(string subscriber, long seq, long runId) =>
@@ -466,16 +598,24 @@ public sealed partial class BusStore : IDisposable
 
     // ---- plumbing ----
 
+    /// <summary>
+    /// How many rows this store's connection has inserted, updated or deleted since it opened (SQLite's own count, read
+    /// without a statement). It moves only when a statement changes a row, so two equal readings mean nothing was written between them.
+    /// </summary>
+    internal long RowChanges => SQLitePCL.raw.sqlite3_total_changes(_connection.Handle);
+
     /// <summary>How many statements this store has run (tests count a read's queries: the no-N+1 check).</summary>
-    public long Queries { get; private set; }
+    public long Queries => Interlocked.Read(ref _queries);
+    private long _queries;
 
     /// <summary>Called with the text of each statement this store runs (tests read the plans of a read's statements).</summary>
     internal Action<string>? Statement { get; set; }
 
     private SqliteCommand Command(string sql, params (string Name, object? Value)[] args)
     {
-        Queries++;
-        Statement?.Invoke(sql);
+        var counted = _primary ?? this;
+        Interlocked.Increment(ref counted._queries);
+        counted.Statement?.Invoke(sql);
         var cmd = _connection.CreateCommand();
         cmd.Transaction = _tx;
         cmd.CommandText = sql;

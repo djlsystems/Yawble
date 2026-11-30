@@ -1,0 +1,408 @@
+// Every core method a window calls through Channels.call, by its exact name, with the shape of its params and of the
+// core's answer. One object serves three uses: `call` is typed by it (a misspelt name, or wrong params for a method
+// whose params are written out, fails the typecheck), Electron main lets a window reach exactly these names
+// (isUiMethod), and the tests compare the names with what the screens call and with what the core dispatches.
+//
+// Params: `None` takes no params; `Loose` takes any object (the handler reads it itself, the shape is not written
+// here); anything else is the exact shape the core's handler reads. Result: `any` where the shape is the caller's own.
+import type {
+  AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
+  AppVersion, ArgRefusal, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardList,
+  BranchRealignResult, BranchSyncResult, CommandLines, CommitDiff, CommitRange, CommitShow, CommitsResolved,
+  CompanionActionStatus, CompanionList, CompanionStatus, ConciergeDefaults, ConciergeWatch, Connection,
+  ConnectionAttention, Conversation, ConversationSummary, CredentialStatus, Decision, DeletePreview,
+  DeliverableDetail, DeliverableSummary, DeliverablesListAnswer, DetectedCli, DiscoverChecklistData, DiscoverJobData,
+  DocFile, DocList, DoctorCheck, EmailIntegration, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
+  GitStatus, GlobalPolicyDoc, Goal, GoalAssignAnswer, GoalDeleteAnswer, GoalsListAnswer, GuardrailState, HostProblem,
+  HostTaskInfo, IntegrationAsk, IntegrationInfo, LinkStatus, LogPage, LogPrunePreview, LogSourceInfo, LogWho,
+  McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult,
+  OAuthSignInResult, Overview, RestoreStatus, RoleRow, Skill, SkillVersion, TaskPreview, TaskRun,
+  TeamDefaults, TeamDefaultsSaved, TeamFolders, TeamGitResult, TeamGitStatus, TeamHireRow, TeamHosts, TeamLessons, TeamQuiet,
+  TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
+  Trigger, TriggerFire, UpdateStatus, WatchInfo,
+} from './api';
+
+/** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
+export interface Method<P, R> { readonly params?: P; readonly result?: R }
+/** A method that takes no params. */
+export type None = void;
+/** Params the map does not spell out. */
+export type Loose = Record<string, unknown>;
+
+const entry = Object.freeze({});
+const m = <P, R>(): Method<P, R> => entry;
+
+export const CORE_METHODS = {
+  'agentProfiles.check': m<Loose, ArgRefusal[]>(),
+  'agentProfiles.delete': m<Loose, any>(),
+  'agentProfiles.duplicate': m<Loose, AgentProfileRow>(),
+  'agentProfiles.list': m<Loose, AgentProfileRow[]>(),
+  'agentProfiles.setDefaultModel': m<Loose, any>(),
+  'agentProfiles.update': m<Loose, any>(),
+
+  'agents.checkForUpdates': m<Loose, any>(),
+  'agents.commandLine': m<Loose, CommandLines>(),
+  'agents.detect': m<Loose, DetectedCli[]>(),
+  'agents.install': m<Loose, any>(),
+  'agents.models': m<Loose, AgentModelList>(),
+  'agents.stopTest': m<Loose, any>(),
+  'agents.test': m<Loose, AgentTestStarted>(),
+  'agents.testSessions': m<Loose, AgentTestSession[]>(),
+  'agents.versionStatus': m<Loose, AgentVersionStatus>(),
+
+  'app.overview': m<None, Overview>(),
+  'app.version': m<Loose, AppVersion>(),
+
+  'backlog.add': m<Loose, any>(),
+  'backlog.archive': m<Loose, any>(),
+  'backlog.delete': m<Loose, any>(),
+  'backlog.dispatch': m<Loose, any>(),
+  'backlog.dispatchNew': m<Loose, any>(),
+  'backlog.edit': m<Loose, any>(),
+  'backlog.item': m<Loose, BacklogItemDetail>(),
+  'backlog.list': m<Loose, BacklogItem[]>(),
+  'backlog.move': m<Loose, any>(),
+  'backlog.position': m<Loose, any>(),
+  'backlog.restore': m<Loose, any>(),
+
+  'board.card': m<Loose, BoardCardDetail>(),
+  'board.clearDone': m<Loose, { cleared: number }>(),
+  'board.comment': m<Loose, BoardCardDetail>(),
+  'board.edit': m<Loose, BoardCardDetail>(),
+  'board.list': m<Loose, BoardList>(),
+  'board.move': m<Loose, BoardCardDetail>(),
+  'board.restore': m<Loose, { restored: boolean }>(),
+
+  'bus.answer': m<Loose, any>(),
+  'bus.closeDeliverable': m<{ teamId: number; deliverable: number; reason?: string }, any>(),
+  'bus.decisions': m<{ teamId: number }, Decision[]>(),
+  'bus.deliverableExtend': m<Loose, any>(),
+  'bus.deliverables': m<{ teamId: number; limit?: number }, DeliverableSummary[]>(),
+  'bus.nudgeDeliverable': m<{ teamId: number; deliverable: number; note?: string }, any>(),
+  'bus.stopDeliverable': m<{ teamId: number; deliverable: number }, any>(),
+  'bus.tellManager': m<Loose, { deliverable: number }>(),
+
+  'code.close': m<Loose, any>(),
+  'code.download': m<Loose, any>(),
+  'code.list': m<Loose, any>(),
+  'code.open': m<Loose, any>(),
+  'code.read': m<Loose, any>(),
+
+  'companion.actionStatus': m<Loose, CompanionActionStatus>(),
+  'companion.decideAction': m<Loose, CompanionActionStatus>(),
+  'companion.decidePairing': m<Loose, any>(),
+  'companion.list': m<Loose, CompanionList>(),
+  'companion.revoke': m<Loose, any>(),
+  'companion.status': m<Loose, CompanionStatus>(),
+
+  'concierge.defaults': m<Loose, ConciergeDefaults>(),
+  'concierge.delete': m<Loose, any>(),
+  'concierge.get': m<Loose, Conversation>(),
+  'concierge.list': m<Loose, ConversationSummary[]>(),
+  'concierge.read': m<Loose, any>(),
+  'concierge.rename': m<Loose, any>(),
+  'concierge.send': m<Loose, { id: string }>(),
+  'concierge.setDefaults': m<Loose, any>(),
+  'concierge.setTeam': m<Loose, any>(),
+  'concierge.setWatch': m<Loose, ConciergeWatch>(),
+  'concierge.stop': m<Loose, any>(),
+  'concierge.unwatch': m<Loose, any>(),
+
+  'credentials.status': m<None, CredentialStatus>(),
+
+  'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
+  'deliverables.list': m<Loose, DeliverablesListAnswer>(),
+
+  'docs.delete': m<{ teamId: number; path: string }, any>(),
+  'docs.list': m<{ teamId: number; path?: string }, DocList>(),
+  'docs.mkdir': m<{ teamId: number; path?: string; name: string }, any>(),
+  'docs.moveToBacklog': m<{ teamId: number; path: string }, BacklogItem>(),
+  'docs.read': m<{ teamId: number; path: string }, DocFile>(),
+  'docs.rename': m<{ teamId: number; path: string; name: string }, { path: string }>(),
+  'docs.upload': m<Loose, any>(),
+  'docs.write': m<{ teamId: number; path: string; text: string }, DocFile>(),
+
+  'folder.answer': m<Loose, any>(),
+  'folder.asks': m<Loose, FolderAsk[]>(),
+
+  'git.askTeam': m<{ teamId: number; repo?: string }, { seq: number; deliverable: number }>(),
+  'git.branchRealign': m<Loose, BranchRealignResult>(),
+  'git.bringCurrent': m<Loose, TeamGitResult>(),
+  'git.check': m<Loose, GitStatus>(),
+  'git.commitDiff': m<Loose, CommitDiff>(),
+  'git.commitRange': m<Loose, CommitRange>(),
+  'git.commitShow': m<Loose, CommitShow>(),
+  'git.commitsResolve': m<Loose, CommitsResolved>(),
+  'git.deleteBranches': m<Loose, GitDeletePlan | GitDeleteResult>(),
+  'git.deletePreview': m<Loose, DeletePreview>(),
+  'git.fetch': m<Loose, TeamGitResult>(),
+  'git.install': m<Loose, GitInstallResult>(),
+  'git.merge': m<Loose, TeamGitResult>(),
+  'git.mergeDiff': m<Loose, CommitDiff>(),
+  'git.mergePreview': m<Loose, MergePreview>(),
+  'git.status': m<Loose, TeamGitStatus>(),
+  'git.sync': m<Loose, BranchSyncResult>(),
+  'git.tidyPlan': m<Loose, TidyPlan>(),
+  'git.webLink': m<Loose, { url: string | null }>(),
+
+  'goals.assign': m<Loose, GoalAssignAnswer>(),
+  'goals.delete': m<{ id: number }, GoalDeleteAnswer>(),
+  'goals.list': m<None, GoalsListAnswer>(),
+  'goals.save': m<{ id?: number; name?: string; description?: string }, Goal>(),
+
+  'guardrail.get': m<Loose, GuardrailState>(),
+  'guardrail.start': m<Loose, any>(),
+  'guardrail.stop': m<Loose, any>(),
+
+  'integrations.apiDeleteRule': m<Loose, any>(),
+  'integrations.apiEnable': m<Loose, any>(),
+  'integrations.apiList': m<Loose, ApiRow[]>(),
+  'integrations.apiPeek': m<Loose, ApiPeekResult>(),
+  'integrations.apiRemove': m<Loose, any>(),
+  'integrations.apiSave': m<Loose, { ok: boolean; name: string }>(),
+  'integrations.approve': m<Loose, { kind?: string; text?: string } | null>(),
+  'integrations.asks': m<Loose, IntegrationAsk[]>(),
+  'integrations.checklist': m<Loose, DiscoverChecklistData>(),
+  'integrations.connectionAttention': m<Loose, ConnectionAttention[]>(),
+  'integrations.connectionRemove': m<Loose, any>(),
+  'integrations.connectionSave': m<Loose, Connection>(),
+  'integrations.connectionTest': m<Loose, { status: Connection['status']; reason: string | null; changed?: boolean; checking?: boolean }>(),
+  'integrations.connections': m<Loose, Connection[]>(),
+  'integrations.decline': m<Loose, any>(),
+  'integrations.deleteRule': m<Loose, any>(),
+  'integrations.deleteWatch': m<Loose, any>(),
+  'integrations.detect': m<Loose, any>(),
+  'integrations.discover': m<Loose, DiscoverJobData>(),
+  'integrations.discoverCancel': m<Loose, any>(),
+  'integrations.discoverStatus': m<Loose, DiscoverJobData>(),
+  'integrations.emailEnable': m<Loose, any>(),
+  'integrations.emailList': m<Loose, EmailIntegration[]>(),
+  'integrations.emailSave': m<Loose, EmailIntegration>(),
+  'integrations.enable': m<Loose, any>(),
+  'integrations.list': m<Loose, { integrations: IntegrationInfo[] }>(),
+  'integrations.mcpCheck': m<Loose, any>(),
+  'integrations.mcpDeleteRule': m<Loose, any>(),
+  'integrations.mcpEnable': m<Loose, any>(),
+  'integrations.mcpImport': m<Loose, { imported: string[]; alreadyAdded?: string[]; missing?: string[]; failed?: { key: string; name: string; error: string }[] }>(),
+  'integrations.mcpImportScan': m<Loose, any>(),
+  'integrations.mcpList': m<Loose, McpServerInfo[]>(),
+  'integrations.mcpParse': m<Loose, any>(),
+  'integrations.mcpRemove': m<Loose, any>(),
+  'integrations.mcpSave': m<Loose, any>(),
+  'integrations.mcpSignIn': m<Loose, any>(),
+  'integrations.oauthDiscover': m<Loose, OAuthDiscoverResult>(),
+  'integrations.oauthSignIn': m<Loose, OAuthSignInResult>(),
+  'integrations.openLogin': m<Loose, { ok: boolean; command: string }>(),
+  'integrations.remove': m<Loose, any>(),
+  'integrations.runWatch': m<Loose, any>(),
+  'integrations.saveChecklist': m<Loose, { allowed: number; asked: number; denied: number; removed: number }>(),
+  'integrations.saveWatch': m<Loose, any>(),
+  'integrations.watches': m<Loose, WatchInfo[]>(),
+  'integrations.websiteSignIn': m<Loose, any>(),
+  'integrations.websiteSignInDone': m<Loose, any>(),
+
+  'link.cancel': m<None, LinkStatus>(),
+  'link.confirm': m<None, LinkStatus>(),
+  'link.forget': m<None, LinkStatus>(),
+  'link.pair': m<{ url?: string }, LinkStatus>(),
+  'link.setAllowHostTerminals': m<{ allow?: boolean }, LinkStatus>(),
+  'link.setShowCode': m<{ show?: boolean }, LinkStatus>(),
+  'link.status': m<None, LinkStatus>(),
+
+  'logs.prune': m<Loose, { deleted: number }>(),
+  'logs.prunePreview': m<Loose, LogPrunePreview>(),
+  'logs.query': m<Loose, LogPage>(),
+  'logs.setRetention': m<Loose, { retentionDays: number }>(),
+  'logs.sources': m<Loose, LogSourceInfo[]>(),
+  'logs.values': m<Loose, string[]>(),
+  'logs.who': m<Loose, LogWho>(),
+
+  'members.add': m<{ teamId: number; name: string; cli: string }, any>(),
+  'members.get': m<{ memberId: number }, MemberRow>(),
+  'members.remove': m<{ memberId: number }, any>(),
+  'members.update': m<{ memberId: number; cli: string; instructions?: string; model?: string; credential?: string }, MemberRow>(),
+
+  'monitor.codeEvents': m<Loose, unknown>(),
+  'monitor.messages': m<{ after?: number; limit?: number }, any>(),
+  'monitor.snapshot': m<None, unknown>(),
+  'monitor.steps': m<{ after?: number; sinceMinutes?: number; limit?: number }, any>(),
+
+  'network.answer': m<Loose, NetworkAnswer>(),
+  'network.asks': m<Loose, NetworkAsk[]>(),
+
+  'ops.backupNow': m<Loose, BackupItem>(),
+  'ops.backups': m<Loose, BackupItem[]>(),
+  'ops.doctor': m<Loose, { checks: DoctorCheck[] }>(),
+  'ops.doctorFix': m<Loose, any>(),
+  'ops.keepDaily': m<Loose, { keepDaily: number }>(),
+  'ops.restore': m<Loose, any>(),
+  'ops.restoreStatus': m<Loose, RestoreStatus>(),
+  'ops.setKeepDaily': m<Loose, { keepDaily: number }>(),
+
+  'policy.addTeamFolder': m<{ teamId: number; path: string; access: string }, TeamFolders>(),
+  'policy.checkHosts': m<Loose, HostProblem[]>(),
+  'policy.getGlobal': m<None, GlobalPolicyDoc>(),
+  'policy.getMember': m<{ memberId: number }, MemberPolicyView>(),
+  'policy.previewLoosen': m<Loose, { loosened: string[] }>(),
+  'policy.removeTeamFolder': m<{ teamId: number; path: string }, TeamFolders>(),
+  'policy.removeTeamHost': m<{ teamId: number; host: string }, TeamHosts>(),
+  'policy.saveGlobal': m<Loose, GlobalPolicyDoc>(),
+  'policy.saveLoosen': m<Loose, MemberPolicyView>(),
+  'policy.saveOverride': m<Loose, MemberPolicyView>(),
+  'policy.teamFolders': m<{ teamId: number }, TeamFolders>(),
+  'policy.teamHosts': m<{ teamId: number }, TeamHosts>(),
+
+  'roles.list': m<None, RoleRow[]>(),
+  'roles.remove': m<{ name: string }, any>(),
+  'roles.save': m<{ name?: string; job?: string; agent?: string; model?: string; originalName?: string }, any>(),
+
+  'scripts.appSettings': m<Loose, any>(),
+  'scripts.breakpoints': m<Loose, any>(),
+  'scripts.breakpointsSet': m<Loose, any>(),
+  'scripts.codeAgent': m<Loose, any>(),
+  'scripts.codeChat': m<Loose, any>(),
+  'scripts.codeSend': m<Loose, any>(),
+  'scripts.codeStop': m<Loose, any>(),
+  'scripts.codeUndo': m<Loose, any>(),
+  'scripts.create': m<Loose, any>(),
+  'scripts.debugCommand': m<Loose, any>(),
+  'scripts.debugEvaluate': m<Loose, any>(),
+  'scripts.debugProperties': m<Loose, any>(),
+  'scripts.debugStart': m<Loose, any>(),
+  'scripts.debugState': m<Loose, any>(),
+  'scripts.delete': m<Loose, any>(),
+  'scripts.deleteFile': m<Loose, any>(),
+  'scripts.disable': m<Loose, any>(),
+  'scripts.duplicate': m<Loose, any>(),
+  'scripts.enable': m<Loose, any>(),
+  'scripts.export': m<Loose, any>(),
+  'scripts.get': m<Loose, any>(),
+  'scripts.history': m<Loose, any>(),
+  'scripts.import': m<Loose, any>(),
+  'scripts.integrations': m<Loose, { name: string; kind: string }[]>(),
+  'scripts.list': m<Loose, any>(),
+  'scripts.newFolder': m<Loose, any>(),
+  'scripts.proposalAnswer': m<Loose, any>(),
+  'scripts.proposals': m<Loose, any>(),
+  'scripts.read': m<Loose, { text: string; hash?: string }>(),
+  'scripts.renameFile': m<Loose, any>(),
+  'scripts.restore': m<Loose, any>(),
+  'scripts.run': m<Loose, any>(),
+  'scripts.runGet': m<Loose, any>(),
+  'scripts.runs': m<Loose, any>(),
+  'scripts.save': m<Loose, any>(),
+  'scripts.setAppSettings': m<Loose, any>(),
+  'scripts.settings': m<Loose, any>(),
+  'scripts.starters': m<Loose, any>(),
+  'scripts.stop': m<Loose, any>(),
+  'scripts.write': m<Loose, { hash?: string } | null>(),
+
+  'skills.delete': m<{ id: number }, any>(),
+  'skills.list': m<None, Skill[]>(),
+  'skills.restore': m<{ id: number }, Skill>(),
+  'skills.save': m<Loose, Skill>(),
+  'skills.conciergeLessons': m<None, TeamLessons>(),
+  'skills.versions': m<{ teamId: number | null; name: string }, SkillVersion[]>(),
+
+  'tasks.asks': m<Loose, IntegrationAsk[]>(),
+  'tasks.cancel': m<Loose, any>(),
+  'tasks.delete': m<Loose, any>(),
+  'tasks.list': m<Loose, { tasks: HostTaskInfo[]; repos: string[] }>(),
+  'tasks.preview': m<Loose, TaskPreview>(),
+  'tasks.revoke': m<Loose, any>(),
+  'tasks.runNow': m<Loose, { kind: string; text: string }>(),
+  'tasks.runs': m<Loose, TaskRun[]>(),
+  'tasks.save': m<Loose, any>(),
+
+  'teams.addApproval': m<{ teamId: number; text: string }, any>(),
+  'teams.addRepo': m<Loose, any>(),
+  'teams.agents': m<{ teamId: number }, any>(),
+  'teams.approvals': m<{ teamId: number }, any>(),
+  'teams.archive': m<{ teamId: number }, any>(),
+  'teams.create': m<Loose, { teamId: number }>(),
+  'teams.defaults': m<None, TeamDefaults>(),
+  'teams.delete': m<{ teamId: number; confirm: string }, any>(),
+  'teams.deliverableExpiry': m<Loose, { days: number }>(),
+  'teams.env': m<{ teamId: number }, Record<string, string>>(),
+  'teams.generateNames': m<Loose, { names: string[] }>(),
+  'teams.hireList': m<Loose, TeamHireRow[]>(),
+  'teams.lessons': m<{ teamId: number }, TeamLessons>(),
+  'teams.localhost': m<Loose, { on: boolean }>(),
+  'teams.pause': m<{ teamId: number }, any>(),
+  'teams.push': m<Loose, any>(),
+  'teams.quiet': m<{ teamId: number }, TeamQuiet>(),
+  'teams.removeApproval': m<{ teamId: number; id: number }, any>(),
+  'teams.removeRepo': m<{ teamId: number; name: string }, any>(),
+  'teams.repos': m<{ teamId: number }, any>(),
+  'teams.reset': m<Loose, any>(),
+  'teams.resume': m<{ teamId: number }, any>(),
+  'teams.setDefaults': m<Loose, TeamDefaultsSaved>(),
+  'teams.setEnv': m<Loose, any>(),
+  'teams.setHireList': m<Loose, any>(),
+  'teams.setRepo': m<Loose, any>(),
+  'teams.syncToBase': m<Loose, TeamSyncState>(),
+  'teams.unarchive': m<{ teamId: number }, any>(),
+
+  'terminal.attach': m<{ channel: string }, TerminalSnapshot>(),
+  'terminal.banner': m<{ memberId: number }, TerminalBanner>(),
+  'terminal.detach': m<Loose, any>(),
+  'terminal.input': m<{ channel: string; data: string }, any>(),
+  'terminal.openInteractive': m<{ memberId: number; cols?: number; rows?: number }, any>(),
+  'terminal.resize': m<{ channel: string; cols: number; rows: number }, any>(),
+  'terminal.stop': m<{ memberId: number }, any>(),
+
+  'timeline.get': m<Loose, Timeline>(),
+
+  'tools.asks': m<Loose, ToolAsk[]>(),
+  'tools.checkAgain': m<Loose, ToolInstallResult>(),
+  'tools.install': m<Loose, ToolInstallResult>(),
+  'tools.notNow': m<Loose, ToolNotNowResult>(),
+
+  'triggers.delete': m<{ id: number }, any>(),
+  'triggers.list': m<{ teamId: number }, Trigger[]>(),
+  'triggers.preview': m<Loose, any>(),
+  'triggers.runNow': m<{ id: number }, TriggerFire>(),
+  'triggers.save': m<Loose, Trigger>(),
+
+  'updates.check': m<Loose, UpdateStatus>(),
+  'updates.download': m<Loose, UpdateStatus>(),
+  'updates.setAuto': m<Loose, UpdateStatus>(),
+  'updates.status': m<Loose, UpdateStatus>(),
+} as const;
+
+/** The name of a core method a window may call. */
+export type CoreMethod = keyof typeof CORE_METHODS;
+export type CoreParams<M extends CoreMethod> = (typeof CORE_METHODS)[M] extends Method<infer P, any> ? P : never;
+export type CoreResult<M extends CoreMethod> = (typeof CORE_METHODS)[M] extends Method<any, infer R> ? R : never;
+type ArgsOf<P> = [P] extends [None] ? [params?: Record<string, never>] : Record<string, never> extends P ? [params?: P] : [params: P];
+/** What follows the method's name in a call: nothing (or an empty object), optional params, or required params. */
+export type CoreArgs<M extends CoreMethod> = M extends CoreMethod ? ArgsOf<CoreParams<M>> : never;
+
+/**
+ * A call whose method is chosen at run time and whose params are put together by the caller (a wrapper that adds
+ * the team's id to whatever its own caller gives): the name is still one from the map, the params are not checked.
+ */
+export type CoreCallByName = <T = any>(method: CoreMethod, params?: Loose) => Promise<T>;
+
+/** The only core methods a window's page may reach through Channels.call (checked in Electron main). */
+export function isUiMethod(method: unknown): method is CoreMethod {
+  return typeof method === 'string' && Object.hasOwn(CORE_METHODS, method);
+}
+
+/**
+ * The methods an agent's terminal window may reach: its banner, opening and stopping the session, and the terminal
+ * itself. Its page calls nothing else.
+ */
+export const TERMINAL_WINDOW_METHODS = [
+  'terminal.banner', 'terminal.openInteractive', 'terminal.stop',
+  'terminal.attach', 'terminal.detach', 'terminal.input', 'terminal.resize',
+] as const satisfies readonly CoreMethod[];
+
+export function isTerminalWindowMethod(method: unknown): method is (typeof TERMINAL_WINDOW_METHODS)[number] {
+  return typeof method === 'string' && (TERMINAL_WINDOW_METHODS as readonly string[]).includes(method);
+}
+
+/** Whether a window's page may call the method: any window the map's names, an agent's terminal window only its own few. */
+export function windowMayCall(method: unknown, terminalWindow: boolean): method is CoreMethod {
+  return terminalWindow ? isTerminalWindowMethod(method) : isUiMethod(method);
+}

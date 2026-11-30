@@ -1,20 +1,23 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, session, shell, type WebContents } from 'electron';
 import { placeWindow, WindowStateFile, type Display, type Rect } from './window-state';
 import { wheelZoom, zoom } from './zoom';
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { copyFileSync, rmSync, statSync } from 'node:fs';
-import { linuxUpdatePlan } from './linux-update';
+import { realpathSync, rmSync, statSync } from 'node:fs';
+import { documentPath, inside, runsWhenOpened } from './open-document';
+import { copyUpdateScript, linuxUpdatePlan, privateUpdateFolder } from './linux-update';
 import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine } from './diagnostic-log';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
 import { appFolder } from './app-folder';
-import { Channels, isUiMethod, type Overview } from '../shared/api';
+import { Channels, runningWords, type Overview } from '../shared/api';
+import { windowMayCall } from '../shared/methods';
 import { AppTray, applyStartAtLogin, needsYouToast, ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
 import { CoreClient } from './core-client';
 import { DataFolderInUseError, locateCore, locateInstallDir, startCore, type RunningCore } from './core-process';
 import { inUseDialog, removedDialog, type LifetimeDialog } from './lifetime-dialogs';
 import { WebsiteBridge, type PageWindow, type WindowFactory } from './website-host';
+import { channelOf, TERMINAL_ATTACH, TERMINAL_DETACH, TerminalSubscriptions } from './terminal-subscriptions';
 import { ThemeFile, TitleBars, TITLE_BAR, windowBackground } from './title-bar';
 
 // Electron main: thin. It starts the core, relays the renderer's calls over IPC, forwards the
@@ -39,6 +42,8 @@ let tray: AppTray | null = null;
 let quitting = false;
 let toldAboutTray = false;
 let running = 0;
+/** How many of the running are a script's run. */
+let runningScripts = 0;
 let needsYou: number | null = null; // the last count seen (null: not yet), for the "needs you" notification
 let onCoreStarting: (() => void) | null = null; // the core holds the data folder (its YAWBLE-STARTING line)
 let lifetimeDialogShown = false; // "already running" or "was removed": shown once, then the app quits
@@ -125,6 +130,26 @@ const websiteWindow: WindowFactory = ({ partition, show, title }) => {
   return page;
 };
 
+// Which window shows which terminal channels: a terminal's output is sent to those windows only.
+const terminalShown = new TerminalSubscriptions();
+const terminalWatched = new WeakSet<WebContents>();
+
+/** The core stops sending these channels' output on the app's connection: no window shows them. */
+function stopTerminalOutput(channels: string[]): void {
+  for (const channel of channels) void client?.call(TERMINAL_DETACH, { channel }).catch(() => { /* the core is gone or starting again */ });
+}
+
+/** Once per page host: when it closes, dies or loads its page again, it shows no terminal. */
+function watchTerminalsOf(wc: WebContents): void {
+  if (terminalWatched.has(wc)) return;
+  terminalWatched.add(wc);
+  const id = wc.id;
+  const gone = () => stopTerminalOutput(terminalShown.clear(id));
+  wc.on('did-navigate', gone); // a reload: the new page attaches again
+  wc.on('render-process-gone', gone);
+  wc.on('destroyed', gone);
+}
+
 let websiteBridge: WebsiteBridge | null = null;
 function startWebsiteBridge(address: string, token: string): void {
   websiteBridge?.stop();
@@ -147,11 +172,13 @@ function startAndAttach(): Promise<CoreClient> {
   const p = connectCore().then((c) => {
     client = c;
     if (core) startWebsiteBridge(core.address, core.token); // a restarted core gets a new address and token
-    // Pushes go to every window; each page keeps only its own channel.
+    // Pushes go to every window, except a terminal's output: that goes to the windows that show its channel.
     c.onEvent((event) => {
       const removed = removedDialog(event); // the core's removal watch: uninstalled, or its data removed
       if (removed) void showAndQuit(removed);
-      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && !websiteWindows.has(win)) win.webContents.send(Channels.event, event);
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !websiteWindows.has(win) && terminalShown.wants(win.webContents.id, event)) win.webContents.send(Channels.event, event);
+      }
     });
     return c;
   });
@@ -342,9 +369,21 @@ app.whenReady().then(async () => {
   };
   ipcMain.handle(Channels.getInfo, async () => (await requireClient()).call('core.getInfo'));
   ipcMain.handle(Channels.getAvailableBackends, async () => (await requireClient()).call('sandbox.getAvailableBackends'));
-  ipcMain.handle(Channels.call, async (_e, method: unknown, params: unknown) => {
-    if (!isUiMethod(method)) throw new Error(`not a method the window may call: ${String(method)}`);
+  ipcMain.handle(Channels.call, async (e, method: unknown, params: unknown) => {
+    // The exact names in CORE_METHODS; an agent's terminal window reaches only the few its page calls.
+    const terminalWindow = [...terminalWindows.values()].some((w) => !w.isDestroyed() && w.webContents === e.sender);
+    if (!windowMayCall(method, terminalWindow)) throw new Error(`not a method the window may call: ${String(method)}`);
     const args = params && typeof params === 'object' && !Array.isArray(params) ? (params as Record<string, unknown>) : undefined;
+    // A terminal's output goes to the windows that show it: noted here, before the call leaves, so the page misses
+    // nothing printed after the replay it is about to read.
+    const channel = channelOf(args);
+    if (method === TERMINAL_ATTACH && channel) {
+      watchTerminalsOf(e.sender);
+      terminalShown.attach(e.sender.id, channel);
+    } else if (method === TERMINAL_DETACH) {
+      // The core hears of it only when no window shows the channel any more (one connection serves every window).
+      if (!channel || !terminalShown.detach(e.sender.id, channel)) return { ok: true };
+    }
     return (await requireClient()).call(method, args);
   });
   // The traffic lights (macOS) are not drawn over the page; TitleBars leaves them alone.
@@ -381,6 +420,23 @@ app.whenReady().then(async () => {
     const failed = await shell.openPath(r.path);
     if (failed) throw new Error(failed);
   });
+  // One document with the system's default program. The folder comes from the core; the page gives only the path
+  // inside it, which must stay inside (links resolved too). A file that would run is shown in its folder instead.
+  ipcMain.handle(Channels.openDocument, async (_e, teamId: unknown, relative: unknown) => {
+    if (typeof teamId !== 'number' || !Number.isInteger(teamId) || teamId <= 0) throw new Error('bad team id');
+    const r = await (await requireClient()).call<{ path: string }>('docs.folder', { teamId });
+    const full = documentPath(r.path, relative);
+    if (!full) throw new Error('that is not a document of this team');
+    let real: string;
+    try {
+      real = realpathSync(full);
+      if (!inside(realpathSync(r.path), real) || !statSync(real).isFile()) throw new Error('outside');
+    } catch { throw new Error('that is not a document of this team'); }
+    if (runsWhenOpened(real)) { shell.showItemInFolder(real); return 'shown'; }
+    const failed = await shell.openPath(real);
+    if (failed) throw new Error(failed);
+    return 'opened';
+  });
   ipcMain.handle(Channels.pickFolder, async (e) => {
     const owner = BrowserWindow.fromWebContents(e.sender) ?? undefined;
     const result = owner
@@ -413,8 +469,9 @@ app.whenReady().then(async () => {
     const { path: installer } = (await (await requireClient()).call('updates.installer')) as { path: string };
     if (process.platform === 'linux') {
       // Linux: a copy of the install's apply-update.sh replaces the install from the tarball once the app has quit.
-      const plan = linuxUpdatePlan(app.getPath('exe'), installer, os.tmpdir(), dataDir, process.pid);
-      copyFileSync(plan.script, plan.copy);
+      // The copy runs from a new folder only this user can enter, so nobody else can plant or change it.
+      const plan = linuxUpdatePlan(app.getPath('exe'), installer, privateUpdateFolder(os.tmpdir()), dataDir);
+      copyUpdateScript(plan);
       report(`updating: running ${plan.program} ${plan.args.join(' ')}`);
       spawn(plan.program, plan.args, { detached: true, stdio: 'ignore' }).unref();
     } else {
@@ -442,8 +499,9 @@ app.whenReady().then(async () => {
     if (!client) return;
     client.call<Overview>('app.overview').then((o) => {
       running = o.slots.running;
+      runningScripts = o.slots.scripts ?? 0;
       const needs = o.needsYou ?? 0;
-      tray?.update({ running: o.slots.running, queued: o.slots.queued, needsYou: needs });
+      tray?.update({ running: o.slots.running, queued: o.slots.queued, needsYou: needs, scripts: o.slots.scripts ?? 0 });
       // A new question for the person: a system notification when the window is not in front (clicking opens it).
       if (needsYou !== null && needs > needsYou && !(mainWindow?.isFocused() ?? false) && Notification.isSupported()) {
         const n = new Notification({ title: 'Yawble needs you', body: needsYouToast(needs, o.newest) });
@@ -489,7 +547,7 @@ function showMain(): void {
   win.on('close', () => { if (saveTimer) clearTimeout(saveTimer); savePlace(); });
   mainWindow.on('close', (e) => {
     if (quitting || settings.runInBackground || running === 0) return;
-    // Closing the window quits (background running is off) while agents work: ask first.
+    // Closing the window quits (background running is off) while agents or scripts work: ask first.
     e.preventDefault();
     void quitAsked();
   });
@@ -515,7 +573,7 @@ function changeSettings(patch: unknown): void {
   tray?.refresh();
 }
 
-/** Quit from the tray (or by closing the window with background running off): asks first while agents are working. */
+/** Quit from the tray (or by closing the window with background running off): asks first while agents or scripts are working. */
 async function quitAsked(): Promise<void> {
   if (running > 0) {
     const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
@@ -524,7 +582,7 @@ async function quitAsked(): Promise<void> {
       buttons: ['Quit', 'Keep running'],
       defaultId: 1,
       cancelId: 1,
-      message: `${running} agent${running === 1 ? ' is' : 's are'} working`,
+      message: runningWords(running, runningScripts),
       detail: 'Quitting stops them now; their runs are recorded as interrupted.',
     };
     const answer = owner ? await dialog.showMessageBox(owner, options) : await dialog.showMessageBox(options);

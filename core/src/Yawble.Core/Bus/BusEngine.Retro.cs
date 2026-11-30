@@ -126,7 +126,7 @@ public sealed partial class BusEngine
     }
 
     /// <summary>A delivery that is a retro item (the lowest priority: <see cref="EnqueueEligible"/>, <see cref="Admit"/>).</summary>
-    private bool IsRetro(BusStore.PendingRow row) => _store.Find(row.Seq) is { } m && BusStore.RetroOf(m) is not null;
+    private static bool IsRetro(BusStore.PendingRow row) => row.Retro;
 
     private static DateTimeOffset Time(string iso) => DateTimeOffset.Parse(iso, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
 

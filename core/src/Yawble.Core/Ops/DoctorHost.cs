@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Guardrail;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Ops;
 
@@ -14,9 +15,7 @@ public sealed class DoctorHostSystem(
     public string QuickCheck()
     {
         using var c = Storage.Db.Open($"Data Source={Path.Combine(dataDir, "yawble.db")}");
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "PRAGMA quick_check;";
-        return cmd.ExecuteScalar()?.ToString() ?? "no answer";
+        return c.Scalar("PRAGMA quick_check;")?.ToString() ?? "no answer";
     }
 
     public IReadOnlyList<string> AppliedMigrations() => applied();
@@ -111,10 +110,8 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
     private DateTimeOffset Created(long teamId)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT created_at FROM teams WHERE id = $id;";
-        cmd.Parameters.AddWithValue("$id", teamId);
-        return cmd.ExecuteScalar() is string s ? DateTimeOffset.Parse(s, System.Globalization.CultureInfo.InvariantCulture) : _clock.GetUtcNow();
+        var created = c.ScalarString("SELECT created_at FROM teams WHERE id = $id;", ("$id", teamId));
+        return created is null ? _clock.GetUtcNow() : DateTimeOffset.Parse(created, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>Runs still "running" after longer than the watchdog (the global wall-clock timeout, default 2 h, plus slack).</summary>

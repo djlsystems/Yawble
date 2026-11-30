@@ -14,15 +14,34 @@ public sealed record TeamRow(long Id, string Name, string? RepoPath, string Crea
 /// <summary>The UI's reads and edits of teams and members (0002_bus plus 0006_ui).</summary>
 public sealed partial class BusStore
 {
-    public IReadOnlyList<TeamRow> Teams()
+    public IReadOnlyList<TeamRow> Teams() => ReadTeams("");
+
+    /// <summary>One team by id; null when there is none. One row read.</summary>
+    public TeamRow? Team(long id) => ReadTeams("WHERE t.id = $id", ("$id", id)).SingleOrDefault();
+
+    /// <summary>The id of the team of this name that has a member; null when there is none. One row read.</summary>
+    public long? TeamIdOf(string name) =>
+        Scalar<long?>("SELECT t.id FROM teams t WHERE t.name = $n AND EXISTS (SELECT 1 FROM members m WHERE m.team_id = t.id);", ("$n", name));
+
+    private List<TeamRow> ReadTeams(string where, params (string, object?)[] args)
     {
-        using var cmd = Command("SELECT t.id, t.name, s.repo_path, t.created_at, t.paused_at, t.archived_at, s.deliverable_expiry_days FROM teams t LEFT JOIN team_settings s ON s.team_id = t.id ORDER BY t.id;");
+        using var cmd = Command($"SELECT t.id, t.name, s.repo_path, t.created_at, t.paused_at, t.archived_at, s.deliverable_expiry_days FROM teams t LEFT JOIN team_settings s ON s.team_id = t.id {where} ORDER BY t.id;", args);
         using var r = cmd.ExecuteReader();
         var list = new List<TeamRow>();
         while (r.Read())
             list.Add(new TeamRow(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3),
                 r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5), r.IsDBNull(6) ? null : r.GetInt32(6)));
         return list;
+    }
+
+    /// <summary>The members that are a script's (members.kind), every team's.</summary>
+    public IReadOnlySet<long> ScriptMemberIds()
+    {
+        using var cmd = Command("SELECT id FROM members WHERE kind = 'script';");
+        using var r = cmd.ExecuteReader();
+        var set = new HashSet<long>();
+        while (r.Read()) set.Add(r.GetInt64(0));
+        return set;
     }
 
     // ---- team actions (0016) ----
@@ -117,21 +136,20 @@ public sealed partial class BusStore
 
     /// <summary>
     /// Deletes a member with everything that addresses it: subscriptions, cursor, pending deliveries, queue entry,
-    /// runs (cascade), settings and policy. Its messages stay in the log. Its network asks still waiting for the person are
-    /// closed (a later hire with the same name starts with none); returns how many.
+    /// runs (cascade), settings and policy. Its messages stay in the log. Its network and folder asks still waiting for the
+    /// person are closed (a later hire with the same name starts with none); returns how many of each.
     /// </summary>
-    public int DeleteMember(MemberRef member)
+    public (int NetworkAsks, int FolderAsks) DeleteMember(MemberRef member)
     {
         var closed = Integrations.NetworkAskService.CloseForRemovedMember(_connection, _tx, member.Id, member.TeamId, member.Qualified, Now());
-        // Its waiting folder asks close too; the count returned stays the network asks'.
-        Integrations.FolderAskService.CloseForRemovedMember(_connection, _tx, member.Id, Now());
+        var closedFolders = Integrations.FolderAskService.CloseForRemovedMember(_connection, _tx, member.Id, Now());
         Exec("DELETE FROM subscriptions WHERE subscriber = $s;", ("$s", member.Qualified));
         Exec("DELETE FROM cursors WHERE subscriber = $s;", ("$s", member.Qualified));
         Exec("DELETE FROM pending_deliveries WHERE subscriber = $s;", ("$s", member.Qualified));
         Exec("DELETE FROM member_settings WHERE member_id = $id;", ("$id", member.Id));
         Exec("DELETE FROM member_policy WHERE member_id = $id;", ("$id", member.Id));
         Exec("DELETE FROM members WHERE id = $id;", ("$id", member.Id));
-        return closed;
+        return (closed, closedFolders);
     }
 
     /// <summary>
