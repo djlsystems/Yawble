@@ -50,4 +50,24 @@ public class BusToolTextTests
         var wc = McpBusServer.ToolList().Select(n => n!.AsObject()).Single(o => o["name"]!.GetValue<string>() == "deliverable_complete");
         Assert.Contains("tester hand-back is a FAIL unless the person said yes", wc["description"]!.GetValue<string>());
     }
+
+    /// <summary>The app only tries to open a deliverable's pull request after the push: the Manager's words say so and promise none.</summary>
+    [Fact]
+    public void DeclaringSaysTheAppTriesToOpenThePullRequest_AndTheUpdateReportsIt()
+    {
+        var wc = McpBusServer.ToolList().Select(n => n!.AsObject()).Single(o => o["name"]!.GetValue<string>() == "deliverable_complete");
+        Assert.Contains("tries to open its pull request into the base", wc["description"]!.GetValue<string>());
+        Assert.Contains("never promise that a pull request opens after the push", wc["description"]!.GetValue<string>());
+        Assert.Contains("tries to open its pull request into the base; the Concierge's Update reports its address or why none was opened", McpBusServer.DeclaredNext);
+
+        var asm = typeof(McpBusServer).Assembly;
+        foreach (var resource in new[] { "Yawble.Core.Roles.manager.md", "Yawble.Core.Skills.wrap-up.md" })
+        {
+            using var reader = new StreamReader(asm.GetManifestResourceStream(resource)!);
+            var text = reader.ReadToEnd().ReplaceLineEndings(" ").Replace("  ", " ");
+            Assert.Contains("tries to open", text);
+            Assert.Contains("Concierge's Update", text);
+            Assert.DoesNotContain("review a pull request on origin", text);
+        }
+    }
 }

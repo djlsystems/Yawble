@@ -10,13 +10,14 @@ public sealed record WatchHit(string ConversationId, ConciergeMessageRow Message
 /// Keeps the Concierge's promises between turns, with no agent running: it reads the bus for what a person waits on
 /// (a deliverable finished, a decision asked, a run failed, an agent blocked), matches each event against the active
 /// watches (<see cref="WatchRow"/>), and posts each match into its conversation as an update. A deliverable watch ends
-/// when its deliverable is declared complete or expires; any watch ends when it expires. Restart-safe: each watch remembers how far
+/// when the run that declared its deliverable complete ends (with one more update: the pull request per repository the
+/// app left after that run's push), when the app itself declares it, or when it expires; any watch ends when it expires. Restart-safe: each watch remembers how far
 /// it has read (since_seq), so events that arrived while the app was closed are posted at the next start.
 /// </summary>
 public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimeProvider? clock = null)
 {
     public static readonly IReadOnlyCollection<string> Types =
-        [MessageTypes.DeliverableCompleted, MessageTypes.DeliverableExpired, MessageTypes.NeedsDecision, MessageTypes.Failed, MessageTypes.Blocked];
+        [MessageTypes.DeliverableCompleted, MessageTypes.DeliverableExpired, MessageTypes.NeedsDecision, MessageTypes.Failed, MessageTypes.Blocked, MessageTypes.Completed];
 
     public static readonly TimeSpan DefaultLife = TimeSpan.FromHours(48);
     public static readonly TimeSpan MaxLife = TimeSpan.FromDays(7);
@@ -48,20 +49,29 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
 
             var (end, messages) = await bus.MessagesSinceAsync(watches.Min(w => w.SinceSeq), Types, ct);
             var roots = new Dictionary<long, string?>();
+            var threads = new Dictionary<long, IReadOnlyList<Message>>();
             var ended = new HashSet<long>();
             foreach (var m in messages)
             {
                 var team = await TeamOfAsync(m, roots, ct);
                 if (team is null) continue;
                 // One update per conversation per event, even when two of its watches match (a deliverable and its team).
-                foreach (var group in watches
-                             .Where(w => !ended.Contains(w.Id) && m.Seq > w.SinceSeq && Matches(w, m, team))
-                             .GroupBy(w => w.ConversationId))
+                var groups = watches
+                    .Where(w => !ended.Contains(w.Id) && m.Seq > w.SinceSeq && Matches(w, m, team))
+                    .GroupBy(w => w.ConversationId).ToList();
+                if (groups.Count == 0) continue;
+                var declaringEnd = m.Type is MessageTypes.Completed or MessageTypes.Failed && await EndsDeclaringRunAsync(m, threads, ct);
+                foreach (var group in groups)
                 {
-                    if (Describe(m, team) is not { } update) continue;
-                    var id = store.AddUpdate(group.Key, update.Text, team, update.Kind, m.Seq);
-                    hits.Add(new WatchHit(group.Key, store.Message(id)!, group.Any(w => w.FollowUp)));
-                    if (m.Type is MessageTypes.DeliverableCompleted or MessageTypes.DeliverableExpired)
+                    if (Describe(m, team, declaringEnd) is { } update)
+                    {
+                        var id = store.AddUpdate(group.Key, update.Text, team, update.Kind, m.Seq);
+                        hits.Add(new WatchHit(group.Key, store.Message(id)!, group.Any(w => w.FollowUp)));
+                    }
+                    // A deliverable's watch ends when it expires, when the person closed it (no declaring run follows),
+                    // or when the run that declared it complete ended: that run's end carries the pull requests the app
+                    // opened after its push, which the declaration itself comes too early to know.
+                    if (EndsDeliverableWatch(m, declaringEnd))
                         foreach (var w in group.Where(w => w.Deliverable == m.CorrelationId))
                             if (store.EndWatch(w.Id, "done")) ended.Add(w.Id);
                 }
@@ -73,6 +83,33 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Whether this event ends a deliverable's watch: it expired; it was declared by the app itself (no run of its own
+    /// follows); or it is the end of the run that declared it complete.
+    /// </summary>
+    private static bool EndsDeliverableWatch(Message m, bool declaringEnd) => m.Type switch
+    {
+        MessageTypes.DeliverableExpired => true,
+        MessageTypes.DeliverableCompleted => m.Source.IndexOf('/') <= 0,
+        MessageTypes.Completed or MessageTypes.Failed => declaringEnd,
+        _ => false,
+    };
+
+    /// <summary>
+    /// Whether a run's end (agent.completed / agent.failed) is that of the run that declared its deliverable complete:
+    /// the deliverable's thread has a declaration by the same member before it, and no other run end of that member in
+    /// between. Read from the bus, so it holds when the declaration was posted in an earlier poll or before a restart.
+    /// </summary>
+    private async Task<bool> EndsDeclaringRunAsync(Message m, Dictionary<long, IReadOnlyList<Message>> threads, CancellationToken ct)
+    {
+        if (!threads.TryGetValue(m.CorrelationId, out var thread))
+            threads[m.CorrelationId] = thread = await bus.DeliverableThreadAsync(m.CorrelationId, ct);
+        var declared = thread.LastOrDefault(t => t.Type == MessageTypes.DeliverableCompleted && t.Seq < m.Seq);
+        if (declared is null || !string.Equals(declared.Source, m.Source, StringComparison.OrdinalIgnoreCase)) return false;
+        return !thread.Any(t => t.Seq > declared.Seq && t.Seq < m.Seq && t.Type is MessageTypes.Completed or MessageTypes.Failed
+                                && string.Equals(t.Source, m.Source, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool Matches(WatchRow w, Message m, string team) => w.Deliverable is { } wf
@@ -97,11 +134,17 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
     }
 
     /// <summary>What an event means to the person, in one line of markdown, and its kind (done, decision, failed, blocked).</summary>
-    public static (string Kind, string Text)? Describe(Message m, string team)
+    /// <param name="declaringEnd">The event is the end of the run that declared its deliverable complete: it says the
+    /// pull request per repository the app left after that run's push (nothing when there are none).</param>
+    public static (string Kind, string Text)? Describe(Message m, string team, bool declaringEnd = false)
     {
         var who = m.Source.IndexOf('/') is > 0 and var i ? m.Source[(i + 1)..] : null;
         var p = Payload(m);
         var by = who is null ? "" : $" · {who}";
+        var prs = declaringEnd ? PullRequestWords(p) : null;
+        if (prs is not null && m.Type == MessageTypes.Completed) return ("done", $"**{team}**'s deliverable #{m.CorrelationId}: {prs}");
+        if (m.Type == MessageTypes.Completed) return null;
+        if (prs is not null && Describe(m, team) is { } said) return (said.Kind, $"{said.Text.TrimEnd('.')}. {prs}");
         return m.Type switch
         {
             MessageTypes.DeliverableCompleted =>
@@ -123,6 +166,30 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
                            Clip(Str(p, "reason") ?? "no reason given")),
             _ => null,
         };
+    }
+
+    /// <summary>
+    /// The pull requests a declaring run's end carries (payload run.pullRequests, Teams.TeamRepoRunner.PullRequestsDetail),
+    /// one per repository, main first and the others by name: "PR opened: &lt;url&gt;", "PR already open: &lt;url&gt;" or
+    /// "branch pushed, no PR yet: &lt;reason&gt;" (a repository other than main named first), joined by "; ". Null when there are none.
+    /// </summary>
+    internal static string? PullRequestWords(JsonObject? p)
+    {
+        if (p?["run"]?[Teams.TeamRepoRunner.PullRequestsDetail] is not JsonArray rows) return null;
+        var lines = new List<string>();
+        foreach (var row in rows.OfType<JsonObject>())
+        {
+            var repo = Str(row, "repo");
+            var named = repo is null || repo == Teams.TeamRepos.MainRepoName ? "" : repo + ": ";
+            var url = Str(row, "url");
+            lines.Add(named + (Str(row, "state") switch
+            {
+                Teams.DeliverablePullRequest.Opened => "PR opened: " + (url ?? "(the app was given no address)"),
+                Teams.DeliverablePullRequest.Existing => "PR already open: " + (url ?? "(the app was given no address)"),
+                _ => "branch pushed, no PR yet: " + Clip(Str(row, "reason") ?? "no reason recorded"),
+            }));
+        }
+        return lines.Count == 0 ? null : string.Join("; ", lines);
     }
 
     private static JsonObject? Payload(Message m)

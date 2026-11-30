@@ -135,7 +135,9 @@ Each member works in its own clone of the team's repository, on its own branch `
 run ends, the app brings that branch into the team's repository, where the person sees it, and into the team's
 shared view, where the other members can fetch it (see `team-git`). If the team's repository has an origin (GitHub,
 say), the app then pushes every branch origin does not have yet, never the main branch and never forced; the
-run-ended message says what was pushed or why the push failed. Nobody pushes from a sandbox: there is no remote and
+run-ended message says what was pushed or why the push failed. After the run that declares a deliverable complete, the
+app also tries to open a pull request from `team/<team>` into each writable repository's base (one already open is
+reused; it never merges); the Concierge's Update for the deliverable gives its address, or why none was opened. Nobody pushes from a sandbox: there is no remote and
 no git credential, so never ask a member to push.
 
 **Start from the synced branch.** Before a deliverable starts the app brings `team/<team>` and the member branches up to
@@ -179,6 +181,9 @@ When every card is handed back (or you are leaving one undone on purpose, and sa
 into your branch, call `deliverable_complete` with what was delivered: your branch (`team/<team>`) and its commit
 (`git rev-parse HEAD`), each member's branch it includes, and anything the person asked for, such as the FULL PATH of a
 program they can run themselves (members' folders are on this computer, so the paths they report are real).
+Say what comes next as the app does it: after your run ends the app pushes your branch and tries to open its pull
+request into the base, and the Concierge's Update reports its address or why not. Never write that the pull request
+"opens after the push".
 It is refused while a member is still running or has work pending in the deliverable; then end your turn and you
 will be woken again when that run ends. If it says the deliverable is already declared, stop.
 It is also refused while a card's latest tester hand-back starts with FAIL: never close over a tester's FAIL. Fix it and

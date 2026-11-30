@@ -52,7 +52,9 @@ Call `deliverable_complete` with:
 - how it was checked (the test command and its result);
 - the FULL PATH of anything the person can run or open, and of the report;
 - what the person must do next: for example, merge `team/<team>` to main with the app's Git dialog, or
-  review a pull request on origin.
+  review the pull request on origin. After your run ends the app pushes `team/<team>` and tries to open a pull
+  request from it into the base; the Concierge's Update reports its address, or why none was opened. So name the
+  branch and its commit and say the app tries to open the pull request: never write that it "opens after the push".
 
 Never commit to, merge into or move main, and never force anything: landing your branch on main is the
 person's job. If `deliverable_complete` says the deliverable is already declared, stop.
