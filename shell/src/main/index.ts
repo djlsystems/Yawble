@@ -7,7 +7,7 @@ import path from 'node:path';
 import { realpathSync, rmSync, statSync } from 'node:fs';
 import { documentPath, inside, runsWhenOpened } from './open-document';
 import { copyUpdateScript, linuxUpdatePlan, privateUpdateFolder } from './linux-update';
-import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine } from './diagnostic-log';
+import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine, surviveClosedOutput } from './diagnostic-log';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
 import { appFolder } from './app-folder';
 import { Channels, runningWords, type Overview } from '../shared/api';
@@ -36,6 +36,7 @@ const windowStateFile = new WindowStateFile(path.join(dataDir, 'window-state.jso
 // own output goes nowhere, so its console errors and uncaught errors are copied there too.
 const report = diagnosticLog(dataDir);
 captureMainOutput(report);
+surviveClosedOutput();
 report.file(shellStartLine({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform, arch: process.arch, packaged: app.isPackaged, dataDir }));
 let settings: ShellSettings = settingsFile.read();
 let tray: AppTray | null = null;

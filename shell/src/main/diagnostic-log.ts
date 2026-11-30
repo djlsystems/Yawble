@@ -70,6 +70,15 @@ export function captureMainOutput(log: ShellLog, target: Capturable = { console,
   };
 }
 
+/**
+ * Keeps the app running when its own standard output or standard error can no longer be written (the terminal that
+ * started it was closed, the program reading its output ended): such a write fails with EPIPE or EIO, and without a
+ * listener that failure is an uncaught error. What was written there is in the shell log as well.
+ */
+export function surviveClosedOutput(streams: Pick<NodeJS.WriteStream, 'on'>[] = [process.stdout, process.stderr]): void {
+  for (const s of streams) s.on('error', () => { /* nobody is reading */ });
+}
+
 /** The shell log's first line of a launch: which app, on what, with which data folder. */
 export function shellStartLine(i: { version: string; electron?: string; platform: string; arch: string; packaged: boolean; dataDir: string }): string {
   return `shell starting: Yawble ${i.version}${i.packaged ? '' : ' (development)'} on ${i.platform} ${i.arch}, Electron ${i.electron ?? '?'}, data ${i.dataDir}`;
