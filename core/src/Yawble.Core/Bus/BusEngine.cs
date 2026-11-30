@@ -117,6 +117,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _store = store;
         _runner = runner;
         _options = options ?? new BusOptions();
+        _hiring = new HiringRules(_store, CheckCli, () => NameRandom);
         _reads = new BusReadModel(_options, () => Board, memberId => _statusLines.GetValueOrDefault(memberId));
         Screens = new BusScreens(this, _reads, new DeliverablesPageReader(_options, () => Board));
     }
