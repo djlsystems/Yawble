@@ -163,7 +163,8 @@ public static class SignInCatalog
         var dir = h.FromVar("CODEX_HOME") ?? h.Combine(h.Home, ".codex");
         var file = h.Combine(dir, "auth.json");
         return Make([new CliSignInFile(file, SignInAccess.CopyIn, h.Fs.FileExists(file), "Codex's sign-in (auth.json)")],
-            new Dictionary<string, string>(), "codex", "run 'codex' in your own terminal and sign in (codex login)", gatewayHeld: true);
+            new Dictionary<string, string>(), "codex", "run 'codex' in your own terminal and sign in (codex login)", gatewayHeld: true,
+            inside: CodexTerminalCopy);
     }
 
     /// <summary>The Credential Manager targets of GitHub Copilot CLI's own sign-in: one per GitHub account.</summary>
@@ -187,7 +188,7 @@ public static class SignInCatalog
         var target = Store.Targets(CopilotTargetFilter).FirstOrDefault(t => t.EndsWith(CopilotTargetSuffix, StringComparison.OrdinalIgnoreCase));
         return Make([new CliSignInFile(target ?? "https://github.com:<account>" + CopilotTargetSuffix, SignInAccess.HostStore, target is not null,
                 "GitHub Copilot's sign-in (Windows Credential Manager)")],
-            new Dictionary<string, string>(), "copilot", how);
+            new Dictionary<string, string>(), "copilot", how, gatewayHeld: true, renews: false);
     }
 
     /// <summary>Copilot CLI's own token from the OS credential store, read now (the gateway, per request); null when none.</summary>
@@ -219,20 +220,27 @@ public static class SignInCatalog
             new Dictionary<string, string>(), "antigravity", "run 'agy' in your own terminal and sign in");
     }
 
-    /// <param name="gatewayHeld">The gateway holds this sign-in (Claude, Grok, Codex): agents never see it.</param>
-    private static CliSignIn Make(IReadOnlyList<CliSignInFile> files, IReadOnlyDictionary<string, string> env, string cli, string how, bool gatewayHeld = false)
+    /// <summary>Said on Codex's card: the one kind of Codex run that has the sign-in itself inside its sandbox.</summary>
+    public const string CodexTerminalCopy =
+        " A terminal session is different: it gets a copy of this sign-in in the agent's own folder, where the agent can read it.";
+
+    /// <param name="gatewayHeld">The gateway holds this sign-in (Claude, Grok, Codex, GitHub Copilot): agents never see it.</param>
+    /// <param name="inside">Added to the gateway-held text: the runs of this CLI that do get the sign-in itself.</param>
+    /// <param name="renews">Whether the text says the person's own CLI renews the sign-in (left out for GitHub Copilot).</param>
+    internal static CliSignIn Make(IReadOnlyList<CliSignInFile> files, IReadOnlyDictionary<string, string> env, string cli, string how, bool gatewayHeld = false,
+        string inside = "", bool renews = true)
     {
         var missing = files.Where(f => !f.Present).ToList();
         if (missing.Count == 0 && gatewayHeld)
             return new CliSignIn(SignInStatus.SignedIn, $"Signed in on this computer ({string.Join(", ", files.Select(f => f.Path))}). Agents use this sign-in "
-                + $"through the app's gateway, which adds it to each model request: agents never see it, and your own {cli} renews it.", files, env);
+                + $"through the app's gateway, which adds it to each model request: agents never see it" + (renews ? $", and your own {cli} renews it." : ".") + inside, files, env);
         return missing.Count == 0
             ? new CliSignIn(SignInStatus.SignedIn, $"Signed in on this computer ({string.Join(", ", files.Select(f => f.Path))}). Agents use this sign-in, "
                 + string.Join(", ", files.Select(f => f.Access switch
                 {
                     SignInAccess.ReadOnly => "read-only",
                     SignInAccess.CopyIn => "as a copy for each run (a refreshed sign-in is copied back)",
-                    SignInAccess.HostStore => "read by the app at each launch and given to that run only",
+                    SignInAccess.HostStore => "which the app reads at each launch and writes into the agent's own folder, where the agent can read it",
                     _ => "read-write",
                 })) + ".", files, env)
             : new CliSignIn(SignInStatus.NotSignedIn, $"Not signed in: {string.Join(", ", missing.Select(f => f.Path))} is missing. To sign in, {how}, then reopen this dialog.", files, env);

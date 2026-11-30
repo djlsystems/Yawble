@@ -2,7 +2,6 @@
 // never shows the other theme first.
 import './theme';
 import { createApp } from 'vue';
-import '@xterm/xterm/css/xterm.css';
 import './styles.css';
 import './terminal-theme.css';
 import App from './App.vue';

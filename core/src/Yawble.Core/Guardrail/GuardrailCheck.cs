@@ -12,6 +12,7 @@ using Yawble.Core.Gateway;
 using Yawble.Core.Launch;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Policy;
+using Yawble.Core.Storage;
 using PolicyMember = Yawble.Core.Policy.MemberRef;
 
 namespace Yawble.Core.Guardrail;
@@ -761,13 +762,7 @@ public sealed class GuardrailCheck(SandboxLauncher launcher, string connectionSt
     private List<GuardrailMember> LoadMembers()
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT m.id, t.name, m.name, m.cli FROM members m JOIN teams t ON t.id = m.team_id ORDER BY m.id;";
-        using var r = cmd.ExecuteReader();
-        var list = new List<GuardrailMember>();
-        while (r.Read())
-            list.Add(new GuardrailMember(r.GetInt64(0), r.GetString(1), r.GetString(2), Agents.Profiles.AgentResolvers.Resolve(Agents.Profiles.AgentProfileStore.ForReading(connectionString), r.GetString(3)).Cli));
-        return list;
+        return c.Query("SELECT m.id, t.name, m.name, m.cli FROM members m JOIN teams t ON t.id = m.team_id ORDER BY m.id;", r => new GuardrailMember(r.GetInt64(0), r.GetString(1), r.GetString(2), Agents.Profiles.AgentResolvers.Resolve(Agents.Profiles.AgentProfileStore.ForReading(connectionString), r.GetString(3)).Cli));
     }
 }
 

@@ -55,7 +55,7 @@ const leaseTitle = computed(() => {
       <span class="status" data-test="card-status" :data-stopped="look.stopped || undefined">{{ look.label }}</span>
       <span v-if="card.lease" class="badge lease" :class="card.lease.state === 'waiting' ? 'queued' : 'held'" :title="leaseTitle" data-test="card-lease">{{ leaseLabel }}</span>
       <span v-if="card.awaitingManager" class="badge waiting" title="You changed this card; the Manager has not acted on it yet">awaiting Manager</span>
-      <span v-if="card.trailCount" class="muted small">{{ card.trailCount }} update{{ card.trailCount === 1 ? '' : 's' }}</span>
+      <span v-if="card.trailCount" class="muted small updates" :title="`${card.trailCount} update${card.trailCount === 1 ? '' : 's'}`">{{ card.trailCount }} update{{ card.trailCount === 1 ? '' : 's' }}</span>
       <OverallTime v-if="time" class="time" :time="time" :target="{ kind: 'card', id: card.id, title: card.title, team: card.team }" />
     </div>
   </button>
@@ -76,7 +76,10 @@ const leaseTitle = computed(() => {
 .item { font: 600 11px ui-monospace, Consolas, monospace; color: var(--accent); }
 .title { font-weight: 600; font-size: 13.5px; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .meta { font-size: 12px; color: var(--ink-soft); }
-.foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* One line where it fits: the count of updates gives way first (it is cut with an ellipsis; its tip says it whole),
+   so the time stays on the status's line whatever the system's font. Badges still wrap on a narrow card. */
+.foot { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.foot .updates { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The overall time stays one line, at the row's end. */
 .foot .time { margin-left: auto; flex: none; }
 .status { font-size: 11.5px; font-weight: 700; color: var(--status); }

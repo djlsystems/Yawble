@@ -191,7 +191,7 @@ const groupCount = (n: DiscoverNode) => leavesUnder(n.path).length;
 
 async function load() {
   try {
-    const d = await api.call<DiscoverChecklistData>('integrations.checklist', { kind: kind.value, name: props.cli, teamId: scope.value });
+    const d = await api.call('integrations.checklist', { kind: kind.value, name: props.cli, teamId: scope.value });
     data.value = d;
     // first discover: undecided rows start on what the app suggests, so Save writes them, in the default list ("Every team") only:
     // a team's override is never pre-filled. Later new rows stay undecided until touched.
@@ -218,7 +218,7 @@ async function load() {
 let watched = false; // a walk was seen running: its end is told to the dialog (which re-reads the sign-in status)
 async function poll() {
   try {
-    job.value = await api.call<DiscoverJobData>('integrations.discoverStatus', { kind: kind.value, name: props.cli });
+    job.value = await api.call('integrations.discoverStatus', { kind: kind.value, name: props.cli });
   } catch (e) { error.value = errorText(e); return; }
   if (disposed) return;
   if (job.value?.state === 'running') { watched = true; timer = setTimeout(poll, 700); return; }
@@ -243,7 +243,7 @@ async function start() {
   error.value = null;
   starting.value = true;
   try {
-    job.value = await api.call<DiscoverJobData>('integrations.discover', { kind: kind.value, name: props.cli });
+    job.value = await api.call('integrations.discover', { kind: kind.value, name: props.cli });
     watched = true; // this walk's end is told even if it ends before the first poll
     starting.value = false; // from here the walk's own progress line shows it
     await poll();
@@ -262,7 +262,7 @@ async function save(): Promise<boolean> {
   error.value = null;
   try {
     const choices = [...choice.value].filter(([p]) => { const n = byPath.value.get(p); return n !== undefined && !isLocked(n); }).map(([path, state]) => ({ path, state }));
-    const r = await api.call<{ allowed: number; asked: number; denied: number; removed: number }>('integrations.saveChecklist', { kind: kind.value, name: props.cli, teamId: scope.value, choices });
+    const r = await api.call('integrations.saveChecklist', { kind: kind.value, name: props.cli, teamId: scope.value, choices });
     saved.value = `${r.allowed + r.asked + r.denied} rules saved for ${scopeName.value}`;
     await load();
     return true;

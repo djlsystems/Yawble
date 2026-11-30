@@ -51,6 +51,19 @@ public sealed class ConciergeService
     private readonly TimeSpan _followUpAfter;
     /// <summary>Conversations whose updates asked for a review turn, and when it may start (updates settle first).</summary>
     private readonly ConcurrentDictionary<string, DateTimeOffset> _followUps = new();
+    /// <summary>Conversations whose next review turn follows a program's result: it may ask for the next program.</summary>
+    private readonly ConcurrentDictionary<string, byte> _carryOn = new();
+    /// <summary>How many turns in a row each conversation carried on since the person last wrote there.</summary>
+    private readonly ConcurrentDictionary<string, int> _carriedOn = new();
+    /// <summary>
+    /// The chats where something cost time since their last retrospective (a program failed or could not run, an
+    /// approved action failed or its list moved on), and whether the newest result there was a success.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, bool> _eventful = new();
+    /// <summary>The chats whose plan came to its end after something cost time: their next turn without a message is the retrospective.</summary>
+    private readonly ConcurrentDictionary<string, byte> _retroDue = new();
+    /// <summary>After this many turns in a row without a message from the person, a result is only posted: the person writes to go on.</summary>
+    public const int MaxCarryOnTurns = 8;
     /// <summary>Whether each conversation's latest message from the person came through the Cloud Link: its review turns keep that scope.</summary>
     private readonly ConcurrentDictionary<string, bool> _remote = new();
 
@@ -99,27 +112,29 @@ public sealed class ConciergeService
     /// <summary>The conversation's sandbox member: its own folder under the "_concierge" team.</summary>
     public static string MemberOf(string conversationId) => "c-" + conversationId[..Math.Min(12, conversationId.Length)];
 
-    public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct) => method switch
+    public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct) => HandleAsync(method, p, ct);
+
+    private async Task<JsonNode?> HandleAsync(string method, RpcArgs p, CancellationToken ct) => method switch
     {
         "concierge.list" => new JsonArray(await Task.WhenAll(_store.List().Select(c => SummaryAsync(c, ct)))),
         "concierge.get" => await GetAsync(Id(p), ct),
         "concierge.send" => await SendAsync(p, ct),
         "concierge.stop" => new JsonObject { ["stopped"] = Stop(Id(p)) },
-        "concierge.rename" => await RenameAsync(Id(p), Str(p, "title"), ct),
+        "concierge.rename" => await RenameAsync(Id(p), p.Filled("title"), ct),
         "concierge.delete" => new JsonObject { ["deleted"] = Delete(Id(p)) },
         "concierge.setTeam" => await SetTeamAsync(Id(p), TeamId(p), ct),
         "concierge.read" => Read(Id(p)),
         "concierge.unwatch" => new JsonObject { ["stopped"] = EndWatch(Id(p), WatchId(p)) },
-        "concierge.setWatch" => SetWatch(Id(p), WatchId(p), p?["followUp"] is JsonValue f && f.TryGetValue<bool>(out var b) && b),
+        "concierge.setWatch" => SetWatch(Id(p), WatchId(p), p.Flag("followUp")),
         // Settings > Concierge: the default agent for new conversations (null = the first available on this computer).
         "concierge.defaults" => new JsonObject { ["defaultAgent"] = await _bus.ConciergeDefaultAgentAsync(ct) },
         "concierge.setDefaults" => new JsonObject { ["defaultAgent"] = await SetDefaultAgentAsync(p, ct) },
         _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
     };
 
-    private async Task<string?> SetDefaultAgentAsync(JsonObject? p, CancellationToken ct)
+    private async Task<string?> SetDefaultAgentAsync(RpcArgs p, CancellationToken ct)
     {
-        var agent = p?["defaultAgent"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var agent = p.OptStr("defaultAgent");
         if (!string.IsNullOrWhiteSpace(agent) && AgentResolver.Canonical(agent) is null)
             throw new RpcException("bad_cli", $"no agent named '{agent}'");
         try { return await _bus.SetConciergeDefaultAgentAsync(agent is null ? null : AgentResolver.Canonical(agent) ?? agent, ct); }
@@ -251,23 +266,23 @@ public sealed class ConciergeService
 
     // ---------------------------------------------------------------- a turn
 
-    private async Task<JsonNode?> SendAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> SendAsync(RpcArgs p, CancellationToken ct)
     {
-        var images = Ui.Attachments.Read(p);
-        var text = (OptStr(p, "text") ?? "").Trim();
+        var images = Ui.Attachments.Read(p.Object);
+        var text = (p.OptFilled("text") ?? "").Trim();
         if (text.Length == 0 && images.Count > 0) text = images.Count == 1 ? "Look at this image." : "Look at these images.";
         if (text.Length == 0) throw new RpcException("empty", "write a message");
-        var cli = OptStr(p, "cli");
+        var cli = p.OptFilled("cli");
         if (cli is not null)
         {
             cli = AgentResolver.Canonical(cli) ?? throw new RpcException("bad_params", $"no agent named '{cli}'");
         }
-        var id = OptStr(p, "id");
+        var id = p.OptFilled("id");
         ConversationRow conversation;
         if (id is null)
         {
             id = Guid.NewGuid().ToString("N");
-            conversation = _store.Create(id, ConciergePrompt.Title(text), cli ?? await DefaultAgentAsync(ct), p?.ContainsKey("teamId") == true ? TeamId(p) : null);
+            conversation = _store.Create(id, ConciergePrompt.Title(text), cli ?? await DefaultAgentAsync(ct), p.Object?.ContainsKey("teamId") == true ? TeamId(p) : null);
             // Its first agent, as a new member's is (from nothing).
             _bus.AgentChanges?.RecordSubjectChange(Agents.Profiles.AgentChangeLog.KindConciergeAgent, Agents.Profiles.AgentChangeLog.ConciergeSubject(id),
                 new Agents.Profiles.AgentSetting("", ""), new Agents.Profiles.AgentSetting(conversation.Cli, ""), Agents.Profiles.AgentChangeLog.HowSettings);
@@ -284,7 +299,7 @@ public sealed class ConciergeService
                     new Agents.Profiles.AgentSetting(conversation.Cli, ""), new Agents.Profiles.AgentSetting(cli, ""),
                     Provenance.Actor.Current?.Via == Provenance.Actor.Concierge ? Agents.Profiles.AgentChangeLog.HowConciergeTool : Agents.Profiles.AgentChangeLog.HowSettings);
             }
-            if (p?.ContainsKey("teamId") == true) _store.SetTeam(id, TeamId(p));
+            if (p.Object?.ContainsKey("teamId") == true) _store.SetTeam(id, TeamId(p));
             conversation = _store.Get(id)!;
         }
         if (images.Count > 0)
@@ -310,11 +325,17 @@ public sealed class ConciergeService
         try
         {
             _followUps.TryRemove(id, out _);
+            var carriesOn = _carryOn.TryRemove(id, out _) && text is null;
             if (text is not null)
             {
                 _store.AddMessage(id, "user", text);
                 _store.MarkRead(id);
+                _carriedOn.TryRemove(id, out _);
+                // The person goes on with the plan: its retrospective waits for its end (what cost time is still remembered).
+                if (_retroDue.TryRemove(id, out _)) _eventful[id] = true;
             }
+            // A plan's end after something cost time: this turn looks back on it (a result that arrived meanwhile comes first).
+            var retro = text is null && !carriesOn && _retroDue.TryRemove(id, out _);
             var focus = await TeamNameAsync(conversation.TeamId, ct);
             // Who started this turn decides what its tools may do: only a message from the app's window on this computer is
             // local; anything else (the Cloud Link, or a caller not known) keeps to what a remote viewer may do, and so do
@@ -323,12 +344,18 @@ public sealed class ConciergeService
             var byPerson = text is not null;
             var remote = byPerson ? Provenance.Actor.Current?.Via != Provenance.Actor.App : _remote.GetValueOrDefault(id, true);
             if (byPerson) _remote[id] = remote;
-            var scope = new ConciergeTurn(id, byPerson, remote);
+            // A turn after a program's result carries on with what the person asked for at this computer: it may ask for
+            // the next program. Over the Cloud Link, and past MaxCarryOnTurns in a row, it only reviews.
+            carriesOn = carriesOn && !remote && _carriedOn.AddOrUpdate(id, 1, (_, n) => n + 1) <= MaxCarryOnTurns;
+            var scope = new ConciergeTurn(id, byPerson, remote, carriesOn);
             var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
+            var lessons = new Skills.SkillCatalog(_store.ConnectionString).ConciergeRetrosNow();
+            tools.LessonsSeen = lessons.Version;
             var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, _store.Notes(), _store.Messages(id), _clock.GetLocalNow(),
-                review: text is null, pending: Actions?.PendingIn(id));
+                review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn,
+                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro);
             Publish(TurnJson(turn, "running", null));
-            _ = Task.Run(() => RunTurnAsync(turn, prompt, tools));
+            _ = Task.Run(() => RunTurnAsync(turn, prompt, tools, carriesOn));
         }
         catch
         {
@@ -402,7 +429,78 @@ public sealed class ConciergeService
     /// A host task's result, for a run the Concierge or a companion client asked for: posted as an Update in the chat it was
     /// asked from (the same path as a watched deliverable's), or, for a companion client, nowhere (it checks host_task_status).
     /// False when the run was an agent's: the caller wakes the agent instead. One Update at the end, none while it runs.
+    /// The Concierge then gets a turn in that chat to say what the result means and carry on with what the person asked
+    /// for (<see cref="ConciergeTurn.CarriesOn"/>); an answer of "Don't allow" is only posted.
     /// </summary>
+    /// <summary>
+    /// The requests for the person's click that this service's chats make: an approved one runs here, in its chat, and its
+    /// outcome is posted there.
+    /// </summary>
+    public ConciergeApprovals? Approvals { get; private set; }
+
+    /// <summary>Takes the requests: the actions make them, an approval runs through <see cref="RunApprovedAsync"/>, the end is posted in the chat.</summary>
+    public void Attach(ConciergeApprovals approvals)
+    {
+        Approvals = approvals;
+        if (Actions is { } actions) actions.Approvals = approvals;
+        approvals.Run = RunApprovedAsync;
+        approvals.Finished = PostApprovalUpdate;
+    }
+
+    /// <summary>
+    /// The call the person approved in the window, run as their own: the same tools as a turn of that chat which they
+    /// started at this computer, allowed exactly the approved tool for the list they were shown.
+    /// </summary>
+    private async Task<(string Text, bool IsError)> RunApprovedAsync(ConciergeApprovals.Entry entry, string approver, CancellationToken ct)
+    {
+        if (_store.Get(entry.ConversationId) is not { } conversation) return ("the chat that asked for this was deleted; nothing was done", true);
+        var focus = await TeamNameAsync(conversation.TeamId, ct);
+        var scope = new ConciergeTurn(entry.ConversationId, byPerson: true, remote: false) { Approved = (entry.Tool, entry.Key) };
+        var tools = new ConciergeTools(_bus, _store, _ui, () => focus, entry.ConversationId, _clock, Actions?.ForTurn(scope), remote: false, scope);
+        return await tools.CallToolAsync(entry.Tool, entry.Args.DeepClone().AsObject(), ct);
+    }
+
+    /// <summary>
+    /// How a request for approval ended, as an Update in the chat that asked. The Concierge then gets a turn there to say
+    /// what it means and carry on with what the person asked for; an answer of "Don't approve", and a list that moved on
+    /// (a new request waits), are only posted.
+    /// </summary>
+    private void PostApprovalUpdate(ConciergeApprovals.Entry entry)
+    {
+        var conversationId = entry.ConversationId;
+        if (_store.Get(conversationId) is null) return; // the chat was deleted meanwhile: nobody to tell
+        var (kind, text) = ApprovalUpdate(entry);
+        var id = _store.AddUpdate(conversationId, text, entry.Team ?? "", kind, null);
+        _events.Publish(UpdateEvent, new JsonObject
+        {
+            ["conversationId"] = conversationId,
+            ["message"] = MessageJson(_store.Message(id)!),
+            ["unread"] = _store.Get(conversationId)?.Unread ?? 0,
+        });
+        if (entry.State is ConciergeApprovals.State.Failed or ConciergeApprovals.State.Changed) _eventful[conversationId] = false;
+        else if (entry.State == ConciergeApprovals.State.Done && _eventful.ContainsKey(conversationId)) _eventful[conversationId] = true;
+        if (entry.State is ConciergeApprovals.State.Done or ConciergeApprovals.State.Failed)
+        {
+            _carryOn[conversationId] = 0;
+            _followUps[conversationId] = _clock.GetUtcNow() + _followUpAfter;
+        }
+    }
+
+    /// <summary>The Update's kind and text for a request that ended.</summary>
+    public static (string Kind, string Text) ApprovalUpdate(ConciergeApprovals.Entry entry)
+    {
+        var head = entry.Team is { Length: > 0 } team ? $"**{team}** · {entry.Tool}" : entry.Tool;
+        var result = (entry.Result ?? "").Trim();
+        if (result.Length > 4000) result = result[..4000] + " …(clipped)";
+        return entry.State switch
+        {
+            ConciergeApprovals.State.Done => ("done", $"{head}: approved by the person in the app, and done\n\n```\n{result}\n```"),
+            ConciergeApprovals.State.Failed => ("failed", $"{head}: approved by the person in the app, and it failed\n\n```\n{result}\n```"),
+            ConciergeApprovals.State.Denied => ("blocked", $"{head}: the person chose Don't approve; nothing was done"),
+            _ => ("blocked", $"{head}: {result}"),
+        };
+    }
+
     public bool TryPostTaskUpdate(Tasks.TaskWake wake, string team)
     {
         if (ConciergeHostTasks.IsCompanion(wake.Member)) return true;
@@ -416,6 +514,14 @@ public sealed class ConciergeService
             ["message"] = MessageJson(_store.Message(id)!),
             ["unread"] = _store.Get(conversationId)?.Unread ?? 0,
         });
+        // A result that is not a success cost time; a success after one is where a plan may end (the newest result decides).
+        if (kind != "done") _eventful[conversationId] = false;
+        else if (_eventful.ContainsKey(conversationId)) _eventful[conversationId] = true;
+        if (!wake.Declined)
+        {
+            _carryOn[conversationId] = 0;
+            _followUps[conversationId] = _clock.GetUtcNow() + _followUpAfter;
+        }
         return true;
     }
 
@@ -454,10 +560,17 @@ public sealed class ConciergeService
         return WatchJson(_store.Watch(watchId)!);
     }
 
-    private static long WatchId(JsonObject? p) =>
-        p?["watchId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : throw new RpcException("bad_params", "watchId is required");
+    private static long WatchId(RpcArgs p) =>
+        p["watchId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : throw new RpcException("bad_params", "watchId is required");
 
-    private async Task RunTurnAsync(Turn turn, string prompt, ConciergeTools tools)
+    /// <summary>
+    /// Whether a turn that carried on was the end of a plan worth looking back on: it asked for no further program, the
+    /// newest result was a success, and something cost time on the way. Asked once: what cost time is then forgotten.
+    /// </summary>
+    private bool PlanEndedEventfully(string conversationId, ConciergeTools tools) =>
+        !tools.AskedForProgram && _eventful.TryGetValue(conversationId, out var endedWell) && endedWell && _eventful.TryRemove(conversationId, out _);
+
+    private async Task RunTurnAsync(Turn turn, string prompt, ConciergeTools tools, bool carriesOn = false)
     {
         var agent = AgentResolver.Resolve(turn.Cli);
         var member = new LaunchMember(0, Team, MemberOf(turn.ConversationId), agent.Cli, Agent: agent.RecordedAgent, Custom: agent.Argv, AgentModel: agent.Custom ? agent.DefaultModel : null);
@@ -493,6 +606,11 @@ public sealed class ConciergeService
         {
             _turns.TryRemove(turn.ConversationId, out _);
             Publish(TurnJson(turn, state, error, text));
+        }
+        if (carriesOn && state != "stopped" && PlanEndedEventfully(turn.ConversationId, tools))
+        {
+            _retroDue[turn.ConversationId] = 0;
+            _followUps[turn.ConversationId] = _clock.GetUtcNow() + _followUpAfter;
         }
     }
 
@@ -555,18 +673,17 @@ public sealed class ConciergeService
     {
         if (_turns.ContainsKey(id)) throw new RpcException("busy", "stop the Concierge's answer in this chat first");
         _followUps.TryRemove(id, out _);
+        _carryOn.TryRemove(id, out _);
+        _carriedOn.TryRemove(id, out _);
+        _eventful.TryRemove(id, out _);
+        _retroDue.TryRemove(id, out _);
+        Approvals?.Forget(id);
         _remote.TryRemove(id, out _);
         return _store.Delete(id);
     }
 
-    private static string Id(JsonObject? p) => Str(p, "id");
+    private static string Id(RpcArgs p) => p.Filled("id");
 
-    private static long? TeamId(JsonObject? p) =>
-        p?["teamId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
-
-    private static string Str(JsonObject? p, string name) =>
-        OptStr(p, name) ?? throw new RpcException("bad_params", $"{name} is required");
-
-    private static string? OptStr(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
+    private static long? TeamId(RpcArgs p) =>
+        p["teamId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
 }

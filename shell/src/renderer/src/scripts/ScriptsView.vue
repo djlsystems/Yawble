@@ -54,7 +54,7 @@ const scripts = ref<ScriptSummary[] | null>(null);
 const error = ref<string | null>(null);
 
 async function loadList() {
-  try { scripts.value = await api.call<ScriptSummary[]>('scripts.list', {}); error.value = null; }
+  try { scripts.value = await (api.call('scripts.list', {}) as Promise<ScriptSummary[]>); error.value = null; }
   catch (e) { error.value = errorText(e); }
 }
 
@@ -67,12 +67,12 @@ const DESCRIBE = 'describe';
 const starters = ref<ScriptStarter[]>([]);
 /** The app's integrations, for script.json's form to pick from (read when the page opens; an older core gives none). */
 const integrationNames = ref<{ name: string; kind: string }[]>([]);
-void api.call<{ name: string; kind: string }[]>('scripts.integrations', {}).then((list) => { integrationNames.value = list ?? []; }, () => { /* the form shows what the script lists */ });
+void api.call('scripts.integrations', {}).then((list) => { integrationNames.value = list ?? []; }, () => { /* the form shows what the script lists */ });
 const creating = ref<{ teamId: number | null; name: string; description: string; starter: string; describe: string } | null>(null);
 function startCreate() {
   importing.value = null;
   creating.value = { teamId: props.teams[0]?.id ?? null, name: '', description: '', starter: BLANK, describe: '' };
-  if (!starters.value.length) void api.call<ScriptStarter[]>('scripts.starters', {}).then((list) => { starters.value = list ?? []; }, () => { /* a blank script only */ });
+  if (!starters.value.length) void (api.call('scripts.starters', {}) as Promise<ScriptStarter[]>).then((list) => { starters.value = list ?? []; }, () => { /* a blank script only */ });
 }
 const create = () => busy.run('create', async () => {
   const c = creating.value;
@@ -80,10 +80,10 @@ const create = () => busy.run('create', async () => {
   const described = c.starter === DESCRIBE ? c.describe.trim() : '';
   if (c.starter === DESCRIBE && !described) return;
   try {
-    const made = await api.call<ScriptSummary>('scripts.create', {
+    const made = await (api.call('scripts.create', {
       // No team: the script is Unassigned until it is enabled on one.
       ...(c.teamId != null ? { teamId: c.teamId } : {}), name: c.name.trim(), description: c.description.trim(), ...(c.starter !== BLANK && c.starter !== DESCRIBE ? { starter: c.starter } : {}),
-    });
+    }) as Promise<ScriptSummary>);
     creating.value = null;
     await loadList();
     await openScript(made.id, c.teamId ?? undefined);
@@ -106,7 +106,7 @@ async function importFile(e: Event) {
   if (!picked || !importing.value) return;
   await busy.run('import', async () => {
     try {
-      const made = await api.call<ScriptSummary>('scripts.import', { ...(teamId != null ? { teamId } : {}), file: await picked.text() });
+      const made = await (api.call('scripts.import', { ...(teamId != null ? { teamId } : {}), file: await picked.text() }) as Promise<ScriptSummary>);
       importing.value = null;
       await loadList();
       await openScript(made.id);
@@ -124,9 +124,9 @@ const runTeam = computed(() => open.value?.teams.find((t) => t.teamId === runAs.
 
 /** Reads a script with the use of the team it is run as (the one asked for, else the one kept for it, else its first team). */
 async function readScript(id: number, wanted?: number | null): Promise<ScriptDetail> {
-  let s = await api.call<ScriptDetail>('scripts.get', { id });
+  let s = await (api.call('scripts.get', { id }) as Promise<ScriptDetail>);
   const team = runAsOf(s, wanted ?? (open.value?.id === id ? runAs.value : null));
-  if (team != null && s.use?.teamId !== team) s = await api.call<ScriptDetail>('scripts.get', { id, teamId: team });
+  if (team != null && s.use?.teamId !== team) s = await (api.call('scripts.get', { id, teamId: team }) as Promise<ScriptDetail>);
   runAs.value = team;
   return s;
 }
@@ -242,11 +242,11 @@ const OPEN_KEY = 'yawble.scriptOpen';
 function keepOpen(id: number | null) { try { if (id == null) localStorage.removeItem(OPEN_KEY); else localStorage.setItem(OPEN_KEY, String(id)); } catch { /* not kept */ } }
 /** Coming to the page with nothing asked for: back into the script left with unsaved changes; otherwise the list. */
 async function reopenUnsaved() {
-  let id = 0;
+  let id: number;
   try { id = Number(localStorage.getItem(OPEN_KEY)); } catch { return; }
   if (!Number.isInteger(id) || id <= 0 || open.value || scriptRequest.value) return;
   try {
-    const s = await api.call<ScriptDetail>('scripts.get', { id });
+    const s = await (api.call('scripts.get', { id }) as Promise<ScriptDetail>);
     if (!s.unsaved) { keepOpen(null); return; }
     if (!open.value && !scriptRequest.value) await openScript(id);
   } catch { keepOpen(null); }
@@ -289,7 +289,7 @@ async function pick(path: string | null, line?: number) {
   await flushWrite();
   if (!path || !open.value) { clearFile(); return; }
   try {
-    const r = await api.call<{ text: string; hash?: string }>('scripts.read', { id: open.value.id, path });
+    const r = await api.call('scripts.read', { id: open.value.id, path });
     file.value = path; text.value = r.text; loadedText.value = r.text; baseHash.value = r.hash ?? null; conflict.value = null; loadSeq.value++;
     if (line && path === MANIFEST_FILE) asText.value = true; // a line is a line of its text
     pane.value = 'editor';
@@ -315,7 +315,7 @@ async function flushWrite() {
   const written = text.value;
   writing = (async () => {
     try {
-      const r = await api.call<{ hash?: string } | null>('scripts.write', { id: script.id, path, text: written, ...(baseHash.value != null ? { baseHash: baseHash.value } : {}) });
+      const r = await api.call('scripts.write', { id: script.id, path, text: written, ...(baseHash.value != null ? { baseHash: baseHash.value } : {}) });
       if (open.value === script && file.value === path) { loadedText.value = written; baseHash.value = r?.hash ?? null; }
       script.unsaved = true;
     } catch (e) {
@@ -344,7 +344,7 @@ const overwriteFile = () => busy.run('conflict', async () => {
   error.value = null;
   const written = text.value;
   try {
-    const r = await api.call<{ hash?: string } | null>('scripts.write', { id: script.id, path: c.path, text: written });
+    const r = await api.call('scripts.write', { id: script.id, path: c.path, text: written });
     if (open.value !== script || file.value !== c.path) return;
     loadedText.value = written; baseHash.value = r?.hash ?? null; conflict.value = null; script.unsaved = true;
     if (c.gone) await refreshOpen();
@@ -380,7 +380,7 @@ async function checkOpenFile() {
   if (!path || open.value?.id !== script.id || conflict.value) return;
   if (said === undefined || (said !== null && said === baseHash.value)) return;
   let now: { text: string; hash?: string } | null;
-  try { now = await api.call<{ text: string; hash?: string }>('scripts.read', { id: script.id, path }); }
+  try { now = await api.call('scripts.read', { id: script.id, path }); }
   catch { now = null; } // it is not there any more
   while (writing) await writing;
   if (open.value?.id !== script.id || file.value !== path || conflict.value) return;
@@ -474,8 +474,8 @@ const save = (disableBroken = false) => busy.run('save', async () => {
   note.value = null;
   try {
     await flushWrite();
-    const r = await api.call<{ saved: boolean; problems?: ScriptProblem[]; breaks?: ScriptBreak[]; disabled?: string[] }>('scripts.save',
-      { id: open.value.id, ...(disableBroken ? { disableBroken: true } : {}) });
+    const r = await (api.call('scripts.save',
+      { id: open.value.id, ...(disableBroken ? { disableBroken: true } : {}) }) as Promise<{ saved: boolean; problems?: ScriptProblem[]; breaks?: ScriptBreak[]; disabled?: string[] }>);
     problems.value = r.saved ? [] : (r.problems ?? []);
     if (!r.saved && !r.problems?.length && r.breaks?.length) {
       breaks.value = r.breaks;
@@ -537,8 +537,8 @@ const duplicate = () => busy.run('duplicate', async () => {
   if (!s || !name) return;
   try {
     const team = props.teams.find((t) => t.id === dup.value.teamId);
-    const r = await api.call<{ script: ScriptSummary; saved: boolean; problems: ScriptProblem[] }>('scripts.duplicate',
-      { id: s.id, name, ...(team ? { teamId: team.id } : {}) });
+    const r = await (api.call('scripts.duplicate',
+      { id: s.id, name, ...(team ? { teamId: team.id } : {}) }) as Promise<{ script: ScriptSummary; saved: boolean; problems: ScriptProblem[] }>);
     dialog.value = null;
     await openScript(r.script.id, team?.id);
     note.value = (team ? `This is the duplicate, enabled on ${team.name}.` : 'This is the duplicate. No team uses it yet.') + ' Nothing links it to the script it was made from.'
@@ -573,7 +573,7 @@ const exportScript = () => busy.run('export', async () => {
   menuOpen.value = false;
   if (!s) return;
   try {
-    const r = await api.call<ScriptFile & { fileName: string; skipped?: string[] }>('scripts.export', { id: s.id });
+    const r = await (api.call('scripts.export', { id: s.id }) as Promise<ScriptFile & { fileName: string; skipped?: string[] }>);
     const content: ScriptFile = { yawbleScript: r.yawbleScript, name: r.name, description: r.description, files: r.files };
     const url = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2) + '\n'], { type: 'application/json' }));
     const a = document.createElement('a');
@@ -614,7 +614,7 @@ async function loadRuns(again = true) {
   try {
     // The runs are the "Run as" team's; a script no team uses has none.
     if (runAs.value == null) { runs.value = []; return; }
-    runs.value = await api.call<ScriptRun[]>('scripts.runs', { id: open.value.id, teamId: runAs.value, limit: 20 });
+    runs.value = await (api.call('scripts.runs', { id: open.value.id, teamId: runAs.value, limit: 20 }) as Promise<ScriptRun[]>);
     if (!run.value && runs.value[0]) await showRun(runs.value[0].id, again);
   } catch (e) { error.value = errorText(e); }
 }
@@ -622,7 +622,7 @@ async function loadRuns(again = true) {
 /** Shows a run and its output. A run that is gone (an old run is deleted) is said, and the list is read again. */
 async function showRun(id: number, again = true) {
   try {
-    const r = await api.call<ScriptRun>('scripts.runGet', { runId: id });
+    const r = await (api.call('scripts.runGet', { runId: id }) as Promise<ScriptRun>);
     run.value = r;
     log.value = r.log ?? '';
     scrollOutput();
@@ -643,7 +643,7 @@ const start = (debug = false) => busy.run('run', async () => {
   note.value = null;
   try {
     await flushWrite();
-    const r = await api.call<{ started: boolean; runId: number | null; reason: string | null }>(debug ? 'scripts.debugStart' : 'scripts.run', { id: open.value.id, teamId: runAs.value });
+    const r: { started: boolean; runId: number | null; reason: string | null } = await api.call(debug ? 'scripts.debugStart' : 'scripts.run', { id: open.value.id, teamId: runAs.value });
     if (r.started && open.value?.use) open.value.use.ranLive = true;
     if (r.runId != null) { run.value = null; log.value = ''; await showRun(r.runId); }
     if (!r.started && r.reason) note.value = r.reason;
@@ -703,7 +703,7 @@ async function loadBreakpoints() {
   const s = open.value;
   if (!s) return;
   try {
-    const all = await api.call<Breakpoint[]>('scripts.breakpoints', { id: s.id });
+    const all = await (api.call('scripts.breakpoints', { id: s.id }) as Promise<Breakpoint[]>);
     if (open.value?.id === s.id) breakpoints.value = all ?? [];
   } catch { /* shown without breakpoints */ }
 }
@@ -714,7 +714,7 @@ function setBreakpoints(lines: number[]) {
   const path = file.value;
   if (!s || !path || !canDebug.value) return;
   breakpoints.value = [...breakpoints.value.filter((b) => b.path !== path), ...lines.map((line) => ({ path, line }))];
-  api.call<Breakpoint[]>('scripts.breakpointsSet', { id: s.id, path, lines }).catch((e) => { error.value = errorText(e); void loadBreakpoints(); });
+  (api.call('scripts.breakpointsSet', { id: s.id, path, lines }) as Promise<Breakpoint[]>).catch((e) => { error.value = errorText(e); void loadBreakpoints(); });
 }
 
 /** Reads where the script's Debug run is paused; the editor opens the paused file. */
@@ -722,7 +722,7 @@ async function loadDebug() {
   const s = open.value;
   if (!s) return;
   try {
-    const state = await api.call<DebugState>('scripts.debugState', { id: s.id, ...(runAs.value != null ? { teamId: runAs.value } : {}) });
+    const state = await (api.call('scripts.debugState', { id: s.id, ...(runAs.value != null ? { teamId: runAs.value } : {}) }) as Promise<DebugState>);
     if (open.value?.id !== s.id) return;
     debug.value = state.runId == null ? null : state;
     moving.value = null;

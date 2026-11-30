@@ -7,6 +7,7 @@
 //  - saveLoosen refuses a `confirmed` list that is not exactly what the block loosens.
 // The original bug: the screen said "saved" while override_json and loosen_json were both null. Here every
 // "... now:" result is checked against the stored row.
+import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
@@ -501,7 +502,7 @@ describe('folder access through a tab round trip', () => {
     w.unmount();
     // Every previewLoosen now fails (the core is down for it) while the dialog opens.
     let fail = true;
-    const call = core.api.call;
+    const call = asLoose(core.api.call);
     (core.api as any).call = async (m: string, p?: any) => {
       if (fail && m === 'policy.previewLoosen') throw new Error('preview down');
       return call(m, p);
@@ -521,7 +522,7 @@ describe('folder access through a tab round trip', () => {
     await addFolder(w, 'C:\\work\\x\\..\\shared');
     await confirmPending(w);
     w.unmount();
-    const call = core.api.call;
+    const call = asLoose(core.api.call);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     (core.api as any).call = async (m: string, p?: any) => { if (m === 'policy.previewLoosen') await gate; return call(m, p); };

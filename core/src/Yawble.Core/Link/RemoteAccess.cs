@@ -94,7 +94,7 @@ public static class RemoteAccess
             "terminal.banner",
             "skills.list",
             // A team skill's versions and Team settings' "Lessons" line (Restore, skills.restore, is a change).
-            "skills.versions", "teams.lessons",
+            "skills.versions", "teams.lessons", "skills.conciergeLessons",
             "triggers.list", "triggers.preview",
             "git.status", "git.check", "git.tidyPlan",
             // The web address of a commit, branch, file, compare or pull request (reads only).
@@ -313,7 +313,7 @@ public static class RemoteAccess
                     return $"adding '{cli}' runs a program on this computer that the app does not know; add it on the computer, or allow host terminals for the Cloud Link";
             }
             if (method == "tasks.save")
-                return "defining a host task runs a program on this computer; do it on the computer, or allow host terminals for the Cloud Link";
+                return "setting up a program agents may run names a program this computer runs; do it on the computer, or allow host terminals for the Cloud Link";
             if (method.StartsWith("hostTerminal.", StringComparison.Ordinal))
                 return "host terminals are off for the Cloud Link; allow them in the app on this computer (Cloud Link)";
             if (method.StartsWith("terminal.", StringComparison.Ordinal)

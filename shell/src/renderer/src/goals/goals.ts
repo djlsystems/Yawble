@@ -1,6 +1,6 @@
 import {
   GOALS_ASSIGN, GOALS_DELETE, GOALS_LIST, GOALS_SAVE, GoalNameMax,
-  type Goal, type GoalAssignAnswer, type GoalDeleteAnswer, type GoalsListAnswer, type GoalTime, type YawbleApi,
+  type Goal, type GoalTime, type YawbleApi,
 } from '../../../shared/api';
 
 // The Goals page's calls and pure parts. The core (goals.list / goals.save / goals.delete / goals.assign) keeps the goals
@@ -9,11 +9,11 @@ import {
 type Caller = Pick<YawbleApi, 'call'>;
 
 export const goalsApi = (api: Caller) => ({
-  list: () => api.call<GoalsListAnswer>(GOALS_LIST, {}),
+  list: () => api.call(GOALS_LIST, {}),
   save: (g: { id?: number | null; name: string; description?: string }) =>
-    api.call<Goal>(GOALS_SAVE, { ...(g.id != null ? { id: g.id } : {}), name: g.name.trim(), description: (g.description ?? '').trim() }),
-  remove: (id: number) => api.call<GoalDeleteAnswer>(GOALS_DELETE, { id }),
-  assign: (deliverable: number, goal: number | null) => api.call<GoalAssignAnswer>(GOALS_ASSIGN, { deliverable, goal }),
+    api.call(GOALS_SAVE, { ...(g.id != null ? { id: g.id } : {}), name: g.name.trim(), description: (g.description ?? '').trim() }),
+  remove: (id: number) => api.call(GOALS_DELETE, { id }),
+  assign: (deliverable: number, goal: number | null) => api.call(GOALS_ASSIGN, { deliverable, goal }),
 });
 
 /** What is wrong with a name before it is sent (the core says the same and more, e.g. a name already taken); null when fine. */

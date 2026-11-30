@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { screensLoaded } from './screens-loaded';
 import type { YawbleApi } from '../../src/shared/api';
+
+beforeEach(screensLoaded);
 
 // Every entry that opens a MEMBER's terminal opens the team page with that member's pane on Terminal
 // (focusMemberTerminal(team, member), memberPaneView.ts), never the right-hand terminal pane, which keeps the channel

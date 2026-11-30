@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
 using Yawble.Core.Policy;
+using Yawble.Core.Storage;
 using MemberRef = Yawble.Core.Bus.MemberRef;
 
 namespace Yawble.Core.Integrations;
@@ -258,7 +259,7 @@ public sealed class FolderAskService
     {
         using var c = Open();
         var named = !string.IsNullOrWhiteSpace(member);
-        using var cmd = Command(c,
+        using var cmd = c.Command(
             "SELECT m.id, t.id, t.name, m.name, m.role FROM members m JOIN teams t ON t.id = m.team_id WHERE t.name = $t COLLATE NOCASE AND " +
             (named ? "m.name = $n COLLATE NOCASE" : "m.role = 'manager'") + " LIMIT 1;",
             ("$t", team.Trim()), ("$n", member?.Trim()));
@@ -318,7 +319,7 @@ public sealed class FolderAskService
             }
             else
             {
-                using (var cmd = Command(c,
+                using (var cmd = c.Command(
                            """
                            INSERT INTO folder_asks (at, team_id, member_id, member, asked_by, path, access, reason, path_exists, deliverable, causation_seq)
                            VALUES ($now, $t, $mid, $m, $by, $p, $a, $r, $e, $w, $c) RETURNING id;
@@ -384,7 +385,7 @@ public sealed class FolderAskService
         if (string.Equals(name, caller.Name, StringComparison.OrdinalIgnoreCase)) return caller;
         if (caller.Role != MemberRole.Manager) return null;
         using var c = Open();
-        using var cmd = Command(c, "SELECT m.id, m.name, m.role FROM members m WHERE m.team_id = $t AND m.name = $n COLLATE NOCASE;", ("$t", caller.TeamId), ("$n", name));
+        using var cmd = c.Command("SELECT m.id, m.name, m.role FROM members m WHERE m.team_id = $t AND m.name = $n COLLATE NOCASE;", ("$t", caller.TeamId), ("$n", name));
         using var r = cmd.ExecuteReader();
         return r.Read()
             ? new MemberRef(r.GetInt64(0), caller.TeamId, caller.Team, r.GetString(1), r.GetString(2) == "manager" ? MemberRole.Manager : MemberRole.Member)
@@ -409,7 +410,7 @@ public sealed class FolderAskService
 
     private static List<FolderAskRow> Asks(SqliteConnection c, bool openOnly, long? teamId)
     {
-        using var cmd = Command(c,
+        using var cmd = c.Command(
             "SELECT a.id, a.at, a.team_id, COALESCE(t.name, ''), a.member_id, a.member, a.asked_by, a.path, a.access, a.reason, a.path_exists, a.state, " +
             "a.granted_access, a.decided_by, a.decided_via, a.decided_at, a.note, a.deliverable, a.causation_seq FROM folder_asks a LEFT JOIN teams t ON t.id = a.team_id WHERE 1 = 1" +
             (openOnly ? " AND a.state = 'pending'" : "") + (teamId is null ? "" : " AND a.team_id = $t") + " ORDER BY a.id;",
@@ -418,8 +419,8 @@ public sealed class FolderAskService
         var list = new List<FolderAskRow>();
         while (r.Read())
             list.Add(new FolderAskRow(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5), r.GetString(6), r.GetString(7),
-                r.GetString(8), r.GetString(9), r.GetInt64(10) != 0, r.GetString(11), S(r, 12), S(r, 13), S(r, 14), S(r, 15), S(r, 16),
-                r.IsDBNull(17) ? null : r.GetInt64(17), r.IsDBNull(18) ? null : r.GetInt64(18)));
+                r.GetString(8), r.GetString(9), r.GetInt64(10) != 0, r.GetString(11), r.StringOrNull(12), r.StringOrNull(13), r.StringOrNull(14), r.StringOrNull(15), r.StringOrNull(16),
+                r.LongOrNull(17), r.LongOrNull(18)));
         return list;
     }
 
@@ -525,7 +526,7 @@ public sealed class FolderAskService
             using var c = Open();
             using var tx = c.BeginTransaction();
             // exactly one answer wins: a second one (the window and a cloud viewer at once) finds nothing waiting
-            if (Exec(c, tx, "UPDATE folder_asks SET state = $s, granted_access = $g, decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
+            if (c.Exec(tx, "UPDATE folder_asks SET state = $s, granted_access = $g, decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
                     ("$s", approve ? "approved" : "denied"), ("$g", approve ? choice : null), ("$by", who.User), ("$via", who.Via),
                     ("$now", Stamp(_clock.GetUtcNow())), ("$note", cleanNote), ("$id", id)) == 0)
                 throw new ArgumentException($"folder request {id} is not waiting");
@@ -721,7 +722,7 @@ public sealed class FolderAskService
     /// </summary>
     public static int CloseForRemovedMember(SqliteConnection c, SqliteTransaction? tx, long memberId, string now)
     {
-        using var cmd = Command(c,
+        using var cmd = c.Command(
             "UPDATE folder_asks SET state = 'closed', decided_by = $by, decided_via = $via, decided_at = $now, note = 'closed: the member was removed from the team' " +
             "WHERE state = 'pending' AND member_id = $id;",
             ("$by", Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser), ("$via", Provenance.Actor.Current?.Via ?? Provenance.Actor.Host), ("$now", now), ("$id", memberId));
@@ -754,15 +755,15 @@ public sealed class FolderAskService
     public IReadOnlyList<(string Kind, string At, string? By, string? Via, string? Detail)> Events(long askId)
     {
         using var c = Open();
-        using var cmd = Command(c, "SELECT kind, at, by_user, via, detail FROM folder_ask_events WHERE ask_id = $a ORDER BY id;", ("$a", askId));
+        using var cmd = c.Command("SELECT kind, at, by_user, via, detail FROM folder_ask_events WHERE ask_id = $a ORDER BY id;", ("$a", askId));
         using var r = cmd.ExecuteReader();
         var list = new List<(string, string, string?, string?, string?)>();
-        while (r.Read()) list.Add((r.GetString(0), r.GetString(1), S(r, 2), S(r, 3), S(r, 4)));
+        while (r.Read()) list.Add((r.GetString(0), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3), r.StringOrNull(4)));
         return list;
     }
 
     private void Event(SqliteConnection c, SqliteTransaction tx, long askId, string kind, string? by, string? via, string? detail) =>
-        Exec(c, tx, "INSERT INTO folder_ask_events (ask_id, at, kind, by_user, via, detail) VALUES ($a, $at, $k, $by, $via, $d);",
+        c.Exec(tx, "INSERT INTO folder_ask_events (ask_id, at, kind, by_user, via, detail) VALUES ($a, $at, $k, $by, $via, $d);",
             ("$a", askId), ("$at", Stamp(_clock.GetUtcNow())), ("$k", kind), ("$by", by), ("$via", via), ("$d", detail is null ? null : Clip(detail, 1000)));
 
     private bool MemberExists(long memberId, long teamId) =>
@@ -777,30 +778,11 @@ public sealed class FolderAskService
         return c;
     }
 
-    private static SqliteCommand Command(SqliteConnection c, string sql, params (string Name, object? Value)[] args)
-    {
-        var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
-        return cmd;
-    }
-
     private object? Scalar(string sql, params (string Name, object? Value)[] args)
     {
         using var c = Open();
-        using var cmd = Command(c, sql, args);
-        var v = cmd.ExecuteScalar();
-        return v is DBNull ? null : v;
+        return c.Scalar(sql, args);
     }
-
-    private static int Exec(SqliteConnection c, SqliteTransaction tx, string sql, params (string Name, object? Value)[] args)
-    {
-        using var cmd = Command(c, sql, args);
-        cmd.Transaction = tx;
-        return cmd.ExecuteNonQuery();
-    }
-
-    private static string? S(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
 
     private static string Stamp(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 

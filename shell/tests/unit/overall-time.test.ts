@@ -2,6 +2,7 @@
 // The overall time on cards and deliverable rows and the Timeline dialog, against the core's
 // wire contract (BoardCard.time, the deliverable item's time, timeline.get) as the phone fake core serves it. The shell
 // only formats: the open items tick on ONE shared 1 s timer. Fake timers throughout.
+import { asLoose } from './loose-call';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BoardCardItem from '../../src/renderer/src/board/BoardCardItem.vue';
@@ -12,7 +13,7 @@ import {
   BreakMinMs, buildAxis, clock, closeTimeline, formatDuration, formatShort, liveOverallMs, openTimeline, placeBreakLabels, shares, subscribeNow, tickerState,
 } from '../../src/renderer/src/timeline/time';
 import { createFakeCore } from '../e2e/phone/fake-core';
-import type { BoardCard, ItemTime, DeliverablesListAnswer, YawbleApi } from '../../src/shared/api';
+import type { BoardCard, ItemTime, YawbleApi } from '../../src/shared/api';
 
 const MIN = 60_000;
 
@@ -35,7 +36,7 @@ function fakeApi(access: 'full' | 'read' = 'full', drop: string[] = []): YawbleA
     onEvent: () => () => {},
   } as any;
 }
-const callFake = async (method: string, params?: Record<string, unknown>) => fakeApi().call<any>(method, params);
+const callFake = async (method: string, params?: Record<string, unknown>) => asLoose(fakeApi().call)(method, params);
 
 const openTime = (overallMs: number): ItemTime => ({ createdAt: new Date(Date.now() - overallMs).toISOString(), open: true, overallMs, rebuilt: false, breakdown: [{ category: 'agent-working', ms: overallMs }] });
 const doneTime = (overallMs: number): ItemTime => ({ ...openTime(overallMs), open: false, endedAt: new Date().toISOString(), endedHow: 'done' });
@@ -285,7 +286,7 @@ describe('overall time: the deliverable rows', () => {
     expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 10 });
     closeTimeline();
 
-    const wf = (await api.call<DeliverablesListAnswer>('deliverables.list', { teamId: 1, state: 'all' })).deliverables.find((w) => w.id === 10)!;
+    const wf = (await api.call('deliverables.list', { teamId: 1, state: 'all' })).deliverables.find((w) => w.id === 10)!;
     const pane = mount(DeliverablePane, { props: { api, row: wf, pollMs: 600_000 }, attachTo: document.body });
     await flushPromises();
     const time = pane.get('[data-test="deliverable-pane-time"]');

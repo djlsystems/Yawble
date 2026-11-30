@@ -17,7 +17,8 @@ describe("which window gets a terminal's output", () => {
   it('sends every other push to every window', () => {
     const subs = new TerminalSubscriptions();
     subs.attach(1, 'member:1');
-    for (const event of [{ event: 'terminal.state', data: { channel: 'member:1', session: null } }, { event: 'board.changed', data: null }, { event: 'app.changed', data: {} }]) {
+    for (const event of [{ event: 'terminal.state', data: { channel: 'member:1', session: null } }, { event: 'board.changed', data: null }, { event: 'app.changed', data: {} },
+      { event: 'teams.changed', data: null }, { event: 'overview.changed', data: null }]) {
       expect(subs.wants(1, event)).toBe(true);
       expect(subs.wants(2, event)).toBe(true);
     }

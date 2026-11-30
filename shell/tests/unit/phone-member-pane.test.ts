@@ -256,9 +256,10 @@ describe("a member's pane at 1280 px: one frame, one view", () => {
   });
 
   it("is no taller than a card with a state line and the pills' own row, at the default heights", () => {
-    // The budget: 6 + 8 px padding, 2 px border, a 32 px title bar, a state line (12.5 px x 1.5 + 4 px padding), 2 px
+    // The budget: 12 + 8 px padding (the top 12 px puts the avatar's ring as far below the top edge as it is right of
+    // the left edge), 2 px border, a 32 px title bar, a state line (12.5 px x 1.5 + 4 px padding), 2 px
     // above the output, the output at the shared height, and the pills' 24 px row (role, CLI, state) under the name.
-    const budget = 6 + 8 + 2 + 32 + Math.ceil(12.5 * 1.5 + 4) + 2 + OUTPUT_DEFAULT + 24;
+    const budget = 12 + 8 + 2 + 32 + Math.ceil(12.5 * 1.5 + 4) + 2 + OUTPUT_DEFAULT + 24;
     const d = desktopRules('components/MemberPane.vue');
     const decl = (sel: string, prop: string) => d.filter((r) => r.sels.includes(sel)).map((r) => r.decls[prop]).filter(Boolean).pop();
     const [padTop, , padBottom] = decl('.pane', 'padding')!.split(/\s+/).map(px);

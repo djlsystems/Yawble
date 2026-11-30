@@ -8,8 +8,9 @@ namespace Yawble.Core.Link;
 /// <summary>
 /// org.summary's facts from the running app: the bus (teams, agents, run slots, deliverables, decisions), the board (cards and
 /// the backlog item a deliverable came from), the asks waiting for the person (tool-call approvals, network and tool requests)
-/// and the logs (warnings and errors of the last hour). It reads; it never changes anything. Never read: the model usage
-/// log and the token counts on run records (no tokens, cost or usage in the summary).
+/// and the logs (warnings and errors of the last hour). It reads; it never changes anything, and it is read again and
+/// again while a viewer watches, so its reads of the bus are the screens' reads: none runs under the bus gate. Never
+/// read: the model usage log and the token counts on run records (no tokens, cost or usage in the summary).
 /// </summary>
 public sealed class AppOrgSummarySource(
     BusEngine bus,
@@ -26,17 +27,17 @@ public sealed class AppOrgSummarySource(
 
     public async Task<OrgSummaryFacts> ReadAsync(CancellationToken ct)
     {
-        var slots = await bus.RunSlotsAsync(ct).ConfigureAwait(false);
+        var slots = await bus.RunSlotsForScreenAsync(ct).ConfigureAwait(false);
         var computer = new OrgComputer(Environment.MachineName, label(), CoreInfo.Version,
             System.Runtime.InteropServices.RuntimeInformation.OSDescription, startedAt, slots.Running, slots.Limit, slots.Queued);
         var teams = new List<OrgTeam>();
         var deliverables = new List<OrgDeliverable>();
         var asks = new List<OrgAsk>();
         // A script is a member of its team, not an agent: it is left out of the team's agents and counted as a script.
-        var scriptMembers = await bus.ScriptMemberIdsAsync(ct).ConfigureAwait(false);
-        foreach (var t in await bus.TeamsAsync(ct).ConfigureAwait(false))
+        var scriptMembers = await bus.ScriptMemberIdsForScreenAsync(ct).ConfigureAwait(false);
+        foreach (var t in await bus.TeamsForScreenAsync(ct).ConfigureAwait(false))
         {
-            var cards = await bus.AgentCardsAsync(t.Id, ct).ConfigureAwait(false);
+            var cards = await bus.AgentCardsForScreenAsync(t.Id, ct).ConfigureAwait(false);
             teams.Add(new OrgTeam(t.Name, t.Paused, t.Archived, cards.Where(c => !scriptMembers.Contains(c.Member.Id)).Select(c => new OrgAgent(c.Member.Name, Role(c.Member), c.State,
                 // A run the person stopped is reported as stopped, never as failed.
                 c.LastRunFailed, c.State == "running" ? Doing(t.Name, c) : null,
@@ -44,11 +45,11 @@ public sealed class AppOrgSummarySource(
                 // The card's state already says why work waits; waitsFor goes with waits-for-run only.
                 c.State == Bus.WaitStates.WaitsForRun ? c.WaitsFor : null)).ToList(), t.DeliverableExpiryDays, t.Waiting, t.Scripts));
 
-            var decisions = await bus.OpenDecisionsAsync(t.Name, ct).ConfigureAwait(false);
+            var decisions = await bus.OpenDecisionsForScreenAsync(t.Name, ct).ConfigureAwait(false);
             asks.AddRange(decisions.Select(d => new OrgAsk("decision", t.Name, Field(d, "question") ?? Field(d, "text") ?? "a decision")));
             var reports = await bus.LatestReportsAsync(t.Name, ct).ConfigureAwait(false);
             var failedOwners = cards.Where(c => c.State != "running" && c.LastRunFailed).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var w in await bus.DeliverablesAsync(t.Name, 50, ct).ConfigureAwait(false))
+            foreach (var w in await bus.DeliverablesForScreenAsync(t.Name, 50, ct).ConfigureAwait(false))
             {
                 var state = StateOf(w, decisions.Any(d => d.CorrelationId == w.Id),
                     reports.Values.Any(r => r.CorrelationId == w.Id && r.Type == MessageTypes.Blocked), w.Owner is { } o && failedOwners.Contains(o));

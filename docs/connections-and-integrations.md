@@ -7,12 +7,12 @@ the app, under rules you set. The app runs each call on your computer, with your
 the result.
 
 A **Connection** is a sign-in (an API key, a token, an OAuth sign-in or a website login) that integrations and
-host tasks share. A host task can take an environment variable from a Connection (see
-[Environment from a Connection](#environment-from-a-connection)). Connections are kept on this computer; agents
+the programs agents may run share. Such a program can take a secret from a Connection (see
+[A secret from a Connection](#a-secret-from-a-connection)). Connections are kept on this computer; agents
 never see them.
 
 Everything here is in **Settings > Integrations**, which has four tabs: **CLIs**, **APIs**, **MCP servers** and
-**Connections**. Host tasks are listed below the tabs.
+**Connections**. **Programs agents may run** is listed below the tabs.
 
 ## Kinds of integration
 
@@ -238,42 +238,68 @@ A watch runs one of a team's allowed, read-only integration commands every few m
 `gh pr list --json number,title,url`). Each new item in its JSON output becomes an event for the team. No model
 runs for a watch. Add one with **+ New watch** in the team's integration settings.
 
-### Host tasks
+### Programs agents may run
 
-A host task is a named program you define for a team, such as a build or a deploy script. It runs on this
-computer, on the base branch of your checkout, and only when that checkout is clean. An agent can only name the
-task and give a reason. Each request asks you first: **Run once**, or **Always for this team**, which stores a
-standing approval pinned to the files shown. When those files change, the task asks again and shows what changed.
-The result reaches the agent when the run ends. For release and deploy jobs, see
-[Release and deploy host tasks](host-tasks-release.md).
+Some work has to run on this computer itself, outside the sandbox: a deploy, a release, an installer, a test that
+needs the real machine. An agent cannot run such a program. It asks you, and you allow it.
 
-#### Environment from a Connection
+- **Who asks.** The Concierge, and each team's Manager. A member that needs a program run asks its Manager.
+- **What is asked.** A program and its arguments as a list (never a shell line), where it runs (a repository of the
+  team and a folder inside it, the team's documents folder, or a folder on the team's list), and one sentence on why.
+  Optionally a short name, a time limit, and one secret from a Connection, named by its Connection and field.
+- **The request.** It appears under the bell in the title bar, in Needs you on the team's page, and in the Board's
+  **Needs You** lane. It says who asks and why, and shows exactly what runs: the program's full path, each argument,
+  the folder it runs in, for a script of a repository the repository, its branch and the script's path, the time
+  limit, and any secret by its Connection's name, never its value. One line warns: it runs outside the sandbox, as you.
+- **Your answer.** **Allow once** runs it this one time. **Always allow for this team** runs it now and from then on
+  without asking, for exactly that command. **Don't allow** runs nothing and leaves nothing allowed. Nothing runs
+  before your answer, and only your click answers: no agent, the Concierge or a paired program can.
+- **What Always allow remembers.** The exact command, and the contents of the files it names: a script or other file
+  of the repository as it is on the base branch, and a file outside every repository by its bytes. When the command
+  or one of those files changes, you are asked again, and the request says what changed.
+- **In a repository.** A program or script in a team repository runs in your own checkout of it, only when that
+  checkout is on its base branch with nothing uncommitted. So a script that runs is code you merged.
+- **The run.** It has a time limit (10 to 7200 seconds; 10 minutes when none is given), after which the program and
+  everything it started is stopped. Its input is closed, so it cannot prompt. Secrets are hidden in its log. The
+  outcome (exit code, the end of the output, the log's path) goes back to whoever asked, and is recorded.
+- **Refused before it reaches you.** A shell with an inline command, a folder that is not the team's, a program or
+  folder that is not there, a repository that is not on its base branch or not clean, a secret that cannot be read,
+  the same command again within 10 minutes of **Don't allow**, and more than 5 requests from one team in an hour.
 
-A task's environment holds only a few basic variables and the variable names you list to pass on from the app's
-own environment. A **binding** adds one more variable whose value comes from a Connection: a variable name, a
-Connection, and one of that Connection's secret fields. A release script that needs `GH_TOKEN`, for example, takes
-it from a Connection that holds a GitHub token.
+**Settings > Integrations > Programs agents may run** lists, per team, what you allowed: the command in one line,
+who asked and why, when it last ran and how it ended, and whether it is always allowed or asks each time.
+**Revoke** takes an entry off the list. Requests that still wait are shown above the list with the same three
+answers. **Advanced** on an entry opens its options: its name (agents and scripts run it by this name), the time
+limit, a secret from a Connection, what to check after it ran, and extra files whose change asks you again; an entry
+that is always allowed also has **Ask me each time**. Saving an entry asks you again the next time it is wanted.
+**Add a program yourself** opens the same form empty, to set one up by hand. **Run now** runs an entry yourself.
 
-- **How to add one.** In the task's form, under **Environment from a Connection**, press
-  **+ Variable from a Connection**, type the variable name, pick the Connection, then pick the field. A Connection
-  with one secret field fills the field in. **Remove** takes a row out. The name cannot be one the task already
-  passes on from your environment, nor one the app sets itself (`PATH`, `HOME`, `TERM`, `CI`, `NO_COLOR` and the
-  other basic variables).
-- **What is shown.** The task and its approval request show a binding as
-  `GH_TOKEN ← Connection 'GitHub release' (token)`: the variable, the Connection's name and the field, never the value.
-- **What is pinned.** The binding is part of the task's definition. Adding, removing or re-pointing a binding asks
-  you again, like any other change to the task. The secret value is not pinned: replacing an expired token in the
-  Connection asks nothing.
-- **At run time.** The value is read from the Connection when the task starts and set in the task's environment
-  only. It is masked in the task's log, and it never reaches an agent: not in the request, the result, the log, the
-  call record or the board. The agent still only names the task and gives a reason.
-- **When it cannot be read.** If the Connection is gone, its field is empty, or it needs reconnecting, the task does
-  not start. The agent is told which binding is missing, by variable and Connection name, and the run record notes
-  it. Fix the Connection and ask again.
-- **Over Cloud Link** the bindings show by name only and cannot be added, removed or re-pointed, even when host
+For release and deploy jobs, see [Release and deploy programs](host-tasks-release.md).
+
+#### A secret from a Connection
+
+A program gets only a few basic variables. A secret adds one more variable whose value comes from a Connection: a
+variable name, a Connection, and one of that Connection's secret fields. A release script that needs `GH_TOKEN`, for
+example, takes it from a Connection that holds a GitHub token.
+
+- **How to add one.** In the entry's **Advanced**, under **A secret from a Connection**, press **+ Add a secret**,
+  type the variable name, pick the Connection, then pick the field. A Connection with one secret field fills the
+  field in. **Remove** takes a row out. The name cannot be one the app sets itself (`PATH`, `HOME`, `TERM`, `CI`,
+  `NO_COLOR` and the other basic variables). An agent's request can name one secret the same way.
+- **What is shown.** The request says "the token from your GitHub release connection (as GH_TOKEN)": the field, the
+  Connection's name and the variable, never the value.
+- **What is remembered.** The secret's place is part of the command. Adding, removing or re-pointing one asks you
+  again. The value is not: replacing an expired token in the Connection asks nothing.
+- **At run time.** The value is read from the Connection when the program starts and set in its environment only. It
+  is hidden in the log, and it never reaches an agent: not in the request, the result, the log, the call record or
+  the board.
+- **When it cannot be read.** If the Connection is gone, its field is empty, or it needs reconnecting, the program
+  does not start. The asker is told which secret is missing, by variable and Connection name, and the run record
+  notes it. Fix the Connection and ask again.
+- **Over Cloud Link** secrets show by name only and cannot be added, removed or re-pointed, even when host
   terminals are allowed for the Cloud Link.
-- **A bound value must be at least 8 characters**, so the log can mask it; a shorter one stops the run as above. A
-  value over several lines (a key file) is masked line by line.
+- **A secret's value must be at least 8 characters**, so the log can hide it; a shorter one stops the run as above. A
+  value over several lines (a key file) is hidden line by line.
 
 #### Example: a release job that uploads to GitHub
 
@@ -283,14 +309,14 @@ A team publishes a build to each new GitHub release of a repository.
    nothing else.
 2. In **Settings > Integrations > Connections**, add an **API key or token** Connection named, for example,
    `GitHub release (Yawble)`, and paste the token into its `token` field.
-3. Below the tabs, add a host task for the team, for example `release`, that runs the release script in the
-   repository (for example `bash` with the argument `packaging/release.sh`). Under **Environment from a Connection**,
-   add `GH_TOKEN` ← `GitHub release (Yawble)` (`token`). Save it.
+3. Tell the team's Manager what a release is: it runs the release script in the repository (for example `bash` with
+   the argument `packaging/release.sh`) and needs `GH_TOKEN` from the Connection `GitHub release (Yawble)`, field
+   `token`.
 4. Offer `gh` to the team and give the team a watch on `gh release list --json tagName`. Add an **Event** trigger on
    that watch that tells the team's Manager when a new release appears.
-5. When a new release appears, the Manager asks for the task `release` by name, with a reason. The request shows on
-   the team's page with the command, the pinned files and the binding. Approve it once with **Always for this team**;
-   later releases run without asking, until something pinned changes.
+5. When a new release appears, the Manager asks to run it, with its reason. The request shows under the bell and on
+   the team's page with the command, the script and the secret's Connection. Answer **Always allow for this team**;
+   later releases run without asking, until the command or the script changes.
 
 Why this shape is safe:
 
@@ -396,8 +422,9 @@ hosts in **Settings > Guardrails**) and applies from the member's next run. See 
 The **Connections** tab lists every Connection, its status (**untested**, **works** or **needs reconnect**) and what
 uses it. **Test** checks a Connection.
 
-A Connection that a host task takes a variable from also says which tasks use it. You can still remove it: the
-removal warns you, and those tasks then refuse to start until they are bound to another Connection.
+A Connection that a program agents may run takes a secret from also says which programs use it. You can still
+remove it: the removal warns you, and those programs then refuse to start until they take the secret from another
+Connection.
 
 ### How secrets are kept
 
@@ -474,12 +501,12 @@ requests, and run
 Discover and save rules for CLIs the app knows or that are already set up on this computer. These are refused
 remotely and happen only on the computer itself:
 
-- seeing or changing Connections, and defining or changing a host task's environment from a Connection;
+- seeing or changing Connections, and setting or changing the secret a program agents may run takes from a Connection;
 - every sign-in: OAuth, website logins, MCP server sign-ins, and opening a terminal to sign a CLI in;
 - adding, removing or discovering an API;
 - a Concierge's `integration_action_allow` (a team allow rule for one API action);
 - importing MCP servers, and adding, changing or reading a remote MCP server;
-- while host terminals are not allowed for Cloud Link: adding an MCP server, defining a host task, or adding a CLI
-  the app does not know.
+- while host terminals are not allowed for Cloud Link: adding an MCP server, setting up a program agents may run,
+  allowing for the first time a program an agent asked for, or adding a CLI the app does not know.
 
 See also: [Features](features.md).

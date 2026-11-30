@@ -73,12 +73,16 @@ public sealed class DoctorService(
             await GuardAsync("teams", "Teams", Teams, ct),
             Guard("logs", "Logs", Logs),
         };
-        Volatile.Write(ref _lastFails, list.Count(c => c.Status == DoctorStatus.Fail));
+        var fails = list.Count(c => c.Status == DoctorStatus.Fail);
+        if (Interlocked.Exchange(ref _lastFails, fails) != fails) FailCountChanged?.Invoke();
         Volatile.Write(ref _running, null);
         return list;
     }
 
     private int _lastFails;
+
+    /// <summary>Called when a run of the list ends with another number of failing checks than the run before it. It answers at once.</summary>
+    public Action? FailCountChanged { get; set; }
 
     /// <summary>How many checks failed the last time the list was run (0 before the first run): the app's "Needs You" count.</summary>
     public int LastFailCount => Volatile.Read(ref _lastFails);

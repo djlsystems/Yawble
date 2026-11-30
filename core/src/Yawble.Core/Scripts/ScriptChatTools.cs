@@ -900,7 +900,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 
     /// <summary>A whole number given as any JSON number type or as text.</summary>
     private static long? Long(JsonObject args, string name) =>
-        args[name] is JsonValue v ? (Ui.UiRpc.WholeNumber(v, out var i) ? i : v.TryGetValue<string>(out var s) && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var j) ? j : null) : null;
+        args[name] is JsonValue v ? (Ipc.RpcArgs.WholeNumber(v, out var i) ? i : v.TryGetValue<string>(out var s) && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var j) ? j : null) : null;
 
     /// <summary>A flag given as a JSON boolean or as text ("true" / "false"); null when absent.</summary>
     private static bool? Flag(JsonObject args, string name) => args[name] switch

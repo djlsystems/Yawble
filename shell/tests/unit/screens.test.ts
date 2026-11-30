@@ -2,10 +2,9 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
-import CredentialsDialog from '../../src/renderer/src/components/CredentialsDialog.vue';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
 import type { AgentCard, CredentialStatus, MemberPolicyView, YawbleApi } from '../../src/shared/api';
-import { isUiMethod } from '../../src/shared/api';
+import { isUiMethod } from '../../src/shared/methods';
 
 // The screens against a scripted core: what each sends, and what it shows.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
@@ -149,32 +148,6 @@ describe('agent settings: policy', () => {
     await w.get('[data-test=save-override]').trigger('click');
     await flushPromises();
     expect(w.get('[data-test=settings-error]').text()).toBe("override network.allowHosts: 'x.org' is not in the global list");
-  });
-});
-
-describe('model credentials', () => {
-  it('prompts to re-run claude setup-token by hand within 30 days of expiry', async () => {
-    const { api } = fakeApi({ 'credentials.status': () => creds({ connected: true, renewSoon: true, expiresAt: '2026-12-01T00:00:00Z' }) });
-    const w = mount(CredentialsDialog, { props: { api } });
-    await flushPromises();
-    expect(w.get('[data-test=claude-sub-status]').text()).toContain('Connected');
-    expect(w.get('[data-test=claude-renew]').text()).toContain('claude setup-token');
-    expect(w.get('[data-test=cred-fake-note]').text()).toContain('FAKE');
-  });
-
-  it('never shows a pasted key again: the input clears and only "Saved" comes back', async () => {
-    const after = creds();
-    after.claude.apiKey = { ...secret, connected: true, addedAt: '2026-11-06T00:00:00Z' };
-    const { api, calls } = fakeApi({ 'credentials.status': () => creds(), 'credentials.setAnthropicApiKey': () => after });
-    const w = mount(CredentialsDialog, { props: { api } });
-    await flushPromises();
-    await w.get('[data-test=anthropic-key-input]').setValue('fake-key-123456');
-    await w.get('[data-test=save-anthropic-key]').trigger('click');
-    await flushPromises();
-    expect(calls.at(-1)).toEqual({ method: 'credentials.setAnthropicApiKey', params: { key: 'fake-key-123456' } });
-    expect((w.get('[data-test=anthropic-key-input]').element as HTMLInputElement).value).toBe('');
-    expect(w.get('[data-test=anthropic-key-status]').text()).toContain('Saved');
-    expect(w.html()).not.toContain('fake-key-123456');
   });
 });
 

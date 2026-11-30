@@ -24,12 +24,12 @@ test.setTimeout(90_000);
 
 test.beforeAll(async () => { test.setTimeout(600_000); await buildRenderer(); });
 
-const IDS = ['general', 'hiring', 'state', 'repos', 'env', 'network', 'folders', 'integrations', 'reset', 'delete'];
-const LABELS = ['General', 'Hiring', 'Pause and archive', 'Repositories', 'Environment', 'Network', 'Folders', 'Integrations', 'Reset', 'Delete'];
+const IDS = ['general', 'hiring', 'state', 'repos', 'env', 'network', 'folders', 'integrations', 'scripts', 'reset', 'delete'];
+const LABELS = ['General', 'Hiring', 'Pause and archive', 'Repositories', 'Environment', 'Network', 'Folders', 'Integrations', 'Scripts', 'Reset', 'Delete'];
 // Each section's own pane (a data-test inside it that only it has).
 const PANES: Record<string, string> = {
   general: '[data-test=team-general]', hiring: '[data-test=team-hiring]', state: '[data-test=team-approvals]', repos: '[data-test=repo-main]', env: '[data-test=env-add]',
-  network: '[data-test=team-network]', folders: '[data-test=team-folders-tab] [data-test=team-folder]', integrations: '[data-test=team-integrations]', reset: '[data-test=team-reset]', delete: '[data-test=team-delete-pane]',
+  network: '[data-test=team-network]', folders: '[data-test=team-folders-tab] [data-test=team-folder]', integrations: '[data-test=team-integrations]', scripts: '[data-test=team-scripts-tab]', reset: '[data-test=team-reset]', delete: '[data-test=team-delete-pane]',
 };
 
 async function openSettings(browser: Browser, w: number, h: number) {
@@ -154,7 +154,8 @@ test('desktop 1280x800: the tabs are one row, one line each, no list', async ({ 
     expect.soft(Math.round(r.top), `${r.id}: on the one row`).toBe(Math.round(rows[0]!.top));
   }
   const nav = await page.locator('[data-test=manage-tabs]').evaluate((e) => { const cs = getComputedStyle(e); return { dir: cs.flexDirection, ov: cs.overflowX }; });
-  expect(nav).toEqual({ dir: 'row', ov: 'visible' });
+  // One row; a row wider than the dialog (a wider system font) scrolls sideways and no label breaks.
+  expect(nav).toEqual({ dir: 'row', ov: 'auto' });
   await expect(page.locator('[data-test=manage-tab-general]')).toHaveClass(/\bon\b/);
   await page.locator('[data-test=manage-tab-delete]').click();
   await expect(page.locator('[data-test=team-delete-pane]')).toBeVisible();

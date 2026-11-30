@@ -84,6 +84,44 @@ public class TeamDocumentsTests
         }
     }
 
+    [Fact]
+    public void AnUploadWhoseNameIsALink_NeverWritesWhatTheLinkPointsAt()
+    {
+        var (db, docs) = Make();
+        using (db)
+        {
+            var root = docs.Root("Alpha");
+            var outside = Directory.CreateTempSubdirectory("yawble-outside-").FullName;
+            try
+            {
+                var theirs = Path.Combine(outside, "report.txt");
+                File.WriteAllText(theirs, "the person's own");
+                var notThere = Path.Combine(outside, "not-there.txt");
+                try
+                {
+                    File.CreateSymbolicLink(Path.Combine(root, "report.txt"), theirs);
+                    File.CreateSymbolicLink(Path.Combine(root, "new.txt"), notThere);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; } // no symlink right here
+
+                // Replacing the name replaces the link itself.
+                docs.Upload("Alpha", null, "report.txt", Convert.ToBase64String([1, 2, 3]), replace: true);
+                Assert.Equal("the person's own", File.ReadAllText(theirs));
+                Assert.Null(new FileInfo(Path.Combine(root, "report.txt")).LinkTarget);
+                Assert.Equal([1, 2, 3], File.ReadAllBytes(Path.Combine(root, "report.txt")));
+
+                // A link that points at nothing is still a name that is taken: the upload gets the next one.
+                var added = docs.Upload("Alpha", null, "new.txt", Convert.ToBase64String([4, 5]), replace: false);
+                Assert.Equal("new (2).txt", added["path"]!.GetValue<string>());
+                Assert.False(File.Exists(notThere));
+            }
+            finally
+            {
+                Directory.Delete(outside, true);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("a/b")]
     [InlineData("what?")]

@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Agents.Profiles;
 using Yawble.Core.Bus;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Agents;
 
@@ -36,8 +37,7 @@ public sealed class MemberModels(string connectionString, IAgentResolver? agents
     private (string Model, string At)? LastRunModel(string qualified)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = """
+        using var cmd = c.Command("""
             WITH last AS (
                 SELECT run_key FROM usage_events
                 WHERE member = $m AND model IS NOT NULL AND model <> '' AND run_key IS NOT NULL
@@ -47,8 +47,8 @@ public sealed class MemberModels(string connectionString, IAgentResolver? agents
             GROUP BY model
             ORDER BY sum(coalesce(output_tokens, 0)) DESC, max(id) DESC
             LIMIT 1;
-            """;
-        cmd.Parameters.AddWithValue("$m", qualified);
+            """,
+            ("$m", qualified));
         using var r = cmd.ExecuteReader();
         if (!r.Read()) return null;
         return (r.GetString(0), r.IsDBNull(1) ? "" : r.GetString(1));

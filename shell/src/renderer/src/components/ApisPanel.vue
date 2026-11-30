@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { ApiRow, Connection, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { ApiRow, YawbleApi, TeamSummary } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
-import IntegrationDialog from './IntegrationDialog.vue';
+import { IntegrationDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 
@@ -26,7 +26,7 @@ const editingWebsite = ref(false);
 
 const loaded = ref(false); // the first answer arrived (or failed)
 async function load() {
-  try { apis.value = await api.call<ApiRow[]>('integrations.apiList', {}); error.value = null; }
+  try { apis.value = await api.call('integrations.apiList', {}); error.value = null; }
   catch (e) { error.value = errorText(e); }
   finally { loaded.value = true; }
 }
@@ -62,7 +62,7 @@ async function remove(a: ApiRow) {
   let removeConnection = false;
   if (a.connection && !remote.value) {
     try {
-      const all = await api.call<Connection[]>('integrations.connections', {});
+      const all = await api.call('integrations.connections', {});
       const c = all.find((x) => x.id === a.connection!.id);
       const others = (c?.usedBy ?? []).filter((n) => n !== a.name);
       if (c && others.length === 0) removeConnection = await confirmDialog({ message: `Also delete the connection '${c.name}'?`, okLabel: 'Delete', danger: true });
@@ -80,7 +80,7 @@ function add(website: boolean) { editingWebsite.value = website; editing.value =
 
 async function loadReasons() {
   if (remote.value) return;
-  try { for (const c of await api.call<Connection[]>('integrations.connections', {})) reasons.value.set(c.id, c.statusReason); }
+  try { for (const c of await api.call('integrations.connections', {})) reasons.value.set(c.id, c.statusReason); }
   catch { /* the reason is only extra detail */ }
 }
 

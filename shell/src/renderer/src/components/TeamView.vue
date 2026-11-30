@@ -2,7 +2,7 @@
 import { vChange } from '../remoteAccess';
 import TeamStateChip from './TeamStateChip.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { usePoll } from '../usePoll';
+import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
 import type { AgentCard as Card, Decision, IntegrationAsk, YawbleApi, TeamSummary } from '../../../shared/api';
@@ -12,20 +12,15 @@ import { useAgentOptions } from '../agentOptions';
 import MemberPane from './MemberPane.vue';
 import ScriptMemberPane from './ScriptMemberPane.vue';
 import { useTeamActivity } from '../monitor/teamActivity';
-import LogsDialog from './LogsDialog.vue';
+import { LogsDialog, TriggersDialog, GitDialog, TeamManageDialog, DocumentsDialog, CodeDialog } from '../lazy';
 import TileGrip from './TileGrip.vue';
 import { memberAvailableWidth, memberRenderedWidth, memberTileSize, memberTilesStore } from '../memberTileSize';
 import { closePhoneTerminals, memberFocus, takeMemberFocus } from '../memberPaneView';
 import Icon from './Icon.vue';
-import TriggersDialog from './TriggersDialog.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
-import GitDialog from './GitDialog.vue';
-import TeamManageDialog from './TeamManageDialog.vue';
-import DocumentsDialog from './DocumentsDialog.vue';
-import CodeDialog from './CodeDialog.vue';
-import { closeCode, openCode } from '../codeDialog';
+import { closeCode, codeTarget, openCode } from '../codeDialog';
 import { gitRequest } from '../commitView';
 import TeamSyncBanner from './TeamSyncBanner.vue';
 import { renderMarkdown } from '../markdown';
@@ -42,7 +37,8 @@ const api = resolveApi(props.api);
 const logsFor = ref<string | null>(null);
 const agentOptions = useAgentOptions(api);
 /** Each member's activity, beside its card: the Monitor's lines for that member. */
-const activity = useTeamActivity(api, () => props.team.name, () => props.pollMs);
+// A running member writes steps that no event tells of: the feed keeps its own interval while one runs (or before the cards are read).
+const activity = useTeamActivity(api, () => props.team.name, () => props.pollMs, () => !loaded.value || cards.value.some((c) => c.state === 'running'));
 /** A phone: the members stacked, each one's Activity under its card, no resize handles (nothing to drag). */
 const phone = useNarrow();
 /** On a phone: the actions behind ⋯ (open or not), the Tell box's short placeholder (it fits at 375 px), and how
@@ -81,12 +77,15 @@ async function refresh() {
   const id = props.team.id;
   try {
     const got = await Promise.all([
-      api.call<Card[]>('teams.agents', { teamId: props.team.id }),
-      api.call<Decision[]>('bus.decisions', { teamId: props.team.id }),
-      api.call<IntegrationAsk[]>('integrations.asks', { teamId: props.team.id }).catch(() => [] as IntegrationAsk[]),
+      (api.call('teams.agents', { teamId: props.team.id }) as Promise<Card[]>),
+      api.call('bus.decisions', { teamId: props.team.id }),
+      api.call('integrations.asks', { teamId: props.team.id }).catch(() => [] as IntegrationAsk[]),
     ]);
     if (id !== props.team.id) return; // the person moved to another team meanwhile
-    [cards.value, decisions.value, asks.value] = got;
+    // An answer that says the same as the last one is not put in: the page is not drawn again for it.
+    setIfChanged(cards, got[0]);
+    setIfChanged(decisions, got[1]);
+    setIfChanged(asks, got[2]);
     loaded.value = true;
     refreshError.value = null;
   } catch (e) {
@@ -116,7 +115,7 @@ const tellImages = useImageAttachments();
 const tellPicker = ref<HTMLInputElement | null>(null);
 const sendTell = busyFor('tell', async () => {
   const images = tellImages.payload();
-  const r = await api.call<{ deliverable: number }>('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}) });
+  const r = await api.call('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}) });
   told.value = `Sent to the Manager · deliverable ${r.deliverable}${images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`;
   tell.value = '';
   tellImages.clear();
@@ -229,7 +228,9 @@ watch([() => memberFocus(), () => props.team.name, () => cards.value.map((c) => 
   panes.get(f.member)?.el()?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
 }, { immediate: true });
 
-usePoll(refresh, props.pollMs ?? 1000);
+// Every second, or (a core that sends change events) when the bus moves or a tool call starts to wait for approval,
+// and every 15 s beside that.
+usePoll(refresh, props.pollMs ?? 1000, { on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED] } });
 watch(() => props.team.id, () => {
   cancelAdd();
   told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; asks.value = [];
@@ -296,7 +297,7 @@ defineExpose({ refresh, openDocuments });
     <TriggersDialog v-if="showTriggers" :api="api" :team="team" :agents="cards" @close="showTriggers = false" />
     <GitDialog v-if="showGit" :api="api" :team="team" :focus-branch="gitBranch" @close="showGit = false; gitBranch = null" />
     <DocumentsDialog v-if="showDocs" :api="api" :team="team" @close="showDocs = false" />
-    <CodeDialog :api="api" />
+    <CodeDialog v-if="codeTarget" :api="api" />
     <TeamManageDialog v-if="showManage" :api="api" :team="team" @close="showManage = false" @changed="emit('changed')"
       @deleted="showManage = false; emit('deleted')" />
     <p v-if="error || refreshError" class="error" data-test="team-error">{{ error ?? refreshError }}</p>
@@ -321,7 +322,7 @@ defineExpose({ refresh, openDocuments });
     <TeamSyncBanner v-if="phone" :key="team.id" :api="api" :team="team" />
 
     <LoadingNote v-if="!loaded && !error && !refreshError" text="Loading the team…" />
-    <TaskAskCard v-for="a in asks.filter((x) => x.task)" :key="`task-ask-${a.id}`" :ask="a" :busy="busy.is(`ask-${a.id}`)"
+    <TaskAskCard v-for="a in asks.filter((x) => x.task)" :key="`task-ask-${a.id}`" :ask="a" :team="team.name" :busy="busy.is(`ask-${a.id}`)"
       :pending="busy.is(`ask-${a.id}`, 'once') ? 'once' : busy.is(`ask-${a.id}`, 'always') ? 'always' : busy.is(`ask-${a.id}`, 'decline') ? 'decline' : null"
       @once="approve(a, 'once')" @always="approve(a, 'always')" @decline="(n: string) => declineTask(a, n)" />
     <div v-for="a in asks.filter((x) => !x.task)" :key="`ask-${a.id}`" class="decision ask" data-test="integration-ask">

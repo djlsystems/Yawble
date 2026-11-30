@@ -2,7 +2,8 @@
 // The documents browser, shared by a team's Documents dialog and the Documents page.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { BacklogItem, DocEntry, DocFile, DocList, YawbleApi, TeamSummary } from '../../../shared/api';
-import { errorText, resolveApi } from '../api';
+import { callByName, errorText, resolveApi } from '../api';
+import type { CoreMethod } from '../../../shared/methods';
 import { confirmDialog } from '../confirm';
 import { vChange } from '../remoteAccess';
 import { openBacklogItem } from '../deliverables/page';
@@ -82,10 +83,10 @@ async function openWith() {
   } catch (e) { error.value = errorText(e); }
 }
 
-async function call<T>(method: string, params: Record<string, unknown>): Promise<T | null> {
+async function call<T>(method: CoreMethod, params: Record<string, unknown>): Promise<T | null> {
   busy.value = true;
   error.value = null;
-  try { return await api.call<T>(method, { teamId: props.team.id, ...params }); }
+  try { return await callByName<T>(api, method, { teamId: props.team.id, ...params }); }
   catch (e) { error.value = errorText(e); return null; }
   finally { busy.value = false; }
 }

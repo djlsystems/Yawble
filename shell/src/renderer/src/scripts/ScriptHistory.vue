@@ -19,7 +19,7 @@ const busy = useBusy();
 const versions = ref<ScriptVersion[] | null>(null);
 const error = ref<string | null>(null);
 onMounted(async () => {
-  try { versions.value = await props.api.call<ScriptVersion[]>('scripts.history', { id: props.script.id }); }
+  try { versions.value = await (props.api.call('scripts.history', { id: props.script.id }) as Promise<ScriptVersion[]>); }
   catch (e) { error.value = errorText(e); }
 });
 

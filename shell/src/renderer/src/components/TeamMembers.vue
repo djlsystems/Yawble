@@ -15,7 +15,7 @@ const cards = ref<AgentCard[] | null>(null);
 
 async function load() {
   try {
-    const got = await props.api.call<AgentCard[]>('teams.agents', { teamId: props.teamId });
+    const got = await (props.api.call('teams.agents', { teamId: props.teamId }) as Promise<AgentCard[]>);
     cards.value = Array.isArray(got) ? got : [];
   } catch { return false; /* keeps what it showed; the text fallback until the first answer */ }
 }

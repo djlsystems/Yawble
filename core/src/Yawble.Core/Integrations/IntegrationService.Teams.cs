@@ -1,3 +1,5 @@
+using Yawble.Core.Storage;
+
 namespace Yawble.Core.Integrations;
 
 public sealed partial class IntegrationService
@@ -47,6 +49,7 @@ public sealed partial class IntegrationService
         })
             Exec(c, tx, sql, ("$t", teamId));
         tx.Commit();
+        AsksChanged?.Invoke(); // its waiting asks of every kind went with it
     }
 
     /// <summary>
@@ -58,14 +61,16 @@ public sealed partial class IntegrationService
     {
         var pending = Asks(null, true).Where(a => string.Equals(a.Integration, integration, StringComparison.OrdinalIgnoreCase)).ToList();
         using var c = Open();
-        using var tx = c.BeginTransaction();
-        foreach (var a in pending)
+        c.InTransaction(tx =>
         {
-            var slash = a.Member.IndexOf('/');
-            Insert(a.Integration, slash > 0 ? a.Member[..slash] : null, a.Member, a.Deliverable, a.Args, "cancelled", why, null, null, c, tx);
-            Exec(c, tx, "DELETE FROM integration_asks WHERE id = $id AND state = 'pending';", ("$id", a.Id));
-        }
-        Exec(c, tx, delete, args);
-        tx.Commit();
+            foreach (var a in pending)
+            {
+                var slash = a.Member.IndexOf('/');
+                Insert(a.Integration, slash > 0 ? a.Member[..slash] : null, a.Member, a.Deliverable, a.Args, "cancelled", why, null, null, c, tx);
+                Exec(c, tx, "DELETE FROM integration_asks WHERE id = $id AND state = 'pending';", ("$id", a.Id));
+            }
+            Exec(c, tx, delete, args);
+        });
+        if (pending.Count > 0) AsksChanged?.Invoke();
     }
 }

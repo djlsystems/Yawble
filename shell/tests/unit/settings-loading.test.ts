@@ -165,11 +165,11 @@ describe('settings tabs: a loading state until the first answer', () => {
     expect(w.find('[data-test=global-maxConcurrentAgents]').exists()).toBe(true);
   });
 
-  it('Integrations: each list (CLIs, APIs, MCP servers, connections, host tasks) shows it until it answers', async () => {
+  it('Integrations: each list (CLIs, APIs, MCP servers, connections, programs agents may run) shows it until it answers', async () => {
     const f = pendingApi();
     const w = keep(mount(IntegrationsPanel, { props: { api: f.api, teams: [team] } }));
     await flushPromises();
-    expect(notes(w)).toEqual(expect.arrayContaining(['Loading integrations…', 'Loading APIs…', 'Loading MCP servers…', 'Loading connections…', 'Loading host tasks…']));
+    expect(notes(w)).toEqual(expect.arrayContaining(['Loading integrations…', 'Loading APIs…', 'Loading MCP servers…', 'Loading connections…', 'Loading the programs…']));
     await f.answer('integrations.list', { integrations: [] });
     expect(notes(w)).not.toContain('Loading integrations…');
   });
@@ -187,14 +187,15 @@ describe('settings tabs: a loading state until the first answer', () => {
     expect(notes(w)).not.toContain(text);
   });
 
-  it('Integrations > host tasks: shown until tasks.list and tasks.runs answer', async () => {
+  it('Integrations > programs agents may run: shown until tasks.list, tasks.runs and tasks.asks answer', async () => {
     const f = pendingApi();
     const w = keep(mount(TasksPanel, { props: { api: f.api, teams: [team] } }));
     await flushPromises();
-    expect(notes(w)).toEqual(['Loading host tasks…']);
+    expect(notes(w)).toEqual(['Loading the programs…']);
     expect(w.find('[data-test=tasks-empty]').exists()).toBe(false);
     await f.answer('tasks.list', { tasks: [], repos: ['main'] });
     await f.answer('tasks.runs', []);
+    await f.answer('tasks.asks', []);
     expect(notes(w)).toEqual([]);
     expect(w.find('[data-test=tasks-empty]').exists()).toBe(true);
   });

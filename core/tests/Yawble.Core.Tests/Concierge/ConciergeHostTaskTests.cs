@@ -52,9 +52,9 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         _f.Dispose();
     }
 
-    private ConciergeTools Tools(bool byPerson = true, bool remote = false, Actor? actingFor = null, string conversation = Conversation)
+    private ConciergeTools Tools(bool byPerson = true, bool remote = false, Actor? actingFor = null, string conversation = Conversation, bool carriesOn = false)
     {
-        var turn = new ConciergeTurn(conversation, byPerson, remote);
+        var turn = new ConciergeTurn(conversation, byPerson, remote, carriesOn);
         var empty = new Func<string, JsonObject?, CancellationToken, Task<JsonNode?>>((_, _, _) => Task.FromResult<JsonNode?>(new JsonObject()));
         var actions = new ConciergeActions(_bus, empty, empty, new ConciergeGit(_f.Git, new PersonGitPush()),
             (_, _) => Task.FromResult<IReadOnlyList<ActionRepo>>([]), new ConfirmationBook(), turn: turn) { HostTasks = _hostTasks };
@@ -106,6 +106,104 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
     private IReadOnlyList<ConciergeMessageRow> Updates(string conversation = Conversation) =>
         _store.Messages(conversation).Where(m => m.Role == "update").ToList();
 
+    // ------------------------------------------------------------------ a request for a program the person has not allowed yet
+
+    private static JsonObject RequestArgs() => new()
+    {
+        ["team"] = "Alpha", ["program"] = StandInTask.ProgramName, ["args"] = new JsonArray(StandInTask.ScriptArgument, "scripts/run.task"),
+        ["reason"] = "You asked me to publish the site.", ["name"] = "publish",
+    };
+
+    [Fact]
+    public async Task ProgramRequest_OnlyRaisesTheRequest_AndTheResultComesBackAsAnUpdateInTheChat()
+    {
+        var asked = await Call(ConciergeHostTasks.RequestTool, RequestArgs());
+        Assert.StartsWith("asked (request ", asked);
+        Assert.Contains("the bell", asked);
+        Assert.Contains("a request for Alpha waits for their answer", asked);
+        Assert.DoesNotContain("Settings", asked);
+        var ask = Assert.Single(_f.Svc.Store.PendingAsks(_f.TeamId));
+        Assert.Equal($"_concierge/{Conversation}", ask.Member);
+        Assert.Equal("concierge", HostTaskRpc.AskerKind(ask.Member, JsonNode.Parse(ask.DetailJson!)));
+        Assert.False(Assert.Single(_f.Svc.Store.Tasks(_f.TeamId)).Allowed);
+
+        var run = await ApproveAndFinish();
+        Assert.Equal(0, run.ExitCode);
+        Assert.True(_service.TryPostTaskUpdate(LastWake(), "Alpha"));
+        Assert.Equal("done", Assert.Single(Updates()).Kind);
+    }
+
+    [Fact]
+    public async Task ProgramRequest_NotAllowed_IsSaidInTheChat_AndLeavesNothing()
+    {
+        await Call(ConciergeHostTasks.RequestTool, RequestArgs());
+        var ask = Assert.Single(_f.Svc.Store.PendingAsks(_f.TeamId));
+        using (Actor.Use(Actor.Window)) await _f.Svc.DeclineAsync(ask.Id, null, Ct);
+
+        Assert.Empty(_f.Svc.Store.Tasks(_f.TeamId));
+        Assert.True(_service.TryPostTaskUpdate(LastWake(), "Alpha"));
+        var update = Assert.Single(Updates());
+        Assert.Equal("blocked", update.Kind);
+        Assert.Contains("declined", update.Text);
+    }
+
+    [Fact]
+    public async Task ProgramRequest_IsRefusedOnAReviewTurn_OverTheCloudLink_AndForAPairedProgram()
+    {
+        foreach (var tools in new[] { Tools(byPerson: false), Tools(remote: true), Tools(actingFor: Actor.ExternalClient("claude-code")) })
+        {
+            var (text, isError) = await tools.CallToolAsync(ConciergeHostTasks.RequestTool, RequestArgs(), Ct);
+            Assert.True(isError, text);
+        }
+        Assert.Empty(_f.Svc.Store.Tasks(_f.TeamId));
+        Assert.Empty(_f.Svc.Store.PendingAsks(_f.TeamId));
+
+        var (oneLine, lineError) = await Tools().CallToolAsync(ConciergeHostTasks.RequestTool,
+            new JsonObject { ["team"] = "Alpha", ["command"] = "deploy.cmd --all", ["reason"] = "r" }, Ct);
+        Assert.True(lineError);
+        Assert.Contains("never one command line", oneLine);
+    }
+
+    [Fact]
+    public async Task ATurnThatCarriesOnAfterAResult_MayAskForTheNextProgram_AndNothingElse()
+    {
+        await SaveDeploy();
+        var tools = Tools(byPerson: false, carriesOn: true);
+
+        var (asked, askError) = await tools.CallToolAsync(ConciergeHostTasks.RunTool, RunArgs(), Ct);
+        Assert.False(askError, asked);
+        Assert.StartsWith("asked:", asked);
+        Assert.Single(_f.Svc.Store.PendingAsks(_f.TeamId)); // it waits for the person like any other: nothing ran
+
+        var (requested, requestError) = await tools.CallToolAsync(ConciergeHostTasks.RequestTool, RequestArgs(), Ct);
+        Assert.DoesNotContain("this turn was not started by a message from the person", requested);
+        _ = requestError;
+
+        var (told, tellError) = await tools.CallToolAsync("tell", new JsonObject { ["team"] = "Alpha", ["instruction"] = "deploy it yourselves" }, Ct);
+        Assert.True(tellError);
+        Assert.Contains("this turn was not started by a message from the person", told);
+    }
+
+    [Fact]
+    public void ATurnCarriesOnOnlyWithoutAMessage_AndNeverOverTheCloudLink()
+    {
+        Assert.True(new ConciergeTurn("c", byPerson: false, remote: false, carriesOn: true).CarriesOn);
+        Assert.False(new ConciergeTurn("c", byPerson: false, remote: true, carriesOn: true).CarriesOn);
+        Assert.False(new ConciergeTurn("c", byPerson: true, remote: false, carriesOn: true).CarriesOn);
+        Assert.False(new ConciergeTurn("c", byPerson: false, remote: false).CarriesOn);
+    }
+
+    [Fact]
+    public async Task OverTheCloudLink_ATurnAfterAResultAsksForNoProgram()
+    {
+        await SaveDeploy();
+
+        var (text, isError) = await Tools(byPerson: false, remote: true, carriesOn: true).CallToolAsync(ConciergeHostTasks.RunTool, RunArgs(), Ct);
+
+        Assert.True(isError, text);
+        Assert.Empty(_f.Svc.Store.PendingAsks(_f.TeamId));
+    }
+
     // ------------------------------------------------------------------ list
 
     [Fact]
@@ -141,8 +239,9 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
     public async Task List_SaysSoWhenTheTeamHasNoTasks()
     {
         var text = await Call(Tools(), ConciergeHostTasks.ListTool, new JsonObject { ["team"] = "Alpha" });
-        Assert.Contains("Alpha has no host tasks", text);
-        Assert.Contains("write a script", text);
+        Assert.Contains("The person lets Alpha run no program on this computer yet", text);
+        Assert.Contains(ConciergeHostTasks.RequestTool, text);
+        Assert.DoesNotContain("Settings >", text);
     }
 
     // ------------------------------------------------------------------ run: the same approval as an agent's
@@ -152,7 +251,7 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
     {
         await SaveDeploy();
         var text = await Call(Tools(), ConciergeHostTasks.RunTool, RunArgs());
-        Assert.StartsWith("asked: task deploy of Alpha waits for the person's Run once / Always", text);
+        Assert.StartsWith("asked: task deploy of Alpha waits for the person's answer (Allow once / Always allow)", text);
         Assert.Contains("posts an Update in this chat", text);
         Assert.Contains("Check after: https://cloud.example.test/health", text);
 
@@ -258,7 +357,7 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         args["args"] = "--force";
         var (text, isError) = await Tools().CallToolAsync(ConciergeHostTasks.RunTool, args, Ct);
         Assert.True(isError);
-        Assert.Contains("no host task declares any", text);
+        Assert.Contains("exactly as the person allowed it", text);
         args = RunArgs();
         args["env"] = "X=1";
         (text, isError) = await Tools().CallToolAsync(ConciergeHostTasks.RunTool, args, Ct);
@@ -378,20 +477,20 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         Assert.DoesNotContain("this chat", description);
         Assert.Contains("host_task_status", description);
         Assert.Contains("approval in the Yawble window", description);
-        Assert.Contains("Ask to run host task deploy of team Alpha", CompanionTools.Describe(ConciergeHostTasks.RunTool, RunArgs()));
+        Assert.Contains("Ask to run the program deploy of team Alpha", CompanionTools.Describe(ConciergeHostTasks.RunTool, RunArgs()));
     }
 
     [Fact]
-    public void TheConciergeOffersTheThreeTools_AndThePromptHasTheReleaseRecipe()
+    public void TheConciergeOffersItsTools_AndThePromptSaysHowAProgramIsRunOnThePersonsComputer()
     {
         var names = ConciergeTools.Definitions(true).OfType<JsonObject>().Select(d => d["name"]!.GetValue<string>()).ToList();
         foreach (var n in ConciergeHostTasks.Names) Assert.Contains(n, names);
         var run = ConciergeTools.Definitions(true).OfType<JsonObject>().Single(d => d["name"]!.GetValue<string>() == ConciergeHostTasks.RunTool);
         var props = run["inputSchema"]!["properties"]!.AsObject().Select(p => p.Key).Order().ToList();
         Assert.Equal(["reason", "task", "team"], props);
-        Assert.Contains("Release / deploy", ConciergePrompt.Role);
-        Assert.Contains("Never run a release or deploy task unless the person asked", ConciergePrompt.Role);
-        Assert.Contains("If no task fits, say so", ConciergePrompt.Role);
+        Assert.Contains("A program on the person's computer", ConciergePrompt.Role);
+        Assert.Contains("Never ask for or run one unless the person asked for it in THIS message", ConciergePrompt.Role);
+        Assert.Contains("None fits: program_request", ConciergePrompt.Role);
     }
 
     // ------------------------------------------------------------------ description and checkAfter
@@ -463,12 +562,12 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
 
         var run = await _f.Finish(await Approve(always: true));
         var text = await Call(ConciergeHostTasks.ListTool, ListArgs());
-        Assert.Contains("approval: always (standing approval); state: idle", text);
+        Assert.Contains("approval: always allowed; state: idle", text);
         Assert.Contains($"last run {run.Id}: exit 0", text);
 
         _f.Write(_f.ScriptPath, "print changed");
         _f.Commit("script changed");
-        Assert.Contains("approval: asks (the standing approval no longer matches the code)", await Call(ConciergeHostTasks.ListTool, ListArgs()));
+        Assert.Contains("approval: asks (it changed since the person chose Always allow)", await Call(ConciergeHostTasks.ListTool, ListArgs()));
         Assert.StartsWith("asked:", await Call(ConciergeHostTasks.RunTool, RunArgs()));
     }
 
@@ -479,7 +578,7 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         await SaveDeploy();
         await Call(ConciergeHostTasks.RunTool, RunArgs());
         await _f.Finish(await Approve(always: true));
-        Assert.Contains("always (standing approval)", await Call(ConciergeHostTasks.ListTool, ListArgs()));
+        Assert.Contains("always allowed", await Call(ConciergeHostTasks.ListTool, ListArgs()));
 
         await SaveDeploy(description: "Deploys the cloud (reworded)");
         Assert.Contains("approval: asks the person each time", await Call(ConciergeHostTasks.ListTool, ListArgs()));
@@ -642,23 +741,34 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         Assert.Equal("failed", Assert.Single(Updates()).Kind);
     }
 
-    // ------------------------------------------------------------------ where the person defines a task
+    // ------------------------------------------------------------------ the person is never sent to Settings to set something up first
 
     /// <summary>
-    /// TasksPanel is the "Host tasks" section of Settings > Integrations, below the tabs (IntegrationsPanel.vue; docs/host-tasks-release.md).
-    /// No team has a Tasks tab, so what the Concierge says must not send the person to one.
+    /// When a program needs to run on the person's computer, the Concierge and a Manager ask with the tool and say that a
+    /// request waits for the person's answer. Nothing they read (the prompt, a tool's description, a tool's answer) sends
+    /// the person to Settings to add something first, and none of it says "host task" to the person.
     /// </summary>
     [Fact]
-    public async Task TheConcierge_DoesNotSendThePersonToATasksTabThatDoesNotExist()
+    public async Task NothingTheConciergeOrAManagerReads_SendsThePersonToSettingsToSetSomethingUpFirst()
     {
-        var empty = await Call(ConciergeHostTasks.ListTool, ListArgs());
-        Assert.Contains("Alpha has no host tasks", empty);
-        var texts = new Dictionary<string, string> { ["host_task_list (no tasks)"] = empty, ["ConciergePrompt.Role"] = ConciergePrompt.Role };
+        var texts = new Dictionary<string, string>
+        {
+            ["host_task_list (nothing allowed yet)"] = await Call(ConciergeHostTasks.ListTool, ListArgs()),
+            ["ConciergePrompt.Role"] = ConciergePrompt.Role,
+            ["program_request asked"] = await Call(ConciergeHostTasks.RequestTool, RequestArgs()),
+        };
+        foreach (var tool in ConciergeHostTasks.Tools()) texts[$"the Concierge's {tool["name"]}"] = tool["description"]!.GetValue<string>();
+        foreach (var tool in new HostTaskRpc(_f.Svc, _ => ["main"]).ToolsFor(_f.TeamId)) texts[$"an agent's {tool["name"]}"] = tool["description"]!.GetValue<string>();
         await SaveDeploy();
         var args = RunArgs();
         args["args"] = "--force";
         texts["host_task_run with args"] = (await Tools().CallToolAsync(ConciergeHostTasks.RunTool, args, Ct)).Text;
-        var wrong = texts.Where(t => Regex.IsMatch(t.Value, @"Tasks tab")).Select(t => t.Key).ToList();
-        Assert.True(wrong.Count == 0, "these say \"Tasks tab\" (the place is Settings > Integrations, Host tasks): " + string.Join(", ", wrong));
+
+        var sends = texts.Where(t => Regex.IsMatch(t.Value, @"Settings\s*>\s*Integrations|Host tasks|Tasks tab|add (it|one) as a task|define[sd]? (it|them|a task)")).Select(t => t.Key).ToList();
+        Assert.True(sends.Count == 0, "these send the person to Settings to set a program up first: " + string.Join(", ", sends));
+        Assert.Contains("Never tell them to add or set up anything in Settings first", ConciergePrompt.Role);
+        Assert.Contains("program_request", ConciergePrompt.Role);
+        Assert.Contains("Never tell the person to set something up in Settings first", HostTaskRpc.RequestToolSays);
+        Assert.Contains("a member asks its Manager", texts["an agent's program_request"]);
     }
 }

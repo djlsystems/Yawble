@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { CompanionClientInfo, CompanionLevel, CompanionList, CompanionStatus, YawbleApi } from '../../../shared/api';
+import type { CompanionClientInfo, CompanionLevel, CompanionStatus, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import { COMPANION_LEVELS, COMPANION_LEVEL_TEXT } from '../companionLevels';
 import Modal from './Modal.vue';
@@ -61,8 +61,8 @@ const stepsShown = computed(() => !claudePaired.value || showSteps.value);
 const loaded = ref(false); // the first answer arrived (or failed)
 async function load() {
   try {
-    clients.value = (await props.api.call<CompanionList>('companion.list', {})).clients ?? [];
-    status.value = await props.api.call<CompanionStatus>('companion.status', {});
+    clients.value = (await props.api.call('companion.list', {})).clients ?? [];
+    status.value = await props.api.call('companion.status', {});
     error.value = null;
   } catch (e) { error.value = errorText(e); }
   finally { loaded.value = true; }

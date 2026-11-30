@@ -1,7 +1,8 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Force, type Simulation, type SimulationNodeDatum } from 'd3-force';
 import { LayoutDefaults, type LayoutSettings } from './layout';
+import { Palette } from './palette';
 import { avatarSheet, initials, loadAvatarSheet, memberAvatar, tileSource, type MemberState } from '../faces/faces';
-import { DoingMs, memberKey, RunEndShowMs, teamKey, spaced, deliverableKey, type Effect, type MonitorModel, type TeamSnapshot, type Tone } from './model';
+import { DoingMs, memberKey, RunEndShowMs, teamKey, spaced, deliverableKey, type Effect, type MonitorModel, type TeamSnapshot } from './model';
 import type { DeliverableSummary } from '../../../shared/api';
 import { drawHandbackMark, drawStepIcon, drawDeliverableIcon } from './icons';
 import { StepLook } from './steps';
@@ -58,12 +59,6 @@ interface MapNode {
   id: string; kind: 'file' | 'folder' | 'more' | 'rest'; team: Node; x: number; y: number;
   file?: MapFile; folder?: string; label: string; heat: number; files: MapFile[];
 }
-
-const Palette = {
-  ground: '#070b14', ink: '#e2e8f0', inkDim: '#94a3b8',
-  tell: '#38bdf8', start: '#22d3ee', progress: '#a5b4fc', done: '#34d399', handback: '#fbbf24', fail: '#f43f5e', stopped: '#94a3b8',
-  blocked: '#fb923c', decision: '#c4b5fd', person: '#f9a8d4', edit: '#a3e635', commit: '#fde047',
-} satisfies Record<Tone | 'ground' | 'ink' | 'inkDim', string>;
 
 const Life: Record<Effect['kind'], number> = {
   comet: 1100, burst: 1400, ripple: 1100, float: 2600, step: 2600, you: 1500, wfdone: 2600, commit: CommitLifeMs, merge: 1800, push: 1600,

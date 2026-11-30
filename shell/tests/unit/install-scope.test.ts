@@ -52,11 +52,11 @@ function api(status: UpdateStatus, info: UpdateInfo | null, running = 0) {
   const a: YawbleApi = {
     getInfo: async () => { throw new Error('no'); },
     getAvailableBackends: async () => [],
-    call: async (method: string) => {
-      if (method === 'updates.status') return status as any;
-      if (method === 'app.overview') return { slots: { running, limit: 4, queued: 0 }, teams: [] } as any;
+    call: (async (method: string) => {
+      if (method === 'updates.status') return status;
+      if (method === 'app.overview') return { slots: { running, limit: 4, queued: 0 }, teams: [] };
       throw new Error(`unexpected ${method}`);
-    },
+    }) as YawbleApi['call'],
     onEvent: () => () => {},
     openTerminal: async () => {},
     pickFolder: async () => null,

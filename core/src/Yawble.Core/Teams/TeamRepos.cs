@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
 
@@ -169,9 +170,7 @@ public sealed partial class TeamRepos
     public TeamRepo? RepoOf(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT path, managed, base_branch FROM team_repos WHERE team_id = $t;";
-        cmd.Parameters.AddWithValue("$t", teamId);
+        using var cmd = c.Command("SELECT path, managed, base_branch FROM team_repos WHERE team_id = $t;", ("$t", teamId));
         using var r = cmd.ExecuteReader();
         return r.Read() ? new TeamRepo(teamId, r.GetString(0), r.GetInt64(1) == 1, r.GetString(2)) : null;
     }
@@ -295,30 +294,20 @@ public sealed partial class TeamRepos
     public bool PushesToOrigin(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT push_to_origin FROM teams WHERE id = $t;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        return cmd.ExecuteScalar() is not long v || v != 0;
+        return c.Scalar("SELECT push_to_origin FROM teams WHERE id = $t;", ("$t", teamId)) is not long v || v != 0;
     }
 
     public void SetPushesToOrigin(long teamId, bool on)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE teams SET push_to_origin = $v WHERE id = $t;";
-        cmd.Parameters.AddWithValue("$v", on ? 1 : 0);
-        cmd.Parameters.AddWithValue("$t", teamId);
-        cmd.ExecuteNonQuery();
+        c.Exec("UPDATE teams SET push_to_origin = $v WHERE id = $t;", ("$v", on ? 1 : 0), ("$t", teamId));
     }
 
     /// <summary>The folder the person picked when creating the team (migration 0006), if any.</summary>
     private string? PickedRepoPath(long teamId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT repo_path FROM team_settings WHERE team_id = $t;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        return cmd.ExecuteScalar() is string p && !string.IsNullOrWhiteSpace(p) ? p.Trim() : null;
+        return c.Scalar("SELECT repo_path FROM team_settings WHERE team_id = $t;", ("$t", teamId)) is string p && !string.IsNullOrWhiteSpace(p) ? p.Trim() : null;
     }
 
     private async Task<string?> CurrentBranchAsync(string repo, CancellationToken ct)
@@ -1189,12 +1178,10 @@ public sealed partial class TeamRepos
     public CloneRow? Row(long memberId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT path, branch, fetched_sha, last_error, last_check FROM member_clones WHERE member_id = $m;";
-        cmd.Parameters.AddWithValue("$m", memberId);
+        using var cmd = c.Command("SELECT path, branch, fetched_sha, last_error, last_check FROM member_clones WHERE member_id = $m;", ("$m", memberId));
         using var r = cmd.ExecuteReader();
         return r.Read()
-            ? new CloneRow(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4))
+            ? new CloneRow(r.GetString(0), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3), r.StringOrNull(4))
             : null;
     }
 
@@ -1206,16 +1193,13 @@ public sealed partial class TeamRepos
         Exec("INSERT OR REPLACE INTO member_clones (member_id, path, branch, created_at) VALUES ($m, $p, $b, $c);",
             ("$m", memberId), ("$p", path), ("$b", branch), ("$c", Now()));
 
-    private void UpdateClone(long memberId, string set, params (string, object)[] args) =>
+    private void UpdateClone(long memberId, string set, params (string, object?)[] args) =>
         Exec($"UPDATE member_clones SET {set} WHERE member_id = $member;", [.. args, ("$member", memberId)]);
 
-    private void Exec(string sql, params (string Name, object Value)[] args)
+    private void Exec(string sql, params (string Name, object? Value)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
-        cmd.ExecuteNonQuery();
+        c.Exec(sql, args);
     }
 
     private SqliteConnection Open()

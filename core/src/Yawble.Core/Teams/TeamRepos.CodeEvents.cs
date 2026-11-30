@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Monitor;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
 
@@ -157,11 +158,8 @@ public sealed partial class TeamRepos
     private string? MemberForBranch(long teamId, string branch)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT m.name FROM member_clones mc JOIN members m ON m.id = mc.member_id WHERE m.team_id = $t AND mc.branch = $b LIMIT 1;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        cmd.Parameters.AddWithValue("$b", branch);
-        return cmd.ExecuteScalar() as string;
+        return c.Scalar("SELECT m.name FROM member_clones mc JOIN members m ON m.id = mc.member_id WHERE m.team_id = $t AND mc.branch = $b LIMIT 1;",
+            ("$t", teamId), ("$b", branch)) as string;
     }
 
     /// <summary>After a Merge to main: the team branch landed on the base (and, with an origin, the base was pushed).</summary>

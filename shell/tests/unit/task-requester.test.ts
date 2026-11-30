@@ -48,7 +48,7 @@ const info = (lastRun: TaskRun): HostTaskInfo => ({
   lastRun, updatedAt: '2026-11-17T10:00:00Z', updatedBy: 'me',
 } as HostTaskInfo);
 
-describe('who asked for a host task, in words', () => {
+describe('who asked for a program to run, in words', () => {
   it('a Concierge request card names the Concierge, not the conversation id', () => {
     const text = mount(TaskAskCard, { props: { ask: ask(concierge) } }).text();
     expect(text).toContain('Concierge');
@@ -63,7 +63,7 @@ describe('who asked for a host task, in words', () => {
   });
 
   it("an agent's request card still names the agent", () => {
-    expect(mount(TaskAskCard, { props: { ask: ask('ops/DeveloperAda') } }).text()).toContain('DeveloperAda asks to run the host task');
+    expect(mount(TaskAskCard, { props: { ask: ask('ops/DeveloperAda') } }).text()).toContain('DeveloperAda of ops asks to run a program on this computer');
   });
 
   it("the task row's \"asked by\" and the run records do not show the raw requester keys", async () => {
@@ -84,14 +84,14 @@ describe('who asked for a host task, in words', () => {
   });
 });
 
-describe('a host task description over the core limit', () => {
-  it("the core's refusal of a 1001-character description is shown and nothing is saved", async () => {
+describe('a save the core refuses', () => {
+  it("the core's reason is shown, nothing is saved, and the form stays open with what was typed", async () => {
     let saves = 0;
     const api = fakeApi({
       'tasks.list': () => ({ tasks: [], repos: ['main'] }),
       'tasks.runs': () => [],
       'tasks.preview': () => ({ problem: null, programResolved: 'C:\\pwsh.exe', commit: 'abcdef1234567890', pinned: [], warnings: [], commandLineOnly: false }),
-      'tasks.save': () => { saves++; throw new Error('the description is at most 1000 characters'); },
+      'tasks.save': () => { saves++; throw new Error("'check after' is at most 1000 characters"); },
       'integrations.connections': () => [],
     });
     const w = mount(TasksPanel, { props: { api, teams } });
@@ -100,11 +100,11 @@ describe('a host task description over the core limit', () => {
     await flushPromises();
     await w.find('[data-test=task-name]').setValue('release');
     await w.find('[data-test=task-program]').setValue('pwsh');
-    await w.find('[data-test=task-description]').setValue('x'.repeat(1001));
+    await w.find('[data-test=task-check-after]').setValue('x'.repeat(1001));
     await w.find('[data-test=task-save]').trigger('click');
     await flushPromises();
     expect(saves).toBe(1);
     expect(w.text()).toContain('at most 1000 characters');
-    expect(w.find('[data-test=task-description]').exists()).toBe(true); // the form stays open with what was typed
+    expect((w.find('[data-test=task-check-after]').element as HTMLInputElement).value).toHaveLength(1001);
   });
 });

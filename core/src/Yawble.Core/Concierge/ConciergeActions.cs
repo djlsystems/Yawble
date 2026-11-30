@@ -15,15 +15,27 @@ namespace Yawble.Core.Concierge;
 /// (a watch's follow-up review has none), and whether that message came through the Cloud Link. Captured when the turn
 /// begins; the tool calls arrive later through the gateway, where no caller is known.
 /// </summary>
-public sealed class ConciergeTurn(string conversationId, bool byPerson, bool remote)
+public sealed class ConciergeTurn(string conversationId, bool byPerson, bool remote, bool carriesOn = false)
 {
     private static long _last;
 
     public string ConversationId { get; } = conversationId;
     public bool ByPerson { get; } = byPerson;
     public bool Remote { get; } = remote;
+    /// <summary>
+    /// True for a turn the app started because a program this chat asked for came to its end (or could not run): the
+    /// person's last message was written at this computer, and the turn may ask for the next program of what they
+    /// asked for. Every other action still waits for a message from the person.
+    /// </summary>
+    public bool CarriesOn { get; } = carriesOn && !byPerson && !remote;
     /// <summary>Increases with every turn made: a later turn has a larger one.</summary>
     public long Seq { get; } = Interlocked.Increment(ref _last);
+
+    /// <summary>
+    /// Set for the one call the person approved in the app's window (<see cref="ConciergeApprovals"/>): the tool and the
+    /// key of the list they were shown. That call runs when it still works out to the same key; nothing else does.
+    /// </summary>
+    public (string Tool, string Key)? Approved { get; init; }
 
     /// <summary>A stand-in that can never say yes (the app's template actions, before any turn).</summary>
     public static ConciergeTurn None => new("", byPerson: false, remote: true);
@@ -183,7 +195,14 @@ public sealed class ConciergeActions(
 
     /// <summary>The same actions for a new turn (the person's yes is a later turn than the list); with <paramref name="book"/>,
     /// bound to that book instead of these actions' own (the companion keeps its own, so neither accepts the other's tokens).</summary>
-    public ConciergeActions ForTurn(ConciergeTurn turn, ConfirmationBook? book = null) => new(bus, ui, board, git, repos, book ?? _book, gh, audit, turn, cli) { HostTasks = HostTasks };
+    public ConciergeActions ForTurn(ConciergeTurn turn, ConfirmationBook? book = null) =>
+        new(bus, ui, board, git, repos, book ?? _book, gh, audit, turn, cli) { HostTasks = HostTasks, Approvals = book is null ? Approvals : null };
+
+    /// <summary>
+    /// Where a list that needs the person's yes waits for their click in the app's window; null: it waits for a yes typed
+    /// in the chat only. Never set for another book's actions (a companion client's requests are its own).
+    /// </summary>
+    public ConciergeApprovals? Approvals { get; set; }
 
     /// <summary>The lists of a conversation waiting for the person's yes (for the prompt: a turn does not keep earlier turns' tool answers).</summary>
     public IReadOnlyList<ConfirmationBook.PendingConfirmation> PendingIn(string conversationId) => _book.PendingIn(conversationId);
@@ -408,12 +427,20 @@ public sealed class ConciergeActions(
         if (empty) return "nothing to do:\n" + plan;
         key = Hash(key);
         string Issue() => _book.Issue(_turn, tool, key, plan, ArgumentsText(args));
+        string Shown(string tool, string plan, string token, string? why) => Show(tool, args, plan, key, token, why);
+        if (_turn.Approved is { } approved)
+        {
+            // The person's click in the window: this very call, for the list they were shown. A list that moved on waits again.
+            if (approved.Tool == tool && approved.Key == key) return "ok: " + await run(ct);
+            return Shown(tool, plan, Issue(), ListChanged);
+        }
         string? why = null;
         if (Optional(args, "confirm") is { } token)
         {
             switch (_book.Redeem(_turn, tool, key, token))
             {
                 case ConfirmationBook.Outcome.Ok:
+                    Approvals?.Close(_turn.ConversationId, tool, key);
                     return "ok: " + await run(ct);
                 case ConfirmationBook.Outcome.SameTurn:
                     throw new ArgumentException(NotYet);
@@ -434,6 +461,7 @@ public sealed class ConciergeActions(
         switch (outcome)
         {
             case ConfirmationBook.Outcome.Ok:
+                Approvals?.Close(_turn.ConversationId, tool, key);
                 return "ok: " + await run(ct);
             case ConfirmationBook.Outcome.SameTurn:
                 // Shown again with the same token: calls repeated in one turn never pile up lists.
@@ -453,7 +481,22 @@ public sealed class ConciergeActions(
                                         "Show them the list again if needed, and call again only after they answer yes in chat.";
     private const string ListChanged = "THE LIST CHANGED since it was shown, so the earlier yes does not apply.";
 
-    private static string Shown(string tool, string plan, string token, string? why) =>
+    /// <summary>
+    /// The answer for a list that waits for the person. In a turn the person started at this computer it becomes a request
+    /// in the app's window, answered with one click; anywhere else it waits for a yes typed in the chat.
+    /// </summary>
+    private string Show(string tool, JsonObject args, string plan, string key, string token, string? why)
+    {
+        if (Approvals is not { } approvals || !_turn.ByPerson || _turn.Remote || _turn.ConversationId.Length == 0) return ShownInChat(tool, plan, token, why);
+        var id = approvals.Request(_turn.ConversationId, tool, args, plan, key, token, Optional(args, "team"));
+        return $"NOT DONE. {(why is null ? "" : why + " ")}A request for the person's approval now waits in the app's window, under the bell and above the chat " +
+               $"(request {id}), with Approve and Don't approve:\n{plan}\n" +
+               "Tell the person in a sentence or two what it will do and that it waits there for their click. Do not ask them to type yes, and do not show the " +
+               "whole list again unless it is short. When they decide, the app posts the outcome in this chat and gives you a turn to carry on with what they " +
+               $"asked for, so say what comes next. Do not call {tool} again for this meanwhile (if they type yes anyway, call it again with the same arguments).";
+    }
+
+    private static string ShownInChat(string tool, string plan, string token, string? why) =>
         $"NOT DONE. {(why is null ? "" : why + " ")}Show the person exactly this and ask them to say yes in chat:\n{plan}\n" +
         $"The app remembers this request. Only after they answer yes in their NEXT message, call {tool} again with the same arguments (confirm=\"{token}\" if you have it). " +
         "Do not run it before; do not ask for a yes on a different list.";
@@ -502,7 +545,7 @@ public sealed class ConciergeActions(
             var text = changed.Result["message"]?.GetValue<string>() ?? "";
             var key = Hash(DoctorFixKey(fix, Targets(changed.Result), text));
             var shown = $"Run the health fix {fix}: {text}";
-            return Shown("doctor_fix", shown, _book.Issue(_turn, "doctor_fix", key, shown),
+            return Show("doctor_fix", args, shown, key, _book.Issue(_turn, "doctor_fix", key, shown),
                 "THE LIST CHANGED since it was shown, so the earlier yes does not apply.");
         }
     }

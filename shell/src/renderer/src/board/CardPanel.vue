@@ -2,7 +2,7 @@
 import { vChange } from '../remoteAccess';
 import { computed, ref, watch } from 'vue';
 import type { BoardCardDetail, CardStatus, LaneId, YawbleApi } from '../../../shared/api';
-import { errorText, resolveApi } from '../api';
+import { callByName, errorText, resolveApi } from '../api';
 import { renderMarkdown } from '../markdown';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName } from '../faces/faces';
@@ -45,7 +45,7 @@ async function load() {
   if (card.value && card.value.id !== props.id) card.value = null;
   const id = props.id;
   try {
-    const got = await api.call<BoardCardDetail>('board.card', { id });
+    const got = await api.call('board.card', { id });
     if (id !== props.id) return;
     card.value = got;
     title.value = card.value.title;
@@ -58,14 +58,14 @@ async function load() {
   }
 }
 
-async function act(method: string, params: Record<string, unknown>, after?: () => void) {
+async function act(method: 'board.edit' | 'board.move' | 'board.comment', params: Record<string, unknown>, after?: () => void) {
   if (busyFor.value !== null) return;
   const id = props.id;
   busyFor.value = id;
   doingWhat.value = method;
   error.value = null;
   try {
-    const got = await api.call<BoardCardDetail>(method, params);
+    const got = await callByName<BoardCardDetail>(api, method, params);
     emit('changed');
     if (id !== props.id) return; // the person opened another card meanwhile: its detail and form stay as they are
     card.value = got;

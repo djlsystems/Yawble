@@ -1133,6 +1133,155 @@ public class ConciergeActionTests : IDisposable
         Assert.StartsWith("ok:", await CallTool(next, "team_archive", new() { ["team"] = "alpha", ["confirm"] = Token(shown) }));
     }
 
+    // ---------------------------------------------------------------- requests the person answers with a click
+
+    /// <summary>The requests of a rig, run as the app runs an approved one: the same call, in a turn allowed exactly that tool and list.</summary>
+    private static ConciergeApprovals Approvals(Rig rig, List<ConciergeApprovals.Entry> ended)
+    {
+        var approvals = new ConciergeApprovals(rig.Book);
+        approvals.Run = async (e, _, ct) =>
+        {
+            var actions = rig.Actions(new ConciergeTurn(e.ConversationId, byPerson: true, remote: false) { Approved = (e.Tool, e.Key) });
+            actions.Approvals = approvals;
+            try { return (await actions.TryCallAsync(e.Tool, e.Args.DeepClone().AsObject(), ct) ?? "not an action tool", false); }
+            catch (ArgumentException x) { return (x.Message, true); }
+        };
+        approvals.Finished = e => { lock (ended) ended.Add(e); };
+        return approvals;
+    }
+
+    private static ConciergeActions Asking(Rig rig, ConciergeApprovals approvals, ConciergeTurn? turn = null)
+    {
+        var actions = rig.Actions(turn);
+        actions.Approvals = approvals;
+        return actions;
+    }
+
+    private static Task Ended(List<ConciergeApprovals.Entry> ended, int count) =>
+        Wait.UntilAsync(() => { lock (ended) return ended.Count >= count; }, $"{count} request(s) ended");
+
+    [Fact]
+    public async Task AListThatNeedsAYes_WaitsAsARequest_AndApproveRunsItOnce()
+    {
+        var rig = await MakeRigAsync();
+        var ended = new List<ConciergeApprovals.Entry>();
+        using var approvals = Approvals(rig, ended);
+
+        var asking = Asking(rig, approvals);
+        var shown = Call("team_archive", asking, new() { ["team"] = "alpha" });
+
+        Assert.StartsWith("NOT DONE", shown);
+        var request = Assert.Single(approvals.Pending());
+        Assert.Contains($"request {request.Id}", shown);
+        Assert.Contains("Do not ask them to type yes", shown);
+        Assert.DoesNotContain("confirm=", shown);
+        Assert.Equal(("c1", "team_archive", "alpha"), (request.ConversationId, request.Tool, request.Team));
+        Assert.Empty(rig.Ui);
+        // The same call again while it waits is the same request, not a second one.
+        Assert.Contains($"request {request.Id}", Call("team_archive", asking, new() { ["team"] = "alpha" }));
+        Assert.Single(approvals.Pending());
+
+        Assert.Equal(ConciergeApprovals.State.Running, approvals.Decide(request.Id, approve: true, "pat")!.State);
+        await Ended(ended, 1);
+
+        Assert.Equal(ConciergeApprovals.State.Done, request.State);
+        Assert.StartsWith("ok:", request.Result);
+        Assert.Equal("teams.archive", rig.Ui.Single().Method);
+        Assert.Empty(approvals.Pending());
+        // Decided once: a second click runs nothing, and the chat's own token for the list went with the click.
+        Assert.Equal(ConciergeApprovals.State.Done, approvals.Decide(request.Id, approve: true, "pat")!.State);
+        Assert.Empty(rig.Book.PendingIn("c1"));
+        Assert.Single(rig.Ui);
+    }
+
+    [Fact]
+    public async Task DontApprove_RunsNothing_AndAYesTypedAfterwardsFindsNoListToRun()
+    {
+        var rig = await MakeRigAsync();
+        var ended = new List<ConciergeApprovals.Entry>();
+        using var approvals = Approvals(rig, ended);
+        Call("team_archive", Asking(rig, approvals), new() { ["team"] = "alpha" });
+        var request = Assert.Single(approvals.Pending());
+
+        Assert.Equal(ConciergeApprovals.State.Denied, approvals.Decide(request.Id, approve: false, "pat")!.State);
+
+        Assert.Same(request, Assert.Single(ended));
+        Assert.Empty(rig.Ui);
+        // The next turn's call is a new list that waits again; nothing runs on the old yes.
+        Assert.StartsWith("NOT DONE", Call("team_archive", Asking(rig, approvals), new() { ["team"] = "alpha" }));
+        Assert.Empty(rig.Ui);
+    }
+
+    [Fact]
+    public async Task AYesTypedInTheChat_StillRunsTheList_AndItsRequestNoLongerWaits()
+    {
+        var rig = await MakeRigAsync();
+        using var approvals = Approvals(rig, []);
+        Call("team_archive", Asking(rig, approvals), new() { ["team"] = "alpha" });
+        Assert.Single(approvals.Pending());
+
+        Assert.StartsWith("ok:", Call("team_archive", Asking(rig, approvals), new() { ["team"] = "alpha" }));
+
+        Assert.Empty(approvals.Pending());
+        Assert.Single(rig.Ui);
+    }
+
+    [Fact]
+    public async Task WhenWhatWasShownMovedOn_ApproveRunsNothing_AndTheNewListWaits()
+    {
+        var rig = await MakeRigAsync();
+        var ended = new List<ConciergeApprovals.Entry>();
+        using var approvals = Approvals(rig, ended);
+        Run(Work, "remote", "set-url", "origin", "https://github.com/acme/app.git"); // pull requests are GitHub's; gh is a fake
+        Call("git_pr_merge", Asking(rig, approvals), new() { ["team"] = "alpha", ["pr"] = 7 });
+        var request = Assert.Single(approvals.Pending());
+
+        rig.GhView = """{"number":7,"title":"Add x and more","headRefName":"members/other","baseRefName":"main","state":"OPEN","isDraft":false}""";
+        approvals.Decide(request.Id, approve: true, "pat");
+        await Ended(ended, 1);
+
+        Assert.Equal(ConciergeApprovals.State.Changed, request.State);
+        Assert.DoesNotContain(rig.GhCalls, c => c[1] == "merge");
+        var next = Assert.Single(approvals.Pending());
+        Assert.Equal(next.Id, request.NextId);
+        Assert.Contains("members/other", next.Plan);
+
+        approvals.Decide(next.Id, approve: true, "pat");
+        await Ended(ended, 2);
+        Assert.Equal(ConciergeApprovals.State.Done, next.State);
+        Assert.Single(rig.GhCalls, c => c[1] == "merge");
+    }
+
+    [Fact]
+    public async Task ARequestIsMadeOnlyForThePersonsOwnTurnAtThisComputer_AndNeverForAnotherBook()
+    {
+        var rig = await MakeRigAsync();
+        using var approvals = Approvals(rig, []);
+
+        Call("team_archive", Asking(rig, approvals, new ConciergeTurn("c1", byPerson: true, remote: true)), new() { ["team"] = "alpha" });
+        Call("team_archive", Asking(rig, approvals, new ConciergeTurn("c1", byPerson: false, remote: false)), new() { ["team"] = "alpha" });
+        Assert.Empty(approvals.Pending());
+
+        var other = Asking(rig, approvals).ForTurn(new ConciergeTurn("external:x:1", byPerson: true, remote: false), new ConfirmationBook());
+        Assert.Null(other.Approvals);
+        Assert.Contains("confirm=", Call("team_archive", other, new() { ["team"] = "alpha" }));
+        Assert.Empty(approvals.Pending());
+        Assert.Same(approvals, Asking(rig, approvals).ForTurn(new ConciergeTurn("c1", byPerson: true, remote: false)).Approvals);
+    }
+
+    [Fact]
+    public async Task AnApprovedTurn_RunsOnlyTheApprovedToolForTheApprovedList()
+    {
+        var rig = await MakeRigAsync();
+        using var approvals = Approvals(rig, []);
+        Call("team_archive", Asking(rig, approvals), new() { ["team"] = "alpha" });
+        var request = Assert.Single(approvals.Pending());
+
+        var approvedTurn = new ConciergeTurn("c1", byPerson: true, remote: false) { Approved = (request.Tool, request.Key) };
+        Assert.StartsWith("NOT DONE", Call("team_delete", Asking(rig, approvals, approvedTurn), new() { ["team"] = "alpha" }));
+        Assert.Empty(rig.Ui);
+    }
+
     private static async Task<string> CallTool(ConciergeTools tools, string name, JsonObject args)
     {
         var body = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call", ["params"] = new JsonObject { ["name"] = name, ["arguments"] = args.DeepClone() } };

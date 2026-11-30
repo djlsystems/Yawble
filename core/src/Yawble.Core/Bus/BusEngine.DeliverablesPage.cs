@@ -101,12 +101,12 @@ public sealed partial class BusEngine
     public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit, Func<long, bool>? include, CancellationToken ct)
     {
         StateFilterMatches(state, DeliverableStatuses.Running); // a bad filter is refused before anything is read
-        return WithGate(() => ReadPage(teamId, q, state, Math.Clamp(limit, 1, MaxPageLimit), only: null, include), ct);
+        return ReadAsync((store, view) => ReadPage(store, view, teamId, q, state, Math.Clamp(limit, 1, MaxPageLimit), only: null, include), ct);
     }
 
     /// <summary>deliverables.get's row: one deliverable as deliverables.list shows it, with its item's spec; null when there is no such deliverable of a team.</summary>
     public Task<DeliverableRow?> DeliverableRowAsync(long deliverable, CancellationToken ct = default) =>
-        WithGate(() => ReadPage(null, null, null, 1, only: deliverable, include: null).Rows.FirstOrDefault(), ct);
+        ReadAsync((store, view) => ReadPage(store, view, null, null, null, 1, only: deliverable, include: null).Rows.FirstOrDefault(), ct);
 
     private sealed record Candidate(DeliverableHead Head, TeamRow Team, MemberRef? Owner, DeliverableItemRef? Item, string Title)
     {
@@ -118,34 +118,37 @@ public sealed partial class BusEngine
         public Message? Question { get; set; }
     }
 
-    /// <summary>Under the gate.</summary>
-    private DeliverablesPage ReadPage(long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include)
+    /// <summary>
+    /// The page from one read of the database (<paramref name="store"/>) and the engine's state in <paramref name="view"/>.
+    /// It touches nothing else of the engine, so it runs without the gate.
+    /// </summary>
+    private DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include)
     {
-        var now = _store.Clock.GetUtcNow();
-        var teams = _store.Teams();
+        var now = store.Clock.GetUtcNow();
+        var teams = store.Teams();
         if (teamId is { } tid && teams.All(t => t.Id != tid)) throw new BusRefusal("no_such_team", $"there is no team {tid}");
         var teamById = teams.ToDictionary(t => t.Id);
         var teamByName = teams.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
-        var members = _store.AllMembers();
+        var members = store.AllMembers();
         var byQualified = members.GroupBy(m => m.Qualified, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         var byTeam = members.GroupBy(m => m.TeamId).ToDictionary(g => g.Key, g => (IReadOnlyList<MemberRef>)[.. g]);
 
         // 1. Which deliverables, and whose (HeadsOfTeams), and the goal filter.
-        var heads = HeadsOfTeams(_store.DeliverableHeads(), teamById, teamByName, byQualified, teamId, only);
+        var heads = HeadsOfTeams(store.DeliverableHeads(), teamById, teamByName, byQualified, teamId, only);
         if (include is not null) heads = heads.Where(h => include(h.Head.Id)).ToList();
 
         // 2. The backlog item each came from (its dispatch, else the root's payload item) and so its clean title.
         var items = ItemsOf(heads.Select(h => h.Head).ToList());
-        var pending = _store.Pending();
-        var leaseWaiting = _leaseQueue.Select(l => l.Run.RunId).ToHashSet();
-        var queue = _store.Queue();
-        var held = _store.HeldTeams();
+        var pending = store.Pending();
+        var leaseWaiting = view.LeaseQueue.Select(l => l.Run.RunId).ToHashSet();
+        var queue = store.Queue();
+        var held = store.HeldTeams();
         var candidates = new List<Candidate>();
         foreach (var (h, team, owner) in heads)
         {
             var item = items.GetValueOrDefault(h.Id);
             var c = new Candidate(h, team, owner, item, item?.Title is { Length: > 0 } t ? Clip(t) : TitleOf(h.Root));
-            if (!h.Ended) c.Members.AddRange(WorkersOf(h.Id, pending, leaseWaiting, byQualified, queue, held));
+            if (!h.Ended) c.Members.AddRange(WorkersOf(view.Runs, h.Id, pending, leaseWaiting, byQualified, queue, held));
             candidates.Add(c);
         }
 
@@ -156,9 +159,9 @@ public sealed partial class BusEngine
 
         // 4. Each one's status: an ended one by its end; an open one from its thread and what works it now.
         var open = candidates.Where(c => !c.Head.Ended).Select(c => c.Head.Id).ToList();
-        var threads = new Dictionary<long, IReadOnlyList<Message>>(_store.Threads(open));
-        var wakes = _store.OpenWakesOf(open);
-        var expiries = _store.DeliverableExpiries(open);
+        var threads = new Dictionary<long, IReadOnlyList<Message>>(store.Threads(open));
+        var wakes = store.OpenWakesOf(open);
+        var expiries = store.DeliverableExpiries(open);
         foreach (var c in candidates)
         {
             if (c.Head.Ended)
@@ -174,10 +177,10 @@ public sealed partial class BusEngine
             var thread = threads.GetValueOrDefault(c.Head.Id) ?? [];
             var w = c.Head.Id;
             var openWakes = wakes.GetValueOrDefault(w);
-            c.Idle = IdleOf(w, thread, pending, now, () => openWakes, () => expiries.GetValueOrDefault(w),
+            c.Idle = IdleOf(w, thread, pending, now, view.Runs, () => openWakes, () => expiries.GetValueOrDefault(w),
                 () => Math.Clamp(teamById[c.Team.Id].DeliverableExpiryDays ?? DefaultDeliverableExpiryDays, MinDeliverableExpiryDays, MaxDeliverableExpiryDays));
             c.Question = c.Idle?.Question ?? OpenQuestion(thread);
-            var active = _active.Values.Select(x => x.Context).Where(x => x.Correlation == w).ToList();
+            var active = view.Runs.Where(x => x.Correlation == w).ToList();
             c.Working = active.Count > 0;
             (c.Status, c.WaitingFor) =
                 c.Question is not null ? (DeliverableStatuses.NeedsYou, null)
@@ -207,15 +210,15 @@ public sealed partial class BusEngine
 
         // 6. The rows: the ended ones' threads, everyone's time, and the summaries.
         var missing = shown.Where(c => !threads.ContainsKey(c.Head.Id)).Select(c => c.Head.Id).ToList();
-        foreach (var (k, v) in _store.Threads(missing)) threads[k] = v;
+        foreach (var (k, v) in store.Threads(missing)) threads[k] = v;
         var shownThreads = shown.ToDictionary(c => c.Head.Id, c => threads.GetValueOrDefault(c.Head.Id) ?? []);
-        var times = TimesOf(shownThreads, now);
+        var times = TimesOf(store, view, shownThreads, now);
         var rows = new List<DeliverableRow>();
         foreach (var c in shown)
         {
             var manager = byTeam.GetValueOrDefault(c.Team.Id)?.FirstOrDefault(m => m.Role == MemberRole.Manager);
             var owner = c.Owner ?? manager;
-            var summary = PageSummary(c, owner, shownThreads[c.Head.Id], byTeam.GetValueOrDefault(c.Team.Id) ?? [], pending,
+            var summary = PageSummary(store, view, c, owner, shownThreads[c.Head.Id], byTeam.GetValueOrDefault(c.Team.Id) ?? [], pending,
                 wakes.GetValueOrDefault(c.Head.Id), times.GetValueOrDefault(c.Head.Id));
             rows.Add(new DeliverableRow(summary, c.Team.Name, c.Team.Id, owner?.Id, c.Status, c.WaitingFor, c.Working, c.Item,
                 [.. c.Members.OrderBy(m => m.State switch { "running" => 0, "lease" => 1, _ => 2 }).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)]));
@@ -225,7 +228,7 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// The deliverables of teams (of <paramref name="teamId"/> only, or just <paramref name="only"/>) and whose: the root's
-    /// addressee's team, else the team of its first member's message. A deliverable of no team is left out. Under the gate.
+    /// addressee's team, else the team of its first member's message. A deliverable of no team is left out.
     /// </summary>
     private static List<(DeliverableHead Head, TeamRow Team, MemberRef? Owner)> HeadsOfTeams(IReadOnlyList<DeliverableHead> all,
         IReadOnlyDictionary<long, TeamRow> teamById, IReadOnlyDictionary<string, TeamRow> teamByName,
@@ -254,7 +257,7 @@ public sealed partial class BusEngine
     }
 
     /// <summary>DeliverableSummary from what <see cref="ReadPage"/> read (as <c>Summary</c> computes it, without a query of its own).</summary>
-    private DeliverableSummary PageSummary(Candidate c, MemberRef? owner, IReadOnlyList<Message> thread, IReadOnlyList<MemberRef> teamMembers,
+    private static DeliverableSummary PageSummary(BusStore store, EngineView view, Candidate c, MemberRef? owner, IReadOnlyList<Message> thread, IReadOnlyList<MemberRef> teamMembers,
         IReadOnlyList<BusStore.PendingRow> pending, int openWakes, Board.TimeSummary? time)
     {
         var w = c.Head.Id;
@@ -266,8 +269,8 @@ public sealed partial class BusEngine
             MessageTypes.DeliverableExpired => "expired",
             _ => "completed",
         };
-        var busy = owner is null ? [] : Busy(owner, w, watcher: null, teamMembers, pending);
-        if (owner is not null && _active.Values.Any(a => a.Context.Correlation == w && a.Context.Member.Id == owner.Id))
+        var busy = owner is null ? [] : Busy(owner, w, watcher: null, teamMembers, pending, store, view.Runs);
+        if (owner is not null && view.Runs.Any(r => r.Correlation == w && r.Member.Id == owner.Id))
             busy.Insert(0, $"{owner.Name} is running");
         var undeclared = !ended && busy.Count == 0 && openWakes == 0;
         DateTimeOffset? endedAt = null, expiredAt = null;
@@ -291,10 +294,10 @@ public sealed partial class BusEngine
     }
 
     /// <summary>The times of these deliverables from the board, read together (null each without a board, or when it cannot be read).</summary>
-    private IReadOnlyDictionary<long, Board.TimeSummary> TimesOf(IReadOnlyDictionary<long, IReadOnlyList<Message>> threads, DateTimeOffset now)
+    private IReadOnlyDictionary<long, Board.TimeSummary> TimesOf(BusStore store, EngineView view, IReadOnlyDictionary<long, IReadOnlyList<Message>> threads, DateTimeOffset now)
     {
         if (Board is not { } board || threads.Count == 0) return new Dictionary<long, Board.TimeSummary>();
-        try { return board.Timeline.TimesOf(threads, LiveActivity(now), now); }
+        try { return board.Timeline.TimesOf(threads, LiveActivity(now, store, view.Runs, r => view.ActivityOf(r, now)), now); }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or FormatException or ArgumentException)
         {
             Log($"deliverables page: times could not be read: {ex.Message}");
@@ -332,17 +335,17 @@ public sealed partial class BusEngine
     /// Who works the deliverable now: running (active run), lease (its active run waits for the lease), else why its
     /// delivery here has not started (<see cref="WaitOf"/>: queued, waits-for-run with the sender's name, held, pending).
     /// </summary>
-    private IEnumerable<DeliverableWorker> WorkersOf(long deliverable, IReadOnlyList<BusStore.PendingRow> pending, IReadOnlySet<long> leaseWaiting,
+    private static IEnumerable<DeliverableWorker> WorkersOf(IReadOnlyList<RunContext> runs, long deliverable, IReadOnlyList<BusStore.PendingRow> pending, IReadOnlySet<long> leaseWaiting,
         IReadOnlyDictionary<string, MemberRef> byQualified, IReadOnlyList<BusStore.QueueRow> queue, IReadOnlySet<long> held)
     {
         var seen = new HashSet<long>();
-        foreach (var run in _active.Values.Select(a => a.Context).Where(r => r.Correlation == deliverable))
+        foreach (var run in runs.Where(r => r.Correlation == deliverable))
             if (seen.Add(run.Member.Id))
                 yield return new DeliverableWorker(run.Member.Id, run.Member.Name, leaseWaiting.Contains(run.RunId) ? "lease" : "running");
         foreach (var g in pending.Where(p => p.Correlation == deliverable).GroupBy(p => p.Subscriber, StringComparer.OrdinalIgnoreCase))
             if (byQualified.TryGetValue(g.Key, out var m) && seen.Add(m.Id))
             {
-                var (state, waitsFor) = WaitOf(m.Id, m.TeamId, [.. g], queue, held);
+                var (state, waitsFor) = WaitOf(m.Id, m.TeamId, [.. g], queue, held, runs);
                 yield return new DeliverableWorker(m.Id, m.Name, state, waitsFor);
             }
     }
@@ -351,13 +354,13 @@ public sealed partial class BusEngine
     /// Why a member's undelivered work (<paramref name="rows"/>: its pending deliveries, in one deliverable or all) has
     /// not started. Its team paused or archived: held. Every unstarted row a hand-back still held for the run that sent it:
     /// waits-for-run, with that sender's name. In the run queue: queued (the only wait for a run slot). Else pending.
-    /// Under the gate.
+    /// <paramref name="runs"/>: the active runs.
     /// </summary>
-    private (string State, string? WaitsFor) WaitOf(long memberId, long teamId, IReadOnlyList<BusStore.PendingRow> rows,
-        IReadOnlyList<BusStore.QueueRow> queue, IReadOnlySet<long> held)
+    private static (string State, string? WaitsFor) WaitOf(long memberId, long teamId, IReadOnlyList<BusStore.PendingRow> rows,
+        IReadOnlyList<BusStore.QueueRow> queue, IReadOnlySet<long> held, IEnumerable<RunContext> runs)
     {
         if (held.Contains(teamId)) return (WaitStates.Held, null);
-        var senders = rows.Where(r => !r.Started).Select(HeldBy).ToList();
+        var senders = rows.Where(r => !r.Started).Select(r => HeldBy(r, runs)).ToList();
         if (senders.Count > 0 && senders.All(s => s is not null)) return (WaitStates.WaitsForRun, senders[0]!.Member.Name);
         if (queue.Any(q => q.MemberId == memberId && q.Kind == QueueKinds.Run)) return (WaitStates.Queued, null);
         return (WaitStates.Pending, null);

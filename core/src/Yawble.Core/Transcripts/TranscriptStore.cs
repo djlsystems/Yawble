@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Transcripts;
 
@@ -36,9 +37,7 @@ public sealed class TranscriptStore(string dataDir, string connectionString, Tim
     public TranscriptInfo? Find(long runId)
     {
         using var connection = Storage.Db.OpenLog(connectionString);
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT run_id, member, path, started_at, ended_at, bytes FROM transcripts WHERE run_id = $r;";
-        cmd.Parameters.AddWithValue("$r", runId);
+        using var cmd = connection.Command("SELECT run_id, member, path, started_at, ended_at, bytes FROM transcripts WHERE run_id = $r;", ("$r", runId));
         using var reader = cmd.ExecuteReader();
         if (!reader.Read()) return null;
         return new TranscriptInfo(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
@@ -62,13 +61,10 @@ public sealed class TranscriptStore(string dataDir, string connectionString, Tim
         return cleaned.Length == 0 ? "_" : cleaned;
     }
 
-    private void Exec(string sql, params (string Name, object Value)[] args)
+    private void Exec(string sql, params (string Name, object? Value)[] args)
     {
         using var connection = Storage.Db.OpenLog(connectionString);
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
-        cmd.ExecuteNonQuery();
+        connection.Exec(sql, args);
     }
 }
 

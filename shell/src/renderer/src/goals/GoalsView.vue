@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import { DELIVERABLES_LIST, type DeliverableRow, type DeliverablesListAnswer, type Goal, type GoalsListAnswer, type GoalTotals, type YawbleApi } from '../../../shared/api';
+import { DELIVERABLES_LIST, type DeliverableRow, type Goal, type GoalsListAnswer, type GoalTotals, type YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import LoadingNote from '../components/LoadingNote.vue';
 import Icon from '../components/Icon.vue';
@@ -50,7 +50,7 @@ const cut = ref(new Set<Key>());
 const RowsLimit = 500;
 async function loadRows(key: Key) {
   try {
-    const a = await api.call<DeliverablesListAnswer>(DELIVERABLES_LIST, { goal: key, state: 'all', limit: RowsLimit });
+    const a = await api.call(DELIVERABLES_LIST, { goal: key, state: 'all', limit: RowsLimit });
     rows.value = new Map(rows.value).set(key, a?.deliverables ?? []);
     const c = new Set(cut.value); if (a?.truncated) c.add(key); else c.delete(key); cut.value = c;
     const e = new Map(rowsError.value); e.delete(key); rowsError.value = e;

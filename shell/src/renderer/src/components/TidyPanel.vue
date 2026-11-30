@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { BranchRealignResult, GitDeletePlan, GitDeleteResult, TeamSummary, TidyPlan, YawbleApi } from '../../../shared/api';
+import type { GitDeletePlan, GitDeleteResult, TeamSummary, TidyPlan, YawbleApi } from '../../../shared/api';
 import { errorCode, errorText, resolveApi } from '../api';
 import { canDelete, defaultSelection, deleteRequests, groupTidy, keptReport, whereText, type DeleteRequest, type TidyRow } from '../tidyPlan';
 import CommitLink from './CommitLink.vue';
@@ -59,7 +59,7 @@ function commitsLabel(r: TidyRow): string | null {
 async function load(): Promise<TidyPlan | null> {
   error.value = null;
   try {
-    const p = await api.call<TidyPlan>('git.tidyPlan', teamParams());
+    const p = await api.call('git.tidyPlan', teamParams());
     plan.value = { repos: p?.repos ?? [] };
     selected.value = defaultSelection(plan.value);
     return plan.value;
@@ -93,7 +93,7 @@ async function planDelete(note: string | null = null) {
   busy.value = 'plan';
   try {
     const plans: PlannedDelete[] = [];
-    for (const q of reqs) plans.push({ req: q, plan: await api.call<GitDeletePlan>('git.deleteBranches', deleteParams(q)) });
+    for (const q of reqs) plans.push({ req: q, plan: await (api.call('git.deleteBranches', deleteParams(q)) as Promise<GitDeletePlan>) });
     if (deleting.value && seq === planSeq) deleting.value.plans = plans;
   } catch (e) {
     if (deleting.value) deleting.value.error = errorText(e);
@@ -112,7 +112,7 @@ async function confirmDelete() {
   let stale: string | null = null;
   try {
     for (const p of toDelete.value) {
-      const r = await api.call<GitDeleteResult>('git.deleteBranches', deleteParams(p.req, p.plan.token));
+      const r = await (api.call('git.deleteBranches', deleteParams(p.req, p.plan.token)) as Promise<GitDeleteResult>);
       done.push(r.result);
     }
   } catch (e) {
@@ -145,7 +145,7 @@ async function confirmRealign() {
   const b = r.row.branch;
   try {
     // The yes is for the two commits the confirm shows: the core refuses ("stale") if either moved since.
-    const res = await api.call<BranchRealignResult>('git.branchRealign', {
+    const res = await api.call('git.branchRealign', {
       ...teamParams(), repo: r.row.repo, member: b.member,
       ...(b.teamSha ? { expectOld: b.teamSha } : {}), ...(b.cloneSha ? { expectNew: b.cloneSha } : {}),
     });

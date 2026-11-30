@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Skills;
 
@@ -30,8 +31,8 @@ public static class TeamRetros
         (body ?? "").ReplaceLineEndings("\n").Split('\n').Count(l => l.TrimStart().StartsWith("- ", StringComparison.Ordinal) || l.TrimStart().StartsWith("* ", StringComparison.Ordinal));
 }
 
-/// <summary>One kept write of a team skill: who (a member, or "person"), in which deliverable, when.</summary>
-public sealed record SkillVersion(long Id, long TeamId, string Name, int Version, string Body, string Writer, long? Deliverable, long? RestoredFrom, string WrittenAt);
+/// <summary>One kept write of a versioned skill (a team's team_retros, or the Concierge's concierge_retros with no team): who (a member, "concierge" or "person"), in which deliverable, when.</summary>
+public sealed record SkillVersion(long Id, long? TeamId, string Name, int Version, string Body, string Writer, long? Deliverable, long? RestoredFrom, string WrittenAt);
 
 /// <summary>Team settings' line: how many lessons, and the last write.</summary>
 public sealed record TeamLessons(int Count, int Version, string? UpdatedAt, string? Writer, long? Deliverable, long? SkillId);
@@ -90,8 +91,8 @@ public sealed partial class SkillCatalog
         return Versions(teamId, TeamRetros.Name, 1)[0];
     }
 
-    /// <summary>The kept versions of a team skill, newest first.</summary>
-    public IReadOnlyList<SkillVersion> Versions(long teamId, string name, int limit = TeamRetros.KeptVersions)
+    /// <summary>The kept versions of a versioned skill (no team: the Concierge's lessons), newest first.</summary>
+    public IReadOnlyList<SkillVersion> Versions(long? teamId, string name, int limit = TeamRetros.KeptVersions)
     {
         using var c = Open();
         return Versions(c, null, teamId, name, limit);
@@ -110,7 +111,9 @@ public sealed partial class SkillCatalog
             v = r.Read() ? ReadVersion(r) : throw new ArgumentException($"no skill version {versionId}");
         }
         var existing = Custom(v.TeamId).FirstOrDefault(s => s.Name == v.Name);
-        return Save(v.Name, existing?.Description ?? TeamRetros.Description, existing?.Roles ?? ["any"], v.Body, v.TeamId,
+        var ofConcierge = v.TeamId is null;
+        return Save(v.Name, existing?.Description ?? (ofConcierge ? ConciergeRetros.Description : TeamRetros.Description),
+            existing?.Roles ?? [ofConcierge ? ConciergeRole : "any"], v.Body, v.TeamId,
             new VersionStamp(TeamRetros.PersonWriter, null, v.Version));
     }
 
@@ -123,42 +126,30 @@ public sealed partial class SkillCatalog
             last?.Writer, last?.Deliverable, skill?.Id);
     }
 
-    private int CurrentVersion(long teamId, string name)
+    private int CurrentVersion(long? teamId, string name)
     {
         using var c = Open();
         return CurrentVersion(c, null, teamId, name);
     }
 
-    private static int CurrentVersion(SqliteConnection c, SqliteTransaction? tx, long teamId, string name)
+    private static int CurrentVersion(SqliteConnection c, SqliteTransaction? tx, long? teamId, string name)
     {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT COALESCE(MAX(version), 0) FROM skill_versions WHERE team_id = $t AND name = $n;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        cmd.Parameters.AddWithValue("$n", name);
-        return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        return (int)c.ScalarLong(tx, "SELECT COALESCE(MAX(version), 0) FROM skill_versions WHERE team_id IS $t AND name = $n;", ("$t", teamId), ("$n", name));
     }
 
     private const string VersionColumns = "SELECT id, team_id, name, version, body, writer, deliverable_id, restored_from, written_at FROM skill_versions";
 
-    private static SkillVersion ReadVersion(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt32(3), r.GetString(4),
-        r.GetString(5), r.IsDBNull(6) ? null : r.GetInt64(6), r.IsDBNull(7) ? null : r.GetInt64(7), r.GetString(8));
+    private static SkillVersion ReadVersion(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetString(2), r.GetInt32(3), r.GetString(4),
+        r.GetString(5), r.LongOrNull(6), r.LongOrNull(7), r.GetString(8));
 
-    private static List<SkillVersion> Versions(SqliteConnection c, SqliteTransaction? tx, long teamId, string name, int limit)
+    private static List<SkillVersion> Versions(SqliteConnection c, SqliteTransaction? tx, long? teamId, string name, int limit)
     {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = $"{VersionColumns} WHERE team_id = $t AND name = $n ORDER BY version DESC LIMIT $l;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        cmd.Parameters.AddWithValue("$n", name);
-        cmd.Parameters.AddWithValue("$l", limit);
-        using var r = cmd.ExecuteReader();
-        var list = new List<SkillVersion>();
-        while (r.Read()) list.Add(ReadVersion(r));
-        return list;
+        return c.Query(tx, $"{VersionColumns} WHERE team_id IS $t AND name = $n ORDER BY version DESC LIMIT $l;",
+            r => ReadVersion(r),
+            ("$t", teamId), ("$n", name), ("$l", limit));
     }
 
-    private static void AddVersion(SqliteConnection c, SqliteTransaction tx, long teamId, string name, string body, VersionStamp stamp)
+    private static void AddVersion(SqliteConnection c, SqliteTransaction tx, long? teamId, string name, string body, VersionStamp stamp)
     {
         var next = CurrentVersion(c, tx, teamId, name) + 1;
         using (var ins = c.CreateCommand())
@@ -166,7 +157,7 @@ public sealed partial class SkillCatalog
             ins.Transaction = tx;
             ins.CommandText = "INSERT INTO skill_versions (team_id, name, version, body, writer, deliverable_id, restored_from, written_at) " +
                               "VALUES ($t, $n, $v, $b, $w, $wf, $r, $at);";
-            ins.Parameters.AddWithValue("$t", teamId);
+            ins.Parameters.AddWithValue("$t", (object?)teamId ?? DBNull.Value);
             ins.Parameters.AddWithValue("$n", name);
             ins.Parameters.AddWithValue("$v", next);
             ins.Parameters.AddWithValue("$b", body);
@@ -176,12 +167,7 @@ public sealed partial class SkillCatalog
             ins.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             ins.ExecuteNonQuery();
         }
-        using var prune = c.CreateCommand();
-        prune.Transaction = tx;
-        prune.CommandText = "DELETE FROM skill_versions WHERE team_id = $t AND name = $n AND version <= $cut;";
-        prune.Parameters.AddWithValue("$t", teamId);
-        prune.Parameters.AddWithValue("$n", name);
-        prune.Parameters.AddWithValue("$cut", next - TeamRetros.KeptVersions);
-        prune.ExecuteNonQuery();
+        c.Exec(tx, "DELETE FROM skill_versions WHERE team_id IS $t AND name = $n AND version <= $cut;",
+            ("$t", teamId), ("$n", name), ("$cut", next - TeamRetros.KeptVersions));
     }
 }

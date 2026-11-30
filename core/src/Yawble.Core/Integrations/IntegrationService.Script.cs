@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Connections;
 using Yawble.Core.Ipc;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -105,6 +106,7 @@ public sealed partial class IntegrationService
         var slash = ask.Member.IndexOf('/');
         Insert(ask.Integration, slash > 0 ? ask.Member[..slash] : null, ask.Member, null, ask.Args, "cancelled", why, null, new Provenance.Actor(ScriptVia, null), c, tx);
         tx.Commit();
+        AsksChanged?.Invoke();
         return true;
     }
 
@@ -146,6 +148,7 @@ public sealed partial class IntegrationService
                 ("$at", Now()), ("$i", integration), ("$t", teamId), ("$m", member), ("$a", JsonSerializer.Serialize(askArgs)), ("$r", reason), ("$action", op.Id));
             _scriptAsks[id] = waiter;
         }
+        AsksChanged?.Invoke(); // the request waits from here: the call's "asked" line is written before it
         var ask = new AskRow(id, "", integration, teamId, member, askArgs, reason, 0, 0, "pending", null, null, null, op.Id);
         try
         {
@@ -265,9 +268,7 @@ public sealed partial class IntegrationService
     private (long Id, string Name) ScriptTeam(string team)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, name FROM teams WHERE name = $n COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("$n", team?.Trim() ?? "");
+        using var cmd = c.Command("SELECT id, name FROM teams WHERE name = $n COLLATE NOCASE;", ("$n", team?.Trim() ?? ""));
         using var r = cmd.ExecuteReader();
         return r.Read() ? (r.GetInt64(0), r.GetString(1)) : throw new ScriptApiRefusedException($"refused: no team named '{Clip(team ?? "", 60)}'");
     }

@@ -3,6 +3,7 @@
 // selected with its pane open; one outside the rows (older than the newest the core lists) is read with deliverables.get
 // and opened the same way; one the core does not know is named in a note, with no pane. And the embedded window
 // (the cloud page's frame) reports the page in yawble.nav once a Monitor deliverable node opens it. Fakes only.
+import { asLoose } from './loose-call';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeliverableRow, YawbleApi } from '../../src/shared/api';
@@ -83,7 +84,7 @@ describe('the Deliverables page opened at a deliverable', () => {
 
   it('a read that fails otherwise says so, with no pane', async () => {
     const f = fake();
-    const call = f.api.call;
+    const call = asLoose(f.api.call);
     (f.api as any).call = async (m: string, p: any) => { if (m === 'deliverables.get') throw new Error('core unavailable'); return call(m, p); };
     const w = await page(f, { deliverable: 4 });
     expect(w.get('[data-test=deliverables-not-found]').text()).toContain('Deliverable #4 could not be loaded');

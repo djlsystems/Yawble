@@ -5,6 +5,7 @@ using Yawble.Core.Policy;
 using Yawble.Core.Provenance;
 
 using Yawble.Core.Sandboxing;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Agents.Profiles;
 
@@ -176,27 +177,19 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
 
     private static IReadOnlyList<string> List(string json) => JsonSerializer.Deserialize<string[]>(json) ?? [];
 
-    private IReadOnlyList<AgentProfile> Query(string where, params (string, object)[] args)
+    private IReadOnlyList<AgentProfile> Query(string where, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, name, base_cli, custom, default_model, args_before, args_after, removed_args, created_at, updated_at FROM agent_profiles WHERE " + where + ";";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        using var r = cmd.ExecuteReader();
-        var list = new List<AgentProfile>();
-        while (r.Read())
-            list.Add(new AgentProfile(r.GetInt64(0), r.GetString(1), Enum.Parse<AgentCli>(r.GetString(2)), r.GetInt64(3) != 0, r.GetString(4),
-                List(r.GetString(5)), List(r.GetString(6)), List(r.GetString(7)), r.GetString(8), r.GetString(9)));
-        return list;
+        return c.Query("SELECT id, name, base_cli, custom, default_model, args_before, args_after, removed_args, created_at, updated_at FROM agent_profiles WHERE " + where + ";",
+            r => new AgentProfile(r.GetInt64(0), r.GetString(1), Enum.Parse<AgentCli>(r.GetString(2)), r.GetInt64(3) != 0, r.GetString(4),
+                List(r.GetString(5)), List(r.GetString(6)), List(r.GetString(7)), r.GetString(8), r.GetString(9)),
+            args);
     }
 
-    private void Exec(string sql, params (string, object)[] args)
+    private void Exec(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
-        cmd.ExecuteNonQuery();
+        c.Exec(sql, args);
     }
 
     private SqliteConnection Open()

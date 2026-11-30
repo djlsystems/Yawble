@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Companion;
 
@@ -43,24 +44,11 @@ public sealed partial class CompanionClientStore(string connectionString, TimePr
             max.CommandText = "SELECT COALESCE(MAX(id), 0) + 1 FROM companion_clients;";
             nextId = Convert.ToInt64(max.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
-        using (var del = c.CreateCommand())
-        {
-            del.Transaction = tx;
-            del.CommandText = "DELETE FROM companion_clients WHERE name = $name AND revoked_at IS NOT NULL;";
-            del.Parameters.AddWithValue("$name", name);
-            del.ExecuteNonQuery();
-        }
+        c.Exec(tx, "DELETE FROM companion_clients WHERE name = $name AND revoked_at IS NOT NULL;", ("$name", name));
         try
         {
-            using var ins = c.CreateCommand();
-            ins.Transaction = tx;
-            ins.CommandText = "INSERT INTO companion_clients (id, name, key_hash, level, paired_at, paired_by) VALUES ($id, $name, $hash, $level, $at, $by) RETURNING " + Columns + ";";
-            ins.Parameters.AddWithValue("$id", nextId);
-            ins.Parameters.AddWithValue("$name", name);
-            ins.Parameters.AddWithValue("$hash", Hash(plainKey));
-            ins.Parameters.AddWithValue("$level", CompanionLevels.Name(level));
-            ins.Parameters.AddWithValue("$at", Now());
-            ins.Parameters.AddWithValue("$by", (object?)pairedBy ?? DBNull.Value);
+            using var ins = c.Command(tx, "INSERT INTO companion_clients (id, name, key_hash, level, paired_at, paired_by) VALUES ($id, $name, $hash, $level, $at, $by) RETURNING " + Columns + ";",
+                ("$id", nextId), ("$name", name), ("$hash", Hash(plainKey)), ("$level", CompanionLevels.Name(level)), ("$at", Now()), ("$by", pairedBy));
             CompanionClient row;
             using (var r = ins.ExecuteReader())
             {
@@ -81,9 +69,7 @@ public sealed partial class CompanionClientStore(string connectionString, TimePr
     {
         if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(presentedKey)) return null;
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT key_hash, " + Columns + " FROM companion_clients WHERE name = $name AND revoked_at IS NULL;";
-        cmd.Parameters.AddWithValue("$name", name);
+        using var cmd = c.Command("SELECT key_hash, " + Columns + " FROM companion_clients WHERE name = $name AND revoked_at IS NULL;", ("$name", name));
         string stored;
         CompanionClient client;
         using (var r = cmd.ExecuteReader())
@@ -98,45 +84,28 @@ public sealed partial class CompanionClientStore(string connectionString, TimePr
 
         var now = _clock.GetUtcNow();
         if (client.LastUsedAt is { } last && now - last < TimeSpan.FromMinutes(1)) return client;
-        using var touch = c.CreateCommand();
-        touch.CommandText = "UPDATE companion_clients SET last_used_at = $at WHERE id = $id;";
-        touch.Parameters.AddWithValue("$at", now.ToString("O", CultureInfo.InvariantCulture));
-        touch.Parameters.AddWithValue("$id", client.Id);
-        touch.ExecuteNonQuery();
+        c.Exec("UPDATE companion_clients SET last_used_at = $at WHERE id = $id;", ("$at", now.ToString("O", CultureInfo.InvariantCulture)), ("$id", client.Id));
         return client with { LastUsedAt = now };
     }
 
     public IReadOnlyList<CompanionClient> List()
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT " + Columns + " FROM companion_clients ORDER BY id;";
-        using var r = cmd.ExecuteReader();
-        var rows = new List<CompanionClient>();
-        while (r.Read()) rows.Add(Read(r));
-        return rows;
+        return c.Query("SELECT " + Columns + " FROM companion_clients ORDER BY id;", r => Read(r));
     }
 
     /// <summary>Revokes an active client; false when none by that name is active.</summary>
     public bool Revoke(string name)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE companion_clients SET revoked_at = $at WHERE name = $name AND revoked_at IS NULL;";
-        cmd.Parameters.AddWithValue("$at", Now());
-        cmd.Parameters.AddWithValue("$name", name);
-        return cmd.ExecuteNonQuery() > 0;
+        return c.Exec("UPDATE companion_clients SET revoked_at = $at WHERE name = $name AND revoked_at IS NULL;", ("$at", Now()), ("$name", name)) > 0;
     }
 
     /// <summary>Revokes exactly the client row <paramref name="id"/> if it is still active (not a later client of the same name).</summary>
     public bool RevokeId(long id)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE companion_clients SET revoked_at = $at WHERE id = $id AND revoked_at IS NULL;";
-        cmd.Parameters.AddWithValue("$at", Now());
-        cmd.Parameters.AddWithValue("$id", id);
-        return cmd.ExecuteNonQuery() > 0;
+        return c.Exec("UPDATE companion_clients SET revoked_at = $at WHERE id = $id AND revoked_at IS NULL;", ("$at", Now()), ("$id", id)) > 0;
     }
 
     private SqliteConnection Open()
