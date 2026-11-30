@@ -15,13 +15,19 @@ namespace Yawble.Core.Concierge;
 /// (a watch's follow-up review has none), and whether that message came through the Cloud Link. Captured when the turn
 /// begins; the tool calls arrive later through the gateway, where no caller is known.
 /// </summary>
-public sealed class ConciergeTurn(string conversationId, bool byPerson, bool remote)
+public sealed class ConciergeTurn(string conversationId, bool byPerson, bool remote, bool carriesOn = false)
 {
     private static long _last;
 
     public string ConversationId { get; } = conversationId;
     public bool ByPerson { get; } = byPerson;
     public bool Remote { get; } = remote;
+    /// <summary>
+    /// True for a turn the app started because a program this chat asked for came to its end (or could not run): the
+    /// person's last message was written at this computer, and the turn may ask for the next program of what they
+    /// asked for. Every other action still waits for a message from the person.
+    /// </summary>
+    public bool CarriesOn { get; } = carriesOn && !byPerson && !remote;
     /// <summary>Increases with every turn made: a later turn has a larger one.</summary>
     public long Seq { get; } = Interlocked.Increment(ref _last);
 

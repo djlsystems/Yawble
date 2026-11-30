@@ -21,6 +21,25 @@ public sealed class RepoGit(HostGit git, string path)
         var r = await TryAsync(ct, "rev-parse", "--verify", "-q", reference + "^{commit}");
         return r.ExitCode == 0 && r.Stdout.Length > 0 ? r.Stdout : null;
     }
+
+    /// <summary>
+    /// What the checkout holds that its commit does not: git's short status lines, empty when it is clean. Files that
+    /// differ from the commit only in their line endings are not changes: the person's git writes a text file with the
+    /// line endings of their system (core.autocrlf on Windows), which this git, run without the person's config, reads
+    /// as an edit of every line. A staged, deleted, added or untracked file is always a change.
+    /// </summary>
+    public async Task<GitResult> ChangesAsync(CancellationToken ct)
+    {
+        var status = await TryAsync(ct, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none");
+        if (status.ExitCode != 0 || status.Stdout.Length == 0) return status;
+        // Format 2 starts every line with its kind, so no line loses a leading blank: "1 .M" is a tracked file with
+        // unstaged changes to its content and nothing staged.
+        var precise = await TryAsync(ct, "status", "--porcelain=v2", "--untracked-files=normal", "--ignore-submodules=none");
+        if (precise.ExitCode != 0 || precise.Stdout.Length == 0) return status;
+        if (!precise.Stdout.Split('\n').All(l => l.StartsWith("1 .M ", StringComparison.Ordinal))) return status;
+        var edits = await TryAsync(ct, "diff", "--ignore-cr-at-eol", "--quiet");
+        return edits.ExitCode == 0 ? status with { Stdout = "" } : status;
+    }
 }
 
 /// <summary>The tracked files at one commit: path to git blob id (the content identity of a file at that commit).</summary>

@@ -328,7 +328,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         {
             ["name"] = name,
             ["description"] = forConcierge
-                ? RequestToolSays + " ONLY when the person asked for it in their latest message. The result is posted in this chat as an Update when the run is over."
+                ? RequestToolSays + " ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result. The result is posted in this chat as an Update when the run is over."
                 : RequestToolSays + " Only the team's Manager may ask: a member asks its Manager. You are woken with the person's answer and, when allowed, the result (exit code, output tail, log path).",
             ["inputSchema"] = new JsonObject
             {

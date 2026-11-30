@@ -52,9 +52,9 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         _f.Dispose();
     }
 
-    private ConciergeTools Tools(bool byPerson = true, bool remote = false, Actor? actingFor = null, string conversation = Conversation)
+    private ConciergeTools Tools(bool byPerson = true, bool remote = false, Actor? actingFor = null, string conversation = Conversation, bool carriesOn = false)
     {
-        var turn = new ConciergeTurn(conversation, byPerson, remote);
+        var turn = new ConciergeTurn(conversation, byPerson, remote, carriesOn);
         var empty = new Func<string, JsonObject?, CancellationToken, Task<JsonNode?>>((_, _, _) => Task.FromResult<JsonNode?>(new JsonObject()));
         var actions = new ConciergeActions(_bus, empty, empty, new ConciergeGit(_f.Git, new PersonGitPush()),
             (_, _) => Task.FromResult<IReadOnlyList<ActionRepo>>([]), new ConfirmationBook(), turn: turn) { HostTasks = _hostTasks };
@@ -162,6 +162,46 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
             new JsonObject { ["team"] = "Alpha", ["command"] = "deploy.cmd --all", ["reason"] = "r" }, Ct);
         Assert.True(lineError);
         Assert.Contains("never one command line", oneLine);
+    }
+
+    [Fact]
+    public async Task ATurnThatCarriesOnAfterAResult_MayAskForTheNextProgram_AndNothingElse()
+    {
+        await SaveDeploy();
+        var tools = Tools(byPerson: false, carriesOn: true);
+
+        var (asked, askError) = await tools.CallToolAsync(ConciergeHostTasks.RunTool, RunArgs(), Ct);
+        Assert.False(askError, asked);
+        Assert.StartsWith("asked:", asked);
+        Assert.Single(_f.Svc.Store.PendingAsks(_f.TeamId)); // it waits for the person like any other: nothing ran
+
+        var (requested, requestError) = await tools.CallToolAsync(ConciergeHostTasks.RequestTool, RequestArgs(), Ct);
+        Assert.DoesNotContain("this turn was not started by a message from the person", requested);
+        _ = requestError;
+
+        var (told, tellError) = await tools.CallToolAsync("tell", new JsonObject { ["team"] = "Alpha", ["instruction"] = "deploy it yourselves" }, Ct);
+        Assert.True(tellError);
+        Assert.Contains("this turn was not started by a message from the person", told);
+    }
+
+    [Fact]
+    public void ATurnCarriesOnOnlyWithoutAMessage_AndNeverOverTheCloudLink()
+    {
+        Assert.True(new ConciergeTurn("c", byPerson: false, remote: false, carriesOn: true).CarriesOn);
+        Assert.False(new ConciergeTurn("c", byPerson: false, remote: true, carriesOn: true).CarriesOn);
+        Assert.False(new ConciergeTurn("c", byPerson: true, remote: false, carriesOn: true).CarriesOn);
+        Assert.False(new ConciergeTurn("c", byPerson: false, remote: false).CarriesOn);
+    }
+
+    [Fact]
+    public async Task OverTheCloudLink_ATurnAfterAResultAsksForNoProgram()
+    {
+        await SaveDeploy();
+
+        var (text, isError) = await Tools(byPerson: false, remote: true, carriesOn: true).CallToolAsync(ConciergeHostTasks.RunTool, RunArgs(), Ct);
+
+        Assert.True(isError, text);
+        Assert.Empty(_f.Svc.Store.PendingAsks(_f.TeamId));
     }
 
     // ------------------------------------------------------------------ list

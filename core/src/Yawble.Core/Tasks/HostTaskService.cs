@@ -486,8 +486,8 @@ public sealed class HostTaskService
             _store.Call(task, ask.Member, ask.Deliverable, "declined", null, null, who);
             DropIfNeverAllowed(task.Id); // a request the person does not allow leaves nothing allowed and nothing listed
         }
-        await WakeAsync(ask, $"The person declined your request to run task {ask.TaskName} (request {askId})"
-            + (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try another way; carry on without it or say what you need.");
+        await WakeAsync(new TaskWake(ask.TeamId, ask.Member, ask.Deliverable, ask.CausationSeq, $"The person declined your request to run task {ask.TaskName} (request {askId})"
+            + (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try another way; carry on without it or say what you need.") { Declined = true });
     }
 
     /// <summary>
@@ -659,7 +659,7 @@ public sealed class HostTaskService
                 return (null, new TaskRefusal(3, $"the checkout {repo.Path} is on {(head.ExitCode == 0 ? head.Stdout.Replace("refs/heads/", "") : "a detached HEAD")}, "
                     + $"not the base branch {repo.BaseBranch}. A program in a repository runs only on its base branch (code the person merged): the person must switch the checkout to it."));
             commit = await git.RevAsync("HEAD", ct);
-            var status = await git.TryAsync(ct, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none");
+            var status = await git.ChangesAsync(ct);
             if (status.ExitCode != 0)
                 return (null, new TaskRefusal(4, $"git could not check {repo.Path}: {status.Stderr}"));
             if (status.Stdout.Length > 0)
@@ -829,7 +829,7 @@ public sealed class HostTaskService
             if (eval.InRepo)
             {
                 head = await eval.Git.RevAsync("HEAD", ct) ?? "";
-                dirty = (await eval.Git.TryAsync(ct, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")).Stdout.Length > 0;
+                dirty = (await eval.Git.ChangesAsync(ct)).Stdout.Length > 0;
                 if (head != eval.Commit) changed = "the checkout moved to another commit";
                 else if (dirty) changed = "the checkout is no longer clean";
             }
@@ -909,7 +909,7 @@ public sealed class HostTaskService
             }
             var headAfter = eval.InRepo ? await SafeAsync(() => eval.Git.RevAsync("HEAD", CancellationToken.None)) : null;
             bool? dirtyAfter = eval.InRepo
-                ? await SafeAsync(async () => (bool?)((await eval.Git.TryAsync(CancellationToken.None, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")).Stdout.Length > 0))
+                ? await SafeAsync(async () => (bool?)((await eval.Git.ChangesAsync(CancellationToken.None)).Stdout.Length > 0))
                 : null;
             _store.FinishRun(runId, "done", result?.ExitCode, result?.TimedOut ?? false, result?.KilledBy, result?.OutputBytes, result?.Truncated ?? false,
                 result is null ? null : options.LogPath, result?.LogSha256, headAfter, dirtyAfter);

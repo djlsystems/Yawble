@@ -51,6 +51,12 @@ public sealed class ConciergeService
     private readonly TimeSpan _followUpAfter;
     /// <summary>Conversations whose updates asked for a review turn, and when it may start (updates settle first).</summary>
     private readonly ConcurrentDictionary<string, DateTimeOffset> _followUps = new();
+    /// <summary>Conversations whose next review turn follows a program's result: it may ask for the next program.</summary>
+    private readonly ConcurrentDictionary<string, byte> _carryOn = new();
+    /// <summary>How many turns in a row each conversation carried on since the person last wrote there.</summary>
+    private readonly ConcurrentDictionary<string, int> _carriedOn = new();
+    /// <summary>After this many turns in a row without a message from the person, a result is only posted: the person writes to go on.</summary>
+    public const int MaxCarryOnTurns = 8;
     /// <summary>Whether each conversation's latest message from the person came through the Cloud Link: its review turns keep that scope.</summary>
     private readonly ConcurrentDictionary<string, bool> _remote = new();
 
@@ -312,10 +318,12 @@ public sealed class ConciergeService
         try
         {
             _followUps.TryRemove(id, out _);
+            var carriesOn = _carryOn.TryRemove(id, out _) && text is null;
             if (text is not null)
             {
                 _store.AddMessage(id, "user", text);
                 _store.MarkRead(id);
+                _carriedOn.TryRemove(id, out _);
             }
             var focus = await TeamNameAsync(conversation.TeamId, ct);
             // Who started this turn decides what its tools may do: only a message from the app's window on this computer is
@@ -325,10 +333,13 @@ public sealed class ConciergeService
             var byPerson = text is not null;
             var remote = byPerson ? Provenance.Actor.Current?.Via != Provenance.Actor.App : _remote.GetValueOrDefault(id, true);
             if (byPerson) _remote[id] = remote;
-            var scope = new ConciergeTurn(id, byPerson, remote);
+            // A turn after a program's result carries on with what the person asked for at this computer: it may ask for
+            // the next program. Over the Cloud Link, and past MaxCarryOnTurns in a row, it only reviews.
+            carriesOn = carriesOn && !remote && _carriedOn.AddOrUpdate(id, 1, (_, n) => n + 1) <= MaxCarryOnTurns;
+            var scope = new ConciergeTurn(id, byPerson, remote, carriesOn);
             var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
             var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, _store.Notes(), _store.Messages(id), _clock.GetLocalNow(),
-                review: text is null, pending: Actions?.PendingIn(id));
+                review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn);
             Publish(TurnJson(turn, "running", null));
             _ = Task.Run(() => RunTurnAsync(turn, prompt, tools));
         }
@@ -404,6 +415,8 @@ public sealed class ConciergeService
     /// A host task's result, for a run the Concierge or a companion client asked for: posted as an Update in the chat it was
     /// asked from (the same path as a watched deliverable's), or, for a companion client, nowhere (it checks host_task_status).
     /// False when the run was an agent's: the caller wakes the agent instead. One Update at the end, none while it runs.
+    /// The Concierge then gets a turn in that chat to say what the result means and carry on with what the person asked
+    /// for (<see cref="ConciergeTurn.CarriesOn"/>); an answer of "Don't allow" is only posted.
     /// </summary>
     public bool TryPostTaskUpdate(Tasks.TaskWake wake, string team)
     {
@@ -418,6 +431,11 @@ public sealed class ConciergeService
             ["message"] = MessageJson(_store.Message(id)!),
             ["unread"] = _store.Get(conversationId)?.Unread ?? 0,
         });
+        if (!wake.Declined)
+        {
+            _carryOn[conversationId] = 0;
+            _followUps[conversationId] = _clock.GetUtcNow() + _followUpAfter;
+        }
         return true;
     }
 
@@ -557,6 +575,8 @@ public sealed class ConciergeService
     {
         if (_turns.ContainsKey(id)) throw new RpcException("busy", "stop the Concierge's answer in this chat first");
         _followUps.TryRemove(id, out _);
+        _carryOn.TryRemove(id, out _);
+        _carriedOn.TryRemove(id, out _);
         _remote.TryRemove(id, out _);
         return _store.Delete(id);
     }

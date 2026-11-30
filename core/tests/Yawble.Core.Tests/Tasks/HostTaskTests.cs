@@ -269,6 +269,44 @@ public class HostTaskTests
     // ------------------------------------------------------------------ 7. preconditions
 
     [Fact]
+    public async Task AFileThatDiffersOnlyInItsLineEndings_IsNotAChange_AndARealEditBesideItStillIs()
+    {
+        using var f = new TaskFixture();
+        await f.SaveAsync(f.Def());
+        f.Write("notes.txt", "one\ntwo\n");
+        f.Write("more.txt", "three\nfour\n");
+        f.Commit("two text files");
+        var notes = Path.Combine(f.Repo, "notes.txt");
+        var more = Path.Combine(f.Repo, "more.txt");
+
+        async Task<TaskRequestResult> Refused()
+        {
+            var r = await f.Request();
+            Assert.Equal(RequestKind.Refused, r.Kind);
+            Assert.Equal(4, r.Precondition);
+            return r;
+        }
+
+        // A real edit is a change, whatever its line endings; so is a file git does not know, and a staged one.
+        File.WriteAllText(notes, "one\r\ntwo\r\n");
+        File.WriteAllText(more, "three\r\nfour\r\nfive\r\n");
+        Assert.Contains("more.txt", (await Refused()).Text);
+        File.WriteAllText(more, "three\r\nfour\r\n");
+
+        f.Write("new.txt", "x");
+        await Refused();
+        File.Delete(Path.Combine(f.Repo, "new.txt"));
+
+        f.G("add", "notes.txt");
+        await Refused();
+        f.G("reset", "-q");
+
+        // The person's git wrote both files with their system's line endings: every line reads as changed to a git
+        // without their config, and nothing in them is.
+        Assert.Equal(RequestKind.Asked, (await f.Request()).Kind);
+    }
+
+    [Fact]
     public async Task PreconditionsRefuse_WithoutCreatingAnAsk()
     {
         using var f = new TaskFixture();
