@@ -108,6 +108,9 @@ public sealed record TaskWake(long TeamId, string Member, long Deliverable, long
     /// <summary>The run that ended, when one ran to its end (null: nothing ran, or the ask was declined or went stale).</summary>
     public TaskRunRow? Run { get; init; }
 
+    /// <summary>True when this says the person answered "Don't allow".</summary>
+    public bool Declined { get; init; }
+
     /// <summary>The last lines of its output (already masked), when it ran.</summary>
     public string? Tail { get; init; }
 

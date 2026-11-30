@@ -88,6 +88,24 @@ public class ConciergeTests
     }
 
     [Fact]
+    public void WithEverythingAtItsLongest_TheEndOfThePromptIsWhole_AndTheNewestUpdateIsThere()
+    {
+        var history = Enumerable.Range(1, 60).Select(i => Row(i, i % 2 == 1 ? "user" : "assistant", $"message {i} " + new string('x', 2900))).ToList();
+        var teams = new string('t', 10_000);
+        var notes = new string('n', 50_000);
+
+        var person = ConciergePrompt.Build(teams, "alpha", notes, [.. history, Row(61, "user", "the end " + new string('y', 5_000) + " of my message")], DateTimeOffset.Now);
+        Assert.True(person.Length <= ConciergePrompt.MaxChars, $"{person.Length} characters");
+        Assert.EndsWith("of my message\n", person.ReplaceLineEndings("\n"));
+
+        var carryOn = ConciergePrompt.Build(teams, "alpha", notes, [.. history, Row(61, "update", "task deploy: exit 0 after 40s " + new string('o', 20_000))], DateTimeOffset.Now,
+            review: true, carriesOn: true);
+        Assert.True(carryOn.Length <= ConciergePrompt.MaxChars, $"{carryOn.Length} characters");
+        Assert.Contains("task deploy: exit 0 after 40s", carryOn);
+        Assert.EndsWith(ConciergePrompt.CarryOnAsk.Trim().ReplaceLineEndings("\n") + "\n", carryOn.ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
     public void ALongConversationStaysUnderTheCommandLineLimit_KeepingTheNewestMessages()
     {
         var history = Enumerable.Range(1, 200).Select(i => Row(i, i % 2 == 1 ? "user" : "assistant", $"message {i} " + new string('x', 2500))).ToList();

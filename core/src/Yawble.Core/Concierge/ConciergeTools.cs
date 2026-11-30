@@ -46,10 +46,15 @@ public sealed class ConciergeTools(
     /// <summary>
     /// The tools here that change something. A turn the person did not start (a watch's review of updates, which agents
     /// can steer through what they post) runs none of them: it may read, keep its notes and watches, and recommend.
+    /// The one exception is a turn that carries on after a program's result (<see cref="ConciergeTurn.CarriesOn"/>): it
+    /// may ask for the next program (<see cref="CarryOn"/>), which the person allows as they allow any other.
     /// </summary>
     public static readonly IReadOnlyList<string> Acting =
         ["tell", "answer", "team_create", "team_pause", "team_resume", "deliverable_nudge", "deliverable_close", "deliverable_extend", "backlog_add", "team_repo_add", "team_repo_remove", "backup_now",
          ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. GoalTools.Acting, .. ScriptChatTools.Acting];
+
+    /// <summary>What a turn that carries on after a program's result may do besides reading: ask for or run a program.</summary>
+    public static readonly IReadOnlyList<string> CarryOn = [ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool];
 
     /// <summary>
     /// The tools here only for the person at this computer (as <see cref="ConciergeActions.LocalOnly"/>): a new team or
@@ -152,7 +157,7 @@ public sealed class ConciergeTools(
         using var acting = Provenance.Actor.Use(_actingFor);
         try
         {
-            if (!_turn.ByPerson && Acting.Contains(name)) throw new ArgumentException(ConciergeActions.ReviewRefusal(name));
+            if (!_turn.ByPerson && Acting.Contains(name) && !(_turn.CarriesOn && CarryOn.Contains(name))) throw new ArgumentException(ConciergeActions.ReviewRefusal(name));
             if (_turn.Remote && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
             var text = name switch
             {

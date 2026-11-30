@@ -193,7 +193,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         yield return Tool(ListTool, "The programs the person lets a team run on this computer (a release, a deploy, the e2e tests): each with what it is for, its command line, where it runs, " +
                                     "how to check the result after, whether it is always allowed or asks the person, and its last run. Nothing runs.",
             ("team", "string", "The team's name.", true));
-        yield return Tool(RunTool, "Run one of the programs on a team's list (host_task_list) by its name, ONLY when the person asked for it in their latest message (never on your own, never a release or deploy they did not ask for). " +
+        yield return Tool(RunTool, "Run one of the programs on a team's list (host_task_list) by its name, ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result (never on your own, never a release or deploy they did not ask for). " +
                                    "Unless the person chose Always allow, it waits for their answer on a request (the bell, Needs you). You name the entry and give a reason; " +
                                    "you cannot give arguments or environment (for a program that is not on the list, use program_request). Answers at once (asked, started or refused); the result is posted in this chat as an Update when the run is over.",
             ("team", "string", "The team's name.", true),
