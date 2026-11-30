@@ -6,6 +6,7 @@ using Yawble.Core.Gateway;
 using Yawble.Core.Goals;
 using Yawble.Core.Ipc;
 using Yawble.Core.Scripts;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Concierge;
 
@@ -166,6 +167,7 @@ public sealed class ConciergeTools(
     public async Task<(string Text, bool IsError)> CallToolAsync(string name, JsonObject args, CancellationToken ct)
     {
         using var acting = Provenance.Actor.Use(_actingFor);
+        var a = new RpcArgs(args, ArgErrors.Tool);
         try
         {
             if (!_turn.ByPerson && Acting.Contains(name) && !(_turn.CarriesOn && CarryOn.Contains(name))) throw new ArgumentException(ConciergeActions.ReviewRefusal(name));
@@ -174,42 +176,42 @@ public sealed class ConciergeTools(
             {
                 "team_list" => await TeamListAsync(ct),
                 "team_current" => teamInFocus() is { } t ? $"The person has team '{t}' in focus in this conversation." : "No team is in focus; the conversation is about all teams.",
-                "team_status" => await TeamStatusAsync(await TeamAsync(Required(args, "team"), ct), ct),
-                "team_activity" => await ActivityAsync(await TeamAsync(Required(args, "team"), ct), Int(args, "limit") ?? 25, ct),
-                "tell" => await TellAsync(await TeamAsync(Required(args, "team"), ct), Required(args, "instruction"), Bool(args, "follow_up"), ct, Optional(args, "images")),
-                "answer" => await AnswerAsync(await TeamAsync(Required(args, "team"), ct), Int(args, "question") ?? throw new ArgumentException("'question' is required"), Required(args, "answer"), ct, Optional(args, "images")),
-                "team_create" => await CreateAsync(args, ct),
+                "team_status" => await TeamStatusAsync(await TeamAsync(a.Text("team", trim: false), ct), ct),
+                "team_activity" => await ActivityAsync(await TeamAsync(a.Text("team", trim: false), ct), Int(a, "limit") ?? 25, ct),
+                "tell" => await TellAsync(await TeamAsync(a.Text("team", trim: false), ct), a.Text("instruction", trim: false), a.Flag("follow_up", fromText: true), ct, a.OptText("images", trim: false)),
+                "answer" => await AnswerAsync(await TeamAsync(a.Text("team", trim: false), ct), Int(a, "question") ?? throw new ArgumentException("'question' is required"), a.Text("answer", trim: false), ct, a.OptText("images", trim: false)),
+                "team_create" => await CreateAsync(a, ct),
                 "notes_read" => store.Notes() is { Length: > 0 } notes ? notes : "(no notes yet)",
-                "notes_write" => WriteNotes(Required(args, "text")),
-                LessonsWriteTool => WriteLessons(Required(args, "text")),
-                TeamLessonsTool => TeamLessons(await TeamAsync(Required(args, "team"), ct)),
-                "watch" => await WatchAsync(await TeamAsync(Required(args, "team"), ct), Required(args, "what"), Long(args, "deliverable"),
-                    Bool(args, "follow_up"), Int(args, "hours"), ct),
+                "notes_write" => WriteNotes(a.Text("text", trim: false)),
+                LessonsWriteTool => WriteLessons(a.Text("text", trim: false)),
+                TeamLessonsTool => TeamLessons(await TeamAsync(a.Text("team", trim: false), ct)),
+                "watch" => await WatchAsync(await TeamAsync(a.Text("team", trim: false), ct), a.Text("what", trim: false), Long(a, "deliverable"),
+                    a.Flag("follow_up", fromText: true), Int(a, "hours"), ct),
                 "watch_list" => WatchList(),
-                "unwatch" => Unwatch(Long(args, "id") ?? throw new ArgumentException("'id' is required")),
-                "team_deliverables" => await DeliverablesAsync(await TeamAsync(Required(args, "team"), ct), ct),
-                "deliverable_nudge" => await UiText("bus.nudgeDeliverable", await TeamAsync(Required(args, "team"), ct),
-                    new JsonObject { ["deliverable"] = Long(args, "deliverable") ?? throw new ArgumentException("'deliverable' is required"), ["note"] = Optional(args, "note") },
+                "unwatch" => Unwatch(Long(a, "id") ?? throw new ArgumentException("'id' is required")),
+                "team_deliverables" => await DeliverablesAsync(await TeamAsync(a.Text("team", trim: false), ct), ct),
+                "deliverable_nudge" => await UiText("bus.nudgeDeliverable", await TeamAsync(a.Text("team", trim: false), ct),
+                    new JsonObject { ["deliverable"] = Long(a, "deliverable") ?? throw new ArgumentException("'deliverable' is required"), ["note"] = a.OptText("note", trim: false) },
                     "nudged: its Manager is told to pick it up", ct),
-                "deliverable_close" => await UiText("bus.closeDeliverable", await TeamAsync(Required(args, "team"), ct),
-                    new JsonObject { ["deliverable"] = Long(args, "deliverable") ?? throw new ArgumentException("'deliverable' is required"), ["reason"] = Optional(args, "reason") },
+                "deliverable_close" => await UiText("bus.closeDeliverable", await TeamAsync(a.Text("team", trim: false), ct),
+                    new JsonObject { ["deliverable"] = Long(a, "deliverable") ?? throw new ArgumentException("'deliverable' is required"), ["reason"] = a.OptText("reason", trim: false) },
                     "closed", ct),
-                "deliverable_extend" => await UiText("bus.deliverableExtend", await TeamAsync(Required(args, "team"), ct),
-                    new JsonObject { ["deliverable"] = Long(args, "deliverable") ?? throw new ArgumentException("'deliverable' is required") },
+                "deliverable_extend" => await UiText("bus.deliverableExtend", await TeamAsync(a.Text("team", trim: false), ct),
+                    new JsonObject { ["deliverable"] = Long(a, "deliverable") ?? throw new ArgumentException("'deliverable' is required") },
                     "extended: its idle clock starts again now", ct),
-                "team_pause" => await UiText("teams.pause", await TeamAsync(Required(args, "team"), ct), [], "paused: its work waits until it is resumed", ct),
-                "team_resume" => await UiText("teams.resume", await TeamAsync(Required(args, "team"), ct), [], "resumed", ct),
-                "documents_list" => await DocumentsListAsync(await TeamAsync(Required(args, "team"), ct), Optional(args, "path"), ct),
-                "documents_read" => await DocumentsReadAsync(await TeamAsync(Required(args, "team"), ct), Required(args, "path"), ct),
-                "backlog_add" => await BacklogAddAsync(args, ct),
-                "team_repos" => await ReposAsync(await TeamAsync(Required(args, "team"), ct), ct),
-                "team_repo_add" => await RepoAddAsync(await TeamAsync(Required(args, "team"), ct), args, ct),
-                "team_repo_remove" => await UiText("teams.removeRepo", await TeamAsync(Required(args, "team"), ct),
-                    new JsonObject { ["name"] = Required(args, "name") }, "removed: members no longer get it (its folder on this computer is kept)", ct),
-                ConciergeHostTasks.ListTool => await HostTaskListAsync(args, ct),
-                ConciergeHostTasks.RunTool => await HostTaskRunAsync(args, ct),
+                "team_pause" => await UiText("teams.pause", await TeamAsync(a.Text("team", trim: false), ct), [], "paused: its work waits until it is resumed", ct),
+                "team_resume" => await UiText("teams.resume", await TeamAsync(a.Text("team", trim: false), ct), [], "resumed", ct),
+                "documents_list" => await DocumentsListAsync(await TeamAsync(a.Text("team", trim: false), ct), a.OptText("path", trim: false), ct),
+                "documents_read" => await DocumentsReadAsync(await TeamAsync(a.Text("team", trim: false), ct), a.Text("path", trim: false), ct),
+                "backlog_add" => await BacklogAddAsync(a, ct),
+                "team_repos" => await ReposAsync(await TeamAsync(a.Text("team", trim: false), ct), ct),
+                "team_repo_add" => await RepoAddAsync(await TeamAsync(a.Text("team", trim: false), ct), a, ct),
+                "team_repo_remove" => await UiText("teams.removeRepo", await TeamAsync(a.Text("team", trim: false), ct),
+                    new JsonObject { ["name"] = a.Text("name", trim: false) }, "removed: members no longer get it (its folder on this computer is kept)", ct),
+                ConciergeHostTasks.ListTool => await HostTaskListAsync(a, ct),
+                ConciergeHostTasks.RunTool => await HostTaskRunAsync(a, ct),
                 ConciergeHostTasks.StatusTool => await HostTaskStatusAsync(args, ct),
-                ConciergeHostTasks.RequestTool => await ProgramRequestAsync(args, ct),
+                ConciergeHostTasks.RequestTool => await ProgramRequestAsync(a, ct),
                 _ when GoalTools.Handles(name) => await GoalToolAsync(name, args, ct),
                 _ when ScriptChatTools.Handles(name) => await ScriptToolAsync(name, args, ct),
                 _ when ConciergeReadTools.Handles(name) => await _read.CallAsync(name, args, ct),
@@ -257,25 +259,25 @@ public sealed class ConciergeTools(
     private ConciergeHostTasks HostTasks() =>
         actions?.HostTasks ?? throw new ArgumentException("running a program for a team is not available on this computer (no team repositories yet)");
 
-    private async Task<string> HostTaskListAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> HostTaskListAsync(RpcArgs args, CancellationToken ct)
     {
         var tasks = HostTasks();
-        var team = await TeamAsync(Required(args, "team"), ct);
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
         return await tasks.ListAsync(team.Id, team.Name, ct);
     }
 
-    private async Task<string> HostTaskRunAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> HostTaskRunAsync(RpcArgs args, CancellationToken ct)
     {
         var tasks = HostTasks();
-        var team = await TeamAsync(Required(args, "team"), ct);
-        return await tasks.RunAsync(team.Id, team.Name, args, _turn, ct);
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
+        return await tasks.RunAsync(team.Id, team.Name, args.Object!, _turn, ct);
     }
 
-    private async Task<string> ProgramRequestAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> ProgramRequestAsync(RpcArgs args, CancellationToken ct)
     {
         var tasks = HostTasks();
-        var team = await TeamAsync(Required(args, "team"), ct);
-        return await tasks.RequestAsync(team.Id, team.Name, args, _turn, ct);
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
+        return await tasks.RequestAsync(team.Id, team.Name, args.Object!, _turn, ct);
     }
 
     private async Task<string> HostTaskStatusAsync(JsonObject args, CancellationToken ct)
@@ -325,10 +327,10 @@ public sealed class ConciergeTools(
         return $"{path} is a {kind} file; it is not shown as text. The person can open it in the team's Documents.";
     }
 
-    private async Task<string> BacklogAddAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> BacklogAddAsync(RpcArgs args, CancellationToken ct)
     {
-        var team = Optional(args, "team") is { } t ? (await TeamAsync(t, ct)).Name : null;
-        var r = await ui("backlog.add", new JsonObject { ["title"] = Required(args, "title"), ["body"] = Optional(args, "body") ?? "", ["team"] = team }, ct) as JsonObject;
+        var team = args.OptText("team", trim: false) is { } t ? (await TeamAsync(t, ct)).Name : null;
+        var r = await ui("backlog.add", new JsonObject { ["title"] = args.Text("title", trim: false), ["body"] = args.OptText("body", trim: false) ?? "", ["team"] = team }, ct) as JsonObject;
         return $"ok: added {r?["label"]?.GetValue<string>() ?? "the item"} to the backlog (pending: the person marks it ready, then dispatches it).";
     }
 
@@ -481,15 +483,15 @@ public sealed class ConciergeTools(
         return $"ok: answered question {question} in {team.Name} (message {r?["seq"]}).";
     }
 
-    private async Task<string> CreateAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> CreateAsync(RpcArgs args, CancellationToken ct)
     {
         var p = new JsonObject
         {
-            ["name"] = Required(args, "name"),
-            ["repoPath"] = Optional(args, "repo_path"),
-            ["repoUrl"] = Optional(args, "repo_url"),
+            ["name"] = args.Text("name", trim: false),
+            ["repoPath"] = args.OptText("repo_path", trim: false),
+            ["repoUrl"] = args.OptText("repo_url", trim: false),
             // No Manager name, agent or members given: the person's defaults (Settings > Teams) apply.
-            ["managerCli"] = Optional(args, "manager_cli"),
+            ["managerCli"] = args.OptText("manager_cli", trim: false),
         };
         var r = await ui("teams.create", p, ct);
         return $"ok: created team {p["name"]} (id {r?["teamId"]}) with its Manager and the person's default members. Tell its Manager what to do with tell; the Manager hires any others.";
@@ -505,15 +507,15 @@ public sealed class ConciergeTools(
         return string.Join('\n', lines);
     }
 
-    private async Task<string> RepoAddAsync(TeamSummary team, JsonObject args, CancellationToken ct)
+    private async Task<string> RepoAddAsync(TeamSummary team, RpcArgs args, CancellationToken ct)
     {
         var p = new JsonObject
         {
             ["teamId"] = team.Id,
-            ["name"] = Optional(args, "name"),
-            ["path"] = Optional(args, "repo_path"),
-            ["url"] = Optional(args, "repo_url"),
-            ["writable"] = !Bool(args, "read_only"),
+            ["name"] = args.OptText("name", trim: false),
+            ["path"] = args.OptText("repo_path", trim: false),
+            ["url"] = args.OptText("repo_url", trim: false),
+            ["writable"] = !args.Flag("read_only", fromText: true),
         };
         var r = await ui("teams.addRepo", p, ct);
         return $"ok: team {team.Name} now has repository {r?["name"]} at {r?["path"]} ({(r?["writable"]?.GetValue<bool>() == true ? "writable" : "read-only reference")}). " +
@@ -569,19 +571,10 @@ public sealed class ConciergeTools(
 
     private static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + "…";
 
-    private static string Required(JsonObject args, string name) =>
-        Optional(args, name) ?? throw new ArgumentException($"'{name}' is required");
-
-    private static string? Optional(JsonObject args, string name) =>
-        args[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
-
-    private static bool Bool(JsonObject args, string name) =>
-        args[name] is JsonValue v && (v.TryGetValue<bool>(out var b) ? b : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var c) && c);
-
-    private static long? Long(JsonObject args, string name) =>
+    private static long? Long(RpcArgs args, string name) =>
         args[name] is JsonValue v ? (v.TryGetValue<long>(out var i) ? i : v.TryGetValue<string>(out var s) && long.TryParse(s, out var j) ? j : null) : null;
 
-    private static int? Int(JsonObject args, string name) =>
+    private static int? Int(RpcArgs args, string name) =>
         args[name] is JsonValue v ? (v.TryGetValue<int>(out var i) ? i : v.TryGetValue<string>(out var s) && int.TryParse(s, out var j) ? j : null) : null;
 
     private static JsonObject Result(string text, bool isError) => new()
@@ -677,22 +670,4 @@ public sealed class ConciergeTools(
         "Images the person attached in this chat that the team needs (a screenshot of a bug, a mock-up): their paths exactly as " +
         "listed in the person's message, separated by commas. The app copies them into the team's documents and names them in the " +
         "message. Only forward images that matter to the work.";
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
 }

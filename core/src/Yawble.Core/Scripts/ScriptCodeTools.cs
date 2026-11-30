@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Gateway;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Scripts;
 
@@ -42,26 +44,14 @@ public sealed class ScriptCodeTools(ScriptStore store, ScriptRunner runner, Scri
 
     public static JsonArray Definitions() =>
     [
-        new JsonObject
-        {
-            ["name"] = TestRun,
-            ["description"] = "Test-run this script as it is in your working directory now, and get the outcome, its result and the last lines of its output. " +
-                              "It runs as the team the person runs the script as, in that team's sandbox with that team's setting values. Tells, host tasks and " +
-                              "changing integration calls are simulated; what the script itself writes to files is written for real. It waits a few minutes " +
-                              "for the run to end; call it again to wait on a run that is still going. Refused when no team uses the script.",
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["input"] = new JsonObject { ["description"] = "A sample of what starts the run, as the script's trigger: an object with kind (folder, event, tell, agent, every, cron, once or person) and that kind's fields. Default { kind: person }." },
-                    ["settings"] = new JsonObject { ["type"] = "object", ["description"] = "Setting values for this run only, by name." },
-                    ["tell_replies"] = new JsonObject { ["type"] = "object", ["description"] = "Made-up replies for the tells the script sends, by member name." },
-                },
-                ["required"] = new JsonArray(),
-                ["additionalProperties"] = false,
-            },
-        },
+        Tool(TestRun,
+            "Test-run this script as it is in your working directory now, and get the outcome, its result and the last lines of its output. " +
+            "It runs as the team the person runs the script as, in that team's sandbox with that team's setting values. Tells, host tasks and " +
+            "changing integration calls are simulated; what the script itself writes to files is written for real. It waits a few minutes " +
+            "for the run to end; call it again to wait on a run that is still going. Refused when no team uses the script.",
+            ToolParam.Any("input", "A sample of what starts the run, as the script's trigger: an object with kind (folder, event, tell, agent, every, cron, once or person) and that kind's fields. Default { kind: person }."),
+            ("settings", "object", "Setting values for this run only, by name.", false),
+            ("tell_replies", "object", "Made-up replies for the tells the script sends, by member name.", false)),
     ];
 
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)

@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Goals;
 
@@ -46,7 +48,7 @@ public sealed class GoalTools(Func<string, JsonObject?, CancellationToken, Task<
     public async Task<(string Plan, string Key)?> YesNeededAsync(string name, JsonObject args, CancellationToken ct)
     {
         if (name != GoalDelete) return null;
-        var id = Id(args, "id") ?? throw new ArgumentException("'id' is required");
+        var id = Id(new RpcArgs(args, ArgErrors.Tool), "id") ?? throw new ArgumentException("'id' is required");
         var goal = (await GoalsAsync(ct)).FirstOrDefault(g => Num(g, "id") == id) ?? throw new ArgumentException($"refused (no_such_goal): there is no goal {id}");
         var total = Num(goal, "total");
         var plan = $"Delete goal #{id} \"{goal["name"]}\". " +
@@ -57,29 +59,30 @@ public sealed class GoalTools(Func<string, JsonObject?, CancellationToken, Task<
     /// <summary>One tool call, as text for the agent; refusals throw (the caller words them).</summary>
     public async Task<string> CallAsync(string name, JsonObject args, CancellationToken ct)
     {
+        var a = new RpcArgs(args, ArgErrors.Tool);
         switch (name)
         {
             case GoalsList:
                 return Describe(await ui("goals.list", null, ct) as JsonObject ?? []);
             case GoalSave:
             {
-                var p = new JsonObject { ["name"] = Text(args, "name") ?? throw new ArgumentException("'name' is required") };
-                if (Id(args, "id") is { } id) p["id"] = id;
-                if (Text(args, "description") is { } d) p["description"] = d;
+                var p = new JsonObject { ["name"] = a.Text("name") };
+                if (Id(a, "id") is { } id) p["id"] = id;
+                if (a.OptText("description") is { } d) p["description"] = d;
                 var g = await ui("goals.save", p, ct) as JsonObject ?? [];
                 return $"ok: goal #{Num(g, "id")} \"{g["name"]}\" saved.";
             }
             case GoalDelete:
             {
-                var id = Id(args, "id") ?? throw new ArgumentException("'id' is required");
+                var id = Id(a, "id") ?? throw new ArgumentException("'id' is required");
                 var r = await ui("goals.delete", new JsonObject { ["id"] = id }, ct) as JsonObject ?? [];
                 var n = Num(r, "unassigned");
                 return $"ok: goal #{id} deleted; {n} deliverable{(n == 1 ? " is" : "s are")} Unassigned now.";
             }
             case DeliverableGoalSet:
             {
-                var deliverable = Id(args, "deliverable") ?? throw new ArgumentException("'deliverable' is required");
-                var said = Text(args, "goal") ?? throw new ArgumentException("'goal' is required (an id, a name, or none)");
+                var deliverable = Id(a, "deliverable") ?? throw new ArgumentException("'deliverable' is required");
+                var said = a.Text("goal", message: "'goal' is required (an id, a name, or none)");
                 // An exact name first (ignoring case), so a goal named "2027" or "None" is that goal; only then a number is an id
                 // and none / unassigned mean Unassigned.
                 var goals = await GoalsAsync(ct);
@@ -136,10 +139,7 @@ public sealed class GoalTools(Func<string, JsonObject?, CancellationToken, Task<
         _ => 0,
     };
 
-    private static string? Text(JsonObject args, string key) =>
-        args[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
-
-    private static long? Id(JsonObject args, string key) => args[key] switch
+    private static long? Id(RpcArgs args, string key) => args[key] switch
     {
         JsonValue v when v.TryGetValue<long>(out var l) => l,
         JsonValue v when v.TryGetValue<int>(out var i) => i,
@@ -147,22 +147,4 @@ public sealed class GoalTools(Func<string, JsonObject?, CancellationToken, Task<
         null => null,
         _ => throw new ArgumentException($"'{key}' must be a number"),
     };
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
 }
