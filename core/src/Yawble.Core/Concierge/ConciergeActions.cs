@@ -216,7 +216,7 @@ public sealed class ConciergeActions(
     /// </summary>
     public static readonly IReadOnlyList<string> LocalOnly =
     [
-        "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge",
+        "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
         "team_archive", "team_delete", "team_env_set", "doctor_fix",
     ];
 
@@ -234,7 +234,7 @@ public sealed class ConciergeActions(
     public static readonly IReadOnlyList<string> ToolNames =
     [
         "backlog_edit", "backlog_ready", "backlog_dispatch", "backlog_archive", "backlog_restore", "board_move", "board_comment",
-        "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge",
+        "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
         "team_archive", "team_unarchive", "team_delete", "team_env_set", "team_agent_change", "doctor_fix", "folder_request",
     ];
 
@@ -355,8 +355,20 @@ public sealed class ConciergeActions(
                 if (!v.Open) throw new ArgumentException($"pull request {pr} is not open; nothing to merge");
                 if (v.Base != repo.BaseBranch) throw new ArgumentException($"pull request {pr} targets {v.Base}, not {repo.BaseBranch}; refused");
                 var text = $"Merge pull request #{pr} on {RepoProviders.Label(prs.Kind)}: \"{v.Title}\" ({v.Head} into {v.Base}) in {team.Name}. A merged pull request cannot simply be undone.";
-                return await ConfirmedAsync(name, args, text, $"{prs.Kind}\n{v.Key}", false,
-                    async token => "merged: " + await prs.MergeAsync(repo.Path, pr, token), ct);
+                return await ConfirmedAsync(name, args, text, $"{prs.Kind}\n{v.Key}", false, async token =>
+                {
+                    var merged = "merged: " + await prs.MergeAsync(repo.Path, pr, token);
+                    // The merge is done whatever happens to the checkout: its update only adds a line.
+                    return merged.TrimEnd() + " " + await CheckoutLineAsync(team, repo, token);
+                }, ct);
+            }
+            case "git_checkout_update":
+            {
+                var (team, repo) = await RepoAsync(args, ct);
+                var teamRepos = bus.Repos ?? throw new ArgumentException("this app has no team repositories");
+                var r = await teamRepos.CheckoutUpdateAsync(team.Id, team.Name, repo.Path, repo.BaseBranch, ct);
+                if (r.Outcome is "refused" or "fetch-failed") throw new ArgumentException($"{team.Name}/{repo.Name}: checkout not updated: {r.Message}");
+                return $"ok: {team.Name}/{repo.Name}: {r.Message}";
             }
 
             case "team_archive":
@@ -668,6 +680,24 @@ public sealed class ConciergeActions(
         return PullRequestProviders.For(kind, run)!;
     }
 
+    /// <summary>
+    /// After a pull request merged: the host checkout brought up to date with origin, as one line ("Checkout &lt;path&gt;:
+    /// &lt;old&gt; -&gt; &lt;new&gt;." or "Checkout not updated: &lt;reason&gt;."). Never throws: the merge already happened.
+    /// </summary>
+    private async Task<string> CheckoutLineAsync(TeamSummary team, ActionRepo repo, CancellationToken ct)
+    {
+        if (bus.Repos is not { } teamRepos) return "Checkout not updated: this app has no team repositories.";
+        try
+        {
+            var r = await teamRepos.CheckoutUpdateAsync(team.Id, team.Name, repo.Path, repo.BaseBranch, ct);
+            return r.Outcome is "refused" or "fetch-failed" ? $"Checkout not updated: {r.Message}" : r.Message;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return $"Checkout not updated: {PersonGitPush.Redact(e.Message)}";
+        }
+    }
+
     private async Task<(TeamSummary Team, ActionRepo Repo)> RepoAsync(JsonObject args, CancellationToken ct)
     {
         var team = await TeamAsync(Required(args, "team"), ct);
@@ -751,6 +781,10 @@ public sealed class ConciergeActions(
             ("team", "string", "The team.", true), ("branch", "string", "The branch.", true), ("title", "string", "Title.", true), ("body", "string", "Description.", false), ("repo", "string", "Repository name (default main).", false)),
         Tool("git_pr_merge", "Merge an open pull request (into the base branch only) on the repository's provider: GitHub (gh), GitLab (glab) or Azure DevOps (az repos). Needs the person's yes: the first call shows the pull request and returns a token.",
             ("team", "string", "The team.", true), ("pr", "integer", "The pull request's number.", true), ("repo", "string", "Repository name (default main).", false), ("confirm", "string", "The token, after the person's yes.", false)),
+        Tool("git_checkout_update", "Bring the team repository's checkout on this computer up to date with origin's base branch: fetch, then a fast-forward only, which never loses work. It needs no token and runs at once. " +
+                                    "Refused, with nothing changed, when there is no origin, another branch is checked out, there are uncommitted changes, or the local base branch has commits origin lacks. " +
+                                    "git_pr_merge already does this; use it after a pull request was merged on the provider's website, before a host task that builds or deploys from the checkout.",
+            ("team", "string", "The team.", true), ("repo", "string", "Repository name (default main).", false)),
         Tool("team_archive", "Archive a team. Needs the person's yes (first call shows it, returns a token).", ("team", "string", "The team.", true), ("confirm", "string", "The token, after the person's yes.", false)),
         Tool("team_unarchive", "Bring an archived team back.", ("team", "string", "The team.", true)),
         Tool("team_delete", "DELETE a team for good. Needs the person's yes (first call shows it, returns a token).", ("team", "string", "The team.", true), ("confirm", "string", "The token, after the person's yes.", false)),
