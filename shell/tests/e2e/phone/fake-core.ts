@@ -212,7 +212,7 @@ function quietTimeline(time: ReturnType<typeof idleTime>) {
   const summary = time.breakdown.map((b, i) => { const s = x; x += b.ms; return { category: b.category, start: new Date(s).toISOString(), end: time.open && i === time.breakdown.length - 1 ? null : new Date(x).toISOString() }; });
   return { time, rows: [], summary, markers: [{ kind: 'planned', at: time.createdAt }, ...(time.endedHow === 'expired' ? [{ kind: 'expired', at: time.endedAt! }] : [])] };
 }
-/** The core's BusEngine.WarningText. */
+/** The core's DeliverableIdleness.WarningText. */
 const warningText = (deliverable: number, question: number) => `#${deliverable} will expire tomorrow; it waits on your answer to question ${question}`;
 /** The expiry fixtures on or off, the deliverables extended (id -> their new expiresAt), and each team's deliverableExpiryDays. */
 const expiry = { on: false, extended: new Map<number, string>(), days: new Map<number, number>() };
