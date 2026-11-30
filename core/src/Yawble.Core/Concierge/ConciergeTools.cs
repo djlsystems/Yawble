@@ -66,7 +66,7 @@ public sealed class ConciergeTools(
         ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. ScriptChatTools.Acting];
 
     public static readonly IReadOnlyList<string> ToolNames =
-        ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", "team_create", "notes_read", "notes_write",
+        ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", "team_create", "notes_read", "notes_write", LessonsWriteTool, TeamLessonsTool,
          "watch", "watch_list", "unwatch", "team_deliverables", "deliverable_nudge", "deliverable_close", "deliverable_extend", "team_pause", "team_resume",
          "documents_list", "documents_read", "backlog_add", "team_repos", "team_repo_add", "team_repo_remove",
          .. ConciergeHostTasks.Names, .. ConciergeReadTools.Names, .. GoalTools.Names, .. ScriptChatTools.Names];
@@ -81,6 +81,17 @@ public sealed class ConciergeTools(
     private readonly ScriptChatTools _scripts = new(bus, ui);
 
     public const int NotesLimit = 16_000;
+
+    public const string LessonsWriteTool = "concierge_retros_write", TeamLessonsTool = "team_lessons";
+
+    /// <summary>The version of the Concierge's lessons this turn's prompt carried (a write is refused when they changed since); null: none read.</summary>
+    public int? LessonsSeen { get; set; }
+
+    /// <summary>
+    /// Whether this turn asked for a program (a run that started, or a request that waits for the person): the plan
+    /// goes on, so the turn is not its end.
+    /// </summary>
+    public bool AskedForProgram { get; private set; }
 
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)
     {
@@ -170,6 +181,8 @@ public sealed class ConciergeTools(
                 "team_create" => await CreateAsync(args, ct),
                 "notes_read" => store.Notes() is { Length: > 0 } notes ? notes : "(no notes yet)",
                 "notes_write" => WriteNotes(Required(args, "text")),
+                LessonsWriteTool => WriteLessons(Required(args, "text")),
+                TeamLessonsTool => TeamLessons(await TeamAsync(Required(args, "team"), ct)),
                 "watch" => await WatchAsync(await TeamAsync(Required(args, "team"), ct), Required(args, "what"), Long(args, "deliverable"),
                     Bool(args, "follow_up"), Int(args, "hours"), ct),
                 "watch_list" => WatchList(),
@@ -202,6 +215,7 @@ public sealed class ConciergeTools(
                 _ when ConciergeReadTools.Handles(name) => await _read.CallAsync(name, args, ct),
                 _ => (actions is null ? null : await actions.TryCallAsync(name, args, ct)) ?? throw new ArgumentException($"unknown tool: {name}"),
             };
+            if (CarryOn.Contains(name) && !text.StartsWith("refused", StringComparison.OrdinalIgnoreCase)) AskedForProgram = true;
             return (text, false);
         }
         catch (Exception e) when (e is ArgumentException or RpcException or BusRefusal)
@@ -506,6 +520,32 @@ public sealed class ConciergeTools(
                "Its members get it from their next run; tell the Manager it is there.";
     }
 
+    /// <summary>The Concierge's lessons, written whole (Skills/ConciergeRetros.cs): versioned, never over an edit it has not seen.</summary>
+    private string WriteLessons(string text)
+    {
+        var catalog = new Skills.SkillCatalog(store.ConnectionString);
+        try
+        {
+            var written = catalog.WriteConciergeRetros(text, LessonsSeen);
+            LessonsSeen = written.Version;
+            return $"ok: lessons saved (version {written.Version}, {Skills.TeamRetros.CountLessons(written.Body)} lessons). They are in every later turn's prompt; " +
+                   $"the person reads and edits them in Settings > Skills ({Skills.ConciergeRetros.Name}).";
+        }
+        catch (Skills.TeamRetrosRefusal e) when (e.Code == "changed")
+        {
+            // The text as it is now comes with the refusal, and counts as read: the next write merges into it.
+            var now = catalog.ConciergeRetrosNow();
+            LessonsSeen = now.Version;
+            throw new ArgumentException($"{e.Message}\nThe text now:\n{now.Body}");
+        }
+    }
+
+    /// <summary>A team's own lessons (its team_retros): what its Manager kept from the team's retrospectives.</summary>
+    private string TeamLessons(TeamSummary team) =>
+        new Skills.SkillCatalog(store.ConnectionString).TeamRetrosNow(team.Id).Body is { } body
+            ? $"{team.Name}'s lessons (kept by its Manager; every run of the team reads them):\n{body}"
+            : $"{team.Name} has kept no lessons yet.";
+
     private string WriteNotes(string text)
     {
         if (text.Length > NotesLimit) throw new ArgumentException($"the notes are limited to {NotesLimit} characters; keep them short");
@@ -625,6 +665,10 @@ public sealed class ConciergeTools(
         Tool("notes_read", "Your notes: what you keep across conversations with the person (preferences, what was dispatched, decisions)."),
         Tool("notes_write", "Replace your notes. Keep them short and current; write after dispatching work, a decision, or learning a preference.",
             ("text", "string", "The whole new notes text (markdown).", true)),
+        Tool(LessonsWriteTool, "Replace your lessons: what you should do differently next time, for any team (in your prompt as \"Lessons from your earlier work\"). " +
+                               $"Write them in a retrospective (skills_get {Skills.ConciergeRetros.HowTo}), or when the person tells you a lesson to keep. Every write is a version the person can restore.",
+            ("text", "string", "The whole new lessons text (markdown: headings by where a lesson applies, one \"- \" line per lesson).", true)),
+        Tool(TeamLessonsTool, "A team's own lessons, kept by its Manager's retrospectives.", ("team", "string", "The team's name.", true)),
         .. GoalTools.Definitions(),
         .. ScriptChatTools.Definitions().Select(d => d!.DeepClone()),
     ];

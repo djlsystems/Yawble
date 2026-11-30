@@ -149,13 +149,25 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     size), and refuses a write when the text changed since that run read it (the person edited it meanwhile), so the
     Manager reads it again and merges into the person's text: a person's edit is never reset.
   - Live at once, no approval: every run of that team, the Manager's and the members', gets the text in its prompt under
-    "Lessons from this team's earlier work". No other team's runs get it, and the Concierge does not.
+    "Lessons from this team's earlier work". No other team's runs get it; the Concierge reads it when it looks, and keeps its own (below).
   - **Settings > Skills**: team_retros is an ordinary team skill there: read it, edit it (your edit is kept by the next
     retro), see who last wrote it ("the retro of deliverable <id>" or you) and its versions, newest first. Every write, the
     Manager's or yours, is kept as a version (who, which deliverable, when; the last 100); **Restore** brings an older text back
     as a new version.
   - **Team settings > General** shows "Lessons: n, last updated <date> by the retro of deliverable <id>" (or "by you"), with
     a link that opens the skill in Settings > Skills; "Lessons: none yet" before the first.
+
+The Concierge learns the same way, across every team. When a plan it carried out in a chat comes to its end and
+something in it cost time (a program that failed or could not run, an approved action that failed), it gets one more
+turn in that chat for a retrospective: it keeps at most three lessons, or none, and says in a sentence what it kept.
+Its lessons are one text, the **concierge_retros** skill, under headings by where a lesson applies (all teams, a kind
+of work such as deploys, one team). Every turn of the Concierge gets that text in its prompt, so a lesson from one
+team's deploy is there for another team's. **Settings > Concierge** says how many lessons there are and when they
+were last written, and links to the text in **Settings > Skills**, where you edit it and restore an earlier version
+exactly as you do a team's. The Concierge never overwrites an edit of yours it has not read. Tell it a lesson in a
+chat ("keep this as a lesson: ...") and it keeps it at once. It can read a team's own lessons, and does not change
+them. What the app could not do is not kept as a lesson: the Concierge says so in its answer, as something for the
+backlog.
 
 ## Agent CLIs
 

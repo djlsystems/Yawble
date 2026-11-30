@@ -883,7 +883,13 @@ export interface Skill {
 
 /** A team's lessons, the team-scoped skill the Manager's retrospectives keep (team_retros_write). */
 export const TEAM_RETROS = 'team_retros';
-/** A team skill's kept versions, newest first ({ teamId, name } → SkillVersion[]). */
+/** The Concierge's lessons, the global skill its own retrospectives keep (concierge_retros_write). */
+export const CONCIERGE_RETROS = 'concierge_retros';
+/** Settings > Concierge's "Lessons: n, last updated ..." line ({} → TeamLessons; deliverable is always null). */
+export const SKILLS_CONCIERGE_LESSONS = 'skills.conciergeLessons';
+/** The writer of a version the Concierge wrote in a retrospective. */
+export const CONCIERGE_WRITER = 'concierge';
+/** A versioned skill's kept versions, newest first ({ teamId, name } → SkillVersion[]; teamId null: the Concierge's lessons). */
 export const SKILLS_VERSIONS = 'skills.versions';
 /** Brings a version's text back as the current text, a new version by the person ({ id } → Skill). */
 export const SKILLS_RESTORE = 'skills.restore';
@@ -893,17 +899,18 @@ export const TEAMS_LESSONS = 'teams.lessons';
 export const PERSON_WRITER = 'person';
 /** One kept write of a team skill (core: Skills/TeamRetros.cs). */
 export interface SkillVersion {
-  id: number; teamId: number; name: string; version: number; body: string;
+  id: number; teamId: number | null; name: string; version: number; body: string;
   writer: string; deliverable: number | null; restoredFrom: number | null; writtenAt: string;
 }
 /** A team's lessons: how many (list lines), and the last write (version 0 and nulls: none yet). */
 export interface TeamLessons {
   count: number; version: number; updatedAt: string | null; writer: string | null; deliverable: number | null; skillId: number | null;
 }
-/** Who wrote a version, as a person reads it: "you (Settings > Skills)", "the retro of deliverable 12" or the writer's name. */
+/** Who wrote a version, as a person reads it: "you (Settings > Skills)", "the retro of deliverable 12", "the Concierge's retrospective" or the writer's name. */
 export function writerText(v: { writer: string | null; deliverable: number | null; restoredFrom?: number | null }): string {
   if (v.writer === PERSON_WRITER) return v.restoredFrom ? `you (restored version ${v.restoredFrom})` : 'you (Settings > Skills)';
   if (v.deliverable !== null) return `the retro of deliverable ${v.deliverable}`;
+  if (v.writer === CONCIERGE_WRITER) return "the Concierge's retrospective";
   return v.writer ?? 'unknown';
 }
 

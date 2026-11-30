@@ -301,7 +301,8 @@ export const CORE_METHODS = {
   'skills.list': m<None, Skill[]>(),
   'skills.restore': m<{ id: number }, Skill>(),
   'skills.save': m<Loose, Skill>(),
-  'skills.versions': m<{ teamId: number; name: string }, SkillVersion[]>(),
+  'skills.conciergeLessons': m<None, TeamLessons>(),
+  'skills.versions': m<{ teamId: number | null; name: string }, SkillVersion[]>(),
 
   'tasks.asks': m<Loose, IntegrationAsk[]>(),
   'tasks.cancel': m<Loose, any>(),

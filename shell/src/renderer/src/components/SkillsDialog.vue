@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { usePhone } from '../phone';
 import type { YawbleApi, Skill, SkillVersion, TeamSummary } from '../../../shared/api';
-import { SKILLS_RESTORE, SKILLS_VERSIONS, TEAM_RETROS, writerText } from '../../../shared/api';
+import { CONCIERGE_RETROS, SKILLS_RESTORE, SKILLS_VERSIONS, TEAM_RETROS, writerText } from '../../../shared/api';
 import { errorText, resolveApi, when } from '../api';
 import { skillLink } from '../skillLink';
 import Modal from './Modal.vue';
@@ -163,8 +163,9 @@ async function doRemove(id: number) {
   }
 }
 
-// A team skill's kept versions (the team's team_retros: each Manager's retro and each of the person's edits), with
-// who last wrote it and Restore. A skill without versions (an ordinary one, an older core) shows none of this.
+// A versioned skill's kept versions (a team's team_retros: each Manager's retro and each of the person's edits; the
+// Concierge's concierge_retros, which has no team), with who last wrote it and Restore. A skill without versions (an
+// ordinary one, an older core) shows none of this.
 const versions = ref<SkillVersion[]>([]);
 const versionsFor = ref<string | null>(null);
 const showVersion = ref<number | null>(null);
@@ -172,7 +173,7 @@ async function loadVersions(s: Skill | null) {
   versions.value = [];
   showVersion.value = null;
   versionsFor.value = s ? key(s) : null;
-  if (!s || s.kind !== 'custom' || s.teamId === null) return;
+  if (!s || s.kind !== 'custom' || (s.teamId === null && s.name !== CONCIERGE_RETROS)) return;
   try {
     const list = await api.call(SKILLS_VERSIONS, { teamId: s.teamId, name: s.name });
     if (versionsFor.value === key(s)) versions.value = Array.isArray(list) ? list : [];
@@ -273,6 +274,9 @@ onMounted(load);
           <p v-if="selected.name === TEAM_RETROS && selected.teamId !== null" class="muted small" data-test="skill-lessons-note">
             The team's lessons: every run of team {{ selected.team }} gets this text in its prompt. The Manager rewrites it after each completed
             deliverable's retrospective, starting from the text here, so your edits are kept.</p>
+          <p v-if="selected.name === CONCIERGE_RETROS && selected.teamId === null" class="muted small" data-test="skill-concierge-lessons-note">
+            The Concierge's lessons: every turn of the Concierge gets this text in its prompt, for any team. It rewrites it after a
+            retrospective, starting from the text here, so your edits are kept.</p>
           <p v-if="lastWrite" class="muted small" data-test="skill-last-writer">Last written by {{ writerText(lastWrite) }}, {{ when(lastWrite.writtenAt) }} (version {{ lastWrite.version }}).</p>
           <!-- eslint-disable-next-line vue/no-v-html : markdown-it with html disabled (markdown.ts) -->
           <div class="body md" data-test="skill-view" @click="copyCodeFrom" v-html="bodyHtml"></div>
