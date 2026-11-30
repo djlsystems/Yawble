@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { captureMainOutput, diagnosticLog, processGoneLine, shellLogFile, shellStartLine } from '../../src/main/diagnostic-log';
+import { captureMainOutput, diagnosticLog, processGoneLine, shellLogFile, shellStartLine, surviveClosedOutput } from '../../src/main/diagnostic-log';
 
 // Temp folders and a fake console and process only: nothing here touches the app's own data or this process's handlers.
 let dir = '';
@@ -21,6 +21,17 @@ function fakeTarget() {
   };
   return { seen, proc, target };
 }
+
+describe("the app's own output", () => {
+  it('AWriteThatFailsBecauseNobodyReads_IsNotAnUncaughtError', () => {
+    const out = new EventEmitter();
+    const err = new EventEmitter();
+    expect(() => out.emit('error', new Error('EPIPE: broken pipe, write'))).toThrow('EPIPE');
+    surviveClosedOutput([out, err] as unknown as NodeJS.WriteStream[]);
+    expect(() => out.emit('error', new Error('EPIPE: broken pipe, write'))).not.toThrow();
+    expect(() => err.emit('error', new Error('EIO: i/o error, write'))).not.toThrow();
+  });
+});
 
 describe('the shell log file', () => {
   it('IsDataLogsShellDay_TheSameOnEveryOs_TheUtcDay', () => {
