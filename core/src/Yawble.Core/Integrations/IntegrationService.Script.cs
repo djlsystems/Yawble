@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Connections;
 using Yawble.Core.Ipc;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -267,9 +268,7 @@ public sealed partial class IntegrationService
     private (long Id, string Name) ScriptTeam(string team)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, name FROM teams WHERE name = $n COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("$n", team?.Trim() ?? "");
+        using var cmd = c.Command("SELECT id, name FROM teams WHERE name = $n COLLATE NOCASE;", ("$n", team?.Trim() ?? ""));
         using var r = cmd.ExecuteReader();
         return r.Read() ? (r.GetInt64(0), r.GetString(1)) : throw new ScriptApiRefusedException($"refused: no team named '{Clip(team ?? "", 60)}'");
     }

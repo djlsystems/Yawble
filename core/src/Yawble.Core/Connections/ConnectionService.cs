@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Credentials;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Connections;
 
@@ -115,7 +116,7 @@ public sealed class ConnectionService
             using var c = Open();
             using var tx = c.BeginTransaction();
             var now = _clock.GetUtcNow().ToString("O");
-            if (Scalar(c, tx, "SELECT id FROM connections WHERE name = $n AND id IS NOT $i;", ("$n", name), ("$i", id)) is not null)
+            if (c.Scalar(tx, "SELECT id FROM connections WHERE name = $n AND id IS NOT $i;", ("$n", name), ("$i", id)) is not null)
                 throw new ArgumentException($"a connection named '{name}' already exists");
 
             // Non-secret values are kept in the row; a secret field carries no value there.
@@ -137,28 +138,28 @@ public sealed class ConnectionService
             {
                 foreach (var f in fields.Where(f => f.Secret))
                     if (!newSecrets.ContainsKey(f.Key)) throw new ArgumentException($"'{f.Label}' is required");
-                Exec(c, tx, "INSERT INTO connections (name, store_key, kind, fields, status, created_at, updated_at) VALUES ($n, $k, $kind, $f, 'untested', $t, $t);",
+                c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, created_at, updated_at) VALUES ($n, $k, $kind, $f, 'untested', $t, $t);",
                     ("$n", name), ("$kind", kind ?? "secret"), ("$k", Guid.NewGuid().ToString("N")), ("$f", storedJson), ("$t", now));
-                id = Convert.ToInt64(Scalar(c, tx, "SELECT last_insert_rowid();"));
+                id = c.ScalarLong(tx, "SELECT last_insert_rowid();");
             }
             else
             {
-                var old = Scalar(c, tx, "SELECT fields FROM connections WHERE id = $i;", ("$i", id)) as string
+                var old = c.Scalar(tx, "SELECT fields FROM connections WHERE id = $i;", ("$i", id)) as string
                     ?? throw new ArgumentException("no such connection");
                 // A connection that could not be loaded is saved as a new one: every secret comes with its value again.
                 if (!_broken.Contains(id.Value)) oldSecretKeys = Fields(old).Where(f => f.Secret).Select(f => f.Key).ToList();
                 // A secret field added by an edit has nothing stored yet, so it must come with a value.
                 foreach (var f in fields.Where(f => f.Secret && !oldSecretKeys.Contains(f.Key)))
                     if (!newSecrets.ContainsKey(f.Key)) throw new ArgumentException($"'{f.Label}' is required");
-                Exec(c, tx, "UPDATE connections SET name = $n, fields = $f, kind = coalesce($kind, kind), updated_at = $t WHERE id = $i;",
+                c.Exec(tx, "UPDATE connections SET name = $n, fields = $f, kind = coalesce($kind, kind), updated_at = $t WHERE id = $i;",
                     ("$n", name), ("$f", storedJson), ("$kind", kind), ("$t", now), ("$i", id));
                 if (newSecrets.Count > 0 && !keepStatus)
-                    Exec(c, tx, "UPDATE connections SET status = 'untested', status_reason = NULL, tested_at = NULL WHERE id = $i;", ("$i", id));
+                    c.Exec(tx, "UPDATE connections SET status = 'untested', status_reason = NULL, tested_at = NULL WHERE id = $i;", ("$i", id));
             }
 
             // Store first, then commit: a store failure rolls the row back, so no row exists without its secrets.
             cid = id.Value;
-            var storeKey = (string)Scalar(c, tx, "SELECT store_key FROM connections WHERE id = $i;", ("$i", cid))!;
+            var storeKey = (string)c.Scalar(tx, "SELECT store_key FROM connections WHERE id = $i;", ("$i", cid))!;
             foreach (var (k, v) in newSecrets)
             {
                 _ledger?.Record(Key(storeKey, k)); // before the store write: a crash between leaves a record for nothing, never a secret without one
@@ -250,7 +251,7 @@ public sealed class ConnectionService
             using (var c = Open())
             using (var tx = c.BeginTransaction())
             {
-                Exec(c, tx, "DELETE FROM connections WHERE id = $i;", ("$i", id));
+                c.Exec(tx, "DELETE FROM connections WHERE id = $i;", ("$i", id));
                 tx.Commit();
             }
             List<ConnectionField> fields;
@@ -288,7 +289,7 @@ public sealed class ConnectionService
         using (var c = Open())
         {
             var now = _clock.GetUtcNow().ToString("O");
-            Exec(c, null, "UPDATE connections SET status = $s, status_reason = $r, tested_at = $t, updated_at = $t WHERE id = $i;",
+            c.Exec("UPDATE connections SET status = $s, status_reason = $r, tested_at = $t, updated_at = $t WHERE id = $i;",
                 ("$s", status), ("$r", reason is null ? null : SecretScrubber.Scrub(reason)), ("$t", now), ("$i", id));
         }
         Changed?.Invoke();
@@ -347,13 +348,9 @@ public sealed class ConnectionService
     private List<string> UsedBy(long id)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT name FROM apis WHERE connection_id = $i UNION ALL SELECT 'MCP: ' || name FROM mcp_servers WHERE connection_id = $i UNION ALL SELECT 'Email: ' || name FROM email_integrations WHERE connection_id = $i ORDER BY 1 COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("$i", id);
-        using var r = cmd.ExecuteReader();
-        var list = new List<string>();
-        while (r.Read()) list.Add(r.GetString(0));
-        return list;
+        return c.Query("SELECT name FROM apis WHERE connection_id = $i UNION ALL SELECT 'MCP: ' || name FROM mcp_servers WHERE connection_id = $i UNION ALL SELECT 'Email: ' || name FROM email_integrations WHERE connection_id = $i ORDER BY 1 COLLATE NOCASE;",
+            r => r.GetString(0),
+            ("$i", id));
     }
 
     /// <summary>
@@ -363,16 +360,12 @@ public sealed class ConnectionService
     public IReadOnlyList<ConnectionTaskUse> UsedByTasks(long id)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = """
+        return c.Query("""
             SELECT DISTINCT t.team_id, t.name FROM host_tasks t, json_each(t.env_from_connections) b
             WHERE CAST(json_extract(b.value, '$.connectionId') AS TEXT) = $i ORDER BY t.team_id, t.name;
-            """;
-        cmd.Parameters.AddWithValue("$i", id.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        using var r = cmd.ExecuteReader();
-        var list = new List<ConnectionTaskUse>();
-        while (r.Read()) list.Add(new ConnectionTaskUse(r.GetInt64(0), r.GetString(1)));
-        return list;
+            """,
+            r => new ConnectionTaskUse(r.GetInt64(0), r.GetString(1)),
+            ("$i", id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
     }
 
     private readonly record struct Row(long Id, string Name, string StoreKey, string Kind, string FieldsJson, string Status, string? StatusReason, string? TestedAt);
@@ -380,14 +373,13 @@ public sealed class ConnectionService
     private List<Row> Rows(long? id = null)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, name, store_key, kind, fields, status, status_reason, tested_at FROM connections WHERE ($i IS NULL OR id = $i) ORDER BY name COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("$i", (object?)id ?? DBNull.Value);
+        using var cmd = c.Command("SELECT id, name, store_key, kind, fields, status, status_reason, tested_at FROM connections WHERE ($i IS NULL OR id = $i) ORDER BY name COLLATE NOCASE;",
+            ("$i", id));
         using var r = cmd.ExecuteReader();
         var list = new List<Row>();
         while (r.Read())
             list.Add(new Row(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
-                r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7)));
+                r.StringOrNull(6), r.StringOrNull(7)));
         return list;
     }
 
@@ -404,24 +396,5 @@ public sealed class ConnectionService
     {
         var c = Storage.Db.Open(_cs);
         return c;
-    }
-
-    private static void Exec(SqliteConnection c, SqliteTransaction? tx, string sql, params (string, object?)[] args)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
-        cmd.ExecuteNonQuery();
-    }
-
-    private static object? Scalar(SqliteConnection c, SqliteTransaction? tx, string sql, params (string, object?)[] args)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
-        var o = cmd.ExecuteScalar();
-        return o is DBNull ? null : o;
     }
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Credentials;
 
@@ -131,9 +132,7 @@ public sealed class CredentialService
     private Setting? LoadSetting(string provider)
     {
         using var connection = Storage.Db.Open(_connectionString);
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT mode, issued_at FROM credential_settings WHERE provider = $p;";
-        cmd.Parameters.AddWithValue("$p", provider);
+        using var cmd = connection.Command("SELECT mode, issued_at FROM credential_settings WHERE provider = $p;", ("$p", provider));
         using var reader = cmd.ExecuteReader();
         if (!reader.Read()) return null;
         return new Setting(reader.GetString(0),
@@ -143,15 +142,13 @@ public sealed class CredentialService
     private void SaveSetting(string provider, string mode, DateTimeOffset? issuedAt)
     {
         using var connection = Storage.Db.Open(_connectionString);
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
+        connection.Exec("""
             INSERT INTO credential_settings (provider, mode, issued_at, updated_at) VALUES ($p, $m, $i, $u)
             ON CONFLICT(provider) DO UPDATE SET mode = excluded.mode, issued_at = excluded.issued_at, updated_at = excluded.updated_at;
-            """;
-        cmd.Parameters.AddWithValue("$p", provider);
-        cmd.Parameters.AddWithValue("$m", mode);
-        cmd.Parameters.AddWithValue("$i", (object?)issuedAt?.ToString("O", CultureInfo.InvariantCulture) ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$u", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
-        cmd.ExecuteNonQuery();
+            """,
+            ("$p", provider),
+            ("$m", mode),
+            ("$i", issuedAt?.ToString("O", CultureInfo.InvariantCulture)),
+            ("$u", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)));
     }
 }

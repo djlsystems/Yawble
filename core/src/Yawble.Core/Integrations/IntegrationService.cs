@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -800,7 +801,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         while (r.Read())
             list.Add(new AskRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt64(3), r.GetString(4),
                 JsonSerializer.Deserialize<List<string>>(r.GetString(5)) ?? [], r.GetString(6), r.GetInt64(7), r.GetInt64(8), r.GetString(9),
-                r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? null : r.GetString(11), r.IsDBNull(12) ? null : r.GetString(12), r.IsDBNull(13) ? null : r.GetString(13)));
+                r.StringOrNull(10), r.StringOrNull(11), r.StringOrNull(12), r.StringOrNull(13)));
         return list;
     }
 
@@ -892,19 +893,18 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private JsonNode Calls(int limit)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT at, integration, team, member, args, decision, rule, exit_code, duration_ms FROM integration_calls ORDER BY id DESC LIMIT $n;";
-        cmd.Parameters.AddWithValue("$n", Math.Clamp(limit, 1, 500));
+        using var cmd = c.Command("SELECT at, integration, team, member, args, decision, rule, exit_code, duration_ms FROM integration_calls ORDER BY id DESC LIMIT $n;",
+            ("$n", Math.Clamp(limit, 1, 500)));
         using var r = cmd.ExecuteReader();
         var list = new JsonArray();
         while (r.Read())
         {
             list.Add(new JsonObject
             {
-                ["at"] = r.GetString(0), ["integration"] = r.GetString(1), ["team"] = r.IsDBNull(2) ? null : r.GetString(2),
-                ["member"] = r.IsDBNull(3) ? null : r.GetString(3), ["args"] = r.GetString(4), ["decision"] = r.GetString(5),
-                ["rule"] = r.IsDBNull(6) ? null : r.GetString(6), ["exitCode"] = r.IsDBNull(7) ? null : r.GetInt64(7),
-                ["durationMs"] = r.IsDBNull(8) ? null : r.GetInt64(8),
+                ["at"] = r.GetString(0), ["integration"] = r.GetString(1), ["team"] = r.StringOrNull(2),
+                ["member"] = r.StringOrNull(3), ["args"] = r.GetString(4), ["decision"] = r.GetString(5),
+                ["rule"] = r.StringOrNull(6), ["exitCode"] = r.LongOrNull(7),
+                ["durationMs"] = r.LongOrNull(8),
             });
         }
         return list;
@@ -915,25 +915,13 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private IReadOnlyList<IntegrationRow> Rows()
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, kind, name, path, version, manifest, status, enabled_all FROM integrations ORDER BY name;";
-        using var r = cmd.ExecuteReader();
-        var list = new List<IntegrationRow>();
-        while (r.Read())
-            list.Add(new IntegrationRow(r.GetInt64(0), r.GetString(1), r.GetString(2), S(r, 3), S(r, 4), S(r, 5), S(r, 6), r.GetInt64(7) == 1));
-        return list;
+        return c.Query("SELECT id, kind, name, path, version, manifest, status, enabled_all FROM integrations ORDER BY name;", r => new IntegrationRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.StringOrNull(3), r.StringOrNull(4), r.StringOrNull(5), r.StringOrNull(6), r.GetInt64(7) == 1));
     }
 
     private IReadOnlyList<long> TeamsOf(long integrationId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT team_id FROM integration_teams WHERE integration_id = $i ORDER BY team_id;";
-        cmd.Parameters.AddWithValue("$i", integrationId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<long>();
-        while (r.Read()) list.Add(r.GetInt64(0));
-        return list;
+        return c.Query("SELECT team_id FROM integration_teams WHERE integration_id = $i ORDER BY team_id;", r => r.GetInt64(0), ("$i", integrationId));
     }
 
     public IReadOnlyList<IntegrationRow> EnabledFor(long teamId) =>
@@ -945,13 +933,9 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private IReadOnlyList<(CliRule Rule, long? TeamId)> Rules(long integrationId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, team_id, pattern, decision FROM integration_rules WHERE integration_id = $i ORDER BY id;";
-        cmd.Parameters.AddWithValue("$i", integrationId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<(CliRule, long?)>();
-        while (r.Read()) list.Add((new CliRule(r.GetString(2), r.GetString(3), "", r.GetInt64(0)), r.IsDBNull(1) ? null : r.GetInt64(1)));
-        return list;
+        return c.Query("SELECT id, team_id, pattern, decision FROM integration_rules WHERE integration_id = $i ORDER BY id;",
+            r => (new CliRule(r.GetString(2), r.GetString(3), "", r.GetInt64(0)), r.LongOrNull(1)),
+            ("$i", integrationId));
     }
 
     private long Ensure(string name)
@@ -1025,7 +1009,6 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     }
 
     private static string Clip(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
-    private static string? S(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
     private string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
     private static string Str(JsonObject? p, string n) => p?[n]?.GetValue<string>() ?? throw new RpcException("bad_params", $"'{n}' is required");
     private static string? OptStr(JsonObject? p, string n) => p?[n] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
@@ -1043,20 +1026,12 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private int Exec(SqliteConnection? within, SqliteTransaction? tx, string sql, params (string, object?)[] args)
     {
         using var own = within is null ? Open() : null;
-        var c = within ?? own!;
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) if (sql.Contains(n, StringComparison.Ordinal)) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
-        return cmd.ExecuteNonQuery();
+        return (within ?? own!).Exec(tx, sql, args);
     }
 
     private long Scalar(string sql, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (n, v) in args) if (sql.Contains(n, StringComparison.Ordinal)) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
-        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        return c.ScalarLong(sql, args);
     }
 }
