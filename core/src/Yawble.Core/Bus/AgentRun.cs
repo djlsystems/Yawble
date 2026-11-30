@@ -68,6 +68,9 @@ public sealed class RunContext
     internal bool HandedBack { get; set; }
     internal List<BlockedItem> Blocked { get; } = [];
 
+    /// <summary>Set when this run declared its deliverable complete: the deliverable's title and the declared text (the pull request's).</summary>
+    internal (string Title, string Delivered)? Declared { get; set; }
+
     /// <summary>The prompt text for the batch: a single item as is, several as numbered items.</summary>
     public string Prompt => BatchText.Render(Items);
 
