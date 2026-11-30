@@ -144,7 +144,7 @@ public sealed class RpcDispatcher(
             // yawble-companion (Companion/CompanionRpc.cs): pairings, approvals and revocations, the window on this computer only.
             _ when companion is not null && Companion.CompanionRpc.Handles(method) => companion.DispatchAsync(method, parameters, ct),
             // The Board: cards in four lanes and the backlog (Board/BoardService.cs). Before the screens: timeline.get is
-            // the Board's, though timeline. is a screen prefix (UiRpc.Prefixes, the shell's UI_METHOD_PREFIXES).
+            // the Board's, though timeline. is a screen prefix (UiRpc.Prefixes).
             _ when board is not null && Board.BoardService.Handles(method) => board.DispatchAsync(method, parameters, ct),
             _ when ui is not null && Ui.UiRpc.Handles(method) => ui.DispatchAsync(method, parameters, ct),
             // The Concierge: the person's chats with an agent that knows every team (Concierge/ConciergeService.cs).
