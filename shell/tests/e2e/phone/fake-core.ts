@@ -483,7 +483,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
 const tidy = { deleted: new Set<string>(), realigned: new Set<string>() };
 const TIDY_TEAM_SHA = '5bbb6ba450df8fe26f82';
 const TIDY_CLONE_SHA = 'e0f2a18c0ffee1234567';
-/** Shaped as the core's UiRpc.TidyPlanJson: repo, baseBranch, branches (commits on moved, own-work and origin-only rows;
+/** Shaped as the core's GitRoutes.TidyPlanJson: repo, baseBranch, branches (commits on moved, own-work and origin-only rows;
  * proof where the core gives one), and notes when the core could not read something. */
 function tidyPlan() {
   const moved = (name: string, member: string) => (tidy.realigned.has(member)
