@@ -8,7 +8,7 @@ using Yawble.Core.Transcripts;
 namespace Yawble.Core.Launch;
 
 /// <summary>
-/// The core's launcher, built on the credential, gateway and transcript pieces (Program.cs). The app folders follow
+/// The core's launcher, built on the credential, gateway and transcript pieces (Hosting/CoreServices.cs). The app folders follow
 /// the standard layout (RunLayout.Standard): &lt;app root&gt;/data is the core's --data-dir, the credentials file fallback is in
 /// &lt;app root&gt;/data/credentials, and the host Grok home is &lt;app root&gt;/grok-home. Every one of them is on each
 /// run's deny list. The install folder holds bin/ (yawble-bridge, yawble-grok-auth, yawble-guardcheck) and roles/: it is
