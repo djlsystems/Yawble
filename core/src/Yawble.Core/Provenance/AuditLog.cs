@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Provenance;
 
@@ -173,13 +174,7 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         _ => null,
     };
 
-    private static string? Scalar(SqliteConnection c, string sql, object id)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.Parameters.AddWithValue("$id", id);
-        return cmd.ExecuteScalar() is { } v and not DBNull ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;
-    }
+    private static string? Scalar(SqliteConnection c, string sql, object id) => c.ScalarString(sql, ("$id", id));
 
     private static string? Text(JsonObject p, string key) => p[key] is JsonValue v && v.ToString() is { Length: > 0 } s ? s : null;
 
@@ -247,16 +242,14 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         try
         {
             using var c = Storage.Db.OpenLog(connectionString);
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "INSERT INTO audit_log (at, via, user_name, client, method, target, outcome) VALUES ($at, $via, $user, $client, $method, $target, $outcome);";
-            cmd.Parameters.AddWithValue("$at", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
-            cmd.Parameters.AddWithValue("$via", actor.Via);
-            cmd.Parameters.AddWithValue("$user", (object?)actor.User ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$client", (object?)actor.Client ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$method", method);
-            cmd.Parameters.AddWithValue("$target", (object?)target ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$outcome", outcome.Length > 300 ? outcome[..300] : outcome);
-            cmd.ExecuteNonQuery();
+            c.Exec("INSERT INTO audit_log (at, via, user_name, client, method, target, outcome) VALUES ($at, $via, $user, $client, $method, $target, $outcome);",
+                ("$at", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)),
+                ("$via", actor.Via),
+                ("$user", actor.User),
+                ("$client", actor.Client),
+                ("$method", method),
+                ("$target", target),
+                ("$outcome", outcome.Length > 300 ? outcome[..300] : outcome));
         }
         catch (SqliteException)
         {
@@ -269,13 +262,11 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     public IReadOnlyList<Row> Recent(int limit = 100)
     {
         using var c = Storage.Db.OpenLog(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT at, via, user_name, method, target, outcome, client FROM audit_log ORDER BY id DESC LIMIT $n;";
-        cmd.Parameters.AddWithValue("$n", limit);
+        using var cmd = c.Command("SELECT at, via, user_name, method, target, outcome, client FROM audit_log ORDER BY id DESC LIMIT $n;", ("$n", limit));
         using var r = cmd.ExecuteReader();
         var rows = new List<Row>();
         while (r.Read())
-            rows.Add(new Row(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6)));
+            rows.Add(new Row(r.GetString(0), r.GetString(1), r.StringOrNull(2), r.GetString(3), r.StringOrNull(4), r.GetString(5), r.StringOrNull(6)));
         return rows;
     }
 }

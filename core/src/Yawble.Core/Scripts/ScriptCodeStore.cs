@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Concierge;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Scripts;
 
@@ -81,24 +82,18 @@ public sealed class ScriptCodeStore(string connectionString, TimeProvider? clock
     private List<string> Names(string sql, long teamId)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.Parameters.AddWithValue("$t", teamId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<string>();
-        while (r.Read()) list.Add(r.GetString(0));
-        return list;
+        return c.Query(sql, r => r.GetString(0), ("$t", teamId));
     }
 
-    private List<ScriptCodeMessage> Query(string sql, params (string, object)[] args)
+    private List<ScriptCodeMessage> Query(string sql, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = Command(c, sql, args);
+        using var cmd = c.Command(sql, args);
         using var r = cmd.ExecuteReader();
         var list = new List<ScriptCodeMessage>();
         while (r.Read())
         {
-            string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
+            string? Text(int i) => r.StringOrNull(i);
             list.Add(new ScriptCodeMessage(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), Text(5), Text(6), Text(7),
                 Text(8) is { } tools ? JsonSerializer.Deserialize<List<ConciergeToolUse>>(tools, Json) ?? [] : [],
                 Text(9) is { } changes ? JsonSerializer.Deserialize<ScriptChanges>(changes, Json) : null, Text(10), Text(11)));
@@ -106,25 +101,15 @@ public sealed class ScriptCodeStore(string connectionString, TimeProvider? clock
         return list;
     }
 
-    private void Execute(string sql, params (string, object)[] args)
+    private void Execute(string sql, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = Command(c, sql, args);
-        cmd.ExecuteNonQuery();
+        c.Exec(sql, args);
     }
 
-    private object? Scalar(string sql, params (string, object)[] args)
+    private object? Scalar(string sql, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = Command(c, sql, args);
-        return cmd.ExecuteScalar() is { } v and not DBNull ? v : null;
-    }
-
-    private static SqliteCommand Command(SqliteConnection c, string sql, (string, object)[] args)
-    {
-        var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
-        return cmd;
+        return c.Scalar(sql, args);
     }
 }

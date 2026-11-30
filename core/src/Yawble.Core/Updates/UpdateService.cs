@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Updates;
 
@@ -144,20 +145,13 @@ public sealed class UpdateService(
     public bool Auto()
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT value FROM app_meta WHERE key = @k;";
-        cmd.Parameters.AddWithValue("@k", AutoSetting);
-        return cmd.ExecuteScalar() is not string v || v != "false";
+        return c.Scalar("SELECT value FROM app_meta WHERE key = @k;", ("@k", AutoSetting)) is not string v || v != "false";
     }
 
     public void SetAuto(bool on)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "INSERT INTO app_meta (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = @v;";
-        cmd.Parameters.AddWithValue("@k", AutoSetting);
-        cmd.Parameters.AddWithValue("@v", on ? "true" : "false");
-        cmd.ExecuteNonQuery();
+        c.Exec("INSERT INTO app_meta (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = @v;", ("@k", AutoSetting), ("@v", on ? "true" : "false"));
     }
 
     // ------------------------------------------------------------------ check, download

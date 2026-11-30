@@ -5,6 +5,7 @@ using Yawble.Core.Agents;
 using Yawble.Core.Bus;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Policy;
+using Yawble.Core.Storage;
 using PolicyMember = Yawble.Core.Policy.MemberRef;
 
 namespace Yawble.Core.Launch;
@@ -191,20 +192,19 @@ public sealed class SqliteMemberDirectory(string connectionString, Agents.Profil
 
     public IReadOnlyList<PolicyMember> All() => Query("").Select(m => new PolicyMember(m.Team, m.Name)).ToList();
 
-    private List<LaunchMember> Query(string where, params (string, object)[] args)
+    private List<LaunchMember> Query(string where, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT m.id, t.name, m.name, m.cli, t.env, s.model, t.allow_localhost FROM members m JOIN teams t ON t.id = m.team_id LEFT JOIN member_settings s ON s.member_id = m.id {where} ORDER BY m.id;";
-        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        using var cmd = c.Command($"SELECT m.id, t.name, m.name, m.cli, t.env, s.model, t.allow_localhost FROM members m JOIN teams t ON t.id = m.team_id LEFT JOIN member_settings s ON s.member_id = m.id {where} ORDER BY m.id;",
+            args);
         using var r = cmd.ExecuteReader();
         var list = new List<LaunchMember>();
         while (r.Read())
         {
             // members.cli is a built-in's id or a custom agent's name: the custom one brings its argv changes and default model.
             var agent = Agents.Profiles.AgentResolvers.Resolve(_agents, r.GetString(3));
-            list.Add(new LaunchMember(r.GetInt64(0), r.GetString(1), r.GetString(2), agent.Cli, Teams.TeamEnvVault.Read(envVault, r.IsDBNull(4) ? null : r.GetString(4)).Values,
-                r.IsDBNull(5) ? null : r.GetString(5), agent.RecordedAgent, agent.Argv, agent.Custom ? agent.DefaultModel : null,
+            list.Add(new LaunchMember(r.GetInt64(0), r.GetString(1), r.GetString(2), agent.Cli, Teams.TeamEnvVault.Read(envVault, r.StringOrNull(4)).Values,
+                r.StringOrNull(5), agent.RecordedAgent, agent.Argv, agent.Custom ? agent.DefaultModel : null,
                 AllowLocalhost: !r.IsDBNull(6) && r.GetInt64(6) != 0));
         }
         return list;

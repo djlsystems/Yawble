@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Logs;
 
@@ -312,9 +313,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         else member = null;
         if (string.IsNullOrWhiteSpace(team)) return (null, null, null, null, null);
         long? teamId = null, memberId = null;
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id FROM teams WHERE name = @t COLLATE NOCASE;";
-        cmd.Parameters.AddWithValue("@t", team);
+        using var cmd = c.Command("SELECT id FROM teams WHERE name = @t COLLATE NOCASE;", ("@t", team));
         if (cmd.ExecuteScalar() is long t) teamId = t;
         if (name is not null && teamId is not null)
         {
@@ -440,10 +439,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     {
         var s = LogSources.Find(LogSources.Activity)!;
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT t.rid, t.at, t.source, t.member, t.event, t.details FROM {s.From} WHERE t.at >= @since AND t.source <> 'Model usage' ORDER BY t.at, t.rid LIMIT @limit;";
-        cmd.Parameters.AddWithValue("@since", since);
-        cmd.Parameters.AddWithValue("@limit", limit);
+        using var cmd = c.Command($"SELECT t.rid, t.at, t.source, t.member, t.event, t.details FROM {s.From} WHERE t.at >= @since AND t.source <> 'Model usage' ORDER BY t.at, t.rid LIMIT @limit;",
+            ("@since", since), ("@limit", limit));
         var list = new List<(string, LogTailEntry)>();
         using var r = cmd.ExecuteReader();
         while (r.Read())
@@ -500,10 +497,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         string? oldest = null, newest = null;
         foreach (var t in p.Tables)
         {
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = $"SELECT COUNT(*), MIN({t.TimeColumn}), MAX({t.TimeColumn}) {(t.FileColumn is null ? "" : $", COUNT({t.FileColumn})")} FROM {t.Table} WHERE {PruneWhere(t)};";
-            cmd.Parameters.AddWithValue("@cutoff", cutoff);
-            cmd.Parameters.AddWithValue("@quietSince", quietSince);
+            using var cmd = c.Command($"SELECT COUNT(*), MIN({t.TimeColumn}), MAX({t.TimeColumn}) {(t.FileColumn is null ? "" : $", COUNT({t.FileColumn})")} FROM {t.Table} WHERE {PruneWhere(t)};",
+                ("@cutoff", cutoff), ("@quietSince", quietSince));
             using var r = cmd.ExecuteReader();
             r.Read();
             count += r.GetInt64(0);
@@ -542,19 +537,13 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         {
             if (t.FileColumn is not null)
             {
-                using var files = c.CreateCommand();
-                files.Transaction = tx;
-                files.CommandText = $"SELECT {t.FileColumn} FROM {t.Table} WHERE {PruneWhere(t)} AND {t.FileColumn} IS NOT NULL;";
-                files.Parameters.AddWithValue("@cutoff", cutoff);
-                files.Parameters.AddWithValue("@quietSince", quietSince);
+                using var files = c.Command(tx, $"SELECT {t.FileColumn} FROM {t.Table} WHERE {PruneWhere(t)} AND {t.FileColumn} IS NOT NULL;",
+                    ("@cutoff", cutoff), ("@quietSince", quietSince));
                 using var r = files.ExecuteReader();
                 while (r.Read()) DeleteFile(r.GetString(0));
             }
-            using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = $"DELETE FROM {t.Table} WHERE rowid IN (SELECT rowid FROM {t.Table} WHERE {PruneWhere(t)} LIMIT {PruneChunk});";
-            cmd.Parameters.AddWithValue("@cutoff", cutoff);
-            cmd.Parameters.AddWithValue("@quietSince", quietSince);
+            using var cmd = c.Command(tx, $"DELETE FROM {t.Table} WHERE rowid IN (SELECT rowid FROM {t.Table} WHERE {PruneWhere(t)} LIMIT {PruneChunk});",
+                ("@cutoff", cutoff), ("@quietSince", quietSince));
             int n;
             do
             {
@@ -593,10 +582,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     private int RetentionDays(string source, int? defaultDays)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT value FROM app_meta WHERE key = @k;";
-        cmd.Parameters.AddWithValue("@k", RetentionPrefix + source);
-        return cmd.ExecuteScalar() is string v && int.TryParse(v, CultureInfo.InvariantCulture, out var days) ? days : defaultDays ?? 0;
+        var stored = c.Scalar("SELECT value FROM app_meta WHERE key = @k;", ("@k", RetentionPrefix + source));
+        return stored is string v && int.TryParse(v, CultureInfo.InvariantCulture, out var days) ? days : defaultDays ?? 0;
     }
 
     /// <summary>Keeps <paramref name="source"/> for <paramref name="days"/> days (0: forever; at least 1 otherwise).</summary>
@@ -606,11 +593,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         if (LogSources.Find(source) is { Prune: null } kept) throw new ArgumentException($"{kept.Title} is kept: {kept.KeptBecause}");
         if (days < 0 || days > 3650) throw new ArgumentException("days is 0 (keep forever) to 3650");
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "INSERT INTO app_meta (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = @v;";
-        cmd.Parameters.AddWithValue("@k", RetentionPrefix + source);
-        cmd.Parameters.AddWithValue("@v", days.ToString(CultureInfo.InvariantCulture));
-        cmd.ExecuteNonQuery();
+        c.Exec("INSERT INTO app_meta (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = @v;",
+            ("@k", RetentionPrefix + source), ("@v", days.ToString(CultureInfo.InvariantCulture)));
     }
 
     /// <summary>The cutoff for keeping <paramref name="days"/> days, as of now.</summary>
@@ -663,10 +647,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         using var tx = c.BeginTransaction();
         foreach (var ids in gone.Chunk(500))
         {
-            using var del = c.CreateCommand();
-            del.Transaction = tx;
-            del.CommandText = $"DELETE FROM transcripts WHERE run_id IN ({string.Join(", ", ids.Select(id => id.ToString(CultureInfo.InvariantCulture)))});";
-            del.ExecuteNonQuery();
+            c.Exec(tx, $"DELETE FROM transcripts WHERE run_id IN ({string.Join(", ", ids.Select(id => id.ToString(CultureInfo.InvariantCulture)))});");
         }
         tx.Commit();
         return gone.Count;

@@ -37,8 +37,8 @@ public static class DbCompaction
             // Its own connection, not pooled and with no memory map: closed when this returns.
             using var c = Db.OpenBare($"Data Source={dbPath};Pooling=False");
             Exec(c, "PRAGMA busy_timeout=5000;");
-            var pages = Scalar(c, "PRAGMA page_count;");
-            var free = Scalar(c, "PRAGMA freelist_count;");
+            var pages = c.ScalarLong("PRAGMA page_count;");
+            var free = c.ScalarLong("PRAGMA freelist_count;");
             if (pages <= 0 || free <= pages * freeShare) return false;
             if (!backupIsRecent())
             {
@@ -65,12 +65,5 @@ public static class DbCompaction
         cmd.CommandTimeout = 600; // a rewrite of a large file takes longer than the default 30 seconds
         cmd.CommandText = sql;
         cmd.ExecuteNonQuery();
-    }
-
-    private static long Scalar(SqliteConnection c, string sql)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        return Convert.ToInt64(cmd.ExecuteScalar());
     }
 }

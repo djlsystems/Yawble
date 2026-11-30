@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Sandboxing;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Policy;
 
@@ -69,10 +70,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
 
     private static GlobalPolicy ReadGlobal(SqliteConnection c, SqliteTransaction? tx)
     {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT policy_json FROM policy_global WHERE id = 1;";
-        return cmd.ExecuteScalar() is string json ? GlobalPolicy.Parse(json) : GlobalPolicy.Default;
+        return c.Scalar(tx, "SELECT policy_json FROM policy_global WHERE id = 1;") is string json ? GlobalPolicy.Parse(json) : GlobalPolicy.Default;
     }
 
     /// <summary>Saves the global policy. <paramref name="sample"/> is a representative member run for the sandbox dry run.</summary>
@@ -87,14 +85,11 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         }
         if (errors.Count > 0) throw new PolicyException(errors);
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = """
+        c.Exec("""
             INSERT INTO policy_global (id, policy_json, updated_at) VALUES (1, $j, $t)
             ON CONFLICT (id) DO UPDATE SET policy_json = excluded.policy_json, updated_at = excluded.updated_at;
-            """;
-        cmd.Parameters.AddWithValue("$j", policy.ToJson().ToJsonString());
-        cmd.Parameters.AddWithValue("$t", Now());
-        cmd.ExecuteNonQuery();
+            """,
+            ("$j", policy.ToJson().ToJsonString()), ("$t", Now()));
     }
 
     public MemberPolicy GetMember(long memberId)
@@ -105,15 +100,12 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
 
     private static MemberPolicy ReadMember(SqliteConnection c, SqliteTransaction? tx, long memberId)
     {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT override_json, loosen_json, loosen_summary, loosen_approved_at FROM member_policy WHERE member_id = $m;";
-        cmd.Parameters.AddWithValue("$m", memberId);
+        using var cmd = c.Command(tx, "SELECT override_json, loosen_json, loosen_summary, loosen_approved_at FROM member_policy WHERE member_id = $m;", ("$m", memberId));
         using var r = cmd.ExecuteReader();
         if (!r.Read()) return new MemberPolicy(PolicyPatch.Empty, PolicyPatch.Empty, [], null);
         return new MemberPolicy(
-            PolicyPatch.Parse(r.IsDBNull(0) ? null : r.GetString(0), PatchKind.Override),
-            PolicyPatch.Parse(r.IsDBNull(1) ? null : r.GetString(1), PatchKind.Loosen),
+            PolicyPatch.Parse(r.StringOrNull(0), PatchKind.Override),
+            PolicyPatch.Parse(r.StringOrNull(1), PatchKind.Loosen),
             r.IsDBNull(2) ? [] : r.GetString(2).Split('\n', StringSplitOptions.RemoveEmptyEntries),
             r.IsDBNull(3) ? null : DateTimeOffset.Parse(r.GetString(3), System.Globalization.CultureInfo.InvariantCulture));
     }
@@ -195,14 +187,9 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
 
     private static List<TeamHost> ReadTeamHosts(SqliteConnection c, SqliteTransaction? tx, long teamId)
     {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT host, added_by, added_via, added_at FROM team_network_allows WHERE team_id = $t ORDER BY added_at, host;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<TeamHost>();
-        while (r.Read()) list.Add(new TeamHost(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3)));
-        return list;
+        return c.Query(tx, "SELECT host, added_by, added_via, added_at FROM team_network_allows WHERE team_id = $t ORDER BY added_at, host;",
+            r => new TeamHost(r.GetString(0), r.GetString(1), r.StringOrNull(2), r.GetString(3)),
+            ("$t", teamId));
     }
 
     /// <summary>The team's current members' ids (the checks of a team host run against each one's layout).</summary>
@@ -214,27 +201,16 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
 
     private static List<long> ReadTeamMemberIds(SqliteConnection c, SqliteTransaction? tx, long teamId)
     {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT id FROM members WHERE team_id = $t ORDER BY id;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<long>();
-        while (r.Read()) list.Add(r.GetInt64(0));
-        return list;
+        return c.Query(tx, "SELECT id FROM members WHERE team_id = $t ORDER BY id;", r => r.GetInt64(0), ("$t", teamId));
     }
 
     /// <summary>The hosts of the member's own team's list (never another team's); empty for a member that is gone.</summary>
     public IReadOnlyList<string> TeamHostsOfMember(long memberId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT a.host FROM team_network_allows a JOIN members m ON m.team_id = a.team_id WHERE m.id = $m ORDER BY a.added_at, a.host;";
-        cmd.Parameters.AddWithValue("$m", memberId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<string>();
-        while (r.Read()) list.Add(r.GetString(0));
-        return list;
+        return c.Query("SELECT a.host FROM team_network_allows a JOIN members m ON m.team_id = a.team_id WHERE m.id = $m ORDER BY a.added_at, a.host;",
+            r => r.GetString(0),
+            ("$m", memberId));
     }
 
     /// <summary>
@@ -279,15 +255,8 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
                     throw new PolicyException(["the team's policy kept changing while the host was checked; nothing was written, try again"]);
                 continue; // checked against an older state: check again on the new one
             }
-            using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = "INSERT INTO team_network_allows (team_id, host, added_by, added_via, added_at) VALUES ($t, $h, $by, $via, $at) ON CONFLICT (team_id, host) DO NOTHING;";
-            cmd.Parameters.AddWithValue("$t", teamId);
-            cmd.Parameters.AddWithValue("$h", host);
-            cmd.Parameters.AddWithValue("$by", addedBy);
-            cmd.Parameters.AddWithValue("$via", (object?)addedVia ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$at", Now());
-            var added = cmd.ExecuteNonQuery() > 0;
+            var added = c.Exec(tx, "INSERT INTO team_network_allows (team_id, host, added_by, added_via, added_at) VALUES ($t, $h, $by, $via, $at) ON CONFLICT (team_id, host) DO NOTHING;",
+                ("$t", teamId), ("$h", host), ("$by", addedBy), ("$via", addedVia), ("$at", Now())) > 0;
             tx.Commit();
             return added;
         }
@@ -323,12 +292,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         stored.Append(string.Join('\n', hosts)).Append('\0');
         var folders = ReadTeamFolders(c, tx, teamId);
         stored.Append(string.Join('\n', folders.Select(f => f.Access + ' ' + f.Path))).Append('\0');
-        using (var cmd = c.CreateCommand())
-        {
-            cmd.Transaction = tx;
-            cmd.CommandText = "SELECT policy_json FROM policy_global WHERE id = 1;";
-            stored.Append(cmd.ExecuteScalar() as string).Append('\0');
-        }
+        stored.Append(c.Scalar(tx, "SELECT policy_json FROM policy_global WHERE id = 1;") as string).Append('\0');
         var global = ReadGlobal(c, tx);
         var list = new List<MemberPolicy>();
         foreach (var id in memberIds)
@@ -367,11 +331,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
     public bool RemoveTeamHost(long teamId, string host)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "DELETE FROM team_network_allows WHERE team_id = $t AND host = $h;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        cmd.Parameters.AddWithValue("$h", host.Trim().ToLowerInvariant());
-        return cmd.ExecuteNonQuery() > 0;
+        return c.Exec("DELETE FROM team_network_allows WHERE team_id = $t AND host = $h;", ("$t", teamId), ("$h", host.Trim().ToLowerInvariant())) > 0;
     }
 
     // ---------------------------------------------------------------- the team's folder list (0064)
@@ -385,27 +345,18 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
 
     private static List<TeamFolder> ReadTeamFolders(SqliteConnection c, SqliteTransaction? tx, long teamId)
     {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT path, access, added_by, added_via, added_at FROM team_folders WHERE team_id = $t ORDER BY added_at, path;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<TeamFolder>();
-        while (r.Read()) list.Add(new TeamFolder(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetString(4)));
-        return list;
+        return c.Query(tx, "SELECT path, access, added_by, added_via, added_at FROM team_folders WHERE team_id = $t ORDER BY added_at, path;",
+            r => new TeamFolder(r.GetString(0), r.GetString(1), r.GetString(2), r.StringOrNull(3), r.GetString(4)),
+            ("$t", teamId));
     }
 
     /// <summary>The folders of the member's own team's list (never another team's); empty for a member that is gone.</summary>
     public IReadOnlyList<TeamFolderGrant> TeamFoldersOfMember(long memberId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT f.path, f.access FROM team_folders f JOIN members m ON m.team_id = f.team_id WHERE m.id = $m ORDER BY f.added_at, f.path;";
-        cmd.Parameters.AddWithValue("$m", memberId);
-        using var r = cmd.ExecuteReader();
-        var list = new List<TeamFolderGrant>();
-        while (r.Read()) list.Add(new TeamFolderGrant(r.GetString(0), r.GetString(1) == Integrations.FolderAccess.ReadWrite));
-        return list;
+        return c.Query("SELECT f.path, f.access FROM team_folders f JOIN members m ON m.team_id = f.team_id WHERE m.id = $m ORDER BY f.added_at, f.path;",
+            r => new TeamFolderGrant(r.GetString(0), r.GetString(1) == Integrations.FolderAccess.ReadWrite),
+            ("$m", memberId));
     }
 
     /// <summary>
@@ -451,19 +402,11 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
                     throw new PolicyException(["the team's policy kept changing while the folder was checked; nothing was written, try again"]);
                 continue; // checked against an older state: check again on the new one
             }
-            using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = """
+            c.Exec(tx, """
                 INSERT INTO team_folders (team_id, path, access, added_by, added_via, added_at) VALUES ($t, $p, $a, $by, $via, $at)
                 ON CONFLICT (team_id, path) DO UPDATE SET access = excluded.access, added_by = excluded.added_by, added_via = excluded.added_via, added_at = excluded.added_at;
-                """;
-            cmd.Parameters.AddWithValue("$t", teamId);
-            cmd.Parameters.AddWithValue("$p", stored);
-            cmd.Parameters.AddWithValue("$a", access);
-            cmd.Parameters.AddWithValue("$by", addedBy);
-            cmd.Parameters.AddWithValue("$via", (object?)addedVia ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$at", Now());
-            cmd.ExecuteNonQuery();
+                """,
+                ("$t", teamId), ("$p", stored), ("$a", access), ("$by", addedBy), ("$via", addedVia), ("$at", Now()));
             tx.Commit();
             return stored;
         }
@@ -475,10 +418,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         using var c = Open();
         foreach (var id in memberIds)
         {
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT name FROM members WHERE id = $m;";
-            cmd.Parameters.AddWithValue("$m", id);
-            names[id] = cmd.ExecuteScalar() as string ?? $"member {id}";
+            names[id] = c.Scalar("SELECT name FROM members WHERE id = $m;", ("$m", id)) as string ?? $"member {id}";
         }
         return names;
     }
@@ -531,11 +471,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
     public bool RemoveTeamFolder(long teamId, string path)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "DELETE FROM team_folders WHERE team_id = $t AND path = $p;";
-        cmd.Parameters.AddWithValue("$t", teamId);
-        cmd.Parameters.AddWithValue("$p", path.Trim());
-        return cmd.ExecuteNonQuery() > 0;
+        return c.Exec("DELETE FROM team_folders WHERE team_id = $t AND path = $p;", ("$t", teamId), ("$p", path.Trim())) > 0;
     }
 
     /// <summary>
@@ -567,13 +503,11 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
     private void Upsert(long memberId, string set, params (string Name, object Value)[] values)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = $"""
+        using var cmd = c.Command($"""
             INSERT INTO member_policy (member_id, updated_at) VALUES ($m, $t) ON CONFLICT (member_id) DO NOTHING;
             UPDATE member_policy SET {set}, updated_at = $t WHERE member_id = $m;
-            """;
-        cmd.Parameters.AddWithValue("$m", memberId);
-        cmd.Parameters.AddWithValue("$t", Now());
+            """,
+            ("$m", memberId), ("$t", Now()));
         foreach (var (name, value) in values) cmd.Parameters.AddWithValue(name, value);
         cmd.ExecuteNonQuery();
     }
