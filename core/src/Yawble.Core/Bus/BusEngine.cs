@@ -121,6 +121,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld);
         _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
             (key, member) => new RunContext(this, key, member, []), GateIsHeld);
+        _triggers = new TriggerSweep(_store, Publish, Signal, IsBusy, Log, _options.Repos, () => ScriptMembers, GateIsHeld);
         _hiring = new HiringRules(_store, CheckCli, () => NameRandom);
         _reads = new BusReadModel(_options, () => Board, memberId => _statusLines.GetValueOrDefault(memberId));
         Screens = new BusScreens(this, _reads, new DeliverablesPageReader(_options, () => Board));
@@ -625,7 +626,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// </summary>
     private void Pass()
     {
-        SweepTriggersIfDue();
+        _triggers.SweepTriggersIfDue();
         _expiry.SweepExpiryIfDue(); // warn about, and expire, open deliverables nobody works
         Pump();
         if (OfferIdleReminders()) Pump();
