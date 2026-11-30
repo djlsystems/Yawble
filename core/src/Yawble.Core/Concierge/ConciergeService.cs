@@ -99,27 +99,29 @@ public sealed class ConciergeService
     /// <summary>The conversation's sandbox member: its own folder under the "_concierge" team.</summary>
     public static string MemberOf(string conversationId) => "c-" + conversationId[..Math.Min(12, conversationId.Length)];
 
-    public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct) => method switch
+    public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct) => HandleAsync(method, p, ct);
+
+    private async Task<JsonNode?> HandleAsync(string method, RpcArgs p, CancellationToken ct) => method switch
     {
         "concierge.list" => new JsonArray(await Task.WhenAll(_store.List().Select(c => SummaryAsync(c, ct)))),
         "concierge.get" => await GetAsync(Id(p), ct),
         "concierge.send" => await SendAsync(p, ct),
         "concierge.stop" => new JsonObject { ["stopped"] = Stop(Id(p)) },
-        "concierge.rename" => await RenameAsync(Id(p), Str(p, "title"), ct),
+        "concierge.rename" => await RenameAsync(Id(p), p.Filled("title"), ct),
         "concierge.delete" => new JsonObject { ["deleted"] = Delete(Id(p)) },
         "concierge.setTeam" => await SetTeamAsync(Id(p), TeamId(p), ct),
         "concierge.read" => Read(Id(p)),
         "concierge.unwatch" => new JsonObject { ["stopped"] = EndWatch(Id(p), WatchId(p)) },
-        "concierge.setWatch" => SetWatch(Id(p), WatchId(p), p?["followUp"] is JsonValue f && f.TryGetValue<bool>(out var b) && b),
+        "concierge.setWatch" => SetWatch(Id(p), WatchId(p), p.Flag("followUp")),
         // Settings > Concierge: the default agent for new conversations (null = the first available on this computer).
         "concierge.defaults" => new JsonObject { ["defaultAgent"] = await _bus.ConciergeDefaultAgentAsync(ct) },
         "concierge.setDefaults" => new JsonObject { ["defaultAgent"] = await SetDefaultAgentAsync(p, ct) },
         _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
     };
 
-    private async Task<string?> SetDefaultAgentAsync(JsonObject? p, CancellationToken ct)
+    private async Task<string?> SetDefaultAgentAsync(RpcArgs p, CancellationToken ct)
     {
-        var agent = p?["defaultAgent"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var agent = p.OptStr("defaultAgent");
         if (!string.IsNullOrWhiteSpace(agent) && AgentResolver.Canonical(agent) is null)
             throw new RpcException("bad_cli", $"no agent named '{agent}'");
         try { return await _bus.SetConciergeDefaultAgentAsync(agent is null ? null : AgentResolver.Canonical(agent) ?? agent, ct); }
@@ -251,23 +253,23 @@ public sealed class ConciergeService
 
     // ---------------------------------------------------------------- a turn
 
-    private async Task<JsonNode?> SendAsync(JsonObject? p, CancellationToken ct)
+    private async Task<JsonNode?> SendAsync(RpcArgs p, CancellationToken ct)
     {
-        var images = Ui.Attachments.Read(p);
-        var text = (OptStr(p, "text") ?? "").Trim();
+        var images = Ui.Attachments.Read(p.Object);
+        var text = (p.OptFilled("text") ?? "").Trim();
         if (text.Length == 0 && images.Count > 0) text = images.Count == 1 ? "Look at this image." : "Look at these images.";
         if (text.Length == 0) throw new RpcException("empty", "write a message");
-        var cli = OptStr(p, "cli");
+        var cli = p.OptFilled("cli");
         if (cli is not null)
         {
             cli = AgentResolver.Canonical(cli) ?? throw new RpcException("bad_params", $"no agent named '{cli}'");
         }
-        var id = OptStr(p, "id");
+        var id = p.OptFilled("id");
         ConversationRow conversation;
         if (id is null)
         {
             id = Guid.NewGuid().ToString("N");
-            conversation = _store.Create(id, ConciergePrompt.Title(text), cli ?? await DefaultAgentAsync(ct), p?.ContainsKey("teamId") == true ? TeamId(p) : null);
+            conversation = _store.Create(id, ConciergePrompt.Title(text), cli ?? await DefaultAgentAsync(ct), p.Object?.ContainsKey("teamId") == true ? TeamId(p) : null);
             // Its first agent, as a new member's is (from nothing).
             _bus.AgentChanges?.RecordSubjectChange(Agents.Profiles.AgentChangeLog.KindConciergeAgent, Agents.Profiles.AgentChangeLog.ConciergeSubject(id),
                 new Agents.Profiles.AgentSetting("", ""), new Agents.Profiles.AgentSetting(conversation.Cli, ""), Agents.Profiles.AgentChangeLog.HowSettings);
@@ -284,7 +286,7 @@ public sealed class ConciergeService
                     new Agents.Profiles.AgentSetting(conversation.Cli, ""), new Agents.Profiles.AgentSetting(cli, ""),
                     Provenance.Actor.Current?.Via == Provenance.Actor.Concierge ? Agents.Profiles.AgentChangeLog.HowConciergeTool : Agents.Profiles.AgentChangeLog.HowSettings);
             }
-            if (p?.ContainsKey("teamId") == true) _store.SetTeam(id, TeamId(p));
+            if (p.Object?.ContainsKey("teamId") == true) _store.SetTeam(id, TeamId(p));
             conversation = _store.Get(id)!;
         }
         if (images.Count > 0)
@@ -454,8 +456,8 @@ public sealed class ConciergeService
         return WatchJson(_store.Watch(watchId)!);
     }
 
-    private static long WatchId(JsonObject? p) =>
-        p?["watchId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : throw new RpcException("bad_params", "watchId is required");
+    private static long WatchId(RpcArgs p) =>
+        p["watchId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : throw new RpcException("bad_params", "watchId is required");
 
     private async Task RunTurnAsync(Turn turn, string prompt, ConciergeTools tools)
     {
@@ -559,14 +561,8 @@ public sealed class ConciergeService
         return _store.Delete(id);
     }
 
-    private static string Id(JsonObject? p) => Str(p, "id");
+    private static string Id(RpcArgs p) => p.Filled("id");
 
-    private static long? TeamId(JsonObject? p) =>
-        p?["teamId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
-
-    private static string Str(JsonObject? p, string name) =>
-        OptStr(p, name) ?? throw new RpcException("bad_params", $"{name} is required");
-
-    private static string? OptStr(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
+    private static long? TeamId(RpcArgs p) =>
+        p["teamId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
 }
