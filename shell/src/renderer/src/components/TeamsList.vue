@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi, TeamSummary } from '../../../shared/api';
-import { errorText } from '../api';
+import { callByName, errorText } from '../api';
+import type { CoreMethod } from '../../../shared/methods';
 import { useBusy } from '../busy';
 import { memberCounts, teamState } from '../teamState';
 import { availableWidth, renderedWidth, tileSize } from '../teamTileSize';
@@ -30,11 +31,11 @@ const confirmDelete = ref<number | null>(null);
 const showArchived = ref(false);
 const failure = ref<string | null>(null);
 
-function teamAction(method: string, teamId: number, params: Record<string, unknown> = {}) {
+function teamAction(method: CoreMethod, teamId: number, params: Record<string, unknown> = {}) {
   return cards.run('card', async () => {
     failure.value = null;
     try {
-      await props.api.call(method, { teamId, ...params });
+      await callByName(props.api, method, { teamId, ...params });
       confirmDelete.value = null;
     } catch (e) { failure.value = errorText(e); }
     await props.refresh();

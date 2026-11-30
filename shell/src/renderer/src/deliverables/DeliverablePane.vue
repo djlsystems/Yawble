@@ -40,7 +40,7 @@ const backlog = computed(() => detail.value?.backlog ?? true);
 async function load() {
   const id = props.row.id;
   try {
-    const d = await props.api.call<DeliverableDetail>(DELIVERABLES_GET, { deliverable: id });
+    const d = await props.api.call(DELIVERABLES_GET, { deliverable: id });
     if (id !== props.row.id) return;
     detail.value = d;
     error.value = null;
@@ -78,7 +78,7 @@ const canNudge = computed(() => w.value.state === 'open' && !w.value.working && 
 const canStop = computed(() => w.value.state === 'open' && (w.value.working || w.value.members.some((m) => m.state === 'running' || m.state === 'lease')));
 const canExtend = computed(() => w.value.state === 'open' && !!w.value.expiresAt);
 const canClose = computed(() => w.value.state === 'open');
-interface Action { id: 'nudge' | 'extend' | 'stop' | 'close'; method: string; ask: string; ok: string; danger?: boolean; doing: string }
+interface Action { id: 'nudge' | 'extend' | 'stop' | 'close'; method: 'bus.nudgeDeliverable' | typeof DELIVERABLE_EXTEND | 'bus.stopDeliverable' | 'bus.closeDeliverable'; ask: string; ok: string; danger?: boolean; doing: string }
 const Actions: Record<Action['id'], Action> = {
   nudge: { id: 'nudge', method: 'bus.nudgeDeliverable', ask: 'Nudge #{id}? Its Manager is told to pick it up.', ok: 'Nudge', doing: 'Nudging…' },
   extend: { id: 'extend', method: DELIVERABLE_EXTEND, ask: 'Extend #{id}? Its expiry clock starts again.', ok: 'Extend', doing: 'Extending…' },

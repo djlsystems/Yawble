@@ -29,7 +29,7 @@ async function load() {
   try {
     do {
       again = false;
-      try { checks.value = (await props.api.call<{ checks: DoctorCheck[] }>('ops.doctor', {})).checks; error.value = null; emit('changed'); }
+      try { checks.value = (await props.api.call('ops.doctor', {})).checks; error.value = null; emit('changed'); }
       catch (e) { error.value = errorText(e); }
     } while (again);
   } finally { running.value = false; }
@@ -45,13 +45,13 @@ async function fix(f: DoctorFix) {
   try {
     if (f.confirm) {
       // Ask first: without confirm the doctor only says what it would do, and to what.
-      const r = await props.api.call<FixAnswer>('ops.doctorFix', { fix: f.id });
+      const r = await (props.api.call('ops.doctorFix', { fix: f.id }) as Promise<FixAnswer>);
       if (r.needsConfirm) { asking.value = { fix: f, question: r.message, targets: r.targets ?? [], changed: false }; return; }
       message.value = r.message;
       await load();
       return;
     }
-    const r = await props.api.call<FixAnswer>('ops.doctorFix', { fix: f.id, confirm: undefined });
+    const r = await (props.api.call('ops.doctorFix', { fix: f.id, confirm: undefined }) as Promise<FixAnswer>);
     message.value = r.message;
     await load();
   } catch (e) { error.value = errorText(e); } finally { fixing.value = null; }
@@ -64,7 +64,7 @@ async function yes() {
   error.value = null;
   fixing.value = 'confirm';
   try {
-    const r = await props.api.call<FixAnswer>('ops.doctorFix', { fix: a.fix.id, confirm: true, expect: a.targets });
+    const r = await (props.api.call('ops.doctorFix', { fix: a.fix.id, confirm: true, expect: a.targets }) as Promise<FixAnswer>);
     // Cancel stays usable while the yes runs: then the answer is shown as a message, the confirmation stays closed.
     const stillAsking = asking.value === a;
     if (r.changed || r.needsConfirm) {

@@ -109,7 +109,7 @@ describe('terminal links', () => {
     const api: YawbleApi = {
       getInfo: async () => { throw new Error('no'); },
       getAvailableBackends: async () => [],
-      call: async (method: string) => (method === 'terminal.attach' ? { replay: '', end: 0, session: null } : {}) as any,
+      call: (async (method: string) => (method === 'terminal.attach' ? { replay: '', end: 0, session: null } : {})) as YawbleApi['call'],
       onEvent: () => () => {},
       openTerminal: async () => {},
       pickFolder: async () => null,

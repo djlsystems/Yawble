@@ -155,7 +155,7 @@ describe('terminals', () => {
       remote: true,
       getInfo: async () => ({}) as CoreInfo,
       getAvailableBackends: async () => [],
-      call: async (method: string) => { calls.push(method); return (method === 'terminal.attach' ? { replay: '', end: 0, session } : {}) as any; },
+      call: (async (method: string) => { calls.push(method); return method === 'terminal.attach' ? { replay: '', end: 0, session } : {}; }) as YawbleApi['call'],
       onEvent: () => () => {},
       openTerminal: async () => {},
       pickFolder: async () => null,

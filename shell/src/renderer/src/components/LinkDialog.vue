@@ -2,9 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { LinkStatus, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
+import type { CoreArgs } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+
+/** The Cloud Link's methods: each answers the link's state. */
+type LinkMethod = 'link.status' | 'link.pair' | 'link.cancel' | 'link.confirm' | 'link.forget' | 'link.setShowCode' | 'link.setAllowHostTerminals';
 
 // The Cloud Link (optional): attach this computer to yawble.ai (or another cloud site the person chooses) so they can
 // see and drive it from a browser elsewhere. The app works the same without it. Pairing: the app gets a code from the
@@ -43,13 +47,13 @@ function set(s: LinkStatus) {
   emit('changed', s);
 }
 
-async function run(method: string, params?: Record<string, unknown>): Promise<LinkStatus | null> {
+async function run<M extends LinkMethod>(method: M, ...params: CoreArgs<M>): Promise<LinkStatus | null> {
   if (busy.value) return null;
   error.value = null;
   busy.value = true;
   doing.value = method;
   try {
-    const s = await api.call<LinkStatus>(method, params);
+    const s: LinkStatus = await api.call<LinkMethod>(method, ...params);
     set(s);
     return s;
   } catch (e) {

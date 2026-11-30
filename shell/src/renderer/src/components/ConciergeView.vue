@@ -84,7 +84,7 @@ async function load() {
   if (conversation.value && conversation.value.id !== props.conversationId) { conversation.value = null; turn.value = null; }
   const id = props.conversationId;
   try {
-    const c = await api.call<Conversation>('concierge.get', { id });
+    const c = await api.call('concierge.get', { id });
     if (id !== props.conversationId) return; // the person opened another chat meanwhile
     conversation.value = c;
     pending.value = null;
@@ -112,7 +112,7 @@ async function send(text: string, images: { name: string; base64: string }[] = [
   turn.value = { conversationId: props.conversationId ?? '', state: 'running', text: '', tools: [], error: null };
   await scrollDown();
   try {
-    const r = await api.call<{ id: string }>('concierge.send', {
+    const r = await api.call('concierge.send', {
       id: props.conversationId, text, cli: cli.value, teamId: teamId.value, ...(images.length ? { images } : {}),
     });
     if (!props.conversationId) emit('opened', r.id);
@@ -154,7 +154,7 @@ function onUpdate(e: ConciergeUpdateEvent) {
 async function refreshWatches() {
   if (!props.conversationId || !conversation.value) return;
   try {
-    const c = await api.call<Conversation>('concierge.get', { id: props.conversationId });
+    const c = await api.call('concierge.get', { id: props.conversationId });
     if (conversation.value) conversation.value.watches = c.watches;
   } catch { /* keep what is shown */ }
 }
@@ -171,7 +171,7 @@ async function doUnwatch(w: ConciergeWatch) {
 const toggleReview = (w: ConciergeWatch) => work.run(`watch-${w.id}`, () => doToggleReview(w), 'review');
 async function doToggleReview(w: ConciergeWatch) {
   try {
-    const updated = await api.call<ConciergeWatch>('concierge.setWatch', { id: props.conversationId, watchId: w.id, followUp: !w.followUp });
+    const updated = await api.call('concierge.setWatch', { id: props.conversationId, watchId: w.id, followUp: !w.followUp });
     w.followUp = updated.followUp;
   } catch (e) { error.value = errorText(e); }
 }

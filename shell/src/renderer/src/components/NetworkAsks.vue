@@ -32,7 +32,7 @@ async function load() {
   try {
     do {
       again = false;
-      try { asks.value = await props.api.call<NetworkAsk[]>('network.asks', {}); ok = true; }
+      try { asks.value = await props.api.call('network.asks', {}); ok = true; }
       catch { asks.value = []; ok = false; } // an older core, or a remote view that may not read them: nothing to show
     } while (again);
   } finally { loading = false; }

@@ -41,7 +41,7 @@ const replaced = computed(() => new Set(skills.value.filter((s) => s.kind === 'c
 async function load() {
   error.value = null;
   try {
-    skills.value = await api.call<Skill[]>('skills.list');
+    skills.value = await api.call('skills.list');
     if (selected.value) selected.value = skills.value.find((s) => key(s) === key(selected.value!)) ?? null;
     followLink();
   } catch (e) {
@@ -135,7 +135,7 @@ const save = () => work.run('save', doSave);
 async function doSave() {
   error.value = null;
   try {
-    const s = await api.call<Skill>('skills.save', { ...form, name: form.name.trim(), description: form.description.trim() });
+    const s = await api.call('skills.save', { ...form, name: form.name.trim(), description: form.description.trim() });
     await load();
     selected.value = skills.value.find((x) => key(x) === key(s)) ?? s;
     editing.value = false;
@@ -149,12 +149,13 @@ async function doSave() {
 
 async function remove(s: Skill) {
   if (s.id === null || !(await confirmDialog({ message: `Delete the skill ${s.name} (${scope(s)})?`, okLabel: 'Delete', danger: true }))) return;
-  return work.run('delete', () => doRemove(s));
+  const id = s.id;
+  return work.run('delete', () => doRemove(id));
 }
-async function doRemove(s: Skill) {
+async function doRemove(id: number) {
   error.value = null;
   try {
-    await api.call('skills.delete', { id: s.id });
+    await api.call('skills.delete', { id });
     selected.value = null;
     await load();
   } catch (e) {
@@ -173,7 +174,7 @@ async function loadVersions(s: Skill | null) {
   versionsFor.value = s ? key(s) : null;
   if (!s || s.kind !== 'custom' || s.teamId === null) return;
   try {
-    const list = await api.call<SkillVersion[]>(SKILLS_VERSIONS, { teamId: s.teamId, name: s.name });
+    const list = await api.call(SKILLS_VERSIONS, { teamId: s.teamId, name: s.name });
     if (versionsFor.value === key(s)) versions.value = Array.isArray(list) ? list : [];
   } catch { /* no versions to show (an older core) */ }
 }
@@ -185,7 +186,7 @@ async function restore(v: SkillVersion) {
   return work.run('restore', async () => {
     error.value = null;
     try {
-      const s = await api.call<Skill>(SKILLS_RESTORE, { id: v.id });
+      const s = await api.call(SKILLS_RESTORE, { id: v.id });
       await load();
       selected.value = skills.value.find((x) => key(x) === key(s)) ?? s;
       keepVisible(selected.value);

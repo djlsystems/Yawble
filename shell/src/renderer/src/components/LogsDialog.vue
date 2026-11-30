@@ -135,7 +135,7 @@ async function reload() {
   open.value = null;
   try {
     // The page alone: it is shown at once, and a list longer than the page is counted by a call of its own.
-    const page = await props.api.call<LogPage>('logs.query', { ...query(0), part: 'rows' });
+    const page = await props.api.call('logs.query', { ...query(0), part: 'rows' });
     if (mine !== seq) return;
     rows.value = page.rows;
     total.value = page.total;
@@ -156,7 +156,7 @@ async function reload() {
 /** How long the list is, as of its first page. The count line stays empty when this fails. */
 async function count(mine: number) {
   try {
-    const page = await props.api.call<LogPage>('logs.query', { ...query(0), asOf: asOf.value ?? undefined, part: 'total' });
+    const page = await props.api.call('logs.query', { ...query(0), asOf: asOf.value ?? undefined, part: 'total' });
     if (mine !== seq) return;
     total.value = page.total;
     atLeast.value = page.totalAtLeast ?? null;
@@ -169,7 +169,7 @@ async function more() {
   const mine = seq;
   loading.value = true;
   try {
-    const page = await props.api.call<LogPage>('logs.query', query(next.value));
+    const page = await props.api.call('logs.query', query(next.value));
     if (mine !== seq) return;
     rows.value = [...rows.value, ...page.rows];
     next.value = page.next;
@@ -201,7 +201,7 @@ function sortBy(key: string) {
 async function loadValues() {
   for (const c of filterColumns.value) {
     try {
-      values[c.key] = await props.api.call<string[]>('logs.values', {
+      values[c.key] = await props.api.call('logs.values', {
         source: sourceId.value, column: c.key,
         team: member.value ? undefined : team.value || undefined,
         member: member.value || undefined,
@@ -241,8 +241,8 @@ onBeforeUnmount(() => clearTimeout(typing));
 onMounted(async () => {
   try {
     [sources.value, who.value] = await Promise.all([
-      props.api.call<LogSourceInfo[]>('logs.sources'),
-      props.api.call<LogWho>('logs.who').catch(() => ({ teams: [], members: [] })),
+      props.api.call('logs.sources'),
+      props.api.call('logs.who').catch(() => ({ teams: [], members: [] })),
     ]);
     if (!sources.value.some((s) => s.id === sourceId.value)) sourceId.value = sources.value[0]?.id ?? 'activity';
     sort.value = columns.value[0]?.key ?? 'at';
@@ -283,7 +283,7 @@ async function preview() {
   pruneBusy.value = true;
   error.value = null;
   pruneDone.value = null;
-  try { pruning.value = await props.api.call<LogPrunePreview>('logs.prunePreview', { source: sourceId.value, ...cutoff() }); }
+  try { pruning.value = await props.api.call('logs.prunePreview', { source: sourceId.value, ...cutoff() }); }
   catch (e) { error.value = errorText(e); }
   finally { pruneBusy.value = false; }
 }
@@ -292,7 +292,7 @@ async function prune() {
   if (!pruning.value) return;
   pruneBusy.value = true;
   try {
-    const r = await props.api.call<{ deleted: number }>('logs.prune', { source: pruning.value.source, before: pruning.value.cutoff, confirm: true });
+    const r = await props.api.call('logs.prune', { source: pruning.value.source, before: pruning.value.cutoff, confirm: true });
     pruneDone.value = `Deleted ${r.deleted.toLocaleString()} ${r.deleted === 1 ? 'entry' : 'entries'} from ${pruning.value.title}.`;
     pruning.value = null;
     panel.value = null;
@@ -309,7 +309,7 @@ async function setRetention(s: LogSourceInfo, days: number) {
   saving.value = s.id;
   error.value = null;
   try {
-    const r = await props.api.call<{ retentionDays: number }>('logs.setRetention', { source: s.id, days });
+    const r = await props.api.call('logs.setRetention', { source: s.id, days });
     s.retentionDays = r.retentionDays;
   } catch (e) { error.value = errorText(e); }
   finally { saving.value = null; }

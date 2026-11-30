@@ -77,9 +77,9 @@ async function refresh() {
   const id = props.team.id;
   try {
     const got = await Promise.all([
-      api.call<Card[]>('teams.agents', { teamId: props.team.id }),
-      api.call<Decision[]>('bus.decisions', { teamId: props.team.id }),
-      api.call<IntegrationAsk[]>('integrations.asks', { teamId: props.team.id }).catch(() => [] as IntegrationAsk[]),
+      (api.call('teams.agents', { teamId: props.team.id }) as Promise<Card[]>),
+      api.call('bus.decisions', { teamId: props.team.id }),
+      api.call('integrations.asks', { teamId: props.team.id }).catch(() => [] as IntegrationAsk[]),
     ]);
     if (id !== props.team.id) return; // the person moved to another team meanwhile
     // An answer that says the same as the last one is not put in: the page is not drawn again for it.
@@ -115,7 +115,7 @@ const tellImages = useImageAttachments();
 const tellPicker = ref<HTMLInputElement | null>(null);
 const sendTell = busyFor('tell', async () => {
   const images = tellImages.payload();
-  const r = await api.call<{ deliverable: number }>('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}) });
+  const r = await api.call('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}) });
   told.value = `Sent to the Manager · deliverable ${r.deliverable}${images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`;
   tell.value = '';
   tellImages.clear();

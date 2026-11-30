@@ -55,7 +55,7 @@ const connections = ref<Connection[]>([]);
 const connectionsError = ref<string | null>(null);
 async function loadConnections() {
   if (remote.value) return;
-  try { connections.value = await props.api.call<Connection[]>('integrations.connections', {}); connectionsError.value = null; }
+  try { connections.value = await props.api.call('integrations.connections', {}); connectionsError.value = null; }
   catch (e) { connectionsError.value = errorText(e); }
 }
 const secretFields = (id: number | null) => connections.value.find((c) => c.id === id)?.fields.filter((f) => f.secret) ?? [];
@@ -83,7 +83,7 @@ const bindingText = (b: Pick<EnvFromConnection, 'name' | 'connectionName' | 'fie
 
 async function refreshPreview() {
   if (!form.value.program.trim()) { preview.value = null; return; }
-  try { preview.value = await props.api.call<TaskPreview>('tasks.preview', { teamId: props.teamId, def: defOf(form.value) }); error.value = null; }
+  try { preview.value = await props.api.call('tasks.preview', { teamId: props.teamId, def: defOf(form.value) }); error.value = null; }
   catch (e) { preview.value = null; error.value = errorText(e); }
 }
 function save() { emit('save', defOf(form.value)); }

@@ -20,7 +20,7 @@ const failed = ref(false);
 
 async function load() {
   try {
-    const got = await props.api.call<DeliverableSummary[]>('bus.deliverables', { teamId: props.teamId, limit: TileDeliverablesShown });
+    const got = await props.api.call('bus.deliverables', { teamId: props.teamId, limit: TileDeliverablesShown });
     setIfChanged(list, latestDeliverables(Array.isArray(got) ? got : [], Infinity)); // the same list again draws nothing
     failed.value = false;
     void loadItems();

@@ -40,7 +40,7 @@ async function load() {
     do {
       again = false;
       try {
-        const r = await props.api?.call<FolderAsk[]>('folder.asks', {});
+        const r = await props.api?.call('folder.asks', {});
         asks.value = Array.isArray(r) ? r : [];
         ok = true;
       } catch { asks.value = []; ok = false; } // an older core, or a remote view that may not read them: nothing to show

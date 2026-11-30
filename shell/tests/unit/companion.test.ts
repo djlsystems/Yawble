@@ -6,7 +6,8 @@ import { COMPANION_LEVEL_TEXT, levelsUpTo } from '../../src/renderer/src/compani
 import CompanionAsks from '../../src/renderer/src/components/CompanionAsks.vue';
 import CompanionPanel from '../../src/renderer/src/components/CompanionPanel.vue';
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
-import { isUiMethod, type CoreEvent, type YawbleApi } from '../../src/shared/api';
+import { type CoreEvent, type YawbleApi } from '../../src/shared/api';
+import { isUiMethod } from '../../src/shared/methods';
 
 // A fake API only: no core, no network. Each method answers from `answers`; anything else fails the call.
 function fakeApi(answers: Record<string, (params: any) => unknown>, extra: Partial<YawbleApi> = {}) {

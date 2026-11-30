@@ -34,7 +34,7 @@ async function load() {
   loading = true;
   loadedAt = Date.now();
   try {
-    const got = await api.call<Timeline>(TIMELINE_GET, t.kind === 'card' ? { card: t.id } : { deliverable: t.id });
+    const got = await api.call(TIMELINE_GET, t.kind === 'card' ? { card: t.id } : { deliverable: t.id });
     if (timelineTarget.value !== t) return;
     data.value = got && typeof got === 'object' && got.time ? got : null;
     error.value = data.value ? '' : 'The core sent no timeline for it.';

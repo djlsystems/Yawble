@@ -7,7 +7,7 @@ import type { HostProblem, YawbleApi } from '../../shared/api';
  * every problem shown is the core's own words, and a save is checked by the core again.
  */
 export function checkHosts(api: YawbleApi, hosts: string[]): Promise<HostProblem[]> {
-  return api.call<HostProblem[]>('policy.checkHosts', { hosts });
+  return api.call('policy.checkHosts', { hosts });
 }
 
 /**

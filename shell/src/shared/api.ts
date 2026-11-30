@@ -1,5 +1,7 @@
 // What the renderer may ask for, through the preload bridge (window.yawble): two read-only calls (getInfo,
-// getAvailableBackends), the screens' calls (core methods under UI_METHOD_PREFIXES), core pushes, and two window helpers.
+// getAvailableBackends), the screens' calls (the core methods named in methods.ts), core pushes, and two window helpers.
+import type { CoreArgs, CoreMethod, CoreResult } from './methods';
+
 export interface SandboxInfo {
   sdkVersion: string;
   nativeVersion: string;
@@ -130,8 +132,8 @@ export interface CoreEvent {
 export interface YawbleApi {
   getInfo(): Promise<CoreInfo>;
   getAvailableBackends(): Promise<AvailableBackend[]>;
-  /** A core method of the screens (teams., members., policy., credentials., terminal., ...). */
-  call<T = any>(method: string, params?: Record<string, unknown>): Promise<T>;
+  /** A core method of the screens, by its name in CORE_METHODS (methods.ts): the name picks the params and the answer. */
+  call<M extends CoreMethod>(method: M, ...params: CoreArgs<M>): Promise<CoreResult<M>>;
   /** Core pushes; returns the unsubscribe function. */
   onEvent(listener: (event: CoreEvent) => void): () => void;
   /** Opens (or focuses) the agent's terminal window (a remote view's; the desktop shows terminals in its right pane). */
@@ -342,13 +344,6 @@ export interface UpdateStatus {
  * the app open (an all-users update closes it for them).
  */
 export interface UpdateInfo { allUsers: boolean; admin: boolean; otherUsers: number }
-
-/** The only core methods the renderer may reach through Channels.call (checked again in Electron main). */
-export const UI_METHOD_PREFIXES = ['app.', 'monitor.', 'board.', 'backlog.', 'teams.', 'members.', 'bus.', 'policy.', 'credentials.', 'hostTerminal.', 'terminal.', 'guardrail.', 'agents.', 'agentProfiles.', 'skills.', 'triggers.', 'git.', 'link.', 'concierge.', 'docs.', 'integrations.', 'tasks.', 'ops.', 'companion.', 'code.', 'logs.', 'updates.', 'network.', 'tools.', 'folder.', 'timeline.', 'deliverables.', 'scripts.', 'roles.', 'goals.'] as const;
-
-export function isUiMethod(method: unknown): method is string {
-  return typeof method === 'string' && UI_METHOD_PREFIXES.some((p) => method.startsWith(p)) && /^[a-zA-Z.]+$/.test(method);
-}
 
 // ---- shapes of the core's answers (Ui/UiRpc.cs) ----
 
@@ -870,7 +865,7 @@ export interface ToolInstallProgress {
 }
 /** tools.checkAgain { id }: looks for the ask's program again after the person installed it; installs nothing. */
 export function checkToolAgain(api: Pick<YawbleApi, 'call'>, id: number): Promise<ToolInstallResult> {
-  return api.call<ToolInstallResult>('tools.checkAgain', { id });
+  return api.call('tools.checkAgain', { id });
 }
 /** One holder of the heavy-work lease, or one run waiting for it (core: Bus/BusEngine.Lease.cs). since: ISO time. */
 export interface LeaseEntry { team: string; member: string; what: string; since: string; position?: number | null }

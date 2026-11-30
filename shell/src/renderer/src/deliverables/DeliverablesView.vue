@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
-import { DELIVERABLES_GET, DELIVERABLES_LIST, GOALS_LIST, type Goal, type GoalsListAnswer, type TeamSummary, type DeliverableDetail, type DeliverableRow, type DeliverablesListAnswer, type YawbleApi } from '../../../shared/api';
+import { DELIVERABLES_GET, DELIVERABLES_LIST, GOALS_LIST, type Goal, type TeamSummary, type DeliverableRow, type DeliverablesListAnswer, type YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import { ago } from '../board/cards';
 import CardPanel from '../board/CardPanel.vue';
@@ -80,7 +80,7 @@ async function load() {
   const n = ++asked;
   const f = filters.value;
   try {
-    const a = await api.call<DeliverablesListAnswer>(DELIVERABLES_LIST, {
+    const a = await api.call(DELIVERABLES_LIST, {
       ...(f.teamId !== null ? { teamId: f.teamId } : {}), ...(f.q.trim() ? { q: f.q.trim() } : {}), state: f.chip, limit: Limit,
       ...(goalFilter.value ? { goal: goalFilter.value.id } : {}),
     });
@@ -100,7 +100,7 @@ async function load() {
 const goals = ref<Goal[] | null>(null);
 async function loadGoals() {
   let got: Goal[];
-  try { got = (await api.call<GoalsListAnswer>(GOALS_LIST, {}))?.goals ?? []; } catch { goals.value = goals.value ?? []; return; }
+  try { got = (await api.call(GOALS_LIST, {}))?.goals ?? []; } catch { goals.value = goals.value ?? []; return; }
   setIfChanged(goals, got); // the same goals again draw nothing
   // The goal the page is filtered to was deleted (another window, the Concierge): the chip goes, the page shows every goal's.
   const g = goalFilter.value;
@@ -161,7 +161,7 @@ async function readSingle(id: number) {
   if (reading === id) return;
   reading = id;
   try {
-    const d = await api.call<DeliverableDetail>(DELIVERABLES_GET, { deliverable: id });
+    const d = await api.call(DELIVERABLES_GET, { deliverable: id });
     if (selected.value !== id) return;
     if (d?.deliverable?.id !== id) throw Object.assign(new Error('no such deliverable'), { code: 'no_such_deliverable' });
     single.value = d.deliverable;

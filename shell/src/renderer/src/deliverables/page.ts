@@ -1,5 +1,5 @@
 import { shallowRef } from 'vue';
-import { DELIVERABLES_LIST, type ItemTime, type DeliverableCounts, type DeliverableItem, type DeliverableRow, type DeliverableRowStatus, type DeliverablesListAnswer, type YawbleApi } from '../../../shared/api';
+import { DELIVERABLES_LIST, type ItemTime, type DeliverableCounts, type DeliverableItem, type DeliverableRow, type DeliverableRowStatus, type YawbleApi } from '../../../shared/api';
 import { displayName } from '../faces/faces';
 import { categoryLabel, categoryVar, shares } from '../timeline/time';
 import { waitSays } from '../waiting';
@@ -233,7 +233,7 @@ export interface ItemsOf { items: Map<number, DeliverableItem>; backlog: boolean
  */
 export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: { teamId?: number; q?: string; state?: string; limit?: number } = {}): Promise<ItemsOf | null> {
   try {
-    const a = await api.call<DeliverablesListAnswer>(DELIVERABLES_LIST, { ...o, limit: o.limit ?? 200 });
+    const a = await api.call(DELIVERABLES_LIST, { ...o, limit: o.limit ?? 200 });
     const items = new Map<number, DeliverableItem>();
     for (const w of a?.deliverables ?? []) if (w.item) items.set(w.id, w.item);
     return { items, backlog: a?.backlog !== false };

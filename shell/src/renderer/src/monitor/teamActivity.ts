@@ -31,7 +31,7 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
   const mine = (name: string | null | undefined) => !!name && name.toLowerCase() === team().toLowerCase();
 
   async function messages(first: boolean): Promise<FeedRow[]> {
-    const page = await api.call<{ end?: number; messages?: FeedRow[] }>('monitor.messages', { after, limit: first ? 500 : 200 });
+    const page = await (api.call('monitor.messages', { after, limit: first ? 500 : 200 }) as Promise<{ end?: number; messages?: FeedRow[] }>);
     if (!page || !Array.isArray(page.messages)) return [];
     after = Math.max(after, page.end ?? 0);
     return page.messages.filter((r) => mine(r.team));
@@ -42,7 +42,7 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
     const got: StepRow[] = [];
     try {
       for (let page = 0; page < (first ? StartStepPages : 2); page++) {
-        const res = await api.call<{ end?: number; pending?: boolean; steps?: unknown[] }>('monitor.steps', { after: stepAfter, sinceMinutes: StepMinutes, limit: 3000 });
+        const res = await (api.call('monitor.steps', { after: stepAfter, sinceMinutes: StepMinutes, limit: 3000 }) as Promise<{ end?: number; pending?: boolean; steps?: unknown[] }>);
         if (!res || !Array.isArray(res.steps)) break;
         for (const raw of res.steps) { const s = readStep(raw); if (s && mine(s.team)) got.push(s); }
         stepAfter = Math.max(stepAfter, res.end ?? 0);

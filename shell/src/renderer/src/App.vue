@@ -8,7 +8,7 @@ import {
 import { skillLink } from './skillLink';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
-import type { AgentProfileRow, ConversationSummary, DetectedCli, LinkStatus, YawbleApi, Overview, TeamAlert, TeamSummary } from '../../shared/api';
+import type { ConversationSummary, LinkStatus, YawbleApi, Overview, TeamAlert, TeamSummary } from '../../shared/api';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
@@ -22,7 +22,7 @@ import MenuBar, { type Menu, type MenuItem as MenuBarItem } from './components/M
 import { terminalPane } from './terminalPane';
 import { openMemberTerminal, registerTeamPage } from './memberTerminal';
 import { backlogRequest, isDeliverablesHash, openDeliverablesPage, deliverablesRequest } from './deliverables/page';
-import { DELIVERABLES_GET, DELIVERABLES_LIST, type DeliverableDetail, type DeliverablesListAnswer } from '../../shared/api';
+import { DELIVERABLES_GET, DELIVERABLES_LIST } from '../../shared/api';
 import Sidebar, { type View } from './components/Sidebar.vue';
 import type { SettingsTab } from './components/SettingsView.vue';
 import Icon from './components/Icon.vue';
@@ -171,7 +171,7 @@ const title = computed(() => {
 
 async function refresh() {
   try {
-    const next = await api.call<Overview>('app.overview');
+    const next = await api.call('app.overview');
     noteChangeEvents(api, next);
     setIfChanged(overview, next); // the same answer again draws nothing
     error.value = null;
@@ -188,18 +188,18 @@ const overviewPoll = usePoll(async () => { await refresh(); return error.value =
 
 async function loadConversations() {
   try {
-    conversations.value = await api.call<ConversationSummary[]>('concierge.list');
+    conversations.value = await api.call('concierge.list');
     if (conversationId.value && !conversations.value.some((c) => c.id === conversationId.value)) conversationId.value = null;
   } catch { /* an older core without the Concierge: the list stays empty */ } finally { chatsLoaded.value = true; }
 }
 
 async function loadAgents() {
   try {
-    const found = await api.call<DetectedCli[]>('agents.detect');
+    const found = await api.call('agents.detect');
     agents.value = found.filter((c) => c.found).map((c) => ({ id: c.cliId, label: cliLabel(c.cliId), ready: c.signIn?.status === 'signed-in' }));
   } catch { agents.value = []; } finally { agentsLoaded.value = true; }
   try {
-    const rows = await api.call<AgentProfileRow[]>('agentProfiles.list');
+    const rows = await api.call('agentProfiles.list');
     customAgents.value = rows.filter((r) => r.custom).map((r) => ({ name: r.name, baseCli: r.baseCli }));
   } catch { customAgents.value = []; /* a cloud viewer or an older core: built-ins only */ }
 }
@@ -245,7 +245,7 @@ watch(scriptRequest, (r) => { if (!r) return; view.value = 'scripts'; });
 /** The sidebar's Deliverables badge: how many are open, across the teams (an older core without deliverables.list: none). */
 const openDeliverables = ref<number | null>(null);
 async function loadOpenDeliverables() {
-  try { openDeliverables.value = (await api.call<DeliverablesListAnswer>(DELIVERABLES_LIST, { state: 'open', limit: 1 }))?.counts?.open ?? null; }
+  try { openDeliverables.value = (await api.call(DELIVERABLES_LIST, { state: 'open', limit: 1 }))?.counts?.open ?? null; }
   catch { openDeliverables.value = null; return false; }
 }
 // A core that sends change events: read when the bus moves (a deliverable opens or closes there), and every 30 s beside that.
@@ -264,7 +264,7 @@ async function openFromHash() {
   if (target.kind === 'team') { if (ids.includes(target.team)) openTeam(target.team); return; }
   let teamId: number | null = target.team !== null && ids.includes(target.team) ? target.team : null;
   try {
-    const d = await api.call<DeliverableDetail>(DELIVERABLES_GET, { deliverable: target.deliverable });
+    const d = await api.call(DELIVERABLES_GET, { deliverable: target.deliverable });
     if (d?.deliverable?.id === target.deliverable && typeof d.deliverable.teamId === 'number') teamId = d.deliverable.teamId;
   } catch { /* not known (the page says so) or an older core: the hint, if any */ }
   openDeliverablesPage({ teamId, deliverable: target.deliverable });
@@ -276,7 +276,7 @@ async function openFromHash() {
 async function findMember(memberId: number, teamId?: number): Promise<{ teamId: number; team: string; member: string } | null> {
   const known = allTeams.value.find((t) => t.id === teamId);
   for (const t of known ? [known] : allTeams.value) {
-    const cards = await api.call<{ member: { id: number; name: string } }[]>('teams.agents', { teamId: t.id }).catch(() => []);
+    const cards = await (api.call('teams.agents', { teamId: t.id }) as Promise<{ member: { id: number; name: string } }[]>).catch(() => []);
     const c = Array.isArray(cards) ? cards.find((x) => x.member?.id === memberId) : undefined;
     if (c) return { teamId: t.id, team: t.name, member: c.member.name };
   }
@@ -381,7 +381,7 @@ onMounted(() => {
       // An attachment that waits for the person's answer brings the Cloud Link dialog up, wherever they are in the app.
       if (link.value.state === 'confirm' && before !== 'confirm' && dialog.value === null) dialog.value = 'link';
     }));
-    api.call<LinkStatus>('link.status').then((s) => { link.value = s; }).catch(() => {});
+    api.call('link.status').then((s) => { link.value = s; }).catch(() => {});
   }
   // A turn that ends, a review turn the core starts for a watch, or an update posted changes the list (its dots, its order).
   offs.push(api.onEvent((e) => {

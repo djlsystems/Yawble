@@ -40,7 +40,7 @@ const loaded = ref(false); // the first answer arrived (or failed)
 async function load() {
   if (remote.value) return;
   try {
-    list.value = await api.call<Connection[]>('integrations.connections', {});
+    list.value = await api.call('integrations.connections', {});
     error.value = null;
     if (list.value.some((c) => c.kind === 'email')) await loadEmails();
   }
@@ -51,7 +51,7 @@ async function load() {
 // ---- An email account's mailbox, turned on per team: the built-in Email integration scripts on that team read
 const emails = ref<EmailIntegration[]>([]);
 async function loadEmails() {
-  try { emails.value = await api.call<EmailIntegration[]>('integrations.emailList', {}); } catch { emails.value = []; }
+  try { emails.value = await api.call('integrations.emailList', {}); } catch { emails.value = []; }
 }
 const mailboxOf = (c: Connection) => emails.value.find((e) => e.connectionId === c.id) ?? null;
 const mailboxOn = (c: Connection, teamId: number) => { const m = mailboxOf(c); return !!m && (m.enabledAll || m.teamIds.includes(teamId)); };
@@ -60,7 +60,7 @@ async function setMailboxTeam(c: Connection, teamId: number, on: boolean) {
   error.value = null;
   try {
     let m = mailboxOf(c);
-    if (!m) m = await api.call<EmailIntegration>('integrations.emailSave', { name: c.name, connectionId: c.id });
+    if (!m) m = await api.call('integrations.emailSave', { name: c.name, connectionId: c.id });
     await api.call('integrations.emailEnable', { name: m.name, teamId, on });
     await loadEmails();
     await load();
@@ -80,7 +80,7 @@ async function test(c: Connection) {
   error.value = null;
   note.value = null;
   try {
-    const r = await api.call<{ status: Connection['status']; reason: string | null; changed?: boolean; checking?: boolean }>('integrations.connectionTest', { id: c.id });
+    const r = await api.call('integrations.connectionTest', { id: c.id });
     if (r.checking) {
       // a website login is checked in a hidden window in the background; the result comes with connections.changed
       checking.value = new Set([...checking.value, c.id]);

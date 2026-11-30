@@ -73,14 +73,14 @@ async function doClearDone() {
   const ids = shownDone.value.map((c) => c.id);
   if (!ids.length) return;
   try {
-    await api.call<{ cleared: number }>('board.clearDone', { ids });
+    await api.call('board.clearDone', { ids });
     afterAction();
   } catch (e) { error.value = errorText(e); }
 }
 const restore = (id: number) => work.run(`restore-${id}`, () => doRestore(id));
 async function doRestore(id: number) {
   try {
-    await api.call<{ restored: boolean }>('board.restore', { id });
+    await api.call('board.restore', { id });
     afterAction();
   } catch (e) { error.value = errorText(e); }
 }
@@ -95,7 +95,7 @@ function load(): Promise<void> {
     do {
       again = false;
       try {
-        const list = await api.call<BoardList>('board.list', { includeCleared: true });
+        const list = await api.call('board.list', { includeCleared: true });
         board.value = { ...list, cards: list.cards.filter((c) => !c.clearedAt) };
         cleared.value = list.cards.filter((c) => !!c.clearedAt);
         error.value = null;
@@ -112,7 +112,7 @@ let loadedOnce = false;
 const reconnect = ref<ConnectionAttention[]>([]);
 async function loadReconnect() {
   if (api.remote) return;
-  try { reconnect.value = await api.call<ConnectionAttention[]>('integrations.connectionAttention', {}); }
+  try { reconnect.value = await api.call('integrations.connectionAttention', {}); }
   catch { reconnect.value = []; } // an older core: nothing to show
 }
 let off: (() => void) | null = null;
@@ -135,7 +135,7 @@ function openDeliverables() { openDeliverablesPage({ teamId: board.value?.teams.
 const runLimit = ref<number | null>(null);
 const editLimit = ref(false);
 async function loadLimit() {
-  try { runLimit.value = (await api.call<{ slots?: { limit?: number } }>('app.overview'))?.slots?.limit ?? runLimit.value; }
+  try { runLimit.value = (await (api.call('app.overview') as Promise<{ slots?: { limit?: number } }>))?.slots?.limit ?? runLimit.value; }
   catch { /* keeps what it showed */ }
 }
 

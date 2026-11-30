@@ -90,10 +90,10 @@ function loosenWith(edit: (fs: { readonly: string[]; readwrite: string[] }) => v
 }
 
 async function previewOf(doc: PolicyPatchDoc): Promise<string[]> {
-  return (await props.api.call<{ loosened: string[] }>('policy.previewLoosen', { memberId: props.memberId, loosen: doc })).loosened;
+  return (await props.api.call('policy.previewLoosen', { memberId: props.memberId, loosen: doc })).loosened;
 }
 const saveLoosen = (doc: PolicyPatchDoc, confirmed: string[]) => () =>
-  props.api.call<MemberPolicyView>('policy.saveLoosen', { memberId: props.memberId, loosen: doc, confirmed });
+  props.api.call('policy.saveLoosen', { memberId: props.memberId, loosen: doc, confirmed });
 /** The member's loosened items now, as the core lists them (the team's hosts and folders aside: the loosen block never holds those). */
 const currentLoosened = () => (props.view.effective.loosened ?? []).filter((l) => !l.endsWith(' (team)'));
 
@@ -148,7 +148,7 @@ async function doRemove(list: FolderList, row: FolderRow) {
           ? `This takes out of ${props.memberName}'s override (back to the global policy) the denied folder:`
           : `This takes out of ${props.memberName}'s override the ${modeWords(list)} folder:`,
         lines: [row.path],
-        save: () => props.api.call<MemberPolicyView>('policy.saveOverride', { memberId: props.memberId, override: doc }),
+        save: () => props.api.call('policy.saveOverride', { memberId: props.memberId, override: doc }),
       };
     }
   } catch (e) {

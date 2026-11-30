@@ -31,7 +31,7 @@ const { defaultLabel, modelsOf, loadModels } = models;
 const roles = ref<RoleRow[]>([]);
 const hireList = reactive<HireRow[]>([]);
 onMounted(async () => {
-  try { roles.value = await api.call<RoleRow[]>('roles.list'); } catch { /* no roles: no picker */ }
+  try { roles.value = await api.call('roles.list'); } catch { /* no roles: no picker */ }
 });
 onMounted(async () => {
   await models.loadProfiles();
@@ -58,7 +58,7 @@ const added = ref(new Set<number>());
 
 onMounted(async () => {
   let d: TeamDefaults;
-  try { d = await api.call<TeamDefaults>('teams.defaults'); } catch { return; } // an older core: the built-in start
+  try { d = await api.call('teams.defaults'); } catch { return; } // an older core: the built-in start
   // (a field the person already changed while this loaded is kept)
   if (d.manager?.name && form.managerName === 'Manager') form.managerName = d.manager.name;
   if (d.manager?.cli) { if (form.managerCli === 'claude') form.managerCli = d.manager.cli as AgentCliId; memberCli.value = d.manager.cli as AgentCliId; }
@@ -87,7 +87,7 @@ async function create() {
   error.value = null;
   busy.value = true;
   try {
-    const r = await api.call<{ teamId: number }>('teams.create', {
+    const r = await api.call('teams.create', {
       name: form.name.trim(), managerName: form.managerName.trim() || 'Manager',
       repoPath: form.source === 'folder' ? form.repoPath.trim() || null : null,
       repoUrl: form.source === 'url' ? form.repoUrl.trim() || null : null,

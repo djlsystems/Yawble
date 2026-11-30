@@ -39,7 +39,7 @@ async function load() {
     const found: Warning[] = [];
     for (const [teamId, team] of asking.value) {
       let list: DeliverableSummary[];
-      try { list = await props.api.call<DeliverableSummary[]>('bus.deliverables', { teamId, limit: 50 }); } catch { continue; }
+      try { list = await props.api.call('bus.deliverables', { teamId, limit: 50 }); } catch { continue; }
       for (const w of Array.isArray(list) ? list : [])
         if (expiresSoon(w) && (w.question != null || askingDeliverables.value.has(`${teamId}:${w.id}`))) found.push({ teamId, team, w });
     }

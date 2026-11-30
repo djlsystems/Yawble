@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import GuardrailPanel from '../../src/renderer/src/components/GuardrailPanel.vue';
 import type { AgentCard, GuardrailReport, GuardrailResult, GuardrailState, YawbleApi } from '../../src/shared/api';
-import { isUiMethod } from '../../src/shared/api';
+import { isUiMethod } from '../../src/shared/methods';
 
 // The guardrail check's button and panel against a scripted core (guardrail.start/get/stop).
 function fakeApi(answers: Record<string, (params: any) => unknown>) {

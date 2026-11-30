@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
 import type { ArgGroup, DetectedCli, YawbleApi } from '../../src/shared/api';
-import { isUiMethod } from '../../src/shared/api';
+import { isUiMethod } from '../../src/shared/methods';
 import { freeCopyName } from '../../src/renderer/src/agentArgs';
 
 // Settings > Agents (the tile list and its dialogs) and Member settings against a scripted core: a fake API, no core,

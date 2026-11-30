@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { asLoose } from './loose-call';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRemoteApi } from '../../src/renderer/src/remoteApi';
 import { createPoll, noteChangeEvents, TEAMS_CHANGED } from '../../src/renderer/src/usePoll';
@@ -51,7 +52,7 @@ describe('remote calls and the connection', () => {
     expect(allSent()).toEqual([]);
 
     // Open again: a call goes out and is answered as usual.
-    const p = api.call<number>('app.overview');
+    const p = api.call('app.overview');
     expect(last().sent.map((m) => m.method)).toEqual(['app.overview']);
     last().answer({ id: last().sent[0].id, result: 3 });
     expect(await p).toBe(3);
@@ -77,7 +78,7 @@ describe('remote calls and the connection', () => {
 
   it('calls made while the page\'s first connection opens wait for it and are sent once', async () => {
     const api = createRemoteApi('ws://example.invalid/rpc');
-    const p = api.call<string>('core.getInfo');
+    const p = asLoose(api.call)('core.getInfo');
     expect(last().sent).toEqual([]);
     last().open();
     expect(last().sent.map((m) => m.method)).toEqual(['core.getInfo']);

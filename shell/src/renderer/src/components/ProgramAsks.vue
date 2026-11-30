@@ -25,7 +25,7 @@ const error = ref<string | null>(null);
 
 async function load() {
   try {
-    const r = await props.api?.call<IntegrationAsk[]>('tasks.asks', {});
+    const r = await props.api?.call('tasks.asks', {});
     asks.value = Array.isArray(r) ? r : [];
     return true;
   } catch { asks.value = []; return false; } // an older core, or a view that may not read them
