@@ -8,6 +8,7 @@ using Yawble.Core.Provenance;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Teams;
@@ -112,7 +113,7 @@ public sealed class DocsMoveToBacklogTests : IAsyncDisposable
     [InlineData("    # indented code", "notes")]
     [InlineData("~~~\n# fenced\n~~~\nplain", "notes")]
     public void TheTitle_IsTheFirstMarkdownHeadingsText(string text, string title) =>
-        Assert.Equal(title, UiRpc.BacklogTitle("notes.md", text));
+        Assert.Equal(title, DocRoutes.BacklogTitle("notes.md", text));
 
     [Theory]
     [InlineData("specs", "is not a file")]

@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Yawble.Core.Provenance;
+using Yawble.Core.Ui;
 using Xunit;
 
 namespace Yawble.Core.Tests.Ui;
@@ -153,26 +153,6 @@ public class UiRouteTests
         return "read, change with " + string.Join("|", keys);
     }
 
-    /// <summary>The names UiRpc's dispatch answers: each arm of its switch (one or two names joined by "or").</summary>
-    private static List<string> Methods()
-    {
-        var text = File.ReadAllText(Path.Combine(RepoRoot(), "core", "src", "Yawble.Core", "Ui", "UiRpc.cs"));
-        var from = text.IndexOf("return method switch", StringComparison.Ordinal);
-        text = text[from..text.IndexOf("\"unknown_method\"", from, StringComparison.Ordinal)];
-        var arm = new Regex("""^\s*"([A-Za-z.]+)"(?:\s+or\s+"([A-Za-z.]+)")?\s*=>""", RegexOptions.Multiline);
-        var names = new List<string>();
-        foreach (Match m in arm.Matches(text))
-        {
-            names.Add(m.Groups[1].Value);
-            if (m.Groups[2].Success) names.Add(m.Groups[2].Value);
-        }
-        return names;
-    }
-
-    private static string RepoRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "core", "src", "Yawble.Core", "Ipc", "RpcDispatcher.cs"))) return dir.FullName;
-        throw new InvalidOperationException("the repository's sources were not found above " + AppContext.BaseDirectory);
-    }
+    /// <summary>The names of the routes every area registers. No route is called here, so the areas are given nothing to work with.</summary>
+    private static List<string> Methods() => [.. new UiRpc(null!, null!, null!, null!, null!, null!, null!).Routes.Select(r => r.Method)];
 }

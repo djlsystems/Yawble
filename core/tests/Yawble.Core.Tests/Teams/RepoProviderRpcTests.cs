@@ -8,6 +8,7 @@ using Yawble.Core.Policy;
 using Yawble.Core.Provenance;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Teams;
@@ -222,7 +223,7 @@ public sealed class RepoProviderRpcTests : IAsyncLifetime
     [Fact]
     public void ALinkIsARead_ForAVisitorAndTheAudit_TheOverrideAChange()
     {
-        Assert.Equal("git.webLink", UiRpc.WebLinkMethod);
+        Assert.Equal("git.webLink", GitRoutes.WebLinkMethod);
         Assert.True(UiRpc.Handles("git.webLink"));
         Assert.False(UiRpc.Handles("git_web_link"));
         Assert.True(AuditLog.IsReadOnly("git.webLink"));

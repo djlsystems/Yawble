@@ -41,6 +41,7 @@ public class AuditClassificationTests
         "board.restore",
         "bus.answer",
         "bus.closeDeliverable",
+        "bus.deliverableExtend",
         "goals.save", "goals.delete", "goals.assign",
         "bus.nudgeDeliverable",
         "bus.stopDeliverable",
@@ -201,13 +202,16 @@ public class AuditClassificationTests
         "debug.start", "debug.paused", "debug.resumed", "debug.next", "debug.result", "debug.breakpoints",
     };
 
-    /// <summary>Every name the core's sources dispatch on: <c>"a.b" =&gt;</c> switch arms and <c>case "a.b":</c> labels.</summary>
+    /// <summary>
+    /// Every name the core's sources dispatch on: <c>"a.b" =&gt;</c> switch arms, <c>case "a.b":</c> labels, and the
+    /// routes added to a route table (<c>routes.Read("a.b",</c>, <c>routes.Change(</c>, <c>routes.ReadOrSet(</c>).
+    /// </summary>
     private static IReadOnlyList<string> DispatchedCalls()
     {
         var src = Path.Combine(Binaries.RepoRoot, "core", "src", "Yawble.Core");
-        var arm = new Regex("""(?:^\s*|case\s+)"([a-z][A-Za-z]*(?:\.[a-z][A-Za-z]*)+)"\s*(?:=>|:)""", RegexOptions.Multiline);
+        var arm = new Regex("""(?:(?:^\s*|case\s+)"([a-z][A-Za-z]*(?:\.[a-z][A-Za-z]*)+)"\s*(?:=>|:)|\broutes\.(?:Read|Change|ReadOrSet)\(\s*"(?<route>[a-z][A-Za-z]*(?:\.[a-z][A-Za-z]*)+)")""", RegexOptions.Multiline);
         return Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
-            .SelectMany(f => arm.Matches(File.ReadAllText(f)).Select(m => m.Groups[1].Value))
+            .SelectMany(f => arm.Matches(File.ReadAllText(f)).Select(m => m.Groups["route"].Success ? m.Groups["route"].Value : m.Groups[1].Value))
             .Where(n => !NotCalls.Contains(n))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
     }

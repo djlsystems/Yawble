@@ -10,7 +10,7 @@ namespace Yawble.Core.Scripts;
 /// </summary>
 internal static class ScriptTriggerSchedules
 {
-    /// <summary>The schedule fields script_trigger_set takes: triggers.save's own names (UiRpc.TriggerDraftOf).</summary>
+    /// <summary>The schedule fields script_trigger_set takes: triggers.save's own names (TriggerRoutes.TriggerDraftOf).</summary>
     public static readonly IReadOnlyList<string> Fields =
         ["kind", "intervalSec", "cron", "timezone", "fireAt", "eventName", "watchRoot", "watchPath", "watchGlob", "quietSec", "fireOn"];
 

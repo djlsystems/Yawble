@@ -8,6 +8,7 @@ using Yawble.Core.Provenance;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Tests.Launch;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Bus;
@@ -268,11 +269,11 @@ public class DecisionOptionsTests
         // A Visitor reads it with the action disabled and why.
         var visitor = (await rig.OnlyDecision(Actor.CloudViewer("vic@example.com", "read")))["options"]![0]!;
         Assert.False(visitor["actionAvailable"]!.GetValue<bool>());
-        Assert.Equal(UiRpc.VisitorActionReason, visitor["actionUnavailableReason"]!.GetValue<string>());
+        Assert.Equal(ConversationRoutes.VisitorActionReason, visitor["actionUnavailableReason"]!.GetValue<string>());
         // A full cloud viewer may.
         Assert.True((await rig.OnlyDecision(Actor.CloudViewer("pat@example.com")))["options"]![0]!["actionAvailable"]!.GetValue<bool>());
         // The Concierge (an agent) never may.
-        Assert.Equal(UiRpc.NotThePersonActionReason,
+        Assert.Equal(ConversationRoutes.NotThePersonActionReason,
             (await rig.OnlyDecision(new Actor(Actor.Concierge, "pat")))["options"]![0]!["actionUnavailableReason"]!.GetValue<string>());
     }
 
@@ -326,7 +327,7 @@ public class DecisionOptionsTests
         var e = await Assert.ThrowsAsync<RpcException>(() =>
             rig.Call("bus.answer", new { teamId = rig.TeamId, seq = question.Seq, optionIndex = 0 }, Actor.CloudViewer("vic@example.com", "read")));
         Assert.Equal("forbidden", e.Code);
-        Assert.Equal(UiRpc.VisitorActionReason, e.Message);
+        Assert.Equal(ConversationRoutes.VisitorActionReason, e.Message);
         Assert.False(await rig.LocalhostOn());
         Assert.Empty(rig.LocalhostAudit());
         Assert.Single(await rig.Decisions()); // still open: nothing was sent
@@ -339,7 +340,7 @@ public class DecisionOptionsTests
         await rig.TellAdaAsync("ask");
         var option = (await rig.OnlyDecision())["options"]![0]!;
         Assert.False(option["actionAvailable"]!.GetValue<bool>());
-        Assert.Equal(UiRpc.MacOnlyActionReason, option["actionUnavailableReason"]!.GetValue<string>());
+        Assert.Equal(ConversationRoutes.MacOnlyActionReason, option["actionUnavailableReason"]!.GetValue<string>());
         var question = Assert.Single(await rig.Decisions());
         var e = await Assert.ThrowsAsync<RpcException>(() => rig.Call("bus.answer", new { teamId = rig.TeamId, seq = question.Seq, optionIndex = 0 }));
         Assert.Equal("forbidden", e.Code);
