@@ -20,7 +20,8 @@ public static class DbCommands
     public static SqliteCommand Command(this SqliteConnection c, SqliteTransaction? tx, string sql, params (string Name, object? Value)[] args)
     {
         var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
+        // A new command already belongs to the connection's open transaction; a given one is named explicitly.
+        if (tx is not null) cmd.Transaction = tx;
         cmd.CommandText = sql;
         foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
         return cmd;

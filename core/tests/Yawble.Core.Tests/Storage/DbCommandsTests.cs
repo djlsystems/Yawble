@@ -174,6 +174,19 @@ public sealed class DbCommandsTests : IDisposable
     }
 
     [Fact]
+    public void A_call_without_a_transaction_joins_the_one_open_on_the_connection()
+    {
+        Assert.Throws<FormatException>(() => _c.InTransaction(_ =>
+        {
+            _c.Exec("INSERT INTO things (name) VALUES ('a');");
+            Assert.Equal(1, Count());
+            throw new FormatException("no");
+        }));
+
+        Assert.Equal(0, Count());
+    }
+
+    [Fact]
     public void InTransaction_returns_what_the_work_returns_and_another_can_follow()
     {
         var id = _c.InTransaction(tx =>

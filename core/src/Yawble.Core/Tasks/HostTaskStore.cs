@@ -192,7 +192,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8), r.StringOrNull(9), r.StringOrNull(10), r.StringOrNull(11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, r.StringOrNull(14), r.LongOrNull(15),
-        r.GetInt64(16) == 1, r.StringOrNull(17), r.StringOrNull(18), r.LongOrNull(19) == 1, r.LongOrNull(20), r.StringOrNull(21), r.StringOrNull(22));
+        r.GetInt64(16) == 1, r.StringOrNull(17), r.StringOrNull(18), r.IsDBNull(19) ? null : r.GetInt64(19) == 1, r.LongOrNull(20), r.StringOrNull(21), r.StringOrNull(22));
 
     public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).FirstOrDefault();
 
