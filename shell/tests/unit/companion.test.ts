@@ -102,6 +102,23 @@ describe('CompanionAsks', () => {
     w.unmount();
   });
 
+  it('TheConciergesOwnRequest_IsNamedAsTheConcierges_WithItsTeam_AndApproveOrDontApprove', async () => {
+    const { api, calls } = fakeApi({
+      'companion.list': () => list({ actions: [{ ...action('Merge pull request #3'), id: 'c1', client: 'Concierge', tool: 'git_pr_merge', team: 'DJL Websites System' }] }),
+      'companion.decideAction': () => ({ id: 'c1', state: 'denied', plan: 'Merge pull request #3', result: null, nextId: null }),
+    });
+    const w = mount(CompanionAsks, { props: { api, pollMs: 60_000 } });
+    await flushPromises();
+    const card = w.get('[data-test=companion-action]');
+    expect(card.get('h3').text()).toContain('The Concierge asks to run git_pr_merge for DJL Websites System');
+    expect(card.findAll('.buttons button').map((b) => b.text())).toEqual(['Approve', "Don't approve"]);
+    await card.get('[data-test=companion-deny]').trigger('click');
+    await flushPromises();
+    expect(calls.find(c => c.method === 'companion.decideAction')?.params).toEqual({ id: 'c1', approve: false });
+    expect(w.get('[data-test=companion-outcome]').text()).toContain('Not approved. Nothing ran.');
+    w.unmount();
+  });
+
   it('ARunningRequestSaysSo_AndCannotBeDecidedAgain', async () => {
     const { api } = fakeApi({ 'companion.list': () => list({ actions: [action('Push branch x', 'running')] }) });
     const w = mount(CompanionAsks, { props: { api, pollMs: 60_000 } });

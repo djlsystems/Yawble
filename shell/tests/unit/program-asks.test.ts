@@ -40,6 +40,7 @@ describe('the words of a request to run a program', () => {
 
   it('the bell calls it a program to run', () => {
     expect(alertKindSays('program')).toBe('Program to run');
+    expect(alertKindSays('action')).toBe('Action to approve');
     const alerts: TeamAlert[] = [{ kind: 'program', title: 'pwsh.exe -File scripts/deploy.ps1', team: 'Site', teamId: 3, at: new Date().toISOString() }];
     const w = mount(AlertBell, { props: { alerts }, attachTo: document.body });
     w.get('[data-test=alert-bell-button]').element.dispatchEvent(new MouseEvent('click', { bubbles: true }));

@@ -339,7 +339,8 @@ public sealed class ConciergeService
             var scope = new ConciergeTurn(id, byPerson, remote, carriesOn);
             var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
             var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, _store.Notes(), _store.Messages(id), _clock.GetLocalNow(),
-                review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn);
+                review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn,
+                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList());
             Publish(TurnJson(turn, "running", null));
             _ = Task.Run(() => RunTurnAsync(turn, prompt, tools));
         }
@@ -418,6 +419,73 @@ public sealed class ConciergeService
     /// The Concierge then gets a turn in that chat to say what the result means and carry on with what the person asked
     /// for (<see cref="ConciergeTurn.CarriesOn"/>); an answer of "Don't allow" is only posted.
     /// </summary>
+    /// <summary>
+    /// The requests for the person's click that this service's chats make: an approved one runs here, in its chat, and its
+    /// outcome is posted there.
+    /// </summary>
+    public ConciergeApprovals? Approvals { get; private set; }
+
+    /// <summary>Takes the requests: the actions make them, an approval runs through <see cref="RunApprovedAsync"/>, the end is posted in the chat.</summary>
+    public void Attach(ConciergeApprovals approvals)
+    {
+        Approvals = approvals;
+        if (Actions is { } actions) actions.Approvals = approvals;
+        approvals.Run = RunApprovedAsync;
+        approvals.Finished = PostApprovalUpdate;
+    }
+
+    /// <summary>
+    /// The call the person approved in the window, run as their own: the same tools as a turn of that chat which they
+    /// started at this computer, allowed exactly the approved tool for the list they were shown.
+    /// </summary>
+    private async Task<(string Text, bool IsError)> RunApprovedAsync(ConciergeApprovals.Entry entry, string approver, CancellationToken ct)
+    {
+        if (_store.Get(entry.ConversationId) is not { } conversation) return ("the chat that asked for this was deleted; nothing was done", true);
+        var focus = await TeamNameAsync(conversation.TeamId, ct);
+        var scope = new ConciergeTurn(entry.ConversationId, byPerson: true, remote: false) { Approved = (entry.Tool, entry.Key) };
+        var tools = new ConciergeTools(_bus, _store, _ui, () => focus, entry.ConversationId, _clock, Actions?.ForTurn(scope), remote: false, scope);
+        return await tools.CallToolAsync(entry.Tool, entry.Args.DeepClone().AsObject(), ct);
+    }
+
+    /// <summary>
+    /// How a request for approval ended, as an Update in the chat that asked. The Concierge then gets a turn there to say
+    /// what it means and carry on with what the person asked for; an answer of "Don't approve", and a list that moved on
+    /// (a new request waits), are only posted.
+    /// </summary>
+    private void PostApprovalUpdate(ConciergeApprovals.Entry entry)
+    {
+        var conversationId = entry.ConversationId;
+        if (_store.Get(conversationId) is null) return; // the chat was deleted meanwhile: nobody to tell
+        var (kind, text) = ApprovalUpdate(entry);
+        var id = _store.AddUpdate(conversationId, text, entry.Team ?? "", kind, null);
+        _events.Publish(UpdateEvent, new JsonObject
+        {
+            ["conversationId"] = conversationId,
+            ["message"] = MessageJson(_store.Message(id)!),
+            ["unread"] = _store.Get(conversationId)?.Unread ?? 0,
+        });
+        if (entry.State is ConciergeApprovals.State.Done or ConciergeApprovals.State.Failed)
+        {
+            _carryOn[conversationId] = 0;
+            _followUps[conversationId] = _clock.GetUtcNow() + _followUpAfter;
+        }
+    }
+
+    /// <summary>The Update's kind and text for a request that ended.</summary>
+    public static (string Kind, string Text) ApprovalUpdate(ConciergeApprovals.Entry entry)
+    {
+        var head = entry.Team is { Length: > 0 } team ? $"**{team}** · {entry.Tool}" : entry.Tool;
+        var result = (entry.Result ?? "").Trim();
+        if (result.Length > 4000) result = result[..4000] + " …(clipped)";
+        return entry.State switch
+        {
+            ConciergeApprovals.State.Done => ("done", $"{head}: approved by the person in the app, and done\n\n```\n{result}\n```"),
+            ConciergeApprovals.State.Failed => ("failed", $"{head}: approved by the person in the app, and it failed\n\n```\n{result}\n```"),
+            ConciergeApprovals.State.Denied => ("blocked", $"{head}: the person chose Don't approve; nothing was done"),
+            _ => ("blocked", $"{head}: {result}"),
+        };
+    }
+
     public bool TryPostTaskUpdate(Tasks.TaskWake wake, string team)
     {
         if (ConciergeHostTasks.IsCompanion(wake.Member)) return true;
@@ -577,6 +645,7 @@ public sealed class ConciergeService
         _followUps.TryRemove(id, out _);
         _carryOn.TryRemove(id, out _);
         _carriedOn.TryRemove(id, out _);
+        Approvals?.Forget(id);
         _remote.TryRemove(id, out _);
         return _store.Delete(id);
     }
