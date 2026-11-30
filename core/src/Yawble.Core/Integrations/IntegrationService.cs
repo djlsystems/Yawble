@@ -484,8 +484,9 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 ?? throw new ArgumentException($"no integration named '{args["cli"]}' is enabled for your team");
             return CommandsFor(cli, run.Member.TeamId, Strings(args["prefix"]));
         }
-        var reason = args["reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) && !string.IsNullOrWhiteSpace(rs) ? rs.Trim() : null;
-        var repoName = args["repo"] is JsonValue pv && pv.TryGetValue<string>(out var ps) && !string.IsNullOrWhiteSpace(ps) ? ps.Trim() : null;
+        var a = new RpcArgs(args, ArgErrors.Tool);
+        var reason = a.OptText("reason");
+        var repoName = a.OptText("repo");
         var (repoPath, repoBase) = RepoFolder(run.Member.TeamId, repoName); // an unknown name is refused here, before anything runs
         if (tool is "pr_open" or "pr_status")
         {
@@ -501,7 +502,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             var teamBranch = Teams.TeamRepos.TeamBranchFor(run.Member.Team);
             var prArgs = tool == "pr_status"
                 ? provider.StatusArgs(teamBranch)
-                : provider.OpenArgs(teamBranch, baseBranch, Text(args, "title"), Text(args, "body"));
+                : provider.OpenArgs(teamBranch, baseBranch, a.Text("title"), a.Text("body"));
             // decided by the built-in's own row (pr_open / pr_status) of that CLI, the floors still checked on its real arguments
             return await DecideAndRunAsync(run, cli, prArgs, tool == "pr_status" ? reason ?? "read the team branch's pull requests" : reason, ct, repoName,
                 decideOn: [tool], action: tool);
@@ -541,9 +542,6 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         if (leaves.Count > Cap) sb.Append($"... {leaves.Count - Cap} more: narrow with prefix.\n");
         return sb.ToString();
     }
-
-    private static string Text(JsonObject args, string name) =>
-        args[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : throw new ArgumentException($"'{name}' is required");
 
     /// <summary>A call decided by the rules: refused, asked (a request for the person), or run now.</summary>
     /// <param name="decideOn">The words the rules decide on (a built-in's name, e.g. ["pr_open"]); the real arguments by default.</param>

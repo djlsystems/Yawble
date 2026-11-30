@@ -591,15 +591,15 @@ public sealed partial class IntegrationService
     /// <summary>An agent's call of an API tool: list and describe (always allowed, not logged), or an action decided by the rules and sent from here.</summary>
     private async Task<string> CallApiAsync(RunContext run, ApiRecord api, JsonObject args, CancellationToken ct)
     {
-        var action = args["action"] is JsonValue av && av.TryGetValue<string>(out var at) && at.Trim().Length > 0 ? at.Trim()
-            : throw new ArgumentException("give an action id (action \"list\" shows them)");
+        var a = new RpcArgs(args, ArgErrors.Tool);
+        var action = a.Text("action", message: "give an action id (action \"list\" shows them)");
         var prms = args["params"] switch
         {
             null => new JsonObject(),
             JsonObject o => (JsonObject)o.DeepClone(),
             _ => throw new ArgumentException("params is an object of parameters by name, e.g. {\"petId\": \"7\"}"),
         };
-        var reason = args[ReasonProperty] is JsonValue rv && rv.TryGetValue<string>(out var rs) && !string.IsNullOrWhiteSpace(rs) ? rs.Trim() : null;
+        var reason = a.OptText(ReasonProperty);
         var ops = ApiOps(api.Id);
         var team = ApiRulesOf(api.Id, run.Member.TeamId);
         var global = ApiRulesOf(api.Id, null);

@@ -249,7 +249,7 @@ public sealed class ConciergeActions(
             // Every action needs the person's own message; the local-only ones also need it to come from this computer's window.
             if (!_turn.ByPerson) throw new ArgumentException(ReviewRefusal(name));
             if (_turn.Remote && LocalOnly.Contains(name)) throw new ArgumentException(RemoteRefusal(name));
-            var text = await CallAsync(name, args, ct);
+            var text = await CallAsync(name, new RpcArgs(args, ArgErrors.Tool), ct);
             outcome = text.StartsWith("NOT DONE", StringComparison.Ordinal) ? "awaiting the person's yes" : "ok";
             return text;
         }
@@ -273,14 +273,14 @@ public sealed class ConciergeActions(
         return o;
     }
 
-    private async Task<string> CallAsync(string name, JsonObject args, CancellationToken ct)
+    private async Task<string> CallAsync(string name, RpcArgs args, CancellationToken ct)
     {
         switch (name)
         {
             case "backlog_edit":
             {
-                var p = new JsonObject { ["id"] = ItemId(args), ["title"] = Optional(args, "title"), ["body"] = Optional(args, "body"),
-                    ["team"] = Optional(args, "team") is { } t ? (await TeamAsync(t, ct)).Name : null };
+                var p = new JsonObject { ["id"] = ItemId(args), ["title"] = args.OptText("title", trim: false), ["body"] = args.OptText("body", trim: false),
+                    ["team"] = args.OptText("team", trim: false) is { } t ? (await TeamAsync(t, ct)).Name : null };
                 if (p["title"] is null && p["body"] is null && p["team"] is null) throw new ArgumentException("give a new title, body or team");
                 return $"ok: edited {Label(await board("backlog.edit", p, ct))}.";
             }
@@ -293,31 +293,31 @@ public sealed class ConciergeActions(
             case "backlog_dispatch":
             {
                 var id = ItemId(args);
-                if (Optional(args, "new_team") is { } fresh)
+                if (args.OptText("new_team", trim: false) is { } fresh)
                 {
-                    var n = await board("backlog.dispatchNew", new JsonObject { ["id"] = id, ["name"] = fresh, ["managerCli"] = Optional(args, "manager_cli"),
-                        ["repoPath"] = Optional(args, "repo_path"), ["repoUrl"] = Optional(args, "repo_url") }, ct);
+                    var n = await board("backlog.dispatchNew", new JsonObject { ["id"] = id, ["name"] = fresh, ["managerCli"] = args.OptText("manager_cli", trim: false),
+                        ["repoPath"] = args.OptText("repo_path", trim: false), ["repoUrl"] = args.OptText("repo_url", trim: false) }, ct);
                     return $"ok: made team {fresh} and dispatched {Label(n)} to its Manager.";
                 }
-                var team = await TeamAsync(Required(args, "team"), ct);
-                var r = await board("backlog.dispatch", new JsonObject { ["id"] = id, ["teamId"] = team.Id, ["again"] = Bool(args, "again") }, ct);
+                var team = await TeamAsync(args.Text("team", trim: false), ct);
+                var r = await board("backlog.dispatch", new JsonObject { ["id"] = id, ["teamId"] = team.Id, ["again"] = args.Flag("again", fromText: true) }, ct);
                 return $"ok: dispatched {Label(r)} to the Manager of {team.Name}. It runs when a slot is free.";
             }
             case "board_move":
             {
-                var lane = Required(args, "lane");
-                await board("board.move", new JsonObject { ["id"] = Long(args, "card") ?? throw new ArgumentException("'card' is required"), ["lane"] = lane, ["note"] = Optional(args, "note") }, ct);
+                var lane = args.Text("lane", trim: false);
+                await board("board.move", new JsonObject { ["id"] = Long(args, "card") ?? throw new ArgumentException("'card' is required"), ["lane"] = lane, ["note"] = args.OptText("note", trim: false) }, ct);
                 return $"ok: card {args["card"]} moved to {lane}; the team's Manager is told.";
             }
             case "board_comment":
-                await board("board.comment", new JsonObject { ["id"] = Long(args, "card") ?? throw new ArgumentException("'card' is required"), ["text"] = Required(args, "text") }, ct);
+                await board("board.comment", new JsonObject { ["id"] = Long(args, "card") ?? throw new ArgumentException("'card' is required"), ["text"] = args.Text("text", trim: false) }, ct);
                 return $"ok: commented on card {args["card"]}; the team's Manager is told.";
 
             case "git_branches_delete":
             {
                 var (team, repo) = await RepoAsync(args, ct);
                 // Each deleted branch's commits are recorded, so the commit view still opens them.
-                var plan = await git.PlanDeleteAsync(repo, List(args, "branches"), List(args, "unmerged_ok"), Bool(args, "remote"), ct,
+                var plan = await git.PlanDeleteAsync(repo, List(args, "branches"), List(args, "unmerged_ok"), args.Flag("remote", fromText: true), ct,
                     deleted: bus.Repos is { } teamRepos ? (b, sha, token) => teamRepos.RecordBranchDeletedAsync(team.Id, team.Name, repo.Path, repo.BaseBranch, b, sha, token) : null);
                 return await ConfirmedAsync(name, args, $"Delete these branches in {team.Name}:\n{plan.Text}", plan.Key, plan.Empty, plan.Run, ct);
             }
@@ -332,19 +332,19 @@ public sealed class ConciergeActions(
             case "git_push_branch":
             {
                 var (team, repo) = await RepoAsync(args, ct);
-                return $"ok: {team.Name}/{repo.Name}: " + await git.PushBranchAsync(repo, Required(args, "branch"), ct);
+                return $"ok: {team.Name}/{repo.Name}: " + await git.PushBranchAsync(repo, args.Text("branch", trim: false), ct);
             }
             case "git_sync_branch":
             {
                 var (team, repo) = await RepoAsync(args, ct);
-                return $"ok: {team.Name}/{repo.Name}: " + await git.SyncBranchAsync(repo, Required(args, "branch"), ct);
+                return $"ok: {team.Name}/{repo.Name}: " + await git.SyncBranchAsync(repo, args.Text("branch", trim: false), ct);
             }
             case "git_pr_open":
             {
                 var (team, repo) = await RepoAsync(args, ct);
                 var prs = await PullRequestsAsync(team, repo, ct);
-                var branch = Required(args, "branch");
-                var r = await prs.OpenAsync(repo.Path, branch, repo.BaseBranch, Required(args, "title"), Optional(args, "body") ?? "", ct);
+                var branch = args.Text("branch", trim: false);
+                var r = await prs.OpenAsync(repo.Path, branch, repo.BaseBranch, args.Text("title", trim: false), args.OptText("body", trim: false) ?? "", ct);
                 return $"ok: opened a pull request on {RepoProviders.Label(prs.Kind)} for {branch} into {repo.BaseBranch}: {r}";
             }
             case "git_pr_merge":
@@ -362,7 +362,7 @@ public sealed class ConciergeActions(
 
             case "team_archive":
             {
-                var team = await TeamAsync(Required(args, "team"), ct);
+                var team = await TeamAsync(args.Text("team", trim: false), ct);
                 var text = $"Archive team {team.Name}: {team.Running} running, {team.Queued} queued, {team.MembersText}. It stops taking work and leaves the lists; team_unarchive brings it back.";
                 return await ConfirmedAsync(name, args, text, $"{team.Id}:{team.Name}:{team.Running}:{team.Queued}", false, async token =>
                 {
@@ -372,13 +372,13 @@ public sealed class ConciergeActions(
             }
             case "team_unarchive":
             {
-                var team = await TeamAsync(Required(args, "team"), ct);
+                var team = await TeamAsync(args.Text("team", trim: false), ct);
                 await ui("teams.unarchive", new JsonObject { ["teamId"] = team.Id }, ct);
                 return $"ok: {team.Name} is back.";
             }
             case "team_delete":
             {
-                var team = await TeamAsync(Required(args, "team"), ct);
+                var team = await TeamAsync(args.Text("team", trim: false), ct);
                 var text = $"DELETE team {team.Name} ({team.MembersText}, its messages and cards). This cannot be undone; its repository folder is left on this computer.";
                 return await ConfirmedAsync(name, args, text, $"{team.Id}:{team.Name}", false, async token =>
                 {
@@ -392,12 +392,12 @@ public sealed class ConciergeActions(
                 return await DoctorFixAsync(args, ct);
             case "team_agent_change":
             {
-                var team = await TeamAsync(Required(args, "team"), ct);
-                var memberName = Required(args, "member");
+                var team = await TeamAsync(args.Text("team", trim: false), ct);
+                var memberName = args.Text("member", trim: false);
                 var member = (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member).FirstOrDefault(m => string.Equals(m.Name, memberName, StringComparison.OrdinalIgnoreCase))
                              ?? throw new ArgumentException($"{team.Name} has no member '{memberName}'");
-                var cli = Optional(args, "cli") ?? member.Cli;
-                var model = Optional(args, "model") ?? (cli == member.Cli ? member.Model : "");
+                var cli = args.OptText("cli", trim: false) ?? member.Cli;
+                var model = args.OptText("model", trim: false) ?? (cli == member.Cli ? member.Model : "");
                 await ui("members.update", new JsonObject { ["memberId"] = member.Id, ["cli"] = cli, ["instructions"] = member.Instructions, ["model"] = model,
                     ["credential"] = cli == member.Cli ? member.Credential : "default" }, ct);
                 return $"ok: {team.Name}/{member.Name} now uses {cli}{(model.Length > 0 ? $" ({model})" : "")}; it applies from its next run.";
@@ -405,9 +405,9 @@ public sealed class ConciergeActions(
             case "folder_request":
             {
                 // Only raises the ask: the person answers it in Needs you, and chooses there whom the approval covers.
-                var team = await TeamAsync(Required(args, "team"), ct);
+                var team = await TeamAsync(args.Text("team", trim: false), ct);
                 var asks = bus.FolderAsks ?? throw new ArgumentException("folder requests are not available on this computer");
-                return await asks.RequestFromConciergeAsync(team.Name, Optional(args, "member"), Required(args, "path"), Required(args, "access"), Required(args, "reason"), ct);
+                return await asks.RequestFromConciergeAsync(team.Name, args.OptText("member", trim: false), args.Text("path", trim: false), args.Text("access", trim: false), args.Text("reason", trim: false), ct);
             }
         }
         throw new ArgumentException($"unknown tool: {name}");
@@ -421,13 +421,13 @@ public sealed class ConciergeActions(
     /// this conversation started by the person at this computer runs <paramref name="run"/>. Answers "NOT DONE ..." or "ok: ...".
     /// </summary>
     public Task<string> ConfirmAsync(string tool, JsonObject args, string plan, string key, Func<CancellationToken, Task<string>> run, CancellationToken ct) =>
-        ConfirmedAsync(tool, args, plan, key, false, run, ct);
+        ConfirmedAsync(tool, new RpcArgs(args, ArgErrors.Tool), plan, key, false, run, ct);
 
-    private async Task<string> ConfirmedAsync(string tool, JsonObject args, string plan, string key, bool empty, Func<CancellationToken, Task<string>> run, CancellationToken ct)
+    private async Task<string> ConfirmedAsync(string tool, RpcArgs args, string plan, string key, bool empty, Func<CancellationToken, Task<string>> run, CancellationToken ct)
     {
         if (empty) return "nothing to do:\n" + plan;
         key = Hash(key);
-        string Issue() => _book.Issue(_turn, tool, key, plan, ArgumentsText(args));
+        string Issue() => _book.Issue(_turn, tool, key, plan, ArgumentsText(args.Object!));
         string Shown(string tool, string plan, string token, string? why) => Show(tool, args, plan, key, token, why);
         if (_turn.Approved is { } approved)
         {
@@ -436,7 +436,7 @@ public sealed class ConciergeActions(
             return Shown(tool, plan, Issue(), ListChanged);
         }
         string? why = null;
-        if (Optional(args, "confirm") is { } token)
+        if (args.OptText("confirm", trim: false) is { } token)
         {
             switch (_book.Redeem(_turn, tool, key, token))
             {
@@ -486,10 +486,10 @@ public sealed class ConciergeActions(
     /// The answer for a list that waits for the person. In a turn the person started at this computer it becomes a request
     /// in the app's window, answered with one click; anywhere else it waits for a yes typed in the chat.
     /// </summary>
-    private string Show(string tool, JsonObject args, string plan, string key, string token, string? why)
+    private string Show(string tool, RpcArgs args, string plan, string key, string token, string? why)
     {
         if (Approvals is not { } approvals || !_turn.ByPerson || _turn.Remote || _turn.ConversationId.Length == 0) return ShownInChat(tool, plan, token, why);
-        var id = approvals.Request(_turn.ConversationId, tool, args, plan, key, token, Optional(args, "team"));
+        var id = approvals.Request(_turn.ConversationId, tool, args.Object!, plan, key, token, args.OptText("team", trim: false));
         return $"NOT DONE. {(why is null ? "" : why + " ")}A request for the person's approval now waits in the app's window, under the bell and above the chat " +
                $"(request {id}), with Approve and Don't approve:\n{plan}\n" +
                "Tell the person in a sentence or two what it will do and that it waits there for their click. Do not ask them to type yes, and do not show the " +
@@ -517,9 +517,9 @@ public sealed class ConciergeActions(
     /// Runs one doctor fix (Settings > Health) when the person asks. The first call never runs a fix that removes or archives
     /// (the doctor answers needsConfirm): it shows what it would do with a token, and only the person's yes in a later turn runs it.
     /// </summary>
-    private async Task<string> DoctorFixAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> DoctorFixAsync(RpcArgs args, CancellationToken ct)
     {
-        var fix = Required(args, "fix").Trim();
+        var fix = args.Text("fix", trim: false).Trim();
         var probe = await ui("ops.doctorFix", new JsonObject { ["fix"] = fix }, ct) as JsonObject
                     ?? throw new ArgumentException("the health fixes are not available from here; the person can use Settings > Health");
         var message = probe["message"]?.GetValue<string>() ?? "";
@@ -556,14 +556,14 @@ public sealed class ConciergeActions(
     /// forced update). The first call shows old and new commit and a token; the run, after the person's yes, checks they are
     /// still the ones shown. Refused while the member runs, at either call.
     /// </summary>
-    private async Task<string> RealignAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> RealignAsync(RpcArgs args, CancellationToken ct)
     {
-        var team = await TeamAsync(Required(args, "team"), ct);
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
         var teamRepos = bus.Repos ?? throw new ArgumentException("this app has no team repositories");
-        var memberName = Required(args, "member");
+        var memberName = args.Text("member", trim: false);
         var member = (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member).FirstOrDefault(m => string.Equals(m.Name, memberName.Trim(), StringComparison.OrdinalIgnoreCase))
                      ?? throw new ArgumentException($"{team.Name} has no member '{memberName}'");
-        var repoName = Optional(args, "repo");
+        var repoName = args.OptText("repo", trim: false);
         async Task<string?> Running(CancellationToken token) => await bus.ActiveRunOfAsync(member.Id, token) is { } run ? $"run {run}" : null;
         try
         {
@@ -601,12 +601,12 @@ public sealed class ConciergeActions(
         public JsonObject Result { get; } = result;
     }
 
-    private async Task<string> EnvSetAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> EnvSetAsync(RpcArgs args, CancellationToken ct)
     {
-        var team = await TeamAsync(Required(args, "team"), ct);
-        var name = Required(args, "name").Trim();
-        var remove = Bool(args, "remove");
-        var value = args["value"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
+        var name = args.Text("name", trim: false).Trim();
+        var remove = args.Flag("remove", fromText: true);
+        var value = args.OptStr("value");
         if (!remove && value is null) throw new ArgumentException("'value' is required (or remove: true)");
         var current = await ui("teams.env", new JsonObject { ["teamId"] = team.Id }, ct) as JsonObject ?? [];
         var entries = new JsonArray();
@@ -669,11 +669,11 @@ public sealed class ConciergeActions(
         return PullRequestProviders.For(kind, run)!;
     }
 
-    private async Task<(TeamSummary Team, ActionRepo Repo)> RepoAsync(JsonObject args, CancellationToken ct)
+    private async Task<(TeamSummary Team, ActionRepo Repo)> RepoAsync(RpcArgs args, CancellationToken ct)
     {
-        var team = await TeamAsync(Required(args, "team"), ct);
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
         var list = await repos(team, ct);
-        var want = Optional(args, "repo") ?? "main";
+        var want = args.OptText("repo", trim: false) ?? "main";
         return (team, list.FirstOrDefault(r => string.Equals(r.Name, want, StringComparison.OrdinalIgnoreCase))
                       ?? throw new ArgumentException($"{team.Name} has no repository '{want}'. It has: {string.Join(", ", list.Select(r => r.Name))}"));
     }
@@ -685,27 +685,19 @@ public sealed class ConciergeActions(
                ?? throw new ArgumentException($"there is no team '{name}'. Teams: {string.Join(", ", teams.Select(t => t.Name))}");
     }
 
-    private static long ItemId(JsonObject args)
+    private static long ItemId(RpcArgs args)
     {
-        var raw = Required(args, "item").Trim().TrimStart('B', 'b');
+        var raw = args.Text("item", trim: false).Trim().TrimStart('B', 'b');
         return long.TryParse(raw, out var id) ? id : throw new ArgumentException("'item' is a backlog label such as B006");
     }
 
     private static string Label(JsonNode? item) => item?["label"]?.GetValue<string>() ?? "the item";
 
-    private static string Required(JsonObject args, string name) => Optional(args, name) ?? throw new ArgumentException($"'{name}' is required");
-
-    private static string? Optional(JsonObject args, string name) =>
-        args[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
-
-    private static bool Bool(JsonObject args, string name) =>
-        args[name] is JsonValue v && (v.TryGetValue<bool>(out var b) ? b : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var c) && c);
-
-    private static long? Long(JsonObject args, string name) =>
+    private static long? Long(RpcArgs args, string name) =>
         args[name] is JsonValue v ? (v.TryGetValue<long>(out var i) ? i : v.TryGetValue<int>(out var n) ? n : v.TryGetValue<string>(out var s) && long.TryParse(s, out var j) ? j : null) : null;
 
     /// <summary>A list given as a JSON array or as comma/space separated text.</summary>
-    private static IReadOnlyList<string> List(JsonObject args, string name) => args[name] switch
+    private static IReadOnlyList<string> List(RpcArgs args, string name) => args[name] switch
     {
         JsonArray a => a.Select(x => x?.ToString() ?? "").Where(x => x.Length > 0).ToList(),
         JsonValue v when v.TryGetValue<string>(out var s) => s.Split([',', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),

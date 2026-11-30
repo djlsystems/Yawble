@@ -334,31 +334,27 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     /// <summary>Reads a <c>program_request</c> call. Anything but its own parameters is refused, a single command line among them.</summary>
     public static ProgramRequest ReadRequest(JsonObject args, string tool)
     {
-        static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+        var a = new RpcArgs(args, ArgErrors.Tool);
         if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret")) is { } extra)
             throw new ArgumentException(extra is "command" or "cmd" or "shell" or "line"
                 ? $"{tool} takes a program and its arguments as a list ('program', 'args'), never one command line"
                 : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s and secret");
-        var list = new List<string>();
-        if (args["args"] is JsonArray a)
-        {
-            foreach (var item in a)
-                list.Add(item is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new ArgumentException("'args' is a list of strings, one per argument"));
-        }
-        else if (args["args"] is not null) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
+        if (args["args"] is not (null or JsonArray)) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
+        var list = a.Strings("args", "'args' is a list of strings, one per argument");
         (string, string, string)? secret = null;
         if (args["secret"] is JsonObject o)
         {
             if (o.ContainsKey("value")) throw new ArgumentException("a secret names a Connection and its field, never a value");
-            secret = (Text(o["connection"]) ?? throw new ArgumentException("secret: which Connection (its name)?"),
-                Text(o["field"]) ?? throw new ArgumentException("secret: which field of the Connection?"),
-                Text(o["env"]) ?? throw new ArgumentException("secret: which environment variable does the program read it from ('env')?"));
+            var named = a.Sub("secret");
+            secret = (named.Text("connection", message: "secret: which Connection (its name)?"),
+                named.Text("field", message: "secret: which field of the Connection?"),
+                named.Text("env", message: "secret: which environment variable does the program read it from ('env')?"));
         }
         else if (args["secret"] is not null) throw new ArgumentException("'secret' is {connection, field, env}: it names a Connection, never a value");
-        return new ProgramRequest(Text(args["program"]) ?? throw new ArgumentException("'program' is required: the program's name or full path"), list, Text(args["repo"]), Text(args["folder"]),
-            Text(args["reason"]) ?? throw new ArgumentException("'reason' is required: one plain sentence on why, which the person reads on the request"))
+        return new ProgramRequest(a.Text("program", message: "'program' is required: the program's name or full path"), list, a.OptText("repo"), a.OptText("folder"),
+            a.Text("reason", message: "'reason' is required: one plain sentence on why, which the person reads on the request"))
         {
-            Name = Text(args["name"]), TimeoutSeconds = Opt(args, "timeout_s") is { } t ? (int)Math.Clamp(t, int.MinValue, int.MaxValue) : null, Secret = secret,
+            Name = a.OptText("name"), TimeoutSeconds = Opt(args, "timeout_s") is { } t ? (int)Math.Clamp(t, int.MinValue, int.MaxValue) : null, Secret = secret,
         };
     }
 
@@ -385,9 +381,9 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         }
         if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("name" or "reason")) is { } extra)
             throw new ArgumentException($"task_run takes only 'name' and 'reason', not '{extra}': the program, its arguments and its environment are the ones on the team's list");
-        var name = args["name"] is JsonValue nv && nv.TryGetValue<string>(out var n) ? n : null;
-        var reason = args["reason"] is JsonValue rv && rv.TryGetValue<string>(out var r) ? r : null;
-        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("'name' is required (see task_list)");
+        var a = new RpcArgs(args, ArgErrors.Tool);
+        var name = a.Text("name", trim: false, message: "'name' is required (see task_list)");
+        var reason = a.OptStr("reason");
         var result = await tasks.RequestAsync(teamId, name, reason ?? "", run.Member.Qualified, run.Correlation, run.Causation, ct, mayAsk: manager, askerKind: manager ? "manager" : "member");
         return result.Text;
     }

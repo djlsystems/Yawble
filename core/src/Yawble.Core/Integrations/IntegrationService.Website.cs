@@ -337,20 +337,18 @@ public sealed partial class IntegrationService
         }
     }
 
-    private static string? WebsiteArg(JsonObject args, string name) =>
-        args[name] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
-
     /// <summary>Checks an action's data and builds the host request, or throws an ArgumentException the agent can read. Nothing is sent here.</summary>
     private WebsiteRequest PlanWebsite(ApiRecord api, ApiOp op, JsonObject args, long teamId, string member)
     {
         var site = HttpUrl(api.BaseUrl) ?? throw new ArgumentException($"{api.Name} has no site address");
         var host = new JsonObject();
-        var selector = WebsiteArg(args, "selector");
+        RpcArgs a = args;
+        var selector = a.OptFilled("selector");
         if (selector is { Length: > 1000 }) throw new ArgumentException("the selector is too long (1000 characters at most)");
         switch (op.Id)
         {
             case "open":
-                var given = WebsiteArg(args, "url") ?? throw new ArgumentException("open needs a url (a full address on the site, or a path on it)");
+                var given = a.OptFilled("url") ?? throw new ArgumentException("open needs a url (a full address on the site, or a path on it)");
                 if (given.Contains((char)92)) throw new ArgumentException("a web address does not contain a backslash");
                 if (!Uri.TryCreate(site, given.Trim(), out var resolved)) throw new ArgumentException($"{Clip(given, 100)} is not a web address");
                 if (resolved.Scheme is not ("http" or "https")) throw new ArgumentException($"{Clip(given, 100)} is not a web address (only http and https pages are opened)");
@@ -362,7 +360,7 @@ public sealed partial class IntegrationService
                 host["selector"] = selector;
                 if (op.Id == "fill")
                 {
-                    var text = WebsiteArg(args, "text") ?? throw new ArgumentException("fill needs text");
+                    var text = a.OptFilled("text") ?? throw new ArgumentException("fill needs text");
                     if (SecretScrubber.Scrub(text) != text) throw new ArgumentException("the text contains a stored secret; it is never typed by an agent");
                     if (text.Length > WebsiteMaxTextChars) throw new ArgumentException($"the text is too long ({WebsiteMaxTextChars} characters at most)");
                     host["text"] = text;
@@ -424,14 +422,15 @@ public sealed partial class IntegrationService
 
     private async Task<ToolReply> CallWebsiteAsync(RunContext run, ApiRecord api, JsonObject args, CancellationToken ct)
     {
-        var action = WebsiteArg(args, "action")?.Trim() ?? throw new ArgumentException("give an action (open, read, screenshot, click, fill or submit)");
-        var reason = new[] { WebsiteArg(args, ReasonProperty), WebsiteArg(args, "reason") }.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim();
+        RpcArgs a = args;
+        var action = a.OptFilled("action")?.Trim() ?? throw new ArgumentException("give an action (open, read, screenshot, click, fill or submit)");
+        var reason = new[] { a.OptFilled(ReasonProperty), a.OptFilled("reason") }.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim();
         var team = ApiRulesOf(api.Id, run.Member.TeamId);
         var global = ApiRulesOf(api.Id, null);
         var op = ApiOps(api.Id).FirstOrDefault(o => o.Id == action && !o.Gone);
         if (op is null) return new ToolReply($"refused: no action '{Clip(SecretScrubber.Scrub(action), 100)}' (open, read, screenshot, click, fill, submit)", null);
         var data = new JsonObject();
-        foreach (var k in new[] { "url", "selector", "text" }) if (WebsiteArg(args, k) is { } v) data[k] = v;
+        foreach (var k in new[] { "url", "selector", "text" }) if (a.OptFilled(k) is { } v) data[k] = v;
         var integration = "api:" + api.Name;
         string[] callArgs = [op.Id, SecretScrubber.Scrub(data.ToJsonString())];
         var (decision, rule) = ApiDecide(op, team, global);

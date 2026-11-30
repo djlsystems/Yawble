@@ -55,7 +55,7 @@ public sealed class ConciergeReadTools(
         if (remote && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
         var text = name switch
         {
-            "backlog_list" => await BacklogListAsync(Flag(args, "archived"), ct),
+            "backlog_list" => await BacklogListAsync(new RpcArgs(args).Flag("archived", fromText: true), ct),
             "backlog_item" => await BacklogItemAsync(Required(args, "item"), ct),
             "board_list" => await BoardListAsync(Optional(args, "team"), ct),
             "board_card" => await BoardCardAsync(Required(args, "card"), ct),
@@ -852,9 +852,6 @@ public sealed class ConciergeReadTools(
 
     private static string? Optional(JsonObject args, string name) =>
         args[name] is JsonValue v && (v.TryGetValue<string>(out var s) ? s : v.ToString()) is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
-
-    private static bool Flag(JsonObject args, string name) =>
-        args[name] is JsonValue v && (v.TryGetValue<bool>(out var b) ? b : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var c) && c);
 
     private static int? Int(JsonObject args, string name) =>
         args[name] is JsonValue v ? (v.TryGetValue<int>(out var i) ? i : v.TryGetValue<string>(out var s) && int.TryParse(s, out var j) ? j : null) : null;
