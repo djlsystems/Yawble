@@ -8,6 +8,8 @@ using Yawble.Core.Bus;
 using Yawble.Core.Integrations;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Concierge;
 
@@ -53,7 +55,7 @@ public sealed class ConciergeReadTools(
         if (remote && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
         var text = name switch
         {
-            "backlog_list" => await BacklogListAsync(Flag(args, "archived"), ct),
+            "backlog_list" => await BacklogListAsync(new RpcArgs(args).Flag("archived", fromText: true), ct),
             "backlog_item" => await BacklogItemAsync(Required(args, "item"), ct),
             "board_list" => await BoardListAsync(Optional(args, "team"), ct),
             "board_card" => await BoardCardAsync(Required(args, "card"), ct),
@@ -851,9 +853,6 @@ public sealed class ConciergeReadTools(
     private static string? Optional(JsonObject args, string name) =>
         args[name] is JsonValue v && (v.TryGetValue<string>(out var s) ? s : v.ToString()) is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
 
-    private static bool Flag(JsonObject args, string name) =>
-        args[name] is JsonValue v && (v.TryGetValue<bool>(out var b) ? b : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var c) && c);
-
     private static int? Int(JsonObject args, string name) =>
         args[name] is JsonValue v ? (v.TryGetValue<int>(out var i) ? i : v.TryGetValue<string>(out var s) && int.TryParse(s, out var j) ? j : null) : null;
 
@@ -901,24 +900,6 @@ public sealed class ConciergeReadTools(
         yield return Tool("skills_list", "The skills you can load: procedures for work you do now and then (e.g. 'scripts': writing, checking, test-running and saving a team's scripts). Reads only.");
         yield return Tool("skills_get", "Loads one skill's text (see skills_list). Load 'scripts' before you write, fix, run or propose a script.",
             ("name", "string", "The skill's name, e.g. scripts.", true));
-    }
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
     }
 }
 

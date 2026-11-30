@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
 using Yawble.Core.Provenance;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Tasks;
 
@@ -298,75 +299,62 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     /// <summary>The definition of <c>program_request</c>: for a team's Manager, or (with <c>team</c>) for the Concierge.</summary>
     public static JsonObject RequestToolDefinition(string name, bool forConcierge)
     {
-        static JsonObject P(string type, string description) => new() { ["type"] = type, ["description"] = description };
-        var properties = new JsonObject();
-        if (forConcierge) properties["team"] = P("string", "The team's name.");
-        properties["program"] = P("string", "The program: its name when it is on the PATH (az, npm, pwsh, dotnet), or its full path, or a path inside the repository.");
-        properties["args"] = new JsonObject
+        var parameters = new List<ToolParam>();
+        if (forConcierge) parameters.Add(("team", "string", "The team's name.", true));
+        parameters.Add(("program", "string", "The program: its name when it is on the PATH (az, npm, pwsh, dotnet), or its full path, or a path inside the repository.", true));
+        parameters.Add(new ToolParam("args", new JsonObject
         {
             ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" },
             ["description"] = "Its arguments, one per item, exactly as the program gets them. A shell with an inline command (-c, /c, -Command) is refused: put the commands in a script in the repository.",
-        };
-        properties["repo"] = P("string", "The team repository it runs in (team_repos names them; 'main' when left out). Leave out when folder is a full path.");
-        properties["folder"] = P("string", "The folder it runs in: a path inside the repository ('.' when left out), or the full path of the team's documents folder or of a folder on the team's list.");
-        properties["reason"] = P("string", "Why, in one plain sentence. The person reads it on the request.");
-        properties["name"] = P("string", "A short name for the team's list (a-z, 0-9, '-'), such as deploy. Optional.");
-        properties["timeout_s"] = P("integer", $"The time limit in seconds ({HostTaskRules.MinTimeoutSeconds} to {HostTaskRules.MaxTimeoutSeconds}; 600 when left out).");
-        properties["secret"] = new JsonObject
+        }, false));
+        parameters.Add(("repo", "string", "The team repository it runs in (team_repos names them; 'main' when left out). Leave out when folder is a full path.", false));
+        parameters.Add(("folder", "string", "The folder it runs in: a path inside the repository ('.' when left out), or the full path of the team's documents folder or of a folder on the team's list.", false));
+        parameters.Add(("reason", "string", "Why, in one plain sentence. The person reads it on the request.", true));
+        parameters.Add(("name", "string", "A short name for the team's list (a-z, 0-9, '-'), such as deploy. Optional.", false));
+        parameters.Add(("timeout_s", "integer", $"The time limit in seconds ({HostTaskRules.MinTimeoutSeconds} to {HostTaskRules.MaxTimeoutSeconds}; 600 when left out).", false));
+        parameters.Add(new ToolParam("secret", new JsonObject
         {
             ["type"] = "object", ["additionalProperties"] = false,
             ["description"] = "A secret the program needs, from one of the person's Connections: named, never its value. Optional.",
             ["properties"] = new JsonObject
             {
-                ["connection"] = P("string", "The Connection's name."),
-                ["field"] = P("string", "The Connection's secret field, such as token."),
-                ["env"] = P("string", "The environment variable the program reads it from, such as AZURE_TOKEN."),
+                ["connection"] = new JsonObject { ["type"] = "string", ["description"] = "The Connection's name." },
+                ["field"] = new JsonObject { ["type"] = "string", ["description"] = "The Connection's secret field, such as token." },
+                ["env"] = new JsonObject { ["type"] = "string", ["description"] = "The environment variable the program reads it from, such as AZURE_TOKEN." },
             },
             ["required"] = new JsonArray("connection", "field", "env"),
-        };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = forConcierge
+        }, false));
+        return Tool(name,
+            forConcierge
                 ? RequestToolSays + " ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result. The result is posted in this chat as an Update when the run is over."
                 : RequestToolSays + " Only the team's Manager may ask: a member asks its Manager. You are woken with the person's answer and, when allowed, the result (exit code, output tail, log path).",
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object", ["properties"] = properties,
-                ["required"] = forConcierge ? new JsonArray("team", "program", "reason") : new JsonArray("program", "reason"),
-                ["additionalProperties"] = false,
-            },
-        };
+            [.. parameters]);
     }
 
     /// <summary>Reads a <c>program_request</c> call. Anything but its own parameters is refused, a single command line among them.</summary>
     public static ProgramRequest ReadRequest(JsonObject args, string tool)
     {
-        static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+        var a = new RpcArgs(args, ArgErrors.Tool);
         if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret")) is { } extra)
             throw new ArgumentException(extra is "command" or "cmd" or "shell" or "line"
                 ? $"{tool} takes a program and its arguments as a list ('program', 'args'), never one command line"
                 : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s and secret");
-        var list = new List<string>();
-        if (args["args"] is JsonArray a)
-        {
-            foreach (var item in a)
-                list.Add(item is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new ArgumentException("'args' is a list of strings, one per argument"));
-        }
-        else if (args["args"] is not null) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
+        if (args["args"] is not (null or JsonArray)) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
+        var list = a.Strings("args", "'args' is a list of strings, one per argument");
         (string, string, string)? secret = null;
         if (args["secret"] is JsonObject o)
         {
             if (o.ContainsKey("value")) throw new ArgumentException("a secret names a Connection and its field, never a value");
-            secret = (Text(o["connection"]) ?? throw new ArgumentException("secret: which Connection (its name)?"),
-                Text(o["field"]) ?? throw new ArgumentException("secret: which field of the Connection?"),
-                Text(o["env"]) ?? throw new ArgumentException("secret: which environment variable does the program read it from ('env')?"));
+            var named = a.Sub("secret");
+            secret = (named.Text("connection", message: "secret: which Connection (its name)?"),
+                named.Text("field", message: "secret: which field of the Connection?"),
+                named.Text("env", message: "secret: which environment variable does the program read it from ('env')?"));
         }
         else if (args["secret"] is not null) throw new ArgumentException("'secret' is {connection, field, env}: it names a Connection, never a value");
-        return new ProgramRequest(Text(args["program"]) ?? throw new ArgumentException("'program' is required: the program's name or full path"), list, Text(args["repo"]), Text(args["folder"]),
-            Text(args["reason"]) ?? throw new ArgumentException("'reason' is required: one plain sentence on why, which the person reads on the request"))
+        return new ProgramRequest(a.Text("program", message: "'program' is required: the program's name or full path"), list, a.OptText("repo"), a.OptText("folder"),
+            a.Text("reason", message: "'reason' is required: one plain sentence on why, which the person reads on the request"))
         {
-            Name = Text(args["name"]), TimeoutSeconds = Opt(args, "timeout_s") is { } t ? (int)Math.Clamp(t, int.MinValue, int.MaxValue) : null, Secret = secret,
+            Name = a.OptText("name"), TimeoutSeconds = Opt(args, "timeout_s") is { } t ? (int)Math.Clamp(t, int.MinValue, int.MaxValue) : null, Secret = secret,
         };
     }
 
@@ -378,22 +366,6 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         RequestKind.Started => $"started (run {r.RunId}): the person always allows this program for the team, so it runs now. {then}",
         _ => r.Text,
     };
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name, ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object", ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
 
     public async Task<string> CallToolAsync(RunContext run, string tool, JsonObject args, CancellationToken ct)
     {
@@ -409,9 +381,9 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         }
         if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("name" or "reason")) is { } extra)
             throw new ArgumentException($"task_run takes only 'name' and 'reason', not '{extra}': the program, its arguments and its environment are the ones on the team's list");
-        var name = args["name"] is JsonValue nv && nv.TryGetValue<string>(out var n) ? n : null;
-        var reason = args["reason"] is JsonValue rv && rv.TryGetValue<string>(out var r) ? r : null;
-        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("'name' is required (see task_list)");
+        var a = new RpcArgs(args, ArgErrors.Tool);
+        var name = a.Text("name", trim: false, message: "'name' is required (see task_list)");
+        var reason = a.OptStr("reason");
         var result = await tasks.RequestAsync(teamId, name, reason ?? "", run.Member.Qualified, run.Correlation, run.Causation, ct, mayAsk: manager, askerKind: manager ? "manager" : "member");
         return result.Text;
     }

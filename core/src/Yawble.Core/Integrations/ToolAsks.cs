@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
@@ -6,6 +5,7 @@ using Yawble.Core.Ipc;
 using Yawble.Core.Launch;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
+using static Yawble.Core.Integrations.PersonAsks;
 
 namespace Yawble.Core.Integrations;
 
@@ -325,22 +325,21 @@ public sealed class ToolAskService
 
     public const string InstallRefusal = "a tool is installed by the person, in the app's window on this computer";
 
-    private readonly string _cs;
     private readonly IToolHost _host;
-    private readonly NetworkAskTell _tell;
     private readonly TimeProvider _clock;
+    // The part every ask for the person shares: the database, who may answer, the ask's events, the tell.
+    private readonly PersonAsks _asks;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _installing = new(1, 1);
 
     public ToolAskService(string connectionString, IToolHost host, NetworkAskTell tell, TimeProvider? clock = null)
     {
-        _cs = connectionString;
         _host = host;
-        _tell = tell;
         _clock = clock ?? TimeProvider.System;
+        _asks = new PersonAsks(connectionString, tell, _clock, "tool request", "tool_ask_events");
         // An install the app was closed during never finished here: the ask waits again, with Try again, and the
         // Approvals log gets its result (a failed event), so no install there is left without one.
-        using var c = Open();
+        using var c = _asks.Open();
         using var tx = c.BeginTransaction();
         var interrupted = new List<long>();
         using (var cmd = c.Command("SELECT id FROM tool_asks WHERE state = 'installing' ORDER BY id;"))
@@ -352,7 +351,7 @@ public sealed class ToolAskService
         foreach (var id in interrupted)
         {
             c.Exec(tx, "UPDATE tool_asks SET state = 'pending', error = 'the app closed while it was installing; try again', last_result = 'failed' WHERE id = $id AND state = 'installing';", ("$id", id));
-            Event(c, tx, id, "failed", null, null, InterruptedDetail);
+            _asks.Event(c, tx, id, "failed", null, null, InterruptedDetail);
         }
         tx.Commit();
     }
@@ -394,15 +393,13 @@ public sealed class ToolAskService
         lock (_lock)
         {
             var now = _clock.GetUtcNow();
-            using var c = Open();
+            using var c = _asks.Open();
             // The ask and the Not now hold are per package (winget id), not per catalog name: every name of the same package
             // finds the same ask and the same hold.
             var (inList, inArgs) = InNames(ToolCatalog.SamePackage(entry));
-            if (c.Scalar($"SELECT decided_at FROM tool_asks WHERE team_id = $t AND tool IN ({inList}) AND state = 'dismissed' ORDER BY decided_at DESC LIMIT 1;",
-                    [("$t", member.TeamId), .. inArgs]) is string dismissed
-                && DateTimeOffset.TryParse(dismissed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at)
-                && now - at < NotNowQuiet)
-                return $"refused: the person chose Not now for {entry.DisplayName}; your team is not asked about it again before {at + NotNowQuiet:yyyy-MM-dd HH:mm} UTC. " +
+            if (QuietUntil(c.Scalar($"SELECT decided_at FROM tool_asks WHERE team_id = $t AND tool IN ({inList}) AND state = 'dismissed' ORDER BY decided_at DESC LIMIT 1;",
+                    [("$t", member.TeamId), .. inArgs]), now, NotNowQuiet) is { } quietUntil)
+                return $"refused: the person chose Not now for {entry.DisplayName}; your team is not asked about it again before {quietUntil:yyyy-MM-dd HH:mm} UTC. " +
                        "Carry on without it, or hand back blocked on it.";
             // An open ask for the package under any of its names counts up; otherwise a new ask under the name asked for.
             var open = c.Scalar($"SELECT id FROM tool_asks WHERE team_id = $t AND tool IN ({inList}) AND state IN ('pending', 'installing') ORDER BY id LIMIT 1;",
@@ -432,7 +429,7 @@ public sealed class ToolAskService
                 id = r.GetInt64(0);
                 first = r.GetInt64(1) == 1;
             }
-            Event(c, tx, id, first ? "asked" : "asked again", null, Provenance.Actor.Agent, $"{qualified}: {clean}");
+            _asks.Event(c, tx, id, first ? "asked" : "asked again", null, Provenance.Actor.Agent, $"{qualified}: {clean}");
             tx.Commit();
         }
         Changed?.Invoke();
@@ -446,11 +443,11 @@ public sealed class ToolAskService
 
     // ------------------------------------------------------------------ reading
 
-    public int PendingCount() => (int)(long)(Scalar("SELECT count(*) FROM tool_asks WHERE state IN ('pending', 'installing');") ?? 0L);
+    public int PendingCount() => (int)(long)(_asks.Scalar("SELECT count(*) FROM tool_asks WHERE state IN ('pending', 'installing');") ?? 0L);
 
     public IReadOnlyList<ToolAskRow> Asks(bool openOnly = true, long? teamId = null)
     {
-        using var c = Open();
+        using var c = _asks.Open();
         using var cmd = c.Command(
             "SELECT a.id, a.at, a.team_id, COALESCE(t.name, ''), a.tool, a.member, a.reason, a.count, a.last_seen, a.deliverable, a.causation_seq, a.state, " +
             "a.attempts, a.error, a.decided_by, a.decided_via, a.decided_at, a.note, a.last_result FROM tool_asks a LEFT JOIN teams t ON t.id = a.team_id WHERE 1 = 1" +
@@ -567,27 +564,25 @@ public sealed class ToolAskService
     /// <summary>Not now: the ask closes and the team is not asked about the tool for 24 hours; the member who asked is told.</summary>
     public async Task<JsonObject> NotNowAsync(long id, string? note, CancellationToken ct)
     {
-        var who = Provenance.Actor.Current ?? Provenance.Actor.Window;
-        if (who.Via is not (Provenance.Actor.App or Provenance.Actor.Cloud))
-            throw new ArgumentException("a tool request is answered by the person, in Needs you");
-        var cleanNote = string.IsNullOrWhiteSpace(note) ? null : Clip(note.Trim(), 500);
+        var who = _asks.Person();
+        var cleanNote = CleanNote(note);
         ToolAskRow ask;
         lock (_lock)
         {
-            ask = Asks().FirstOrDefault(a => a.Id == id && a.State == "pending") ?? throw new ArgumentException($"tool request {id} is not waiting");
-            using var c = Open();
+            ask = Asks().FirstOrDefault(a => a.Id == id && a.State == "pending") ?? throw _asks.NotWaiting(id);
+            using var c = _asks.Open();
             using var tx = c.BeginTransaction();
             if (c.Exec(tx, "UPDATE tool_asks SET state = 'dismissed', decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE id = $id AND state = 'pending';",
                     ("$by", who.User), ("$via", who.Via), ("$now", Stamp(_clock.GetUtcNow())), ("$note", cleanNote), ("$id", id)) == 0)
-                throw new ArgumentException($"tool request {id} is not waiting");
-            Event(c, tx, id, "not now", who.User, who.Via, cleanNote);
+                throw _asks.NotWaiting(id);
+            _asks.Event(c, tx, id, "not now", who.User, who.Via, cleanNote);
             tx.Commit();
         }
         Changed?.Invoke();
         var name = ToolCatalog.Find(ask.Tool)?.DisplayName ?? ask.Tool;
         var text = $"The person chose Not now for installing {name} (tool request {id}){(cleanNote is null ? "" : $": {cleanNote}")}. " +
                    $"Your team is not asked about it again for 24 hours. Do not install it another way: carry on without it, or hand back blocked on {name}.";
-        var told = await TellAsync(ask.Team, ask.MemberName, text, ask.CausationSeq, ct);
+        var told = await _asks.TellAsync(ask.Team, ask.MemberName, text, ask.CausationSeq, ct);
         return new JsonObject { ["ok"] = true, ["id"] = id, ["tool"] = ask.Tool, ["told"] = told ? ask.Member : null };
     }
 
@@ -603,7 +598,7 @@ public sealed class ToolAskService
     {
         var who = Provenance.Actor.Current;
         if (who is not { Via: Provenance.Actor.App }) throw new RpcException("forbidden", InstallRefusal);
-        var ask = Asks().FirstOrDefault(a => a.Id == id) ?? throw new ArgumentException($"tool request {id} is not waiting");
+        var ask = Asks().FirstOrDefault(a => a.Id == id) ?? throw _asks.NotWaiting(id);
         var tool = ToolCatalog.Find(ask.Tool) ?? throw new ArgumentException($"'{ask.Tool}' is not in the app's catalog");
         var linux = _host.IsWindows ? null : _host.LinuxInstall;
         if (!_host.IsWindows && linux is null)
@@ -638,11 +633,11 @@ public sealed class ToolAskService
         {
             lock (_lock)
             {
-                using var c = Open();
+                using var c = _asks.Open();
                 using var tx = c.BeginTransaction();
                 if (c.Exec(tx, "UPDATE tool_asks SET state = 'installing', attempts = attempts + 1, error = NULL, last_result = NULL WHERE id = $id AND state = 'pending';", ("$id", id)) == 0)
-                    throw new ArgumentException($"tool request {id} is not waiting");
-                Event(c, tx, id, "install", who.User, who.Via, command);
+                    throw _asks.NotWaiting(id);
+                _asks.Event(c, tx, id, "install", who.User, who.Via, command);
                 tx.Commit();
             }
             Changed?.Invoke();
@@ -703,7 +698,7 @@ public sealed class ToolAskService
         var who = Provenance.Actor.Current;
         if (who is not { Via: Provenance.Actor.App or Provenance.Actor.Cloud })
             throw new RpcException("forbidden", "a tool request is answered by the person, in Needs you");
-        var ask = Asks().FirstOrDefault(a => a.Id == id) ?? throw new ArgumentException($"tool request {id} is not waiting");
+        var ask = Asks().FirstOrDefault(a => a.Id == id) ?? throw _asks.NotWaiting(id);
         var tool = ToolCatalog.Find(ask.Tool) ?? throw new ArgumentException($"'{ask.Tool}' is not in the app's catalog");
         if (ask.State == "installing") return Result(false, id, tool, $"{tool.DisplayName} is being installed; wait for it to finish.", "busy");
         if (await _host.IsInstalledAsync(tool, ct).ConfigureAwait(false))
@@ -713,7 +708,7 @@ public sealed class ToolAskService
             : (HomeOnlyMessage(tool, home), "homeOnly");
         lock (_lock)
         {
-            using var c = Open();
+            using var c = _asks.Open();
             using var tx = c.BeginTransaction();
             c.Exec(tx, "UPDATE tool_asks SET error = $e, last_result = $r WHERE id = $id AND state = 'pending';", ("$e", message), ("$r", code), ("$id", id));
             tx.Commit();
@@ -730,14 +725,14 @@ public sealed class ToolAskService
         {
             var package = ToolCatalog.SamePackage(tool);
             closed = Asks().Where(a => package.Contains(a.Tool)).ToList();
-            using var c = Open();
+            using var c = _asks.Open();
             using var tx = c.BeginTransaction();
             var now = Stamp(_clock.GetUtcNow());
             foreach (var a in closed)
             {
                 c.Exec(tx, "UPDATE tool_asks SET state = 'installed', error = NULL, last_result = NULL, decided_by = $by, decided_via = $via, decided_at = $now, note = $note WHERE id = $id;",
                     ("$by", who.User), ("$via", who.Via), ("$now", now), ("$note", a.Id == ask.Id ? null : $"installed by tool request {ask.Id}"), ("$id", a.Id));
-                Event(c, tx, a.Id, "installed", who.User, who.Via, a.Id == ask.Id ? detail : $"installed by tool request {ask.Id}");
+                _asks.Event(c, tx, a.Id, "installed", who.User, who.Via, a.Id == ask.Id ? detail : $"installed by tool request {ask.Id}");
             }
             tx.Commit();
         }
@@ -748,10 +743,10 @@ public sealed class ToolAskService
         foreach (var team in closed.GroupBy(a => a.TeamId))
         {
             var first = team.First();
-            if (ManagerOf(team.Key) is not { } manager) continue;
+            if (_asks.ManagerOf(team.Key) is not { } manager) continue;
             var names = string.Join(" and ", team.Select(a => a.MemberName).Distinct(StringComparer.OrdinalIgnoreCase));
             var text = $"{tool.DisplayName} is installed; retry what was blocked (asked for by {names}). It is on PATH for runs that start from now on.";
-            if (await TellAsync(first.Team, manager, text, team.Select(a => a.CausationSeq).FirstOrDefault(s => s is not null), ct)) told.Add($"{first.Team}/{manager}");
+            if (await _asks.TellAsync(first.Team, manager, text, team.Select(a => a.CausationSeq).FirstOrDefault(s => s is not null), ct)) told.Add($"{first.Team}/{manager}");
         }
         var result = Result(true, ask.Id, tool, message, "installed");
         result["closed"] = new JsonArray(closed.Select(a => (JsonNode?)a.Id).ToArray());
@@ -769,11 +764,11 @@ public sealed class ToolAskService
     {
         lock (_lock)
         {
-            using var c = Open();
+            using var c = _asks.Open();
             using var tx = c.BeginTransaction();
             c.Exec(tx, "UPDATE tool_asks SET state = 'pending', error = $e, last_result = $r WHERE id = $id AND state IN ('pending', 'installing');",
                 ("$e", Clip(message, 1000)), ("$r", result ?? phase), ("$id", id));
-            Event(c, tx, id, "failed", who.User, who.Via, detail ?? message);
+            _asks.Event(c, tx, id, "failed", who.User, who.Via, detail ?? message);
             tx.Commit();
         }
         Changed?.Invoke();
@@ -793,72 +788,16 @@ public sealed class ToolAskService
         ["done"] = done, ["id"] = id, ["tool"] = tool.Name, ["message"] = message, ["manual"] = result == "manual", ["result"] = result,
     };
 
-    private async Task<bool> TellAsync(string team, string member, string text, long? causation, CancellationToken ct)
-    {
-        try
-        {
-            await _tell(team, member, text, causation, ct);
-            return true;
-        }
-        catch (BusRefusal) when (causation is not null)
-        {
-            try
-            {
-                await _tell(team, member, text, null, ct);
-                return true;
-            }
-            catch (BusRefusal) { return false; }
-        }
-        catch (BusRefusal) { return false; }
-    }
-
     // ------------------------------------------------------------------ the store
 
-    private void Event(SqliteConnection c, SqliteTransaction tx, long askId, string kind, string? by, string? via, string? detail) =>
-        c.Exec(tx, "INSERT INTO tool_ask_events (ask_id, at, kind, by_user, via, detail) VALUES ($a, $at, $k, $by, $via, $d);",
-            ("$a", askId), ("$at", Stamp(_clock.GetUtcNow())), ("$k", kind), ("$by", by), ("$via", via), ("$d", detail is null ? null : Clip(detail, 1000)));
-
     /// <summary>What happened to one ask, oldest first: (kind, at, by, via, detail).</summary>
-    public IReadOnlyList<(string Kind, string At, string? By, string? Via, string? Detail)> Events(long askId)
-    {
-        using var c = Open();
-        using var cmd = c.Command("SELECT kind, at, by_user, via, detail FROM tool_ask_events WHERE ask_id = $a ORDER BY id;", ("$a", askId));
-        using var r = cmd.ExecuteReader();
-        var list = new List<(string, string, string?, string?, string?)>();
-        while (r.Read()) list.Add((r.GetString(0), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3), r.StringOrNull(4)));
-        return list;
-    }
-
-    private string? ManagerOf(long teamId) =>
-        Scalar("SELECT name FROM members WHERE team_id = $t AND role = 'manager' LIMIT 1;", ("$t", teamId)) as string;
-
-    private SqliteConnection Open()
-    {
-        var c = Storage.Db.Open(_cs);
-        return c;
-    }
-
-    private object? Scalar(string sql, params (string Name, object? Value)[] args)
-    {
-        using var c = Open();
-        return c.Scalar(sql, args);
-    }
+    public IReadOnlyList<(string Kind, string At, string? By, string? Via, string? Detail)> Events(long askId) => _asks.Events(askId);
 
     /// <summary>Parameters for "tool IN (...)": the placeholders and their values.</summary>
     private static (string List, (string Name, object? Value)[] Args) InNames(IReadOnlyList<string> names) =>
         (string.Join(", ", names.Select((_, i) => $"$n{i}")), names.Select((n, i) => ($"$n{i}", (object?)n)).ToArray());
 
-    private static string Stamp(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-
-    private static string Clip(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
-
     /// <summary>winget's last meaningful line (it draws progress bars with lone characters).</summary>
     private static string Last(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).LastOrDefault(l => l.Length > 3 && l.Any(char.IsLetter)) ?? "";
-
-    private static long? OptLong(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && (v.TryGetValue<long>(out var l) || (v.TryGetValue<string>(out var s) && long.TryParse(s, CultureInfo.InvariantCulture, out l))) ? l : null;
-
-    private static string? OptStr(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
 }

@@ -66,7 +66,8 @@ public static class ConciergePrompt
         - Branches: when the person asks to tidy them ("tidy all branches"), read git_tidy_plan for the team(s), and in
           the SAME turn call git_branches_delete without confirm for its merged and contained branches (one call per
           repository; remote=true for those on origin; never name own-work ones in unmerged_ok unless the person named
-          them) and git_branch_realign without confirm for each moved one. Those first calls change nothing: they return
+          them; a list that starts with WARNING deletes work that is not merged: say that line to the person in your
+          own message, first, before anything else about the list) and git_branch_realign without confirm for each moved one. Those first calls change nothing: they return
           the exact lists. Show the person ONE list made of what those calls returned (every deletion, a contained one
           with its proof, and every realign, old -> new commit), ask ONE yes, and end your turn. After their yes, call
           each again with the same arguments (the app remembers each request: see Pending confirmations). Report what was
