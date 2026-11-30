@@ -729,4 +729,61 @@ public class HostTaskTests
         Assert.StartsWith(Path.Combine(f.Docs, "task-runs"), run.LogPath);
         Assert.Matches(@"build-\d+-\d{8}-\d{6}\.log$", run.LogPath);
     }
+
+    // ------------------------------------------------------------------ a checkout behind origin
+
+    /// <summary>Asks, allows once and waits for the run: the start message and the agent's wake-up.</summary>
+    private static async Task<(string Started, string Woken)> RunOnce(TaskFixture f)
+    {
+        await f.SaveAsync(f.Def());
+        var ask = await f.Request();
+        Assert.Equal(RequestKind.Asked, ask.Kind);
+        var started = await f.Svc.ApproveAsync(ask.AskId!.Value, always: false, Ct);
+        Assert.Equal(RequestKind.Started, started.Kind);
+        var run = await f.Finish(started);
+        Assert.Equal(0, run.ExitCode);
+        return (started.Text, f.Wakes.Single(w => w.Run?.Id == run.Id).Text);
+    }
+
+    [Fact]
+    public async Task ACheckoutBehindOrigin_StillRuns_AndTheStartAndTheResultSayHowFarBehind()
+    {
+        using var f = new TaskFixture();
+        var here = f.G("rev-parse", "HEAD");
+        f.Write("other.txt", "one");
+        f.Commit("origin one");
+        f.Write("other.txt", "two");
+        var tip = f.Commit("origin two");
+        f.G("update-ref", "refs/remotes/origin/" + f.BaseBranch, tip);
+        f.G("reset", "-q", "--hard", here);
+
+        var (started, woken) = await RunOnce(f);
+        var line = $"The checkout is 2 commit(s) behind origin/{f.BaseBranch}: run git_checkout_update first to build current code.";
+        Assert.Contains(line, started);
+        Assert.Contains(line, woken);
+        Assert.Equal(line, HostTaskService.BehindText(2, f.BaseBranch));
+
+        var now = await f.Svc.RunNowAsync(f.TeamId, "build", Ct);
+        await f.Finish(now);
+        Assert.Contains(line, now.Text);
+    }
+
+    [Fact]
+    public async Task ACheckoutUpToDateWithOrigin_SaysNothingAboutIt()
+    {
+        using var f = new TaskFixture();
+        f.G("update-ref", "refs/remotes/origin/" + f.BaseBranch, f.G("rev-parse", "HEAD"));
+        var (started, woken) = await RunOnce(f);
+        Assert.DoesNotContain("behind origin", started);
+        Assert.DoesNotContain("behind origin", woken);
+    }
+
+    [Fact]
+    public async Task ACheckoutWithNoOrigin_SaysNothingAboutIt()
+    {
+        using var f = new TaskFixture();
+        var (started, woken) = await RunOnce(f);
+        Assert.DoesNotContain("behind origin", started);
+        Assert.DoesNotContain("behind origin", woken);
+    }
 }
