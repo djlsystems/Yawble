@@ -877,7 +877,10 @@ clean checkout; a file that differs from its commit only in its line endings (as
 does not count as changed. When the Concierge asked, the result is posted in that chat and the Concierge then says
 what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
 from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
-after eight such steps in a row it waits for you to write. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
+after eight such steps in a row it waits for you to write. When a program fails and its output does not show why, the
+Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
+waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
+holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
 **Revoke** and **Advanced** on each entry and **Add a program yourself**. A program can take a secret from a
 Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
 [Connections and integrations](connections-and-integrations.md#programs-agents-may-run).

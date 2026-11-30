@@ -598,6 +598,45 @@ public class HostTaskTests
     }
 
     [Fact]
+    public void OnWindows_AProgramsPathStartsWithAnAzThatWritesUtf8_AndNothingChangesWithoutAnAzureCli()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var dir = Directory.CreateTempSubdirectory("yawble-task-").FullName;
+        try
+        {
+            // A stand-in for the Azure CLI's folders: empty files, never started.
+            var wbin = Directory.CreateDirectory(Path.Combine(dir, "CLI2", "wbin")).FullName;
+            var python = Path.Combine(dir, "CLI2", "python.exe");
+            File.WriteAllText(Path.Combine(wbin, "az.cmd"), "");
+            File.WriteAllText(python, "");
+            var other = Directory.CreateDirectory(Path.Combine(dir, "other")).FullName;
+            var shims = Path.Combine(dir, "shims");
+
+            var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["PATH"] = $"{other};{wbin}" };
+            TaskProcess.PutUtf8AzureCliFirst(env, shims);
+
+            Assert.Equal($"{shims};{other};{wbin}", env["PATH"]);
+            Assert.Equal($"@SET AZ_INSTALLER=MSI\r\n@\"{python}\" -X utf8 -IBm azure.cli %*\r\n", File.ReadAllText(Path.Combine(shims, "az.cmd")));
+
+            var without = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["PATH"] = other };
+            TaskProcess.PutUtf8AzureCliFirst(without, Path.Combine(dir, "unused"));
+            Assert.Equal(other, without["PATH"]);
+            Assert.False(Directory.Exists(Path.Combine(dir, "unused")));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("\u001b[Kdeploy stopped", "deploy stopped")]
+    [InlineData("\u001b[1;31mERROR\u001b[0m: no", "ERROR: no")]
+    [InlineData("\u001b]0;title\u0007ready", "ready")]
+    [InlineData("plain [K] text", "plain [K] text")]
+    public void ALoggedLineHasNoTerminalControlSequences(string line, string logged) => Assert.Equal(logged, TaskProcess.Plain(line));
+
+    [Fact]
     public async Task TheChildGetsOnlyTheBasicsAndTheNamedVariables_AndNamedValuesAreRedactedExactly()
     {
         var dir = Directory.CreateTempSubdirectory("yawble-task-").FullName;

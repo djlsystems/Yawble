@@ -84,6 +84,9 @@ public sealed class HostTaskService
 
     public HostTaskStore Store => _store;
 
+    /// <summary>Where the app keeps the az.cmd it puts first on a program's PATH (<see cref="TaskProcess.PutUtf8AzureCliFirst"/>). Null: none.</summary>
+    public string? ShimDir { get; set; }
+
     /// <summary>The names of a team's repositories ("main" first). Null: only "main".</summary>
     public Func<long, IReadOnlyList<string>>? RepoNamesOf { get; set; }
 
@@ -860,6 +863,7 @@ public sealed class HostTaskService
                 return refusedRun;
             }
             var (env, missing, secrets) = TaskProcess.BuildEnvironment(task.Def.EnvNames, _readEnv);
+            if (ShimDir is { } shims) TaskProcess.PutUtf8AzureCliFirst(env, shims);
             foreach (var (name, value) in bound)
             {
                 env[name] = value;
