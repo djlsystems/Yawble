@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screensLoaded } from './screens-loaded';
 import App from '../../src/renderer/src/App.vue';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import type { YawbleApi } from '../../src/shared/api';
+
+beforeEach(screensLoaded);
 
 const wf = (id: number, state: string, busy: string[], lastAt: string) =>
   ({ id, title: `Deliverable number ${id}`, owner: 'Manager', state, undeclared: false, busy, ending: null, startedAt: '', lastAt, messages: 2 });
