@@ -74,7 +74,8 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   holding only `*.sock` files and nested `yawble-*` folders, with no socket that answers. It deletes only dead sockets
   and empty folders (`Lifetime/RuntimeFolders.cs`).
 - **Renderer.** `contextIsolation` and Chromium's sandbox are on; the renderer reaches the core only through
-  `window.yawble` and only for the UI method prefixes the main process allows.
+  `window.yawble` and only for the core methods the main process allows: the exact names listed in
+  `shell/src/shared/methods.ts`, and for an agent's terminal window only the terminal's own few.
 
 ## Storage
 
