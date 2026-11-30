@@ -309,7 +309,8 @@ var concierge = new Yawble.Core.Concierge.ConciergeService(
         foreach (var id in new[] { "claude", "codex", "grok", "copilot", "antigravity" })
             if (found.FirstOrDefault(c => c.CliId == id) is { Found: true, SignIn.Status: Yawble.Core.Agents.SignInStatus.SignedIn }) return id;
         return "claude";
-    });
+    },
+    agentResolver);
 // (The saved default agent, Settings > Concierge, comes first when it still resolves: ConciergeService.DefaultAgentAsync.)
 // The code concierge: a script's chat with an agent that edits a copy of its working files. A turn is one headless run
 // through the same launcher, as a member of the Concierge's pseudo-team, with one Yawble tool on its own bus endpoint:
@@ -456,7 +457,6 @@ if (integrations.HostTasks is { } taskAsks) taskAsks.Service.Store.AsksChanged =
 if (bus.Repos is { } notedRepos) notedRepos.SyncNotesChanged = changes.Overview;
 // Custom agents and the agent/model change log (rows are written by the stores that change things; local only).
 var agentDefaults = launch.AgentDefaults ?? new Yawble.Core.Agents.AgentDefaultsStore($"Data Source={dbPath}");
-concierge.AgentResolver = agentResolver;
 Yawble.Core.Agents.Profiles.AgentProfileStore? agentProfileStore = null;
 // The person's own CLI settings (read only): the model a member with none and no agent default runs with, and one picker source.
 var cliModelSettings = launch.ModelSettings ?? Yawble.Core.Agents.CliModelSettings.ForThisComputer();

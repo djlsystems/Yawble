@@ -85,7 +85,7 @@ public class AgentChangeCoverageTests
         await bus.StartAsync(Ct);
         var service = new ConciergeService(new ConciergeStore(db.ConnectionString), bus,
             (_, _) => Task.FromResult(new LaunchOutcome("r-x", RunEnd.StartFailed, "not signed in (fake)", null, [])),
-            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("claude"));
+            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("claude"), agentResolver: null);
 
         string id;
         using (Actor.Use(Actor.Window))
