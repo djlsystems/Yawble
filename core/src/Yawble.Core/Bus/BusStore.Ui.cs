@@ -85,7 +85,7 @@ public sealed partial class BusStore
         return (int)n;
     }
 
-    /// <summary>Deletes a team and everything of its members on the bus (the message log stays: it is append-only).</summary>
+    /// <summary>Deletes a team, everything of its members on the bus and its code events (its messages stay in the log).</summary>
     public void DeleteTeam(long teamId)
     {
         foreach (var m in TeamMembers(teamId))
@@ -97,6 +97,8 @@ public sealed partial class BusStore
             Exec("DELETE FROM member_policy WHERE member_id = $id;", ("$id", m.Id));
         }
         Exec("DELETE FROM run_queue WHERE member_id IN (SELECT id FROM members WHERE team_id = $t);", ("$t", teamId));
+        // The Monitor's code events name the team, not its id: they go with it.
+        Exec("DELETE FROM code_events WHERE team = (SELECT name FROM teams WHERE id = $t) COLLATE NOCASE;", ("$t", teamId));
         Exec("DELETE FROM teams WHERE id = $t;", ("$t", teamId));
     }
 

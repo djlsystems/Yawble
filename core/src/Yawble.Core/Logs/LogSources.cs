@@ -304,6 +304,24 @@ public static class LogSources
                     new("deliverable_heads", "last_at", null, "", Where: PrunedDeliverable("id")),
                 ])),
 
+        new("code", "Code events", "Work history",
+            "What reached each team's repository, as the Monitor shows it: a member's new commits, merges into the team branch, the team branch landing on the base branch, pushes, and the commits of a branch the person deleted.",
+            "code_events t", "t.id", "t.at",
+            [
+                new("at", "Time", "t.at", "time"),
+                new("team", "Team", "t.team", Filter: true),
+                new("member", "Member", "t.member"),
+                new("kind", "Event", "t.kind", Filter: true),
+                new("branch", "Branch", "t.branch"),
+                new("commit", "Commit", "substr(t.sha, 1, 12)"),
+                new("message", "Message", "t.message"),
+                new("deliverable", "Deliverable", "t.deliverable_id", "number"),
+            ],
+            "t.team = @team", "t.team = @team AND t.member = @name",
+            // An event goes by when the app recorded it: a commit's own time can be much older than its arrival.
+            new("code_events", "recorded_at", 365,
+                "the code events recorded before the cutoff: the Monitor's code feed starts after it, and a commit's page no longer says which member made it or which deleted branch it was on.")),
+
         new("board", "Board history", "Work history",
             "What happened to each card on the board: who moved it, comments, and what the team said about it.",
             "board_trail t JOIN board_cards c ON c.id = t.card_id", "t.id", "t.at",

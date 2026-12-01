@@ -684,4 +684,31 @@ public sealed class HistoryRetentionTests : IDisposable
         _logs.Prune("runs", "9999-12-31");
         Assert.Equal([live], Ids("SELECT id FROM sessions"));
     }
+
+    // ------------------------------------------------------------------ code events
+
+    private void CodeEvent(string sha, double atDaysAgo, double recordedDaysAgo) =>
+        Exec("INSERT INTO code_events (kind, team, member, branch, sha, message, at, recorded_at) VALUES ('commit', 'web', 'Ada', 'members/ada', @s, 'a change', @a, @r);",
+            ("@s", sha), ("@a", Ago(atDaysAgo)), ("@r", Ago(recordedDaysAgo)));
+
+    [Fact]
+    public void CodeEvents_AreALogOfTheirOwn_KeptAYearByWhenTheyWereRecorded()
+    {
+        CodeEvent("old", 900, 400);
+        CodeEvent("oldcommitarrivedlately", 900, 10); // a commit made long ago that reached the team repository lately
+        CodeEvent("new", 5, 5);
+        var source = Assert.Single(_logs.Sources().Select(s => s!.AsObject()), s => s["id"]!.GetValue<string>() == "code");
+        Assert.True(source["prunable"]!.GetValue<bool>());
+        Assert.Equal(365, source["retentionDays"]!.GetValue<int>());
+        Assert.Equal(3, _logs.Query(new LogQuery("code", Team: "web"))["total"]!.GetValue<long>());
+        Assert.Equal(3, _logs.Query(new LogQuery("code", Member: "web/Ada"))["total"]!.GetValue<long>());
+
+        _logs.SetRetention("code", 0);
+        Assert.False(_logs.Sweep().ContainsKey("code"));
+        _logs.SetRetention("code", 365);
+        Assert.Equal(1, _logs.Sweep()["code"]);
+
+        Assert.Equal(0, Count("SELECT count(*) FROM code_events WHERE sha = 'old'"));
+        Assert.Equal(2, Count("SELECT count(*) FROM code_events"));
+    }
 }

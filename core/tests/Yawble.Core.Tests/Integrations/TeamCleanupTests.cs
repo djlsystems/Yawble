@@ -98,6 +98,26 @@ public class TeamCleanupTests
     }
 
     [Fact]
+    public async Task DeletingATeam_RemovesItsCodeEvents_AnotherTeamsStay()
+    {
+        using var db = new TempDb();
+        await using var engine = new BusEngine(db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
+        await engine.CreateTeamAsync("Alpha", ct: Ct);
+        await engine.CreateTeamAsync("Beta", ct: Ct);
+        Run(db.ConnectionString, """
+            INSERT INTO code_events (kind, team, member, branch, sha, at, recorded_at) VALUES
+                ('commit', 'Alpha', 'Ada', 'members/ada', 'a1', 'x', 'x'),
+                ('push', 'alpha', NULL, 'main', 'a2', 'x', 'x'),
+                ('commit', 'Beta', 'Bo', 'members/bo', 'b1', 'x', 'x');
+            """);
+
+        await engine.DeleteTeamAsync("Alpha", Ct);
+
+        Assert.Equal(0, Count(db.ConnectionString, "SELECT count(*) FROM code_events WHERE team = 'Alpha' COLLATE NOCASE"));
+        Assert.Equal(1, Count(db.ConnectionString, "SELECT count(*) FROM code_events WHERE team = 'Beta'"));
+    }
+
+    [Fact]
     public async Task DeletingATeam_SaysItsWaitingAsksAreGone_OnceTheyAre()
     {
         using var db = new TempDb();
