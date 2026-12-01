@@ -691,6 +691,10 @@ public sealed class CloudLink : IAsyncDisposable
                 var result = await _dispatch(method, parameters, ct).ConfigureAwait(false);
                 // The remote view learns its access from the app info it already asks for (the window never sees this field).
                 if (method == "core.getInfo" && result is JsonObject info) info["remoteAccess"] = access;
+                // The remote view learns which groups are allowed here from the overview it already reads (cloudAllows):
+                // a Visitor's are all off, since a Visitor only reads.
+                if (method == "app.overview" && result is JsonObject overview)
+                    overview["cloudAllows"] = (access == RemoteAccess.Full ? allows : CloudAllows.None).ToJson();
                 RemoteAccess.ShapeResult(method, result, showCode, access, allows);
                 reply["result"] = result;
             }

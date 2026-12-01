@@ -130,6 +130,25 @@ public class CoreServicesTests
         Assert.NotNull(await core.ConciergeRoute("backlog.list", null, Ct));
     }
 
+    /// <summary>The Concierge's request for approval is a bell item and a Needs you count for the window and a cloud viewer alike.</summary>
+    [Fact]
+    public async Task TheConciergesRequestForApproval_IsInTheOverview_ForTheWindowAndTheCloud()
+    {
+        await using var composed = await Composed.StartAsync();
+        var core = composed.Core;
+        var before = (await core.Dispatcher.DispatchAsAsync(Actor.Window, "app.overview", null, Ct))!["needsYou"]!.GetValue<int>();
+        core.Approvals.Request("chat-1", "git_prune", new System.Text.Json.Nodes.JsonObject { ["team"] = "Photos" }, "prune origin\nmore", "k1", null, "Photos");
+        foreach (var who in new[] { Actor.Window, Actor.CloudViewer("owner@example.test"), Actor.CloudViewer("visitor@example.test", "read") })
+        {
+            var overview = (await core.Dispatcher.DispatchAsAsync(who, "app.overview", null, Ct))!;
+            Assert.Equal(before + 1, overview["needsYou"]!.GetValue<int>());
+            Assert.Contains(overview["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "action" && a["title"]!.GetValue<string>() == "git_prune: prune origin");
+        }
+        // Anyone else (an agent's call) is not the person: no such alert.
+        var agent = (await core.Dispatcher.DispatchAsAsync(new Actor(Actor.Agent, "Photos/Dev"), "app.overview", null, Ct))!;
+        Assert.DoesNotContain(agent["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "action");
+    }
+
     [Fact]
     public async Task WithoutAnAppRoot_TheMembersThatNeedTeamRepositoriesAreOptional()
     {

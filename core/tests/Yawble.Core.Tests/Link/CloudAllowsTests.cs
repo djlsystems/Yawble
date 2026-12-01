@@ -163,6 +163,22 @@ public class CloudAllowsTests
     }
 
     [Fact]
+    public async Task TheOverview_TellsAFullViewerWhichGroupsAreAllowed_AndAVisitorNone()
+    {
+        using var dir = new TempDb();
+        Attach(dir.Dir, new CloudAllows(HostPrograms: true, Backups: true));
+        await using var link = new CloudLink(dir.Dir, (_, _, _) => Task.FromResult<JsonNode?>(new JsonObject { ["needsYou"] = 0 }), new AppEvents());
+        var full = (await AnswerAsync(link, "app.overview", null, "full"))["result"]!["cloudAllows"]!;
+        Assert.Equal(CloudAllows.Groups.Select(CloudAllows.Key), full.AsObject().Select(kv => kv.Key));
+        Assert.True(full["hostPrograms"]!.GetValue<bool>());
+        Assert.True(full["backups"]!.GetValue<bool>());
+        Assert.False(full["installs"]!.GetValue<bool>());
+        var visitor = (await AnswerAsync(link, "app.overview", null, "read"))["result"]!["cloudAllows"]!;
+        Assert.All(visitor.AsObject(), kv => Assert.False(kv.Value!.GetValue<bool>()));
+        Assert.Null((await AnswerAsync(link, "board.list", null, "full"))["result"]!["cloudAllows"]);
+    }
+
+    [Fact]
     public async Task ASecretTypedInTheCloud_NeverReachesTheAuditLog()
     {
         using var dir = new TempDb();
