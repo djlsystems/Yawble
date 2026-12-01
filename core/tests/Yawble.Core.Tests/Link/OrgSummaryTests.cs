@@ -354,6 +354,16 @@ public class OrgSummaryTests
         Assert.Equal("failed", AppOrgSummarySource.StateOf(W("open", undeclared: true), false, false, true));
         Assert.Equal("nobodyWorking", AppOrgSummarySource.StateOf(W("open", undeclared: true), false, false, false));
         Assert.All(OrgSummary.DeliverableStates, s => Assert.Matches("^[a-z][A-Za-z]+$", s));
+
+        // With the Deliverables page's status the cloud says what the window says: running only while a run is on it.
+        var pending = W("open", busy: "Ada has 1 pending delivery in this deliverable");
+        Assert.Equal("waitingOnWork", AppOrgSummarySource.StateOf(pending, false, false, false, DeliverableStatuses.Waiting));
+        Assert.Equal("running", AppOrgSummarySource.StateOf(pending, false, false, false)); // no status: from busy, as before
+        Assert.Equal("running", AppOrgSummarySource.StateOf(W("open", busy: "Ada is running"), false, true, false, DeliverableStatuses.Running));
+        Assert.Equal("waitingOnPerson", AppOrgSummarySource.StateOf(W("open", busy: "Ada is running"), false, false, false, DeliverableStatuses.NeedsYou));
+        Assert.Equal("nobodyWorking", AppOrgSummarySource.StateOf(W("open"), false, false, false, DeliverableStatuses.Idle)); // a wake-less open one
+        Assert.Equal("failed", AppOrgSummarySource.StateOf(W("open"), false, false, true, DeliverableStatuses.Stopped));
+        Assert.Equal("blocked", AppOrgSummarySource.StateOf(W("open"), false, true, false, DeliverableStatuses.Idle));
     }
 
     [Theory]
