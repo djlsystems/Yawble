@@ -110,6 +110,46 @@ public class TeamDocumentsTests
         }
     }
 
+    [Theory]
+    [InlineData(0xA000000CU)] // symbolic link
+    [InlineData(0xA0000003U)] // junction
+    [InlineData(null)] // the tag cannot be read
+    public void APathThroughAFolderWithALinkTag_IsRefused_AndThroughACloudFolderIsReadAndWritten(uint? tag)
+    {
+        var (db, docs) = Make();
+        using (db)
+        {
+            var root = docs.Root("Alpha");
+            foreach (var folder in new[] { "linked", "cloud" }) Directory.CreateDirectory(Path.Combine(root, folder));
+            File.WriteAllText(Path.Combine(root, "linked", "behind.md"), "behind");
+            File.WriteAllText(Path.Combine(root, "cloud", "photo.md"), "in the cloud");
+            bool Is(string p, string name) =>
+                string.Equals(Path.GetFullPath(p), Path.GetFullPath(Path.Combine(root, name)), StringComparison.OrdinalIgnoreCase);
+            Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = p =>
+                Is(p, "linked") ? tag ?? throw new IOException("the tag cannot be read")
+                : Is(p, "cloud") || Is(p, Path.Combine("cloud", "photo.md")) ? 0x9000001A
+                : null;
+            try
+            {
+                foreach (var refused in new Action[]
+                {
+                    () => docs.Read("Alpha", "linked/behind.md"),
+                    () => docs.Write("Alpha", "linked/new.md", "x"),
+                    () => docs.List("Alpha", "linked"),
+                    () => docs.Upload("Alpha", "linked", "u.txt", Convert.ToBase64String([1]), replace: false),
+                })
+                    Assert.Contains("goes through a link, which is not followed", Assert.Throws<DocumentsException>(refused).Message);
+
+                Assert.Equal("in the cloud", docs.Read("Alpha", "cloud/photo.md")["text"]!.GetValue<string>());
+                docs.Write("Alpha", "cloud/notes.md", "written");
+                Assert.Equal(["notes.md", "photo.md"],
+                    docs.List("Alpha", "cloud")["entries"]!.AsArray().Select(e => e!["name"]!.GetValue<string>()));
+            }
+            finally { Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = null; }
+            Assert.Equal(["behind.md"], Directory.GetFiles(Path.Combine(root, "linked")).Select(Path.GetFileName));
+        }
+    }
+
     [Fact]
     public void AnUploadWhoseNameIsALink_NeverWritesWhatTheLinkPointsAt()
     {

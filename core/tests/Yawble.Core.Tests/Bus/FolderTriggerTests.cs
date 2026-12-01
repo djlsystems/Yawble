@@ -96,6 +96,32 @@ public class FolderTriggerTests
     }
 
     [Fact]
+    public void AFileOrFolderWhoseTagCannotBeRead_IsLeftOut()
+    {
+        var dir = Directory.CreateTempSubdirectory("yawble-watch-").FullName;
+        bool Is(string p, string relative) =>
+            string.Equals(Path.GetFullPath(p), Path.GetFullPath(Path.Combine(dir, relative)), StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "unreadable"));
+            File.WriteAllText(Path.Combine(dir, "unreadable", "behind.pdf"), "x");
+            File.WriteAllText(Path.Combine(dir, "unreadable.pdf"), "x");
+            File.WriteAllText(Path.Combine(dir, "scan.pdf"), "x");
+            Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = p =>
+                Is(p, "unreadable") || Is(p, "unreadable.pdf") ? throw new IOException("the tag cannot be read") : null;
+            try
+            {
+                Assert.Equal(["scan.pdf"], FolderWatcher.Listing(dir, "*.pdf").Keys);
+            }
+            finally { Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = null; }
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public async Task AFolderTriggerOnTheTeamsDocuments_TellsItsMemberWhatChanged()
     {
         using var db = new TempDb();
