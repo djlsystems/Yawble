@@ -77,9 +77,11 @@ public class ConciergeActionTests : IDisposable
         public string GhList = """[{"number":7,"title":"Add x","headRefName":"members/ines"},{"number":9,"title":"Docs","headRefName":"members/ben"}]""";
     }
 
-    private async Task<Rig> MakeRigAsync(params string[] clones)
+    private Task<Rig> MakeRigAsync(params string[] clones) => MakeRigAsync(null, clones);
+
+    private async Task<Rig> MakeRigAsync(TeamRepos? repos, params string[] clones)
     {
-        var bus = new BusEngine(_db.OpenStore(), new UnavailableRunner(), new BusOptions { IdleOffer = false });
+        var bus = new BusEngine(_db.OpenStore(), new UnavailableRunner(), new BusOptions { IdleOffer = false, Repos = repos });
         await bus.StartAsync(Ct);
         await bus.CreateTeamAsync("alpha", "Manager", "claude", null, Ct);
         // Origin and the working repo are made without git's local transport (no clone, fetch or push between
@@ -427,6 +429,7 @@ public class ConciergeActionTests : IDisposable
         Assert.DoesNotContain(rig.GhCalls, c => c[1] == "merge");
         var done = Call("git_pr_merge", rig.Actions(), new() { ["team"] = "alpha", ["pr"] = 7, ["confirm"] = Token(shown) });
         Assert.StartsWith("ok: merged", done);
+        Assert.EndsWith("Checkout not updated: this app has no team repositories.", done); // the merge's answer stands
         Assert.Equal(["pr", "merge", "7", "--merge"], rig.GhCalls.Last()); // no --admin, no --delete-branch
 
         rig.GhView = rig.GhView.Replace("\"main\"", "\"release\"");
@@ -436,6 +439,73 @@ public class ConciergeActionTests : IDisposable
         var none = Call("git_pr_open", rig.Actions(), new() { ["team"] = "alpha", ["branch"] = "b", ["title"] = "t" });
         Assert.Contains("gh is not available", none);
         Assert.Contains("git_push_branch", none); // the closest thing it can do
+    }
+
+    /// <summary>Team repositories whose fetch of origin is a seam (counted, never run): origin's state is what update-ref wrote.</summary>
+    private TeamRepos FetchlessRepos(List<string> fetched) =>
+        new(Path.Combine(_root, "app"), _db.ConnectionString)
+        {
+            Pusher = _pusher,
+            FetchOriginSeam = (path, _) => { fetched.Add(path); return Task.FromResult(new GitResult(0, "", "")); },
+        };
+
+    [Fact]
+    public async Task AMergedPullRequest_BringsTheCheckoutUpToDate_AndSaysOldToNew()
+    {
+        var fetched = new List<string>();
+        var rig = await MakeRigAsync(FetchlessRepos(fetched));
+        Run(Work, "remote", "set-url", "origin", "https://github.com/acme/app.git"); // gh is a fake; the fetch is the seam
+        var old = Sha("main");
+        // What the merge on GitHub does to origin's main (seen by the fetch): a commit on top of it.
+        var merged = Branch("members/ines", merged: false);
+        Run(Work, "update-ref", "refs/remotes/origin/main", merged);
+
+        var shown = Call("git_pr_merge", rig.Actions(), new() { ["team"] = "alpha", ["pr"] = 7 });
+        Assert.Empty(fetched); // the list moves nothing
+        var done = Call("git_pr_merge", rig.Actions(), new() { ["team"] = "alpha", ["pr"] = 7, ["confirm"] = Token(shown) });
+        Assert.StartsWith("ok: merged", done);
+        Assert.EndsWith($"Checkout {Work}: {old[..12]} -> {merged[..12]}.", done);
+        Assert.Equal(merged, Sha("main"));
+        Assert.True(File.Exists(Path.Combine(Work, "members-ines.txt")));
+        Assert.Equal([Work], fetched);
+    }
+
+    [Fact]
+    public async Task AMergedPullRequest_StillAnswersMerged_WhenTheCheckoutCannotBeUpdated()
+    {
+        var rig = await MakeRigAsync(FetchlessRepos([]));
+        Run(Work, "remote", "set-url", "origin", "https://github.com/acme/app.git");
+        var old = Sha("main");
+        Run(Work, "update-ref", "refs/remotes/origin/main", Branch("members/ines", merged: false));
+        File.WriteAllText(Path.Combine(Work, "base.txt"), "my edit");
+
+        var shown = Call("git_pr_merge", rig.Actions(), new() { ["team"] = "alpha", ["pr"] = 7 });
+        var done = Call("git_pr_merge", rig.Actions(), new() { ["team"] = "alpha", ["pr"] = 7, ["confirm"] = Token(shown) });
+        Assert.StartsWith("ok: merged", done);
+        Assert.Contains("Checkout not updated: ", done);
+        Assert.Contains("uncommitted changes", done);
+        Assert.Equal(["pr", "merge", "7", "--merge"], rig.GhCalls.Last());
+        Assert.Equal(old, Sha("main"));
+        Assert.Equal("my edit", File.ReadAllText(Path.Combine(Work, "base.txt")));
+    }
+
+    [Fact]
+    public async Task CheckoutUpdate_RunsWithoutAYes_AndARefusalSaysWhy()
+    {
+        var fetched = new List<string>();
+        var rig = await MakeRigAsync(FetchlessRepos(fetched));
+        var old = Sha("main");
+        var next = Branch("members/ines", merged: false);
+        Run(Work, "update-ref", "refs/remotes/origin/main", next);
+
+        Assert.Equal($"ok: alpha/main: Checkout {Work}: {old[..12]} -> {next[..12]}.", Call("git_checkout_update", rig.Actions(), new() { ["team"] = "alpha" }));
+        Assert.Equal(next, Sha("main"));
+        Assert.StartsWith($"ok: alpha/main: Checkout {Work} is already up to date at {next[..12]}.", Call("git_checkout_update", rig.Actions(), new() { ["team"] = "alpha", ["repo"] = "main" }));
+
+        Run(Work, "checkout", "-q", "members/ines");
+        Assert.Equal($"REFUSED: alpha/main: checkout not updated: {Work} has members/ines checked out, not main; nothing changed.",
+            Call("git_checkout_update", rig.Actions(), new() { ["team"] = "alpha" }));
+        Assert.Equal(2, fetched.Count); // the refused one never fetched
     }
 
     [Fact]
@@ -764,6 +834,7 @@ public class ConciergeActionTests : IDisposable
             ("git_sync_branch", new() { ["team"] = "alpha", ["branch"] = "members/old" }),
             ("git_pr_open", new() { ["team"] = "alpha", ["branch"] = "members/old", ["title"] = "t" }),
             ("git_pr_merge", new() { ["team"] = "alpha", ["pr"] = 7 }),
+            ("git_checkout_update", new() { ["team"] = "alpha" }),
             ("team_archive", new() { ["team"] = "alpha" }),
             ("team_delete", new() { ["team"] = "alpha" }),
             ("team_env_set", new() { ["team"] = "alpha", ["name"] = "NEW_VAR", ["value"] = "v" }),
@@ -850,6 +921,7 @@ public class ConciergeActionTests : IDisposable
             ("git_sync_branch", new() { ["team"] = "alpha", ["branch"] = "members/r" }),
             ("git_pr_open", new() { ["team"] = "alpha", ["branch"] = "members/r", ["title"] = "t" }),
             ("git_pr_merge", new() { ["team"] = "alpha", ["pr"] = 7 }),
+            ("git_checkout_update", new() { ["team"] = "alpha" }),
             ("git_branches_delete", new() { ["team"] = "alpha" }),
             ("git_prune", new() { ["team"] = "alpha" }),
             ("team_env_set", new() { ["team"] = "alpha", ["name"] = "NEW_VAR", ["value"] = "v" }),

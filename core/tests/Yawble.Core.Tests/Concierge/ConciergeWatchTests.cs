@@ -101,7 +101,10 @@ public class ConciergeWatchTests
         rig.Post(MessageTypes.NeedsDecision, new { question = "MIT or Apache?" }, "alpha/dev", deliverable);
         rig.Post(MessageTypes.Failed, new { reason = "unrelated" }, "beta/dev");                     // another team, not watched
         await rig.Service.TickAsync(Ct);
-        rig.Post(MessageTypes.DeliverableCompleted, new { delivered = "README.md added" }, "alpha/Manager", deliverable);
+        rig.Post(MessageTypes.DeliverableCompleted, new { delivered = "README.md added" }, "alpha/dev", deliverable);
+        await rig.Service.TickAsync(Ct);
+        Assert.Single(rig.Store.ActiveWatches("c1"));                                                 // until the declaring run ends
+        rig.Post(MessageTypes.Completed, new { runId = 9 }, "alpha/dev", deliverable);                  // no pull requests: nothing more said
         await rig.Service.TickAsync(Ct);
         await rig.Service.TickAsync(Ct);                                                              // nothing new: nothing posted
 
@@ -466,6 +469,99 @@ public class ConciergeWatchTests
         await rig.Service.TickAsync(Ct);
         await Wait.UntilAsync(() => Launches(rig) == turns + 1, "the turn after the person wrote again");
         Assert.Contains("a program you asked for in this chat came to its end", rig.Launched[turns].Prompt!);
+    }
+
+    // ------------------------------------------------------------------ the pull requests after a deliverable's push
+
+    /// <summary>A run's end as the bus records it, with the pull requests the app left after its push (Teams.TeamRepoRunner).</summary>
+    private static object RunEndWith(params object[] pullRequests) => new
+    {
+        runId = 9,
+        run = new Dictionary<string, object?>
+        {
+            [Yawble.Core.Teams.TeamRepoRunner.PushDetail] = new { result = "Pushed" },
+            [Yawble.Core.Teams.TeamRepoRunner.PullRequestsDetail] = pullRequests,
+        },
+    };
+
+    private static object Pr(string repo, string state, string? url = null, string? reason = null) =>
+        new { repo, head = "team/alpha", @base = "main", state, url, reason };
+
+    private static Message Ended(string type, object payload, long correlation = 40) =>
+        new(41, type, JsonSerializer.Serialize(payload), "alpha/Manager", correlation, 40, 1, DateTimeOffset.UtcNow);
+
+    [Fact]
+    public void TheDeclaringRunsEnd_SaysThePullRequestPerRepository_NamingAnyButMain()
+    {
+        var opened = ConciergeWatcher.Describe(Ended(MessageTypes.Completed, RunEndWith(
+            Pr("main", Yawble.Core.Teams.DeliverablePullRequest.Opened, url: "https://github.com/o/app/pull/7"),
+            Pr("site", Yawble.Core.Teams.DeliverablePullRequest.Existing, url: "https://github.com/o/site/pull/3"),
+            Pr("docs", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "team/alpha is not on docs's origin, so no pull request was opened"))), "alpha", declaringEnd: true);
+        Assert.Equal(("done", "**alpha**'s deliverable #40: PR opened: https://github.com/o/app/pull/7; site: PR already open: https://github.com/o/site/pull/3; " +
+                              "docs: branch pushed, no PR yet: team/alpha is not on docs's origin, so no pull request was opened"), opened);
+
+        Assert.Equal(("done", "**alpha**'s deliverable #40: PR already open: https://github.com/o/app/pull/2"), ConciergeWatcher.Describe(Ended(MessageTypes.Completed,
+            RunEndWith(Pr("main", Yawble.Core.Teams.DeliverablePullRequest.Existing, url: "https://github.com/o/app/pull/2"))), "alpha", declaringEnd: true));
+        Assert.Equal(("done", "**alpha**'s deliverable #40: branch pushed, no PR yet: the pull request could not be opened: gh: not logged in"), ConciergeWatcher.Describe(
+            Ended(MessageTypes.Completed, RunEndWith(Pr("main", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "the pull request could not be opened: gh: not logged in"))),
+            "alpha", declaringEnd: true));
+
+        // No rows (no team repository): nothing is said about a pull request; nor for any other run's end.
+        Assert.Null(ConciergeWatcher.Describe(Ended(MessageTypes.Completed, RunEndWith()), "alpha", declaringEnd: true));
+        Assert.Null(ConciergeWatcher.Describe(Ended(MessageTypes.Completed, new { runId = 9 }), "alpha", declaringEnd: true));
+        Assert.Null(ConciergeWatcher.Describe(Ended(MessageTypes.Completed, RunEndWith(Pr("main", "opened", url: "https://x/pull/1"))), "alpha"));
+
+        // A declaring run that failed after its push says both.
+        var failed = ConciergeWatcher.Describe(Ended(MessageTypes.Failed, new
+        {
+            reason = "wall-clock timeout.", failureClass = FailureClasses.Timeout,
+            run = new Dictionary<string, object?> { [Yawble.Core.Teams.TeamRepoRunner.PullRequestsDetail] = new[] { Pr("main", "opened", url: "https://x/pull/1") } },
+        }), "alpha", declaringEnd: true);
+        Assert.Equal(("failed", "**alpha** · Manager's run ended (timeout): wall-clock timeout. PR opened: https://x/pull/1"), failed);
+    }
+
+    [Fact]
+    public async Task ADeliverablesWatch_StaysOpenUntilTheRunThatDeclaredItEnds_ThenPostsItsPullRequestAndEnds()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Store.Create("c6", "Ship alpha", "claude", null);
+        await CallAsync(rig.Tools("c6"), "tell", new JsonObject { ["team"] = "alpha", ["instruction"] = "Ship the login page" });
+        var deliverable = rig.Store.ActiveWatches("c6")[0].Deliverable!.Value;
+
+        rig.Post(MessageTypes.Completed, RunEndWith(Pr("main", "opened", url: "https://x/pull/0")), "alpha/dev", deliverable);   // before any declaration: not the one
+        rig.Post(MessageTypes.DeliverableCompleted, new { delivered = "login page shipped" }, "alpha/dev", deliverable);
+        await rig.Service.TickAsync(Ct);
+        Assert.Single(rig.Store.ActiveWatches("c6"));
+
+        // Another member's run ending in the deliverable is not the declaring run; the declaring run's end is, read in a later poll.
+        rig.Post(MessageTypes.Completed, RunEndWith(Pr("main", "opened", url: "https://x/pull/5")), "alpha/tester", deliverable);
+        await rig.Service.TickAsync(Ct);
+        Assert.Single(rig.Store.ActiveWatches("c6"));
+        rig.Post(MessageTypes.Completed, RunEndWith(
+            Pr("main", Yawble.Core.Teams.DeliverablePullRequest.Opened, url: "https://github.com/o/app/pull/8"),
+            Pr("site", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "team/alpha adds nothing to main on site's origin, so no pull request was opened")), "alpha/dev", deliverable);
+        rig.Post(MessageTypes.Completed, RunEndWith(Pr("main", "opened", url: "https://x/pull/9")), "alpha/dev", deliverable);   // after the watch ended
+        await rig.Service.TickAsync(Ct);
+        await rig.Service.TickAsync(Ct);
+
+        Assert.Empty(rig.Store.ActiveWatches("c6"));
+        var updates = rig.Store.Messages("c6").Where(m => m.Role == "update" && m.Kind == "done").Select(m => m.Text).ToList();
+        Assert.Equal(["**alpha** finished: login page shipped",
+            $"**alpha**'s deliverable #{deliverable}: PR opened: https://github.com/o/app/pull/8; " +
+            "site: branch pushed, no PR yet: team/alpha adds nothing to main on site's origin, so no pull request was opened"], updates);
+    }
+
+    [Fact]
+    public async Task ADeliverableTheAppDeclaredItself_EndsItsWatchAtOnce()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Store.Create("c7", "Nightly", "claude", null);
+        await CallAsync(rig.Tools("c7"), "tell", new JsonObject { ["team"] = "alpha", ["instruction"] = "Nightly check" });
+        var deliverable = rig.Store.ActiveWatches("c7")[0].Deliverable!.Value;
+        rig.Post(MessageTypes.DeliverableCompleted, new { delivered = "quiet run", declaredByPlatform = true }, MessageTypes.HostSource, deliverable);
+        await rig.Service.TickAsync(Ct);
+        Assert.Empty(rig.Store.ActiveWatches("c7"));
+        Assert.Single(rig.Store.Messages("c7"), m => m.Role == "update" && m.Kind == "done");
     }
 
     private static async Task<string> CallAsync(ConciergeTools tools, string name, JsonObject args)

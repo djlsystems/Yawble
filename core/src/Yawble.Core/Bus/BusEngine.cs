@@ -490,6 +490,10 @@ public sealed partial class BusEngine : IAsyncDisposable
             _statusLines[run.Member.Id] = "declared complete: " + delivered;
             var conflict = check is { Clean: false } ? check : null;
             if (conflict is not null) delivered += $"\n\nNot ready to land: {conflict.Text}.";
+            // The pull request the app opens once this run's work is pushed (Teams.TeamRepoRunner): the first line of the
+            // deliverable's instruction as its title, the declared text as its body.
+            var title = TitleOf(_store.Find(correlation));
+            run.Declared = (title == "(gone)" ? $"Deliverable {correlation}" : title, delivered);
             return Publish(new NewMessage(MessageTypes.DeliverableCompleted,
                 JsonSerializer.Serialize(new
                 {

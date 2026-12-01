@@ -111,6 +111,60 @@ public sealed partial class TeamRepos
         }, ct);
     }
 
+    /// <summary>
+    /// Brings the person's checkout of a team repository (<paramref name="path"/>, on <paramref name="baseBranch"/>) up to
+    /// date with origin's base branch: fetch, then <c>git merge --ff-only</c>, both with the person's git so the files keep
+    /// their line endings. Refused, with nothing moved, when there is no origin, another branch is checked out, the checkout
+    /// has uncommitted changes (CRLF-only differences under core.autocrlf do not count), or the local base has commits
+    /// origin lacks. A fast-forward never loses work, so it needs no yes. Outcome: brought-current (Message
+    /// "Checkout &lt;path&gt;: &lt;old&gt; -&gt; &lt;new&gt;."), up-to-date, refused or fetch-failed.
+    /// </summary>
+    public async Task<TeamGitResult> CheckoutUpdateAsync(long teamId, string team, string path, string baseBranch, CancellationToken ct = default)
+    {
+        var repo = new TeamRepo(teamId, path, false, baseBranch);
+        return await WithTeamLock(teamId, async () =>
+        {
+            var result = await CheckoutUpdateLockedAsync(repo, ct);
+            if (result.Changed) await TryUpdateSharedLockedAsync(team, repo, ct);
+            return result;
+        }, ct);
+    }
+
+    private async Task<TeamGitResult> CheckoutUpdateLockedAsync(TeamRepo repo, CancellationToken ct)
+    {
+        var path = repo.Path;
+        var baseBranch = repo.BaseBranch;
+        if (await OriginUrlAsync(path, ct) is null)
+            return new TeamGitResult("refused", $"{path} has no origin: there is nothing to bring it up to date with.", false);
+        var current = await CurrentBranchAsync(path, ct);
+        if (current != baseBranch)
+            return new TeamGitResult("refused", $"{path} has {current ?? "a detached HEAD"} checked out, not {baseBranch}; nothing changed.", false);
+        // The person's git (and its core.autocrlf) decides what changed, as DirtyCheckoutAsync does.
+        var status = await Pusher.RunAsync(path, ["status", "--porcelain", "--untracked-files=no"], ct);
+        if (status.ExitCode != 0 || status.Stdout.Length > 0)
+            return new TeamGitResult("refused",
+                $"{path} has uncommitted changes on {baseBranch}. Commit or stash them yourself first; the app never touches uncommitted work. Nothing changed.", false);
+        if (await FetchOriginLockedAsync(repo, ct) is { } failed) return failed;
+        var local = await RevAsync(path, "refs/heads/" + baseBranch, ct);
+        var remote = await RevAsync(path, "refs/remotes/origin/" + baseBranch, ct);
+        if (remote is null) return new TeamGitResult("refused", $"origin has no {baseBranch} branch; nothing changed.", false);
+        if (local == remote) return new TeamGitResult("up-to-date", $"Checkout {path} is already up to date at {Short(remote)}.", false, remote);
+        if (local is not null && !await IsAncestorAsync(path, local, remote, ct))
+        {
+            var mine = await CountAsync(path, local, remote, ct);
+            return new TeamGitResult("refused",
+                $"{baseBranch} in {path} has {mine} commit(s) origin does not have, so it cannot simply move to origin's {Short(remote)}. "
+                + "Push or merge them yourself; the app never rebases or drops your own commits. Nothing changed.", false);
+        }
+        var ff = await Pusher.RunAsync(path, ["merge", "--ff-only", "-q", "refs/remotes/origin/" + baseBranch], ct);
+        if (ff.ExitCode != 0)
+            return new TeamGitResult("refused", $"{baseBranch} could not fast-forward in {path}; nothing changed. git said: {string.Join('\n', ff.Stderr, ff.Stdout).Trim()}", false);
+        var now = await RevAsync(path, "refs/heads/" + baseBranch, ct) ?? remote;
+        var from = local is null ? "(none)" : Short(local);
+        return await new TeamGitResult("brought-current", $"Checkout {path}: {from} -> {Short(now)}.", true, now)
+            .WithCommitsAsync(Previews, path, local, now, ct);
+    }
+
     /// <summary>Merges the team branch into the base branch (and origin's base branch, when there is an origin).</summary>
     public async Task<TeamGitResult> GitMergeTeamToBaseAsync(long teamId, string team, CancellationToken ct = default, string? repoName = null)
     {
@@ -355,12 +409,15 @@ public sealed partial class TeamRepos
         }, ct);
     }
 
+    /// <summary>Tests only: stands in for the person's <c>git fetch origin</c> (git's local transport cannot run in a sandbox).</summary>
+    internal Func<string, CancellationToken, Task<GitResult>>? FetchOriginSeam { get; init; }
+
     /// <summary>Null when the fetch worked (or there is no origin to fetch); otherwise the failure, with nothing changed.</summary>
     private async Task<TeamGitResult?> FetchOriginLockedAsync(TeamRepo repo, CancellationToken ct)
     {
         if (await OriginUrlAsync(repo.Path, ct) is null)
             return new TeamGitResult("refused", "This repository has no origin: there is nothing to fetch.", false);
-        var run = await Pusher.RunAsync(repo.Path, ["fetch", "--prune", "--no-tags", "origin"], ct);
+        var run = FetchOriginSeam is { } seam ? await seam(repo.Path, ct) : await Pusher.RunAsync(repo.Path, ["fetch", "--prune", "--no-tags", "origin"], ct);
         if (run.ExitCode == 0) return null;
         return new TeamGitResult("fetch-failed",
             "Could not fetch origin; nothing changed. git said: " + PersonGitPush.Redact(string.Join('\n', run.Stderr, run.Stdout).Trim()), false);

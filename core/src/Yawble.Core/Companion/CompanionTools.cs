@@ -35,7 +35,7 @@ public static class CompanionTools
 
     public static readonly IReadOnlyList<string> Destructive =
     [
-        "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge",
+        "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
         "team_archive", "team_delete", "team_env_set", "doctor_fix", "team_create", "team_repo_add", "team_repo_remove", "deliverable_close",
         "backup_now", "git_merge_team", "backup_restore", "host_task_run",
         // Deleting a goal: its own first call shows what it does (SelfConfirming); the window approves.
@@ -171,6 +171,7 @@ public static class CompanionTools
             "git_sync_branch" => $"Bring branch {Text(args, "branch")} of {team} ({repo} repository) current with the base branch: a merge commit; a conflict changes nothing.",
             "git_pr_open" => $"Open a pull request for branch {Text(args, "branch")} of {team} ({repo} repository) into the base branch, titled \"{Text(args, "title")}\"." +
                              (Text(args, "body") is { } body ? $"\nIts description, in full:\n{body}" : ""),
+            "git_checkout_update" => $"Bring the checkout of {team}'s {repo} repository on this computer up to date with origin's base branch: a fast-forward only; uncommitted changes or commits origin lacks leave it as it is.",
             "team_env_set" => new RpcArgs(args).Flag("remove", fromText: true)
                 ? $"Remove environment variable {Text(args, "name")} from team {team}."
                 : $"Set environment variable {Text(args, "name")} for team {team} (the value is not shown here).",
