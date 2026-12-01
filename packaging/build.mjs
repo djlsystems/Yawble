@@ -8,8 +8,10 @@
 // The build fails if any file ends unsigned. Output: Yawble-Setup-<version>-<arch>.exe and SHA256SUMS.
 // --sign (macOS): every Mach-O in the bundle and the app signed with the keychain's Developer ID Application identity
 // (YAWBLE_MAC_IDENTITY picks one, e.g. "Name (TEAMID)"), hardened runtime with mac/entitlements.plist, then notarized
-// with the notarytool keychain profile named in YAWBLE_NOTARY_PROFILE and stapled. The build fails unless Gatekeeper
-// accepts the app. Output: Yawble-<version>-mac-arm64.dmg and .zip, and SHA256SUMS-mac.
+// and stapled. Notarization signs in with an App Store Connect API key (YAWBLE_NOTARY_KEY, the .p8 file's path, with
+// YAWBLE_NOTARY_KEY_ID and YAWBLE_NOTARY_ISSUER), which needs no keychain and so works with the screen locked, or else
+// with the notarytool keychain profile named in YAWBLE_NOTARY_PROFILE. The build fails unless Gatekeeper accepts the
+// app. Output: Yawble-<version>-mac-arm64.dmg and .zip, and SHA256SUMS-mac.
 //
 // 1. Stage the .NET payload for the RID into packaging/stage/<rid>/:
 //      core/  yawble-core, self-contained (no .NET install needed), with the sandbox's native lib (and wxc-exec.exe on Windows)
@@ -52,9 +54,18 @@ const os = rid.split('-')[0];
 if (sign && os === 'linux') throw new Error('--sign signs Windows and macOS builds; a Linux release signs SHA256SUMS-linux apart, with the Linux release key');
 const signing = sign && os === 'win' ? require('./windows-signing.cjs') : null;
 const macSign = sign && os === 'osx';
-if (macSign && !process.env.YAWBLE_NOTARY_PROFILE) {
-  throw new Error('--sign on macOS notarizes: set YAWBLE_NOTARY_PROFILE to a notarytool keychain profile (xcrun notarytool store-credentials <name>)');
+// How notarytool signs in: an App Store Connect API key (all three settings), else a keychain profile.
+const notaryKey = macSign && process.env.YAWBLE_NOTARY_KEY
+  ? { key: process.env.YAWBLE_NOTARY_KEY, keyId: process.env.YAWBLE_NOTARY_KEY_ID ?? '', issuer: process.env.YAWBLE_NOTARY_ISSUER ?? '' }
+  : null;
+if (notaryKey) {
+  if (!notaryKey.keyId || !notaryKey.issuer) throw new Error('YAWBLE_NOTARY_KEY needs YAWBLE_NOTARY_KEY_ID and YAWBLE_NOTARY_ISSUER (App Store Connect > Users and Access > Integrations > Keys)');
+  if (!existsSync(notaryKey.key)) throw new Error(`YAWBLE_NOTARY_KEY: no file at ${notaryKey.key}`);
+} else if (macSign && !process.env.YAWBLE_NOTARY_PROFILE) {
+  throw new Error('--sign on macOS notarizes: set YAWBLE_NOTARY_KEY (with YAWBLE_NOTARY_KEY_ID and YAWBLE_NOTARY_ISSUER), or YAWBLE_NOTARY_PROFILE to a notarytool keychain profile (xcrun notarytool store-credentials <name>)');
 }
+/** notarytool's sign-in arguments. */
+const notaryArgs = () => (notaryKey ? ['--key', notaryKey.key, '--key-id', notaryKey.keyId, '--issuer', notaryKey.issuer] : ['--keychain-profile', process.env.YAWBLE_NOTARY_PROFILE]);
 const exe = os === 'win' ? '.exe' : '';
 const stage = path.join(here, 'stage', rid);
 const out = path.join(repo, 'artifacts', 'installers', rid);
@@ -258,7 +269,7 @@ const config = {
           entitlements: path.join(here, 'mac', 'entitlements.plist'),
           entitlementsInherit: path.join(here, 'mac', 'entitlements.plist'),
           gatekeeperAssess: false,
-          // electron-builder submits the app with notarytool (APPLE_KEYCHAIN_PROFILE) and staples the ticket.
+          // electron-builder submits the app with notarytool (APPLE_API_KEY* or APPLE_KEYCHAIN_PROFILE) and staples the ticket.
           notarize: true,
         }
       : {
@@ -288,7 +299,14 @@ const config = {
   },
 };
 if (macSign) {
-  process.env.APPLE_KEYCHAIN_PROFILE = process.env.YAWBLE_NOTARY_PROFILE;
+  if (notaryKey) {
+    process.env.APPLE_API_KEY = notaryKey.key;
+    process.env.APPLE_API_KEY_ID = notaryKey.keyId;
+    process.env.APPLE_API_ISSUER = notaryKey.issuer;
+    delete process.env.APPLE_KEYCHAIN_PROFILE;
+  } else {
+    process.env.APPLE_KEYCHAIN_PROFILE = process.env.YAWBLE_NOTARY_PROFILE;
+  }
   process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'true';
 }
 const platform = { win: builder.Platform.WINDOWS, osx: builder.Platform.MAC, linux: builder.Platform.LINUX }[os];
@@ -321,7 +339,7 @@ if (macSign) {
   // The disk image itself: notarized and stapled as well, so Gatekeeper accepts it before it is opened, even offline.
   const dmg = installers.find((f) => f.endsWith('.dmg'));
   if (!dmg) throw new Error('the Mac build wrote no .dmg');
-  run('xcrun', ['notarytool', 'submit', dmg, '--keychain-profile', process.env.YAWBLE_NOTARY_PROFILE, '--wait']);
+  run('xcrun', ['notarytool', 'submit', dmg, ...notaryArgs(), '--wait']);
   run('xcrun', ['stapler', 'staple', dmg]);
   run('xcrun', ['stapler', 'validate', dmg]);
   run('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', '--verbose=2', dmg]);
