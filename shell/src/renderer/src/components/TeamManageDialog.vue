@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import type { AgentCard, GitProvider, IntegrationInfo, RepoProviderInfo, YawbleApi, TeamQuiet, TeamSummary } from '../../../shared/api';
-import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/api';
+import type { AgentCard, GitProvider, IntegrationInfo, RepoProviderInfo, RepoPullRequests, YawbleApi, TeamQuiet, TeamSummary } from '../../../shared/api';
+import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, TEAMS_SET_REPO_PULL_REQUESTS, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/api';
 import { TEAM_LOCALHOST, TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/api';
 import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/api';
 import HireListEditor from './HireListEditor.vue';
@@ -9,6 +9,7 @@ import { useAgentModels } from '../agentModels';
 import { useAgentOptions } from '../agentOptions';
 import { openSkill } from '../skillLink';
 import RepoProviderFields from './RepoProviderFields.vue';
+import RepoPullRequestsField from './RepoPullRequestsField.vue';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
@@ -170,6 +171,14 @@ const saveProvider = (name: string | null, v: { provider: GitProvider | null; li
     repoNote.value = `Saved the provider settings of ${name ?? repos.value?.main?.name ?? 'the main repository'}.`;
     void loadRepos();
   });
+// Saved at once; teams.repos is read again either way, so the select shows what the core holds.
+const savePullRequests = async (name: string | null, pullRequests: RepoPullRequests) => {
+  await act(TEAMS_SET_REPO_PULL_REQUESTS, { ...(name ? { name } : {}), pullRequests }, () => {
+    const which = name ?? repos.value?.main?.name ?? 'the main repository';
+    repoNote.value = pullRequests === 'never' ? `${which}: the app no longer opens pull requests.` : `${which}: the app opens a pull request after a finished deliverable.`;
+  });
+  await loadRepos();
+};
 const newRepo = ref({ where: '', name: '', readOnly: false });
 const repoNote = ref<string | null>(null);
 async function loadRepos() { try { repos.value = await api.call('teams.repos', { teamId: props.team.id }); } catch (e) { error.value = errorText(e); } finally { ready.repos = true; } }
@@ -377,6 +386,8 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
           <p v-else-if="repos.main.managed" class="muted small">A repository the app made for the team (no origin).</p>
           <RepoProviderFields v-if="hasProvider(repos.main)" :info="repos.main" test-id="repo-main" :busy="busy" :saving="doing(TEAMS_SET_REPO)"
             @save="saveProvider(null, $event)" />
+          <RepoPullRequestsField :info="repos.main" :base-branch="repos.main.baseBranch" test-id="repo-main" :busy="busy"
+            @save="savePullRequests(null, $event)" />
         </template>
         <p v-else class="muted small">Made at the team's first run.</p>
       </div>
@@ -395,6 +406,8 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
           <p v-if="r.source" class="muted small">Cloned from {{ r.source }}</p>
           <RepoProviderFields v-if="hasProvider(r)" :info="r" :test-id="`repo-${r.name}`" :busy="busy" :saving="doing(TEAMS_SET_REPO)"
             @save="saveProvider(r.name, $event)" />
+          <RepoPullRequestsField v-if="r.writable" :info="r" :base-branch="r.baseBranch" :test-id="`repo-${r.name}`" :busy="busy"
+            @save="savePullRequests(r.name, $event)" />
         </div>
         <button class="link" :data-test="`repo-remove-${r.name}`" :disabled="busy" @click="removeRepo(r.name)"><BusyLabel :busy="doing('teams.removeRepo')" text="Removing…">Remove</BusyLabel></button>
       </div>
