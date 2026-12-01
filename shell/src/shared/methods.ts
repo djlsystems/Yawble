@@ -8,7 +8,7 @@
 import type {
   CloudAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
-  AppVersion, ArgRefusal, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardList,
+  AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardList,
   BranchRealignResult, BranchSyncResult, CommandLines, CommitDiff, CommitRange, CommitShow, CommitsResolved,
   CompanionActionStatus, CompanionList, CompanionStatus, ConciergeDefaults, ConciergeWatch, Connection,
   ConnectionAttention, Conversation, ConversationSummary, CredentialStatus, Decision, DeletePreview,
@@ -56,7 +56,10 @@ export const CORE_METHODS = {
 
   'backlog.add': m<Loose, any>(),
   'backlog.archive': m<Loose, any>(),
+  'backlog.attach': m<{ id: number; name: string; base64: string }, BacklogItem>(),
+  'backlog.attachment': m<{ id: number; name: string }, BacklogAttachmentFile>(),
   'backlog.delete': m<Loose, any>(),
+  'backlog.detach': m<{ id: number; name: string }, BacklogItem>(),
   'backlog.dispatch': m<Loose, any>(),
   'backlog.dispatchNew': m<Loose, any>(),
   'backlog.edit': m<Loose, any>(),

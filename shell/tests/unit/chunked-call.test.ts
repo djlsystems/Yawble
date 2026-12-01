@@ -100,6 +100,16 @@ describe('a request with a file or long text, from the remote view', () => {
     expect(answer.got).toEqual(file);
   });
 
+  it('a large file attached to a backlog item goes in pieces too', async () => {
+    const core = fakeCore();
+    const { call } = createChunkedCall(core.send);
+    const file = bytesOf(PIECE_BYTES + 10);
+    const answer = await call<{ got: Uint8Array; params: Record<string, unknown> }>('backlog.attach', { id: 3, name: 'shot.png', base64: b64(file) });
+    expect(core.methods()).toEqual(['uploads.begin', 'uploads.chunk', 'uploads.chunk', 'backlog.attach']);
+    expect(answer.params).toEqual({ id: 3, name: 'shot.png', uploadId: 'u1' });
+    expect(answer.got).toEqual(file);
+  });
+
   it.each([
     ['docs.write', 'text'], ['scripts.write', 'text'], ['scripts.import', 'file'], ['backlog.add', 'body'], ['backlog.edit', 'body'],
   ])('a long text of %s goes in pieces as UTF-8', async (method, field) => {
