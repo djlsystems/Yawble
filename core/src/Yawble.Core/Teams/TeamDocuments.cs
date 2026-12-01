@@ -43,7 +43,7 @@ public sealed class TeamDocuments(TeamRepos repos)
         if (!Directory.Exists(dir)) throw new DocumentsException("not_a_folder", $"'{path}' is not a folder");
         var entries = new JsonArray();
         foreach (var info in new DirectoryInfo(dir).EnumerateFileSystemInfos()
-                     .Where(i => (i.Attributes & FileAttributes.ReparsePoint) == 0)
+                     .Where(i => !Ops.PathLinks.IsLink(i.FullName))
                      .OrderBy(i => i is FileInfo).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
         {
             entries.Add(new JsonObject
