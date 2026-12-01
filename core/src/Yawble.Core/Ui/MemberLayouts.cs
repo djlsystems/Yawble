@@ -9,9 +9,23 @@ namespace Yawble.Core.Ui;
 /// loosen preview and the sandbox dry run of every save. The app data root is the parent of the core's data folder
 /// (&lt;userData&gt;/data), as RunLayout's folder plan says.
 /// </summary>
-public sealed class MemberLayouts(string dataDir, string installDir, string home, TargetOs? os = null, Agents.Profiles.IAgentResolver? agents = null)
+/// <remarks>
+/// macOS: a run's own temp folder lives under the per-user temp folder (DARWIN_USER_TEMP_DIR), which a launch reads
+/// (SandboxLauncher); the layouts here carry it too, or the dry run of a save cannot compile a macOS run at all.
+/// <paramref name="userTempDir"/> overrides it (tests); when it cannot be read, <see cref="MacTempStandIn"/> stands in:
+/// a dry run only checks that the policy compiles, and the real launch reads the real folder.
+/// </remarks>
+public sealed class MemberLayouts(string dataDir, string installDir, string home, TargetOs? os = null, Agents.Profiles.IAgentResolver? agents = null,
+    string? userTempDir = null)
 {
     private readonly TargetOs _os = os ?? TargetOsExtensions.Host;
+
+    /// <summary>The per-user temp folder's shape on macOS, used for a dry run when the real one cannot be read.</summary>
+    public const string MacTempStandIn = "/private/var/folders/yy/policy-sample/T";
+
+    private readonly string? _userTemp = (os ?? TargetOsExtensions.Host) == TargetOs.MacOS
+        ? userTempDir ?? (Sandboxing.RunTempFolder.DarwinUserTempDir() is { } t ? HostPathCanonicalizer.Canonicalize(t) : null) ?? MacTempStandIn
+        : null;
 
     public TargetOs Os => _os;
 
@@ -21,13 +35,13 @@ public sealed class MemberLayouts(string dataDir, string installDir, string home
     public RunLayout For(MemberRow member, IEnumerable<MemberRow> everyone) =>
         RunLayout.Standard(_os, home, AppDataRoot, installDir,
             new PolicyMember(member.Team, member.Name), CliOf(member.Cli), PolicyCli(CliOf(member.Cli).Id()),
-            everyone.Select(m => new PolicyMember(m.Team, m.Name)));
+            everyone.Select(m => new PolicyMember(m.Team, m.Name))) with { UserTempDir = _userTemp };
 
     /// <summary>A representative member for saving the global policy (its dry run compiles this run).</summary>
     public RunLayout Sample(IEnumerable<MemberRow> everyone) =>
         RunLayout.Standard(_os, home, AppDataRoot, installDir,
             new PolicyMember("policy-sample", "member"), AgentCli.Claude, PolicyCli("claude"),
-            everyone.Select(m => new PolicyMember(m.Team, m.Name)));
+            everyone.Select(m => new PolicyMember(m.Team, m.Name))) with { UserTempDir = _userTemp };
 
     /// <summary>The CLI behind a member's cli: a built-in's id or a custom agent's name (its base CLI).</summary>
     public AgentCli CliOf(string cli) => Agents.Profiles.AgentResolvers.Resolve(agents, cli).Cli;

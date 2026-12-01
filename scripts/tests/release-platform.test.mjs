@@ -86,7 +86,9 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
     state.calls.push([program, ...args].join(' '));
     if (program === 'xvfb-run') {
       if (args[0] === '--help') return { status: xvfb ? 0 : 127, stdout: '' };
-      return cmd(args[1], args.slice(2), opts); // -a, then the program under the virtual display
+      let i = 0; // -a, -s '<server args>', then the program under the virtual display
+      while (args[i]?.startsWith('-')) i += args[i] === '-s' ? 2 : 1;
+      return cmd(args[i], args.slice(i + 1), opts);
     }
     if (args[0] === '--version') return { status: 0, stdout: program === 'node' ? nodeVersion : `${program} 1.0` };
     if (program === 'xcrun') return { status: 0, stdout: '{"history":[]}' };
@@ -103,6 +105,7 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
       if (asNode === 'bad-option') return { status: 9, stdout: `${program}: bad option: --user-data-dir=/tmp/x` };
       return { status: 124, stdout: '', timedOut: true }; // the app started and was stopped after 20 s
     }
+    if (program === 'node' && args[0]?.endsWith('smoke-installed.mjs')) state.smokeEnv = opts.env;
     if (program === 'node' && args[0]?.endsWith('smoke-installed.mjs')) return { status: smokeOk ? 0 : 1, stdout: '' };
     if (program === 'gh') {
       if (args[0] === 'auth') return { status: 0, stdout: 'Logged in' };
@@ -254,12 +257,18 @@ test('Linux: the smoke check and the RunAsNode check run under xvfb-run, on the 
   try {
     writeFileSync(path.join(w.config, 'linux-signing.pem'), w.privateKey.export({ format: 'pem', type: 'pkcs8' }));
     assert.equal(await run(['--platform', 'linux'], w.opts), 0);
-    const smoke = w.state.calls.findIndex((c) => c.startsWith('xvfb-run -a node ') && c.includes('smoke-installed.mjs') && c.endsWith(`yawble-${w.v}-linux-x64${path.sep}yawble`));
+    const smoke = w.state.calls.findIndex((c) => c.startsWith('xvfb-run -a -s -screen 0 1920x1080x24 node ') && c.includes('smoke-installed.mjs') && c.endsWith(`yawble-${w.v}-linux-x64${path.sep}yawble`));
     const asNode = w.state.calls.findIndex((c) => c.startsWith('xvfb-run -a ') && c.includes('--user-data-dir='));
     const upload = w.state.calls.findIndex((c) => c.startsWith('gh release upload'));
     assert.ok(smoke >= 0 && asNode > smoke && upload > asNode, w.state.calls.join('\n'));
     assert.equal(w.state.asNodeEnv.ELECTRON_RUN_AS_NODE, '1');
-    assert.match(w.state.asNodeEnv.YAWBLE_DATA_DIR, /yawble-release-asnode-/); // never the person's data
+    assert.match(w.state.asNodeEnv.YAWBLE_DATA_DIR, /yawble-release-checks-/); // never the person's data
+    // Never the person's companion: both started apps get a scratch YAWBLE_HOME (and TMPDIR, for xvfb-run's own folder).
+    for (const env of [w.state.smokeEnv, w.state.asNodeEnv]) {
+      assert.match(env.YAWBLE_HOME, /yawble-release-checks-\d+[\\/]companion$/);
+      assert.match(env.TMPDIR, /yawble-release-checks-\d+[\\/]tmp$/);
+    }
+    assert.ok(!existsSync(path.dirname(w.state.asNodeEnv.YAWBLE_HOME))); // deleted after the checks
   } finally { w.done(); }
 });
 

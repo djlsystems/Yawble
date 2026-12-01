@@ -63,6 +63,8 @@ public class CompanionServiceTests : IDisposable
             {"repoPath":"x","managed":true,"baseBranch":"main","teamBranch":"team/alpha","teamSha":"abc","teamAheadOfBase":2,"teamBehindBase":0,
              "merge":"fast-forward","conflictFiles":[],"origin":null}
             """)!.AsObject();
+        /// <summary>The team's network allow list as policy.teamHosts / addTeamHost / removeTeamHost keep it.</summary>
+        public List<string> Hosts { get; } = [];
         /// <summary>When set, what git.merge answers (else a fast-forward).</summary>
         public JsonObject? GitMerge;
         public readonly Dictionary<string, string> Keys = [];
@@ -92,6 +94,17 @@ public class CompanionServiceTests : IDisposable
                 case "link.status": return new JsonObject { ["state"] = "connected", ["account"] = "person@example.test" };
                 case "git.status": return GitStatus.DeepClone();
                 case "git.merge": return GitMerge?.DeepClone() ?? new JsonObject { ["outcome"] = "fast-forward", ["message"] = "Fast-forwarded main to team/alpha.", ["changed"] = true, ["sha"] = "abc" };
+                case "policy.teamHosts" or "policy.addTeamHost" or "policy.removeTeamHost":
+                {
+                    var host = p?["host"]?.GetValue<string>().Trim().ToLowerInvariant();
+                    if (method == "policy.addTeamHost" && host is not null && !Hosts.Contains(host)) Hosts.Add(host);
+                    if (method == "policy.removeTeamHost" && host is not null && !Hosts.Remove(host)) throw new RpcException("not_found", $"'{host}' is not on this team's network allow list");
+                    return new JsonObject
+                    {
+                        ["teamId"] = p!["teamId"]!.GetValue<long>(),
+                        ["hosts"] = new JsonArray([.. Hosts.Select(h => (JsonNode)new JsonObject { ["host"] = h, ["addedBy"] = "pat", ["addedVia"] = "companion", ["addedAt"] = "2026-12-01T20:00:00Z" })]),
+                    };
+                }
                 case "ops.backups":
                     return JsonNode.Parse("""[{"name":"daily-20261110.db","size":4096,"reason":"daily","time":"2026-11-10T03:00:00Z"}]""");
                 case "ops.restore":
@@ -743,6 +756,51 @@ public class CompanionServiceTests : IDisposable
         rig.GitStatus = System.Text.Json.JsonSerializer.SerializeToNode(status with { Origin = null, Merge = "fast-forward" }, RpcDispatcher.Json)!.AsObject();
         var local = await rig.Service.CallAsync(cc, "git_merge_team", new JsonObject { ["team"] = "alpha" }, Ct);
         Assert.Contains("it lands as a fast-forward.", local.Text);
+    }
+
+    [Fact]
+    public async Task ATeamsNetworkAllowList_IsReadAtRead_AHostIsAddedOnlyAfterApproval_AndTakenOffAtAct()
+    {
+        var rig = await MakeRigAsync();
+        var reader = rig.Client("reader", CompanionLevel.Read);
+        var actor = rig.Client("actor", CompanionLevel.Act);
+        var cc = rig.Client("cc", CompanionLevel.Destructive);
+        Assert.Contains(CompanionTools.NetworkList, Names(CompanionTools.Definitions(CompanionLevel.Read)));
+        Assert.DoesNotContain(CompanionTools.NetworkAllow, Names(CompanionTools.Definitions(CompanionLevel.Act)));
+        Assert.Contains(CompanionTools.NetworkAllow, Names(CompanionTools.Definitions(CompanionLevel.Destructive)));
+        Assert.Contains("needs the person's approval", CompanionTools.Definitions(CompanionLevel.Destructive).OfType<JsonObject>()
+            .Single(d => d["name"]!.GetValue<string>() == CompanionTools.NetworkAllow)["description"]!.GetValue<string>());
+
+        Assert.Contains("is empty", (await rig.Service.CallAsync(reader, CompanionTools.NetworkList, new JsonObject { ["team"] = "alpha" }, Ct)).Text);
+        Assert.True((await rig.Service.CallAsync(actor, CompanionTools.NetworkAllow, new JsonObject { ["team"] = "alpha", ["host"] = "api.github.com" }, Ct)).IsError);
+
+        // A host the floor refuses is refused before the person is asked.
+        var bad = await rig.Service.CallAsync(cc, CompanionTools.NetworkAllow, new JsonObject { ["team"] = "alpha", ["host"] = "*.com" }, Ct);
+        Assert.True(bad.IsError);
+        Assert.Null(bad.RequestId);
+
+        var r = await rig.Service.CallAsync(cc, CompanionTools.NetworkAllow, new JsonObject { ["team"] = "alpha", ["host"] = "API.GitHub.com", ["reason"] = "the release watcher polls releases" }, Ct);
+        Assert.NotNull(r.RequestId);
+        Assert.Contains("reach api.github.com", r.Text);
+        Assert.Contains("the release watcher polls releases", r.Text);
+        Assert.DoesNotContain(rig.Methods, m => m == "policy.addTeamHost");
+
+        var done = await rig.Approve(r.RequestId!);
+        Assert.Equal(ActionState.Done, done.State);
+        var add = Assert.Single(rig.Ui, u => u.Method == "policy.addTeamHost");
+        Assert.Equal("api.github.com", add.P!["host"]!.GetValue<string>());
+        Assert.Equal(["api.github.com"], rig.Hosts);
+
+        // Again: already there, nothing to approve.
+        var again = await rig.Service.CallAsync(cc, CompanionTools.NetworkAllow, new JsonObject { ["team"] = "alpha", ["host"] = "api.github.com" }, Ct);
+        Assert.Null(again.RequestId);
+        Assert.StartsWith("nothing to do", again.Text);
+
+        Assert.Contains("- api.github.com", (await rig.Service.CallAsync(reader, CompanionTools.NetworkList, new JsonObject { ["team"] = "alpha" }, Ct)).Text);
+        Assert.True((await rig.Service.CallAsync(reader, CompanionTools.NetworkRemove, new JsonObject { ["team"] = "alpha", ["host"] = "api.github.com" }, Ct)).IsError);
+        var removed = await rig.Service.CallAsync(actor, CompanionTools.NetworkRemove, new JsonObject { ["team"] = "alpha", ["host"] = "api.github.com" }, Ct);
+        Assert.False(removed.IsError, removed.Text);
+        Assert.Empty(rig.Hosts);
     }
 
     [Fact]
