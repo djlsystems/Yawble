@@ -1,0 +1,13 @@
+{
+  "name": "release-watcher",
+  "description": "Every few minutes: when the newest Yawble release lacks this computer's platform files (macOS or Linux), runs the team's release host task, which builds, signs and uploads them (scripts/release-platform.mjs). No agent runs.",
+  "main": "main.js",
+  "triggers": ["every", "cron", "person"],
+  "settings": [
+    { "name": "platform", "type": "string", "label": "Platform this computer builds: mac or linux", "default": "" },
+    { "name": "task", "type": "string", "label": "The team's host task that builds and uploads (its name in Programs agents may run)", "default": "" },
+    { "name": "repo", "type": "string", "label": "GitHub repository", "default": "djlsystems/Yawble" },
+    { "name": "maxAttempts", "type": "int", "label": "Tries per release before it stops and waits for a person", "default": 3 }
+  ],
+  "integrations": []
+}

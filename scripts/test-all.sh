@@ -17,6 +17,8 @@ elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -
 else echo "skipped scripts/tests/release-functions.tests.ps1: no PowerShell on PATH"; fi
 # The version packaging/build.mjs stamps into installed files (pure; no installer is built).
 node --test scripts/tests/build-version-stamp.test.mjs
+# One platform's release (scripts/release-platform.mjs) against a fake gh, git and build (nothing real runs).
+node --test scripts/tests/release-platform.test.mjs
 # The Windows installer's NSIS hooks (the uninstaller removes the data), in a fake NSIS (no makensis, no installer).
 node --test packaging/tests/nsis-include.test.mjs
 # Where the Windows signing hook finds its tools (empty files in a temp folder stand in for them; nothing is signed).

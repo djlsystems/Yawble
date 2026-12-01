@@ -167,3 +167,39 @@ allowed and run on its own, and nothing would stop the second one running when t
 
 Ask: "deploy the cloud". Allow it; the result holds the rollback command the script printed, and **What to check
 after** says where to confirm it is live.
+
+## Example: the macOS and Linux parts of a desktop release, unattended
+
+`scripts/release.ps1` publishes a release with the Windows installer. A computer that builds another platform's files
+runs `scripts/release-platform.mjs` for it, started by a script instead of a person, so no one has to ask:
+
+| Field | Value |
+|---|---|
+| Team | one per computer, e.g. **MacOS Deploy** on the Mac, **Linux Deploy** on Linux, with the repository `djlsystems/Yawble` |
+| Program | `node` (its full path) |
+| Arguments | `scripts/release-platform.mjs`, `--platform`, `mac` (or `linux`) |
+| Runs in | the repository, folder `.` |
+| Time limit | `5400` (npm installs, the .NET publish, the build and, on the Mac, notarization) |
+| Name | `release-mac` (or `release-linux`), set to **Always allow** |
+| What to check after it ran (Advanced) | the release page: its `-mac-arm64.dmg`, `.zip` and `SHA256SUMS-mac` (or `-linux-x64.tar.gz`, `SHA256SUMS-linux` and `.sig`) |
+
+What it does: it picks the newest published release named `v<yyyy.mm.dd.N>`, stops with "nothing to do" when the
+release already has the platform's files and refuses when it has only some of them. Otherwise it builds at that tag in
+its own clone (`~/yawble-release/<platform>-build`, never your checkout), after checking the tag is on `origin/main`,
+checks every file against its checksum list, uploads with `gh release upload` (never `--clobber`) and checks the
+release lists each file at its size. Its last line is `RESULT: ...`. One run at a time per platform.
+
+The computer needs, once:
+- `gh auth login` done for the account that may upload to the repository's releases; Node.js 22, .NET and git.
+- macOS: the Developer ID Application identity in the login keychain, and an App Store Connect API key for
+  notarization in `~/.config/yawble-release/notary.json`: `{ "key": "<path of AuthKey_XXXX.p8>", "keyId": "<Key ID>",
+  "issuer": "<Issuer ID>" }`, the `.p8` readable only by you. The key needs no keychain, so notarization works with the
+  screen locked. (`{ "profile": "<notarytool keychain profile>" }` works too, while the screen is unlocked.)
+- Linux: the Linux release key in `~/.config/yawble-release/linux-signing.pem`. The script signs `SHA256SUMS-linux` with
+  it and checks the signature against the key the app pins before it uploads anything.
+
+The script `scripts/release-watcher` (import it on the Scripts page, enable it on the team) starts it: an **Every**
+trigger of 5 minutes asks GitHub's API for the releases (allow `api.github.com` for the team), and when the newest one
+has none of the platform's files it runs the host task named in its `task` setting, with `platform` set to `mac` or
+`linux`. It tries a release at most `maxAttempts` times (3); three failed runs in a row put a question in Needs you.
+A try by hand: `node scripts/release-platform.mjs --platform linux --dry-run` says what it would do and changes nothing.
