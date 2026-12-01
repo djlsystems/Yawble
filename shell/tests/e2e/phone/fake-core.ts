@@ -316,7 +316,12 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   // integrations a script's form offers.
   'scripts.list': () => [],
   'scripts.integrations': () => [],
-  'app.overview': () => ({ ...(alerts ? { alerts } : {}), slots: { running: 1, limit: 4, queued: 1 }, teams: teamList(), needsYou: 4, networkAsks: 1, toolAsks: 1, heavy: { limit: 1, holders: [{ team: 'payments', member: 'DeveloperAda', what: 'full test suite', since: iso(2) }], queue: [] } }),
+  'app.overview': () => ({ ...(alerts ? { alerts } : {}), slots: { running: 1, limit: 4, queued: 1 }, teams: teamList(), needsYou: 4, networkAsks: 1, toolAsks: 1, heavy: { limit: 1, holders: [{ team: 'payments', member: 'DeveloperAda', what: 'full test suite', since: iso(2) }], queue: [] },
+    // As the core tells a cloud viewer: the Cloud Link groups the person allows (here host terminals and programs only).
+    cloudAllows: { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false } }),
+  'ops.backups': () => [],
+  'ops.keepDaily': () => ({ keepDaily: 7 }),
+  'ops.restoreStatus': () => ({ pending: null, last: null }),
   'app.version': () => ({ version: '0.0.0+dev.fake', commit: 'fake', dirty: false, released: false, cloudVersion: null }),
   'link.status': () => ({ state: 'connected', url: 'https://cloud.example.invalid/', viewers: ['kofi@example.invalid'], code: null, codeExpiresAt: null, instanceId: 'i1', instanceName: 'fake' }),
   'agents.detect': () => [{ cliId: 'claude', found: true, version: '2.0.0', path: 'C:/fake/claude.exe', signIn: { status: 'signed-in', detail: null } }],
@@ -332,7 +337,8 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'integrations.approve': (p) => { if (Number(p?.id) === programAsk.id) program.answered = { answer: String(p?.remember ?? 'once') }; return { ok: true, started: true }; },
   'integrations.decline': (p) => { if (Number(p?.id) === programAsk.id) program.answered = { answer: 'decline', note: p?.note }; return { ok: true }; },
   'integrations.connectionAttention': () => [{ id: 3, name: 'Stripe test key', reason: '401 from the API', where: 'Settings, Connections' }],
-  'companion.list': () => ({ clients: [], pairings: [{ id: 'p1', name: 'claude-code', level: 'act', code: 'K7Q2ZD', expires: later(5) }], actions: [] }),
+  // As the core answers a cloud viewer: the Concierge's requests only, never a pairing or a client.
+  'companion.list': () => ({ clients: [], pairings: [], actions: [] }),
   'companion.status': () => ({ endpoint: null, controlFile: null, binaryPath: null, claudeCommand: null }),
   'bus.decisions': (p) => !needsYou ? [] : (p?.teamId === 1 || p?.team === 'payments' || p?.teamId === undefined ? [decision] : []),
   'bus.deliverables': () => (expiry.on ? [...deliverables, ...expiryDeliverables()] : deliverables),
