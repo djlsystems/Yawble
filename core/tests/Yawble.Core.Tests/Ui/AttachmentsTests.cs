@@ -97,4 +97,57 @@ public class AttachmentsTests
             TestFiles.DeleteTree(dir);
         }
     }
+
+    [Theory]
+    [InlineData(0xA000000CU)] // symbolic link
+    [InlineData(0xA0000003U)] // junction
+    [InlineData(null)] // the tag cannot be read
+    public void AnAttachmentsFolderWithALinkTag_IsRefused_AndNothingIsWrittenInIt(uint? tag)
+    {
+        var dir = Directory.CreateTempSubdirectory("yawble-att-").FullName;
+        var folder = Path.Combine(dir, "documents", Attachments.Folder);
+        try
+        {
+            var source = Path.Combine(dir, "a.jpg");
+            File.WriteAllBytes(source, Png);
+            Directory.CreateDirectory(folder);
+            Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = p =>
+                !string.Equals(Path.GetFullPath(p), folder, StringComparison.OrdinalIgnoreCase) ? null : tag ?? throw new IOException("the tag cannot be read");
+
+            Assert.Contains("goes through a link, which is not followed",
+                Assert.Throws<IOException>(() => Attachments.Copy(Path.Combine(dir, "documents"), [source])).Message);
+            Assert.Contains("goes through a link, which is not followed",
+                Assert.Throws<IOException>(() => Attachments.Save(Path.Combine(dir, "documents"), Attachments.Read(Request(("b.png", Png))))).Message);
+            Assert.Empty(Directory.GetFiles(folder));
+        }
+        finally
+        {
+            Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = null;
+            TestFiles.DeleteTree(dir);
+        }
+    }
+
+    [Fact]
+    public void ACloudAttachmentsFolder_IsAPlainFolder_AndTheCopyGoesInIt()
+    {
+        var dir = Directory.CreateTempSubdirectory("yawble-att-").FullName;
+        var folder = Path.Combine(dir, "documents", Attachments.Folder);
+        try
+        {
+            var source = Path.Combine(dir, "a.jpg");
+            File.WriteAllBytes(source, Png);
+            Directory.CreateDirectory(folder);
+            Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = p =>
+                string.Equals(Path.GetFullPath(p), folder, StringComparison.OrdinalIgnoreCase) ? 0x9000001A : null;
+
+            var copy = Assert.Single(Attachments.Copy(Path.Combine(dir, "documents"), [source]));
+            Assert.StartsWith(folder + Path.DirectorySeparatorChar, copy);
+            Assert.Equal(Png, File.ReadAllBytes(copy));
+        }
+        finally
+        {
+            Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = null;
+            TestFiles.DeleteTree(dir);
+        }
+    }
 }

@@ -153,6 +153,40 @@ public sealed class ScriptCallsTests : IDisposable
         Assert.Single(_bus.Told);
     }
 
+    [Theory]
+    [InlineData(0xA000000CU)] // symbolic link
+    [InlineData(0xA0000003U)] // junction
+    [InlineData(null)] // the tag cannot be read
+    public async Task AnAttachmentThroughAFolderOrAtAFileWithALinkTag_IsRefused_AndACloudOneIsAttached(uint? tag)
+    {
+        var calls = Calls();
+        var linked = Directory.CreateDirectory(Path.Combine(_photos, "linked")).FullName;
+        var cloud = Directory.CreateDirectory(Path.Combine(_photos, "cloud")).FullName;
+        File.WriteAllText(Path.Combine(linked, "behind.jpg"), "behind");
+        File.WriteAllText(Path.Combine(_photos, "link.jpg"), "link");
+        File.WriteAllText(Path.Combine(cloud, "photo.jpg"), "jpeg");
+        bool Is(string p, string full) => string.Equals(Path.GetFullPath(p), full, StringComparison.OrdinalIgnoreCase);
+        Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = p =>
+            Is(p, linked) || Is(p, Path.Combine(_photos, "link.jpg")) ? tag ?? throw new IOException("the tag cannot be read")
+            : Is(p, cloud) || Is(p, Path.Combine(cloud, "photo.jpg")) ? 0x9000001A
+            : null;
+        try
+        {
+            foreach (var file in new[] { Path.Combine(linked, "behind.jpg"), Path.Combine(_photos, "link.jpg") })
+            {
+                var refused = await Assert.ThrowsAsync<ScriptRefusal>(() =>
+                    Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "x", ["attach"] = new JsonArray(file) }));
+                Assert.Contains("goes through a link, which is not followed", refused.Message);
+            }
+            Assert.Empty(_bus.Told);
+
+            await Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "Describe", ["attach"] = new JsonArray(Path.Combine(cloud, "photo.jpg")) });
+        }
+        finally { Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = null; }
+        Assert.Equal("jpeg", File.ReadAllText(Directory.GetFiles(_docs, "*", SearchOption.AllDirectories).Single()));
+        Assert.Single(_bus.Told);
+    }
+
     [Fact]
     public async Task TheCapRefusesTheNextTell()
     {
