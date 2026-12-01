@@ -113,6 +113,12 @@ public delegate Task NetworkAskTell(string team, string member, string text, lon
 /// </summary>
 public sealed class NetworkAskService(string connectionString, INetworkPolicy policy, NetworkAskTell tell, TimeProvider? clock = null) : IHostRefusals
 {
+    /// <summary>
+    /// The person puts a host on a team's list directly, not answering an ask (policy.addTeamHost, yawble-companion's
+    /// team_network_allow): checked against every member's run, as "Allow for this team" is.
+    /// </summary>
+    public Task AllowForTeamAsync(long teamId, string host, CancellationToken ct) => policy.AllowForTeamAsync(teamId, host, ct);
+
     /// <summary>How long a denied host is not asked again for the same member.</summary>
     public static readonly TimeSpan DenyQuiet = TimeSpan.FromHours(24);
 

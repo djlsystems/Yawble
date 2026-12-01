@@ -362,6 +362,7 @@ async function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh 
  * nothing is uploaded) when a check fails or cannot run.
  */
 async function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log }) {
+  const cleanup = [];
   let exe;
   let unpacked = null;
   if (o.platform === 'linux') {
@@ -380,31 +381,35 @@ async function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exist
     // else a display the environment names, else the checks cannot run and nothing is uploaded.
     let wrap = [];
     if (platform === 'linux') {
-      if ((await cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 })).status === 0) wrap = ['xvfb-run', '-a'];
+      // A full-HD screen: at xvfb-run's default 640x480 the window's System entry is out of reach and the smoke check fails.
+      if ((await cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 })).status === 0) wrap = ['xvfb-run', '-a', '-s', '-screen 0 1920x1080x24'];
       else if (!childEnv.DISPLAY && !childEnv.WAYLAND_DISPLAY) {
         throw new Error('no display for the smoke check (install xvfb-run: sudo dnf install xorg-x11-server-Xvfb): nothing uploaded');
       }
     }
+    // The started apps get a scratch companion home (YAWBLE_HOME: their core never replaces the person's control.json)
+    // and a scratch TMPDIR (xvfb-run's own folder and the smoke check's go there), all deleted after the checks.
+    const scratch = path.join(os.tmpdir(), `yawble-release-checks-${process.pid}`);
+    rmSync(scratch, { recursive: true, force: true });
+    for (const d of ['companion', 'tmp', 'data']) mkdirSync(path.join(scratch, d), { recursive: true });
+    const checkEnv = { ...childEnv, YAWBLE_HOME: path.join(scratch, 'companion'), TMPDIR: path.join(scratch, 'tmp') };
+    cleanup.push(() => rmSync(scratch, { recursive: true, force: true }));
     const runIt = (program, args, opts) => (wrap.length ? cmd(wrap[0], [...wrap.slice(1), program, ...args], opts) : cmd(program, args, opts));
     log(`> smoke check: ${exe}`);
-    const smoke = await runIt('node', [path.join(dir, 'packaging', 'smoke-installed.mjs'), exe], { cwd: dir, env: childEnv, timeoutMs: 300_000 });
+    const smoke = await runIt('node', [path.join(dir, 'packaging', 'smoke-installed.mjs'), exe], { cwd: dir, env: checkEnv, timeoutMs: 300_000 });
     if (smoke.status !== 0) throw new Error(`the smoke check failed${smoke.timedOut ? ' (timed out)' : ''} (exit ${smoke.status}): the built app did not show its window with the bundled core`);
     // ELECTRON_RUN_AS_NODE=1 must not turn the app into Node (its RunAsNode fuse is off): it starts the app (or exits)
     // instead of running the script, so the marker never prints. It is stopped after 20 seconds either way.
     const marker = 'YAWBLE_RUN_AS_NODE_ACTIVE';
     // Its own profile and data folder, as the smoke check's: never the person's (the app may start for real here).
-    const scratch = path.join(os.tmpdir(), `yawble-release-asnode-${process.pid}`);
-    mkdirSync(path.join(scratch, 'data'), { recursive: true });
-    let asNode;
-    try {
-      asNode = await runIt(exe, [`--user-data-dir=${path.join(scratch, 'userdata')}`, '-e', `process.stdout.write('${marker}')`], {
-        env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1', YAWBLE_DATA_DIR: path.join(scratch, 'data') }, capture: 'all', timeoutMs: 20_000,
-      });
-    } finally { rmSync(scratch, { recursive: true, force: true }); }
+    const asNode = await runIt(exe, [`--user-data-dir=${path.join(scratch, 'userdata')}`, '-e', `process.stdout.write('${marker}')`], {
+      env: { ...checkEnv, ELECTRON_RUN_AS_NODE: '1', YAWBLE_DATA_DIR: path.join(scratch, 'data') }, capture: 'all', timeoutMs: 20_000,
+    });
     // As Node it would print the marker, or refuse the Chromium switch ("bad option: --user-data-dir=...").
     if ((asNode.stdout ?? '').includes(marker) || /bad option/i.test(asNode.stdout ?? '')) throw new Error('with ELECTRON_RUN_AS_NODE=1 the built app ran as Node: its RunAsNode fuse is not off; nothing uploaded');
     log('> smoke check passed; ELECTRON_RUN_AS_NODE=1 does not make it Node');
   } finally {
+    for (const f of cleanup) f();
     if (unpacked) rmSync(unpacked, { recursive: true, force: true });
   }
 }

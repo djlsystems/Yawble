@@ -19,7 +19,7 @@ public static class CompanionTools
     [
         "team_list", "team_status", "team_activity", "team_deliverables", "documents_list", "documents_read", "team_repos",
         "backlog_list", "backlog_item", "board_list", "board_card", "system_status", "team_git", "git_tidy_plan", "integrations_status", "usage", "doctor",
-        "backups_list", "request_status", "request_cancel", "host_task_list", "host_task_status",
+        "backups_list", "request_status", "request_cancel", "host_task_list", "host_task_status", NetworkList,
         GoalTools.GoalsList,
         .. ScriptChatTools.Reads,
     ];
@@ -29,6 +29,9 @@ public static class CompanionTools
         "tell", "answer", "team_pause", "team_resume", "deliverable_nudge", "backlog_add", "backlog_edit", "backlog_ready", "backlog_dispatch",
         "backlog_archive", "backlog_restore", "board_move", "board_comment", "team_unarchive", "team_agent_change",
         GoalTools.GoalSave, GoalTools.DeliverableGoalSet,
+        // Asking for a program on a team's list: it only raises a request the person answers under the bell (Allow once /
+        // Always allow / Don't allow), so it needs no approval of its own. Taking a host off a team's list only narrows.
+        ConciergeHostTasks.RequestTool, NetworkRemove,
         // A script's working files and a Test run of them: nothing runs working files unattended.
         .. ScriptChatTools.Changes,
     ];
@@ -38,6 +41,8 @@ public static class CompanionTools
         "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
         "team_archive", "team_delete", "team_env_set", "doctor_fix", "team_create", "team_repo_add", "team_repo_remove", "deliverable_close",
         "backup_now", "git_merge_team", "backup_restore", "host_task_run",
+        // A host on a team's network allow list: every agent of the team may reach it.
+        NetworkAllow,
         // Deleting a goal: its own first call shows what it does (SelfConfirming); the window approves.
         GoalTools.GoalDelete,
         // Creating a script, saving one, a live run, turning its trigger on, its settings and allowing an API action: a request the window approves
@@ -49,7 +54,10 @@ public static class CompanionTools
     public static readonly IReadOnlyList<string> SelfConfirming = ["git_branches_delete", "git_branch_realign", "git_prune", "git_pr_merge", "team_archive", "team_delete", GoalTools.GoalDelete];
 
     /// <summary>The tools the companion serves itself (not the Concierge's).</summary>
-    public static readonly IReadOnlyList<string> Own = ["backups_list", "request_status", "request_cancel", "git_merge_team", "backup_restore"];
+    public static readonly IReadOnlyList<string> Own = ["backups_list", "request_status", "request_cancel", "git_merge_team", "backup_restore", NetworkList, NetworkAllow, NetworkRemove];
+
+    /// <summary>A team's network allow list: read it, add a host (approved in the window), take one off.</summary>
+    public const string NetworkList = "team_network_list", NetworkAllow = "team_network_allow", NetworkRemove = "team_network_remove";
 
     /// <summary>The parameters of tell and answer that only work in a Concierge chat (never offered, never passed on).</summary>
     public static readonly IReadOnlyList<string> ChatOnlyParameters = ["images", "follow_up"];
@@ -155,6 +163,14 @@ public static class CompanionTools
             ("team", "string", "The team.", true), ("repo", "string", "Repository name (default main).", false));
         yield return Tool("backup_restore", "Restore one of the app's backups (backups_list): it is staged and replaces the app's data when the app restarts.",
             ("backup", "string", "The backup's name.", true));
+        yield return Tool(NetworkList, "A team's network allow list: the hosts every agent and script of the team may reach beyond the app-wide list, with who added each and when.",
+            ("team", "string", "The team.", true));
+        yield return Tool(NetworkAllow, "Add a host to a team's network allow list, so every agent and script of that team may reach it: an exact host (api.github.com) or a domain with its subdomains (*.example.com). " +
+                                        "Prefer the narrowest host that works. Checked against every member's sandbox before it is written.",
+            ("team", "string", "The team.", true), ("host", "string", "An exact host, or *.domain over a registrable domain.", true),
+            ("reason", "string", "Why the team needs it, shown to the person with the request.", false));
+        yield return Tool(NetworkRemove, "Take a host off a team's network allow list; the team's next runs no longer reach it (runs already going keep what they had).",
+            ("team", "string", "The team.", true), ("host", "string", "The host as the list has it.", true));
     }
 
     /// <summary>
@@ -190,6 +206,7 @@ public static class CompanionTools
             "host_task_run" => $"Ask to run the program {Text(args, "task")} of team {team} on this computer: {Text(args, "reason")}. It then waits for your Allow once / Always allow on its request like an agent's, unless you always allow it.",
             "git_merge_team" => $"Merge team {team}'s branch into the base branch of its {repo} repository. The team's branches on origin whose work is then all in the base branch are deleted there (they stay in the team repository).",
             "backup_restore" => $"Restore the backup {Text(args, "backup")}: it is staged and replaces the app's data when the app restarts.",
+            NetworkAllow => $"Let every agent and script of team {team} reach {Text(args, "host")?.ToLowerInvariant()} (the team's network allow list)" + (Text(args, "reason") is { } why ? $": {why}" : "") + ".",
             "backlog_dispatch" => $"Make a new team {Text(args, "new_team")} with " + (Text(args, "manager_cli") is { } dispatchCli ? $"a {dispatchCli} Manager" : "the default Manager and members (Settings > Teams)") +
                                   (Text(args, "repo_url") is { } du ? $" (cloning {ConciergeReadTools.OriginForDisplay(du)})" : Text(args, "repo_path") is { } dp ? $" (on the folder {dp})" : "") +
                                   $" and dispatch {Text(args, "item")} to it. It starts paid agent work.",
