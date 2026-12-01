@@ -428,6 +428,13 @@ export interface DeliverableSummary {
    * lists leave retrospectives out unless asked ({ retros: true } on bus.deliverables and deliverables.list).
    */
   retroOf?: number | null;
+  /**
+   * bus.deliverables only: the Deliverables page's status (an ended one's: its state) and what a waiting one waits for,
+   * so every screen says "Being worked" only while a run is on it. Null for an open one the page lists under another
+   * team; absent from older cores (then the busy list decides).
+   */
+  status?: DeliverableRowStatus | null;
+  waitingFor?: 'slot' | 'lease' | 'wake' | 'waits-for-run' | 'held' | 'pending' | null;
 }
 
 // ---- Overall time and the timeline. The core computes every time; the screens only format. ----

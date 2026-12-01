@@ -151,7 +151,7 @@ describe('the deliverables on the wall', () => {
     expect(deliverableLook(wf(1, t, 'open', ['DeveloperPriya is running']))).toMatchObject({ status: 'working', tone: 'start', icon: 'flow' });
     expect(deliverableLook(wf(1, t, 'open'))).toMatchObject({ status: 'waiting', tone: 'handback', icon: 'pause' });
     expect(deliverableLook(wf(1, t, 'closed'))).toMatchObject({ status: 'closed', tone: 'inkDim', icon: 'cross' });
-    expect(DeliverableLooks.map((l) => l.status)).toEqual(['completed', 'working', 'waiting', 'closed', 'expired']);
+    expect(DeliverableLooks.map((l) => l.status)).toEqual(['completed', 'working', 'pending', 'waiting', 'closed', 'expired']);
     for (const l of DeliverableLooks) expect(l.label.length).toBeGreaterThan(0);
   });
 
