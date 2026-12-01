@@ -196,6 +196,28 @@ public sealed partial class TeamRepos
         }
     }
 
+    /// <summary>
+    /// At team creation, when the team was given a folder (picked, or the clone of an address): records it as the team's
+    /// main repository right away, the same row <see cref="EnsureTeamRepoAsync"/> writes at the first run (it IS that call,
+    /// under the team's lock), so a team that never runs an agent (a script-only team) has its main repository too, and the
+    /// first run finds the row and goes on as before. A team with no folder gets no row: the managed repository is still
+    /// made at its first run. Never throws for the folder: one that is not a git repository (or a failed record) is logged
+    /// and left to the first run, which fails with the reason as it always did. Returns the row, or null.
+    /// </summary>
+    public async Task<TeamRepo?> RecordAtCreationAsync(long teamId, string team, CancellationToken ct = default)
+    {
+        if (PickedRepoPath(teamId) is null) return null;
+        try
+        {
+            return await EnsureTeamRepoAsync(teamId, team, ct);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or GitException or IOException or UnauthorizedAccessException or SqliteException)
+        {
+            _log?.Invoke($"team {team}: its folder is not recorded as its repository yet ({e.Message}); the first run tries again");
+            return null;
+        }
+    }
+
     private async Task<TeamRepo> CreateManagedAsync(long teamId, string team, CancellationToken ct)
     {
         var path = DefaultRepoPath(team);
