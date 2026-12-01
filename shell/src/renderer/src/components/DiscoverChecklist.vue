@@ -5,6 +5,7 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import type { ChoiceState, DiscoverChecklistData, DiscoverJobData, DiscoverNode, YawbleApi, RowState, TeamSummary } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
+import { cloudAllowed, cloudLine } from '../cloudAllows';
 
 /**
  * Discover: the checklist of one CLI's commands (or one MCP server's tools). The app reads the help (or the tool list),
@@ -18,8 +19,8 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'discovered'): void }>();
 const api = resolveApi(props.api);
 const kind = computed(() => props.kind ?? 'cli');
-/** An API's spec is fetched by the computer itself: a remote view does not offer Discover for it (the core refuses it too). */
-const canDiscover = computed(() => !(kind.value === 'api' && api.remote));
+/** An API's spec is fetched by the computer: a remote view offers Discover for it only under "Credentials, connections and sign-ins". */
+const canDiscover = computed(() => !(kind.value === 'api' && !cloudAllowed(api, 'credentials')));
 
 type Shown = RowState | 'undecided';
 
@@ -297,7 +298,7 @@ defineExpose({ dirtyCount, start, save });
   <div class="discover" :data-test="`discover-${cli}`">
     <div class="row head">
       <button v-if="canDiscover" :disabled="running || starting || !loaded" :data-test="`discover-start-${cli}`" :aria-busy="starting" @click="start"><BusyLabel :busy="starting" text="Starting…">{{ empty ? 'Discover' : 'Re-discover' }}</BusyLabel></button>
-      <span v-else class="muted small" data-test="discover-remote">Discover runs on the computer itself.</span>
+      <span v-else class="muted small" data-test="discover-remote">{{ cloudLine('credentials') }}</span>
       <span v-if="running" class="small" data-test="discover-progress">
         {{ job?.found ?? 0 }} {{ unit }} found &middot; {{ Math.round(job?.seconds ?? 0) }} s
         <button class="mini" data-test="discover-cancel" :disabled="cancelling" :aria-busy="cancelling" @click="cancel"><BusyLabel :busy="cancelling" text="Cancelling…">Cancel</BusyLabel></button>

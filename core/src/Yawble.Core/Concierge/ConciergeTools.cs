@@ -73,7 +73,7 @@ public sealed class ConciergeTools(
          .. ConciergeHostTasks.Names, .. ConciergeReadTools.Names, .. GoalTools.Names, .. ScriptChatTools.Names];
 
     private readonly ConciergeReadTools _read = new(bus, ui, store.ConnectionString,
-        openPrs: actions is null ? null : actions.OpenPullRequestsAsync, remote: Remote(remote));
+        openPrs: actions is null ? null : actions.OpenPullRequestsAsync, remote: Remote(remote), actsRemote: turn?.Remote);
 
     /// <summary>The goal tools, onto the goals.* RPC.</summary>
     private readonly GoalTools _goals = new(ui);

@@ -2,12 +2,14 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import LinkDialog from '../../src/renderer/src/components/LinkDialog.vue';
-import type { CoreEvent, LinkStatus, YawbleApi } from '../../src/shared/api';
+import type { CloudAllows, CoreEvent, LinkStatus, YawbleApi } from '../../src/shared/api';
 
 const base: LinkStatus = {
   state: 'off', url: null, defaultUrl: 'https://cloud.yawble.ai/', pairUrl: null, machineName: 'DESK', code: null, codeExpiresAt: null,
   instanceId: null, instanceName: null, org: null, workgroup: null, allowHostTerminals: false, viewers: [], error: null,
 };
+
+const NONE: CloudAllows = { hostPrograms: false, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false };
 
 function fake() {
   const calls: { method: string; params: any }[] = [];
@@ -20,7 +22,11 @@ function fake() {
         status = { ...status, state: 'pairing', url: params.url, code: 'ABCD-2345', pairUrl: `${params.url}pair?code=ABCD-2345` };
       } else if (method === 'link.cancel') status = { ...base };
       else if (method === 'link.confirm') status = { ...status, state: 'connecting', confirm: null, instanceId: 'i1', instanceName: 'DESK', org: 'Acme', workgroup: 'Platform' };
-      else if (method === 'link.setShowCode') {
+      else if (method === 'link.setAllows') {
+        if (!status.instanceId) throw new Error('bad_state: this computer is not attached to a cloud site');
+        const allows = { ...(status.allows ?? NONE), ...params };
+        status = { ...status, allows, allowHostTerminals: allows.hostPrograms };
+      } else if (method === 'link.setShowCode') {
         // As the core: refused while this computer is not attached (no link settings to keep it in).
         if (!status.instanceId) throw new Error('bad_state: this computer is not attached to a cloud site');
         status = { ...status, showCode: params.show };
@@ -116,6 +122,62 @@ describe('the Cloud Link dialog', () => {
   });
 });
 
+describe('the Cloud Link dialog: what people may do from the browser', () => {
+  const attached: Partial<LinkStatus> = { state: 'connected', url: 'https://cloud.yawble.ai/', instanceId: 'i1', instanceName: 'DESK', allows: { ...NONE } };
+  const box = (w: ReturnType<typeof mount>, g: string) => w.get(`[data-test=link-allow-${g}]`).element as HTMLInputElement;
+
+  it('has a checkbox per group, with what it allows, all off at first, and says who gets them and what always stays here', async () => {
+    const f = fake();
+    f.push(attached);
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    const labels = w.findAll('label.check.group').map((l) => l.text());
+    expect(labels.map((t) => t.split(' ').slice(0, 2).join(' '))).toEqual(['Host terminals', 'Concierge actions', 'Installs and', 'Credentials, connections', 'Backups and', 'Logs clean-up', 'Agent terminals']);
+    for (const g of ['hostPrograms', 'conciergeActions', 'installs', 'credentials', 'backups', 'logs', 'agentTerminals']) expect(box(w, g).checked, g).toBe(false);
+    expect(w.get('[data-test=link-allow-credentials-text]').text()).toContain('Secret values are never written to the audit log or any other log.');
+    expect(w.get('[data-test=link-allow-installs-text]').text()).toContain("Windows may ask for an administrator's permission");
+    expect(w.get('[data-test=link-allow-who]').text()).toContain("everyone with full access in this computer's workgroup (its Owners and Members), not only you");
+    expect(w.get('[data-test=link-allow-who]').text()).toContain('Visitors only look');
+    const local = w.get('[data-test=link-always-local]').text();
+    expect(local).toContain('changing these Cloud Link settings');
+    expect(local).toContain('pairing, approving and revoking yawble-companion programs');
+    expect(box(w, 'all').checked).toBe(false);
+  });
+
+  it('turns one group on with link.setAllows, and Allow everything sets every group', async () => {
+    const f = fake();
+    f.push(attached);
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    await w.get('[data-test=link-allow-backups]').setValue(true);
+    await flushPromises();
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ backups: true }]);
+    expect(box(w, 'backups').checked).toBe(true);
+    expect(box(w, 'all').indeterminate).toBe(true);
+
+    await w.get('[data-test=link-allow-all]').setValue(true);
+    await flushPromises();
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').at(-1)!.params).toEqual({
+      hostPrograms: true, conciergeActions: true, installs: true, credentials: true, backups: true, logs: true, agentTerminals: true });
+    expect(box(w, 'all').checked).toBe(true);
+    expect(box(w, 'agentTerminals').checked).toBe(true);
+
+    await w.get('[data-test=link-allow-all]').setValue(false);
+    await flushPromises();
+    expect(box(w, 'hostPrograms').checked).toBe(false);
+    expect(box(w, 'all').checked).toBe(false);
+  });
+
+  it('reads an older core that says only whether host terminals are allowed', async () => {
+    const f = fake();
+    f.push({ ...attached, allows: undefined, allowHostTerminals: true });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(box(w, 'hostPrograms').checked).toBe(true);
+    expect(box(w, 'installs').checked).toBe(false);
+  });
+});
+
 describe('the Cloud Link dialog: an attachment waits for the answer', () => {
   const waiting: Partial<LinkStatus> = {
     state: 'confirm', code: null, pairUrl: null, url: 'https://cloud.yawble.ai/',
@@ -137,8 +199,8 @@ describe('the Cloud Link dialog: an attachment waits for the answer', () => {
     expect(w.get('[data-test=link-confirm-name]').text()).toBe('DESK');
     expect(w.get('[data-test=link-confirm-site]').text()).toBe('cloud.yawble.ai');
     const warning = w.get('[data-test=link-confirm-warning]').text();
-    expect(warning).toContain('People with full access in Acme › Platform');
-    expect(warning).toContain('run programs on this computer');
+    expect(warning).toContain('Everyone with full access in Acme › Platform (its Owners and Members, not only you)');
+    expect(warning).toContain('stay on this computer until you allow them in Settings › Cloud Link');
     expect(f.calls.map((c) => c.method)).toEqual(['link.status']);
 
     await w.get('[data-test=link-confirm-connect]').trigger('click');
@@ -156,7 +218,7 @@ describe('the Cloud Link dialog: an attachment waits for the answer', () => {
     await flushPromises();
     // A site that does not name the account: said plainly, and the warning names the site.
     expect(w.get('[data-test=link-confirm-account]').text()).toBe('an account the site does not name');
-    expect(w.get('[data-test=link-confirm-warning]').text()).toContain('People with full access in cloud.yawble.ai');
+    expect(w.get('[data-test=link-confirm-warning]').text()).toContain('Everyone with full access in cloud.yawble.ai');
 
     await w.get('[data-test=link-confirm-decline]').trigger('click');
     await flushPromises();

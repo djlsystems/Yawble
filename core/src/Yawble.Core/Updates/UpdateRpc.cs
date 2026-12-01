@@ -7,7 +7,7 @@ namespace Yawble.Core.Updates;
 /// <summary>
 /// updates.status (also for cloud viewers), and what changes or installs: updates.check, updates.download,
 /// updates.setAuto and updates.installer (the verified installer the window quits and runs), for the person in the app's
-/// window on this computer only.
+/// window on this computer, or a Cloud Link viewer under "Installs and updates".
 /// </summary>
 public sealed class UpdateRpc(UpdateService updates)
 {
@@ -17,7 +17,8 @@ public sealed class UpdateRpc(UpdateService updates)
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
-        if (method != "updates.status" && Actor.Current is { Via: not Actor.App }) throw new RpcException("forbidden", LocalOnly);
+        if (method != "updates.status" && Actor.Current is { Via: not Actor.App } who && !Link.CloudAllows.Permit(who, Link.CloudGroup.Installs))
+            throw new RpcException("forbidden", who.Via == Actor.Cloud ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs) : LocalOnly);
         try
         {
             return method switch

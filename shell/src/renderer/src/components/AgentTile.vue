@@ -4,10 +4,11 @@ import { installable } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import type { AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/api';
+import { vChange } from '../remoteAccess';
 
 // One agent on Settings > Agents: a built-in CLI (as detected on this computer) or one of the person's own agents
 // (shown right after the built-in it is based on). Everything the agent has is here; every action opens a dialog.
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   title: string;
   cliId: string;
   custom: boolean;
@@ -15,8 +16,14 @@ const props = defineProps<{
   detected: DetectedCli | null;
   version?: AgentVersionStatus | null;
   defaultModel?: string | null;
-  /** A cloud viewer: detection only. */
+  /** A cloud viewer (what it may do comes in the three props below). */
   remote?: boolean;
+  /** Terminal / Test may be used here (a cloud viewer: under "Agent terminals and Debug runs"). Default: yes. */
+  mayTerminal?: boolean;
+  /** Install / Update may be used here (a cloud viewer: under "Installs and updates"). Default: yes. */
+  mayInstall?: boolean;
+  /** The agent's model and the person's own agents may be changed here (a cloud viewer: under "Host terminals and programs"). Default: yes. */
+  mayChange?: boolean;
   /** The default model / version status are still loading: their line is kept (a faint "…"), so nothing jumps. */
   loading?: boolean;
   /** This agent's Terminal / Test session, while it runs (agents.testSessions): a pulsing chip with Open and Stop. */
@@ -25,11 +32,14 @@ const props = defineProps<{
   starting?: 'terminal' | 'test' | null;
   /** Update was clicked and the core is opening the CLI's update terminal: that button shows a spinner. */
   updating?: boolean;
-}>();
+}>(), { mayTerminal: true, mayInstall: true, mayChange: true });
 const emit = defineEmits<{ terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: [] }>();
 
 const kinds: Record<string, string> = { native: 'official installer', npm: 'npm', homebrew: 'Homebrew', winget: 'WinGet', other: 'other' };
 const found = computed(() => !!props.detected?.found);
+const terminalOk = computed(() => props.mayTerminal);
+const installOk = computed(() => props.mayInstall);
+const changeOk = computed(() => props.mayChange);
 </script>
 
 <template>
@@ -41,31 +51,29 @@ const found = computed(() => !!props.detected?.found);
       <span v-if="version?.changed" class="warn small" data-test="version-changed">
         Version changed since the last run: {{ version.lastRun }} → {{ version.detected }}
       </span>
-      <span v-if="running && !remote" class="running" data-test="tile-running">
+      <span v-if="running" class="running" data-test="tile-running">
         <span class="chip live" data-test="tile-running-chip"><span class="dot"></span>Running · {{ running.kind === 'test' ? 'Test' : 'Terminal' }}</span>
-        <button class="small-btn" data-test="tile-running-open" title="Show this session in the terminal pane" @click="emit('open')">Open</button>
-        <button class="small-btn" data-test="tile-running-stop" title="End this session" @click="emit('stop')">Stop</button>
+        <button class="small-btn" data-test="tile-running-open" title="Show this session in the terminal pane" :disabled="!terminalOk" @click="emit('open')">Open</button>
+        <button class="small-btn" data-test="tile-running-stop" title="End this session" :disabled="!terminalOk" @click="emit('stop')">Stop</button>
       </span>
       <span class="grow"></span>
-      <template v-if="!remote">
-        <!-- Terminal: the agent's own TUI, no prompt; Test: the same with the diagnostic prompt (version, cwd, HOME, read/write checks). -->
-        <template v-if="found">
-          <button class="small-btn" :data-test="`terminal-${cliId}`" :disabled="!!starting" :aria-busy="starting === 'terminal'"
-            title="Open this agent's interactive session in the terminal pane (no prompt)" @click="emit('terminal')">
-            <BusyLabel :busy="starting === 'terminal'" text="Starting…">Terminal</BusyLabel></button>
-          <button class="primary small-btn" :data-test="`test-${cliId}`" :disabled="!!starting" :aria-busy="starting === 'test'"
-            title="Open it with a diagnostic prompt: version, cwd, HOME and read/write checks" @click="emit('test')">
-            <BusyLabel :busy="starting === 'test'" text="Starting…">Test ▶</BusyLabel></button>
-        </template>
-        <button class="small-btn" data-test="tile-cmd" @click="emit('commandLine')">Command line</button>
-        <button class="small-btn" data-test="tile-model" @click="emit('model')">Model</button>
-        <button v-if="!custom && found" class="small-btn" data-test="tile-update" :disabled="updating" :aria-busy="updating" @click="emit('update')"><BusyLabel :busy="!!updating" text="Opening…">Update</BusyLabel></button>
-        <button v-if="!custom && !found && !loading && installable.includes(cliId)" class="primary small-btn" data-test="tile-install-btn" :disabled="updating" :aria-busy="updating"
-          title="Opens a terminal that runs the maker's own install command" @click="emit('install')"><BusyLabel :busy="!!updating" text="Opening…">Install</BusyLabel></button>
-        <button class="small-btn" data-test="tile-duplicate" @click="emit('duplicate')">Duplicate</button>
-        <button v-if="custom" class="small-btn" data-test="tile-edit" @click="emit('edit')">Edit</button>
-        <button v-if="custom" class="small-btn danger" data-test="tile-delete" @click="emit('remove')">Delete</button>
+      <!-- Terminal: the agent's own TUI, no prompt; Test: the same with the diagnostic prompt (version, cwd, HOME, read/write checks). -->
+      <template v-if="found">
+        <button class="small-btn" :data-test="`terminal-${cliId}`" v-change :disabled="!!starting || !terminalOk" :aria-busy="starting === 'terminal'"
+          title="Open this agent's interactive session in the terminal pane (no prompt)" @click="emit('terminal')">
+          <BusyLabel :busy="starting === 'terminal'" text="Starting…">Terminal</BusyLabel></button>
+        <button class="primary small-btn" :data-test="`test-${cliId}`" v-change :disabled="!!starting || !terminalOk" :aria-busy="starting === 'test'"
+          title="Open it with a diagnostic prompt: version, cwd, HOME and read/write checks" @click="emit('test')">
+          <BusyLabel :busy="starting === 'test'" text="Starting…">Test ▶</BusyLabel></button>
       </template>
+      <button class="small-btn" data-test="tile-cmd" @click="emit('commandLine')">Command line</button>
+      <button class="small-btn" data-test="tile-model" v-change :disabled="!changeOk" @click="emit('model')">Model</button>
+      <button v-if="!custom && found" class="small-btn" data-test="tile-update" v-change :disabled="updating || !installOk" :aria-busy="updating" @click="emit('update')"><BusyLabel :busy="!!updating" text="Opening…">Update</BusyLabel></button>
+      <button v-if="!custom && !found && !loading && installable.includes(cliId)" class="primary small-btn" data-test="tile-install-btn" v-change :disabled="updating || !installOk" :aria-busy="updating"
+        title="Opens a terminal that runs the maker's own install command" @click="emit('install')"><BusyLabel :busy="!!updating" text="Opening…">Install</BusyLabel></button>
+      <button class="small-btn" data-test="tile-duplicate" v-change :disabled="!changeOk" @click="emit('duplicate')">Duplicate</button>
+      <button v-if="custom" class="small-btn" data-test="tile-edit" v-change :disabled="!changeOk" @click="emit('edit')">Edit</button>
+      <button v-if="custom" class="small-btn danger" data-test="tile-delete" v-change :disabled="!changeOk" @click="emit('remove')">Delete</button>
     </header>
     <div class="body small">
       <div v-if="found && detected" class="muted" data-test="tile-install">
@@ -78,8 +86,8 @@ const found = computed(() => !!props.detected?.found);
       <div v-if="found && !custom && detected?.signIn?.detail" :class="detected.signIn.status === 'signed-in' ? 'muted' : 'warn'"
         :data-status="detected.signIn.status" data-test="cli-signin">{{ detected.signIn.detail }}</div>
       <div v-else-if="detected && !found" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
-      <div v-if="!remote && loading" class="muted faint" data-test="tile-default-model-loading" aria-label="Loading the default model">Default model: …</div>
-      <div v-else-if="!remote" class="muted" data-test="tile-default-model">Default model: {{ defaultModel || "the CLI's default" }}</div>
+      <div v-if="loading" class="muted faint" data-test="tile-default-model-loading" aria-label="Loading the default model">Default model: …</div>
+      <div v-else class="muted" data-test="tile-default-model">Default model: {{ defaultModel || "the CLI's default" }}</div>
       <ul v-if="detected?.problems.length" class="problems" data-test="cli-problems">
         <li v-for="p in detected.problems" :key="p" class="warn">{{ p }}</li>
       </ul>

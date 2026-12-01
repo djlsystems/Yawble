@@ -4,6 +4,9 @@ import type { Connection, EnvFromConnection, HostTaskDef, HostTaskInfo, TaskPrev
 import { errorText } from '../api';
 import { programNameFor } from '../programAsks';
 import BusyLabel from './BusyLabel.vue';
+import OnlyOnComputer from './OnlyOnComputer.vue';
+import { cloudAllowed } from '../cloudAllows';
+import { vChange } from '../remoteAccess';
 
 /**
  * The options of one program agents may run (an entry's "Advanced"), and the same form empty for "Add a program
@@ -48,8 +51,12 @@ function defOf(f: Form): HostTaskDef {
   };
 }
 
-/** Over the Cloud Link an entry's secrets are shown (names only) but never changed: that is done on the computer itself. */
-const remote = computed(() => !!props.api.remote);
+/**
+ * Over the Cloud Link an entry's secrets are shown (names only) and changed only under "Credentials, connections and
+ * sign-ins"; saving an entry at all needs "Host terminals and programs" (Settings › Cloud Link).
+ */
+const remote = computed(() => !cloudAllowed(props.api, 'credentials'));
+const maySave = computed(() => cloudAllowed(props.api, 'hostPrograms'));
 /** The Connections the pickers offer (on the computer only); their secret fields are the field choices. */
 const connections = ref<Connection[]>([]);
 const connectionsError = ref<string | null>(null);
@@ -110,7 +117,7 @@ onMounted(() => { void loadConnections(); void refreshPreview(); });
       <p class="muted small">The program gets it in a variable when it starts. The value is never shown, is hidden in the log, and never reaches an agent.</p>
       <template v-if="remote">
         <p v-for="b in form.bindings" :key="b.name" class="mono small" data-test="task-binding-text">{{ bindingText(b) }}</p>
-        <p class="muted small" data-test="task-bindings-remote">Secrets are changed on the computer itself.</p>
+        <OnlyOnComputer :api="api" group="credentials" />
       </template>
       <template v-else>
         <p v-if="connectionsError" class="error small" data-test="task-bindings-error">{{ connectionsError }}</p>
@@ -151,7 +158,8 @@ onMounted(() => { void loadConnections(); void refreshPreview(); });
       </template>
     </div>
     <div class="row">
-      <button class="primary" :disabled="busy || !form.program.trim() || bindingsProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
+      <OnlyOnComputer :api="api" group="hostPrograms" />
+      <button class="primary" v-change :disabled="!maySave || busy || !form.program.trim() || bindingsProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
       <button :disabled="busy" data-test="task-cancel-edit" @click="emit('cancel')">Cancel</button>
       <button v-if="entry && entry.approval !== 'asks'" :disabled="busy" data-test="task-ask-each-time" title="Keep it on the list, and ask me before each run" @click="emit('ask-each-time')">Ask me each time</button>
     </div>

@@ -177,7 +177,7 @@ public class AgentTestSessionReleaseTests
         var tests = new AgentTestSessions(null, "no launcher", hub, new NoClis());
         var dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => [], agentTests: tests);
 
-        Assert.NotNull(RemoteAccess.Refusal("agents.testSessions", null, allowHostTerminals: true));
+        Assert.NotNull(RemoteAccess.Refusal("agents.testSessions", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
         foreach (var actor in new[] { Actor.CloudViewer("ines"), new Actor(Actor.Concierge, null), Actor.ExternalClient("claude-code") })
         {
             var refused = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(actor, "agents.testSessions", null, Ct));

@@ -341,7 +341,7 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
 - **Which git.** The core runs the git on PATH, 2.38 or later (merges use `git merge-tree --write-tree`). At start,
   and at each check, a git found only in the person's or the machine's current PATH or in Git for Windows' own
   folders has its folder put first on the core's PATH, so a git installed while the app runs is used at once, by the
-  host and on the next run's PATH. `git.check` reports it; `git.install` (the window only, never the Cloud Link)
+  host and on the next run's PATH. `git.check` reports it; `git.install` (the window, or the Cloud Link under Installs and updates)
   runs `winget install --id Git.Git --scope user`, or `winget upgrade` for an old one.
 - **Hosts.** Nothing in git handling depends on where origin is hosted. Pull requests are the one host-specific
   feature: read, opened and merged for an origin on github.com only, through the person's `gh`.

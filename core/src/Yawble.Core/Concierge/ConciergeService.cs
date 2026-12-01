@@ -349,7 +349,10 @@ public sealed class ConciergeService
             // A turn after a program's result carries on with what the person asked for at this computer: it may ask for
             // the next program. Over the Cloud Link, and past MaxCarryOnTurns in a row, it only reviews.
             carriesOn = carriesOn && !remote && _carriedOn.AddOrUpdate(id, 1, (_, n) => n + 1) <= MaxCarryOnTurns;
-            var scope = new ConciergeTurn(id, byPerson, remote, carriesOn);
+            // A message from a Cloud Link viewer under "Concierge actions" (Settings > Cloud Link) gets the window's tools, each
+            // asking for approval as in the window; its reads still keep to what a cloud viewer may see.
+            var actsRemote = remote && !(byPerson && Link.CloudAllows.Permit(Provenance.Actor.Current, Link.CloudGroup.ConciergeActions));
+            var scope = new ConciergeTurn(id, byPerson, actsRemote, carriesOn);
             var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
             var lessons = new Skills.SkillCatalog(_store.ConnectionString).ConciergeRetrosNow();
             tools.LessonsSeen = lessons.Version;

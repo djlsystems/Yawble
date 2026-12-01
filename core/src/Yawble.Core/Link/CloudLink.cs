@@ -16,9 +16,28 @@ public sealed record LinkSettings(
     string? InstanceName,
     string? Org,
     string? Workgroup,
+    // "Host terminals and programs" (Settings > Cloud Link), the first of the groups cloud viewers may be allowed (CloudAllows).
     bool AllowHostTerminals = false,
     // "Show members' code to cloud viewers" (Settings > Cloud Link). On by default.
-    bool ShowCode = true);
+    bool ShowCode = true,
+    // The other groups (CloudAllows): each off until the person turns it on.
+    bool AllowConciergeActions = false,
+    bool AllowInstalls = false,
+    bool AllowCredentials = false,
+    bool AllowBackups = false,
+    bool AllowLogs = false,
+    bool AllowAgentTerminals = false)
+{
+    /// <summary>The groups these settings allow for cloud viewers.</summary>
+    public CloudAllows Allows => new(AllowHostTerminals, AllowConciergeActions, AllowInstalls, AllowCredentials, AllowBackups, AllowLogs, AllowAgentTerminals);
+
+    /// <summary>These settings with the groups set as <paramref name="allows"/> says.</summary>
+    public LinkSettings WithAllows(CloudAllows allows) => this with
+    {
+        AllowHostTerminals = allows.HostPrograms, AllowConciergeActions = allows.ConciergeActions, AllowInstalls = allows.Installs,
+        AllowCredentials = allows.Credentials, AllowBackups = allows.Backups, AllowLogs = allows.Logs, AllowAgentTerminals = allows.AgentTerminals,
+    };
+}
 
 /// <summary>
 /// The Cloud Link: an optional, generic connection from this instance to a cloud site of the person's
@@ -159,6 +178,8 @@ public sealed class CloudLink : IAsyncDisposable
                 ["org"] = _settings?.Org,
                 ["workgroup"] = _settings?.Workgroup,
                 ["allowHostTerminals"] = _settings?.AllowHostTerminals ?? false,
+                // Every group cloud viewers may be allowed (CloudAllows), by its key.
+                ["allows"] = (_settings?.Allows ?? CloudAllows.None).ToJson(),
                 ["showCode"] = _settings?.ShowCode ?? true,
                 ["viewers"] = new JsonArray(_viewers.Select(v => (JsonNode?)v).ToArray()),
                 ["cloudVersion"] = _state == "connected" ? _cloudVersion : null,
@@ -310,6 +331,24 @@ public sealed class CloudLink : IAsyncDisposable
         {
             if (_settings is null) throw new RpcException("bad_state", "this computer is not attached to a cloud site");
             _settings = _settings with { AllowHostTerminals = allow };
+            Save(_settings);
+        }
+        PublishState();
+    }
+
+    /// <summary>The groups the person allows for cloud viewers with full access (Settings > Cloud Link); none while not attached.</summary>
+    public CloudAllows Allows
+    {
+        get { lock (_lock) return _settings?.Allows ?? CloudAllows.None; }
+    }
+
+    /// <summary>link.setAllows: sets every group the call names (a boolean under its key, e.g. { hostPrograms: true }); the others stay.</summary>
+    public void SetAllows(JsonObject? changes)
+    {
+        lock (_lock)
+        {
+            if (_settings is null) throw new RpcException("bad_state", "this computer is not attached to a cloud site");
+            _settings = _settings.WithAllows(_settings.Allows.Apply(changes));
             Save(_settings);
         }
         PublishState();
@@ -480,7 +519,7 @@ public sealed class CloudLink : IAsyncDisposable
         using var subscription = _events.Subscribe(async message =>
         {
             if (Volatile.Read(ref watching) == 0 || ws.State != WebSocketState.Open) return;
-            if (PushMessage(message, ShowCode) is { } push) await Send(push).ConfigureAwait(false);
+            if (PushMessage(message, ShowCode, Allows.AgentTerminals) is { } push) await Send(push).ConfigureAwait(false);
         }, ViewsTerminal);
         try
         {
@@ -624,13 +663,14 @@ public sealed class CloudLink : IAsyncDisposable
         }
         var session = (call["session"] as JsonValue)?.TryGetValue<string>(out var named) == true ? named : null;
         if (session is not null) _sessionAccess[session] = access;
-        bool allowHost, showCode;
+        CloudAllows allows;
+        bool showCode;
         lock (_lock)
         {
-            allowHost = _settings?.AllowHostTerminals ?? false;
+            allows = _settings?.Allows ?? CloudAllows.None;
             showCode = _settings?.ShowCode ?? true;
         }
-        var refusal = RemoteAccess.Refusal(method, parameters, allowHost, access, IsIntegration, IsRemoteMcp, showCode);
+        var refusal = RemoteAccess.Refusal(method, parameters, allows, access, IsIntegration, IsRemoteMcp, showCode);
         if (refusal is not null)
         {
             reply["error"] = new JsonObject { ["code"] = "remote_refused", ["message"] = refusal };
@@ -647,11 +687,15 @@ public sealed class CloudLink : IAsyncDisposable
             {
                 parameters?.Parent?.AsObject().Remove("params");
                 // The call runs as this viewer: what it records says the cloud, and who.
-                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access, session));
+                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access, session, allows));
                 var result = await _dispatch(method, parameters, ct).ConfigureAwait(false);
                 // The remote view learns its access from the app info it already asks for (the window never sees this field).
                 if (method == "core.getInfo" && result is JsonObject info) info["remoteAccess"] = access;
-                RemoteAccess.ShapeResult(method, result, showCode, access);
+                // The remote view learns which groups are allowed here from the overview it already reads (cloudAllows):
+                // a Visitor's are all off, since a Visitor only reads.
+                if (method == "app.overview" && result is JsonObject overview)
+                    overview["cloudAllows"] = (access == RemoteAccess.Full ? allows : CloudAllows.None).ToJson();
+                RemoteAccess.ShapeResult(method, result, showCode, access, allows);
                 reply["result"] = result;
             }
             catch (RpcException e)
@@ -711,31 +755,32 @@ public sealed class CloudLink : IAsyncDisposable
 
     /// <summary>
     /// Whether a push from the core goes up to the site: all but yawble-companion's (local only) and the agents'
-    /// Terminal / Test sessions starting and ending (<see cref="Agents.AgentTestSessions.ChangedEvent"/>: window only).
+    /// Terminal / Test sessions starting and ending (<see cref="Agents.AgentTestSessions.ChangedEvent"/>), which go up only
+    /// while "Agent terminals and Debug runs" is allowed (<paramref name="agentTerminals"/>).
     /// </summary>
-    internal static bool Forwards(string? eventName) =>
-        eventName?.StartsWith("companion.", StringComparison.Ordinal) != true && eventName != Agents.AgentTestSessions.ChangedEvent;
+    internal static bool Forwards(string? eventName, bool agentTerminals = false) =>
+        eventName?.StartsWith("companion.", StringComparison.Ordinal) != true && (agentTerminals || eventName != Agents.AgentTestSessions.ChangedEvent);
 
     /// <summary>
-    /// Whether this push goes up: <see cref="Forwards(string?)"/>, and never an agent's Terminal / Test session's
-    /// output or state (agent-test:&lt;cli&gt;): those are opened in the window only and stay on this computer
-    /// (<see cref="RemoteAccess.IsWindowOnlyChannel"/>).
+    /// Whether this push goes up: <see cref="Forwards(string?, bool)"/>, and an agent's Terminal / Test session's output or
+    /// state (agent-test:&lt;cli&gt;, <see cref="RemoteAccess.IsWindowOnlyChannel"/>) only while "Agent terminals and Debug
+    /// runs" is allowed (<paramref name="agentTerminals"/>). A terminal's output goes up only for a channel a viewer attached to.
     /// </summary>
-    internal static bool Forwards(JsonObject message, bool showCode = true) =>
-        Forwards(message["event"]?.GetValue<string>())
+    internal static bool Forwards(JsonObject message, bool showCode = true, bool agentTerminals = false) =>
+        Forwards(message["event"]?.GetValue<string>(), agentTerminals)
         // code.changed (a path and its lines) goes up only for a session a cloud viewer opened (marked cloud: true),
         // and never with "Show members' code to cloud viewers" off: the window's sessions stay on this computer.
         && (message["event"]?.GetValue<string>()?.StartsWith("code.", StringComparison.Ordinal) != true
             || (showCode && (message["data"] as JsonObject)?["cloud"] is JsonValue cloud && cloud.TryGetValue<bool>(out var up) && up))
-        && !((message["data"] as JsonObject)?["channel"] is JsonValue v && v.TryGetValue<string>(out var channel) && RemoteAccess.IsWindowOnlyChannel(channel));
+        && (agentTerminals || !((message["data"] as JsonObject)?["channel"] is JsonValue v && v.TryGetValue<string>(out var channel) && RemoteAccess.IsWindowOnlyChannel(channel)));
 
     /// <summary>
     /// A push as it goes up to the site, or null when it stays on this computer (<see cref="Forwards(JsonObject, bool)"/>):
     /// the message marked {type:"event"} and with the least access a viewer needs to receive it (<see cref="PushAccess"/>).
     /// </summary>
-    internal static JsonObject? PushMessage(JsonObject message, bool showCode = true)
+    internal static JsonObject? PushMessage(JsonObject message, bool showCode = true, bool agentTerminals = false)
     {
-        if (!Forwards(message, showCode)) return null;
+        if (!Forwards(message, showCode, agentTerminals)) return null;
         message["type"] = "event";
         message[PushAccess.Field] = PushAccess.Of((message["event"] as JsonValue)?.TryGetValue<string>(out var name) == true ? name : null);
         return message;

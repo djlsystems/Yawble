@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import type { BackupItem, YawbleApi, RestoreStatus } from '../../../shared/api';
 import { errorText } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import OnlyOnComputer from './OnlyOnComputer.vue';
+import { cloudAllowed } from '../cloudAllows';
+import { vChange } from '../remoteAccess';
 
 /** Settings > General: backups of the app's database. Restore is the person's alone, from this window. */
 const props = defineProps<{ api: YawbleApi }>();
+/** Whether this view may back up, restore and set how many are kept (the window always; a remote view under "Backups and restore"). */
+const may = computed(() => cloudAllowed(props.api, 'backups'));
 
 const keepDaily = ref(7);
 const backups = ref<BackupItem[]>([]);
@@ -86,16 +91,17 @@ onMounted(load);
        data-test="restore-status" :data-state="restoreStatus.last?.state ?? 'pending'">{{ statusText(restoreStatus) }}</p>
     <label class="keep">
       <span>Daily backups to keep</span>
-      <input type="number" min="1" :value="keepDaily" data-test="keep-daily" @change="setKeep(Number(($event.target as HTMLInputElement).value))" />
+      <input type="number" min="1" :value="keepDaily" :disabled="!may" data-test="keep-daily" @change="setKeep(Number(($event.target as HTMLInputElement).value))" />
     </label>
-    <button :disabled="busy" data-test="backup-now" :aria-busy="doing === 'backup'" @click="backupNow"><BusyLabel :busy="doing === 'backup'" text="Backing up…">Back up now</BusyLabel></button>
+    <OnlyOnComputer :api="api" group="backups" />
+    <button v-change :disabled="busy || !may" data-test="backup-now" :aria-busy="doing === 'backup'" @click="backupNow"><BusyLabel :busy="doing === 'backup'" text="Backing up…">Back up now</BusyLabel></button>
     <LoadingNote v-if="!loaded" text="Loading backups…" />
     <table v-else-if="backups.length" class="list">
       <thead><tr><th>When</th><th>Why</th><th>Size</th><th></th></tr></thead>
       <tbody>
         <tr v-for="b in backups" :key="b.name" data-test="backup-row">
           <td>{{ when(b.time) }}</td><td>{{ b.reason }}</td><td>{{ size(b.size) }}</td>
-          <td><button :disabled="busy" data-test="backup-restore" @click="restoring = b">Restore…</button></td>
+          <td><button v-change :disabled="busy || !may" data-test="backup-restore" @click="restoring = b">Restore…</button></td>
         </tr>
       </tbody>
     </table>

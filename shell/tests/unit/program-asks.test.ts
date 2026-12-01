@@ -6,6 +6,7 @@ import ProgramAsks from '../../src/renderer/src/components/ProgramAsks.vue';
 import TaskAskCard from '../../src/renderer/src/components/TaskAskCard.vue';
 import { programAskTitle, secretWords, timeLimitWords } from '../../src/renderer/src/programAsks';
 import { alertKindSays } from '../../src/renderer/src/teamAlerts';
+import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import type { IntegrationAsk, TaskAskDetail, TeamAlert, YawbleApi } from '../../src/shared/api';
 
 // A request to run a program on this computer: its card says who asks and why, shows exactly what runs, warns in one
@@ -55,6 +56,27 @@ describe('the words of a request to run a program', () => {
 });
 
 describe('the card of a request to run a program', () => {
+  it("in a remote view, allows a program an agent defined only under Host terminals and programs; Don't allow works anyway", async () => {
+    const remote = { remote: true };
+    const agents = mount(TaskAskCard, { props: { ask: ask({}, { confirmed: false }), api: remote } });
+    expect(agents.get('[data-test=task-ask-once]').attributes('disabled')).toBeDefined();
+    expect(agents.get('[data-test=task-ask-always]').attributes('disabled')).toBeDefined();
+    expect(agents.get('[data-test=task-ask-decline]').attributes('disabled')).toBeUndefined();
+    expect(agents.get('[data-test=only-on-computer]').text()).toBe(onlyOnComputerText('hostPrograms'));
+    // One the person set up (or allowed on the computer) is answered from the cloud as in the window.
+    const persons = mount(TaskAskCard, { props: { ask: ask({}, { origin: 'person', confirmed: true }), api: remote } });
+    expect(persons.get('[data-test=task-ask-once]').attributes('disabled')).toBeUndefined();
+    expect(persons.find('[data-test=only-on-computer]').exists()).toBe(false);
+    // The window, and a remote view under the group, may allow it.
+    expect(mount(TaskAskCard, { props: { ask: ask({}, { confirmed: false }) } }).get('[data-test=task-ask-once]').attributes('disabled')).toBeUndefined();
+    cloudAllows.value = { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false };
+    try {
+      await flushPromises();
+      expect(agents.get('[data-test=task-ask-once]').attributes('disabled')).toBeUndefined();
+      expect(agents.find('[data-test=only-on-computer]').exists()).toBe(false);
+    } finally { cloudAllows.value = null; }
+  });
+
   it('shows who asks, why, and exactly what runs, with no word a new user has not met', () => {
     const w = mount(TaskAskCard, { props: { ask: ask() } });
     expect(w.get('[data-test=task-ask-title]').text()).toBe("Site's Manager asks to run a program on this computer");

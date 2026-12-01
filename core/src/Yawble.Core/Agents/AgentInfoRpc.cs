@@ -104,8 +104,9 @@ public sealed class AgentInfoRpc(
             }
             case "agents.setDefaultModel":
             {
-                if (Actor.Current is not { Via: Actor.App or Actor.Concierge })
-                    throw new RpcException("forbidden", "an agent's default model is changed by the person (the app's window) or the Concierge");
+                if (Actor.Current is not { Via: Actor.Concierge } && !Link.CloudAllows.Permit(Actor.Current, Link.CloudGroup.HostPrograms))
+                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.HostPrograms)
+                        : "an agent's default model is changed by the person (the app's window) or the Concierge");
                 var cli = BuiltInCli(p);
                 var model = OptModel(p) ?? "";
                 try
@@ -136,8 +137,9 @@ public sealed class AgentInfoRpc(
             }
             case "agents.checkForUpdates":
             {
-                if (Actor.Current is not { Via: Actor.App })
-                    throw new RpcException("forbidden", "an update is started by the person, in the app's window on this computer");
+                if (!Link.CloudAllows.Permit(Actor.Current, Link.CloudGroup.Installs))
+                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs)
+                        : "an update is started by the person, in the app's window on this computer");
                 var cli = Cli(p);
                 var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
                 if (found is not { Found: true, ExecutablePath: { } exe })
@@ -152,8 +154,9 @@ public sealed class AgentInfoRpc(
             }
             case "agents.install":
             {
-                if (Actor.Current is not { Via: Actor.App })
-                    throw new RpcException("forbidden", "an agent CLI is installed by the person, in the app's window on this computer");
+                if (!Link.CloudAllows.Permit(Actor.Current, Link.CloudGroup.Installs))
+                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs)
+                        : "an agent CLI is installed by the person, in the app's window on this computer");
                 var cli = Cli(p);
                 var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
                 if (found is { Found: true })

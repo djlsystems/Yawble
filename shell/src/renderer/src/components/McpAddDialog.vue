@@ -6,6 +6,7 @@ import { useEscapeClose } from '../escapeClose';
 import type { Connection, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import { ConnectionDialog } from '../lazy';
+import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
 
 /**
  * Add an MCP server: import what Claude Code, Claude Desktop, Cursor or VS Code already have, or fill a simple form (on this computer, or
@@ -15,8 +16,9 @@ import { ConnectionDialog } from '../lazy';
 const props = defineProps<{ api?: YawbleApi }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void; (e: 'discover', name: string): void }>();
 const api = resolveApi(props.api);
-const remote = computed(() => !!api.remote);
-const remoteSentence = 'Sign-ins and imports are managed on the computer itself.';
+/** Imports, a remote server's sign-in and secret values need "Credentials, connections and sign-ins" in a remote view. */
+const remote = computed(() => !cloudAllowed(api, 'credentials'));
+const remoteSentence = computed(() => cloudLine('credentials'));
 
 interface Candidate {
   key: string; name: string; transport: 'stdio' | 'http'; command: string; args: string[]; url: string | null;
@@ -314,6 +316,7 @@ useEscapeClose(() => emit('close'));
             <input v-model="url" class="mono" placeholder="https://mcp.example.com/mcp" data-test="f-url" />
           </label>
           <fieldset v-if="!remote" class="signin-box" data-test="f-signin"><legend class="small">Sign-in</legend>
+            <p v-if="api.remote" class="muted small" data-test="f-signin-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
             <label class="check small"><input v-model="signIn" type="radio" value="oauth" data-test="signin-oauth" /> The server signs me in</label>
             <label class="check small"><input v-model="signIn" type="radio" value="token" data-test="signin-token" /> A token</label>
             <div v-if="hasBearerChoice" class="indent">

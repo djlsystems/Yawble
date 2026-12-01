@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { LinkStatus, YawbleApi } from '../../../shared/api';
+import type { CloudAllows, CloudGroup, LinkStatus, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
 import type { CoreArgs } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import { CLOUD_GROUP_LABEL, CLOUD_GROUPS } from '../cloudAllows';
 
 /** The Cloud Link's methods: each answers the link's state. */
-type LinkMethod = 'link.status' | 'link.pair' | 'link.cancel' | 'link.confirm' | 'link.forget' | 'link.setShowCode' | 'link.setAllowHostTerminals';
+type LinkMethod = 'link.status' | 'link.pair' | 'link.cancel' | 'link.confirm' | 'link.forget' | 'link.setShowCode' | 'link.setAllows';
 
 // The Cloud Link (optional): attach this computer to yawble.ai (or another cloud site the person chooses) so they can
 // see and drive it from a browser elsewhere. The app works the same without it. Pairing: the app gets a code from the
@@ -40,6 +41,34 @@ const attachedWhere = computed(() => {
 const host = computed(() => {
   try { return new URL(status.value?.url || url.value).host; } catch { return 'the cloud'; }
 });
+
+/**
+ * What each Cloud Link group lets people with full access do from the browser (core Link/CloudAllows.cs decides it
+ * call by call). Off until the person turns it on here.
+ */
+const GROUP_TEXT: Record<CloudGroup, string> = {
+  hostPrograms: 'Open a shell on this computer, outside any sandbox (used to sign in to agent CLIs); add local MCP servers and CLIs the app does not know; set up programs agents may run, and allow or run one an agent asked for before you allowed it here; change your own agents and default models.',
+  conciergeActions: "Approve or decline the Concierge's requests (merges, pushes, branch deletes, archiving a team). Concierge chats started from the browser get the same tools as here, and each step that needs a yes still asks for it.",
+  installs: "Install the tools agents ask for, Git and agent CLIs; check for and download app updates; apply Health's fixes. Installs run on this computer, where Windows may ask for an administrator's permission.",
+  credentials: 'Enter or remove model credentials; see and change Connections; sign in to websites and OAuth services (a browser opens on this computer); set up APIs and remote MCP servers; give a program agents may run a secret from a Connection. Secret values are never written to the audit log or any other log.',
+  backups: 'Back up now, restore a backup (the app restarts), and set how many daily backups are kept.',
+  logs: 'Delete old log entries and set how long each log is kept.',
+  agentTerminals: "Open an agent's Terminal and Test sessions; set breakpoints and step through a script's Debug run.",
+};
+
+/** The groups as the core keeps them; an older core says only whether host terminals are allowed. */
+const allows = computed((): CloudAllows => {
+  const s = status.value;
+  const given = s?.allows;
+  const out = {} as CloudAllows;
+  for (const g of CLOUD_GROUPS) out[g] = given ? given[g] === true : g === 'hostPrograms' && !!s?.allowHostTerminals;
+  return out;
+});
+const allOn = computed(() => CLOUD_GROUPS.every((g) => allows.value[g]));
+const someOn = computed(() => CLOUD_GROUPS.some((g) => allows.value[g]));
+
+function setGroup(g: CloudGroup, on: boolean) { return run('link.setAllows', { [g]: on }); }
+function setAll(on: boolean) { return run('link.setAllows', Object.fromEntries(CLOUD_GROUPS.map((g) => [g, on])) as Partial<CloudAllows>); }
 
 function set(s: LinkStatus) {
   status.value = s;
@@ -150,9 +179,11 @@ const phase = computed((): { key: string; text: string; detail: string } => {
           <dt>Site</dt><dd data-test="link-confirm-site">{{ host }}</dd>
         </dl>
         <p class="warn" data-test="link-confirm-warning">
-          People with full access in {{ attachedWhere }} can do from a browser what you can do in this window: tell your teams
-          what to do, approve their requests, merge their work and run programs on this computer. Connect only if you
-          entered the code yourself and this is your account and group.
+          Everyone with full access in {{ attachedWhere }} (its Owners and Members, not only you) can then do from a browser
+          most of what you can do in this window: tell your teams what to do, answer their questions and requests, and merge
+          their work. Host terminals and programs, Concierge actions, installs, credentials and sign-ins, backups, logs
+          clean-up and agent terminals stay on this computer until you allow them in Settings › Cloud Link. Connect only if
+          you entered the code yourself and this is your account and group.
         </p>
       </div>
       <div class="row buttons">
@@ -214,13 +245,29 @@ const phase = computed((): { key: string; text: string; detail: string } => {
               @change="run('link.setShowCode', { show: ($event.target as HTMLInputElement).checked })" />
             <span>Show members' code to cloud viewers <span class="muted small">(the read-only Code browser of each member's working copy; files that may hold secrets are never shown)</span></span>
           </label>
-          <label class="check">
-            <input type="checkbox" data-test="link-allow-host" :checked="status.allowHostTerminals" :disabled="busy"
-              @change="run('link.setAllowHostTerminals', { allow: ($event.target as HTMLInputElement).checked })" />
-            <span>Allow host terminals from the site <span class="muted small">(a shell on this computer, outside any sandbox; used to sign in to agent CLIs remotely)</span></span>
+          <h4 class="allow-head">What people may do here from the browser</h4>
+          <p class="muted small" data-test="link-allow-who">
+            Everything you allow below is allowed for everyone with full access in this computer's workgroup (its Owners and
+            Members), not only you. Visitors only look, whatever is allowed. Without these, people with full access can still
+            do most of what you can do in this window: tell your teams what to do, answer their questions and requests, and
+            merge their work.
+          </p>
+          <label class="check all">
+            <input type="checkbox" data-test="link-allow-all" :checked="allOn" :indeterminate="someOn && !allOn" :disabled="busy"
+              @change="setAll(($event.target as HTMLInputElement).checked)" />
+            <span><b>Allow everything</b> <span class="muted small">(every group below)</span></span>
           </label>
-          <p class="muted small">Remote viewers can do what you can do in this window, except change this link, enter credentials and, unless host terminals are allowed, add MCP servers, set up a program agents may run, or allow one an agent asked for the first time.
-            What they change is recorded in the Cloud Link audit log in the app's data folder.</p>
+          <label v-for="g in CLOUD_GROUPS" :key="g" class="check group">
+            <input type="checkbox" :data-test="`link-allow-${g}`" :checked="allows[g]" :disabled="busy"
+              @change="setGroup(g, ($event.target as HTMLInputElement).checked)" />
+            <span>{{ CLOUD_GROUP_LABEL[g] }} <span class="muted small" :data-test="`link-allow-${g}-text`">{{ GROUP_TEXT[g] }}</span></span>
+          </label>
+          <p class="muted small" data-test="link-always-local">
+            Always only on this computer, whatever is allowed: changing these Cloud Link settings and detaching this computer;
+            pairing, approving and revoking yawble-companion programs and answering their requests; choosing folders with this
+            computer's folder picker; restarting the app to install an update.
+          </p>
+          <p class="muted small">What people change from the browser is recorded in the Cloud Link audit log in the app's data folder.</p>
           <div class="row">
             <button class="danger" data-test="link-forget" :disabled="busy" @click="run('link.forget')"><BusyLabel :busy="doing === 'link.forget'" text="Detaching…">Detach this computer</BusyLabel></button>
           </div>
@@ -255,6 +302,9 @@ const phase = computed((): { key: string; text: string; detail: string } => {
 .facts a { color: var(--accent); text-decoration: none; }
 .facts a:hover { text-decoration: underline; }
 .check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+.check.group { margin-left: 22px; }
+.check.group > span { display: flex; flex-direction: column; gap: 2px; }
+.allow-head { margin: 16px 0 4px; font-size: 13.5px; }
 .small { font-size: 12px; }
 .danger { color: var(--bad); }
 </style>

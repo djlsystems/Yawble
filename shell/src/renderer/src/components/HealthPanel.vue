@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import type { DoctorCheck, DoctorFix, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import OnlyOnComputer from './OnlyOnComputer.vue';
+import { cloudAllowed } from '../cloudAllows';
 
 /** Settings > Health: the doctor's checks (ops.doctor), Run again, and one button per fix (ops.doctorFix). */
 const props = defineProps<{ api: YawbleApi }>();
+/** Whether this view may apply a fix (the window always; a remote view under "Installs and updates": one installs git). */
+const mayFix = computed(() => cloudAllowed(props.api, 'installs'));
 const emit = defineEmits<{ open: [fix: DoctorFix]; changed: [] }>();
 
 const checks = ref<DoctorCheck[] | null>(null);
@@ -88,6 +92,7 @@ onMounted(load);
       <h3>Health</h3>
       <button :disabled="running" data-test="health-run" :aria-busy="running" @click="load"><BusyLabel :busy="running" text="Checking…">Run again</BusyLabel></button>
     </div>
+    <OnlyOnComputer v-if="checks?.some((c) => c.fixes?.some((f) => f.kind !== 'open'))" :api="api" group="installs" />
     <p v-if="error" class="error" data-test="health-error">{{ error }}</p>
     <p v-if="message" class="muted" data-test="health-message">{{ message }}</p>
     <LoadingNote v-if="!checks && !error" text="Loading health checks…" />
@@ -98,7 +103,7 @@ onMounted(load);
           <b>{{ c.title }}</b>
           <span class="muted">{{ c.detail }}</span>
           <span v-if="(c.fixes ?? []).length" class="fixes">
-            <button v-for="f in c.fixes" :key="f.id" data-test="health-fix" :disabled="!!fixing && f.kind !== 'open'" :aria-busy="fixing === f.id" @click="fix(f)"><BusyLabel :busy="fixing === f.id" text="Fixing…">{{ f.label }}</BusyLabel></button>
+            <button v-for="f in c.fixes" :key="f.id" data-test="health-fix" :disabled="(!!fixing || !mayFix) && f.kind !== 'open'" :aria-busy="fixing === f.id" @click="fix(f)"><BusyLabel :busy="fixing === f.id" text="Fixing…">{{ f.label }}</BusyLabel></button>
           </span>
         </span>
       </li>

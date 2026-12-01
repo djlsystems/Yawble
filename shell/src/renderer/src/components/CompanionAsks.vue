@@ -1,23 +1,29 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
 import type { CompanionAction, CompanionActionStatus, CompanionLevel, CompanionPairing, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import { COMPANION_LEVEL_TEXT, levelsUpTo } from '../companionLevels';
 import { askedAgo } from '../companionAge';
 import BusyLabel from './BusyLabel.vue';
+import OnlyOnComputer from './OnlyOnComputer.vue';
 import { usePhone } from '../phone';
+import { cloudAllowed } from '../cloudAllows';
+import { vChange } from '../remoteAccess';
 
 /**
  * yawble-companion's asks, on the main window: a program that wants to pair (with the code its terminal shows), and
  * each destructive call a paired program made, which runs only when the person approves it here. The Concierge's own
  * requests for approval (a merge, a delete) are listed with them, named as the Concierge's. Plans and results are
- * agent-influenced text: always shown as plain text ({{ }} / <pre>), never as HTML. Nothing in a remote view: the
- * companion is managed only at this computer.
+ * agent-influenced text: always shown as plain text ({{ }} / <pre>), never as HTML. In a remote view the core lists the
+ * Concierge's requests only (pairings and the companion's clients stay on the computer), and Approve / Don't approve
+ * work while "Concierge actions" is allowed for the Cloud Link.
  */
 const props = defineProps<{ api: YawbleApi; pollMs?: number }>();
-// A phone (here a narrow desktop window, as this is never shown remotely): full-width cards, Approve and Deny stacked.
+// A phone (or a narrow desktop window): full-width cards, Approve and Deny stacked.
 const phone = usePhone();
+/** Whether this view may answer the Concierge's requests (the window always; a remote view under "Concierge actions"). */
+const mayDecide = computed(() => cloudAllowed(props.api, 'conciergeActions'));
 
 const pairings = ref<CompanionPairing[]>([]);
 const actions = ref<CompanionAction[]>([]);
@@ -117,7 +123,6 @@ const OUTCOME_TEXT: Record<CompanionActionStatus['state'], string> = {
 };
 
 onMounted(() => {
-  if (props.api.remote) return;
   void load();
   off = props.api.onEvent((e) => { if (e.event === 'companion.changed') void load(); });
   poll.start();
@@ -126,7 +131,7 @@ onBeforeUnmount(() => { off?.(); });
 </script>
 
 <template>
-  <section v-if="!api.remote && (pairings.length || actions.length || outcomes.length || error)" class="companion-asks" :class="{ phone }" data-test="companion-asks">
+  <section v-if="pairings.length || actions.length || outcomes.length || error" class="companion-asks" :class="{ phone }" data-test="companion-asks">
     <p v-if="error" class="error" data-test="companion-error">{{ error }}</p>
     <article v-for="p in pairings" :key="p.id" class="card" data-test="companion-pairing">
       <h3><b>{{ p.name }}</b> wants to connect to Yawble</h3>
@@ -149,9 +154,10 @@ onBeforeUnmount(() => { off?.(); });
       <p v-else class="muted">This runs exactly what is listed, once, only if you approve it.</p>
       <p v-for="w in warnings(a.plan)" :key="w" class="plan-warning" role="alert" data-test="companion-warning"><b>Warning.</b> {{ w }}</p>
       <pre class="plan" data-test="companion-plan">{{ a.plan }}</pre>
+      <OnlyOnComputer :api="api" group="conciergeActions" />
       <div class="buttons">
-        <button class="danger" :disabled="a.state === 'running' || deciding.has(a.id)" data-test="companion-approve" @click="decideAction(a, true)"><BusyLabel :busy="answering[a.id] === 'approve'" text="Approving…">Approve</BusyLabel></button>
-        <button :disabled="a.state === 'running' || deciding.has(a.id)" data-test="companion-deny" @click="decideAction(a, false)"><BusyLabel :busy="answering[a.id] === 'deny'" text="Answering…">Don't approve</BusyLabel></button>
+        <button class="danger" v-change :disabled="!mayDecide || a.state === 'running' || deciding.has(a.id)" data-test="companion-approve" @click="decideAction(a, true)"><BusyLabel :busy="answering[a.id] === 'approve'" text="Approving…">Approve</BusyLabel></button>
+        <button v-change :disabled="!mayDecide || a.state === 'running' || deciding.has(a.id)" data-test="companion-deny" @click="decideAction(a, false)"><BusyLabel :busy="answering[a.id] === 'deny'" text="Answering…">Don't approve</BusyLabel></button>
       </div>
     </article>
     <article v-for="o in outcomes" :key="`o-${o.id}`" class="card outcome" data-test="companion-outcome" :data-state="o.state">

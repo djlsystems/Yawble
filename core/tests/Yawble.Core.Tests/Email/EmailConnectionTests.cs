@@ -394,8 +394,8 @@ public class EmailConnectionTests
     [InlineData("integrations.connectionRemove")]
     public void CloudLinkNeverSeesOrChangesAnEmailAccount(string method)
     {
-        var refusal = RemoteAccess.Refusal(method, new JsonObject { ["kind"] = "email", ["id"] = 1 }, allowHostTerminals: true);
-        Assert.Equal("connections can only be seen or changed on the computer itself", refusal);
+        var refusal = RemoteAccess.Refusal(method, new JsonObject { ["kind"] = "email", ["id"] = 1 }, new Yawble.Core.Link.CloudAllows(HostPrograms: true));
+        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), refusal);
     }
 
     [Fact]

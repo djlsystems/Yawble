@@ -6,6 +6,7 @@
 // Params: `None` takes no params; `Loose` takes any object (the handler reads it itself, the shape is not written
 // here); anything else is the exact shape the core's handler reads. Result: `any` where the shape is the caller's own.
 import type {
+  CloudAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
   AppVersion, ArgRefusal, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardList,
   BranchRealignResult, BranchSyncResult, CommandLines, CommitDiff, CommitRange, CommitShow, CommitsResolved,
@@ -205,7 +206,7 @@ export const CORE_METHODS = {
   'link.confirm': m<None, LinkStatus>(),
   'link.forget': m<None, LinkStatus>(),
   'link.pair': m<{ url?: string }, LinkStatus>(),
-  'link.setAllowHostTerminals': m<{ allow?: boolean }, LinkStatus>(),
+  'link.setAllows': m<Partial<CloudAllows>, LinkStatus>(),
   'link.setShowCode': m<{ show?: boolean }, LinkStatus>(),
   'link.status': m<None, LinkStatus>(),
 

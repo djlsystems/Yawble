@@ -7,15 +7,16 @@ import { ConnectionDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
+import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
 
 /**
  * Connections: the sign-ins (API keys and tokens) that APIs share, kept on this computer. Values are shown masked, never in full.
- * They are managed only on the computer itself, so a remote view shows a sentence and no list.
+ * A remote view shows them only while "Credentials, connections and sign-ins" is allowed for the Cloud Link; otherwise one line says where to turn it on.
  */
 const props = defineProps<{ api?: YawbleApi; teams?: TeamSummary[] }>();
 const emit = defineEmits<{ (e: 'count', n: number): void }>();
 const api = resolveApi(props.api);
-const remote = computed(() => !!api.remote);
+const remote = computed(() => !cloudAllowed(api, 'credentials'));
 
 const list = ref<Connection[]>([]);
 const error = ref<string | null>(null);
@@ -140,11 +141,12 @@ onBeforeUnmount(() => off?.());
 
 <template>
   <section class="connections" data-test="connections">
-    <p v-if="remote" class="muted" data-test="connections-remote">Connections are managed on the computer itself.</p>
+    <p v-if="remote" class="muted" data-test="connections-remote">{{ cloudLine('credentials') }}</p>
     <template v-else>
       <p class="muted small">
         The keys and tokens your APIs sign in with, your website logins, and your email accounts. They stay on this computer, are shown masked, and are never given to an agent.
       </p>
+      <p v-if="api.remote" class="muted small" data-test="connections-signin-note">{{ SIGN_IN_AT_COMPUTER }}</p>
       <LoadingNote v-if="!loaded" text="Loading connections…" />
       <p v-if="error" class="error" data-test="connections-error">{{ error }}</p>
       <p v-if="note" class="muted small" data-test="connections-note">{{ note }}</p>

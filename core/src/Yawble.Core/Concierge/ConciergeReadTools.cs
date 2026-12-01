@@ -33,10 +33,12 @@ public sealed class ConciergeReadTools(
     HostGit? git = null,
     Func<GitRepoTarget, CancellationToken, Task<IReadOnlyDictionary<string, string>?>>? openPrs = null,
     TimeProvider? clock = null,
-    bool remote = true)
+    bool remote = true,
+    bool? actsRemote = null)
 {
     // remote: whether this turn's message came from anywhere but the app's window on this computer. Not said means remote:
-    // the reads keep to what RemoteAccess shows a Cloud Link viewer, and backup_now is refused.
+    // the reads keep to what RemoteAccess shows a Cloud Link viewer. actsRemote (else remote): whether backup_now is refused,
+    // as the turn's other actions are (a Cloud Link turn under "Concierge actions" acts as the window's).
 
     /// <summary>The read tools a turn from the Cloud Link may not use (they change something, or say what stays on the computer).</summary>
     public static readonly IReadOnlyList<string> LocalOnly = ["backup_now"];
@@ -52,7 +54,7 @@ public sealed class ConciergeReadTools(
 
     public async Task<string> CallAsync(string name, JsonObject args, CancellationToken ct)
     {
-        if (remote && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
+        if ((actsRemote ?? remote) && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
         var text = name switch
         {
             "backlog_list" => await BacklogListAsync(new RpcArgs(args).Flag("archived", fromText: true), ct),

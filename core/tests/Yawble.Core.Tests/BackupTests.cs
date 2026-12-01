@@ -505,13 +505,31 @@ public sealed class BackupTests : IDisposable
 
     [Theory]
     [InlineData("ops.backups", true)]
-    [InlineData("ops.restoreStatus", false)]
+    [InlineData("ops.restoreStatus", true)]
     [InlineData("ops.backupNow", false)]
     [InlineData("ops.restore", false)]
     [InlineData("ops.setKeepDaily", false)]
-    [InlineData("ops.keepDaily", false)]
-    public void CloudLinkAllowsOnlyTheReadOnlyList(string method, bool allowed) =>
-        Assert.Equal(allowed, RemoteAccess.Refusal(method, null, allowHostTerminals: false) is null);
+    [InlineData("ops.keepDaily", true)]
+    public void CloudLinkAllowsTheReads_AndBackupsAndRestoreOnlyUnderTheirGroup(string method, bool allowed)
+    {
+        Assert.Equal(allowed, RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None) is null);
+        if (!allowed) Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Backups), RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(Backups: true), RemoteAccess.Full));
+    }
+
+    [Fact]
+    public void ACloudViewerUnderBackupsAndRestore_MayBackUpAndRestore_AVisitorMayNot()
+    {
+        var on = Actor.CloudViewer("owner@example.test", allows: new Yawble.Core.Link.CloudAllows(Backups: true));
+        Assert.Null(BackupRpc.BackupNowRefusal(on));
+        Assert.Null(BackupRpc.RestoreRefusal(on));
+        var off = Actor.CloudViewer("owner@example.test", allows: new Yawble.Core.Link.CloudAllows(HostPrograms: true));
+        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Backups), BackupRpc.BackupNowRefusal(off));
+        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Backups), BackupRpc.RestoreRefusal(off));
+        var visitor = Actor.CloudViewer("visitor@example.test", "read", allows: Yawble.Core.Link.CloudAllows.All);
+        Assert.NotNull(BackupRpc.BackupNowRefusal(visitor));
+        Assert.NotNull(BackupRpc.RestoreRefusal(visitor));
+    }
 
     [Fact]
     public void RestoreIsRefusedForExternalUnlessApprovedByThePerson()

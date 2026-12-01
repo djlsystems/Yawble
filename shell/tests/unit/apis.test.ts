@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import ConnectionDialog from '../../src/renderer/src/components/ConnectionDialog.vue';
 import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel.vue';
@@ -392,7 +393,7 @@ describe('APIs and Connections', () => {
     }, true);
     const w = mount(IntegrationsPanel, { props: { api, teams }, global: { stubs } });
     await flushPromises();
-    expect(w.find('[data-test=connections-remote]').text()).toBe('Connections are managed on the computer itself.');
+    expect(w.find('[data-test=connections-remote]').text()).toBe(onlyOnComputerText('credentials'));
     expect(w.find('[data-test=connection-add]').exists()).toBe(false);
     expect(calls.some((c) => c.method.startsWith('integrations.connection'))).toBe(false);
 
@@ -405,7 +406,7 @@ describe('APIs and Connections', () => {
     await flushPromises();
     expect((dw.find('[data-test=api-discover]').element as HTMLButtonElement).disabled).toBe(true);
     expect((dw.find('[data-test=api-save]').element as HTMLButtonElement).disabled).toBe(true);
-    expect(dw.find('[data-test=api-remote]').text()).toContain('managed on the computer itself');
+    expect(dw.find('[data-test=api-remote]').text()).toBe(onlyOnComputerText('credentials'));
     expect(dw.find('[data-test=api-secret-token]').exists()).toBe(false);
     expect(dw.find('[data-test=discover-list]').exists()).toBe(true); // the checklist stays usable
     expect(d.calls.some((c) => c.method.startsWith('integrations.connection'))).toBe(false);
@@ -564,7 +565,7 @@ describe('APIs and Connections: final-review fixes', () => {
     expect(w.find('[data-test=tab-connections]').text()).toBe('Connections');
     expect(w.find('[data-test=api-add]').exists()).toBe(false);
     expect(w.find('[data-test=api-remove-pets]').exists()).toBe(false);
-    expect(w.find('[data-test=apis-remote]').text()).toBe('APIs are added, removed and discovered on the computer itself.');
+    expect(w.find('[data-test=apis-remote]').text()).toBe(onlyOnComputerText('credentials'));
     expect(w.find('[data-test=api-edit-pets]').exists()).toBe(true); // the checklist stays usable remotely
     expect(calls.some((c) => c.method.startsWith('integrations.connection'))).toBe(false);
 
@@ -576,7 +577,7 @@ describe('APIs and Connections: final-review fixes', () => {
     const dw = mount(IntegrationDialog, { props: { api: d.api, kind: 'api', name: 'pets', teams } });
     await flushPromises();
     expect(dw.find('[data-test=discover-start-pets]').exists()).toBe(false);
-    expect(dw.find('[data-test=discover-remote]').text()).toBe('Discover runs on the computer itself.');
+    expect(dw.find('[data-test=discover-remote]').text()).toBe(onlyOnComputerText('credentials'));
     expect(dw.find('[data-test=api-auth-choice]').exists()).toBe(false);
   });
 });

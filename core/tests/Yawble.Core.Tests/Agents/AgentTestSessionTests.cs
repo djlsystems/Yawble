@@ -312,8 +312,8 @@ public class AgentTestSessionTests
         var dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => [], agents: detector, agentTests: tests);
         var p = new JsonObject { ["cli"] = "claude", ["diagnostic"] = false };
 
-        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("agents.test", p, allowHostTerminals: true));
-        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("agents.stopTest", p, allowHostTerminals: true));
+        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("agents.test", p, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
+        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("agents.stopTest", p, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
         foreach (var actor in new[] { Actor.CloudViewer("ines"), new Actor(Actor.Concierge, null), Actor.ExternalClient("claude-code") })
         {
             var refused = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(actor, "agents.test", (JsonObject)p.DeepClone(), Ct));

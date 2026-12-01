@@ -297,7 +297,8 @@ backlog.
   command. The choices:
   - **Install** runs exactly `winget install --id <id> --exact --source winget --silent --accept-package-agreements
     --accept-source-agreements --disable-interactivity` (plus `--scope user` for Python), in the app on this computer,
-    the same way as installing Git. Only from the window: never over the Cloud Link or from `yawble-companion`.
+    the same way as installing Git. From the window, or over the Cloud Link while **Installs and updates** is allowed in
+    Settings > Cloud Link; never from `yawble-companion`.
     Afterwards the app looks for the program again. When it is found, every open request for that tool closes and each
     team's Manager is told "<tool> is installed; retry what was blocked". When it is not, the item stays open with
     winget's message and **Try again**.
@@ -333,8 +334,9 @@ backlog.
   is open (its team and member filters apply). On Windows a machine-wide tool says "Windows may ask for permission". While
   winget runs the item says what it is doing (installing, then looking for the program) and its buttons wait; when the
   program is found the item goes and a line says the tool is installed. **Not now** takes an optional note for the
-  agent. A remote view has no **Install** and says to install it in the Yawble window; it shows **Not now**, and on
-  Linux and macOS **Check again** too.
+  agent. A remote view shows **Install** disabled, with a line that says to turn on **Installs and updates** in
+  Settings > Cloud Link on the computer, until that is allowed; it shows **Not now**, and on Linux and macOS
+  **Check again** too.
 - Files: each member reads and writes only its own clone, home and temp folders. The app's data, the credential
   store, and other members and teams are denied.
 - **Settings > Guardrails** is the global policy: Sandbox, Limits (idle and wall-clock timeouts), Files and folders,
@@ -1099,7 +1101,8 @@ the part that needs judgment.
     - Closing the app ends a Debug run; it is not started again.
     - Debug needs a Node.js with its built-in inspector. A Debug run on one without it fails with that reason; it
       never runs the script without breakpoints.
-    - Breakpoints and Debug are in the app's own window. A Cloud Link viewer sees the breakpoints, that the run is
+    - Breakpoints and Debug are in the app's own window, and over the Cloud Link while **Agent terminals and Debug
+      runs** is allowed in Settings > Cloud Link. Without it a Cloud Link viewer sees the breakpoints, that the run is
       paused and on which line; it cannot set breakpoints, start a Debug run, step or read the values.
     - Where the editor is the plain text box, there are no breakpoints.
   - **The output** arrives as the script prints. A failed run names its error, with a link to the file and line. A
