@@ -68,11 +68,16 @@ public class AgentToolsTests
         using var db = new TempDb();
         var boardStore = new BoardStore(db.ConnectionString);
         string? planned = null, edited = null, added = null, listed = null, memberAdd = null;
+        long plannedId = 0;
+        var managerRuns = 0;
         var runner = new ScriptedRunner()
             .On("Alpha/Manager", async (run, ct) =>
             {
+                // Ada's run ending may wake the Manager again (in her deliverable): that wake does nothing, so what is
+                // checked below is the first run's alone.
+                if (Interlocked.Increment(ref managerRuns) > 1) return RunResult.Ok;
                 planned = (await Call(run, "board", new { action = "plan", title = "Login form", body = "the form" })).Text;
-                var id = long.Parse(System.Text.RegularExpressions.Regex.Match(planned, @"card (\d+)").Groups[1].Value);
+                var id = plannedId = long.Parse(System.Text.RegularExpressions.Regex.Match(planned, @"card (\d+)").Groups[1].Value);
                 edited = (await Call(run, "board", new { action = "edit", card = id, title = "Login form with remember-me" })).Text;
                 added = (await Call(run, "backlog", new { action = "add", title = "Rate-limit the login", body = "seen while building the form" })).Text;
                 listed = (await Call(run, "backlog", new { })).Text;
@@ -93,7 +98,8 @@ public class AgentToolsTests
         await Wait.UntilAsync(() => listed is not null && memberAdd is not null, "both runs");
 
         Assert.StartsWith("ok: card", edited);
-        Assert.Equal("Login form with remember-me", Assert.Single(boardStore.Cards("Alpha"), c => c.Member is null).Title);
+        Assert.Equal("Login form with remember-me", Assert.Single(boardStore.Cards("Alpha"), c => c.Id == plannedId).Title);
+        Assert.Single(boardStore.Cards("Alpha"), c => c.Member is null);
         Assert.StartsWith("ok: added B001", added);
         Assert.Contains("B001 [pending] Rate-limit the login", listed);
         Assert.Equal("Alpha", Assert.Single(boardStore.Items()).Team);
