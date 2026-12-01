@@ -278,6 +278,7 @@ async function openFromHash() {
   if (!target) return;
   const ids = allTeams.value.map((t) => t.id);
   if (target.kind === 'team') { if (ids.includes(target.team)) openTeam(target.team); return; }
+  if (target.kind === 'teamName') { const t = allTeams.value.find((x) => x.name === target.name); if (t) openTeam(t.id); return; }
   let teamId: number | null = target.team !== null && ids.includes(target.team) ? target.team : null;
   try {
     const d = await api.call(DELIVERABLES_GET, { deliverable: target.deliverable });
