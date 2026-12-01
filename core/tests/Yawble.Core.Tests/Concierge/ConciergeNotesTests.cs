@@ -147,6 +147,31 @@ public class ConciergeNotesTests : IDisposable
     }
 
     [Fact]
+    public async Task TheLessonsLimit_IsASetting_TheWriteKeepsToIt_AndThePromptCarriesThemWhole()
+    {
+        Assert.Equal(Yawble.Core.Skills.ConciergeRetros.DefaultMaxChars, _store.LessonsLimit());
+        Assert.Equal(8_000, _store.LessonsLimit());
+        Assert.Throws<ArgumentException>(() => _store.SetLessonsLimit(5_000));
+
+        var turn = Turn(null);
+        turn.LessonsSeen = 0;
+        var big = "## All teams\n" + string.Join("\n", Enumerable.Range(1, 120).Select(i => $"- lesson {i}: {new string('x', 60)}")); // ~8,900
+        var refused = await Call(turn, "concierge_retros_write", new() { ["text"] = big });
+        Assert.True(refused.Error);
+        Assert.Contains("8,000", refused.Text);
+
+        _store.SetLessonsLimit(16_000);
+        var ok = await Call(turn, "concierge_retros_write", new() { ["text"] = big });
+        Assert.False(ok.Error, ok.Text);
+
+        var prompt = ConciergePrompt.Build("(teams)", null, "", [], DateTimeOffset.Now, lessons: big, lessonsLimit: 16_000);
+        Assert.Contains(big.Trim(), prompt);
+        Assert.Contains($"(of 16,000 characters)".Replace("(of", $"({big.Trim().Length:N0} of"), prompt);
+        Assert.DoesNotContain("of your limit: in your next retrospective", prompt);
+        Assert.Contains("of your limit: in your next retrospective", ConciergePrompt.Build("(teams)", null, "", [], DateTimeOffset.Now, lessons: big, lessonsLimit: 8_000));
+    }
+
+    [Fact]
     public void TheMigrationKeepsTheNotesAsTheFirstVersion()
     {
         // TempDb runs every migration on an empty database; a database with notes before 0078 gets them as version 1.

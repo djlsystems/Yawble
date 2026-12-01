@@ -165,7 +165,8 @@ The Concierge learns the same way, across every team. When a plan it carried out
 something in it cost time (a program that failed or could not run, an approved action that failed), it gets one more
 turn in that chat for a retrospective: it keeps at most three lessons, or none, and says in a sentence what it kept.
 Its lessons are one text, the **concierge_retros** skill, under headings by where a lesson applies (all teams, a kind
-of work such as deploys, one team). Every turn of the Concierge gets that text in its prompt, so a lesson from one
+of work such as deploys, one team). They may be up to 8,000 characters by default (3,000, 16,000 or 32,000 in
+**Settings > Concierge > Lessons**); near the limit its retrospectives merge lessons and drop ones that no longer apply. Every turn of the Concierge gets that text in its prompt, so a lesson from one
 team's deploy is there for another team's. **Settings > Concierge** says how many lessons there are and when they
 were last written, and links to the text in **Settings > Skills**, where you edit it and restore an earlier version
 exactly as you do a team's. The Concierge never overwrites an edit of yours it has not read. Tell it a lesson in a

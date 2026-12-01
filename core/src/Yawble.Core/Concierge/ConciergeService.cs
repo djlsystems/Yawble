@@ -131,8 +131,7 @@ public sealed class ConciergeService
         // Settings > Concierge: the default agent for new conversations (null = the first available on this computer).
         "concierge.defaults" => Defaults(await _bus.ConciergeDefaultAgentAsync(ct)),
         // setDefaults saves what it carries: defaultAgent (when given) and notesLimit (when given).
-        "concierge.setDefaults" => Defaults(p.Object?.ContainsKey("defaultAgent") == true || !p.Has("notesLimit") ? await SetDefaultAgentAsync(p, ct) : await _bus.ConciergeDefaultAgentAsync(ct),
-            p.Has("notesLimit") ? SetNotesLimit(p) : null),
+        "concierge.setDefaults" => await SetDefaultsAsync(p, ct),
         // Settings > Concierge > Notes: the kept versions, one version's text, and Restore (a new version, written by the person).
         "concierge.notesVersions" => NotesVersionsJson(),
         "concierge.notesVersion" => NotesVersionJson((int)p.Long("version")),
@@ -140,23 +139,33 @@ public sealed class ConciergeService
         _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
     };
 
-    /// <summary>concierge.defaults: the default agent, the notes limit and the limits to pick from, and the notes now (size, version, saved).</summary>
-    private JsonObject Defaults(string? defaultAgent, int? notesLimit = null)
+    /// <summary>concierge.defaults: the default agent, the notes and lessons limits and their choices, and the notes now (size, version, saved).</summary>
+    private JsonObject Defaults(string? defaultAgent)
     {
         var notes = _store.NotesNow();
         return new JsonObject
         {
             ["defaultAgent"] = defaultAgent,
-            ["notesLimit"] = notesLimit ?? _store.NotesLimit(),
+            ["notesLimit"] = _store.NotesLimit(),
             ["notesLimits"] = new JsonArray([.. ConciergeStore.NotesLimits.Select(n => (JsonNode)n)]),
+            ["lessonsLimit"] = _store.LessonsLimit(),
+            ["lessonsLimits"] = new JsonArray([.. Skills.ConciergeRetros.Limits.Select(n => (JsonNode)n)]),
             ["notes"] = new JsonObject { ["chars"] = notes.Text.Length, ["version"] = notes.Version, ["updatedAt"] = notes.UpdatedAt },
         };
     }
 
-    private int SetNotesLimit(RpcArgs p)
+    /// <summary>concierge.setDefaults: saves what it carries (defaultAgent, notesLimit, lessonsLimit); with none of them, the default agent (null).</summary>
+    private async Task<JsonObject> SetDefaultsAsync(RpcArgs p, CancellationToken ct)
     {
-        try { return _store.SetNotesLimit((int)p.Long("notesLimit")); }
+        var limits = p.Has("notesLimit") || p.Has("lessonsLimit");
+        try
+        {
+            if (p.Has("notesLimit")) _store.SetNotesLimit((int)p.Long("notesLimit"));
+            if (p.Has("lessonsLimit")) _store.SetLessonsLimit((int)p.Long("lessonsLimit"));
+        }
         catch (ArgumentException e) { throw new RpcException("bad_params", e.Message); }
+        var agent = p.Object?.ContainsKey("defaultAgent") == true || !limits ? await SetDefaultAgentAsync(p, ct) : await _bus.ConciergeDefaultAgentAsync(ct);
+        return Defaults(agent);
     }
 
     private JsonObject NotesVersionsJson() => new()
@@ -407,11 +416,12 @@ public sealed class ConciergeService
             tools.LessonsSeen = lessons.Version;
             var notes = _store.NotesNow();
             var notesLimit = _store.NotesLimit();
+            var lessonsLimit = _store.LessonsLimit();
             // A turn whose prompt carries the notes whole may write them; one that saw only part must read them first.
             tools.NotesSeen = ConciergePrompt.NotesWhole(notes.Text, notesLimit) ? notes.Version : null;
             var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, notes.Text, _store.Messages(id), _clock.GetLocalNow(),
                 review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn,
-                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro, notesLimit: notesLimit);
+                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro, notesLimit: notesLimit, lessonsLimit: lessonsLimit);
             Publish(TurnJson(turn, "running", null));
             _ = Task.Run(() => RunTurnAsync(turn, prompt, tools, carriesOn));
         }

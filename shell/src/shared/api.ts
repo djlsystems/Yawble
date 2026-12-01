@@ -922,6 +922,9 @@ export interface ConciergeDefaults {
   /** Older cores: absent (no Notes block). */
   notesLimit?: number;
   notesLimits?: number[];
+  /** The Concierge's lessons (concierge_retros): their limit and the choices. Older cores: absent (no picker). */
+  lessonsLimit?: number;
+  lessonsLimits?: number[];
   notes?: { chars: number; version: number; updatedAt: string | null };
 }
 /** A kept write of the Concierge's notes: by the Concierge, or a restore by the person. */

@@ -227,6 +227,21 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
         int.TryParse(Scalar<string>("SELECT value FROM app_meta WHERE key = $k;", ("$k", NotesLimitKey)), NumberStyles.None, CultureInfo.InvariantCulture, out var n)
         && NotesLimits.Contains(n) ? n : DefaultNotesLimit;
 
+    private const string LessonsLimitKey = "concierge.lessonsLimit";
+
+    /// <summary>How long the Concierge's lessons (concierge_retros) may be (Settings > Concierge); they go into every turn's prompt.</summary>
+    public int LessonsLimit() =>
+        int.TryParse(Scalar<string>("SELECT value FROM app_meta WHERE key = $k;", ("$k", LessonsLimitKey)), NumberStyles.None, CultureInfo.InvariantCulture, out var n)
+        && Skills.ConciergeRetros.Limits.Contains(n) ? n : Skills.ConciergeRetros.DefaultMaxChars;
+
+    public int SetLessonsLimit(int limit)
+    {
+        if (!Skills.ConciergeRetros.Limits.Contains(limit)) throw new ArgumentException($"the lessons limit is one of {string.Join(", ", Skills.ConciergeRetros.Limits)} characters");
+        Exec("INSERT INTO app_meta (key, value) VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = $v;",
+            ("$k", LessonsLimitKey), ("$v", limit.ToString(CultureInfo.InvariantCulture)));
+        return limit;
+    }
+
     public int SetNotesLimit(int limit)
     {
         if (!NotesLimits.Contains(limit)) throw new ArgumentException($"the notes limit is one of {string.Join(", ", NotesLimits)} characters");

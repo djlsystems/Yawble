@@ -545,7 +545,7 @@ public sealed class ConciergeTools(
         var catalog = new Skills.SkillCatalog(store.ConnectionString);
         try
         {
-            var written = catalog.WriteConciergeRetros(text, LessonsSeen);
+            var written = catalog.WriteConciergeRetros(text, LessonsSeen, store.LessonsLimit());
             LessonsSeen = written.Version;
             return $"ok: lessons saved (version {written.Version}, {Skills.TeamRetros.CountLessons(written.Body)} lessons). They are in every later turn's prompt; " +
                    $"the person reads and edits them in Settings > Skills ({Skills.ConciergeRetros.Name}).";

@@ -63,6 +63,15 @@ async function pick(next: string | null) {
   }
 }
 
+const lessonsSaving = ref(false);
+const lessonsError = ref<string | null>(null);
+async function setLessonsLimit(e: Event) {
+  lessonsError.value = null;
+  lessonsSaving.value = true;
+  try { defaults.value = await api.call('concierge.setDefaults', { lessonsLimit: Number((e.target as HTMLSelectElement).value) }); }
+  catch (x) { lessonsError.value = errorText(x); } finally { lessonsSaving.value = false; }
+}
+
 function onChange(e: Event) {
   const v = (e.target as HTMLSelectElement).value;
   void pick(v === '' ? null : v);
@@ -89,6 +98,13 @@ function onChange(e: Event) {
       <p class="small"><span data-test="concierge-lessons-line">{{ lessonsText(lessons) }}</span>
         <template v-if="lessons.skillId !== null"> · <a href="#" data-test="concierge-lessons-link" @click.prevent="openSkill(null, CONCIERGE_RETROS)">Read or edit them in Settings &gt; Skills</a></template></p>
       <p class="muted small">Every turn of the Concierge gets its lessons (the concierge_retros skill) in its prompt, for any team. Each team keeps its own as well.</p>
+      <label v-if="defaults?.lessonsLimit" class="field">
+        <span><b>Lessons limit</b> <span class="muted">How long its lessons may be; near the limit its retrospectives merge and drop them.</span></span>
+        <select :value="defaults.lessonsLimit" data-test="concierge-lessons-limit" :disabled="readOnly || lessonsSaving" @change="setLessonsLimit">
+          <option v-for="l in defaults.lessonsLimits ?? []" :key="l" :value="l">{{ l.toLocaleString() }} characters</option>
+        </select>
+      </label>
+      <p v-if="lessonsError" class="error" data-test="concierge-lessons-limit-error">{{ lessonsError }}</p>
     </div>
   </section>
 </template>

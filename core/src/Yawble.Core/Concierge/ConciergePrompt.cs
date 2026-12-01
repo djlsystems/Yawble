@@ -185,12 +185,14 @@ public static class ConciergePrompt
     public static string Build(string teams, string? focusTeam, string notes, IReadOnlyList<ConciergeMessageRow> history, DateTimeOffset now,
         bool review = false, IReadOnlyList<ConfirmationBook.PendingConfirmation>? pending = null, bool carriesOn = false,
         IReadOnlyList<(string Id, string Tool, string Plan)>? waiting = null, string? lessons = null, bool retro = false,
-        int notesLimit = NotesChars)
+        int notesLimit = NotesChars, int lessonsLimit = Skills.ConciergeRetros.PromptBaseChars)
     {
         // The notes go in whole up to their limit (Settings > Concierge): the prompt grows by what they take past
         // NotesChars, so the conversation keeps its room.
         notes = notes.Trim();
-        var maxChars = MaxChars + Math.Max(0, Math.Min(notes.Length, notesLimit) - NotesChars);
+        var lessonsText = (lessons ?? "").Trim();
+        var maxChars = MaxChars + Math.Max(0, Math.Min(notes.Length, notesLimit) - NotesChars)
+            + Math.Max(0, Math.Min(lessonsText.Length, lessonsLimit) - Skills.ConciergeRetros.PromptBaseChars);
         var sb = new StringBuilder();
         sb.AppendLine(Role.Trim());
         sb.AppendLine();
@@ -211,9 +213,11 @@ public static class ConciergePrompt
         sb.AppendLine();
         if (!string.IsNullOrWhiteSpace(lessons))
         {
-            sb.AppendLine($"## {Skills.ConciergeRetros.PromptHeading}");
+            sb.AppendLine($"## {Skills.ConciergeRetros.PromptHeading} ({lessonsText.Length:N0} of {lessonsLimit:N0} characters)");
             sb.AppendLine("Kept by your retrospectives (concierge_retros_write); the person may edit them. Act on them where they apply:");
-            sb.AppendLine(Clip(lessons.Trim(), Skills.ConciergeRetros.MaxChars));
+            sb.AppendLine(Clip(lessonsText, lessonsLimit));
+            if (lessonsText.Length > lessonsLimit * ConciergeTools.NotesCompactShare)
+                sb.AppendLine($"(they are {100 * Math.Min(lessonsText.Length, lessonsLimit) / lessonsLimit}% of your limit: in your next retrospective, merge lessons that say the same and drop ones that no longer apply)");
             sb.AppendLine();
         }
         if (waiting is { Count: > 0 })
