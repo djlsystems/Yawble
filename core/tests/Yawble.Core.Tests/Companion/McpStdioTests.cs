@@ -156,17 +156,19 @@ public class McpStdioTests : IDisposable
         var restart = new FakeConnector { Handle = (m, _, _) => m == CompanionProtocol.Call ? FakeConnector.Result("ok") : null };
         var output = new StringWriter();
         var input = new BlockingLines();
-        var mcp = new Y.McpStdio(restart, Keys, "cc", input, TextWriter.Synchronized(output), TextWriter.Null, null);
+        var synced = TextWriter.Synchronized(output);
+        string Written() { lock (synced) return output.ToString(); } // the synchronized writer locks itself: read under the same lock
+        var mcp = new Y.McpStdio(restart, Keys, "cc", input, synced, TextWriter.Null, null);
         var running = mcp.RunAsync(Ct);
         input.Add(Line(1, "tools/call", new JsonObject { ["name"] = "team_list" }));
-        await WaitForAsync(() => output.ToString().Contains("\"id\":1"));
+        await WaitForAsync(() => Written().Contains("\"id\":1"));
         restart.BreakNext = true;
         input.Add(Line(2, "tools/call", new JsonObject { ["name"] = "team_list" }));
-        await WaitForAsync(() => output.ToString().Contains("\"id\":2"));
+        await WaitForAsync(() => Written().Contains("\"id\":2"));
         input.End();
         Assert.Equal(0, await running.WaitAsync(TimeSpan.FromSeconds(30), Ct));
         Assert.Equal(2, restart.Connects);
-        var second = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => JsonNode.Parse(l)!.AsObject()).Single(r => r["id"]!.GetValue<int>() == 2);
+        var second = Written().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => JsonNode.Parse(l)!.AsObject()).Single(r => r["id"]!.GetValue<int>() == 2);
         Assert.Equal("ok", ToolText(second));
 
         // and the app coming up later is found on the next call (lazy, no restart of yawble needed); the client that was offered
@@ -185,7 +187,10 @@ public class McpStdioTests : IDisposable
         await using var live = Live.Start(late, Keys);
         live.Add(Line(1, "tools/list"));
         live.Add(Line(2, "tools/call", new JsonObject { ["name"] = "yawble_status" }));
-        await WaitForAsync(() => live.Reply(2) is not null);
+        // Each request runs as a task of its own: the list (which is what makes yawble offer only yawble_status, and so
+        // announce the change later) may be answered after the call. Wait for both before the app comes up.
+        await WaitForAsync(() => live.Reply(1) is not null && live.Reply(2) is not null);
+        Assert.Equal("yawble_status", Assert.Single(live.Reply(1)!["result"]!["tools"]!.AsArray())!["name"]!.GetValue<string>());
         Assert.True(live.Reply(2)!["result"]!["isError"]!.GetValue<bool>());
         Assert.Contains("not running", ToolText(live.Reply(2)!));
         Assert.DoesNotContain(live.Lines(), l => l["method"] is not null);
