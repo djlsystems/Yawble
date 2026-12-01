@@ -11,7 +11,7 @@ public sealed record NodeFound(string Path, Version Version);
 /// <summary>Finds the person's Node.js among the folders a run's PATH has. Tests fake it.</summary>
 public interface INodeProgram
 {
-    /// <summary>Null when no Node.js is in <paramref name="toolFolders"/> (or, on Linux, the system folders every run reads).</summary>
+    /// <summary>Null when no Node.js is in <paramref name="toolFolders"/> (or, on Linux and macOS, the system folders every run reads).</summary>
     NodeFound? Find(TargetOs os, IReadOnlyList<string> toolFolders);
 }
 
@@ -32,16 +32,41 @@ public sealed class NodeProgram : INodeProgram
         $"Scripts need Node.js {Minimum.Major} or later; this computer has {found}. Get a newer one from {DownloadUrl}";
 
     private readonly ConcurrentDictionary<string, (DateTime Stamp, Version? Version)> _versions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Func<string, bool> _exists;
+    private readonly Func<string, Version?> _version;
+
+    public NodeProgram()
+    {
+        _exists = File.Exists;
+        _version = VersionOf;
+    }
+
+    /// <summary>Tests: a fake disk and fake <c>node --version</c> answers; nothing is started.</summary>
+    internal NodeProgram(Func<string, bool> exists, Func<string, Version?> version)
+    {
+        _exists = exists;
+        _version = version;
+    }
+
+    /// <summary>
+    /// Where a run's node is looked for: the run's host tool folders, then on Linux and macOS the system folders at the end
+    /// of every run's PATH (<see cref="HostTools.LinuxRunPath"/>, <see cref="HostTools.MacRunPath"/>: a nodejs.org Node.js
+    /// in /usr/local/bin).
+    /// </summary>
+    public static IReadOnlyList<string> SearchFolders(TargetOs os, IReadOnlyList<string> toolFolders) => os switch
+    {
+        TargetOs.Linux => [.. toolFolders, .. HostTools.LinuxRunPath],
+        TargetOs.MacOS => [.. toolFolders, .. HostTools.MacRunPath],
+        _ => toolFolders,
+    };
 
     public NodeFound? Find(TargetOs os, IReadOnlyList<string> toolFolders)
     {
-        var name = os == TargetOs.Windows ? "node.exe" : "node";
-        IEnumerable<string> folders = os == TargetOs.Linux ? [.. toolFolders, .. HostTools.LinuxRunPath] : toolFolders;
-        foreach (var folder in folders)
+        foreach (var folder in SearchFolders(os, toolFolders))
         {
-            var path = System.IO.Path.Combine(folder, name);
-            if (!File.Exists(path)) continue;
-            if (VersionOf(path) is { } version) return new NodeFound(path, version);
+            var path = os == TargetOs.Windows ? System.IO.Path.Combine(folder, "node.exe") : folder.TrimEnd('/') + "/node";
+            if (!_exists(path)) continue;
+            if (_version(path) is { } version) return new NodeFound(path, version);
         }
         return null;
     }
