@@ -276,7 +276,27 @@ public static class LogSources
             ],
             $"({IsTeamOf("t.source")} OR substr(t.type, 1, 18 + length(@team) + 1) = 'agent.instruction.' || @team || '/' OR json_extract(t.payload, '$.team') = @team)",
             "(t.source = @member OR t.type = 'agent.instruction.' || @member)",
-            null, "the team pages, deliverables and the Monitor's replay are built from them"),
+            // A deliverable goes whole or not at all, by the one decision MessagesPrepare takes: its messages, the runs and wakes
+            // they caused (first: a run points at its message), and its own rows (the deliverables list's row, its teams, expiry,
+            // goal, pull requests and time accounting lines).
+            new("messages", "occurred_at", 365,
+                "the messages of deliverables that ended before the cutoff, and of app events from before it: the deliverable leaves the Deliverables page, the team page and its goal, and the Monitor's history starts after it. A deliverable still open, one with a question not answered, anything a member or the board has not read yet, and each member's newest report are never pruned.",
+                Where: PrunedDeliverable("correlation_id"),
+                Prepare: MessagesPrepare,
+                Before:
+                [
+                    new("runs", "started_at", null, "", Where: $"causation_seq IN (SELECT m.seq FROM messages m WHERE {PrunedDeliverable("m.correlation_id")})"),
+                    new("wakes", "created_at", null, "", Where: $"causation_seq IN (SELECT m.seq FROM messages m WHERE {PrunedDeliverable("m.correlation_id")})"),
+                ],
+                Also:
+                [
+                    new("deliverable_expiry", HeadTime("deliverable_expiry.deliverable"), null, "", Where: PrunedDeliverable("deliverable")),
+                    new("deliverable_goals", HeadTime("deliverable_goals.deliverable"), null, "", Where: PrunedDeliverable("deliverable")),
+                    new("deliverable_pull_requests", HeadTime("deliverable_pull_requests.deliverable"), null, "", Where: PrunedDeliverable("deliverable")),
+                    new("board_timeline", HeadTime("board_timeline.deliverable"), null, "", Where: "card_id IS NULL AND " + PrunedDeliverable("deliverable")),
+                    new("deliverable_teams", HeadTime("deliverable_teams.deliverable"), null, "", Where: PrunedDeliverable("deliverable"), Key: "deliverable"),
+                    new("deliverable_heads", "last_at", null, "", Where: PrunedDeliverable("id")),
+                ])),
 
         new("board", "Board history", "Work history",
             "What happened to each card on the board: who moved it, comments, and what the team said about it.",
@@ -305,6 +325,76 @@ public static class LogSources
                     new("backlog_items", "archived_at", null, "", Where: "archived_at IS NOT NULL"),
                 ])),
     ];
+
+    /// <summary>How many deliverables one prune of Team messages takes at most, oldest first: its transaction holds the
+    /// database's write lock, which the bus waits for, so a long history goes over several daily sweeps.</summary>
+    public const int MessagesPruneDeliverables = 500;
+
+    /// <summary>The column holds a deliverable that this prune of Team messages deletes (temp.pruned_deliverables).</summary>
+    private static string PrunedDeliverable(string column) => $"{column} IN (SELECT id FROM temp.pruned_deliverables)";
+
+    /// <summary>A row's prune time: its deliverable's newest message (deliverable_heads.last_at).</summary>
+    private static string HeadTime(string column) => $"(SELECT h.last_at FROM deliverable_heads h WHERE h.id = {column})";
+
+    /// <summary>The kinds of message a member's card shows the newest of (BusStore.LatestReports and LastStatusReport).</summary>
+    private const string ReportTypes =
+        $"'{Bus.MessageTypes.Progress}', '{Bus.MessageTypes.Blocked}', '{Bus.MessageTypes.NeedsDecision}', '{Bus.MessageTypes.Completed}', " +
+        $"'{Bus.MessageTypes.Handback}', '{Bus.MessageTypes.Failed}', '{Bus.MessageTypes.DeliverableCompleted}'";
+
+    /// <summary>
+    /// Decides once which deliverables a prune of Team messages deletes (a deliverable is the messages of one correlation,
+    /// with its row in deliverable_heads, 0072), into temp.pruned_deliverables. A deliverable goes only when all of these hold:
+    /// <list type="bullet">
+    /// <item>its newest message is before the cutoff;</item>
+    /// <item>it has ended (its newest end is newer than its newest instruction), or it is an app event and never a deliverable:
+    /// no instruction, no message from a member and no team;</item>
+    /// <item>every subscriber's cursor, the board's projector and every active Concierge watch have read past its newest
+    /// message, and no subscription lacks a cursor (one without reads from the start);</item>
+    /// <item>none of its messages waits for delivery, and no wake of it is still to fire;</item>
+    /// <item>it has no question not answered (BusStore.OpenDecisions' rule) and no script's open decision;</item>
+    /// <item>no run of it is going, started or ended after the cutoff, or is a member's newest run (the member card shows it);</item>
+    /// <item>no ask of it waits for an answer, no card of it is on the board out of Done, no backlog item in the list was
+    /// dispatched to it, no script run going waits on it, and no active Concierge watch is about it;</item>
+    /// <item>it holds no member's newest report (the member card's status line);</item>
+    /// <item>no message of another deliverable points at one of its messages.</item>
+    /// </list>
+    /// </summary>
+    private static string MessagesPrepare =>
+        $"""
+        DROP TABLE IF EXISTS temp.pruned_deliverables;
+        CREATE TEMP TABLE pruned_deliverables (id INTEGER PRIMARY KEY);
+        INSERT INTO temp.pruned_deliverables (id)
+        SELECT h.id FROM deliverable_heads h
+        WHERE h.last_at < @cutoff
+          AND ((h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end))
+               OR (h.last_instr IS NULL AND h.first_member IS NULL AND NOT EXISTS (SELECT 1 FROM deliverable_teams t WHERE t.deliverable = h.id)))
+          AND h.max_seq < coalesce((SELECT min(position) FROM cursors), h.max_seq + 1)
+          AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE NOT EXISTS (SELECT 1 FROM cursors c WHERE c.subscriber = s.subscriber))
+          AND h.max_seq < (SELECT seq FROM board_cursor WHERE id = 1)
+          AND h.max_seq < coalesce((SELECT min(since_seq) FROM concierge_watches WHERE state = 'active'), h.max_seq + 1)
+          AND NOT EXISTS (SELECT 1 FROM concierge_watches w WHERE w.state = 'active' AND w.deliverable = h.id)
+          AND NOT EXISTS (SELECT 1 FROM pending_deliveries p JOIN messages m ON m.seq = p.seq WHERE m.correlation_id = h.id)
+          AND NOT EXISTS (SELECT 1 FROM wakes w JOIN messages m ON m.seq = w.causation_seq WHERE w.fired_seq IS NULL AND m.correlation_id = h.id)
+          AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.correlation_id = h.id AND q.type = '{Bus.MessageTypes.NeedsDecision}'
+                AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = q.seq AND a.source = '{Bus.MessageTypes.PersonSource}')
+                AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.source = '{Bus.MessageTypes.PersonSource}' AND a.correlation_id = q.correlation_id
+                                AND a.seq > q.seq AND a.type = '{Bus.MessageTypes.InstructionPrefix}' || q.source))
+          AND NOT EXISTS (SELECT 1 FROM script_uses u JOIN messages m ON m.seq = u.failure_decision_seq WHERE m.correlation_id = h.id)
+          AND NOT EXISTS (SELECT 1 FROM runs r JOIN messages m ON m.seq = r.causation_seq WHERE m.correlation_id = h.id
+                AND (r.state = 'running' OR r.started_at >= @cutoff OR coalesce(r.ended_at, '') >= @cutoff
+                     OR r.id IN (SELECT max(id) FROM runs GROUP BY member_id)))
+          AND NOT EXISTS (SELECT 1 FROM integration_asks a WHERE a.deliverable = h.id AND a.state = 'pending')
+          AND NOT EXISTS (SELECT 1 FROM network_asks a WHERE a.deliverable = h.id AND a.state = 'pending')
+          AND NOT EXISTS (SELECT 1 FROM tool_asks a WHERE a.deliverable = h.id AND a.state IN ('pending', 'installing'))
+          AND NOT EXISTS (SELECT 1 FROM folder_asks a WHERE a.deliverable = h.id AND a.state = 'pending')
+          AND NOT EXISTS (SELECT 1 FROM board_cards c WHERE c.deliverable = h.id AND c.lane <> 'done')
+          AND NOT EXISTS (SELECT 1 FROM backlog_items i WHERE i.dispatched_deliverable = h.id AND i.archived_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM backlog_dispatches d JOIN backlog_items i ON i.id = d.item_id WHERE d.deliverable = h.id AND i.archived_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM script_tells st JOIN script_runs sr ON sr.id = st.run_id WHERE st.deliverable = h.id AND (sr.ended_at IS NULL OR sr.status = 'running'))
+          AND h.id NOT IN (SELECT m.correlation_id FROM messages m WHERE m.seq IN (SELECT max(seq) FROM messages WHERE type IN ({ReportTypes}) GROUP BY source))
+          AND NOT EXISTS (SELECT 1 FROM messages m JOIN messages k ON k.causation_seq = m.seq WHERE m.correlation_id = h.id AND k.correlation_id <> h.id)
+        ORDER BY h.id LIMIT {MessagesPruneDeliverables};
+        """;
 
     /// <summary>
     /// A board card that pruning deletes (with its trail and timeline): cleared from Done (0037), cleared before the cutoff,

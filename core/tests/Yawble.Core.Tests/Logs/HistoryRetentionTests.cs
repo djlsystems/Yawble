@@ -60,7 +60,7 @@ public sealed class HistoryRetentionTests : IDisposable
     [Fact]
     public void EachOfTheThreeLogs_IsPrunable_WithAYearByDefault_AndTheSameSetting()
     {
-        foreach (var id in new[] { "changes", "board" })
+        foreach (var id in new[] { "changes", "board", "messages" })
         {
             var source = LogSources.Find(id)!;
             Assert.NotNull(source.Prune);
@@ -73,8 +73,8 @@ public sealed class HistoryRetentionTests : IDisposable
             _logs.SetRetention(id, 0);
             Assert.Equal(0, _logs.RetentionDays(id));
         }
-        var listed = _logs.Sources().Select(s => s!.AsObject()).Where(s => s["id"]!.GetValue<string>() is "changes" or "board").ToList();
-        Assert.Equal(2, listed.Count);
+        var listed = _logs.Sources().Select(s => s!.AsObject()).Where(s => s["id"]!.GetValue<string>() is "changes" or "board" or "messages").ToList();
+        Assert.Equal(3, listed.Count);
         Assert.All(listed, s => Assert.True(s["prunable"]!.GetValue<bool>()));
         Assert.All(listed, s => Assert.Equal(0, s["retentionDays"]!.GetValue<int>()));
     }
@@ -283,5 +283,280 @@ public sealed class HistoryRetentionTests : IDisposable
         _logs.SetRetention("board", 30);
         Assert.Equal(1, _logs.Sweep()["board"]);
         Assert.Equal(1, Lines(done));
+    }
+
+    // ------------------------------------------------------------------ team messages
+
+    /// <summary>Appends a message as the log does: its correlation is its cause's, or itself for a root.</summary>
+    private long Msg(string type, string source, double daysAgo, long? cause = null)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO messages (type, payload, source, correlation_id, causation_seq, depth, occurred_at, via)
+            VALUES (@t, '{}', @s, coalesce((SELECT correlation_id FROM messages WHERE seq = @c), 0), @c, 0, @a, 'agent') RETURNING seq;
+            """;
+        cmd.Parameters.AddWithValue("@t", type);
+        cmd.Parameters.AddWithValue("@s", source);
+        cmd.Parameters.AddWithValue("@c", (object?)cause ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@a", Ago(daysAgo));
+        var seq = Convert.ToInt64(cmd.ExecuteScalar());
+        if (cause is null) Exec("UPDATE messages SET correlation_id = seq WHERE seq = @s;", ("@s", seq));
+        return seq;
+    }
+
+    /// <summary>A deliverable told to Ada at <paramref name="daysAgo"/>, handed back, and ended (completed) unless not.</summary>
+    private (long Root, long Handback, long? End) Deliverable(double daysAgo, bool ended = true)
+    {
+        var root = Msg(MessageTypes.InstructionPrefix + "web/Ada", MessageTypes.PersonSource, daysAgo);
+        var back = Msg(MessageTypes.Handback, "web/Ada", daysAgo - 0.1, root);
+        long? end = ended ? Msg(MessageTypes.DeliverableCompleted, "web/Manager", daysAgo - 0.2, back) : null;
+        return (root, back, end);
+    }
+
+    /// <summary>
+    /// Fills deliverable_heads and deliverable_teams from the messages as 0072 does (the bus keeps them on Append), and
+    /// lets every reader through: a subscriber's cursor and the board's projector stand at the end of the log.
+    /// </summary>
+    private void ReadToEnd()
+    {
+        Exec("""
+            DELETE FROM deliverable_heads;
+            DELETE FROM deliverable_teams;
+            INSERT INTO deliverable_heads (id, first_at, last_at, n, max_seq, last_end, last_instr, first_member)
+            SELECT correlation_id, min(occurred_at), max(occurred_at), count(*), max(seq),
+                   max(CASE WHEN type IN ('deliverable.completed', 'deliverable.closed', 'deliverable.expired') THEN seq END),
+                   max(CASE WHEN type LIKE 'agent.instruction.%' THEN seq END),
+                   min(CASE WHEN instr(source, '/') > 0 THEN seq END)
+            FROM messages GROUP BY correlation_id;
+            INSERT OR IGNORE INTO deliverable_teams (team, deliverable)
+            SELECT lower(substr(source, 1, instr(source, '/') - 1)), correlation_id FROM messages WHERE instr(source, '/') > 1;
+            INSERT OR IGNORE INTO subscriptions (subscriber, type) VALUES ('web/Ada', 'agent.instruction.web/Ada');
+            INSERT INTO cursors (subscriber, position) VALUES ('web/Ada', (SELECT max(seq) FROM messages))
+                ON CONFLICT(subscriber) DO UPDATE SET position = excluded.position;
+            INSERT INTO board_cursor (id, seq) VALUES (1, (SELECT max(seq) FROM messages)) ON CONFLICT(id) DO UPDATE SET seq = excluded.seq;
+            """);
+    }
+
+    private long MessagesOf(long deliverable) => Count($"SELECT count(*) FROM messages WHERE correlation_id = {deliverable}");
+
+    private void Run(long cause, double daysAgo, string state = "completed") =>
+        Exec("INSERT INTO runs (member_id, queue_id, causation_seq, correlation_id, items, state, queued_at, started_at, ended_at) VALUES (11, 1, @c, (SELECT correlation_id FROM messages WHERE seq = @c), 1, @st, @a, @a, @e);",
+            ("@c", cause), ("@st", state), ("@a", Ago(daysAgo)), ("@e", state == "running" ? null : Ago(daysAgo - 0.05)));
+
+    [Fact]
+    public void TeamMessages_AnEndedDeliverableGoesWholeAfterAYear_WithItsRunsWakesAndRows()
+    {
+        var gone = Deliverable(500);
+        Run(gone.Root, 500);
+        Exec("INSERT INTO wakes (member_id, causation_seq, due_at, note, fired_seq, created_at) VALUES (11, @c, @a, 'look again', 0, @a);", ("@c", gone.Root), ("@a", Ago(500)));
+        Exec("INSERT INTO deliverable_expiry (deliverable, warned_at) VALUES (@d, @a);", ("@d", gone.Root), ("@a", Ago(500)));
+        Exec("INSERT INTO goals (id, name, created_at, updated_at) VALUES (1, 'Launch', @a, @a);", ("@a", Ago(600)));
+        Exec("INSERT INTO deliverable_goals (deliverable, goal_id, set_at) VALUES (@d, 1, @a);", ("@d", gone.Root), ("@a", Ago(500)));
+        Exec("INSERT INTO deliverable_pull_requests (deliverable, team_id, repo, head, base, state, at) VALUES (@d, 1, 'main', 'h', 'main', 'none', @a);", ("@d", gone.Root), ("@a", Ago(500)));
+        Exec("INSERT INTO board_timeline (card_id, deliverable, member, kind, at, marker) VALUES (NULL, @d, 'Manager', 'marker', @a, 'expired');", ("@d", gone.Root), ("@a", Ago(500)));
+        var recent = Deliverable(200); // ended, but inside the year
+        Run(recent.Root, 200);
+        var newest = Deliverable(5);
+        Run(newest.Root, 5); // Ada's newest run
+        ReadToEnd();
+
+        var swept = _logs.Sweep();
+
+        Assert.True(swept["messages"] > 0);
+        Assert.Equal(0, MessagesOf(gone.Root));
+        foreach (var table in new[] { "deliverable_heads WHERE id", "deliverable_teams WHERE deliverable", "deliverable_expiry WHERE deliverable", "deliverable_goals WHERE deliverable",
+                     "deliverable_pull_requests WHERE deliverable", "board_timeline WHERE deliverable", "runs WHERE correlation_id" })
+            Assert.Equal(0, Count($"SELECT count(*) FROM {table} = {gone.Root}"));
+        Assert.Equal(0, Count("SELECT count(*) FROM wakes"));
+        Assert.Equal(1, Count("SELECT count(*) FROM goals")); // the goal itself stays
+        Assert.Equal(3, MessagesOf(recent.Root));
+        Assert.Equal(1, Count($"SELECT count(*) FROM runs WHERE correlation_id = {recent.Root}"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM deliverable_heads WHERE id = {recent.Root}"));
+        Assert.Equal(3, MessagesOf(newest.Root));
+    }
+
+    [Fact]
+    public void TeamMessages_FollowAChangedSetting_AndZeroKeepsThemForever()
+    {
+        var older = Deliverable(200);
+        Deliverable(5);
+        ReadToEnd();
+
+        _logs.SetRetention("messages", 0);
+        Assert.False(_logs.Sweep().ContainsKey("messages"));
+        Assert.Equal(3, MessagesOf(older.Root));
+
+        _logs.SetRetention("messages", 100);
+        Assert.True(_logs.Sweep()["messages"] >= 3);
+        Assert.Equal(0, MessagesOf(older.Root));
+        Assert.Equal(3, Count("SELECT count(*) FROM messages"));
+    }
+
+    [Fact]
+    public void TeamMessages_ADeliverableStillOpen_IsKeptHoweverOld()
+    {
+        var control = Deliverable(900);
+        var neverEnded = Deliverable(800, ended: false);
+        var reopened = Deliverable(800);
+        Msg(MessageTypes.InstructionPrefix + "web/Ada", "web/Manager", 799, reopened.End); // told again after it ended
+        ReadToEnd();
+
+        _logs.Sweep();
+
+        Assert.Equal(0, MessagesOf(control.Root));
+        Assert.Equal(2, MessagesOf(neverEnded.Root));
+        Assert.Equal(4, MessagesOf(reopened.Root));
+    }
+
+    [Fact]
+    public void TeamMessages_ADeliverableWithAQuestionNotAnswered_IsKept_AnAnsweredOneGoes()
+    {
+        var open = Deliverable(800);
+        Msg(MessageTypes.NeedsDecision, "web/Ada", 799.5, open.Handback);
+        // Asked, answered by the person, then ended.
+        var answered = Msg(MessageTypes.InstructionPrefix + "web/Ada", MessageTypes.PersonSource, 800);
+        var question = Msg(MessageTypes.NeedsDecision, "web/Ada", 799.9, answered);
+        var answer = Msg(MessageTypes.InstructionPrefix + "web/Ada", MessageTypes.PersonSource, 799.8, question);
+        var back = Msg(MessageTypes.Handback, "web/Ada", 799.7, answer);
+        Msg(MessageTypes.DeliverableCompleted, "web/Manager", 799.6, back);
+        Deliverable(1); // newer reports by Ada, so neither old one is her newest
+        ReadToEnd();
+
+        _logs.Sweep();
+
+        Assert.Equal(4, MessagesOf(open.Root));
+        Assert.Equal(0, MessagesOf(answered));
+    }
+
+    [Fact]
+    public void TeamMessages_AtOrAfterASubscribersCursor_AreKept()
+    {
+        var read = Deliverable(800);
+        var unread = Deliverable(700);
+        Deliverable(1);
+        ReadToEnd();
+        // A subscriber that has read only up to the first deliverable's end: the second is after its cursor.
+        Exec("INSERT INTO subscriptions (subscriber, type) VALUES ('web/Manager', 'agent.handback');");
+        Exec("INSERT INTO cursors (subscriber, position) VALUES ('web/Manager', @p);", ("@p", read.End!.Value + 1));
+
+        _logs.Sweep();
+
+        Assert.Equal(0, MessagesOf(read.Root));
+        Assert.Equal(3, MessagesOf(unread.Root));
+    }
+
+    [Fact]
+    public void TeamMessages_ASubscriptionWithNoCursorYet_KeepsEverything()
+    {
+        var old = Deliverable(800);
+        Deliverable(1);
+        ReadToEnd();
+        Assert.True(_logs.PrunePreview("messages", _logs.CutoffFor(365)).Count > 0); // it would go, before the subscription
+        Exec("INSERT INTO subscriptions (subscriber, type) VALUES ('web/Manager', 'agent.handback');");
+
+        _logs.Sweep();
+
+        Assert.Equal(3, MessagesOf(old.Root));
+    }
+
+    [Fact]
+    public void TeamMessages_TheBoardsProjectorHasNotReadPast_AreKept()
+    {
+        var read = Deliverable(800);
+        var unread = Deliverable(700);
+        Deliverable(1);
+        ReadToEnd();
+        Exec("UPDATE board_cursor SET seq = @s;", ("@s", unread.Root));
+
+        _logs.Sweep();
+
+        Assert.Equal(0, MessagesOf(read.Root));
+        Assert.Equal(3, MessagesOf(unread.Root));
+    }
+
+    [Fact]
+    public void TeamMessages_AMessageWaitingForDelivery_KeepsItsDeliverable()
+    {
+        var control = Deliverable(900);
+        var waiting = Deliverable(800);
+        Deliverable(1);
+        ReadToEnd();
+        Exec("INSERT INTO pending_deliveries (subscriber, seq) VALUES ('web/Ada', @s);", ("@s", waiting.Handback));
+
+        _logs.Sweep();
+
+        Assert.Equal(0, MessagesOf(control.Root));
+        Assert.Equal(3, MessagesOf(waiting.Root));
+    }
+
+    [Fact]
+    public void TeamMessages_ACardOnTheBoardOrARunGoingOrAMembersNewestRun_KeepsItsDeliverable()
+    {
+        var control = Deliverable(900);
+        var carded = Deliverable(800);
+        Card("in-progress", 1, deliverable: carded.Root);
+        var running = Deliverable(800);
+        Run(running.Root, 800, "running");
+        var lastRun = Deliverable(800);
+        Exec("INSERT INTO members (id, team_id, name, role, cli, instructions, created_at) VALUES (12, 1, 'Kofi', 'member', 'claude', '', @t);", ("@t", Ago(900)));
+        Exec("INSERT INTO runs (member_id, queue_id, causation_seq, correlation_id, items, state, queued_at, started_at, ended_at) VALUES (12, 1, @c, @c, 1, 'completed', @a, @a, @a);",
+            ("@c", lastRun.Root), ("@a", Ago(800)));
+        Deliverable(1);
+        Run(Count("SELECT max(seq) FROM messages"), 1); // Ada's newest run is in the newest deliverable
+        ReadToEnd();
+
+        _logs.Sweep();
+
+        Assert.Equal(0, MessagesOf(control.Root));
+        Assert.Equal(3, MessagesOf(carded.Root));
+        Assert.Equal(3, MessagesOf(running.Root));
+        Assert.Equal(3, MessagesOf(lastRun.Root));
+    }
+
+    [Fact]
+    public void TeamMessages_AMembersNewestReport_KeepsItsDeliverable()
+    {
+        var older = Deliverable(900);
+        var newest = Deliverable(800); // Ada's newest hand-back, however old: her card's status line
+        ReadToEnd();
+
+        _logs.Sweep();
+
+        Assert.Equal(0, MessagesOf(older.Root));
+        Assert.Equal(3, MessagesOf(newest.Root));
+    }
+
+    [Fact]
+    public void TeamMessages_AnOldAppEventGoes_OneAfterACursorStays()
+    {
+        var oldEvent = Msg("team.created", "app", 800);
+        var laterEvent = Msg("team.created", "app", 700);
+        Deliverable(1);
+        ReadToEnd();
+        Exec("INSERT INTO subscriptions (subscriber, type) VALUES ('web/Manager', 'team.created');");
+        Exec("INSERT INTO cursors (subscriber, position) VALUES ('web/Manager', @p);", ("@p", laterEvent));
+
+        _logs.Sweep();
+
+        Assert.Equal(0, MessagesOf(oldEvent));
+        Assert.Equal(1, MessagesOf(laterEvent));
+    }
+
+    [Fact]
+    public void TeamMessages_PreviewCountsWithoutDeleting_AndMatchesThePrune()
+    {
+        Deliverable(800);
+        Deliverable(1);
+        ReadToEnd();
+        var cutoff = _logs.CutoffFor(365);
+
+        var preview = _logs.PrunePreview("messages", cutoff);
+
+        Assert.True(preview.Count > 0);
+        Assert.Equal(6, Count("SELECT count(*) FROM messages"));
+        Assert.Equal(preview.Count, _logs.Prune("messages", cutoff));
+        Assert.Equal(3, Count("SELECT count(*) FROM messages"));
     }
 }

@@ -183,8 +183,8 @@ public sealed class LogServiceTests : IDisposable
         _logs.Prune("approvals", "9999-12-31");
         Assert.Equal("pending", Assert.Single(Rows(Q(new LogQuery("approvals"))))["state"]!.GetValue<string>());
 
-        // Team messages are kept.
-        Assert.Throws<ArgumentException>(() => _logs.PrunePreview("messages", cutoff));
+        // All activity is read from the other logs: it has nothing of its own to prune.
+        Assert.Throws<ArgumentException>(() => _logs.PrunePreview(LogSources.Activity, cutoff));
         Assert.Throws<ArgumentException>(() => _logs.Prune(LogSources.Activity, cutoff));
     }
 
@@ -336,7 +336,7 @@ public sealed class LogServiceTests : IDisposable
         Assert.Equal(14, _logs.RetentionDays("diagnostics"));
         _logs.SetRetention("gateway", 0);
         Assert.Equal(0, _logs.RetentionDays("gateway"));
-        Assert.Throws<ArgumentException>(() => _logs.SetRetention("messages", 30));
+        Assert.Throws<ArgumentException>(() => _logs.SetRetention(LogSources.Activity, 30));
         Assert.Throws<ArgumentException>(() => _logs.SetRetention("audit", -1));
 
         var swept = _logs.Sweep();
