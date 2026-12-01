@@ -255,6 +255,31 @@ public static class LogSources
                 Where: "ended_at IS NOT NULL AND status <> 'running' AND id NOT IN (SELECT k.id FROM script_runs k WHERE k.use_id = script_runs.use_id AND k.status <> 'running' " +
                        $"ORDER BY k.id DESC LIMIT {Scripts.ScriptStore.RunsAlwaysKept})")),
 
+        new("scriptdesign", "Script chats and proposals", "Work history",
+            "Each script's chat with the agent that writes its code (the person's messages and the agent's account of each turn), and the scripts Managers proposed for their teams with the person's answer.",
+            ScriptDesignFrom, "t.rid", "t.at",
+            [
+                new("at", "Time", "t.at", "time"),
+                new("team", "Team", "t.team", Filter: true),
+                new("script", "Script", "t.script", Filter: true),
+                new("kind", "Kind", "t.kind", Filter: true),
+                new("by", "From", "t.by", Filter: true),
+                new("text", "Text", "t.text"),
+                new("state", "State", "t.state", Filter: true),
+            ],
+            "t.team = @team", null,
+            // The script's chat keeps its newest message from each side (the designer continues from them) and a turn that
+            // Undo can still take back. A proposal goes by when it was answered; one waiting, one the person said never to
+            // suggest again (the Manager is told so), and the newest of each name in a team are never pruned.
+            new("script_code_messages", "at", 365,
+                "the chat turns of scripts from before the cutoff and the Managers' answered proposals from before it. Each script's newest message from the person and from the agent, a turn Undo can still take back, a proposal waiting or answered Never, and the newest proposal of each name are never pruned.",
+                Where: "undo IS NOT 'ready' AND id NOT IN (SELECT max(k.id) FROM script_code_messages k WHERE k.script_id = script_code_messages.script_id GROUP BY k.role)",
+                Also:
+                [
+                    new("script_proposals", "COALESCE(answered_at, created_at)", null, "",
+                        Where: "state NOT IN ('open', 'never') AND id <> (SELECT max(k.id) FROM script_proposals k WHERE k.team_id = script_proposals.team_id AND k.name = script_proposals.name COLLATE NOCASE)"),
+                ])),
+
         new("transcripts", "Transcripts", "Agent output",
             "Each run's full terminal output, kept as a file only you can read.",
             "transcripts t", "t.run_id", "t.started_at",
@@ -509,6 +534,18 @@ public static class LogSources
         Integrations.NetworkAskService.DenyQuiet > Integrations.ToolAskService.NotNowQuiet ? Integrations.NetworkAskService.DenyQuiet : Integrations.ToolAskService.NotNowQuiet;
 
     public static LogSource? Find(string id) => All.FirstOrDefault(s => s.Id == id);
+
+    /// <summary>The Script chats and proposals log: each script's code chat (script_code_messages, 0067), and the Managers'
+    /// proposals of scripts (script_proposals) with their team.</summary>
+    private const string ScriptDesignFrom = """
+        (
+          SELECT 'm' || m.id AS rid, m.at, NULL AS team, s.name AS script, 'chat' AS kind, m.role AS by, substr(m.text, 1, 2000) AS text, m.state
+            FROM script_code_messages m JOIN scripts s ON s.id = m.script_id
+          UNION ALL
+          SELECT 'p' || p.id, p.created_at, tm.name, p.name, 'proposal', p.proposed_by, p.does, p.state
+            FROM script_proposals p JOIN teams tm ON tm.id = p.team_id
+        ) t
+        """;
 
     /// <summary>
     /// The Approvals log: the asked tool calls (integration_asks), the network asks (network_asks, 0039: the host, the

@@ -801,4 +801,85 @@ public sealed class HistoryRetentionTests : IDisposable
         Assert.True(Directory.Exists(sharedFolder));
         Assert.Equal(3, ChatRows(sharerTwin));
     }
+
+    // ------------------------------------------------------------------ script chats and proposals
+
+    private long Script(string name)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO scripts (name, key, created_at, updated_at) VALUES (@n, @n, @a, @a) RETURNING id;";
+        cmd.Parameters.AddWithValue("@n", name);
+        cmd.Parameters.AddWithValue("@a", Ago(900));
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+
+    private long Turn(long script, string role, double daysAgo, string? undo = null)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO script_code_messages (script_id, role, text, at, state, undo) VALUES (@s, @r, 'a turn', @a, @st, @u) RETURNING id;";
+        cmd.Parameters.AddWithValue("@s", script);
+        cmd.Parameters.AddWithValue("@r", role);
+        cmd.Parameters.AddWithValue("@a", Ago(daysAgo));
+        cmd.Parameters.AddWithValue("@st", role == "assistant" ? "done" : DBNull.Value);
+        cmd.Parameters.AddWithValue("@u", (object?)undo ?? DBNull.Value);
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+
+    private long Proposal(string name, string state, double createdDaysAgo, double? answeredDaysAgo)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO script_proposals (team_id, name, does, replaces, proposed_by, state, created_at, answered_at) VALUES (1, @n, 'checks', 'the checks', 'web/Manager', @s, @c, @a) RETURNING id;";
+        cmd.Parameters.AddWithValue("@n", name);
+        cmd.Parameters.AddWithValue("@s", state);
+        cmd.Parameters.AddWithValue("@c", Ago(createdDaysAgo));
+        cmd.Parameters.AddWithValue("@a", answeredDaysAgo is { } a ? Ago(a) : DBNull.Value);
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+
+    [Fact]
+    public void ScriptChats_OldTurnsGo_ButEachSidesNewestAndATurnUndoCanTakeBack()
+    {
+        var script = Script("nightly");
+        var oldAsk = Turn(script, "user", 800);
+        var undoable = Turn(script, "assistant", 799, undo: "ready");
+        var oldAnswer = Turn(script, "assistant", 700);
+        var lastAsk = Turn(script, "user", 600);
+        var lastAnswer = Turn(script, "assistant", 599);
+        var quiet = Script("weekly");
+        var onlyAsk = Turn(quiet, "user", 900);
+
+        _logs.SetRetention("scriptdesign", 0);
+        Assert.False(_logs.Sweep().ContainsKey("scriptdesign"));
+        _logs.SetRetention("scriptdesign", 365);
+        _logs.Sweep();
+
+        Assert.Equal([undoable, lastAsk, lastAnswer], Ids($"SELECT id FROM script_code_messages WHERE script_id = {script} ORDER BY id"));
+        Assert.DoesNotContain(oldAsk, Ids("SELECT id FROM script_code_messages"));
+        Assert.DoesNotContain(oldAnswer, Ids("SELECT id FROM script_code_messages"));
+        Assert.Equal([onlyAsk], Ids($"SELECT id FROM script_code_messages WHERE script_id = {quiet}"));
+    }
+
+    [Fact]
+    public void ScriptProposals_AnsweredOnesGoAfterAYear_ButWaitingNeverAndTheNewestOfEachName()
+    {
+        var oldCreated = Proposal("Nightly checks", "created", 800, 790);
+        var newestOfName = Proposal("Nightly checks", "later", 700, 600);
+        var never = Proposal("Release notes", "never", 900, 890);
+        var waiting = Proposal("Weekly report", "open", 900, null);
+        var oldLater = Proposal("Tidy", "later", 900, 800);
+        var newerTidy = Proposal("tidy", "created", 100, 90);
+        Assert.Equal(6, _logs.Query(new LogQuery("scriptdesign", Team: "web"))["total"]!.GetValue<long>());
+
+        _logs.Sweep();
+
+        Assert.Equal([newestOfName, never, waiting, newerTidy], Ids("SELECT id FROM script_proposals ORDER BY id"));
+        Assert.DoesNotContain(oldCreated, Ids("SELECT id FROM script_proposals"));
+        Assert.DoesNotContain(oldLater, Ids("SELECT id FROM script_proposals"));
+    }
 }
