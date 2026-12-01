@@ -21,6 +21,17 @@ public class GitRulesTests
     public void ReadingRuns(params string[] args) => Assert.Equal(Decisions.Allow, Decide(args));
 
     [Theory]
+    [InlineData("--no-pager log -- config")]
+    [InlineData("--no-pager log --oneline -- config/app.json")]
+    [InlineData("--no-pager log --oneline")]
+    public void PathsAfterALoneDoubleDash_AreNotReadAsTheCommand_ForAFloor(string line)
+    {
+        var args = line.Split(' ');
+        Assert.Equal(Decisions.Ask, Decide(args));
+        Assert.NotEqual(Decisions.Deny, CliRules.Decide(args, CliCatalog.Of("git"), [new CliRule("*", Decisions.Allow, "team")], []).Decision);
+    }
+
+    [Theory]
     [InlineData("push", "origin", "main")]
     [InlineData("commit", "-m", "x")]
     [InlineData("checkout", "main")]

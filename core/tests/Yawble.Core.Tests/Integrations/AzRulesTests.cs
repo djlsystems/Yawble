@@ -74,8 +74,19 @@ public class AzRulesTests
     [Theory, MemberData(nameof(Refused))]
     public void EveryFloor_HoldsWithLeadingGlobalOptions(string line)
     {
-        foreach (var prefix in new[] { "--only-show-errors", "-o json", "--output json", "--output=json", "--query name", "--subscription s", "--debug --verbose -o tsv" })
+        foreach (var prefix in new[] { "--only-show-errors", "-o json", "--output json", "--output=json", "--query name", "--subscription s", "--verbose --only-show-errors -o tsv" })
             Assert.Equal(Decisions.Deny, CliRules.Decide(Args(prefix + " " + line), Az, [Allow("*", "team")], []).Decision);
+    }
+
+    [Theory]
+    [InlineData("--debug group list")]
+    [InlineData("group list --debug")]
+    [InlineData("vm show -n v -g rg --debug -o json")]
+    public void Debug_IsRefusedAnywhere_ItsResponseBodiesAreNotJson(string line)
+    {
+        var (decision, rule) = CliRules.Decide(Args(line), Az, [Allow("*", "team")], []);
+        Assert.Equal(Decisions.Deny, decision);
+        Assert.Equal("*--debug*", rule!.Pattern);
     }
 
     [Fact]
@@ -280,6 +291,38 @@ public class AzRulesTests
         var output = CliRunner.RedactValues(text);
         Assert.DoesNotContain("S3CRET", output);
         Assert.EndsWith("[redacted]", output);
+    }
+
+    [Theory]
+    [InlineData("{} \\uFEFF{\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("[] \\uFEFF[{\"env\":[{\"name\":\"X\",\"value\":\"S3CRET1\"}]}]")]
+    [InlineData("[[[ NaN {\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("[INFO] x\n{\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("WARNING: x\n{\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("WARNING: [x] y\n[{\"properties\":{\"appSettings\":[{\"name\":\"K\",\"value\":\"S3CRET1\"}]}}]")]
+    [InlineData("\f{\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("\v{\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("\u00A0{\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("{} \\uFEFF garbage {\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    public void JsonAfterTextOrBlanksTheReaderRejects_IsStillRedacted(string text)
+    {
+        var output = CliRunner.RedactValues(text.Replace("\\uFEFF", "\uFEFF"));
+        Assert.DoesNotContain("S3CRET", output);
+    }
+
+    [Fact]
+    public void TextBeforeTheJson_IsKeptAsItIs()
+    {
+        var output = CliRunner.RedactValues("WARNING: [x] y\n{\"appSettings\":{\"K\":\"S3CRET1\"},\"location\":\"westeurope\"}");
+        Assert.StartsWith("WARNING: [x] y\n", output);
+        Assert.Equal("westeurope", Parse(output["WARNING: [x] y\n".Length..])["location"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void ABomBetweenTopLevelValues_IsDropped_AndBothAreRead()
+    {
+        var output = CliRunner.RedactValues("{\"a\":1}\n\uFEFF{\"appSettings\":{\"K\":\"S3CRET1\"}}");
+        Assert.Equal("{\"a\":1}\n{\"appSettings\":{\"K\":\"[redacted]\"}}", output);
     }
 
     [Fact]

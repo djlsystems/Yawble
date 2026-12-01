@@ -73,7 +73,8 @@ public static class CliRules
     /// The lines a floor is matched against: the whole line, and the line without each run of leading options, so a global
     /// option before the command ("az --only-show-errors containerapp show", "az -o json deployment group show") cannot slip
     /// past an anchored floor. An option may or may not take a value ("--output json", "--debug"): both readings are tried, so
-    /// a floor errs on the safe side.
+    /// a floor errs on the safe side. It stops at a lone "--" (the end of the options: what follows are paths, as in
+    /// "git --no-pager log -- config") and at a second word that is not an option (an option takes one value at most).
     /// </summary>
     public static IEnumerable<string> FloorLines(IReadOnlyList<string> args)
     {
@@ -81,7 +82,8 @@ public static class CliRules
         yield return string.Join(' ', words);
         for (var i = 0; i < words.Count; i++)
         {
-            // a leading option, or the word right after one (which may be its value)
+            if (words[i] == "--") yield break;
+            // a leading option, or the one word right after one (which may be its value)
             var option = words[i].StartsWith('-');
             var value = !option && i > 0 && words[i - 1].StartsWith('-') && !words[i - 1].Contains('=');
             if (!option && !value) yield break;
@@ -274,6 +276,9 @@ public static class CliCatalog
                 "*env list*",
                 // any command about secrets (keyvault secret, containerapp secret, ...)
                 "*secret*",
+                // --debug prints the HTTP response bodies to stderr as "DEBUG: ..." lines, which are not JSON, so the value
+                // redaction never sees them: anywhere in the line, whatever the command
+                "*--debug*",
             ],
             Preset:
             [

@@ -38,8 +38,11 @@ Everything here is in **Settings > Integrations**, which has four tabs: **CLIs**
   shape, before the agent or the call log sees them. Only the `name`, `type` and `secretRef` of an entry in a list
   of `{name, value}` are kept; in a map every entry's value is replaced, whatever its key. Output in another format
   (`-o table`, `-o tsv`) only gets the token redaction every CLI gets.
-- That redaction fails closed: where the JSON cannot be read further (Python's `NaN`, a stray word), everything from
-  that point on is replaced by `[redacted]`.
+- That redaction looks for JSON anywhere in the output, also after lines that are not JSON (`WARNING: ...`,
+  `[INFO] ...`): from each `{` or `[` it reads on, and where that fails before anything was read it keeps the text up
+  to the next `{` or `[` as it is and tries again there. Text with no JSON in it comes back as it is. It fails
+  closed: once a name, a value or a whole `{}` or `[]` was read, where the JSON cannot be read further (Python's
+  `NaN`, a stray word), everything from that point on is replaced by `[redacted]`.
 - Any other CLI can be added by name with **+ Add CLI**. It starts with help and version allowed and everything else
   asking first.
 - System and destructive programs can never be added: `shutdown`, `format`, `diskpart`, `reg`, `del`, `rm`,
@@ -359,8 +362,10 @@ Rules are checked in this order:
    or `secret` in it, a `config` show or list (`webapp config show`, `functionapp config appsettings list`),
    `containerapp show` and `containerapp list` (both print the template with its environment variable values),
    `deployment ... show` and `deployment ... list` at every scope (they print the deployment's outputs), and any
-   `env list`. A floor holds whatever the order of the arguments: options before the command
-   (`az --only-show-errors containerapp show`, `az -o json deployment group show`) are skipped when it is matched.
+   `env list`, and `--debug` anywhere in the call (it prints the response bodies as `DEBUG:` lines, which are not
+   JSON, so the value redaction cannot blank them). A floor holds whatever the order of the arguments: options before
+   the command (`az --only-show-errors containerapp show`, `az -o json deployment group show`) are skipped when it is
+   matched, up to a lone `--` (what follows it are paths, so `git --no-pager log -- config` is not refused).
 2. **The team's rules.**
 3. **The rules for every team.**
 4. **The CLI's defaults.**
