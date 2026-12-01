@@ -104,12 +104,14 @@ public class UiRouteTests
         teams.agents: read
         teams.approvals: read
         teams.archive: change
+        teams.checkRepos: change
         teams.create: change
         teams.defaults: read
         teams.delete: change
         teams.deliverableExpiry: read, change with days
         teams.env: read
         teams.generateNames: change
+        teams.githubRepos: change
         teams.hireList: read
         teams.lessons: read
         teams.list: read

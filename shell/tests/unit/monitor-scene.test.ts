@@ -291,7 +291,7 @@ const frame = (scene: MonitorScene, now: number) => (scene as unknown as { frame
 // The tests run the frames themselves: the scene's own requestAnimationFrame loop must not run between them (it would
 // draw frames at real times, and a label could be missing from the frame a test looks at).
 beforeEach(() => { vi.stubGlobal('requestAnimationFrame', () => 0); vi.stubGlobal('cancelAnimationFrame', () => {}); });
-afterEach(() => { for (const s of scenes.splice(0)) s.destroy(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
+afterEach(() => { for (const s of scenes.splice(0)) s.destroy(); document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('the scene', () => {
   it('draws a node per open deliverable, tied to the members working it or to its hub', () => {
@@ -407,6 +407,11 @@ describe('no DELIVERABLES panel; the deliverable nodes say "#id title"', () => {
   const title = "Backlog item B008 Remote UI: xterm's link handler asks through confirmDialog";
   type Inner = { nodes: Map<string, { kind: string; x?: number; y?: number }>; cam: { k: number }; toScreen: (x: number, y: number) => [number, number] };
   function wall(w = 1280, h = 800) {
+    // The scene starts each new node at a random spot near its home, and a label with no free spot beside the members
+    // and hub pills is not drawn at all: a seeded random gives the same layout every run (Math.random left as it is
+    // dropped the label in about one run in a hundred).
+    let seed = 1;
+    vi.spyOn(Math, 'random').mockImplementation(() => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; });
     const made = makeScene(w, h);
     const { scene, canvas } = made;
     canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: w, bottom: h, width: w, height: h, x: 0, y: 0, toJSON() {} });

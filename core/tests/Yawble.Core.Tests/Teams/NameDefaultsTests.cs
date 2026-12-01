@@ -215,7 +215,7 @@ public class NameDefaultsTests
                 new { name = "Researcher", cli = "claude", onNewTeams = false } },
             memberNamesText = "Priya\nAmara",
         });
-        await rig.Call("teams.create", new { name = "alpha" });
+        await rig.Call("teams.create", new { noRepo = true, name = "alpha" });
         var alpha = await rig.Members("alpha");
         Assert.Equal(("Lead", "manager", "codex"), (alpha[0].Name, alpha[0].Role, alpha[0].Cli));
         var dev = alpha.Single(m => m.Name.StartsWith("Developer", StringComparison.Ordinal));
@@ -224,16 +224,16 @@ public class NameDefaultsTests
         Assert.DoesNotContain(alpha, m => m.Name.StartsWith("Researcher", StringComparison.Ordinal)); // not ticked
 
         // A caller that gives its own uses its own; two job words get two different names.
-        await rig.Call("teams.create", new { name = "beta", managerName = "Boss", managerCli = "claude", members = new object[] { new { name = "Developer", cli = "claude" } } });
+        await rig.Call("teams.create", new { noRepo = true, name = "beta", managerName = "Boss", managerCli = "claude", members = new object[] { new { name = "Developer", cli = "claude" } } });
         var beta = await rig.Members("beta");
         Assert.Equal(["Boss", "Developer" + (dev.Name == "DeveloperPriya" ? "Amara" : "Priya")], beta.Select(m => m.Name));
 
         // No free name left: refused before anything is made, with the message the window shows.
-        var refused = await Assert.ThrowsAsync<RpcException>(() => rig.Call("teams.create", new { name = "gamma", members = new object[] { new { name = "Tester", cli = "claude" } } }));
+        var refused = await Assert.ThrowsAsync<RpcException>(() => rig.Call("teams.create", new { noRepo = true, name = "gamma", members = new object[] { new { name = "Tester", cli = "claude" } } }));
         Assert.Equal("No free name on your member-name list for 'Tester'; type a full name or add names in Settings > Teams.", refused.Message);
         Assert.DoesNotContain(await rig.Bus.TeamsAsync(Ct), t => t.Name == "gamma");
         // Names typed in full are used as typed.
-        await rig.Call("teams.create", new { name = "delta", members = new object[] { new { name = "Tester Priya", cli = "claude" } } });
+        await rig.Call("teams.create", new { noRepo = true, name = "delta", members = new object[] { new { name = "Tester Priya", cli = "claude" } } });
         Assert.Contains(await rig.Members("delta"), m => m.Name == "TesterPriya");
     }
 
@@ -251,7 +251,7 @@ public class NameDefaultsTests
             members = new object[] { new { name = "Developer", cli = "claude", onNewTeams = true }, new { name = "Developer", cli = "grok", onNewTeams = true } },
             memberNamesText = "Priya\nAmara",
         });
-        await rig.Call("teams.create", new { name = "alpha" });
+        await rig.Call("teams.create", new { noRepo = true, name = "alpha" });
         Assert.Equal(["DeveloperAmara", "DeveloperPriya", "Manager"], (await rig.Members("alpha")).Select(m => m.Name).Order(StringComparer.Ordinal));
     }
 
@@ -414,7 +414,7 @@ public class NameDefaultsTests
             Assert.False(results[1].Error, results[1].Text);
             Assert.Contains("hired DeveloperPriya", results[1].Text);
             // Team creation with a job word is refused cleanly too, nothing made.
-            var e = await Assert.ThrowsAsync<RpcException>(() => rig.Call("teams.create", new { name = "beta", members = new object[] { new { name = "Tester", cli = "claude" } } }));
+            var e = await Assert.ThrowsAsync<RpcException>(() => rig.Call("teams.create", new { noRepo = true, name = "beta", members = new object[] { new { name = "Tester", cli = "claude" } } }));
             Assert.Equal("no_free_name", e.Code);
             Assert.DoesNotContain(await rig.Bus.TeamsAsync(Ct), t => t.Name == "beta");
         }
@@ -431,7 +431,7 @@ public class NameDefaultsTests
         Assert.Equal("""{"name":"Manager","cli":"claude"}""", d["manager"]!.ToJsonString());
         Assert.Empty(d["members"]!.AsArray());
         Assert.Equal("en-US", d["country"]!.GetValue<string>());
-        await rig.Call("teams.create", new { name = "alpha" });
+        await rig.Call("teams.create", new { noRepo = true, name = "alpha" });
         Assert.Equal([("Manager", "claude")], (await rig.Members("alpha")).Select(m => (m.Name, m.Cli)));
     }
 
@@ -493,12 +493,12 @@ public class NameDefaultsTests
             memberNamesText = "Priya\nAmara\nWren",
         });
         // Only the Manager's agent given: the saved Manager name and ticked rows still apply.
-        await rig.Call("teams.create", new { name = "a1", managerCli = "claude" });
+        await rig.Call("teams.create", new { noRepo = true, name = "a1", managerCli = "claude" });
         var a1 = await rig.Members("a1");
         Assert.Equal(("Lead", "claude"), (a1[0].Name, a1[0].Cli));
         Assert.Single(a1, m => m.Role == "member" && m.Cli == "grok");
         // An empty member list given: no members (the caller's own), the saved Manager.
-        await rig.Call("teams.create", new { name = "a2", members = Array.Empty<object>() });
+        await rig.Call("teams.create", new { noRepo = true, name = "a2", members = Array.Empty<object>() });
         Assert.Equal([("Lead", "codex")], (await rig.Members("a2")).Select(m => (m.Name, m.Cli)));
         // dispatchNew with a Manager agent: the saved Manager on that agent.
         var id = (await rig.Board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "x" }, Ct))!["id"]!.GetValue<long>();
@@ -508,8 +508,8 @@ public class NameDefaultsTests
         Assert.Equal(("Lead", "claude"), (a3[0].Name, a3[0].Cli));
         Assert.Single(a3, m => m.Role == "member" && m.Cli == "grok");
         // Names typed in full on a new team are used as typed, even when another team has the first name.
-        await rig.Call("teams.create", new { name = "a4", members = new object[] { new { name = "Tester Wren", cli = "claude" } } });
-        await rig.Call("teams.create", new { name = "a5", members = new object[] { new { name = "Tester Wren", cli = "claude" } } });
+        await rig.Call("teams.create", new { noRepo = true, name = "a4", members = new object[] { new { name = "Tester Wren", cli = "claude" } } });
+        await rig.Call("teams.create", new { noRepo = true, name = "a5", members = new object[] { new { name = "Tester Wren", cli = "claude" } } });
         Assert.Contains(await rig.Members("a5"), m => m.Name == "TesterWren");
     }
 

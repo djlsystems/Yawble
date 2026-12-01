@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Yawble.Core.Integrations;
@@ -24,6 +25,78 @@ public static partial class CliRunner
     private static partial Regex CmdSyntax();
 
     public static string Redact(string text) => Secrets().Replace(Yawble.Core.Connections.SecretScrubber.Scrub(text), "[redacted]");
+
+    /// <summary>JSON keys whose values az prints in the clear: app settings, connection strings, container env, secrets, deployment outputs.</summary>
+    private static readonly HashSet<string> ValueKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "appSettings", "env", "environmentVariables", "secrets", "outputs", "connectionStrings",
+    };
+
+    /// <summary>Under a value key, the fields that name a value rather than hold it: kept.</summary>
+    private static readonly HashSet<string> NameKeys = new(StringComparer.OrdinalIgnoreCase) { "name", "type", "secretRef" };
+
+    private static readonly byte[] RedactedJson = Encoding.UTF8.GetBytes("\"[redacted]\"");
+
+    /// <summary>
+    /// JSON output with every string or number under a value key (<see cref="ValueKeys"/>, at any depth, whatever its shape: an
+    /// array of {name, value}, a map of name to value, nested {type, value}) replaced by "[redacted]"; names stay. Text that is
+    /// not JSON is returned as it is (<see cref="Redact"/> still applies). Output cut short (the 64 KB cap) is read as far as it
+    /// goes: a cut inside a value key ends in "[redacted]".
+    /// </summary>
+    public static string RedactValues(string text)
+    {
+        var start = text.AsSpan().TrimStart();
+        if (start.Length == 0 || start[0] is not ('{' or '[')) return text;
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var reader = new Utf8JsonReader(bytes, isFinalBlock: false, state: default);
+        using var output = new MemoryStream(bytes.Length);
+        var copied = 0L;
+        var arrays = new Stack<bool>(); // per open container: whether it is an array
+        var secretDepth = -1; // the depth of the value key being read, or -1
+        string? property = null;
+        try
+        {
+            while (reader.Read())
+            {
+                switch (reader.TokenType)
+                {
+                    case JsonTokenType.StartObject or JsonTokenType.StartArray:
+                        arrays.Push(reader.TokenType == JsonTokenType.StartArray);
+                        break;
+                    case JsonTokenType.EndObject or JsonTokenType.EndArray:
+                        arrays.TryPop(out _);
+                        if (reader.CurrentDepth == secretDepth) secretDepth = -1;
+                        break;
+                    case JsonTokenType.PropertyName:
+                        property = reader.GetString();
+                        if (secretDepth < 0 && ValueKeys.Contains(property ?? "")) secretDepth = reader.CurrentDepth;
+                        break;
+                    default: // a string, number, true, false or null
+                        if (secretDepth < 0) break;
+                        var named = reader.CurrentDepth > secretDepth && !(arrays.TryPeek(out var inArray) && inArray) && NameKeys.Contains(property ?? "");
+                        if (!named && reader.TokenType is JsonTokenType.String or JsonTokenType.Number)
+                        {
+                            output.Write(bytes, (int)copied, (int)(reader.TokenStartIndex - copied));
+                            output.Write(RedactedJson);
+                            copied = reader.BytesConsumed;
+                        }
+                        if (reader.CurrentDepth == secretDepth) secretDepth = -1; // the value key's own value was a plain one
+                        break;
+                }
+            }
+        }
+        catch (JsonException) { } // not JSON after all, or a second value: what follows is handled below
+        var rest = bytes.AsSpan((int)copied);
+        if (secretDepth >= 0)
+        {
+            // cut short (or broken) inside a value key: keep what was read, blank the rest
+            var read = (int)(reader.BytesConsumed - copied);
+            output.Write(rest[..read]);
+            if (!rest[read..].Trim(" \t\r\n"u8).IsEmpty) output.Write(Encoding.UTF8.GetBytes("[redacted]"));
+        }
+        else output.Write(rest);
+        return Encoding.UTF8.GetString(output.ToArray());
+    }
 
     /// <summary>The executable for a name on PATH (with the PATHEXT extensions on Windows), or null.</summary>
     public static string? Find(string name)
@@ -94,7 +167,7 @@ public static partial class CliRunner
     }
 
     public static async Task<CliOutput> RunAsync(string path, IReadOnlyList<string> args, string? cwd, IReadOnlyDictionary<string, string>? env,
-        TimeSpan? timeout, CancellationToken ct)
+        TimeSpan? timeout, CancellationToken ct, bool redactValues = false)
     {
         var psi = Prepare(path, args);
         if (cwd is not null && Directory.Exists(cwd)) psi.WorkingDirectory = cwd;
@@ -139,7 +212,8 @@ public static partial class CliRunner
             if (!timedOut) throw;
         }
         process.WaitForExit(2000);
-        return new CliOutput(timedOut ? -1 : process.ExitCode, Redact(stdout.ToString()), Redact(stderr.ToString()), bytes, watch.Elapsed, timedOut, truncated);
+        string Clean(StringBuilder text) => Redact(redactValues ? RedactValues(text.ToString()) : text.ToString());
+        return new CliOutput(timedOut ? -1 : process.ExitCode, Clean(stdout), Clean(stderr), bytes, watch.Elapsed, timedOut, truncated);
     }
 
     private static string Quote(string a) => a.Length > 0 && a.IndexOfAny([' ', '\t']) < 0 ? a : $"\"{a}\"";

@@ -197,7 +197,7 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
         var id = IntegrationId(name) ?? throw new ArgumentException($"{name} is not set up yet: detect or enable it first");
         EnsureBuiltins(id, name);
         AdoptPlainRules(id, name, CliCatalog.Of(name) ?? CliCatalog.Generic(name));
-        var nodes = _store.Commands(id);
+        var nodes = Rows(id, name);
         var choices = _store.Choices(id);
         var rules = _store.Rules(id);
         var disc = _store.Discovery(id);
@@ -276,7 +276,7 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
         var id = IntegrationId(name) ?? throw new ArgumentException($"{name} is not set up yet");
         if (teamId is { } t && !_store.TeamExists(t)) throw new ArgumentException($"no team {t}");
         var entry = CliCatalog.Of(name) ?? CliCatalog.Generic(name);
-        var nodes = _store.Commands(id).ToDictionary(n => n.Path, StringComparer.Ordinal);
+        var nodes = Rows(id, name).ToDictionary(n => n.Path, StringComparer.Ordinal);
         var allow = new HashSet<string>(StringComparer.Ordinal);
         foreach (var raw in tickedPaths)
         {
@@ -429,7 +429,7 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
     /// <summary>The class a remembered path has: its row's, a built-in's, or the classifier's; and whether a floor hits it.</summary>
     private (Classification Class, bool Locked, bool Group) ClassOf(long integrationId, string name, CliEntry entry, string path)
     {
-        var node = _store.Commands(integrationId).FirstOrDefault(n => n.Path == path);
+        var node = Rows(integrationId, name).FirstOrDefault(n => n.Path == path);
         var builtin = CliCatalog.BuiltinRows(name).FirstOrDefault(b => b.Path == path);
         var cls = node is not null ? new Classification(node.Class, node.Source, node.Reason)
             : builtin.Path is not null ? BuiltinClass(builtin.Class)
@@ -544,6 +544,26 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
         if (summary.Length > 200) summary = summary[..200];
         var floor = CliRules.Decide([tool], null, [], []) is { Decision: Decisions.Deny, Rule.Layer: "floor" };
         return (cls, summary, cls.Class == CommandClass.Credential || floor);
+    }
+
+    /// <summary>
+    /// A known CLI's stored rows with the classes its built-in rules give them now: a class the classifier gave (from a floor,
+    /// the preset, the verb or nothing) is worked out again, so a floor or preset row the app changed since the last walk applies
+    /// without walking again (a row the old preset allowed is not shown ticked, nor refused on save, once a floor hits it). A
+    /// model's or an annotation's class stays unless a floor hits the row now. Built-in rows and other CLIs' rows are as stored.
+    /// </summary>
+    private IReadOnlyList<CommandRow> Rows(long integrationId, string name)
+    {
+        var rows = _store.Commands(integrationId);
+        if (CliCatalog.Of(name) is not { } entry) return rows;
+        return rows.Select(n =>
+        {
+            if (n.Origin == RowOrigin.Builtin) return n;
+            var now = CommandClassifier.Classify(name, entry, n.Path, n.HasChildren);
+            var fromRules = n.Source is ClassSource.Floor or ClassSource.Preset or ClassSource.Verb or ClassSource.None;
+            return (fromRules || now.Source == ClassSource.Floor) && (now.Class, now.Source, now.Reason) != (n.Class, n.Source, n.Reason)
+                ? n with { Class = now.Class, Source = now.Source, Reason = now.Reason } : n;
+        }).ToList();
     }
 
     /// <summary>The built-in rows of a CLI (gh: pr_open, pr_status), added if missing; a saved choice on them is never touched.</summary>
