@@ -340,6 +340,7 @@ export const CORE_METHODS = {
   'teams.setEnv': m<Loose, any>(),
   'teams.setHireList': m<Loose, any>(),
   'teams.setRepo': m<Loose, any>(),
+  'teams.setRepoPullRequests': m<Loose, any>(),
   'teams.syncToBase': m<Loose, TeamSyncState>(),
   'teams.unarchive': m<{ teamId: number }, any>(),
 
