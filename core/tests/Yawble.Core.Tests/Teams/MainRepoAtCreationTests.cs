@@ -245,20 +245,37 @@ public sealed class MainRepoAtCreationTests : IAsyncLifetime
     [Fact]
     public async Task ATeamWithNoRepository_GetsNoRow_UntilItsFirstRunMakesTheManagedOne()
     {
-        var teamId = await CreateTeamAsync("web");
+        var p = new JsonObject { ["name"] = "web", ["managerCli"] = "claude", ["members"] = new JsonArray(), ["noRepo"] = true };
+        var teamId = (await Route("teams.create", p, Ct))!["teamId"]!.GetValue<long>();
         Assert.Null(_repos.RepoOf(teamId));
         var made = await _repos.EnsureTeamRepoAsync(teamId, "web", Ct);
         Assert.True(made.Managed);
         Assert.Equal(_repos.DefaultRepoPath("web"), made.Path);
     }
 
+    /// <summary>
+    /// teams.create refuses a picked folder that is neither a repository nor empty (NewTeamReposTests) and makes an empty
+    /// one a repository, so an empty main folder's row is recorded at creation. backlog.dispatchNew (and the Concierge's
+    /// backlog_dispatch with new_team) hands its folder to the bus unchecked: a folder that is not a repository still
+    /// makes the team, gets no row, and the first run says why.
+    /// </summary>
     [Fact]
-    public async Task APickedFolderThatIsNotARepository_StillMakesTheTeam_AndTheFirstRunSaysWhy()
+    public async Task AnEmptyPickedFolderGetsItsRow_AFolderThatIsNotARepositoryStillMakesTheTeam_AndTheFirstRunSaysWhy()
     {
+        var empty = Directory.CreateDirectory(Path.Combine(_root, "empty")).FullName;
+        var withRow = await CreateTeamAsync("web", repoPath: empty);
+        Assert.True(Directory.Exists(Path.Combine(empty, ".git")));
+        var row = _repos.RepoOf(withRow);
+        Assert.NotNull(row);
+        Assert.Equal(empty, row!.Path);
+        Assert.False(row.Managed);
+        Assert.Equal("main", row.BaseBranch);
+
         var plain = Directory.CreateDirectory(Path.Combine(_root, "plain")).FullName;
-        var teamId = await CreateTeamAsync("web", repoPath: plain);
+        File.WriteAllText(Path.Combine(plain, "notes.txt"), "not a repository");
+        var teamId = await _bus.CreateTeamAsync("api", "Manager", "claude", plain, Ct);
         Assert.Null(_repos.RepoOf(teamId));
-        var e = await Assert.ThrowsAsync<ArgumentException>(() => _repos.EnsureTeamRepoAsync(teamId, "web", Ct));
+        var e = await Assert.ThrowsAsync<ArgumentException>(() => _repos.EnsureTeamRepoAsync(teamId, "api", Ct));
         Assert.Contains("is not a git repository", e.Message);
     }
 
