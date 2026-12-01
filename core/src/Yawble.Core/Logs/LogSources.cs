@@ -290,8 +290,28 @@ public static class LogSources
                 new("text", "Text", "t.text"),
             ],
             "c.team = @team", "c.team = @team AND t.source = @name",
-            null, "each card's history on the board is built from it"),
+            // Only a card in Done loses old lines; a card on the board keeps all of its history. A card whose timeline is still to
+            // be filled in from its lines (TimelineRebuild) keeps them. A card cleared from Done whose newest line is older than
+            // the cutoff goes whole: its lines and its timeline with it.
+            new("board_trail", "at", 365,
+                "the history of cards in Done before the cutoff: who moved them, the comments and what the team said. A card cleared from Done with nothing newer goes from the board's data, with its time accounting, so its deliverable's time and its backlog item's card count leave it out. A card on the board keeps all of its history. Backlog items archived before the cutoff are deleted, with the record of their dispatches.",
+                Where: "card_id IN (SELECT id FROM board_cards WHERE lane = 'done' AND timeline_rebuild = 0)",
+                Also:
+                [
+                    new("board_timeline", "(SELECT c.updated_at FROM board_cards c WHERE c.id = board_timeline.card_id)", null, "",
+                        Where: $"card_id IN (SELECT id FROM board_cards WHERE {ClearedCardGoes})"),
+                    new("board_cards", "updated_at", null, "", Where: ClearedCardGoes),
+                    // The backlog's archive: an item archived before the cutoff goes with the record of its dispatches.
+                    new("backlog_items", "archived_at", null, "", Where: "archived_at IS NOT NULL"),
+                ])),
     ];
+
+    /// <summary>
+    /// A board card that pruning deletes (with its trail and timeline): cleared from Done (0037), cleared before the cutoff,
+    /// and with no trail line from the cutoff on. Its time column is updated_at, so it also has not changed since.
+    /// </summary>
+    private const string ClearedCardGoes =
+        "lane = 'done' AND cleared_at IS NOT NULL AND cleared_at < @cutoff AND NOT EXISTS (SELECT 1 FROM board_trail t WHERE t.card_id = board_cards.id AND t.at >= @cutoff)";
 
     /// <summary>The prune time of an ask: when it was answered, or when it was raised if no answer time was kept.</summary>
     private const string AnsweredAt = "COALESCE(decided_at, at)";

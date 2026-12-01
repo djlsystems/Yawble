@@ -60,7 +60,7 @@ public sealed class HistoryRetentionTests : IDisposable
     [Fact]
     public void EachOfTheThreeLogs_IsPrunable_WithAYearByDefault_AndTheSameSetting()
     {
-        foreach (var id in new[] { "changes" })
+        foreach (var id in new[] { "changes", "board" })
         {
             var source = LogSources.Find(id)!;
             Assert.NotNull(source.Prune);
@@ -73,8 +73,8 @@ public sealed class HistoryRetentionTests : IDisposable
             _logs.SetRetention(id, 0);
             Assert.Equal(0, _logs.RetentionDays(id));
         }
-        var listed = _logs.Sources().Select(s => s!.AsObject()).Where(s => s["id"]!.GetValue<string>() is "changes").ToList();
-        Assert.Single(listed);
+        var listed = _logs.Sources().Select(s => s!.AsObject()).Where(s => s["id"]!.GetValue<string>() is "changes" or "board").ToList();
+        Assert.Equal(2, listed.Count);
         Assert.All(listed, s => Assert.True(s["prunable"]!.GetValue<bool>()));
         Assert.All(listed, s => Assert.Equal(0, s["retentionDays"]!.GetValue<int>()));
     }
@@ -159,5 +159,129 @@ public sealed class HistoryRetentionTests : IDisposable
         Assert.Equal(Ago(500), preview.Newest);
         Assert.Equal(3, Count("SELECT count(*) FROM agent_changes")); // a preview deletes nothing
         Assert.Equal(2, _logs.Prune("changes", _logs.CutoffFor(365)));
+    }
+
+    // ------------------------------------------------------------------ board history
+
+    private long Card(string lane, double updatedDaysAgo, double? clearedDaysAgo = null, int rebuild = 0, long? deliverable = null)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO board_cards (team, member, title, status, lane, deliverable, created_at, updated_at, cleared_at, timeline_rebuild)
+            VALUES ('web', 'Ada', 'a card', @st, @lane, @d, @u, @u, @cl, @r) RETURNING id;
+            """;
+        cmd.Parameters.AddWithValue("@st", lane == "done" ? "done" : "running");
+        cmd.Parameters.AddWithValue("@lane", lane);
+        cmd.Parameters.AddWithValue("@d", (object?)deliverable ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@u", Ago(updatedDaysAgo));
+        cmd.Parameters.AddWithValue("@cl", clearedDaysAgo is { } d ? Ago(d) : DBNull.Value);
+        cmd.Parameters.AddWithValue("@r", rebuild);
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+
+    private void Line(long card, double daysAgo) =>
+        Exec("INSERT INTO board_trail (card_id, at, source, kind, text) VALUES (@c, @a, 'Ada', 'comment', 'a line');", ("@c", card), ("@a", Ago(daysAgo)));
+
+    private void TimelineLine(long card, double daysAgo) =>
+        Exec("INSERT INTO board_timeline (card_id, member, kind, at, marker) VALUES (@c, 'Ada', 'marker', @a, 'handback');", ("@c", card), ("@a", Ago(daysAgo)));
+
+    private long Lines(long card) => Count($"SELECT count(*) FROM board_trail WHERE card_id = {card}");
+
+    [Fact]
+    public void BoardHistory_ACardInDoneLosesLinesOlderThanAYear_AnActiveCardLosesNothing()
+    {
+        var done = Card("done", 10);
+        Line(done, 500);
+        Line(done, 400);
+        Line(done, 10);
+        var active = Card("in-progress", 10);
+        Line(active, 700);
+        Line(active, 5);
+        var rebuilding = Card("done", 600, rebuild: 1); // its timeline is still to be built from its lines
+        Line(rebuilding, 600);
+
+        var swept = _logs.Sweep();
+
+        Assert.Equal(2, swept["board"]);
+        Assert.Equal(1, Lines(done));
+        Assert.Equal(2, Lines(active));
+        Assert.Equal(1, Lines(rebuilding));
+        Assert.Equal(3, Count("SELECT count(*) FROM board_cards"));
+    }
+
+    [Fact]
+    public void BoardHistory_ACardClearedFromDoneWithNothingNewer_GoesWhole_ActiveAndNewerOnesStay()
+    {
+        var old = Card("done", 500, clearedDaysAgo: 450);
+        Line(old, 500);
+        TimelineLine(old, 500);
+        var commentedSince = Card("done", 500, clearedDaysAgo: 450);
+        Line(commentedSince, 500);
+        Line(commentedSince, 20);
+        var clearedLately = Card("done", 500, clearedDaysAgo: 20);
+        Line(clearedLately, 500);
+        var active = Card("todo", 800);
+        Line(active, 800);
+        TimelineLine(active, 800);
+
+        _logs.Sweep();
+
+        Assert.Equal(0, Count($"SELECT count(*) FROM board_cards WHERE id = {old}"));
+        Assert.Equal(0, Lines(old));
+        Assert.Equal(0, Count($"SELECT count(*) FROM board_timeline WHERE card_id = {old}"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM board_cards WHERE id = {commentedSince}"));
+        Assert.Equal(1, Lines(commentedSince));
+        Assert.Equal(1, Count($"SELECT count(*) FROM board_cards WHERE id = {clearedLately}"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM board_cards WHERE id = {active}"));
+        Assert.Equal(1, Lines(active));
+        Assert.Equal(1, Count($"SELECT count(*) FROM board_timeline WHERE card_id = {active}"));
+    }
+
+    private long Item(double? archivedDaysAgo)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO backlog_items (title, position, archived_at, created_at, updated_at) VALUES ('an item', 1, @ar, @t, @t) RETURNING id;";
+        cmd.Parameters.AddWithValue("@ar", archivedDaysAgo is { } d ? Ago(d) : DBNull.Value);
+        cmd.Parameters.AddWithValue("@t", Ago(900));
+        var id = Convert.ToInt64(cmd.ExecuteScalar());
+        Exec("INSERT INTO backlog_dispatches (item_id, team, deliverable, dispatched_at) VALUES (@i, 'web', 1, @t);", ("@i", id), ("@t", Ago(900)));
+        return id;
+    }
+
+    [Fact]
+    public void BoardHistory_AnItemArchivedOverAYearAgoGoes_WithItsDispatches_TheListAndNewerArchiveStay()
+    {
+        var archivedLongAgo = Item(400);
+        var archivedLately = Item(10);
+        var inTheList = Item(null);
+
+        _logs.Sweep();
+
+        Assert.Equal(0, Count($"SELECT count(*) FROM backlog_items WHERE id = {archivedLongAgo}"));
+        Assert.Equal(0, Count($"SELECT count(*) FROM backlog_dispatches WHERE item_id = {archivedLongAgo}"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM backlog_items WHERE id = {archivedLately}"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM backlog_items WHERE id = {inTheList}"));
+        Assert.Equal(2, Count("SELECT count(*) FROM backlog_dispatches"));
+    }
+
+    [Fact]
+    public void BoardHistory_FollowsAChangedSetting_AndZeroKeepsItForever()
+    {
+        var done = Card("done", 10);
+        Line(done, 100);
+        Line(done, 10);
+
+        _logs.SetRetention("board", 0);
+        Assert.False(_logs.Sweep().ContainsKey("board"));
+        Assert.Equal(2, Lines(done));
+
+        Assert.Equal(0, _logs.Sweep().GetValueOrDefault("board"));
+        _logs.SetRetention("board", 30);
+        Assert.Equal(1, _logs.Sweep()["board"]);
+        Assert.Equal(1, Lines(done));
     }
 }
