@@ -65,8 +65,20 @@ public sealed class CompanionHost : IAsyncDisposable
     /// <paramref name="home"/>. Any failure to secure the home, open the endpoint or write the file is caught: the result
     /// then has no endpoint and says why.
     /// </summary>
-    public static CompanionHost Start(string home, string runtimeDir, CompanionService service, string? binaryPath, Action<string>? log)
+    /// <remarks>
+    /// A control.json that names another core still running is left alone and this core's companion stays off: the
+    /// person's app keeps its companion when a second core starts with the same home (a release's smoke check, a test
+    /// launch). <paramref name="alive"/> says whether a process id is running (the real check when null; tests fake it).
+    /// </remarks>
+    public static CompanionHost Start(string home, string runtimeDir, CompanionService service, string? binaryPath, Action<string>? log,
+        Func<int, bool>? alive = null)
     {
+        if (ControlDiscovery.Read(home) is { } other && other.Pid != Environment.ProcessId && (alive ?? IsRunning)(other.Pid))
+        {
+            var reason = $"yawble-companion is off for this core: another Yawble core (pid {other.Pid}, started {other.StartedAt:u}) has this computer's companion";
+            log?.Invoke($"companion: {reason}");
+            return new CompanionHost(home, binaryPath, null, reason, null);
+        }
         CompanionServer? server = null;
         string? created = null;
         try
@@ -87,6 +99,17 @@ public sealed class CompanionHost : IAsyncDisposable
             log?.Invoke($"companion: {problem}");
             return new CompanionHost(home, binaryPath, null, problem, null);
         }
+    }
+
+    /// <summary>Whether a process with this id is running on this computer.</summary>
+    private static bool IsRunning(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
     /// <summary>The companion turned off for this launch (--no-control).</summary>
