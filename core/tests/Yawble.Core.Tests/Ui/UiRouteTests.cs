@@ -126,6 +126,7 @@ public class UiRouteTests
         teams.setEnv: change
         teams.setHireList: change
         teams.setRepo: change
+        teams.setRepoPullRequests: change
         teams.syncToBase: read, change with on
         teams.unarchive: change
         terminal.attach: read

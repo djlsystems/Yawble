@@ -106,7 +106,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                 "needs_decision" => Sent(await run.NeedsDecisionAsync(
                     DecisionAsk.Parse(a.OptText("question", trim: false), a.OptText("summary", trim: false), args["options"], a.OptText("details", trim: false),
                         OptionalLong(a, "card"), a.OptText("kind", trim: false), a.OptText("reason", trim: false)), ct)),
-                "deliverable_complete" => Sent(await run.DeliverableCompleteAsync(a.Text("delivered", trim: false), ct)) + DeclaredNext,
+                "deliverable_complete" => Sent(await run.DeliverableCompleteAsync(a.Text("delivered", trim: false), ct)) + DeclaredNextFor(run.Engine, run.Member.TeamId),
                 "status" => await StatusTextAsync(ct),
                 "hiring" => HiringText(await run.HiringOfferAsync(ct)),
                 "hire" => Hired(await run.HireAsync(a.OptText("name", trim: false), a.OptText("cli", trim: false), a.OptText("job", trim: false), a.OptText("role", trim: false), ct)),
@@ -162,6 +162,13 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
     /// <summary>What deliverable_complete's answer adds: what the app does after the run (Teams.TeamRepoRunner), so nobody promises more.</summary>
     internal const string DeclaredNext = ". After this run ends the app pushes the team branch and tries to open its pull request into the base; " +
         "the Concierge's Update reports its address or why none was opened. End your turn.";
+
+    /// <summary><see cref="DeclaredNext"/> for this team: other words when a writable repository of it is set to Pull requests: never.</summary>
+    internal static string DeclaredNextFor(Bus.BusEngine engine, long teamId)
+    {
+        var (auto, never) = engine.PullRequestModesOf(teamId);
+        return Teams.RepoPullRequests.DeclaredNext(DeclaredNext, auto, never);
+    }
 
     private static string Woken(DateTimeOffset due) =>
         $"ok: you will be woken at {due:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";

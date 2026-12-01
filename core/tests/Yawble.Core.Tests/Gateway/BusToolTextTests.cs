@@ -59,6 +59,7 @@ public class BusToolTextTests
         Assert.Contains("tries to open its pull request into the base", wc["description"]!.GetValue<string>());
         Assert.Contains("never promise that a pull request opens after the push", wc["description"]!.GetValue<string>());
         Assert.Contains("tries to open its pull request into the base; the Concierge's Update reports its address or why none was opened", McpBusServer.DeclaredNext);
+        Assert.Equal(McpBusServer.DeclaredNext, Yawble.Core.Teams.RepoPullRequests.DeclaredNext(McpBusServer.DeclaredNext, ["the main repository"], []));
 
         var asm = typeof(McpBusServer).Assembly;
         foreach (var resource in new[] { "Yawble.Core.Roles.manager.md", "Yawble.Core.Skills.wrap-up.md" })
@@ -67,6 +68,8 @@ public class BusToolTextTests
             var text = reader.ReadToEnd().ReplaceLineEndings(" ").Replace("  ", " ");
             Assert.Contains("tries to open", text);
             Assert.Contains("Concierge's Update", text);
+            Assert.Contains("set to Pull requests: never", text);
+            Assert.Contains("the Update says where the work landed", text);
             Assert.DoesNotContain("review a pull request on origin", text);
         }
     }

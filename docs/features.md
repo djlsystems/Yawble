@@ -67,7 +67,8 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   - **Reset** clears, per member, waiting instructions, the home folder (the CLI's own history), the clone, and the
     team's documents, as you choose.
   - **Repositories** shows each repository's detected provider, with a provider override and an optional link pattern
-    (see [Repositories and git](#repositories-and-git)).
+    (see [Repositories and git](#repositories-and-git)), and for the main and each writable repository whether the app
+    opens pull requests after a finished deliverable.
   - **Environment** holds team environment variables; the next runs get them. Every agent on the team can read
     them, so use test accounts and local addresses, never a production key. The values are stored encrypted; the key
     is in this computer's credential store, not in the database. If the app's data is moved or restored to another
@@ -879,6 +880,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   chosen) a pattern replaces only the kinds it covers and the other kinds keep the provider's own links: with a GitHub
   origin and a commit-only pattern, a pull request still links to GitHub's `/pull/<n>`. **As detected** and a blank
   pattern go back to detection.
+- **Team settings > Repositories > Pull requests** (the main repository and each writable one, saved as soon as you
+  change it): **Open automatically after a finished deliverable** (the default) or **Never (the team merges into
+  the base branch directly)**, with the repository's base branch named, for a team whose Manager merges the team branch into the base and pushes it.
 - **Open on GitHub** (or GitLab, Bitbucket, Azure DevOps, Gitea; **Open in the browser** for a link pattern): the Git
   dialog links the base and team branches, the member branches, their commits (the short commit is the link), the
   conflicting files at the team branch's commit, and **Compare with** the base. A link shows only when the provider

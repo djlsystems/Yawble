@@ -1181,6 +1181,24 @@ public class CompanionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task PrOpenPlan_SaysWhenTheRepositoryIsSetToNever_AndIsUnchangedOnAuto()
+    {
+        var repos = new TeamRepos(Path.Combine(_root, "app"), _db.ConnectionString);
+        var rig = await MakeRigAsync(repos: repos);
+        var cc = rig.Client("cc", CompanionLevel.Destructive);
+        var args = () => new JsonObject { ["team"] = "alpha", ["branch"] = "members/ines", ["title"] = "Add x", ["body"] = "Why" };
+
+        var auto = await rig.Service.CallAsync(cc, "git_pr_open", args(), Ct);
+        Assert.Contains("Open a pull request for branch members/ines of alpha (main repository) into the base branch, titled \"Add x\".\nIts description, in full:\nWhy", auto.Text);
+        Assert.DoesNotContain("Pull requests: never", auto.Text);
+
+        repos.SetPullRequestMode((await rig.Bus.TeamsAsync(Ct)).Single(t => t.Name == "alpha").Id, null, RepoPullRequests.Never);
+        var never = await rig.Service.CallAsync(cc, "git_pr_open", args(), Ct);
+        Assert.NotNull(never.RequestId); // still asked for: the person may open one by hand
+        Assert.Contains("titled \"Add x\". This repository is set to Pull requests: never.\nIts description, in full:\nWhy", never.Text);
+    }
+
+    [Fact]
     public void NoDestructiveToolDefinitionMentionsATokenOrConfirm()
     {
         foreach (var def in CompanionTools.Definitions(CompanionLevel.Destructive))
