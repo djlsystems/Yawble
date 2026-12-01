@@ -559,4 +559,49 @@ public sealed class HistoryRetentionTests : IDisposable
         Assert.Equal(preview.Count, _logs.Prune("messages", cutoff));
         Assert.Equal(3, Count("SELECT count(*) FROM messages"));
     }
+
+    // ------------------------------------------------------------------ folder requests (Approvals)
+
+    private long FolderAsk(string state, double askedDaysAgo, double? decidedDaysAgo)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO folder_asks (at, team_id, member_id, member, asked_by, path, access, reason, state, decided_by, decided_at)
+            VALUES (@a, 1, 11, 'web/Ada', 'web/Ada', @p, 'read', 'read the specs', @s, @by, @d) RETURNING id;
+            """;
+        cmd.Parameters.AddWithValue("@a", Ago(askedDaysAgo));
+        cmd.Parameters.AddWithValue("@p", "C:/specs/" + Guid.NewGuid().ToString("N"));
+        cmd.Parameters.AddWithValue("@s", state);
+        cmd.Parameters.AddWithValue("@by", state == "pending" ? DBNull.Value : "pat");
+        cmd.Parameters.AddWithValue("@d", decidedDaysAgo is { } d ? Ago(d) : DBNull.Value);
+        var id = Convert.ToInt64(cmd.ExecuteScalar());
+        Exec("INSERT INTO folder_ask_events (ask_id, at, kind) VALUES (@i, @a, 'asked');", ("@i", id), ("@a", Ago(askedDaysAgo)));
+        return id;
+    }
+
+    [Fact]
+    public void FolderRequests_AnsweredOnesGoWithTheApprovalsCutoff_AWaitingOneNever()
+    {
+        var answeredLongAgo = FolderAsk("approved", 500, 400);
+        var answeredLately = FolderAsk("denied", 500, 10);
+        var waiting = FolderAsk("pending", 900, null);
+        Assert.Equal(3, Count("SELECT count(*) FROM folder_asks"));
+        Assert.Equal(3, _logs.Query(new LogQuery("approvals"))["total"]!.GetValue<long>()); // the Approvals log shows them
+
+        _logs.Sweep();
+
+        Assert.Equal(0, Count($"SELECT count(*) FROM folder_asks WHERE id = {answeredLongAgo}"));
+        Assert.Equal(0, Count($"SELECT count(*) FROM folder_ask_events WHERE ask_id = {answeredLongAgo}"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM folder_asks WHERE id = {answeredLately}"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM folder_asks WHERE id = {waiting}"));
+
+        _logs.SetRetention("approvals", 0);
+        Assert.Equal(0, _logs.Prune("approvals", "0000"));
+        _logs.Sweep();
+        Assert.Equal(2, Count("SELECT count(*) FROM folder_asks"));
+        Assert.Equal(2, _logs.Prune("approvals", "9999-12-31")); // the answered one and its event; the waiting one stays
+        Assert.Equal(waiting, Count("SELECT id FROM folder_asks"));
+    }
 }

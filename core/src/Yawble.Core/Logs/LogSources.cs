@@ -143,7 +143,7 @@ public static class LogSources
             new("integration_calls", "at", 365, "the record of which tool calls agents made and which rule allowed or refused each.")),
 
         new("approvals", "Approvals", "Accountability",
-            "Tool calls that asked first, and hosts agents were refused (network): what was asked, why, and who approved or declined it, and for whom a host was allowed.",
+            "Tool calls that asked first, hosts agents were refused (network), and folders agents asked for: what was asked, why, and who approved or declined it, and for whom a host was allowed.",
             ApprovalsFrom, "t.rid", "t.at",
             [
                 new("at", "Asked", "t.at", "time"),
@@ -160,13 +160,17 @@ public static class LogSources
             // pruned the moment the person answers it (for a denied network ask that would lift the 24-hour DenyQuiet).
             // A network denial and a host tool Not now are also kept while their 24-hour quiet lasts (@quietSince), whatever
             // the cutoff: pruning them all would let the agent ask again at once. A tool ask's events go with it, first.
-            new("integration_asks", AnsweredAt, 365, "who approved or declined those requests, who allowed or denied which host, and which developer tools agents asked for and what the person did. Requests still waiting for an answer, a tool still installing, and a host denial or a tool's Not now from the last 24 hours are never pruned.", Where: "state <> 'pending'",
+            new("integration_asks", AnsweredAt, 365, "who approved or declined those requests, who allowed or denied which host, which developer tools and folders agents asked for and what the person did. Requests still waiting for an answer, a tool still installing, and a host denial or a tool's Not now from the last 24 hours are never pruned.", Where: "state <> 'pending'",
                 Also:
                 [
                     new("network_asks", AnsweredAt, null, "", Where: "state <> 'pending' AND NOT (state = 'denied' AND " + AnsweredAt + " >= @quietSince)"),
                     new("tool_ask_events", "(SELECT COALESCE(q.decided_at, q.at) FROM tool_asks q WHERE q.id = tool_ask_events.ask_id)", null, "",
                         Where: $"ask_id IN (SELECT id FROM tool_asks WHERE {ToolAskGoes})"),
                     new("tool_asks", AnsweredAt, null, "", Where: ToolAskGoes),
+                    // A folder request waiting for an answer stays; an answered one goes by when it was answered, its events first.
+                    new("folder_ask_events", "(SELECT COALESCE(q.decided_at, q.at) FROM folder_asks q WHERE q.id = folder_ask_events.ask_id)", null, "",
+                        Where: "ask_id IN (SELECT id FROM folder_asks WHERE state <> 'pending')"),
+                    new("folder_asks", AnsweredAt, null, "", Where: "state <> 'pending'"),
                 ])),
 
         new("usage", "Model usage", "Usage",
@@ -421,8 +425,10 @@ public static class LogSources
     public static LogSource? Find(string id) => All.FirstOrDefault(s => s.Id == id);
 
     /// <summary>
-    /// The Approvals log: the asked tool calls (integration_asks) and the network asks (network_asks, 0039: the host, the
-    /// agent's reason or what was refused, how often; allowed for whom - agent, team or everywhere - or denied, by whom and how).
+    /// The Approvals log: the asked tool calls (integration_asks), the network asks (network_asks, 0039: the host, the
+    /// agent's reason or what was refused, how often; allowed for whom - agent, team or everywhere - or denied, by whom and how),
+    /// the host tool asks' events (tool_ask_events) and the folder asks (folder_asks, 0053: the access and folder asked for, why,
+    /// and the answer).
     /// </summary>
     private const string ApprovalsFrom = """
         (
@@ -440,6 +446,11 @@ public static class LogSources
                  NULLIF(trim(COALESCE(e.by_user, '') || COALESCE(' via ' || e.via, '')), ''),
                  CASE WHEN e.kind IN ('asked', 'asked again') THEN NULL ELSE e.at END
             FROM tool_ask_events e JOIN tool_asks ta ON ta.id = e.ask_id
+          UNION ALL
+          SELECT 'f' || f.id, f.at, f.team_id, f.member, 'folder', f.access || ' ' || f.path || ': ' || f.reason,
+                 CASE WHEN f.state = 'approved' THEN 'approved ' || COALESCE(f.granted_access, '') ELSE f.state END,
+                 NULLIF(trim(COALESCE(f.decided_by, '') || COALESCE(' via ' || f.decided_via, '')), ''), f.decided_at
+            FROM folder_asks f
         ) t LEFT JOIN teams tm ON tm.id = t.team_id
         """;
 
