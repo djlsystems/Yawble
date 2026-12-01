@@ -186,8 +186,12 @@ runs `scripts/release-platform.mjs` for it, started by a script instead of a per
 What it does: it picks the newest published release named `v<yyyy.mm.dd.N>`, stops with "nothing to do" when the
 release already has the platform's files and refuses when it has only some of them. Otherwise it builds at that tag in
 its own clone (`~/yawble-release/<platform>-build`, never your checkout), after checking the tag is on `origin/main`,
-checks every file against its checksum list, uploads with `gh release upload` (never `--clobber`) and checks the
-release lists each file at its size. Its last line is `RESULT: ...`. One run at a time per platform.
+checks every file against its checksum list, and starts the built app as a person would get it (Linux: unpacked from
+the tarball; macOS: the signed `Yawble.app`): `packaging/smoke-installed.mjs` must see its window with the bundled
+core, and `ELECTRON_RUN_AS_NODE=1` must not make it act as Node. Only then does it upload, with `gh release upload`
+(never `--clobber`), and check the release lists each file at its size. Its last line is `RESULT: ...`. One run at a
+time per platform. Its programs get the `node` that runs it and `~/.dotnet` first on PATH (a host task's own PATH is
+small), so the build uses the same Node and .NET SDK as a build by hand.
 
 The computer needs, once:
 - `gh auth login` done for the account that may upload to the repository's releases; Node.js 22, .NET and git.
@@ -195,6 +199,11 @@ The computer needs, once:
   notarization in `~/.config/yawble-release/notary.json`: `{ "key": "<path of AuthKey_XXXX.p8>", "keyId": "<Key ID>",
   "issuer": "<Issuer ID>" }`, the `.p8` readable only by you. The key needs no keychain, so notarization works with the
   screen locked. (`{ "profile": "<notarytool keychain profile>" }` works too, while the screen is unlocked.)
+- macOS: `codesign` may use the Developer ID key without asking. Each run first signs a scratch file with a one-minute
+  limit, so a keychain prompt fails the run at once instead of hanging the build: answer it once at the Mac with
+  **Always Allow**.
+- Linux: `xvfb-run` (`sudo dnf install xorg-x11-server-Xvfb`) for the smoke check, since a host task has no display;
+  without it, and without a display, nothing is uploaded.
 - Linux: the Linux release key in `~/.config/yawble-release/linux-signing.pem`. The script signs `SHA256SUMS-linux` with
   it and checks the signature against the key the app pins before it uploads anything.
 

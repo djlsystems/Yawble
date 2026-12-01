@@ -17,8 +17,13 @@
 //      Linux: node packaging/build.mjs --rid linux-x64, then SHA256SUMS-linux signed with the Linux release key
 //      (~/.config/yawble-release/linux-signing.pem) and the signature checked against the key the app pins
 //      (core/src/Yawble.Core/Updates/ReleaseSignature.cs) before anything is uploaded;
-//   5. checks every file against its checksum list, uploads with gh release upload (never --clobber), and checks the
-//      release then lists each file at its size.
+//   5. checks every file against its checksum list, then starts the built app the way a person would get it (Linux:
+//      unpacked from the tarball; macOS: the signed Yawble.app): packaging/smoke-installed.mjs must see its window
+//      with the bundled core (a display is needed: on Linux without one it runs under xvfb-run, and with neither it
+//      stops before uploading), and ELECTRON_RUN_AS_NODE=1 must not make it act as Node;
+//   6. uploads with gh release upload (never --clobber), and checks the release then lists each file at its size.
+// macOS also signs a scratch file first, with a time limit, so a keychain prompt for the Developer ID key fails the run
+// at once instead of hanging the build (answer it with Always Allow once, at the Mac).
 // One run at a time per platform (a lock in ~/.config/yawble-release). Nothing prompts: gh must already be signed in.
 // The last line is "RESULT: ..." (the release watcher shows it). Exit 0: uploaded, or nothing to do. Else it failed.
 import { spawnSync } from 'node:child_process';
@@ -121,12 +126,19 @@ export function pinnedKeysFrom(csText) {
   return [...block[1].matchAll(/"([A-Za-z0-9+/=]{60,})"/g)].map((m) => m[1]);
 }
 
-/** Directories the programs this needs are usually in, added after PATH (a host task gets a small PATH). */
-export function extraPath(home, platform) {
-  const dirs = platform === 'darwin'
-    ? ['/opt/homebrew/bin', '/usr/local/bin', '/usr/local/share/dotnet', path.join(home, '.dotnet')]
-    : ['/usr/local/bin', '/usr/bin', path.join(home, '.dotnet'), path.join(home, '.local', 'bin')];
-  return dirs;
+/**
+ * The PATH the build's programs get (a host task gets a small one): first the folder of the node running this, so npm
+ * and build.mjs use the same Node, and the person's own .NET in ~/.dotnet (the SDK releases are built with, ahead of a
+ * system one); then the given PATH; then the usual places.
+ */
+export function buildPath(givenPath, home, platform, nodeDir, delimiter = path.delimiter) {
+  const join = platform === 'win32' ? path.win32.join : path.posix.join;
+  const front = [nodeDir, join(home, '.dotnet')];
+  const back = platform === 'darwin'
+    ? ['/opt/homebrew/bin', '/usr/local/bin', '/usr/local/share/dotnet']
+    : ['/usr/local/bin', '/usr/bin', join(home, '.local', 'bin')];
+  const seen = new Set();
+  return [...front, ...(givenPath ?? '').split(delimiter), ...back].filter((d) => d && !seen.has(d) && seen.add(d)).join(delimiter);
 }
 
 function parseArgs(argv) {
@@ -148,12 +160,13 @@ function parseArgs(argv) {
  * The run. `cmd(program, args, { cwd, env, capture })` runs a program and returns { status, stdout }: the real one
  * spawns it; tests give a fake. `home` is where ~/.config/yawble-release and the default build folder are.
  */
-export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log } = {}) {
+export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync } = {}) {
   const o = parseArgs(argv);
   const p = Platforms[o.platform];
   if (platform !== p.os) throw new Error(`the ${o.platform} files are built on ${p.os}; this is ${platform}`);
   const config = path.join(home, '.config', 'yawble-release');
-  const childEnv = { ...env, PATH: [env.PATH ?? '', ...extraPath(home, platform)].filter(Boolean).join(path.delimiter) };
+  const childEnv = { ...env, PATH: buildPath(env.PATH, home, platform, nodeDir) };
+  if (exists(path.join(home, '.dotnet', 'dotnet'))) childEnv.DOTNET_ROOT = path.join(home, '.dotnet');
   for (const k of Object.keys(childEnv)) if (/^YAWBLE_BUILD_/.test(k)) delete childEnv[k]; // the version comes from the tag
   const gh = (args, opts = {}) => {
     const r = cmd('gh', args, { env: childEnv, capture: true, ...opts });
@@ -192,6 +205,17 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     const file = path.join(config, 'linux-signing.pem');
     if (!existsSync(file)) throw new Error(`no ${file}: the Linux release key signs SHA256SUMS-linux`);
     linuxKey = readFileSync(file, 'utf8');
+  }
+
+  // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
+  if (o.platform === 'mac') {
+    const scratch = path.join(os.tmpdir(), `yawble-sign-check-${process.pid}`);
+    writeFileSync(scratch, '#!/bin/sh\nexit 0\n');
+    try {
+      const r = cmd('codesign', ['--force', '--sign', 'Developer ID Application', '--timestamp=none', scratch], { env: childEnv, capture: true, timeoutMs: 60_000 });
+      if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac, run this once and answer Always Allow');
+      if (r.status !== 0) throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-300)}`);
+    } finally { rmSync(scratch, { force: true }); }
   }
 
   // One run at a time per platform.
@@ -241,7 +265,10 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     const problems = checkSums(readFileSync(path.join(out, p.sums), 'utf8'), out);
     if (problems.length) throw new Error(`${p.sums} does not match the files: ${problems.join('; ')}`);
 
-    // 5. Upload, once more only if nothing of this platform arrived meanwhile, and check what the release lists.
+    // 5. The built app starts as a person would get it, and does not act as Node.
+    smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log });
+
+    // 6. Upload, once more only if nothing of this platform arrived meanwhile, and check what the release lists.
     const now = assetState(o.platform, target.version, assetsOf().map((a) => a.name));
     if (now.state !== 'none') return result(log, now.state === 'done' ? 0 : 3, `${target.tag} got ${o.platform} files while this built (${now.present.join(', ')}): nothing uploaded`);
     gh(['release', 'upload', target.tag, ...files, '--repo', Repo], { capture: false });
@@ -254,15 +281,72 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
   }
 }
 
+/**
+ * The built app, started: Linux from the tarball unpacked into a temp folder, macOS the signed Yawble.app. Throws (so
+ * nothing is uploaded) when a check fails or cannot run.
+ */
+function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log }) {
+  let exe;
+  let unpacked = null;
+  if (o.platform === 'linux') {
+    unpacked = path.join(os.tmpdir(), `yawble-release-smoke-${process.pid}`);
+    rmSync(unpacked, { recursive: true, force: true });
+    mkdirSync(unpacked, { recursive: true });
+    if (cmd('tar', ['-xzf', path.join(out, `yawble-${target.version}-linux-x64.tar.gz`), '-C', unpacked], { env: childEnv }).status !== 0) throw new Error('the tarball did not unpack');
+    const top = readdirSync(unpacked);
+    exe = top.length === 1 ? path.join(unpacked, top[0], 'yawble') : path.join(unpacked, 'yawble');
+  } else {
+    exe = path.join(out, 'mac-arm64', 'Yawble.app', 'Contents', 'MacOS', 'Yawble');
+  }
+  try {
+    if (!exists(exe)) throw new Error(`the built app has no executable at ${exe}`);
+    // A display: macOS has the person's session. Linux uses xvfb-run when it is there (a host task gets no DISPLAY),
+    // else a display the environment names, else the checks cannot run and nothing is uploaded.
+    let wrap = [];
+    if (platform === 'linux') {
+      if (cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 }).status === 0) wrap = ['xvfb-run', '-a'];
+      else if (!childEnv.DISPLAY && !childEnv.WAYLAND_DISPLAY) {
+        throw new Error('no display for the smoke check (install xvfb-run: sudo dnf install xorg-x11-server-Xvfb): nothing uploaded');
+      }
+    }
+    const runIt = (program, args, opts) => (wrap.length ? cmd(wrap[0], [...wrap.slice(1), program, ...args], opts) : cmd(program, args, opts));
+    log(`> smoke check: ${exe}`);
+    const smoke = runIt('node', [path.join(dir, 'packaging', 'smoke-installed.mjs'), exe], { cwd: dir, env: childEnv, timeoutMs: 300_000 });
+    if (smoke.status !== 0) throw new Error(`the smoke check failed${smoke.timedOut ? ' (timed out)' : ''} (exit ${smoke.status}): the built app did not show its window with the bundled core`);
+    // ELECTRON_RUN_AS_NODE=1 must not turn the app into Node (its RunAsNode fuse is off): it starts the app (or exits)
+    // instead of running the script, so the marker never prints. It is stopped after 20 seconds either way.
+    const marker = 'YAWBLE_RUN_AS_NODE_ACTIVE';
+    // Its own profile and data folder, as the smoke check's: never the person's (the app may start for real here).
+    const scratch = path.join(os.tmpdir(), `yawble-release-asnode-${process.pid}`);
+    mkdirSync(path.join(scratch, 'data'), { recursive: true });
+    let asNode;
+    try {
+      asNode = runIt(exe, [`--user-data-dir=${path.join(scratch, 'userdata')}`, '-e', `process.stdout.write('${marker}')`], {
+        env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1', YAWBLE_DATA_DIR: path.join(scratch, 'data') }, capture: 'all', timeoutMs: 20_000,
+      });
+    } finally { rmSync(scratch, { recursive: true, force: true }); }
+    // As Node it would print the marker, or refuse the Chromium switch ("bad option: --user-data-dir=...").
+    if ((asNode.stdout ?? '').includes(marker) || /bad option/i.test(asNode.stdout ?? '')) throw new Error('with ELECTRON_RUN_AS_NODE=1 the built app ran as Node: its RunAsNode fuse is not off; nothing uploaded');
+    log('> smoke check passed; ELECTRON_RUN_AS_NODE=1 does not make it Node');
+  } finally {
+    if (unpacked) rmSync(unpacked, { recursive: true, force: true });
+  }
+}
+
 function result(log, code, text) {
   log(`RESULT: ${text}`);
   return code;
 }
 
-function spawnCmd(program, args, { cwd, env, capture } = {}) {
-  const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', stdio: capture ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'] });
-  if (r.error) return { status: 127, stdout: String(r.error.message) };
-  return { status: r.status ?? 1, stdout: r.stdout ?? '' };
+function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
+  const r = spawnSync(program, args, {
+    cwd, env, encoding: 'utf8', stdio: capture === 'all' ? ['ignore', 'pipe', 'pipe'] : capture ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'],
+    ...(timeoutMs ? { timeout: timeoutMs, killSignal: 'SIGKILL' } : {}),
+  });
+  const timedOut = r.error?.code === 'ETIMEDOUT';
+  if (r.error && !timedOut) return { status: 127, stdout: String(r.error.message) };
+  const stdout = capture === 'all' ? `${r.stdout ?? ''}${r.stderr ?? ''}` : r.stdout ?? '';
+  return { status: timedOut ? 124 : r.status ?? 1, stdout, timedOut };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

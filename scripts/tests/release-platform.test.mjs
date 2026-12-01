@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  assetState, checkSums, compareTags, pickRelease, pinnedKeysFrom, run, signatureValid, signSums, sumsText,
+  assetState, buildPath, checkSums, compareTags, pickRelease, pinnedKeysFrom, run, signatureValid, signSums, sumsText,
 } from '../release-platform.mjs';
 
 const rel = (tagName, publishedAt, extra = {}) => ({ tagName, publishedAt, isDraft: false, isPrerelease: false, ...extra });
@@ -72,7 +72,8 @@ test('the pinned keys are read from ReleaseSignature.cs', () => {
 // ---- whole runs against fakes ----
 
 /** A fake world: a release with files, and fake gh / git / npm / node (build.mjs) that act on temp folders. */
-function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.12.01.2-x64.exe'], onMain = true, buildMakes = null } = {}) {
+function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.12.01.2-x64.exe'], onMain = true, buildMakes = null,
+  smokeOk = true, xvfb = true, asNode = 'app', codesign = 'ok' } = {}) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'rp-home-'));
   const config = path.join(home, '.config', 'yawble-release');
   mkdirSync(config, { recursive: true });
@@ -80,8 +81,27 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
   const spki = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
   const state = { assets: assets.map((name) => ({ name, size: 10 })), uploads: [], calls: [] };
   const v = '2026.12.01.2';
-  const cmd = (program, args, { cwd } = {}) => {
+  const cmd = (program, args, opts = {}) => {
+    const { cwd } = opts;
     state.calls.push([program, ...args].join(' '));
+    if (program === 'xvfb-run') {
+      if (args[0] === '--help') return { status: xvfb ? 0 : 127, stdout: '' };
+      return cmd(args[1], args.slice(2), opts); // -a, then the program under the virtual display
+    }
+    if (program === 'codesign') return codesign === 'hang' ? { status: 124, stdout: '', timedOut: true } : { status: codesign === 'ok' ? 0 : 1, stdout: 'no identity found' };
+    if (program === 'tar') {
+      const into = args[args.indexOf('-C') + 1];
+      mkdirSync(path.join(into, `yawble-${v}-linux-x64`), { recursive: true });
+      writeFileSync(path.join(into, `yawble-${v}-linux-x64`, 'yawble'), 'app');
+      return { status: 0, stdout: '' };
+    }
+    if (/[\\/](yawble|Yawble)$/.test(program)) {
+      state.asNodeEnv = opts.env;
+      if (asNode === 'node') return { status: 0, stdout: 'YAWBLE_RUN_AS_NODE_ACTIVE' };
+      if (asNode === 'bad-option') return { status: 9, stdout: `${program}: bad option: --user-data-dir=/tmp/x` };
+      return { status: 124, stdout: '', timedOut: true }; // the app started and was stopped after 20 s
+    }
+    if (program === 'node' && args[0]?.endsWith('smoke-installed.mjs')) return { status: smokeOk ? 0 : 1, stdout: '' };
     if (program === 'gh') {
       if (args[1] === 'list') return { status: 0, stdout: JSON.stringify([rel(`v${v}`, '2026-12-01T04:29:41Z'), rel('v2026.12.01.1', '2026-12-01T00:36:12Z')]) };
       if (args[1] === 'view') return { status: 0, stdout: JSON.stringify({ assets: state.assets }) };
@@ -109,6 +129,10 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
       const out = path.join(cwd, 'artifacts', 'installers', platform === 'linux' ? 'linux-x64' : 'osx-arm64');
       mkdirSync(out, { recursive: true });
       const names = buildMakes ?? (platform === 'linux' ? [`yawble-${v}-linux-x64.tar.gz`] : [`Yawble-${v}-mac-arm64.dmg`, `Yawble-${v}-mac-arm64.zip`]);
+      if (platform !== 'linux') {
+        mkdirSync(path.join(out, 'mac-arm64', 'Yawble.app', 'Contents', 'MacOS'), { recursive: true });
+        writeFileSync(path.join(out, 'mac-arm64', 'Yawble.app', 'Contents', 'MacOS', 'Yawble'), 'app');
+      }
       for (const n of names) writeFileSync(path.join(out, n), `built ${n}`);
       writeFileSync(path.join(out, platform === 'linux' ? 'SHA256SUMS-linux' : 'SHA256SUMS-mac'), sumsText(names.map((n) => path.join(out, n))));
       return { status: 0, stdout: '' };
@@ -116,7 +140,7 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
     throw new Error(`unexpected program ${program}`);
   };
   const lines = [];
-  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9' }, log: (l) => lines.push(l) };
+  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9' }, log: (l) => lines.push(l), nodeDir: '/opt/node/bin' };
   const done = () => rmSync(home, { recursive: true, force: true });
   return { home, config, privateKey, state, opts, lines, done, v };
 }
@@ -192,7 +216,7 @@ test('macOS: notarizes with the API key from notary.json, builds with --sign, up
     writeFileSync(path.join(w.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
     let seenEnv = null;
     const cmd = w.opts.cmd;
-    const opts = { ...w.opts, cmd: (program, args, o) => { if (program === 'node') seenEnv = o.env; return cmd(program, args, o); } };
+    const opts = { ...w.opts, cmd: (program, args, o) => { if (program === 'node' && args[0] === 'packaging/build.mjs') seenEnv = o.env; return cmd(program, args, o); } };
     assert.equal(await run(['--platform', 'mac'], opts), 0);
     assert.deepEqual(w.state.uploads.sort(), ['SHA256SUMS-mac', `Yawble-${w.v}-mac-arm64.dmg`, `Yawble-${w.v}-mac-arm64.zip`]);
     assert.ok(w.state.calls.includes('node packaging/build.mjs --rid osx-arm64 --sign'));
@@ -200,6 +224,8 @@ test('macOS: notarizes with the API key from notary.json, builds with --sign, up
     assert.equal(seenEnv.YAWBLE_NOTARY_KEY_ID, 'KEYID');
     assert.equal(seenEnv.YAWBLE_BUILD_VERSION, undefined); // the version comes from the tag, never from outside
     assert.match(seenEnv.PATH, /\/opt\/homebrew\/bin/);
+    assert.ok(w.state.calls.some((c) => c.startsWith('codesign --force --sign Developer ID Application')));
+    assert.ok(w.state.calls.some((c) => c.includes('smoke-installed.mjs') && c.endsWith(path.join('Yawble.app', 'Contents', 'MacOS', 'Yawble'))));
   } finally { w.done(); }
 });
 
@@ -210,5 +236,54 @@ test('the wrong computer is refused before anything', async () => {
     assert.deepEqual(w.state.calls, []);
     await assert.rejects(run(['--platform', 'windows'], w.opts), /--platform mac or --platform linux/);
     await assert.rejects(run(['--platform', 'linux', '--tag', 'latest'], w.opts), /--tag must look like/);
+  } finally { w.done(); }
+});
+
+test('the build PATH: the running node and ~/.dotnet first, then the given PATH, then the usual places', () => {
+  assert.equal(buildPath('/usr/bin:/bin', '/home/pat', 'linux', '/home/pat/.local/node/bin', ':'),
+    '/home/pat/.local/node/bin:/home/pat/.dotnet:/usr/bin:/bin:/usr/local/bin:/home/pat/.local/bin');
+  assert.equal(buildPath('/usr/bin', '/Users/pat', 'darwin', '/opt/homebrew/bin', ':'),
+    '/opt/homebrew/bin:/Users/pat/.dotnet:/usr/bin:/usr/local/bin:/usr/local/share/dotnet');
+});
+
+test('Linux: the smoke check and the RunAsNode check run under xvfb-run, on the unpacked tarball, before the upload', async () => {
+  const w = world();
+  try {
+    writeFileSync(path.join(w.config, 'linux-signing.pem'), w.privateKey.export({ format: 'pem', type: 'pkcs8' }));
+    assert.equal(await run(['--platform', 'linux'], w.opts), 0);
+    const smoke = w.state.calls.findIndex((c) => c.startsWith('xvfb-run -a node ') && c.includes('smoke-installed.mjs') && c.endsWith(`yawble-${w.v}-linux-x64${path.sep}yawble`));
+    const asNode = w.state.calls.findIndex((c) => c.startsWith('xvfb-run -a ') && c.includes('--user-data-dir='));
+    const upload = w.state.calls.findIndex((c) => c.startsWith('gh release upload'));
+    assert.ok(smoke >= 0 && asNode > smoke && upload > asNode, w.state.calls.join('\n'));
+    assert.equal(w.state.asNodeEnv.ELECTRON_RUN_AS_NODE, '1');
+    assert.match(w.state.asNodeEnv.YAWBLE_DATA_DIR, /yawble-release-asnode-/); // never the person's data
+  } finally { w.done(); }
+});
+
+test('a failed smoke check, no display, or an app that acts as Node: nothing is uploaded', async () => {
+  for (const [opts, why] of [
+    [{ smokeOk: false }, /the smoke check failed/],
+    [{ xvfb: false }, /no display for the smoke check/],
+    [{ asNode: 'node' }, /ran as Node/],
+    [{ asNode: 'bad-option' }, /ran as Node/],
+  ]) {
+    const w = world(opts);
+    try {
+      writeFileSync(path.join(w.config, 'linux-signing.pem'), w.privateKey.export({ format: 'pem', type: 'pkcs8' }));
+      await assert.rejects(run(['--platform', 'linux'], w.opts), why);
+      assert.deepEqual(w.state.uploads, []);
+      assert.equal(existsSync(path.join(w.config, 'linux.lock')), false);
+    } finally { w.done(); }
+  }
+});
+
+test('macOS: a Developer ID key that waits on a keychain prompt fails at once, before the build', async () => {
+  const w = world({ platform: 'mac', codesign: 'hang' });
+  try {
+    const p8 = path.join(w.config, 'AuthKey_TEST.p8');
+    writeFileSync(p8, 'fake key');
+    writeFileSync(path.join(w.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
+    await assert.rejects(run(['--platform', 'mac'], w.opts), /keychain is asking to use the Developer ID key/);
+    assert.ok(!w.state.calls.some((c) => c.startsWith('node ') || c.startsWith('git ')));
   } finally { w.done(); }
 });
