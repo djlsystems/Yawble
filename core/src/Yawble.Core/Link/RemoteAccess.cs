@@ -154,6 +154,9 @@ public static class RemoteAccess
         readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost"],
         changes:
         [
+            // The New team dialog's repository checks and suggestions use the person's own git and gh sign-in: a full viewer's.
+            "teams.checkRepos",
+            "teams.githubRepos",
             "teams.create", "teams.pause", "teams.resume", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.setDefaults", "teams.generateNames", "concierge.setDefaults",

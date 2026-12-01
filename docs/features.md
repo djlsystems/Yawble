@@ -14,8 +14,12 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
 
 - A team has one **Manager** and any number of **members**. You tell the Manager what you want. It splits the work,
   tells members, and declares the deliverable complete.
-- **New team** asks for a team name, a repository (a folder on this computer, a new one the app makes, or
-  **Clone from an address**) and its agents, each with a role and a CLI. It starts from the defaults in
+- **New team** asks for a team name, its **Repositories** and its agents, each with a role and a CLI. The Repositories
+  list takes addresses (your GitHub repositories, from your own gh, and addresses your teams already use are suggested)
+  and folders (**Choose folder…**); the first is the team's main repository, the others are added beside it. A team
+  that does not work on code ticks **No repository** and the app makes an empty one. **Create team** checks every
+  repository first (an address with git ls-remote, a folder must be a repository or empty) and shows each refusal on
+  its row: nothing is made until all pass. It starts from the defaults in
   **Settings > Teams**: the default Manager and the default members ticked **On new teams**; the others are offered as
   one-click **+ name** buttons. The same defaults make the team when the Concierge or the companion creates one, or a
   backlog item is dispatched to a new team, unless the caller names its own Manager, agent or members.
