@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
+import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import UpdateBanner from '../../src/renderer/src/components/UpdateBanner.vue';
 import UpdatesSection from '../../src/renderer/src/components/UpdatesSection.vue';
 import type { UpdateStatus, YawbleApi } from '../../src/shared/api';
@@ -86,7 +87,8 @@ describe('UpdateBanner', () => {
 
     const viewer = mount(UpdateBanner, { props: { api: fakeApi({ 'updates.status': () => status('ready') }, { remote: true }).api } });
     await flushPromises();
-    expect(viewer.find('[data-test=update-banner]').text()).toContain('installed on the computer itself');
+    expect(viewer.find('[data-test=update-banner]').text()).toContain('The app restarts on the computer to install it.');
+    expect(viewer.get('[data-test=update-remote-note]').text()).toBe(onlyOnComputerText('installs'));
     expect(viewer.find('[data-test=update-install]').exists()).toBe(false);
   });
 

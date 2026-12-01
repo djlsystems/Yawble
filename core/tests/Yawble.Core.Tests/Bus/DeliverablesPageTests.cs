@@ -302,7 +302,7 @@ public class DeliverablesPageTests
     {
         Assert.True(RemoteAccess.OnAllowList(method));
         Assert.True(RemoteAccess.Reads(method, null));
-        Assert.Null(RemoteAccess.Refusal(method, null, allowHostTerminals: false, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
         Assert.True(Yawble.Core.Provenance.AuditLog.IsReadOnly(method));
     }
 
@@ -762,7 +762,7 @@ public class DeliverablesPageTests
 
             foreach (var action in new[] { "bus.nudgeDeliverable", "bus.deliverableExtend", "bus.stopDeliverable", "bus.closeDeliverable" })
             {
-                Assert.NotNull(RemoteAccess.Refusal(action, null, allowHostTerminals: false, RemoteAccess.Read));
+                Assert.NotNull(RemoteAccess.Refusal(action, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
                 var refused = await Remote(action, new JsonObject { ["teamId"] = rig.Teams["Web"], ["deliverable"] = w }, "read");
                 Assert.NotNull(refused["error"]);
                 Assert.False(Yawble.Core.Provenance.AuditLog.IsReadOnly(action), $"{action} is a change");

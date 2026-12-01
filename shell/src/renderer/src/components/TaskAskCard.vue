@@ -2,6 +2,8 @@
 import { vChange } from '../remoteAccess';
 import { computed, ref } from 'vue';
 import BusyLabel from './BusyLabel.vue';
+import OnlyOnComputer from './OnlyOnComputer.vue';
+import { cloudAllowed } from '../cloudAllows';
 import { usePhone } from '../phone';
 import { programAskTitle, secretWords, timeLimitWords } from '../programAsks';
 import type { IntegrationAsk } from '../../../shared/api';
@@ -11,10 +13,20 @@ import type { IntegrationAsk } from '../../../shared/api';
  * argument, the folder, the script of a repository with its branch, the time limit, a secret by its Connection's name),
  * one line of warning, and the three answers. When "Always allow" stopped covering the command, what changed since.
  * Everything from the repository or the agent is shown as plain (escaped) text. Allow once approves one run of exactly
- * what is shown; Always allow for this team remembers the command and the contents of the files it names.
+ * what is shown; Always allow for this team remembers the command and the contents of the files it names. A program an
+ * agent defined that the person has not allowed on the computer yet is allowed from a remote view only under "Host
+ * terminals and programs" (Settings › Cloud Link); Don't allow works anywhere.
  */
-/** busy: an answer to this ask is being sent (every button held); pending: which one, which shows the spinner. */
-const props = defineProps<{ ask: IntegrationAsk; team?: string | null; busy?: boolean; pending?: 'once' | 'always' | 'decline' | null }>();
+/**
+ * busy: an answer to this ask is being sent (every button held); pending: which one, which shows the spinner. api: the
+ * view (a remote one may not allow an agent's program while its group is off); absent: the window.
+ */
+const props = defineProps<{ ask: IntegrationAsk; team?: string | null; busy?: boolean; pending?: 'once' | 'always' | 'decline' | null; api?: { remote?: boolean } }>();
+const view = computed(() => props.api ?? {});
+/** An agent defined this program and the person has not allowed it on the computer yet (an older core says only its origin). */
+const agentDefined = computed(() => (props.ask.detail?.confirmed ?? props.ask.detail?.origin !== 'request') === false);
+/** Whether this view may allow it. */
+const mayAllow = computed(() => !agentDefined.value || cloudAllowed(view.value, 'hostPrograms'));
 const emit = defineEmits<{ (e: 'once'): void; (e: 'always'): void; (e: 'decline', note: string): void }>();
 const note = ref('');
 // A phone: the card takes the full width and the note and its buttons stack, each a full-width tap target.
@@ -85,10 +97,11 @@ const secrets = computed(() => {
       </div>
     </template>
     <p class="small caution" data-test="task-ask-warning">It runs outside the sandbox, as you. Allow it only if you know what this command does.</p>
+    <OnlyOnComputer v-if="agentDefined" :api="view" group="hostPrograms" />
     <div class="row buttons" data-test="task-ask-buttons">
       <input v-model="note" class="grow" placeholder="A note if you don't allow it (optional)" />
-      <button class="primary" :disabled="busy" v-change data-test="task-ask-once" @click="emit('once')"><BusyLabel :busy="pending === 'once'" text="Allowing…">Allow once</BusyLabel></button>
-      <button :disabled="busy" v-change data-test="task-ask-always" title="Run it now, and run this exact command for this team without asking from now on" @click="emit('always')"><BusyLabel :busy="pending === 'always'" text="Allowing…">Always allow for this team</BusyLabel></button>
+      <button class="primary" :disabled="busy || !mayAllow" v-change data-test="task-ask-once" @click="emit('once')"><BusyLabel :busy="pending === 'once'" text="Allowing…">Allow once</BusyLabel></button>
+      <button :disabled="busy || !mayAllow" v-change data-test="task-ask-always" title="Run it now, and run this exact command for this team without asking from now on" @click="emit('always')"><BusyLabel :busy="pending === 'always'" text="Allowing…">Always allow for this team</BusyLabel></button>
       <button :disabled="busy" v-change data-test="task-ask-decline" @click="emit('decline', note)"><BusyLabel :busy="pending === 'decline'" text="Sending…">Don't allow</BusyLabel></button>
     </div>
     <p v-if="d" class="small muted" data-test="task-ask-remembers">

@@ -415,6 +415,8 @@ public sealed class HostTaskService
             ["standingApproval"] = approval is not null,
             // What the request's card says in plain words: who asks, where it runs, which script of the repository, which secrets.
             ["asker"] = askerKind, ["origin"] = task.Origin,
+            // Whether the person set it up or allowed it on the computer: until then the Cloud Link answers it only under "Host terminals and programs".
+            ["confirmed"] = task.Confirmed,
             ["place"] = eval.InRepo ? "repo" : "folder",
             ["repo"] = eval.InRepo ? task.Def.Repo : null, ["branch"] = eval.InRepo ? eval.Repo.BaseBranch : null,
             ["scripts"] = new JsonArray(eval.InRepo ? [.. eval.Pins.Files.Where(f => !Path.IsPathFullyQualified(f.Path) && IsNamed(eval, f.Path)).Select(f => (JsonNode?)f.Path)] : []),
@@ -461,8 +463,8 @@ public sealed class HostTaskService
 
         // A program an agent asked for is defined by the agent: over the Cloud Link it is allowed under the rule for defining one.
         if (who.Via == Actor.Cloud && !task.Confirmed && CloudMayDefine?.Invoke() != true)
-            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet: "
-                + "allow it there the first time, or allow host terminals for the Cloud Link");
+            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet. "
+                + Link.CloudAllows.Refusal(Link.CloudGroup.HostPrograms));
 
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null)
@@ -543,7 +545,8 @@ public sealed class HostTaskService
         // An entry a request made runs only once the person answered that request, and over the Cloud Link only under the rule for allowing it.
         if (!task.Allowed) throw new ArgumentException("this program waits for your answer to its request: answer the request first");
         if (Who.Via == Actor.Cloud && !task.Confirmed && CloudMayDefine?.Invoke() != true)
-            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet: run it there, or allow host terminals for the Cloud Link");
+            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet. "
+                + Link.CloudAllows.Refusal(Link.CloudGroup.HostPrograms));
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null) return Refused(task, refusal.Precondition, refusal.Message);
         if (BindingRefusal(eval!, null, null, 0, Who) is { } unbound) return Refused(task, 9, unbound);

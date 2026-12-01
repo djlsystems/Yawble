@@ -22,8 +22,10 @@ The app works fully without it. Nothing is attached until you pair.
    it is your account and your group.
 6. Press **Connect this computer**. The app shows **Connected**. You can close the dialog.
 
-The computer does not connect before step 6. People with full access in that group can do from a browser what you can
-do in the window, including run programs on the computer, so the app asks you on the computer itself. **Do not
+The computer does not connect before step 6. Everyone with full access in that group (its Owners and Members, not
+only you) can then do from a browser most of what you can do in the window, and whatever you allow in Settings >
+Cloud Link (see [What people may do from the browser](#what-people-may-do-from-the-browser)), so the app asks you on
+the computer itself. **Do not
 connect** declines: nothing is kept, the computer never connects, and the site is told to detach it. Closing the app
 before you answer declines too. Only the app's own window can answer; the Concierge, a paired program and an agent
 cannot.
@@ -391,37 +393,43 @@ The event carries the sections that changed, each in full:
   no viewer tailing nothing is done.
 - `logs.untail` stops it. A viewer who disconnects stops it too.
 
-## What only the person at the computer can do
+## What people may do from the browser
 
-These are refused over Cloud Link. The viewer sees the reason.
+People with full access (the workgroup's Owners and Members) can do most of what you can do in the window: tell
+teams what to do, answer their questions and requests, merge their work, and change teams, the board, the backlog,
+documents, guardrails and settings. Visitors only look, whatever is allowed.
 
-| Area | Refused remotely |
+Some things are off for Cloud Link until you turn them on. **Settings > Cloud Link** has one checkbox per group, and
+**Allow everything** turns every group on or off at once. What you allow is allowed for everyone with full access in
+the computer's workgroup, not only you. While a group is off, the browser still shows its cards and buttons, disabled,
+with this line:
+
+> This can only be done on the computer. Turn on '*group*' in Settings › Cloud Link on the computer to allow it here.
+
+The app checks every call; a call that needs a group that is off is refused with the same sentence.
+
+| Group | What it allows from the browser |
 |---|---|
-| Cloud Link | Changing its settings, detaching, pairing. |
-| Credentials | Entering or removing model credentials. Their status and mode can be read. |
-| Connections | Seeing, adding, changing or removing any Connection. |
-| Sign-ins | OAuth sign-ins, website logins, MCP server sign-ins, finding a provider's sign-in addresses, opening a terminal to sign a CLI in. |
-| APIs | Adding, removing or discovering an API (each of these makes the computer fetch addresses). |
-| MCP servers | Importing servers from config files on the computer; adding or changing a remote server, its address, transport, sign-in or secrets; reading a remote server's tools. |
-| Agent terminals | An agent's **Terminal** / **Test** session. It is started, typed into and stopped in the window only, and its output is not sent up. |
-| Backups | **Back up now** and **Restore**. The list of backups can be read. |
-| Host tools | **Install** (and **Try again**) for a tool an agent asked for: winget runs on the computer, so it is clicked there. The requests can be listed and answered **Not now**. |
-| Companion | Pairing, approving, listing or revoking `yawble-companion` clients. Nothing of the companion is sent up. |
+| Host terminals and programs | Open or use a host terminal (a shell on the computer, outside any sandbox; used to sign in to agent CLIs). Add or change a local MCP server. Detect, enable, discover or save rules for a CLI the app does not know and that is not already an integration here. Set up a program agents may run, and allow or run one an agent asked for before you allowed it on the computer (once you allowed it on the computer, a later request for it can be answered from the site anyway). Change your own agents and default models. |
+| Concierge actions | Approve or decline the Concierge's requests for approval (the bell lists them in the browser too). Concierge messages sent from the site start turns with the same tools as the window's; each step that needs a yes still asks for it. |
+| Installs and updates | **Install** (and **Try again**) for a tool an agent asked for; installing Git; installing and updating agent CLIs; checking for and downloading app updates and setting automatic checks; Health's fixes. Installs run on the computer, where Windows may ask for an administrator's permission. |
+| Credentials, connections and sign-ins | Entering or removing model credentials; seeing, adding, changing or removing Connections; OAuth sign-ins, website logins, MCP server sign-ins, finding a provider's sign-in addresses, and opening a terminal to sign a CLI in (each opens a browser or a terminal on the computer: finish the sign-in there); adding, removing or discovering an API; importing MCP servers from config files on the computer, adding or changing a remote MCP server, its address, transport, sign-in or secrets, and reading its tools; setting or changing the secret a program agents may run takes from a Connection. |
+| Backups and restore | **Back up now**, **Restore** and how many daily backups are kept. The list of backups can always be read. |
+| Logs clean-up | Pruning a log and setting how long each log is kept. Reading the logs needs nothing. |
+| Agent terminals and Debug runs | An agent's **Terminal** / **Test** session (starting, typing into, watching and stopping it), and a script's breakpoints and **Debug** run. Without it, a viewer sees that a Debug run is paused and where, no more. |
 
-### Host terminals
+Secret values typed in the browser are never written to the Cloud Link audit log or any other log. What viewers change
+is recorded in the Cloud Link audit log in the app's data folder.
 
-A host terminal is a shell on your computer, outside any sandbox. They are off for Cloud Link by default. While they
-are off, a viewer also cannot:
+Always only on the computer, whatever is allowed:
 
-- open or use a host terminal;
-- add or change an MCP server (that defines a program the computer runs);
-- set up a program agents may run, or allow for the first time a program an agent asked for (once you allowed it
-  on the computer, a later request for it can be answered from the site);
-- detect, enable, discover or save rules for a CLI the app does not know and that is not already an integration on
-  this computer.
+- changing the Cloud Link's settings, pairing and detaching;
+- pairing, approving and revoking `yawble-companion` programs, and answering their requests (nothing of the companion
+  is sent up);
+- choosing a folder with the computer's folder picker, and restarting the app to install an update.
 
-Turn on **Allow host terminals from the site** in Settings > Cloud Link to lift these. It is meant for signing in to
-agent CLIs remotely.
+The browser learns which groups are on from `app.overview`, which carries `cloudAllows` (for example
+`{ "hostPrograms": true, "installs": false, ... }`) to a cloud viewer; a Visitor's are all off.
 
 ### Members' code
 
@@ -431,16 +439,19 @@ from the site, and the Concierge's reading of a team's code in a turn started fr
 
 ### Concierge over Cloud Link
 
-A Concierge message sent from the site starts a turn that counts as remote. In such a turn the Concierge cannot:
+While **Concierge actions** is off, a Concierge message sent from the site starts a turn that counts as remote. In
+such a turn the Concierge cannot:
 
 - create a team, or add or remove a team repository;
 - close a deliverable;
 - delete, prune, push or sync branches, or open or merge a pull request;
 - archive or delete a team, or set team environment variables;
-- apply doctor fixes.
+- apply doctor fixes, make a backup, run or ask for a program, or change a script.
 
 It also cannot take a "yes" sent from the site as confirmation for an action that needs one. It keeps its read
-tools and the backlog and board actions.
+tools and the backlog and board actions. With **Concierge actions** on, a turn from a full viewer uses the window's
+tools, and what needs a yes waits in the bell for an approval. What the Concierge reads in any turn from the site
+keeps to what a cloud viewer may see.
 
 ## Turning it off
 

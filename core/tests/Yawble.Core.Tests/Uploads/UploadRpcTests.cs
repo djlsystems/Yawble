@@ -321,6 +321,6 @@ public sealed class UploadRpcTests : IAsyncLifetime
         Assert.Equal("remote_refused", reply["error"]!["code"]!.GetValue<string>());
         Assert.Equal(RemoteAccess.ReadOnlyRefusal, reply["error"]!["message"]!.GetValue<string>());
         Assert.Equal(0, _store.Open);
-        Assert.Null(RemoteAccess.Refusal(method, null, allowHostTerminals: false, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
     }
 }

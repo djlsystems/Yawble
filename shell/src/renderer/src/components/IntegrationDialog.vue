@@ -8,6 +8,7 @@ import { ConnectionDialog } from '../lazy';
 import DiscoverChecklist from './DiscoverChecklist.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
 
 /**
  * One integration (a CLI, an MCP server or an API) in one place: where it is, whether it is signed in, which teams it is offered
@@ -50,8 +51,8 @@ const connections = ref<Connection[]>([]);
 const pick = ref('');
 const secretValues = ref<Record<string, string>>({});
 const newConnection = ref(false);
-const remoteSentence = 'Connections are managed on the computer itself.';
-const mcpRemoteSentence = 'Sign-ins and imports are managed on the computer itself.';
+const remoteSentence = computed(() => cloudLine('credentials'));
+const mcpRemoteSentence = remoteSentence;
 
 // ---- MCP: a remote server's sign-in (done in the browser), and a local server's environment variables (secrets only masked)
 const isRemoteServer = computed(() => mcpInfo.value?.transport === 'http');
@@ -127,7 +128,8 @@ const all = computed(() => (isApi.value ? apiInfo.value?.all : isMcp.value ? mcp
 const teamIds = computed(() => (isApi.value ? apiInfo.value?.teams : isMcp.value ? mcpInfo.value?.teams : cliInfo.value?.teams) ?? []);
 const status = computed(() => (isApi.value ? apiInfo.value?.status : isMcp.value ? mcpInfo.value?.status : cliInfo.value?.status) ?? null);
 const login = computed(() => (isMcp.value || isApi.value ? null : cliInfo.value?.login ?? null));
-const remote = computed(() => !!api.remote);
+/** Connections, sign-ins, API setup and secrets need "Credentials, connections and sign-ins" in a remote view. */
+const remote = computed(() => !cloudAllowed(api, 'credentials'));
 const header = computed(() => (isApi.value
   ? apiInfo.value?.baseUrl || (isWebsite.value ? 'a website' : 'a web service')
   : isMcp.value
@@ -495,6 +497,7 @@ onMounted(async () => { await load(); syncEdit(); });
         </div>
 
         <div v-if="oauth && !remote" class="signin-box" data-test="api-oauth">
+          <p v-if="api.remote" class="muted small" data-test="api-oauth-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
           <b class="small" data-test="api-oauth-title">Sign in with {{ oauthHost }}</b>
           <p v-if="oauth.missingScopes.length" class="small warn" data-test="api-oauth-missing">Sign in again to allow the new actions</p>
           <div v-if="oauth.neededScopes.length" class="small" data-test="api-oauth-scopes">
@@ -557,6 +560,7 @@ onMounted(async () => { await load(); syncEdit(); });
           </details>
         </div>
         <div v-if="isWebsite && !remote" class="signin-box" data-test="website-login">
+          <p v-if="api.remote" class="muted small" data-test="website-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
           <b class="small">Website login</b>
           <p class="muted small">Agents use the site signed in as this login. Pages outside the site are never opened.</p>
           <label class="small">Login

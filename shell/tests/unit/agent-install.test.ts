@@ -16,9 +16,11 @@ describe('installing an agent CLI', () => {
     expect(w.emitted('install')).toHaveLength(1);
   });
 
-  it('OffersNoInstallWhereTheMakerHasNoCommand_OrForACloudViewer', () => {
+  it('OffersNoInstallWhereTheMakerHasNoCommand_AndACloudViewerWithoutInstallsSeesItDisabled', () => {
     expect(mount(AgentTile, { props: props('antigravity', 'From https://antigravity.google, then sign in.') }).find('[data-test=tile-install-btn]').exists()).toBe(false);
-    expect(mount(AgentTile, { props: props('claude', 'x', { remote: true }) }).find('[data-test=tile-install-btn]').exists()).toBe(false);
+    const cloud = mount(AgentTile, { props: props('claude', 'x', { remote: true, mayInstall: false }) }).find('[data-test=tile-install-btn]');
+    expect(cloud.attributes('disabled')).toBeDefined();
+    expect(mount(AgentTile, { props: props('claude', 'x', { remote: true, mayInstall: true }) }).find('[data-test=tile-install-btn]').attributes('disabled')).toBeUndefined();
   });
 
   it('MakesTheHintsAddressesLinks', () => {

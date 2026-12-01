@@ -14,6 +14,8 @@ import AgentCommandLineDialog from './AgentCommandLineDialog.vue';
 import AgentModelDialog from './AgentModelDialog.vue';
 import AgentEditDialog from './AgentEditDialog.vue';
 import { showChannelTerminal } from '../terminalPane';
+import OnlyOnComputer from './OnlyOnComputer.vue';
+import { cloudAllowed } from '../cloudAllows';
 
 // Settings > Agents: ONE list of agent tiles. Each built-in CLI as detected live on this computer (agents.detect, no
 // cache; not found: only the install instructions, the app installs nothing), each of the person's own agents right
@@ -30,7 +32,11 @@ const clis = ref<DetectedCli[] | null>(null);
 const profiles = ref<AgentProfileRow[]>([]);
 const versions = ref<Record<string, AgentVersionStatus>>({});
 /** The tiles' version status / default model is still being fetched (agentProfiles.list, then agents.versionStatus). */
-const agentsLoading = ref(!api.remote);
+const agentsLoading = ref(true);
+/** What this view may do with the agents (the window all of it; a remote view what the Cloud Link allows). */
+const mayTerminal = computed(() => cloudAllowed(api, 'agentTerminals'));
+const mayInstall = computed(() => cloudAllowed(api, 'installs'));
+const mayChange = computed(() => cloudAllowed(api, 'hostPrograms'));
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const detecting = ref(false);
@@ -104,7 +110,6 @@ function watchFor(cliId: string) {
 function onFocus() { void detect(true); }
 
 async function loadAgents() {
-  if (api.remote) return;
   try {
     profiles.value = await api.call('agentProfiles.list');
   } catch (e) {
@@ -125,7 +130,7 @@ async function loadAgents() {
 const sessions = ref<AgentTestSession[]>([]);
 let sessionsAsked = 0;
 async function loadSessions() {
-  if (api.remote) return;
+  if (!mayTerminal.value) return;
   const asked = ++sessionsAsked; // a reply to an older ask (answered after a newer one) is dropped
   try {
     const list = await api.call('agents.testSessions');
@@ -297,10 +302,8 @@ onMounted(() => {
   void detect();
   void loadAgents();
   window.addEventListener('focus', onFocus);
-  if (!api.remote) {
-    offChanged = api.onEvent?.((e) => { if (e.event === AGENT_TEST_CHANGED) onChanged(e.data); }) ?? null;
-    void loadSessions();
-  }
+  offChanged = api.onEvent?.((e) => { if (e.event === AGENT_TEST_CHANGED) onChanged(e.data); }) ?? null;
+  void loadSessions();
 });
 onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); window.removeEventListener('focus', onFocus); });
 </script>
@@ -326,13 +329,16 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); win
     <div class="tiles" data-test="agent-tiles">
       <AgentTile v-for="t in tiles" :key="t.key" :data-test="t.dataTest" :title="t.title" :cli-id="t.cliId" :custom="t.custom"
         :base-title="titleOf(t.cliId)" :detected="t.detected" :version="versions[t.cliId] ?? null" :default-model="t.profile.defaultModel"
-        :remote="!!api.remote" :loading="agentsLoading" :running="runningFor(t)" :starting="starting?.key === t.key ? starting.kind : null" :updating="updating === t.cliId"
+        :remote="!!api.remote" :may-terminal="mayTerminal" :may-install="mayInstall" :may-change="mayChange" :loading="agentsLoading" :running="runningFor(t)" :starting="starting?.key === t.key ? starting.kind : null" :updating="updating === t.cliId"
         @open="openSession(runningFor(t)!)" @stop="stopSession(runningFor(t)!)"
         @terminal="session(t, false)" @test="session(t, true)" @command-line="dialog = { kind: 'cmd', tile: t }" @model="dialog = { kind: 'model', tile: t }"
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }" />
     </div>
-    <p v-if="api.remote" class="muted small" data-test="agents-remote-note">The command lines, models and your own agents are set on the computer itself.</p>
+    <OnlyOnComputer :api="api" group="agentTerminals" />
+    <OnlyOnComputer :api="api" group="installs" />
+    <OnlyOnComputer :api="api" group="hostPrograms" />
+    <p v-if="api.remote && mayInstall" class="muted small" data-test="agents-remote-note">Install and Update open a terminal on the computer; finish there.</p>
 
     <AgentCommandLineDialog v-if="dialog?.kind === 'cmd'" :api="api" :cli="dialog.tile.custom ? dialog.tile.profile.name : dialog.tile.cliId"
       :title="dialog.tile.title" :detected="dialog.tile.detected" @close="dialog = null" />

@@ -53,8 +53,8 @@ public sealed class CodeBrowserWiringTests : IAsyncDisposable
     [InlineData("code.close")]
     public void ACloudViewerMayUseTheCodeBrowser(string method)
     {
-        Assert.Null(RemoteAccess.Refusal(method, new JsonObject(), allowHostTerminals: false));
-        Assert.Null(RemoteAccess.Refusal(method, new JsonObject(), allowHostTerminals: false, showCode: true));
+        Assert.Null(RemoteAccess.Refusal(method, new JsonObject(), Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(RemoteAccess.Refusal(method, new JsonObject(), Yawble.Core.Link.CloudAllows.None, showCode: true));
     }
 
     [Theory]
@@ -63,11 +63,11 @@ public sealed class CodeBrowserWiringTests : IAsyncDisposable
     [InlineData("code.download")]
     public void WithTheSettingOffEveryCodeCallIsRefused(string method)
     {
-        var refusal = RemoteAccess.Refusal(method, new JsonObject(), allowHostTerminals: true, showCode: false);
+        var refusal = RemoteAccess.Refusal(method, new JsonObject(), new Yawble.Core.Link.CloudAllows(HostPrograms: true), showCode: false);
         Assert.NotNull(refusal);
         Assert.Contains("Settings > Cloud Link", refusal);
         // The setting is the person's at the computer: link. stays refused from the cloud.
-        Assert.NotNull(RemoteAccess.Refusal("link.setShowCode", new JsonObject { ["show"] = true }, allowHostTerminals: true));
+        Assert.NotNull(RemoteAccess.Refusal("link.setShowCode", new JsonObject { ["show"] = true }, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
     }
 
     [Fact]

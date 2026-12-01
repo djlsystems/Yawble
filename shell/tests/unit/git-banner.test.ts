@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
+import { cloudAllows, INSTALL_AT_COMPUTER, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import GitBanner from '../../src/renderer/src/components/GitBanner.vue';
 import type { GitStatus, YawbleApi } from '../../src/shared/api';
 
@@ -81,11 +82,18 @@ describe('GitBanner', () => {
     expect(a.find('[data-test=git-install]').exists()).toBe(false);
     expect(a.find('[data-test=git-download]').exists()).toBe(true);
 
+    // A cloud viewer: Install is shown, and works only under "Installs and updates" (Settings › Cloud Link on the computer).
     const viewer = fakeApi({ 'git.check': () => status('missing') }, true);
     const b = mount(GitBanner, { props: { api: viewer.api } });
     await flushPromises();
-    expect(b.find('[data-test=git-install]').exists()).toBe(false);
-    expect(b.find('[data-test=git-remote-note]').text()).toContain('on the computer itself');
+    expect(b.get('[data-test=git-install]').attributes('disabled')).toBeDefined();
+    expect(b.get('[data-test=git-remote-note]').text()).toBe(onlyOnComputerText('installs'));
+    cloudAllows.value = { hostPrograms: false, conciergeActions: false, installs: true, credentials: false, backups: false, logs: false, agentTerminals: false };
+    try {
+      await flushPromises();
+      expect(b.get('[data-test=git-install]').attributes('disabled')).toBeUndefined();
+      expect(b.get('[data-test=git-remote-note]').text()).toBe(INSTALL_AT_COMPUTER);
+    } finally { cloudAllows.value = null; }
   });
 
   it('CheckAgainAsksTheCoreAgain', async () => {

@@ -438,12 +438,13 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         // The Cloud Link refuses them before they reach the core's scripts at all, for a full viewer too; the reads pass.
         foreach (var method in ScriptsRpc.WindowOnly)
         {
-            Assert.Equal(ScriptsRpc.WindowOnlyRefusal, RemoteAccess.Refusal(method, null, allowHostTerminals: false, RemoteAccess.Full));
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, allowHostTerminals: false, RemoteAccess.Read));
+            Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.AgentTerminals), RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+            Assert.Null(RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(AgentTerminals: true), RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
             Assert.DoesNotContain(method, ScriptsRpc.Changes);
         }
         foreach (var read in new[] { "scripts.breakpoints", "scripts.debugState" })
-            Assert.Null(RemoteAccess.Refusal(read, null, allowHostTerminals: false, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(read, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
         string[] pushes = [ScriptsRpc.DebugPausedEvent, ScriptsRpc.DebugResumedEvent, ScriptsRpc.BreakpointsEvent];
         Assert.All(pushes, e => Assert.Equal(RemoteAccess.Read, PushAccess.Of(e)));
 

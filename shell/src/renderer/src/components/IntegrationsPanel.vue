@@ -10,6 +10,8 @@ import McpServersPanel from './McpServersPanel.vue';
 import TasksPanel from './TasksPanel.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import { cloudAllowed } from '../cloudAllows';
+import OnlyOnComputer from './OnlyOnComputer.vue';
 
 /**
  * Integrations: the person's own CLIs and MCP servers (two sub-tabs), offered to the agents of the teams they choose and run on
@@ -32,7 +34,11 @@ const connectionCount = ref(0);
 const editing = ref<string | null>(null);
 const newCli = ref('');
 const note = ref<string | null>(null);
-const remote = computed(() => !!api.remote);
+/** Signing in through a terminal on the computer needs "Credentials, connections and sign-ins" in a remote view. */
+const remote = computed(() => !cloudAllowed(api, 'credentials'));
+/** A CLI the app does not know (not in its catalog, not added yet) runs a program on the computer: "Host terminals and programs". */
+const unknownCli = computed(() => !!newCli.value.trim() && !list.value.some((i) => i.name === newCli.value.trim()));
+const mayAddCli = computed(() => !unknownCli.value || cloudAllowed(api, 'hostPrograms'));
 const loaded = ref(false); // the first integrations.list answered (or failed)
 
 async function load() {
@@ -132,9 +138,10 @@ onMounted(load);
       </div>
       <div class="row add-cli">
         <input v-model="newCli" class="mono" placeholder="a command name, e.g. vercel" data-test="integration-new" @keydown.enter="addCli" />
-        <button :disabled="!newCli.trim() || busy !== null" data-test="integration-add" :aria-busy="busyMethod === 'integrations.detect'" @click="addCli"><BusyLabel :busy="busyMethod === 'integrations.detect'" text="Adding…">+ Add CLI</BusyLabel></button>
+        <button :disabled="!newCli.trim() || busy !== null || !mayAddCli" data-test="integration-add" :aria-busy="busyMethod === 'integrations.detect'" @click="addCli"><BusyLabel :busy="busyMethod === 'integrations.detect'" text="Adding…">+ Add CLI</BusyLabel></button>
         <span class="muted small">It is looked for on this computer, then you choose what it may run.</span>
       </div>
+      <OnlyOnComputer v-if="unknownCli" :api="api" group="hostPrograms" />
     </div>
 
     <ApisPanel v-show="tab === 'api'" :api="api" :teams="teams" @count="apiCount = $event" />

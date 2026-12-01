@@ -128,7 +128,7 @@ public class ApiRpcTests
         var made = (await r.Rpc("integrations.connectionSave", Again(false)))!; // not asked: a new one
         Assert.NotEqual(first["id"]!.GetValue<long>(), made["id"]!.GetValue<long>());
         Assert.Null(made["reused"]);
-        Assert.Contains("connections can only", RemoteAccess.Refusal("integrations.connectionSave", Again(true), true));
+        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), RemoteAccess.Refusal("integrations.connectionSave", Again(true), new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public class ApiRpcTests
         var id = Other().Single()!["id"]!.GetValue<long>();
         await r.Rpc("integrations.apiDeleteRule", new JsonObject { ["id"] = id });
         Assert.Empty(Other());
-        Assert.Null(RemoteAccess.Refusal("integrations.apiDeleteRule", new JsonObject { ["id"] = 1 }, false)); // as mcpDeleteRule is
+        Assert.Null(RemoteAccess.Refusal("integrations.apiDeleteRule", new JsonObject { ["id"] = 1 }, Yawble.Core.Link.CloudAllows.None)); // as mcpDeleteRule is
     }
 
     static JsonNode await_(Task<JsonNode?> t) => t.GetAwaiter().GetResult()!;
@@ -258,9 +258,10 @@ public class ApiRpcTests
     {
         var p = kind is null ? null : new JsonObject { ["kind"] = kind, ["name"] = "pets" };
         foreach (var terminals in new[] { true, false })
-            Assert.NotNull(RemoteAccess.Refusal(method, p, terminals));
-        Assert.Contains("connections can only", RemoteAccess.Refusal("integrations.connections", null, true));
-        Assert.Contains("setting up an API", RemoteAccess.Refusal("integrations.apiSave", null, true));
+            Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), RemoteAccess.Refusal(method, p, new Yawble.Core.Link.CloudAllows(HostPrograms: terminals)));
+        // "Credentials, connections and sign-ins" on: a full viewer may; a Visitor still only reads.
+        Assert.Null(RemoteAccess.Refusal(method, p, new Yawble.Core.Link.CloudAllows(Credentials: true), RemoteAccess.Full));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, p, Yawble.Core.Link.CloudAllows.All, RemoteAccess.Read));
     }
 
     [Theory]
@@ -274,6 +275,6 @@ public class ApiRpcTests
     {
         var p = kind is null ? null : new JsonObject { ["kind"] = kind, ["name"] = "pets" };
         foreach (var terminals in new[] { true, false })
-            Assert.Null(RemoteAccess.Refusal(method, p, terminals));
+            Assert.Null(RemoteAccess.Refusal(method, p, new Yawble.Core.Link.CloudAllows(HostPrograms: terminals)));
     }
 }

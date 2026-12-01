@@ -528,10 +528,10 @@ public sealed class NetworkAskDomainTests : IDisposable
     {
         Assert.True(AuditLog.IsReadOnly("policy.checkHosts", new JsonObject { ["hosts"] = new JsonArray("*.digicert.com") }));
         Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["policy.checkHosts"]);
-        Assert.Null(RemoteAccess.Refusal("policy.checkHosts", null, allowHostTerminals: false));
-        Assert.Null(RemoteAccess.Refusal("policy.checkHosts", null, allowHostTerminals: false, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("policy.checkHosts", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(RemoteAccess.Refusal("policy.checkHosts", null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
         // a change next to it is still refused for a read-only viewer
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("policy.removeTeamHost", null, allowHostTerminals: false, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("policy.removeTeamHost", null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
     }
 
     [Fact]
