@@ -39,6 +39,18 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     private readonly SemaphoreSlim _gate = new(1, 1);
     private static readonly IReadOnlySet<string> NoTesters = new HashSet<string>();
 
+    /// <summary>The app's data folder: an item's attached files are kept in its backlog/&lt;label&gt;/. Null: items take no files.</summary>
+    public string? DataDir { get; init; }
+
+    /// <summary>
+    /// A team's documents folder, where a dispatch puts the item's files (attachments/&lt;label&gt;/); null when there is none.
+    /// By default the bus's team repositories say.
+    /// </summary>
+    public Func<string, string?>? DocumentsOf { get; init; }
+
+    private string? Documents(string team) =>
+        DocumentsOf is { } of ? of(team) : bus.Repos is { } repos ? new Teams.TeamDocuments(repos).Root(team) : null;
+
     public static bool Handles(string method) =>
         method.StartsWith("board.", StringComparison.Ordinal) || method.StartsWith("backlog.", StringComparison.Ordinal) || method == "timeline.get";
 
@@ -142,7 +154,10 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             "backlog.move" => MoveItem(p.Long("id"), p.Str("direction")),
             "backlog.archive" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = store.Now() })),
             "backlog.restore" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = null })),
-            "backlog.delete" => new JsonObject { ["deleted"] = store.DeleteItem(p.Long("id")) },
+            "backlog.delete" => new JsonObject { ["deleted"] = DeleteItem(p.Long("id")) },
+            "backlog.attach" => Attach(p.Long("id"), p.OptText("name", trim: false), p.OptText("base64", trim: false)),
+            "backlog.detach" => Detach(p.Long("id"), p.Str("name")),
+            "backlog.attachment" => Attachment(p.Long("id"), p.Str("name")),
             "backlog.dispatch" => await DispatchItemAsync(p.Long("id"), p.Long("teamId"), p.Flag("again"), ct),
             "backlog.item" => await ItemDetailAsync(p.Long("id"), ct),
             "backlog.position" => PlaceItem(p.Long("id"), p.OptLong("after"), p.OptLong("before")),
@@ -160,7 +175,16 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     {
         if (store.Item(id) is not { } item) return false;
         if (item.ArchivedAt is null) store.SaveItem(item with { ArchivedAt = store.Now() }); // DeleteItem removes archived items only
-        return store.DeleteItem(id);
+        return DeleteItem(id);
+    }
+
+    /// <summary>Deletes an archived item, and its attached files with it.</summary>
+    private bool DeleteItem(long id)
+    {
+        if (!store.DeleteItem(id)) return false;
+        try { BacklogFiles.Remove(DataDir, BoardStore.Label(id)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log?.Invoke($"the files of {BoardStore.Label(id)} could not be removed: {e.Message}"); }
+        return true;
     }
 
     // ---------------------------------------------------------------- the board
@@ -345,6 +369,32 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         }));
     }
 
+    /// <summary>backlog.attach { id, name, base64 }: a file added to the item (any kind, at most 10 MB, 10 an item).</summary>
+    private JsonNode Attach(long id, string? name, string? base64)
+    {
+        var item = ItemOr(id);
+        BacklogFiles.Attach(DataDirOr(), item.Label, name, base64);
+        return ItemJson(item);
+    }
+
+    /// <summary>backlog.detach { id, name }: one of the item's files removed.</summary>
+    private JsonNode Detach(long id, string name)
+    {
+        var item = ItemOr(id);
+        BacklogFiles.Detach(DataDirOr(), item.Label, name);
+        return ItemJson(item);
+    }
+
+    /// <summary>backlog.attachment { id, name } -> { name, size, base64 }: one of the item's files.</summary>
+    private JsonNode Attachment(long id, string name)
+    {
+        var item = ItemOr(id);
+        var (stored, bytes) = BacklogFiles.Read(DataDirOr(), item.Label, name);
+        return new JsonObject { ["name"] = stored, ["size"] = (long)bytes.Length, ["base64"] = Convert.ToBase64String(bytes) };
+    }
+
+    private string DataDirOr() => DataDir ?? throw new RpcException("unavailable", "attached files need the app's data folder");
+
     private JsonNode MoveItem(long id, string direction)
     {
         var items = store.Items().ToList();
@@ -370,6 +420,15 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                    $"`backlog` (action show, item {item.Label}), cut it into a few cards with `board` (action plan, item {item.Label}) - " +
                    "three cards a person can read beat nine that restate the spec's headings - then `tell` each member with the card id. " +
                    "Declare the work complete with deliverable_complete when every card is done.";
+        // The item's files go to the team's documents, where every member reads them, and the text names them there.
+        if (Documents(team.Name) is { } docs)
+        {
+            try { text = BacklogFiles.WithFiles(text, BacklogFiles.CopyTo(DataDir, item.Label, docs)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new RpcException("io_error", $"the files of {item.Label} could not be put in the team's documents: {e.Message}");
+            }
+        }
         var message = await bus.PersonTellAsync(team.Name, manager, text, null, ct, new JsonObject { ["item"] = item.Label });
         store.AddDispatch(item.Id, team.Name, message.CorrelationId, Provenance.Actor.Current?.User);
         return ItemJson(Save(item with { DispatchedTeam = team.Name, DispatchedDeliverable = message.CorrelationId, DispatchedAt = store.Now() }));
@@ -567,7 +626,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         var item = store.Item(id);
         if (item is null || !string.Equals(item.DispatchedTeam, run.Member.Team, StringComparison.OrdinalIgnoreCase))
             throw new BusRefusal("not_found", $"{BoardStore.Label(id)} was not dispatched to your team");
-        return $"{item.Label}: {item.Title}\n\n{item.Body}";
+        var shown = $"{item.Label}: {item.Title}\n\n{item.Body}";
+        return Documents(run.Member.Team) is { } docs ? BacklogFiles.WithFiles(shown, BacklogFiles.InDocuments(DataDir, item.Label, docs)) : shown;
     }
 
     /// <summary>
@@ -612,6 +672,10 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             ["archivedAt"] = i.ArchivedAt, ["dispatchedTeam"] = i.DispatchedTeam, ["dispatchedDeliverable"] = i.DispatchedDeliverable,
             ["dispatchedAt"] = i.DispatchedAt, ["inFlight"] = inFlight, ["createdAt"] = i.CreatedAt, ["updatedAt"] = i.UpdatedAt,
             ["dispatchCount"] = store.DispatchCount(i.Id),
+            ["attachments"] = new JsonArray([.. BacklogFiles.List(DataDir, i.Label).Select(f => (JsonNode)new JsonObject
+            {
+                ["name"] = f.Name, ["size"] = f.Size, ["image"] = f.Image,
+            })]),
         };
     }
 

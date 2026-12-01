@@ -27,6 +27,8 @@ public class AuditClassificationTests
         "agents.test",
         "backlog.add",
         "backlog.archive",
+        "backlog.attach",
+        "backlog.detach",
         "backlog.delete",
         "backlog.dispatch",
         "backlog.dispatchNew",
