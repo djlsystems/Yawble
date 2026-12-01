@@ -28,6 +28,23 @@ public sealed partial class BusStore
             "SELECT count(*) FROM messages WHERE type LIKE 'agent.instruction.%' AND json_valid(payload) AND json_extract(payload, '$.retroOf') = $c;",
             ("$c", correlation)) > 0;
 
+    /// <summary>
+    /// Which of these deliverables are retrospectives (their root is a retro item), each with the deliverable it looks back on.
+    /// One statement: the roots by seq.
+    /// </summary>
+    public IReadOnlyDictionary<long, long> RetroRoots(IReadOnlyCollection<long> deliverables)
+    {
+        var map = new Dictionary<long, long>();
+        if (deliverables.Count == 0) return map;
+        using var cmd = Command(
+            "SELECT seq, type, payload FROM messages WHERE seq IN (SELECT value FROM json_each($ids)) AND instr(payload, '\"retroOf\"') > 0;",
+            ("$ids", Ids(deliverables)));
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+            if (RetroOf(r.GetString(1), r.GetString(2)) is { } of) map[r.GetInt64(0)] = of;
+        return map;
+    }
+
     /// <summary>The deliverable a retro item is for, when this message is one (its payload's retroOf); null otherwise.</summary>
     public static long? RetroOf(Message m) => RetroOf(m.Type, m.Payload);
 

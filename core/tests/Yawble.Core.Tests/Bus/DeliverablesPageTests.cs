@@ -215,6 +215,37 @@ public class DeliverablesPageTests
     }
 
     [Fact]
+    public async Task ARetrospective_IsLeftOutOfTheLists_UnlessAskedFor_AndSaysWhatItLooksBackOn()
+    {
+        await using var rig = await Rig.CreateAsync("Alpha:Ada");
+        var done = rig.Tell("Alpha", "Ada", "Ship the parser");
+        rig.Complete(done, "Alpha/Ada");
+        rig.Clock.Advance(TimeSpan.FromMinutes(1));
+        var retro = rig.Store.Append(new NewMessage(MessageTypes.InstructionPrefix + "Alpha/Manager",
+            new JsonObject { ["text"] = BusEngine.RetroText(done), [BusEngine.RetroMarker] = done }.ToJsonString(), MessageTypes.HostSource, null)).Seq;
+        var open = rig.Tell("Alpha", "Ada", "Next job");
+
+        // deliverables.list: rows and counts without it, and counts.retros says one is there.
+        var page = await rig.List(new { state = "all" });
+        Assert.Equal([open, done], Ids(page));
+        Assert.Equal((2, 1, 1), (page["counts"]!["all"]!.GetValue<int>(), page["counts"]!["open"]!.GetValue<int>(), page["counts"]!["retros"]!.GetValue<int>()));
+        Assert.Null(Row(page, done)["retroOf"]);
+
+        var withRetros = await rig.List(new { state = "all", retros = true });
+        Assert.Equal([open, retro, done], Ids(withRetros));
+        Assert.Equal((3, 2, 1), (withRetros["counts"]!["all"]!.GetValue<int>(), withRetros["counts"]!["open"]!.GetValue<int>(), withRetros["counts"]!["retros"]!.GetValue<int>()));
+        Assert.Equal(done, Row(withRetros, retro)["retroOf"]!.GetValue<long>());
+
+        // bus.deliverables (a team's tile and the Monitor): the same, and the bus's own read keeps every one.
+        var tile = await rig.Rpc.DispatchAsync("bus.deliverables", new JsonObject { ["teamId"] = rig.Teams["Alpha"] }, Ct);
+        Assert.Equal([open, done], tile!.AsArray().Select(w => w!["id"]!.GetValue<long>()));
+        var tileAll = await rig.Rpc.DispatchAsync("bus.deliverables", new JsonObject { ["teamId"] = rig.Teams["Alpha"], ["retros"] = true }, Ct);
+        Assert.Equal([open, retro, done], tileAll!.AsArray().Select(w => w!["id"]!.GetValue<long>()));
+        Assert.Equal(done, tileAll.AsArray().Single(w => w!["id"]!.GetValue<long>() == retro)!["retroOf"]!.GetValue<long>());
+        Assert.Contains(retro, (await rig.Engine.DeliverablesAsync("Alpha", 30, Ct)).Select(d => d.Id));
+    }
+
+    [Fact]
     public async Task EveryOpenDeliverable_IsListed_PastTheLimit()
     {
         await using var rig = await Rig.CreateAsync("Alpha:Ada", "Beta:Bob");

@@ -146,6 +146,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     should act on, merging them into team_retros with the Manager-only tool **team_retros_write** (the whole new text).
     Only an eventful deliverable gets one: a small, uneventful deliverable gets no retrospective, and a deliverable that was
     closed or expired instead of completed never does (nor does a retrospective's own deliverable).
+    A retrospective runs as its own deliverable, which the lists leave out: the team page, the Monitor, the cloud
+    dashboard and the Deliverables page's counts. On the Deliverables page, tick **Retrospectives** (shown with how many
+    there are) to list them, each marked "Retro of #N" with the deliverable it looks back on.
     The tool writes only its own team's team_retros, nothing else; it refuses a text over 4000 characters (saying its
     size), and refuses a write when the text changed since that run read it (the person edited it meanwhile), so the
     Manager reads it again and merges into the person's text: a person's edit is never reset.

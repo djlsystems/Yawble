@@ -179,11 +179,11 @@ public sealed partial class BusScreens
     /// A team's deliverables for a screen (bus.deliverables: the team's Deliverables, the Monitor, the expiry notes; the
     /// backlog's item; the cloud dashboard's summary): the same list, read without the gate.
     /// </summary>
-    public Task<IReadOnlyList<DeliverableSummary>> DeliverablesForScreenAsync(string team, int limit = 30, CancellationToken ct = default, bool time = true) =>
+    public Task<IReadOnlyList<DeliverableSummary>> DeliverablesForScreenAsync(string team, int limit = 30, CancellationToken ct = default, bool time = true, bool retros = true) =>
         ReadAsync((store, view) =>
         {
             var now = store.Clock.GetUtcNow();
-            return _model.DeliverablesOf(store, view.Runs, r => view.ActivityOf(r, now), team, limit, now, time);
+            return _model.DeliverablesOf(store, view.Runs, r => view.ActivityOf(r, now), team, limit, now, time, retros);
         }, ct);
 
     /// <summary>The same warnings for a screen (bus.decisions, polled by a team's page): read without the gate.</summary>
@@ -196,6 +196,10 @@ public sealed partial class BusScreens
     /// </summary>
     public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit = DefaultPageLimit, CancellationToken ct = default) =>
         DeliverablesPageAsync(teamId, q, state, limit, include: null, ct);
+
+    /// <summary>The page, with or without the Managers' retrospectives (<paramref name="retros"/>; the other overloads include them).</summary>
+    public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit, Func<long, bool>? include, bool retros, CancellationToken ct) =>
+        ReadAsync((store, view) => _page.ReadPage(store, view, teamId, q, state, Math.Clamp(limit, 1, MaxPageLimit), only: null, include, retros), ct);
 
     /// <summary>
     /// As above, keeping only the deliverables <paramref name="include"/> says yes to (the goal filter), before the counts:
