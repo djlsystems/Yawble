@@ -161,7 +161,10 @@ public static class CompanionTools
     /// The plan the window shows for a destructive tool that has no list of its own (not <see cref="SelfConfirming"/>).
     /// Only identifying arguments are named: never team_env_set's value.
     /// </summary>
-    public static string Describe(string tool, JsonObject args)
+    public static string Describe(string tool, JsonObject args) => Describe(tool, args, noPullRequests: false);
+
+    /// <param name="noPullRequests">git_pr_open on a repository set to Pull requests: never: the plan says so (it still opens).</param>
+    public static string Describe(string tool, JsonObject args, bool noPullRequests)
     {
         var team = Text(args, "team") ?? "?";
         var repo = Text(args, "repo") ?? "main";
@@ -170,6 +173,7 @@ public static class CompanionTools
             "git_push_branch" => $"Push branch {Text(args, "branch")} of {team} ({repo} repository) to origin. Never forced.",
             "git_sync_branch" => $"Bring branch {Text(args, "branch")} of {team} ({repo} repository) current with the base branch: a merge commit; a conflict changes nothing.",
             "git_pr_open" => $"Open a pull request for branch {Text(args, "branch")} of {team} ({repo} repository) into the base branch, titled \"{Text(args, "title")}\"." +
+                             (noPullRequests ? " This repository is set to Pull requests: never." : "") +
                              (Text(args, "body") is { } body ? $"\nIts description, in full:\n{body}" : ""),
             "git_checkout_update" => $"Bring the checkout of {team}'s {repo} repository on this computer up to date with origin's base branch: a fast-forward only; uncommitted changes or commits origin lacks leave it as it is.",
             "team_env_set" => new RpcArgs(args).Flag("remove", fromText: true)

@@ -225,6 +225,71 @@ describe('Team settings > Repositories: provider and link pattern', () => {
     expect(calls.find((c) => c.method === 'teams.setRepo')!.params).toEqual({ teamId: 3, provider: null, linkPattern: two });
   });
 
+  describe('Pull requests', () => {
+    const prAnswers = (state: { main: RepoProviderInfo; tools: RepoProviderInfo }, fail = false) => ({
+      ...answers(state),
+      'teams.repos': () => ({
+        main: { path: 'C:/r', baseBranch: 'trunk', managed: false, origin: null, name: 'svc', ...state.main },
+        extras: [
+          { name: 'tools', path: 'C:/t', writable: true, baseBranch: 'main', source: null, ...state.tools },
+          { name: 'docs', path: 'C:/d', writable: false, baseBranch: 'main', source: null },
+        ],
+      }),
+      'teams.setRepoPullRequests': (p: any) => {
+        if (fail) throw new Error('unknown repository');
+        (p.name === 'tools' ? state.tools : state.main).pullRequests = p.pullRequests;
+        return {};
+      },
+    });
+    const select = (w: ReturnType<typeof mountIt>, id: string) => w.find(`[data-test=${id}-pull-requests]`);
+    const open = async (api: YawbleApi) => {
+      const w = mountIt(api);
+      await flushPromises();
+      await w.find('[data-test=manage-tab-repos]').trigger('click');
+      await flushPromises();
+      return w;
+    };
+
+    it('shows the current value for main and each writable repository, with or without a provider, and none for a read-only one', async () => {
+      const { api } = fakeApi(prAnswers({ main: {}, tools: { pullRequests: 'never', prSupported: false } }));
+      const w = await open(api);
+      expect((select(w, 'repo-main').element as HTMLSelectElement).value).toBe('auto'); // missing: auto
+      expect((select(w, 'repo-tools').element as HTMLSelectElement).value).toBe('never');
+      expect(select(w, 'repo-docs').exists()).toBe(false);
+      expect(select(w, 'repo-main').findAll('option').map((o) => o.text())).toEqual([
+        'Open automatically after a finished deliverable', 'Never (the team merges into trunk directly)']);
+      expect(select(w, 'repo-tools').findAll('option')[1].text()).toBe('Never (the team merges into main directly)');
+      expect(w.find('[data-test=repo-main]').text()).toContain('Pull requests');
+    });
+
+    it('a change saves at once with teams.setRepoPullRequests and reads teams.repos again', async () => {
+      const state = { main: {} as RepoProviderInfo, tools: { pullRequests: 'never' } as RepoProviderInfo };
+      const { api, calls } = fakeApi(prAnswers(state));
+      const w = await open(api);
+      const reads = calls.filter((c) => c.method === 'teams.repos').length;
+      await select(w, 'repo-main').setValue('never');
+      await flushPromises();
+      expect(calls.filter((c) => c.method === 'teams.setRepoPullRequests').map((c) => c.params)).toEqual([{ teamId: 3, pullRequests: 'never' }]);
+      expect(calls.filter((c) => c.method === 'teams.repos').length).toBe(reads + 1);
+      expect((select(w, 'repo-main').element as HTMLSelectElement).value).toBe('never');
+
+      await select(w, 'repo-tools').setValue('auto');
+      await flushPromises();
+      expect(calls.filter((c) => c.method === 'teams.setRepoPullRequests')[1].params).toEqual({ teamId: 3, name: 'tools', pullRequests: 'auto' });
+      expect(state.tools.pullRequests).toBe('auto');
+      expect(calls.some((c) => c.method === 'teams.setRepo')).toBe(false);
+    });
+
+    it('a refused change shows the error and goes back to what the core holds', async () => {
+      const { api } = fakeApi(prAnswers({ main: { pullRequests: 'auto' }, tools: {} }, true));
+      const w = await open(api);
+      await select(w, 'repo-main').setValue('never');
+      await flushPromises();
+      expect(w.text()).toContain('unknown repository');
+      expect((select(w, 'repo-main').element as HTMLSelectElement).value).toBe('auto');
+    });
+  });
+
   it('an older core (no providerDetected) shows no provider fields', async () => {
     const { api } = fakeApi(answers({ main: {}, tools: {} }));
     const w = mountIt(api);

@@ -972,11 +972,14 @@ export const GIT_PROVIDERS: GitProvider[] = ['github', 'gitlab', 'bitbucket', 'a
 /** What teams.repos adds to main and to each extra (absent from an older core). provider: the person's override
  * (null: none, detection is used); providerDetected: from origin; linkPattern: one or more templates separated by
  * whitespace, each used for the link kind whose placeholders it holds (LINK_PATTERN_KINDS); prSupported, or
- * prUnavailable: why not (shown as is). The core may also send providerOverride, equal to provider: ignored. */
+ * prUnavailable: why not (shown as is). The core may also send providerOverride, equal to provider: ignored.
+ * pullRequests: whether the app opens a pull request after a finished deliverable (missing: auto). */
 export interface RepoProviderInfo {
   provider?: GitProvider | null; providerDetected?: GitProvider | null; linkPattern?: string | null;
-  prSupported?: boolean; prUnavailable?: string | null;
+  prSupported?: boolean; prUnavailable?: string | null; pullRequests?: RepoPullRequests;
 }
+/** auto: the app opens the pull request after a finished deliverable; never: the team merges into the base itself. */
+export type RepoPullRequests = 'auto' | 'never';
 /** git.webLink {teamId, team, repo?, kind, commit?, branch?, file?, from?, to?, pr?} -> { url } (null: no link, e.g.
  * a commit not on origin or a host with no provider and no pattern). */
 export const GIT_WEB_LINK = 'git.webLink';
@@ -984,6 +987,9 @@ export type GitWebLinkKind = 'commit' | 'branch' | 'file' | 'compare' | 'pr';
 export interface GitWebLinkQuery { kind: GitWebLinkKind; commit?: string; branch?: string; file?: string; from?: string; to?: string; pr?: number }
 /** teams.setRepo {teamId, name? (an extra's; absent: the main one), provider (null: detect), linkPattern (null: none)}. */
 export const TEAMS_SET_REPO = 'teams.setRepo';
+/** teams.setRepoPullRequests {teamId, name? (an extra's; absent: the main one), pullRequests: 'auto' | 'never'}; answers
+ * like teams.setRepo, an error for a bad value or an unknown repository. */
+export const TEAMS_SET_REPO_PULL_REQUESTS = 'teams.setRepoPullRequests';
 /** A linkPattern template is used for the kind whose placeholders it holds exactly; {base} and
  * {path} may appear in any template. */
 export const LINK_PATTERN_KINDS: { kind: GitWebLinkKind; placeholders: string[] }[] = [

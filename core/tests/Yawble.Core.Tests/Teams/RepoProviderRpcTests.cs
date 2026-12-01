@@ -221,6 +221,57 @@ public sealed class RepoProviderRpcTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TeamsRepos_SaysEachRepositorysPullRequestSetting_AndSetRepoPullRequestsChangesOnlyThatOne()
+    {
+        Git("init", "-q", "-b", "main");
+        Git("commit", "-q", "--allow-empty", "-m", "first");
+        Git("remote", "add", "origin", "https://github.com/acme/app.git");
+        var teamId = await _bus.CreateTeamAsync("web", "Manager", "claude", _work, Ct);
+        await _bus.Repos!.EnsureTeamRepoAsync(teamId, "web", Ct);
+        var extra = _work + "lib";
+        Directory.CreateDirectory(extra);
+        GitIn(extra, "init", "-q", "-b", "main");
+        GitIn(extra, "commit", "-q", "--allow-empty", "-m", "first");
+        await Call("teams.addRepo", new JsonObject { ["teamId"] = teamId, ["path"] = extra, ["name"] = "lib" });
+
+        // The default: every repository "auto".
+        var listed = await Call("teams.repos", new JsonObject { ["teamId"] = teamId });
+        Assert.Equal("auto", listed["main"]!["pullRequests"]!.GetValue<string>());
+        Assert.Equal("auto", listed["extras"]![0]!["pullRequests"]!.GetValue<string>());
+
+        // name absent: the main one. It answers the entry as teams.repos shows it.
+        var set = await Call("teams.setRepoPullRequests", new JsonObject { ["teamId"] = teamId, ["pullRequests"] = "never" });
+        Assert.Equal("never", set["pullRequests"]!.GetValue<string>());
+        listed = await Call("teams.repos", new JsonObject { ["teamId"] = teamId });
+        Assert.Equal(listed["main"]!.ToJsonString(), set.ToJsonString());
+        Assert.Equal("auto", listed["extras"]![0]!["pullRequests"]!.GetValue<string>());
+        Assert.True(_bus.Repos.NoPullRequests(teamId, null));
+        Assert.True(_bus.Repos.NoPullRequests("WEB", "main"));
+        Assert.False(_bus.Repos.NoPullRequests(teamId, "lib"));
+
+        // An extra by name (any case) answers its own entry; main stays as it was.
+        var lib = await Call("teams.setRepoPullRequests", new JsonObject { ["teamId"] = teamId, ["name"] = "LIB", ["pullRequests"] = "never" });
+        Assert.Equal(("lib", "never"), (lib["name"]!.GetValue<string>(), lib["pullRequests"]!.GetValue<string>()));
+        var back = await Call("teams.setRepoPullRequests", new JsonObject { ["teamId"] = teamId, ["name"] = "main", ["pullRequests"] = "auto" });
+        Assert.Equal("auto", back["pullRequests"]!.GetValue<string>());
+        listed = await Call("teams.repos", new JsonObject { ["teamId"] = teamId });
+        Assert.Equal(("auto", "never"), (listed["main"]!["pullRequests"]!.GetValue<string>(), listed["extras"]![0]!["pullRequests"]!.GetValue<string>()));
+
+        // A mode other than auto or never, or a repository the team does not have: an invalid answer, nothing changed.
+        var bad = await Assert.ThrowsAsync<RpcException>(() => _rpc.DispatchAsync("teams.setRepoPullRequests", new JsonObject { ["teamId"] = teamId, ["pullRequests"] = "sometimes" }, Ct));
+        Assert.Equal("invalid", bad.Code);
+        Assert.Contains("use auto or never", bad.Message);
+        Assert.Equal("invalid", (await Assert.ThrowsAsync<RpcException>(() => _rpc.DispatchAsync("teams.setRepoPullRequests",
+            new JsonObject { ["teamId"] = teamId, ["name"] = "nope", ["pullRequests"] = "never" }, Ct))).Code);
+        Assert.Equal("invalid", (await Assert.ThrowsAsync<RpcException>(() => _rpc.DispatchAsync("teams.setRepoPullRequests",
+            new JsonObject { ["teamId"] = teamId }, Ct))).Code);
+        Assert.False(_bus.Repos.NoPullRequests(teamId, "main"));
+
+        Assert.False(AuditLog.IsReadOnly("teams.setRepoPullRequests"));
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["teams.setRepoPullRequests"]);
+    }
+
+    [Fact]
     public void ALinkIsARead_ForAVisitorAndTheAudit_TheOverrideAChange()
     {
         Assert.Equal("git.webLink", GitRoutes.WebLinkMethod);
