@@ -268,6 +268,52 @@ public sealed class HistoryRetentionTests : IDisposable
         Assert.Equal(2, Count("SELECT count(*) FROM backlog_dispatches"));
     }
 
+    private long StateLine(long card, double daysAgo, string category, double? untilDaysAgo = null, string kind = "state")
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO board_timeline (card_id, member, kind, at, until, category, done) VALUES (@c, 'Ada', @k, @a, @u, @cat, 1) RETURNING id;";
+        cmd.Parameters.AddWithValue("@c", card);
+        cmd.Parameters.AddWithValue("@k", kind);
+        cmd.Parameters.AddWithValue("@a", Ago(daysAgo));
+        cmd.Parameters.AddWithValue("@u", untilDaysAgo is { } u ? Ago(u) : DBNull.Value);
+        cmd.Parameters.AddWithValue("@cat", kind == "state" ? category : DBNull.Value);
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+
+    [Fact]
+    public void BoardHistory_ACardInDoneLosesOldTimeLines_ButItsNewestStateAndARunningScheduledSpan_AnActiveCardNone()
+    {
+        var done = Card("done", 10);
+        var oldest = StateLine(done, 800, "agent-working");
+        var stall = StateLine(done, 700, "", kind: "stall", untilDaysAgo: 699);
+        var newestState = StateLine(done, 500, "was-done");
+        var scheduled = StateLine(done, 450, "scheduled", untilDaysAgo: -10); // its wake is still ahead
+        var active = Card("in-progress", 10);
+        StateLine(active, 800, "agent-working");
+        StateLine(active, 700, "idle");
+
+        _logs.Sweep();
+
+        Assert.Equal([newestState, scheduled], Ids($"SELECT id FROM board_timeline WHERE card_id = {done} ORDER BY id"));
+        Assert.DoesNotContain(oldest, Ids("SELECT id FROM board_timeline"));
+        Assert.DoesNotContain(stall, Ids("SELECT id FROM board_timeline"));
+        Assert.Equal(2, Count($"SELECT count(*) FROM board_timeline WHERE card_id = {active}"));
+    }
+
+    private List<long> Ids(string sql)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        using var r = cmd.ExecuteReader();
+        var list = new List<long>();
+        while (r.Read()) list.Add(r.GetInt64(0));
+        return list;
+    }
+
     [Fact]
     public void BoardHistory_FollowsAChangedSetting_AndZeroKeepsItForever()
     {

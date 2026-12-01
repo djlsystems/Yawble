@@ -318,10 +318,13 @@ public static class LogSources
             // be filled in from its lines (TimelineRebuild) keeps them. A card cleared from Done whose newest line is older than
             // the cutoff goes whole: its lines and its timeline with it.
             new("board_trail", "at", 365,
-                "the history of cards in Done before the cutoff: who moved them, the comments and what the team said. A card cleared from Done with nothing newer goes from the board's data, with its time accounting, so its deliverable's time and its backlog item's card count leave it out. A card on the board keeps all of its history. Backlog items archived before the cutoff are deleted, with the record of their dispatches.",
+                "the history of cards in Done before the cutoff: who moved them, the comments and what the team said. A card cleared from Done with nothing newer goes from the board's data, with its time accounting, so its deliverable's time and its backlog item's card count leave it out. A card in Done also loses its time accounting before the cutoff, so its time and its deliverable's count only what is newer. A card on the board keeps all of its history. Backlog items archived before the cutoff are deleted, with the record of their dispatches.",
                 Where: "card_id IN (SELECT id FROM board_cards WHERE lane = 'done' AND timeline_rebuild = 0)",
                 Also:
                 [
+                    // A card in Done loses its old time accounting lines too, all but its newest state line (what it is in now,
+                    // which the next change of state is compared with); a Scheduled span still running stays.
+                    new("board_timeline", "COALESCE(until, at)", null, "", Where: DoneCardOldLine),
                     new("board_timeline", "(SELECT c.updated_at FROM board_cards c WHERE c.id = board_timeline.card_id)", null, "",
                         Where: $"card_id IN (SELECT id FROM board_cards WHERE {ClearedCardGoes})"),
                     new("board_cards", "updated_at", null, "", Where: ClearedCardGoes),
@@ -399,6 +402,13 @@ public static class LogSources
           AND NOT EXISTS (SELECT 1 FROM messages m JOIN messages k ON k.causation_seq = m.seq WHERE m.correlation_id = h.id AND k.correlation_id <> h.id)
         ORDER BY h.id LIMIT {MessagesPruneDeliverables};
         """;
+
+    /// <summary>A time accounting line (board_timeline, 0047) of a card in Done that pruning deletes: any but the card's newest
+    /// state line other than Scheduled (BoardStore.RecordState reads it), of a card whose timeline is filled in.</summary>
+    private const string DoneCardOldLine =
+        "card_id IN (SELECT id FROM board_cards WHERE lane = 'done' AND timeline_rebuild = 0) " +
+        "AND id <> (SELECT k.id FROM board_timeline k WHERE k.card_id = board_timeline.card_id AND k.kind = 'state' " +
+        $"AND k.category <> '{Board.TimeCategories.Scheduled}' ORDER BY k.at DESC, k.id DESC LIMIT 1)";
 
     /// <summary>
     /// A board card that pruning deletes (with its trail and timeline): cleared from Done (0037), cleared before the cutoff,
