@@ -39,7 +39,9 @@ public sealed class CoreServices : IAsyncDisposable
     /// <summary>The services disposing gives back, in the order they were made: disposed last to first.</summary>
     private readonly List<(string Service, Func<ValueTask> Dispose)> _owned = [];
 
+#if YAWBLE_TEST_RUNNERS
     private readonly Late<Yawble.Core.Bus.BusEngine> _busForFakePty = new("FakePtyRunner's bus", nameof(BindBusToFakePtyRunner));
+#endif
     private readonly Late<ScriptRunner> _scriptRunnerForBus = new("ScriptDispatchRunner's script runner", nameof(BindScriptRunnerToBus));
     private readonly Late<JsonRoute> _boardForConcierge = new("the Concierge route's Board", nameof(BindBoardToConcierge));
     private readonly Late<Yawble.Core.Ops.DoctorRpc> _doctorForConcierge = new("the Concierge route's doctor", nameof(BindDoctorAndBackupsToConcierge));
@@ -73,7 +75,13 @@ public sealed class CoreServices : IAsyncDisposable
         _database = $"Data Source={CoreHost.DatabasePath(host.DataDir)}";
         _env = host.Env;
         _log = host.Log;
+#if YAWBLE_TEST_RUNNERS
         _fakePty = host.Env(Yawble.Core.Bus.BusHost.RunnerVariable) == "fake-pty";
+#else
+        // A Release core has no test runners: it runs the real runner and says the switches it was given are ignored.
+        _fakePty = false;
+        Yawble.Core.Bus.TestRunnerSwitches.LogIgnored(host.Env, host.Log);
+#endif
     }
 
     public Yawble.Core.Agents.ICliDetector Clis => _host.Clis;
@@ -216,11 +224,15 @@ public sealed class CoreServices : IAsyncDisposable
     /// </summary>
     private async Task StartBusAsync()
     {
+#if YAWBLE_TEST_RUNNERS
         Yawble.Core.Bus.IAgentRunner? uiRunner = _fakePty
             ? new Yawble.Core.Ui.FakePtyRunner(Terminals,
                 id => _busForFakePty.OrNull?.MemberAsync(id).GetAwaiter().GetResult()?.Cli ?? "claude",
-                int.TryParse(_env("YAWBLE_FAKE_RUN_TICKS"), out var fakeTicks) ? fakeTicks : 8)
+                int.TryParse(_env(Yawble.Core.Bus.TestRunnerSwitches.TicksVariable), out var fakeTicks) ? fakeTicks : 8)
             : null;
+#else
+        Yawble.Core.Bus.IAgentRunner? uiRunner = null;
+#endif
         Bus = OwnAsync(await Yawble.Core.Bus.BusHost.StartAsync(
             _database, _env, line => _log($"bus: {line}"),
             Launch.Runner, uiRunner, Yawble.Core.Scheduling.PolicyRunLimit.From(_database, line => _log($"bus: {line}")),
@@ -231,7 +243,9 @@ public sealed class CoreServices : IAsyncDisposable
             // A script's member's runs go to the script runner, agents' to the launcher.
             wrapRunner: r => new Yawble.Core.Launch.ScriptDispatchRunner(r, () => _scriptRunnerForBus.OrNull),
             envVault: TeamEnv));
+#if YAWBLE_TEST_RUNNERS
         BindBusToFakePtyRunner();
+#endif
     }
 
     /// <summary>
@@ -303,10 +317,15 @@ public sealed class CoreServices : IAsyncDisposable
         _grokKeeper = Launch.Keeper ?? ownKeeper!;
         // The keeper of the app-private Grok home is not started; runs use the host's own Grok sign-in.
         // Open interactive CLI: a session (a global run slot, then the CLI on a sandbox PTY). The echo fake only
-        // with the fake-pty runner, or when the launcher is off on this machine.
+        // with the fake-pty runner, or when the launcher is off on this machine, in a build with the test runners; a
+        // Release core with the launcher off refuses it with the launcher's reason.
         Yawble.Core.Ui.IInteractiveSessions interactive = !_fakePty && Launch.Launcher is { } launcher
             ? new Yawble.Core.Ui.LauncherInteractiveSessions(new Yawble.Core.Launch.InteractiveSessions(Bus, launcher), Terminals)
+#if YAWBLE_TEST_RUNNERS
             : new Yawble.Core.Ui.FakeInteractiveSessions(Terminals, Bus);
+#else
+            : new Yawble.Core.Ui.UnavailableInteractiveSessions(Launch.Problem);
+#endif
         Window = new Yawble.Core.Ui.UiRpc(Bus, Policies, Layouts,
             new Yawble.Core.Ui.ModelCredentials(Credentials, _grokHome, _grokKeeper),
             new Yawble.Core.Ui.HostPaneTerminals(Terminals, HostCliPath, _grokKeeper),
@@ -637,8 +656,10 @@ public sealed class CoreServices : IAsyncDisposable
 
     // ---------------------------------------------------------------- cycles: each service of a pair needs the other
 
+#if YAWBLE_TEST_RUNNERS
     /// <summary>The fake-pty runner is given to the bus when the bus starts, and asks the bus which CLI a member runs.</summary>
     private void BindBusToFakePtyRunner() => _busForFakePty.Bind(Bus);
+#endif
 
     /// <summary>
     /// The bus hands a script member's runs to the script runner (through the dispatch runner it was started with) and asks
@@ -858,7 +879,9 @@ public sealed class CoreServices : IAsyncDisposable
         var hostTasks = Integrations.HostTasks?.Service;
         var approvals = Approvals;
         return new WiringCheck()
+#if YAWBLE_TEST_RUNNERS
             .Required(_busForFakePty)
+#endif
             .Required(_scriptRunnerForBus)
             .Required("BusEngine.ScriptMembers", Bus.ScriptMembers, nameof(BindScriptRunnerToBus))
             .Required("ScriptRunner.Decisions", ScriptRunner.Decisions, nameof(MakeScripts))
