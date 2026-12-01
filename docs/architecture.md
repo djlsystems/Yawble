@@ -89,6 +89,10 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   on standard error, with its time) and `<data>/cloud-link-audit.log`. `LogService` (`core/src/Yawble.Core/Logs/`) pages,
   filters, sorts and prunes them all; a member's activity is one query across them. Retention is per log, in
   `app_meta` (`logs.retention.<log>`), applied by a daily sweep, which also forgets transcripts whose file is gone.
+  A prune of `messages` decides once, at its start, which deliverables go (ended, older than the cutoff, read by every
+  cursor and needed by nothing still open) and deletes each whole: its messages, the runs and wakes they caused and its
+  `deliverable_*` rows. A prune of `agent_changes` drops the table's delete trigger inside its own transaction and makes
+  it again before the commit, so nothing else can delete from it.
 - Secrets never go into the database or a log (see [Connections and integrations](connections-and-integrations.md)).
 - A team's environment values are in the database encrypted (`teams.env`: the names readable, each value sealed with
   AES-256-GCM by `Teams/TeamEnvVault.cs`). The key is one entry in the credential store (`team-env.key`). Values found
