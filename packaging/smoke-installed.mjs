@@ -132,7 +132,10 @@ try {
   }
   await Promise.race([ended, new Promise((r) => setTimeout(r, 10_000))]);
   if (child.exitCode === null) child.kill();
-  rmSync(appRoot, { recursive: true, force: true });
+  // The app's helper processes can still hold files for a moment after it ends (EPERM on Windows): retry, then leave
+  // the folder rather than fail a run whose checks passed.
+  try { rmSync(appRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); }
+  catch (e) { console.log(`could not remove ${appRoot}: ${e.message}`); }
 }
 console.log(ok ? 'installed app: OK' : 'installed app: FAILED');
 process.exit(ok ? 0 : 1);
