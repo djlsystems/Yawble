@@ -1,6 +1,8 @@
-// The contract between the remote view opened by the cloud (remote.html?embed=1&theme=light|dark, in a frame)
-// and the cloud page around it. window.postMessage both ways; both sides check event.origin === location.origin and
-// event.source (the frame's parent window, or the frame's window), and ignore anything else. The text of the contract is
+// The contract between the remote view opened by the cloud (remote.html?embed=1&theme=light|dark&view=<token>, in a
+// sandboxed frame with an opaque origin) and the cloud page around it. window.postMessage both ways. The desktop takes a
+// message only from window.parent at its location.origin (the address's origin, the cloud site's) and posts to the
+// parent at that origin; the cloud takes a message only from the frame's window at the opaque origin ("null"). Anything
+// else is ignored. The text of the contract is
 // in docs/cloud-link.md ("Embedded in the cloud"); the cloud team keeps the same text. No backward compatibility:
 // a change here is a new version.
 
@@ -93,5 +95,11 @@ export interface EmbedNavigateMessage { type: 'yawble.navigate'; to: EmbedNaviga
 /** Cloud to desktop: the page's theme. */
 export interface EmbedThemeMessage { type: 'yawble.theme'; theme: EmbedTheme }
 
-export type EmbedToCloud = EmbedNavMessage | EmbedReadyMessage;
-export type CloudToEmbed = EmbedNavigateMessage | EmbedThemeMessage;
+/** Desktop to cloud: the socket connects anew and needs a new view token (a token opens one socket once). */
+export interface EmbedViewTokenAskMessage { type: 'yawble.viewToken.ask'; version: 1 }
+
+/** Cloud to desktop: the answer to an ask: a new view token, or null when the cloud gives none. */
+export interface EmbedViewTokenMessage { type: 'yawble.viewToken'; token: string | null }
+
+export type EmbedToCloud = EmbedNavMessage | EmbedReadyMessage | EmbedViewTokenAskMessage;
+export type CloudToEmbed = EmbedNavigateMessage | EmbedThemeMessage | EmbedViewTokenMessage;

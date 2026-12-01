@@ -144,18 +144,25 @@ The remote view learns its access from `core.getInfo`: over the Cloud Link the a
 
 ## Embedded in the cloud page
 
-The cloud opens the remote view in a frame as `/i/<id>/ui/remote.html?embed=1&theme=light|dark`. With `embed=1`
+The cloud opens the remote view in a frame as `/i/<id>/ui/remote.html?embed=1&theme=light|dark&view=<token>`. With `embed=1`
 the cloud draws one left pane (its own items, then this computer's sidebar items) and one theme switch for the whole
 page; the remote view publishes its sidebar to the cloud and does what the cloud asks, over the contract below.
 `remote.html` without `embed=1` is the plain remote view, with its own sidebar and theme switch. In embed mode the
 viewer's own stored remote theme is neither read nor written: the theme comes from the `theme` query parameter at
 load, then from `yawble.theme` messages.
 
+The frame is sandboxed with no `allow-same-origin`: the view runs in an opaque origin, with no cookie and no storage of
+the cloud site (what it would keep in the browser, such as pane sizes, lasts while the page is open). Its socket
+(`rpc` next to the page) opens with the view token in the page's address, `rpc?view=<token>`. A token opens one socket
+once, so when the socket connects anew the view asks the cloud page for a new token (`yawble.viewToken.ask`) and
+connects with the answer; with no answer it asks again after the same growing wait as any reconnect
+(`shell/src/renderer/src/remoteViewToken.ts`). Without `view` in its address the view connects to `rpc` as it is.
+
 The contract (the cloud has the same text; the TypeScript types are in `shell/src/shared/embedContract.ts`, the
 desktop's side in `shell/src/renderer/src/embed.ts`):
 
 ```text
-CONTRACT (window.postMessage, both sides check event.origin === location.origin and event.source; anything else is ignored)
+CONTRACT (window.postMessage; the desktop takes a message only from window.parent at its location.origin, the cloud's, and posts to the parent at that origin; the cloud takes a message only from the frame's window at the opaque origin "null"; anything else is ignored)
 Desktop to cloud: {type:'yawble.nav', version:1, nav} each time anything in it changes, and once on load. nav =
   { places: [{id, label, icon, badge|null, active, disabled}],   // New chat, Concierge, Teams, Goals, Deliverables, Backlog, Kanban board, Scripts, Documents, Monitor, Logs: the same ids/order as Sidebar.vue
     teams:  [{id, name, dot:'idle'|'running'|'waiting'|'queued'|'paused'|'attention', badge|null, active}],
@@ -167,6 +174,7 @@ Desktop to cloud: {type:'yawble.nav', version:1, nav} each time anything in it c
 Cloud to desktop: {type:'yawble.navigate', to:{kind:'place', id} | {kind:'team', id} | {kind:'chat', id} | {kind:'newTeam'} | {kind:'chatAction', id, action}} does exactly what the same click in the desktop sidebar does (including the confirm dialogs for a chat's actions, drawn inside the frame).
 Cloud to desktop: {type:'yawble.theme', theme}.
 Desktop to cloud: {type:'yawble.ready', version:1} once it listens.
+Desktop to cloud: {type:'yawble.viewToken.ask', version:1} when its socket connects anew; the cloud answers {type:'yawble.viewToken', token} (a new view token for this computer, or null).
 ```
 
 The values the desktop sends:
