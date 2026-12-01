@@ -52,6 +52,8 @@ async function clickMonitorDeliverable(id: number) {
   const w = mount(App, { props: { api: api(), pollMs: 60_000 }, attachTo: document.body });
   await flushPromises();
   await w.get('[data-test=nav-monitor]').trigger('click');
+  // The Monitor's file is fetched when it is first opened: a few flushPromises are not always long enough.
+  await vi.waitFor(() => expect(w.find('[data-test=monitor-deliverable]').exists()).toBe(true));
   for (let i = 0; i < 4; i++) await flushPromises();
   await w.findAll('[data-test=monitor-deliverable]').find((b) => b.attributes('data-id') === String(id))!.trigger('click');
   await vi.waitFor(() => expect(w.find('[data-test=deliverables-view]').exists()).toBe(true)); // loaded when first opened
@@ -92,6 +94,7 @@ describe('a deliverable clicked on the Monitor', () => {
     const w = mount(App, { props: { api: api(), pollMs: 60_000 }, attachTo: document.body });
     await flushPromises();
     await w.get('[data-test=nav-monitor]').trigger('click');
+    await vi.waitFor(() => expect(w.find('[data-test=monitor-deliverables-team]').exists()).toBe(true));
     for (let i = 0; i < 4; i++) await flushPromises();
     await w.get('[data-test=monitor-deliverables-team]').trigger('click');
     await vi.waitFor(() => expect(w.find('[data-test=deliverables-view]').exists()).toBe(true));
