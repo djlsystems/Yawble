@@ -14,7 +14,7 @@ const FIELD_CHARS = 16 * 1024;
 
 // The requests that carry a file or a long text, and the field it is in (the core's Uploads/UploadRpc.cs has the
 // same lists). A request that is not here is always sent whole.
-const FILE_FIELDS: Record<string, string> = { 'docs.upload': 'base64' };
+const FILE_FIELDS: Record<string, string> = { 'docs.upload': 'base64', 'backlog.attach': 'base64' };
 const TEXT_FIELDS: Record<string, string> = {
   'docs.write': 'text', 'scripts.write': 'text', 'scripts.import': 'file', 'backlog.add': 'body', 'backlog.edit': 'body',
 };
