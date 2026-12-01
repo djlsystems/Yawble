@@ -21,7 +21,11 @@ public static class ReleaseSignature
     /// openssl ec -pubout writes, on one line). A signature by any of them is accepted, so a new key can be added one
     /// release before the old one is removed. With none, the app asks for no signature and trusts the checksum file.
     /// </summary>
-    public static readonly IReadOnlyList<string> PinnedKeys = [];
+    public static readonly IReadOnlyList<string> PinnedKeys =
+    [
+        // The Linux release key (P-256), held offline from the account that publishes releases.
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwdLWJ4t1SlTVny+zzVSr1QnMyah/hVCMho+tzh1ApgVTHHsIeDuKhW0M/MefQPJlGqhLtPsETFbwNOZ+h0wIQg==",
+    ];
 
     /// <summary>Whether <paramref name="signature"/> (base64 text) is a signature of <paramref name="signed"/> by one of <paramref name="keys"/>.</summary>
     public static bool Valid(string signed, string signature, IReadOnlyList<string> keys)

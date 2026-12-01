@@ -8,6 +8,7 @@ using Yawble.Core.Ipc;
 using Yawble.Core.Link;
 using Yawble.Core.Policy;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Bus;
@@ -288,7 +289,7 @@ public class DeliverablesPageTests
         rig.Close(w);
         var got = await rig.Call("deliverables.get", new { deliverable = w });
         var messages = got["messages"]!.AsArray();
-        Assert.Equal(UiRpc.DeliverableMessages, messages.Count);
+        Assert.Equal(DeliverableRoutes.DeliverableMessages, messages.Count);
         Assert.Equal(("closed", "person", "not needed"), (S(messages[0]!["kind"]), S(messages[0]!["from"]), S(messages[0]!["text"])));
         Assert.Equal("step 39", S(messages[1]!["text"]));
         Assert.Equal("closed", S(got["deliverable"]!["status"]));
@@ -352,14 +353,14 @@ public class DeliverablesPageTests
 
         Seed(12);
         var before = Queries();
-        var small = await rig.Engine.DeliverablesPageAsync(null, null, null, BusEngine.MaxPageLimit, Ct);
+        var small = await rig.Engine.DeliverablesPageAsync(null, null, null, BusScreens.MaxPageLimit, Ct);
         var smallQueries = Queries() - before;
         Assert.Equal(12, small.Rows.Count);
 
         Seed(1000 - 12);
         before = Queries();
         var watch = Stopwatch.StartNew();
-        var big = await rig.Engine.DeliverablesPageAsync(null, null, null, BusEngine.MaxPageLimit, Ct);
+        var big = await rig.Engine.DeliverablesPageAsync(null, null, null, BusScreens.MaxPageLimit, Ct);
         watch.Stop();
         var bigQueries = Queries() - before;
         Assert.Equal(1000, big.Rows.Count);

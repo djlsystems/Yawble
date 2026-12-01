@@ -199,7 +199,7 @@ public class TeamGitTidyTests
         Assert.Equal("Ada", scratch.Member);
 
         // The window's contract (git.tidyPlan).
-        var json = Yawble.Core.Ui.UiRpc.TidyPlanJson(plan);
+        var json = Yawble.Core.Ui.Routes.GitRoutes.TidyPlanJson(plan);
         var row = json["repos"]![0]!["branches"]!.AsArray().First(b => b!["name"]!.GetValue<string>() == "members/alpha/ada")!;
         Assert.Equal("moved", row["class"]!.GetValue<string>());
         Assert.Equal(adaWork, row["teamSha"]!.GetValue<string>());

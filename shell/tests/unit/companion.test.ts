@@ -102,6 +102,20 @@ describe('CompanionAsks', () => {
     w.unmount();
   });
 
+  it('APlanThatDeletesUnmergedWork_ShowsItsWarningApart_AboveTheList', async () => {
+    const plan = 'Delete these branches in alpha:\nWARNING: 2 of these branches are NOT merged into main. Deleting them removes 5 commits that no branch that stays holds.\nmain (C:\\repo), base main:\n- delete old/a at abc';
+    const { api } = fakeApi({
+      'companion.list': () => list({ actions: [{ ...action(plan), id: 'c1', client: 'Concierge', tool: 'git_branches_delete', team: 'alpha' }, { ...action('Merge pull request #3'), id: 'c2' }] }),
+    });
+    const w = mount(CompanionAsks, { props: { api, pollMs: 60_000 } });
+    await flushPromises();
+    const [deleting, merging] = w.findAll('[data-test=companion-action]');
+    expect(deleting.get('[data-test=companion-warning]').text()).toBe('Warning. 2 of these branches are NOT merged into main. Deleting them removes 5 commits that no branch that stays holds.');
+    expect(deleting.get('[data-test=companion-plan]').text()).toContain('WARNING: 2 of these branches');
+    expect(merging.find('[data-test=companion-warning]').exists()).toBe(false);
+    w.unmount();
+  });
+
   it('TheConciergesOwnRequest_IsNamedAsTheConcierges_WithItsTeam_AndApproveOrDontApprove', async () => {
     const { api, calls } = fakeApi({
       'companion.list': () => list({ actions: [{ ...action('Merge pull request #3'), id: 'c1', client: 'Concierge', tool: 'git_pr_merge', team: 'DJL Websites System' }] }),

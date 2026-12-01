@@ -1,12 +1,13 @@
 using System.Text.Json.Nodes;
 using Yawble.Core.Teams;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Teams;
 
 /// <summary>
-/// The core's git.tidyPlan answer (UiRpc.TidyPlanJson) in the window's contract, as
+/// The core's git.tidyPlan answer (GitRoutes.TidyPlanJson) in the window's contract, as
 /// shell/src/shared/api.ts TidyPlan / TidyBranch / TidyClass declare it: the same field names, the same seven classes,
 /// optional fields left out when absent, and no local path in the answer. No git needed.
 /// </summary>
@@ -33,7 +34,7 @@ public sealed class TidyContractTests
         var bare = new TidyBranch("members/t/old", ["local"], TidyClasses.Merged);
         var plan = new TeamGitTidyPlan([new TidyRepo("main", @"C:\secret\team\repo", "main", [full, bare]) { Notes = ["a clone was not read"] }]);
 
-        var json = UiRpc.TidyPlanJson(plan);
+        var json = GitRoutes.TidyPlanJson(plan);
         var repo = Assert.IsType<JsonObject>(Assert.Single(json["repos"]!.AsArray()));
         Assert.Equal("main", (string?)repo["repo"]);
         Assert.Equal("a clone was not read", (string?)repo["notes"]![0]);

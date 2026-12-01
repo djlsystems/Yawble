@@ -346,7 +346,7 @@ export interface UpdateStatus {
  */
 export interface UpdateInfo { allUsers: boolean; admin: boolean; otherUsers: number }
 
-// ---- shapes of the core's answers (Ui/UiRpc.cs) ----
+// ---- shapes of the core's answers (Ui/Routes) ----
 
 /** One supported agent CLI as installed on this computer right now (core Agents/DetectedCli.cs, agents.detect). */
 export interface DetectedCli {
@@ -868,7 +868,7 @@ export interface ToolInstallProgress {
 export function checkToolAgain(api: Pick<YawbleApi, 'call'>, id: number): Promise<ToolInstallResult> {
   return api.call('tools.checkAgain', { id });
 }
-/** One holder of the heavy-work lease, or one run waiting for it (core: Bus/BusEngine.Lease.cs). since: ISO time. */
+/** One holder of the heavy-work lease, or one run waiting for it (core: Bus/HeavyLease.cs). since: ISO time. */
 export interface LeaseEntry { team: string; member: string; what: string; since: string; position?: number | null }
 /** The heavy-work lease: how many may hold it at once (app.heavyWorkAtOnce), who holds it, who waits in order. */
 export interface LeaseSnapshot { limit: number; holders: LeaseEntry[]; queue: LeaseEntry[] }
@@ -1162,7 +1162,7 @@ export interface AgentCard {
   lease?: 'holding' | 'waiting' | null; leaseWhat?: string | null; leasePosition?: number | null;
   /**
    * What the member needs from a person, loudest first: an open question, blocked, its last run failed (core
-   * UiRpc.Attention). "stopped": the person stopped its last run; shown neutral, never as needing the person.
+   * MonitorRoutes.Attention). "stopped": the person stopped its last run; shown neutral, never as needing the person.
    */
   attention?: 'decision' | 'blocked' | 'failed' | 'stopped' | null;
   /**

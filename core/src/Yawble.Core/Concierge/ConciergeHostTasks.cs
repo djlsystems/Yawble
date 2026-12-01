@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Yawble.Core.Provenance;
 using Yawble.Core.Tasks;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Concierge;
 
@@ -92,8 +94,9 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             throw new ArgumentException(extra == "args"
                 ? $"{RunTool} takes no arguments for the program: it runs an entry of the team's list exactly as the person allowed it. For other arguments ask with {RequestTool}"
                 : $"{RunTool} takes only 'team', 'task' and 'reason', not '{extra}': the program, its arguments and its environment are the ones the person allowed");
-        var name = Str(args, "task") ?? throw new ArgumentException($"'task' is required (see {ListTool})");
-        var reason = Str(args, "reason") ?? throw new ArgumentException("'reason' is required: one line, shown to the person");
+        var a = new RpcArgs(args, ArgErrors.Tool);
+        var name = a.Text("task", message: $"'task' is required (see {ListTool})");
+        var reason = a.Text("reason", message: "'reason' is required: one line, shown to the person");
         var requester = Requester(turn, Actor.Current);
         var result = await Service.RequestAsync(teamId, name, reason, requester, 0, 0, ct);
         var task = Service.Store.Task(teamId, name.Trim());
@@ -126,16 +129,17 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
     /// <summary>Where a run stands: its state, exit code, duration and the end of its log (live while it runs).</summary>
     public string Status(JsonObject args, Func<string, long?> teamIdOf)
     {
+        var a = new RpcArgs(args, ArgErrors.Tool);
         var store = Service.Store;
         TaskRunRow? run;
-        if (Long(args, "run") is { } runId)
+        if (Long(a, "run") is { } runId)
         {
             run = store.Run(runId) ?? throw new ArgumentException($"there is no task run {runId}");
         }
         else
         {
-            var team = Str(args, "team");
-            var name = Str(args, "task");
+            var team = a.OptText("team");
+            var name = a.OptText("task");
             if (team is null || name is null) throw new ArgumentException("give 'run' (the run's number), or 'team' and 'task' for that task's latest run");
             var teamId = teamIdOf(team) ?? throw new ArgumentException($"there is no team '{team}'");
             var task = store.Task(teamId, name.Trim()) ?? throw new ArgumentException($"{team} has no task named '{name}' (see {ListTool})");
@@ -207,22 +211,6 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             ("task", "string", "The task's name (with team).", false));
     }
 
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name, ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object", ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
-
     // ------------------------------------------------------------------ plumbing
 
     private static string RunOutcome(TaskRunRow r) => r.State switch
@@ -249,10 +237,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         return all.Length <= lines ? string.Join('\n', all) : string.Join('\n', all[^lines..]);
     }
 
-    private static string? Str(JsonObject args, string name) =>
-        args[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
-
-    private static long? Long(JsonObject args, string name) =>
+    private static long? Long(RpcArgs args, string name) =>
         args[name] is JsonValue v
             ? v.TryGetValue<long>(out var l) ? l : v.TryGetValue<int>(out var i) ? i : v.TryGetValue<string>(out var s) && long.TryParse(s, out var j) ? j : null
             : null;

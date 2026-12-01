@@ -1,0 +1,115 @@
+using System.Text.Json.Nodes;
+using Yawble.Core.Bus;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ui.Routes.RouteResults;
+
+namespace Yawble.Core.Ui.Routes;
+
+/// <summary>app.overview: every team, the run slots, and what waits for the person, as the window's frame polls it.</summary>
+internal sealed class OverviewRoutes(BusEngine bus)
+{
+    /// <summary>Other things that need the person, counted in app.overview's needsYou (the doctor's failing checks).</summary>
+    public Func<int>? ExtraNeedsYou { get; set; }
+
+    /// <summary>More things waiting for the person, for the bell's list: when each was asked, its kind, a short title and its team's name.</summary>
+    public Func<IEnumerable<(DateTimeOffset At, string Kind, string Title, string? Team)>>? ExtraAlerts { get; set; }
+
+    /// <summary>
+    /// Whether this core publishes <see cref="Ui.ChangeEvents"/>. app.overview then says changeEvents: true, and a
+    /// screen that hears it reads on those events and polls slowly; without it a screen polls as fast as it does for a
+    /// core that sends none.
+    /// </summary>
+    public bool ChangeEvents { get; set; }
+
+    /// <summary>This area's routes, each with whether it reads or changes.</summary>
+    internal void Register(RouteTable routes)
+    {
+        routes.Read("app.overview", async (p, ct) => await OverviewAsync(ct));
+    }
+
+    private async Task<JsonNode?> OverviewAsync(CancellationToken ct)
+    {
+        // The team list's waiting counts and the questions counted here come from the same read of the open questions.
+        var (teams, openByTeam) = await bus.TeamsOverviewAsync(ct);
+        var needsYou = 0;
+        var newest = new List<NeedsYouItem>(); // the OS notification names the newest thing waiting and its team
+        foreach (var t in teams)
+        {
+            if (!openByTeam.TryGetValue(t.Name, out var open)) continue;
+            needsYou += open.Count;
+            foreach (var d in open)
+                newest.Add(new(d.OccurredAt, "question", Bus.DecisionAsk.Read(d.Payload).Headline, t.Name));
+        }
+        needsYou += bus.Integrations?.PendingCount() ?? 0; // calls waiting for the person's approval
+        NewestAsks(newest, teams);
+        foreach (var (at, kind, title, team) in ExtraAlerts?.Invoke() ?? []) newest.Add(new(at, kind, title, team));
+        var networkAsks = bus.NetworkAsks?.PendingCount() ?? 0; // hosts agents were refused, waiting for the person (network.asks)
+        needsYou += networkAsks;
+        var toolAsks = bus.ToolAsks?.PendingCount() ?? 0; // tools agents asked the person to install (tools.asks)
+        needsYou += toolAsks;
+        var folderAsks = bus.FolderAsks?.PendingCount() ?? 0; // folders agents asked to read or write (folder.asks)
+        needsYou += folderAsks;
+        // Connections a service refused (needs reconnect): only the count here; names and reasons come from
+        // integrations.connectionAttention, which the Cloud Link refuses like every integrations.connection* method.
+        var reconnect = bus.Integrations?.ConnectionsNeedingReconnect().Count ?? 0;
+        needsYou += reconnect;
+        needsYou += bus.Repos?.SyncNotes().Count ?? 0; // a team branch that could not be brought up to its base
+        // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
+        // so it is not counted twice with the line above.
+        needsYou += ExtraNeedsYou?.Invoke() ?? 0;
+        var overview = new JsonObject
+        {
+            ["slots"] = S(await bus.RunSlotsForScreenAsync(ct)),
+            // The heavy-work lease: who holds it for what since when, and who waits (the Monitor's "Heavy work" line).
+            ["heavy"] = S(await bus.LeaseSnapshotAsync(ct)),
+            ["teams"] = S(teams),
+            // Open questions waiting on the person, across every team (the tray and the window's badge).
+            ["needsYou"] = needsYou,
+            ["needsReconnect"] = reconnect,
+            ["networkAsks"] = networkAsks,
+            ["toolAsks"] = toolAsks,
+            ["folderAsks"] = folderAsks,
+            // Each question and request waiting for the person, newest first (at most 50): { kind, title, team, teamId, at }.
+            // The window's bell lists them and marks their teams.
+            ["alerts"] = new JsonArray([.. newest.OrderByDescending(n => n.At).Take(50).Select(n => (JsonNode)new JsonObject
+            {
+                ["kind"] = n.Kind,
+                ["title"] = n.Title.Length <= 120 ? n.Title : n.Title[..120] + "…",
+                ["team"] = n.Team,
+                ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Id,
+                ["at"] = n.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            })]),
+            // The newest question or request waiting for the person: { kind, title, team, at }; null when none has a time (or none waits).
+            ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
+                ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
+                : null,
+        };
+        // This core tells the screens when to read again (teams.changed, overview.changed).
+        if (ChangeEvents) overview["changeEvents"] = true;
+        return overview;
+    }
+
+    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team);
+
+    /// <summary>The approvals, network, tool and folder requests waiting for the person, each with its time, kind, short title and team.</summary>
+    private void NewestAsks(List<NeedsYouItem> into, IReadOnlyList<TeamSummary> teams)
+    {
+        string? TeamName(long id) => teams.FirstOrDefault(t => t.Id == id)?.Name;
+        void Add(string at, string kind, string title, string? team)
+        {
+            if (DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)) into.Add(new(when, kind, title, team));
+        }
+        try
+        {
+            // A program an agent asks to run on this computer is its own kind, named by its command line.
+            foreach (var a in bus.Integrations?.HostTasks?.Service.Store.PendingAsks() ?? [])
+                Add(a.At, "program", Tasks.HostTaskRpc.AskTitle(a), TeamName(a.TeamId));
+            foreach (var a in (bus.Integrations?.Asks(null, pendingOnly: true) ?? []).Where(a => !a.Integration.StartsWith("task:", StringComparison.Ordinal)))
+                Add(a.At, "approval", $"{a.Integration} {a.Action ?? (a.Args.Count > 0 ? a.Args[0] : "")}".Trim(), TeamName(a.TeamId));
+            foreach (var a in bus.NetworkAsks?.Asks() ?? []) Add(a.At, "host", a.Host, a.Team);
+            foreach (var a in bus.ToolAsks?.Asks() ?? []) Add(a.At, "tool", a.Tool, a.Team);
+            foreach (var a in bus.FolderAsks?.Asks() ?? []) Add(a.At, "folder", a.Path, a.Team);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException) { /* the counts stand; the notification just names nothing */ }
+    }
+}

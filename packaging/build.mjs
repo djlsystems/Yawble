@@ -49,7 +49,7 @@ if (!supported.includes(rid)) {
 }
 if (rid.split('-')[0] !== hostRid.split('-')[0]) throw new Error(`build ${rid} on its own OS (this is ${hostRid})`);
 const os = rid.split('-')[0];
-if (sign && os === 'linux') throw new Error('--sign signs Windows and macOS builds; Linux is not signed (SHA256SUMS-linux)');
+if (sign && os === 'linux') throw new Error('--sign signs Windows and macOS builds; a Linux release signs SHA256SUMS-linux apart, with the Linux release key');
 const signing = sign && os === 'win' ? require('./windows-signing.cjs') : null;
 const macSign = sign && os === 'osx';
 if (macSign && !process.env.YAWBLE_NOTARY_PROFILE) {
@@ -169,7 +169,8 @@ const electronVersion = JSON.parse(readFileSync(path.join(shell, 'node_modules',
 const builder = require('electron-builder');
 const archName = rid.endsWith('arm64') ? 'arm64' : 'x64';
 const arch = builder.Arch[archName];
-// Linux is never signed (its updates trust the release's SHA256SUMS-linux), so its tarball is named for the release:
+// Linux builds carry no code signature (their updates check SHA256SUMS-linux and its .sig, made apart from this build
+// with the Linux release key), so the tarball is named for the release:
 // yawble-<version>-linux-<arch>.tar.gz, what the app's updater looks for.
 const name = macSign ? `Yawble-${buildVersion}-mac-${archName}` : sign ? `Yawble-Setup-${buildVersion}-${archName}` : os === 'linux' ? `yawble-${buildVersion}-${rid}` : `yawble-${buildVersion}-${rid}-unsigned`;
 // The NSIS hooks (nsis-include.mjs): customInstall puts the build's version in the uninstall entry (Settings > Apps,

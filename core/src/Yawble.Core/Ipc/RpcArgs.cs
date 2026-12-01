@@ -17,6 +17,15 @@ public sealed record ArgErrors(string Code = ArgErrors.BadParams, string Require
 
     /// <summary>The standard words, under <see cref="BadParams"/>.</summary>
     public static ArgErrors Standard { get; } = new();
+
+    /// <summary>
+    /// The words of a tool an agent calls: the argument's name in quotes, and each error an
+    /// <see cref="ArgumentException"/>, which a tool's host answers as the tool's error text.
+    /// </summary>
+    public static ArgErrors Tool { get; } = new(Required: "'{0}' is required", Number: "'{0}' must be a number") { AsArgument = true };
+
+    /// <summary>Whether an argument error is an <see cref="ArgumentException"/>, which has no code, and not an <see cref="RpcException"/>.</summary>
+    public bool AsArgument { get; init; }
 }
 
 /// <summary>
@@ -27,7 +36,8 @@ public sealed record ArgErrors(string Code = ArgErrors.BadParams, string Require
 /// absent, null, or of another type. A required read throws an <see cref="RpcException"/> then, with the code and
 /// words of this reader's <see cref="ArgErrors"/>, or with <c>message</c> when the call gives one. A value that is of
 /// the right type and still not acceptable (a number outside its range, a word outside its set, a list with an item
-/// of another type) always throws.
+/// of another type) always throws. A reader whose errors are <see cref="ArgErrors.AsArgument"/> throws an
+/// <see cref="ArgumentException"/> with the same words wherever this says RpcException.
 /// </para>
 /// <para>
 /// A JSON object converts to a reader with the standard errors on its own, so a method that takes a reader is called
@@ -133,14 +143,22 @@ public readonly struct RpcArgs
 
     // ------------------------------------------------------------------ true or false
 
-    /// <summary>A true-or-false argument.</summary>
-    public bool? OptBool(string key) => Object?[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+    /// <summary>
+    /// A true-or-false argument. With <paramref name="fromText"/>, text that reads as one counts too ("true",
+    /// "False", with or without spaces around it).
+    /// </summary>
+    public bool? OptBool(string key, bool fromText = false) =>
+        Object?[key] is not JsonValue v ? null
+        : v.TryGetValue<bool>(out var b) ? b
+        : fromText && v.TryGetValue<string>(out var s) && bool.TryParse(s, out var t) ? t
+        : null;
 
     /// <inheritdoc cref="OptBool"/>
-    public bool Bool(string key, string? message = null) => OptBool(key) ?? throw Bad(message ?? $"{key} must be true or false");
+    public bool Bool(string key, string? message = null, bool fromText = false) =>
+        OptBool(key, fromText) ?? throw Bad(message ?? $"{key} must be true or false");
 
-    /// <summary>Whether the argument is true; false when it is absent or anything else.</summary>
-    public bool Flag(string key) => OptBool(key) == true;
+    /// <summary>Whether the argument is true (see <see cref="OptBool"/>); false when it is absent or anything else.</summary>
+    public bool Flag(string key, bool fromText = false) => OptBool(key, fromText) == true;
 
     // ------------------------------------------------------------------ lists and objects
 
@@ -182,9 +200,9 @@ public readonly struct RpcArgs
 
     // ------------------------------------------------------------------ errors
 
-    /// <summary>An argument error with this reader's code, for a check the handler makes itself.</summary>
-    public RpcException Bad(string message) => new(Errors.Code, message);
+    /// <summary>An argument error of this reader's kind (see <see cref="ArgErrors"/>), for a check the handler makes itself.</summary>
+    public Exception Bad(string message) => Errors.AsArgument ? new ArgumentException(message) : new RpcException(Errors.Code, message);
 
-    private RpcException Missing(string key, string? message) =>
+    private Exception Missing(string key, string? message) =>
         Bad(message ?? string.Format(CultureInfo.InvariantCulture, Errors.Required, key));
 }

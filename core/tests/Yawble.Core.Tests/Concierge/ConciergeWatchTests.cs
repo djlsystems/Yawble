@@ -54,7 +54,7 @@ public class ConciergeWatchTests
                     lock (rig.Launched) rig.Launched.Add(request);
                     return Task.FromResult(new LaunchOutcome("r-x", RunEnd.StartFailed, "no agents in this test", null, []));
                 },
-                new RunRegistry(), events, rig.UiAsync, _ => Task.FromResult("claude"), rig.Clock, followUpAfter: TimeSpan.Zero);
+                new RunRegistry(), events, rig.UiAsync, _ => Task.FromResult("claude"), agentResolver: null, rig.Clock, followUpAfter: TimeSpan.Zero);
             return rig;
         }
 

@@ -67,13 +67,13 @@ public class NameDefaultsTests
     public void UsedNamesMatchFirstNamesCaseInsensitively_AndUnknownOnesByTheIdsEnd()
     {
         GivenNameRow[] rows = [new(1, "DeveloperTomas", "Tomas"), new(2, "dev1", null), new(3, "Alice", null)];
-        Assert.True(BusEngine.IsGivenNameUsed("tomas", rows));
-        Assert.True(BusEngine.IsGivenNameUsed("Alice", rows));
-        Assert.False(BusEngine.IsGivenNameUsed("Priya", rows));
+        Assert.True(HiringRules.IsGivenNameUsed("tomas", rows));
+        Assert.True(HiringRules.IsGivenNameUsed("Alice", rows));
+        Assert.False(HiringRules.IsGivenNameUsed("Priya", rows));
         // A job-word-only member ("Tester") does not use names its id merely ends with.
         GivenNameRow[] jobOnly = [new(4, "Tester", null), new(5, "DeveloperEster", null)];
-        Assert.False(BusEngine.IsGivenNameUsed("Per", jobOnly));
-        Assert.True(BusEngine.IsGivenNameUsed("ester", jobOnly));
+        Assert.False(HiringRules.IsGivenNameUsed("Per", jobOnly));
+        Assert.True(HiringRules.IsGivenNameUsed("ester", jobOnly));
         Assert.Equal("Priya", MemberNameList.GivenNameOf("Developer  Priya"));
         Assert.Null(MemberNameList.GivenNameOf("Developer"));
         Assert.Equal("Germany", MemberNameList.Country("de-de")!.DisplayName());
@@ -517,7 +517,7 @@ public class NameDefaultsTests
 
     private static ConciergeService Concierge(TempDb db, BusEngine bus, Func<LaunchRequest, CancellationToken, Task<LaunchOutcome>> launch, RunRegistry registry) =>
         new(new ConciergeStore(db.ConnectionString), bus, launch, registry, new AppEvents(),
-            (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("codex"));
+            (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("codex"), agentResolver: null);
 
     [Fact]
     public async Task ConciergeDefaults_SavedAgentStartsNewConversations_WhileItResolves()
@@ -547,7 +547,7 @@ public class NameDefaultsTests
         var launches = new List<LaunchRequest>();
         var service = new ConciergeService(new ConciergeStore(db.ConnectionString), bus,
             (r, _) => { lock (launches) launches.Add(r); return Task.FromResult(new LaunchOutcome("", RunEnd.StartFailed, "fake: no agent runs here", null, [])); },
-            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("codex"));
+            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("codex"), agentResolver: null);
 
         var first = (await service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "hello" }, Ct))!["id"]!.GetValue<string>();
         async Task<JsonNode> Get(string id) => (await service.DispatchAsync("concierge.get", new JsonObject { ["id"] = id }, Ct))!;

@@ -7,7 +7,7 @@ namespace Yawble.Core.Tests.Ui;
 /// The window's method map (shell/src/shared/methods.ts) lists every core method a window's page may call; Electron
 /// main lets a page reach exactly those names. Each name must be a method the core handles: a name the core does not
 /// know is a call that can only fail, and an entry on the allow list for nothing. The core's handlers are read from
-/// their sources (a switch arm, a case, a comparison or a named constant), as the map is.
+/// their sources (a switch arm, a case, a comparison, a named constant or a route added to a route table), as the map is.
 /// </summary>
 public class WindowMethodMapTests
 {
@@ -47,7 +47,7 @@ public class WindowMethodMapTests
 
     /// <summary>
     /// Every method name in a handler's position in the core's sources: a switch arm or a case (also one of several
-    /// joined by "or"), a comparison with the method, and a named constant.
+    /// joined by "or"), a comparison with the method, a named constant, and a route added to a route table.
     /// </summary>
     private static HashSet<string> HandledMethods()
     {
@@ -61,6 +61,7 @@ public class WindowMethodMapTests
             new($"""(?:case |^\s*|\bor |\bis ){n}(?=(?:\s+or\s+"[^"]+")*\s*(?:=>|:|when\b|or\b|;|\)))""", RegexOptions.Multiline),
             new($"""\bmethod\s*(?:==|is)\s*{n}"""),
             new($"""\bconst string \w+ = {n};"""),
+            new($"""\broutes\.(?:Read|Change|ReadOrSet)\(\s*{n}"""),
         ];
         var methods = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories))

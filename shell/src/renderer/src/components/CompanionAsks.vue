@@ -21,6 +21,9 @@ const phone = usePhone();
 
 const pairings = ref<CompanionPairing[]>([]);
 const actions = ref<CompanionAction[]>([]);
+// The lines of a plan that say it deletes work that is not merged: shown apart, above the list.
+const WARNING = 'WARNING: ';
+const warnings = (plan: string) => plan.split('\n').map((l) => l.trim()).filter((l) => l.startsWith(WARNING)).map((l) => l.slice(WARNING.length));
 const chosen = ref<Record<string, CompanionLevel>>({});
 const outcomes = ref<CompanionActionStatus[]>([]);
 const deciding = ref<Set<string>>(new Set());
@@ -144,6 +147,7 @@ onBeforeUnmount(() => { off?.(); });
       <h3><b>{{ a.client === 'Concierge' ? 'The Concierge' : a.client }}</b> asks to run <code>{{ a.tool }}</code><template v-if="a.team"> for <b data-test="companion-team">{{ a.team }}</b></template><span v-if="askedAgo(a.asked)" class="age" :title="a.asked" data-test="companion-asked">{{ askedAgo(a.asked) }}</span></h3>
       <p v-if="a.state === 'running'" class="muted" data-test="companion-running">Running now…</p>
       <p v-else class="muted">This runs exactly what is listed, once, only if you approve it.</p>
+      <p v-for="w in warnings(a.plan)" :key="w" class="plan-warning" role="alert" data-test="companion-warning"><b>Warning.</b> {{ w }}</p>
       <pre class="plan" data-test="companion-plan">{{ a.plan }}</pre>
       <div class="buttons">
         <button class="danger" :disabled="a.state === 'running' || deciding.has(a.id)" data-test="companion-approve" @click="decideAction(a, true)"><BusyLabel :busy="answering[a.id] === 'approve'" text="Approving…">Approve</BusyLabel></button>
@@ -167,6 +171,7 @@ onBeforeUnmount(() => { off?.(); });
 .age { margin-left: 8px; font-size: 12px; color: var(--muted); }
 .code { font-size: 16px; letter-spacing: 2px; font-weight: 700; }
 .level { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.plan-warning { margin: 6px 0; padding: 6px 8px; border-left: 3px solid var(--bad-line); background: var(--bad-bg); }
 .plan { white-space: pre-wrap; word-break: break-word; background: var(--bg); border-radius: 4px; padding: 6px 8px; margin: 6px 0; font-size: 12.5px; max-height: 240px; overflow: auto; }
 .buttons { display: flex; gap: 8px; margin-top: 6px; }
 .companion-asks.phone { padding: 8px; max-height: 50dvh; overflow: auto; }

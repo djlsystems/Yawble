@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Gateway;
 
@@ -9,6 +11,7 @@ namespace Yawble.Core.Gateway;
 /// identity — member, run, causation — comes from the run the gateway was started for, never from arguments: a
 /// tool argument named "member" in tell is the recipient, nothing else can be addressed. The bus enforces the
 /// rules (members tell only the Manager, deliverable ownership, depth limit) and refusals come back as tool errors.
+/// Every call is first checked against <see cref="BusLimits"/> (text sizes, the member's write rate).
 /// MCP over Streamable HTTP, JSON responses only (no server-initiated stream).
 /// </summary>
 public sealed class McpBusServer(RunContext run) : IBusEndpoint
@@ -86,44 +89,47 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
     {
         var name = p?["name"]?.GetValue<string>() ?? throw new RpcError(-32602, "tools/call needs a name");
         var args = p["arguments"] as JsonObject ?? [];
+        var a = new RpcArgs(args, ArgErrors.Tool);
         try
         {
+            // An agent's call over a size or rate limit is refused here, before anything is stored.
+            run.Engine.CheckAgentCall(run, name, args);
             byte[]? png = null;
             var text = name switch
             {
-                "tell" => Sent(await run.TellAsync(Required(args, "member"), Required(args, "instruction"), OptionalLong(args, "card"), ct)),
+                "tell" => Sent(await run.TellAsync(a.Text("member", trim: false), a.Text("instruction", trim: false), OptionalLong(a, "card"), ct)),
                 "board" => await (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BoardToolAsync(run, args, ct),
                 "backlog" => (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BacklogTool(run, args),
-                "progress" => Sent(await run.ProgressAsync(Required(args, "status"), ct)),
-                "handback" => Sent(await run.HandbackAsync(Required(args, "delivered"), ct)),
-                "blocked" => Sent(await run.BlockedAsync(Required(args, "reason"), OptionalInt(args, "item"), ct)),
+                "progress" => Sent(await run.ProgressAsync(a.Text("status", trim: false), ct)),
+                "handback" => Sent(await run.HandbackAsync(a.Text("delivered", trim: false), ct)),
+                "blocked" => Sent(await run.BlockedAsync(a.Text("reason", trim: false), OptionalInt(a, "item"), ct)),
                 "needs_decision" => Sent(await run.NeedsDecisionAsync(
-                    DecisionAsk.Parse(Optional(args, "question"), Optional(args, "summary"), args["options"], Optional(args, "details"),
-                        OptionalLong(args, "card"), Optional(args, "kind"), Optional(args, "reason")), ct)),
-                "deliverable_complete" => Sent(await run.DeliverableCompleteAsync(Required(args, "delivered"), ct)) + DeclaredNext,
+                    DecisionAsk.Parse(a.OptText("question", trim: false), a.OptText("summary", trim: false), args["options"], a.OptText("details", trim: false),
+                        OptionalLong(a, "card"), a.OptText("kind", trim: false), a.OptText("reason", trim: false)), ct)),
+                "deliverable_complete" => Sent(await run.DeliverableCompleteAsync(a.Text("delivered", trim: false), ct)) + DeclaredNext,
                 "status" => await StatusTextAsync(ct),
                 "hiring" => HiringText(await run.HiringOfferAsync(ct)),
-                "hire" => Hired(await run.HireAsync(Optional(args, "name"), Optional(args, "cli"), Optional(args, "job"), Optional(args, "role"), ct)),
-                "skills_get" => run.Skill(Required(args, "name")).Body,
-                "wake_me" => Woken(await run.WakeMeAsync(OptionalInt(args, "minutes") ?? throw new RpcError(-32602, "wake_me needs minutes"), Required(args, "note"), ct)),
+                "hire" => Hired(await run.HireAsync(a.OptText("name", trim: false), a.OptText("cli", trim: false), a.OptText("job", trim: false), a.OptText("role", trim: false), ct)),
+                "skills_get" => run.Skill(a.Text("name", trim: false)).Body,
+                "wake_me" => Woken(await run.WakeMeAsync(OptionalInt(a, "minutes") ?? throw new RpcError(-32602, "wake_me needs minutes"), a.Text("note", trim: false), ct)),
                 "skills_list" => string.Join(Environment.NewLine, run.Skills().Select(x => $"{x.Name} - {x.Description}")),
-                "lease" => await run.LeaseAsync(Optional(args, "action") ?? "status", Optional(args, "what"), ct),
+                "lease" => await run.LeaseAsync(a.OptText("action", trim: false) ?? "status", a.OptText("what", trim: false), ct),
                 "repo" => await RepoText(run, ct),
                 "request_host" => (run.Engine.NetworkAsks ?? throw new BusRefusal("unavailable", "network requests are not available here: hand back blocked on the host instead"))
-                    .RequestFromAgent(run.Member, Required(args, "host"), Required(args, "reason"), run.Correlation, run.Causation),
+                    .RequestFromAgent(run.Member, a.Text("host", trim: false), a.Text("reason", trim: false), run.Correlation, run.Causation),
                 "request_tool" => await (run.Engine.ToolAsks ?? throw new BusRefusal("unavailable", "tool requests are not available here: hand back blocked on the tool instead"))
-                    .RequestFromAgentAsync(run.Member, Required(args, "tool"), Required(args, "reason"), run.Correlation, run.Causation, ct),
+                    .RequestFromAgentAsync(run.Member, a.Text("tool", trim: false), a.Text("reason", trim: false), run.Correlation, run.Causation, ct),
                 "request_folder" => await (run.Engine.FolderAsks ?? throw new BusRefusal("unavailable", "folder requests are not available here: hand back blocked on the folder instead"))
-                    .RequestFromAgentAsync(run.Member, Required(args, "path"), Required(args, "access"), Required(args, "reason"), Optional(args, "member"),
+                    .RequestFromAgentAsync(run.Member, a.Text("path", trim: false), a.Text("access", trim: false), a.Text("reason", trim: false), a.OptText("member", trim: false),
                         run.Correlation, run.Causation, ct),
-                "team_retros_write" => await run.TeamRetrosWriteAsync(Required(args, "text"), ct),
+                "team_retros_write" => await run.TeamRetrosWriteAsync(a.Text("text", trim: false), ct),
                 "scripts_list" => Scripts().List(run.Member),
-                "script_run" => await Scripts().RunAsync(run, Required(args, "name"), ScriptInput(args["input"]), ct),
-                "script_result" => Scripts().Result(run.Member, OptionalLong(args, "run") ?? throw new RpcError(-32602, "script_result needs run")),
-                "script_propose" => Scripts().Propose(run.Member, Required(args, "name"), Required(args, "does"), Required(args, "replaces"), Optional(args, "trigger"),
+                "script_run" => await Scripts().RunAsync(run, a.Text("name", trim: false), ScriptInput(args["input"]), ct),
+                "script_result" => Scripts().Result(run.Member, OptionalLong(a, "run") ?? throw new RpcError(-32602, "script_result needs run")),
+                "script_propose" => Scripts().Propose(run.Member, a.Text("name", trim: false), a.Text("does", trim: false), a.Text("replaces", trim: false), a.OptText("trigger", trim: false),
                     args["files"] as JsonObject),
-                "deliverable_show" => DeliverableText(await run.DeliverableShowAsync(OptionalLong(args, "deliverable") ?? run.Correlation, ct)),
-                "deliverable_digest" => await run.Engine.DeliverableDigestAsync(run, OptionalLong(args, "deliverable"), ct),
+                "deliverable_show" => DeliverableText(await run.DeliverableShowAsync(OptionalLong(a, "deliverable") ?? run.Correlation, ct)),
+                "deliverable_digest" => await run.Engine.DeliverableDigestAsync(run, OptionalLong(a, "deliverable"), ct),
                 _ when run.Engine.Integrations?.IsTool(name) == true => await CallIntegrationAsync(name, args, img => png = img, ct),
                 _ => throw new RpcError(-32602, $"unknown tool: {name}"),
             };
@@ -159,16 +165,6 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
 
     private static string Woken(DateTimeOffset due) =>
         $"ok: you will be woken at {due:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";
-
-    private static string Required(JsonObject args, string name)
-    {
-        var value = args[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-        if (string.IsNullOrWhiteSpace(value)) throw new ArgumentException($"'{name}' is required");
-        return value;
-    }
-
-    private static string? Optional(JsonObject args, string name) =>
-        args[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
 
     /// <summary>status: the roster, then the computer's run slots (how many members can run at once: the limit on parallel work).</summary>
     private async Task<string> StatusTextAsync(CancellationToken ct)
@@ -248,10 +244,10 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
         return input?.DeepClone();
     }
 
-    private static long? OptionalLong(JsonObject args, string name) =>
+    private static long? OptionalLong(RpcArgs args, string name) =>
         args[name] is JsonValue v && (v.TryGetValue<long>(out var l) || (v.TryGetValue<string>(out var s) && long.TryParse(s, out l))) ? l : null;
 
-    private static int? OptionalInt(JsonObject args, string name) =>
+    private static int? OptionalInt(RpcArgs args, string name) =>
         args[name] is JsonValue v ? (v.TryGetValue<int>(out var i) ? i : v.TryGetValue<string>(out var s) && int.TryParse(s, out var j) ? j : null) : null;
 
     private async Task<string> CallIntegrationAsync(string name, JsonObject args, Action<byte[]?> setPng, CancellationToken ct)
@@ -429,24 +425,6 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             },
         };
         return tool;
-    }
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
     }
 
     private static string ErrorResponse(JsonNode? id, int code, string message) => new JsonObject

@@ -5,6 +5,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Teams;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Scripts;
 
@@ -115,18 +117,18 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     [
         Tool(ScriptsList, "Every script, or the scripts enabled on one team: name, the teams that use it (none: it is not enabled anywhere), what it does, " +
                           "whether it is saved, whether it runs now, and its last run with its outcome.",
-            P("team", "string", "Only the scripts enabled on this team (its name).", false)),
+            ToolParam.Of("team", "string", "Only the scripts enabled on this team (its name).", false)),
         Tool(ScriptGet, "One script: the teams that use it, its script.json as the app reads it, its file list, and the text of the files asked for " +
                         "(at most 60000 characters in all). It reads the working files, which differ from the saved version until they are saved. " +
                         "With a team (or when one team uses it): that team's setting values and limits.",
             Script(), Team(),
-            new Param("files", new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Paths of the files whose text is wanted (from the file list)." }, false)),
+            new ToolParam("files", new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Paths of the files whose text is wanted (from the file list)." }, false)),
         Tool(ScriptRuns, "A script's last runs, newest first: the team it ran as, status, what started it, whether it was a Test run, when, and the reason of a failed one. " +
                          "With a team: only that team's runs.",
             Script(), Team(),
-            P("limit", "integer", "How many (default 10, at most 50).", false)),
+            ToolParam.Of("limit", "integer", "How many (default 10, at most 50).", false)),
         Tool(ScriptRunGet, "One script run: its status, reason, result and the last lines of its output.",
-            P("id", "integer", "The run's id (script_runs, script_test_run or script_run).", true)),
+            ToolParam.Of("id", "integer", "The run's id (script_runs, script_test_run or script_run).", true)),
         Tool(ScriptCheck, "Check a script's working files as a save does, without saving: a script.json that does not read, a main file that is not there, " +
                           "a JavaScript file that does not parse, each with its file and line, and for every team that uses the script an integration that team does not have.",
             Script(), Team()),
@@ -134,29 +136,29 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                            "what the run holds meanwhile, the call stack, and the variables of one frame, one level deep. It only reads: the person " +
                            "starts a Debug run and continues, steps and stops it on the Scripts page.",
             Script(), Team(),
-            P("frame", "integer", "The frame whose variables are wanted, by its number in the call stack (default: the script's own innermost frame).", false),
-            P("open", "string", "An object to open one level instead: the text script_paused gave beside it.", false)),
+            ToolParam.Of("frame", "integer", "The frame whose variables are wanted, by its number in the call stack (default: the script's own innermost frame).", false),
+            ToolParam.Of("open", "string", "An object to open one level instead: the text script_paused gave beside it.", false)),
         Tool(ScriptWrite, "Write or delete working files of a script. Nothing runs working files except a Test run or the person's own Run; triggers, tells " +
                           "and agents run the saved version, which this does not change. The files are the script's: every team that uses it gets them at the next save. " +
                           "Paths are inside the script (lib/x.js).",
             Script(), Team(),
-            new Param("files", new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" }, ["description"] = "Files to write: each path with its whole new text." }, false),
-            new Param("delete", new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Paths of files or folders to delete." }, false)),
+            new ToolParam("files", new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" }, ["description"] = "Files to write: each path with its whole new text." }, false),
+            new ToolParam("delete", new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Paths of files or folders to delete." }, false)),
         Tool(ScriptTestRun, "Test-run a script's working files as one team and get the outcome, result and last output lines. Tells, host tasks and changing integration " +
                             "calls are simulated; what the script itself writes to files is written for real. It runs in that team's sandbox with that team's setting " +
                             "values, so the script must be enabled on a team (script_enable). It waits a few minutes for the run to end; " +
                             "a run still going then is read with script_run_get.",
             Script(), UseTeam(),
-            PAny("input", "A sample of what starts the run, as the script's trigger: an object with kind (folder, event, tell, agent, every, cron, once or person) and that kind's fields. Default { kind: person }."),
-            P("settings", "object", "Setting values for this run only, by name.", false),
-            P("tell_replies", "object", "Made-up replies for the tells the script sends, by member name.", false)),
+            ToolParam.Any("input", "A sample of what starts the run, as the script's trigger: an object with kind (folder, event, tell, agent, every, cron, once or person) and that kind's fields. Default { kind: person }."),
+            ToolParam.Of("settings", "object", "Setting values for this run only, by name.", false),
+            ToolParam.Of("tell_replies", "object", "Made-up replies for the tells the script sends, by member name.", false)),
         Tool(ScriptCreate, "Create a script with unsaved working files (a starter main.js and script.json, or the files given). With a team it is enabled on " +
                            "that team in the same step (a new script member of that team); without one no team uses it yet and it only waits to be written, " +
                            "checked, saved and enabled. Nothing runs it until it is saved. " + YesNote,
-            P("name", "string", "The script's name (at most 80 characters; no other script has it).", true),
-            P("team", "string", "The team to enable it on (its name). Leave out for a script no team uses yet.", false),
-            P("description", "string", "What it does, in a sentence.", false),
-            new Param("files", new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" }, ["description"] = "Its files: each path with its text (main.js, script.json, lib/x.js)." }, false),
+            ToolParam.Of("name", "string", "The script's name (at most 80 characters; no other script has it).", true),
+            ToolParam.Of("team", "string", "The team to enable it on (its name). Leave out for a script no team uses yet.", false),
+            ToolParam.Of("description", "string", "What it does, in a sentence.", false),
+            new ToolParam("files", new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" }, ["description"] = "Its files: each path with its text (main.js, script.json, lib/x.js)." }, false),
             Confirm()),
         Tool(ScriptSave, "Check a script's working files and save them as its saved version: from then on, on every team that uses it, its triggers, tells to it " +
                          "and the team's agents run these files. Files that fail the check are not saved, and the problems are returned. A save that would leave a " +
@@ -165,32 +167,32 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         Tool(ScriptRun, "Run a script's saved version live as one team: it really tells agents and calls that team's integrations. It waits a few minutes for the " +
                         "run to end; a run still going then is read with script_run_get. Test-run first. " + YesNote,
             Script(), UseTeam(),
-            PAny("input", "What the run is given (the script reads it as trigger.input), optional."), Confirm()),
+            ToolParam.Any("input", "What the run is given (the script reads it as trigger.input), optional."), Confirm()),
         Tool(ScriptTriggerSet, "Give a team's use of a script a trigger, or change one of its triggers (with id): each fire runs the script's saved version as that team with the fire's " +
                                "details as its trigger. Turning a trigger on (a new enabled trigger, an off one turned on, or an enabled one whose schedule " +
                                "changes) needs the person's yes (the first call shows when it fires and what runs, and returns a token). Turning one off, " +
                                "or saving it with enabled false, needs none.",
             Script(), UseTeam(),
-            P("name", "string", "The trigger's name.", true), new Param("schedule", ScriptTriggerSchedules.Schema(), true),
-            P("enabled", "boolean", "Default true: the trigger fires. false saves it off.", false),
-            P("id", "integer", "Change this trigger (one of this script's on that team); without it a new trigger is made.", false), Confirm()),
+            ToolParam.Of("name", "string", "The trigger's name.", true), new ToolParam("schedule", ScriptTriggerSchedules.Schema(), true),
+            ToolParam.Of("enabled", "boolean", "Default true: the trigger fires. false saves it off.", false),
+            ToolParam.Of("id", "integer", "Change this trigger (one of this script's on that team); without it a new trigger is made.", false), Confirm()),
         Tool(ScriptSettingsSet, "Set one team's setting values for a script (the settings its script.json declares), its timeout and the most tells one run may send. " +
                                 "Each team that uses the script has its own. Only what is given changes. " + YesNote,
             Script(), UseTeam(),
-            P("values", "object", "The setting values, by name (they replace the stored values).", false),
-            P("timeout_min", "integer", "The longest a run may take, in minutes (1 to 43200); 0 for no timeout.", false),
-            P("max_tells", "integer", "The most tells one run may send (0 to 1000).", false), Confirm()),
+            ToolParam.Of("values", "object", "The setting values, by name (they replace the stored values).", false),
+            ToolParam.Of("timeout_min", "integer", "The longest a run may take, in minutes (1 to 43200); 0 for no timeout.", false),
+            ToolParam.Of("max_tells", "integer", "The most tells one run may send (0 to 1000).", false), Confirm()),
         Tool(ScriptEnable, "Enable a script on a team: the team gets a script member for it, with its own setting values, triggers, saved values and runs, and its " +
                            "agents may run it. Refused when the script names an integration the team does not have. " + YesNote,
-            P("team", "string", "The team's name.", true), Script(), Confirm()),
+            ToolParam.Of("team", "string", "The team's name.", true), Script(), Confirm()),
         Tool(ScriptDisable, "Disable a script on a team: the team's script member for it is removed with its triggers, setting values, saved values and run history. " +
                             "The script itself, its files and its other teams stay. " + YesNote,
-            P("team", "string", "The team's name.", true), Script(), Confirm()),
+            ToolParam.Of("team", "string", "The team's name.", true), Script(), Confirm()),
         Tool(IntegrationActionAllow, "Allow one action of an API integration for a team: one team rule for exactly that operation id, as the person's rule " +
                                      "editor writes it. A script's call of it then no longer waits for the person's approval each time (the team's agents may call it " +
                                      "without asking too). An action that is allowed already is answered at once. Not for a mailbox (its operations are not gated by rules). " + YesNote,
-            P("team", "string", "The team's name.", true), P("integration", "string", "The API integration's name (\"name\" or \"api:name\").", true),
-            P("action", "string", "The action's operation id, as the script's call names it.", true), Confirm()),
+            ToolParam.Of("team", "string", "The team's name.", true), ToolParam.Of("integration", "string", "The API integration's name (\"name\" or \"api:name\").", true),
+            ToolParam.Of("action", "string", "The action's operation id, as the script's call names it.", true), Confirm()),
     ];
 
     private ScriptServices Services => bus.ScriptServices ?? throw new ArgumentException("refused: scripts are not available here. Nothing was changed.");
@@ -204,6 +206,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     /// </summary>
     public async Task<ScriptToolYes?> YesNeededAsync(string name, JsonObject args, CancellationToken ct)
     {
+        var a = new RpcArgs(args, ArgErrors.Tool);
         if (ClassOf(name) != ScriptToolClass.NeedsYes) return null;
         try
         {
@@ -211,7 +214,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
             {
                 case ScriptCreate:
                 {
-                    var c = await CreatePlanAsync(args, ct);
+                    var c = await CreatePlanAsync(a, ct);
                     var files = c.Files.Count == 0 ? "a starter main.js and script.json" : string.Join(", ", c.Files.Select(f => $"{f.Path} ({f.Text.Length} characters)"));
                     var plan = (c.Team is { } on
                                    ? $"Create the script \"{c.Name}\" and enable it on team {on.Name}: a new script member of that team, with unsaved working files ({files}).\n"
@@ -222,7 +225,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                 }
                 case ScriptSave:
                 {
-                    var t = await TargetAsync(args, ct);
+                    var t = await TargetAsync(a, ct);
                     var script = t.Script;
                     // Nothing to say yes to when the save would be refused: the answer is the problems, or the teams it would break.
                     if (Problems(t with { Named = null }).Count > 0 || !await Services.Folders.HasUnsavedAsync(script.Key, ct)) return null;
@@ -239,7 +242,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                 }
                 case ScriptRun:
                 {
-                    var use = await UseAsync(args, ct);
+                    var use = await UseAsync(a, ct);
                     if (use.SavedCommit is null)
                         throw new ArgumentException($"refused: {use.Name} has no saved version yet, so there is nothing to run live. Test-run it with script_test_run, then save it with script_save. Nothing was run.");
                     if (Services.Runner.IsRunning(use.Id))
@@ -251,7 +254,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                 }
                 case ScriptEnable:
                 {
-                    var (team, script) = await EnablePlanAsync(args, ct);
+                    var (team, script) = await EnablePlanAsync(a, ct);
                     var plan = $"Enable the script \"{script.Name}\" on team {team.Name}: {team.Name} gets a script member named {script.Name} with its own setting values, " +
                                $"triggers, saved values and runs, and {team.Name}'s agents may run it.\n" +
                                (script.SavedCommit is null ? "It has no saved version yet: nothing runs it there until it is saved."
@@ -260,7 +263,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                 }
                 case ScriptDisable:
                 {
-                    var use = await UseAsync(args, ct, teamRequired: true);
+                    var use = await UseAsync(a, ct, teamRequired: true);
                     var triggers = (await bus.TriggersAsync(use.TeamId, ct)).Count(x => x.MemberId == use.MemberId);
                     var plan = $"Disable the script \"{use.Name}\" on team {use.Team}: {use.Team}'s script member {use.Member} is removed with its {triggers} trigger(s), its setting values, " +
                                $"its saved values and its run history on {use.Team}. Its data folder stays on disk. The script itself, its files and its other teams stay.";
@@ -268,12 +271,12 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                 }
                 case ScriptTriggerSet:
                 {
-                    var t = await TriggerPlanAsync(args, ct);
+                    var t = await TriggerPlanAsync(a, ct);
                     return t.NeedsYes ? new ScriptToolYes(t.Plan, t.Key) : null;
                 }
                 case ScriptSettingsSet:
                 {
-                    var s = await SettingsPlanAsync(args, ct);
+                    var s = await SettingsPlanAsync(a, ct);
                     var lines = new List<string>();
                     if (s.Values is not null) lines.Add($"Setting values: {s.Values.ToJsonString(Plain)} (now {Services.Store.Settings(s.Use.MemberId).ToJsonString(Plain)})");
                     if (s.SetTimeout) lines.Add($"Timeout: {TimeoutText(s.TimeoutMin)} (now {TimeoutText(s.Use.TimeoutMin)})");
@@ -283,7 +286,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                 }
                 case IntegrationActionAllow:
                 {
-                    var op = await ActionToAllowAsync(args, ct);
+                    var op = await ActionToAllowAsync(a, ct);
                     if (op.Decision == Integrations.Decisions.Allow) return null; // allowed already: answered without a yes
                     var plan = $"Allow the action {op.Action} of the API {op.Api} for team {op.Team}: {op.Method.ToUpperInvariant()} {op.Route}" +
                                (op.Summary.Trim().Length > 0 ? $" ({op.Summary.Trim()})" : "") + ".\n" +
@@ -306,26 +309,27 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     /// <param name="placeOnly">For script_paused: only where the run is paused, not its stack or values (a turn that did not start at this computer).</param>
     public async Task<string> CallAsync(string name, JsonObject args, CancellationToken ct, bool placeOnly = false)
     {
+        var a = new RpcArgs(args, ArgErrors.Tool);
         try
         {
             return name switch
             {
-                ScriptPaused => await PausedAsync(args, placeOnly, ct),
-                ScriptsList => await ListAsync(args, ct),
-                ScriptGet => await GetAsync(args, ct),
-                ScriptRuns => await RunsAsync(args, ct),
-                ScriptRunGet => RunGet(args),
-                ScriptCheck => await CheckAsync(args, ct),
-                ScriptWrite => await WriteAsync(args, ct),
-                ScriptTestRun => await TestRunAsync(args, ct),
-                ScriptCreate => await CreateAsync(args, ct),
-                ScriptSave => await SaveAsync(args, ct),
-                ScriptRun => await RunAsync(args, ct),
-                ScriptTriggerSet => await TriggerSetAsync(args, ct),
-                ScriptSettingsSet => await SettingsSetAsync(args, ct),
-                ScriptEnable => await EnableAsync(args, ct),
-                ScriptDisable => await DisableAsync(args, ct),
-                IntegrationActionAllow => await ActionAllowAsync(args, ct),
+                ScriptPaused => await PausedAsync(a, placeOnly, ct),
+                ScriptsList => await ListAsync(a, ct),
+                ScriptGet => await GetAsync(a, ct),
+                ScriptRuns => await RunsAsync(a, ct),
+                ScriptRunGet => RunGet(a),
+                ScriptCheck => await CheckAsync(a, ct),
+                ScriptWrite => await WriteAsync(a, ct),
+                ScriptTestRun => await TestRunAsync(a, ct),
+                ScriptCreate => await CreateAsync(a, ct),
+                ScriptSave => await SaveAsync(a, ct),
+                ScriptRun => await RunAsync(a, ct),
+                ScriptTriggerSet => await TriggerSetAsync(a, ct),
+                ScriptSettingsSet => await SettingsSetAsync(a, ct),
+                ScriptEnable => await EnableAsync(a, ct),
+                ScriptDisable => await DisableAsync(a, ct),
+                IntegrationActionAllow => await ActionAllowAsync(a, ct),
                 _ => throw new ArgumentException($"unknown tool: {name}"),
             };
         }
@@ -336,9 +340,9 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 
     // ------------------------------------------------------------------ reads
 
-    private async Task<string> ListAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> ListAsync(RpcArgs args, CancellationToken ct)
     {
-        var team = Optional(args, "team") is { } t ? await TeamAsync(t, ct) : null;
+        var team = args.OptText("team", trim: false) is { } t ? await TeamAsync(t, ct) : null;
         var store = Services.Store;
         var enabled = team is null ? null : store.UsesOfTeam(team.Id).Select(u => u.ScriptId).ToHashSet();
         var all = store.List().Where(s => enabled is null || enabled.Contains(s.Id)).ToList();
@@ -359,7 +363,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         return sb.ToString().TrimEnd();
     }
 
-    private async Task<string> GetAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> GetAsync(RpcArgs args, CancellationToken ct)
     {
         var t = await TargetAsync(args, ct);
         var script = t.Script;
@@ -410,10 +414,10 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         return sb.ToString().TrimEnd();
     }
 
-    private async Task<string> RunsAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> RunsAsync(RpcArgs args, CancellationToken ct)
     {
         var t = await TargetAsync(args, ct);
-        var limit = (int)Math.Clamp(Long(args, "limit") ?? 10, 1, 50);
+        var limit = (int)Math.Clamp(args.OptLong("limit", fromText: true) ?? 10, 1, 50);
         var runs = t.Use is { } use ? Services.Store.Runs(use.Id, limit) : Services.Store.RunsOfScript(t.Script.Id, limit);
         if (runs.Count == 0) return $"{t.Label} has no runs yet.";
         return string.Join('\n', runs.Select(r => string.Create(CultureInfo.InvariantCulture,
@@ -421,21 +425,21 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
             $"started by {r.StartedBy} at {r.StartedAt}{(r.EndedAt is { } end ? ", ended " + end : "")}{(r.Reason is { } why ? ": " + OneLine(why) : "")}")));
     }
 
-    private string RunGet(JsonObject args)
+    private string RunGet(RpcArgs args)
     {
-        var id = Long(args, "id") ?? throw new ArgumentException("'id' is required");
+        var id = args.OptLong("id", fromText: true) ?? throw new ArgumentException("'id' is required");
         var run = Services.Store.Run(id) ?? throw new ArgumentException(Services.Store.NoRunText(id));
         var script = Services.Store.Get(run.ScriptId);
         return Outcome(script?.Name ?? "a deleted script", run, waited: false);
     }
 
     /// <summary>The script's breakpoints and, when its Debug run is paused, the pause (<see cref="ScriptDebugText"/>).</summary>
-    private async Task<string> PausedAsync(JsonObject args, bool placeOnly, CancellationToken ct)
+    private async Task<string> PausedAsync(RpcArgs args, bool placeOnly, CancellationToken ct)
     {
         var t = await TargetAsync(args, ct);
         var script = t.Script;
         var breakpoints = ScriptDebugText.Breakpoints(Services.Store.Breakpoints(script.Id));
-        var session = t.Use is { } use && Optional(args, "team") is not null ? Services.Runner.DebugOfUse(use.Id) : Services.Runner.DebugOfScript(script.Id);
+        var session = t.Use is { } use && args.OptText("team", trim: false) is not null ? Services.Runner.DebugOfUse(use.Id) : Services.Runner.DebugOfScript(script.Id);
         if (session is null)
             return $"{script.Name} has no Debug run going{(t.Uses.Any(u => Services.Runner.IsRunning(u.Id)) ? " (the run that goes now is not a Debug run)" : "")}. " +
                    $"The person starts one with Debug on the Scripts page.\n{breakpoints}";
@@ -443,11 +447,11 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
             return string.Create(CultureInfo.InvariantCulture, $"{script.Name}'s Debug run {session.RunId} is going, not paused.\n{breakpoints}");
         if (placeOnly)
             return $"{script.Name}: {ScriptDebugText.Place(session, paused)}\nIts call stack and values are read at the computer itself.\n{breakpoints}";
-        var frame = Long(args, "frame") is { } f ? (int?)f : null;
-        return $"{script.Name}: {await ScriptDebugText.PausedAsync(session, paused, frame, Optional(args, "open"), ct)}\n{breakpoints}";
+        var frame = args.OptLong("frame", fromText: true) is { } f ? (int?)f : null;
+        return $"{script.Name}: {await ScriptDebugText.PausedAsync(session, paused, frame, args.OptText("open", trim: false), ct)}\n{breakpoints}";
     }
 
-    private async Task<string> CheckAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> CheckAsync(RpcArgs args, CancellationToken ct)
     {
         var t = await TargetAsync(args, ct);
         var problems = Problems(t);
@@ -484,7 +488,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 
     // ------------------------------------------------------------------ working files and runs
 
-    private async Task<string> WriteAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> WriteAsync(RpcArgs args, CancellationToken ct)
     {
         var t = await TargetAsync(args, ct);
         var script = t.Script;
@@ -517,7 +521,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                (script.SavedCommit is null ? "It is not saved yet: nothing runs it but a Test run." : "Its saved version is unchanged: triggers, tells and agents run that one until the person says yes to a save.");
     }
 
-    private async Task<string> TestRunAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> TestRunAsync(RpcArgs args, CancellationToken ct)
     {
         var use = await UseAsync(args, ct);
         var input = args["input"] is { } given ? Node(given, "input") : new JsonObject { ["kind"] = "person" };
@@ -527,7 +531,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         return await StartedAsync(use, start, ct);
     }
 
-    private async Task<string> RunAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> RunAsync(RpcArgs args, CancellationToken ct)
     {
         var use = await UseAsync(args, ct);
         var who = Provenance.Actor.Current;
@@ -569,10 +573,10 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 
     private sealed record CreatePlan(TeamSummary? Team, string Name, string Description, IReadOnlyList<(string Path, string Text)> Files);
 
-    private async Task<CreatePlan> CreatePlanAsync(JsonObject args, CancellationToken ct)
+    private async Task<CreatePlan> CreatePlanAsync(RpcArgs args, CancellationToken ct)
     {
-        var team = Optional(args, "team") is { } on ? await TeamAsync(on, ct) : null;
-        var name = Required(args, "name").Trim();
+        var team = args.OptText("team", trim: false) is { } on ? await TeamAsync(on, ct) : null;
+        var name = args.Text("name", trim: false).Trim();
         if (name.Length > 80) throw new ArgumentException("refused: a script needs a name of at most 80 characters. Nothing was made.");
         if (Services.Store.List().FirstOrDefault(s => Same(s.Name, name)) is { } taken)
             throw new ArgumentException($"refused: there is already a script named {taken.Name}" +
@@ -580,10 +584,10 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                                         ". Change it with script_write, or pick another name. Nothing was made.");
         if (team is not null && (await bus.AgentCardsAsync(team.Id, ct)).Any(c => Same(c.Member.Name, name)))
             throw new ArgumentException($"refused: {team.Name} already has a member named {name}, and a script enabled on a team is a member of it: pick another name. Nothing was made.");
-        return new CreatePlan(team, name, (Optional(args, "description") ?? "").Trim(), Files(args, "files"));
+        return new CreatePlan(team, name, (args.OptText("description", trim: false) ?? "").Trim(), Files(args, "files"));
     }
 
-    private async Task<string> CreateAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> CreateAsync(RpcArgs args, CancellationToken ct)
     {
         var c = await CreatePlanAsync(args, ct);
         var made = await ui("scripts.create", new JsonObject { ["teamId"] = c.Team?.Id, ["name"] = c.Name, ["description"] = c.Description }, ct) as JsonObject
@@ -602,7 +606,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                (c.Team is null ? "script_enable on a team (a Test run needs one), " : "") + "script_test_run, then script_save.";
     }
 
-    private async Task<string> SaveAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> SaveAsync(RpcArgs args, CancellationToken ct)
     {
         var t = await TargetAsync(args, ct);
         var script = t.Script;
@@ -624,17 +628,17 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 
     private sealed record SettingsPlan(ScriptUse Use, JsonObject? Values, bool SetTimeout, int? TimeoutMin, int? MaxTells);
 
-    private async Task<SettingsPlan> SettingsPlanAsync(JsonObject args, CancellationToken ct)
+    private async Task<SettingsPlan> SettingsPlanAsync(RpcArgs args, CancellationToken ct)
     {
         var use = await UseAsync(args, ct);
         var values = Obj(args, "values");
-        var timeout = Long(args, "timeout_min");
-        var tells = Long(args, "max_tells");
+        var timeout = args.OptLong("timeout_min", fromText: true);
+        var tells = args.OptLong("max_tells", fromText: true);
         if (values is null && timeout is null && tells is null) throw new ArgumentException("give 'values', 'timeout_min' or 'max_tells'");
         return new SettingsPlan(use, values, timeout is not null, timeout is null or 0 ? null : checked((int)timeout.Value), tells is { } n ? checked((int)n) : null);
     }
 
-    private async Task<string> SettingsSetAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> SettingsSetAsync(RpcArgs args, CancellationToken ct)
     {
         var s = await SettingsPlanAsync(args, ct);
         var p = new JsonObject { ["id"] = s.Use.ScriptId, ["teamId"] = s.Use.TeamId };
@@ -649,10 +653,10 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     // ------------------------------------------------------------------ enabling and disabling on a team
 
     /// <summary>The team and the script a script_enable call names; refused (nothing changed) when the script is enabled there already or the team lacks an integration it names.</summary>
-    private async Task<(TeamSummary Team, ScriptRow Script)> EnablePlanAsync(JsonObject args, CancellationToken ct)
+    private async Task<(TeamSummary Team, ScriptRow Script)> EnablePlanAsync(RpcArgs args, CancellationToken ct)
     {
-        var team = await TeamAsync(Required(args, "team"), ct);
-        var script = ScriptOf(Required(args, "script"), null);
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
+        var script = ScriptOf(args.Text("script", trim: false), null);
         if (Services.Store.UseOf(script.Id, team.Id) is not null)
             throw new ArgumentException($"refused: {script.Name} is already enabled on {team.Name}. Nothing was changed.");
         if (ManifestOf(script) is { } manifest && manifest.Integrations.Where(i => !Services.TeamHasIntegration(team.Name, i)).ToList() is { Count: > 0 } missing)
@@ -663,7 +667,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         return (team, script);
     }
 
-    private async Task<string> EnableAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> EnableAsync(RpcArgs args, CancellationToken ct)
     {
         var (team, script) = await EnablePlanAsync(args, ct);
         await ui("scripts.enable", new JsonObject { ["id"] = script.Id, ["teamId"] = team.Id }, ct);
@@ -671,7 +675,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                (script.SavedCommit is null ? "It is not saved yet: nothing runs it until it is saved." : $"{team.Name}'s agents can run it now; give it a trigger with script_trigger_set.");
     }
 
-    private async Task<string> DisableAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> DisableAsync(RpcArgs args, CancellationToken ct)
     {
         var use = await UseAsync(args, ct, teamRequired: true);
         await ui("scripts.disable", new JsonObject { ["id"] = use.ScriptId, ["teamId"] = use.TeamId }, ct);
@@ -689,10 +693,10 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     /// </summary>
     private sealed record TriggerPlan(ScriptUse Script, JsonObject Save, TriggerDraft Draft, TriggerRow? Existing, bool NeedsYes, string When, string Plan, string Key);
 
-    private async Task<TriggerPlan> TriggerPlanAsync(JsonObject args, CancellationToken ct)
+    private async Task<TriggerPlan> TriggerPlanAsync(RpcArgs args, CancellationToken ct)
     {
         var script = await UseAsync(args, ct);
-        var id = Long(args, "id");
+        var id = args.OptLong("id", fromText: true);
         TriggerRow? existing = null;
         if (id is { } tid)
         {
@@ -704,14 +708,14 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         var save = ScriptTriggerSchedules.Save(schedule);
         if (id is { } saveId) save["id"] = saveId;
         save["memberId"] = script.MemberId;
-        save["name"] = Required(args, "name").Trim();
+        save["name"] = args.Text("name", trim: false).Trim();
         save["instruction"] = ""; // a script is told nothing: the fire's details are its run's trigger
-        save["enabled"] = Flag(args, "enabled") ?? true;
+        save["enabled"] = !args.Has("enabled") || args.Bool("enabled", "'enabled' must be true or false", fromText: true);
         save["onlyWhenIdle"] = existing?.OnlyWhenIdle ?? true;
         if (existing is not null) save["wakeManager"] = existing.WakeManager;
 
         TriggerDraft draft;
-        try { draft = Ui.UiRpc.TriggerDraftOf(save); }
+        try { draft = Ui.Routes.TriggerRoutes.TriggerDraftOf(save); }
         catch (FormatException) { throw new ArgumentException("schedule.fireAt is not a time: give it in ISO 8601, e.g. 2026-12-01T09:00:00Z"); }
 
         var scheduleKey = ScriptTriggerSchedules.Key(draft.Schedule, draft.EventName, draft.Watch, existing?.Watch);
@@ -728,7 +732,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         return new TriggerPlan(script, save, draft, existing, needsYes, when, plan, bound);
     }
 
-    private async Task<string> TriggerSetAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> TriggerSetAsync(RpcArgs args, CancellationToken ct)
     {
         var t = await TriggerPlanAsync(args, ct);
         var saved = await ui("triggers.save", t.Save, ct) as JsonObject;
@@ -741,15 +745,15 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     // ------------------------------------------------------------------ allowing an API action
 
     /// <summary>The API action a call names, checked (unknown API, not on for the team, unknown or gone action, a sign-in action: refused, nothing written).</summary>
-    private async Task<Integrations.ApiActionToAllow> ActionToAllowAsync(JsonObject args, CancellationToken ct)
+    private async Task<Integrations.ApiActionToAllow> ActionToAllowAsync(RpcArgs args, CancellationToken ct)
     {
-        var team = await TeamAsync(Required(args, "team"), ct);
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
         var svc = bus.Integrations ?? throw new ArgumentException("refused: the integrations are not available here. Nothing was changed.");
-        try { return svc.ActionToAllow(team.Name, Required(args, "integration"), Required(args, "action")); }
+        try { return svc.ActionToAllow(team.Name, args.Text("integration", trim: false), args.Text("action", trim: false)); }
         catch (Integrations.ScriptApiRefusedException e) { throw new ArgumentException(e.Message + ". Nothing was changed."); }
     }
 
-    private async Task<string> ActionAllowAsync(JsonObject args, CancellationToken ct)
+    private async Task<string> ActionAllowAsync(RpcArgs args, CancellationToken ct)
     {
         var op = await ActionToAllowAsync(args, ct);
         if (op.Decision == Integrations.Decisions.Allow)
@@ -810,10 +814,10 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     }
 
     /// <summary>The script a call names with its teams; a team the call names must use it.</summary>
-    private async Task<Target> TargetAsync(JsonObject args, CancellationToken ct)
+    private async Task<Target> TargetAsync(RpcArgs args, CancellationToken ct)
     {
-        var team = Optional(args, "team") is { } t ? await TeamAsync(t, ct) : null;
-        var script = ScriptOf(Required(args, "script"), team);
+        var team = args.OptText("team", trim: false) is { } t ? await TeamAsync(t, ct) : null;
+        var script = ScriptOf(args.Text("script", trim: false), team);
         var uses = Services.Store.UsesOf(script.Id);
         ScriptUse? named = null;
         if (team is not null)
@@ -827,9 +831,9 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     /// The team's use a call means: the script's use by the team it names, or its only use when it names none and one
     /// team uses the script. Refused when no team uses it, or several do and none is named.
     /// </summary>
-    private async Task<ScriptUse> UseAsync(JsonObject args, CancellationToken ct, bool teamRequired = false)
+    private async Task<ScriptUse> UseAsync(RpcArgs args, CancellationToken ct, bool teamRequired = false)
     {
-        if (teamRequired) Required(args, "team");
+        if (teamRequired) args.Text("team", trim: false);
         var t = await TargetAsync(args, ct);
         if (t.Use is { } use) return use;
         throw new ArgumentException(t.Uses.Count == 0
@@ -893,30 +897,12 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 
     // ------------------------------------------------------------------ arguments
 
-    private static string Required(JsonObject args, string name) => Optional(args, name) ?? throw new ArgumentException($"'{name}' is required");
-
-    private static string? Optional(JsonObject args, string name) =>
-        args[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
-
-    /// <summary>A whole number given as any JSON number type or as text.</summary>
-    private static long? Long(JsonObject args, string name) =>
-        args[name] is JsonValue v ? (Ipc.RpcArgs.WholeNumber(v, out var i) ? i : v.TryGetValue<string>(out var s) && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var j) ? j : null) : null;
-
-    /// <summary>A flag given as a JSON boolean or as text ("true" / "false"); null when absent.</summary>
-    private static bool? Flag(JsonObject args, string name) => args[name] switch
-    {
-        null => null,
-        JsonValue v when v.TryGetValue<bool>(out var b) => b,
-        JsonValue v when v.TryGetValue<string>(out var s) && bool.TryParse(s, out var c) => c,
-        _ => throw new ArgumentException($"'{name}' must be true or false"),
-    };
-
     /// <summary>A value given as JSON, or as JSON text (a model sends either).</summary>
     private static JsonNode Node(JsonNode given, string name) =>
         given is JsonValue v && v.TryGetValue<string>(out var s) && s.TrimStart().StartsWith('{') ? Parse(s, name) ?? given.DeepClone() : given.DeepClone();
 
     /// <summary>An object argument given as an object or as JSON text.</summary>
-    private static JsonObject? Obj(JsonObject args, string name) => args[name] switch
+    private static JsonObject? Obj(RpcArgs args, string name) => args[name] switch
     {
         null => null,
         JsonObject o => (JsonObject)o.DeepClone(),
@@ -926,7 +912,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     };
 
     /// <summary>A list of paths given as a list, as JSON text of one, or as one path.</summary>
-    private static IReadOnlyList<string> Strings(JsonObject args, string name)
+    private static IReadOnlyList<string> Strings(RpcArgs args, string name)
     {
         var node = args[name] is JsonValue v && v.TryGetValue<string>(out var s)
             ? (string.IsNullOrWhiteSpace(s) ? null : s.TrimStart().StartsWith('[') ? Parse(s, name) : new JsonArray(s.Trim()))
@@ -939,7 +925,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     }
 
     /// <summary>Files given as an object of path to text.</summary>
-    private static IReadOnlyList<(string Path, string Text)> Files(JsonObject args, string name)
+    private static IReadOnlyList<(string Path, string Text)> Files(RpcArgs args, string name)
     {
         var o = Obj(args, name);
         if (o is null) return [];
@@ -958,38 +944,13 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
 
     // ------------------------------------------------------------------ definitions
 
-    private sealed record Param(string Name, JsonObject Schema, bool Required);
-
-    private static Param P(string name, string type, string description, bool required) =>
-        new(name, new JsonObject { ["type"] = type, ["description"] = description }, required);
-
-    private static Param PAny(string name, string description) => new(name, new JsonObject { ["description"] = description }, false);
-
-    private static Param Script() => P("script", "string", "The script's name or key.", true);
+    private static ToolParam Script() => ToolParam.Of("script", "string", "The script's name or key.", true);
 
     /// <summary>The team, for a tool that works on the script itself: it only picks between scripts of the same name.</summary>
-    private static Param Team() => P("team", "string", "A team that uses the script (its name). Optional.", false);
+    private static ToolParam Team() => ToolParam.Of("team", "string", "A team that uses the script (its name). Optional.", false);
 
     /// <summary>The team, for a tool that works on one team's use of the script.</summary>
-    private static Param UseTeam() => P("team", "string", "The team (its name). May be left out when exactly one team uses the script.", false);
+    private static ToolParam UseTeam() => ToolParam.Of("team", "string", "The team (its name). May be left out when exactly one team uses the script.", false);
 
-    private static Param Confirm() => P("confirm", "string", "The token, after the person's yes.", false);
-
-    private static JsonObject Tool(string name, string description, params Param[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = p.Schema;
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
+    private static ToolParam Confirm() => ToolParam.Of("confirm", "string", "The token, after the person's yes.", false);
 }

@@ -226,8 +226,8 @@ public static class PolicyMerger
         if (g.Ui.Clipboard != "none") errors.Add("global ui.clipboard: only 'none' is offered (GUI and clipboard stay disabled)");
         if (g.App.MaxConcurrentAgents is < 1 or > FloorRules.MaxConcurrentAgentsCeiling)
             errors.Add($"global app.maxConcurrentAgents must be 1..{FloorRules.MaxConcurrentAgentsCeiling}");
-        if (g.App.HeavyWorkAtOnce is < 1 or > Bus.BusEngine.MaxHeavyAtOnce)
-            errors.Add($"global app.heavyWorkAtOnce must be 1..{Bus.BusEngine.MaxHeavyAtOnce}");
+        if (g.App.HeavyWorkAtOnce is < 1 or > Bus.HeavyLease.MaxHeavyAtOnce)
+            errors.Add($"global app.heavyWorkAtOnce must be 1..{Bus.HeavyLease.MaxHeavyAtOnce}");
         if (g.App.Backend != "default") errors.Add("global app.backend: only 'default' is supported (the OS's default sandbox backend)");
         return errors;
     }

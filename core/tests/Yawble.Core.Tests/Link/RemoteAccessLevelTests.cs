@@ -604,17 +604,20 @@ public class RemoteAccessLevelTests
 
     /// <summary>
     /// The method names the core's handlers dispatch, read from their sources ("x.y" =&gt; / case "x.y": / "x.y" or "x.z"
-    /// in a match): what a new handler adds shows up here without being listed by hand.
+    /// in a match, and a route added to a route table): what a new handler adds shows up here without being listed by hand.
     /// </summary>
     private static HashSet<string> DispatchedMethods()
     {
         var src = Path.Combine(RepoRoot(), "core", "src");
         var pattern = new Regex("""(?:case |^\s*|\bor |\bis )"([a-z][A-Za-z]*(?:\.[A-Za-z]+)+)"(?=(?:\s+or\s+"[^"]+")*\s*(?:=>|:|when\b|or\b|;|\)))""", RegexOptions.Multiline);
+        var route = new Regex("""\broutes\.(?:Read|Change|ReadOrSet)\(\s*"([a-z][A-Za-z]*(?:\.[A-Za-z]+)+)\x22""");
         var methods = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories))
         {
             if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") || file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")) continue;
-            foreach (Match m in pattern.Matches(File.ReadAllText(file))) methods.Add(m.Groups[1].Value);
+            var text = File.ReadAllText(file);
+            foreach (Match m in pattern.Matches(text)) methods.Add(m.Groups[1].Value);
+            foreach (Match m in route.Matches(text)) methods.Add(m.Groups[1].Value);
         }
         return methods;
     }

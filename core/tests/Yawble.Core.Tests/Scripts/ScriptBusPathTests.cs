@@ -32,7 +32,7 @@ public sealed class ScriptBusPathTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         ScriptRunner? runner = null;
-        // As Program.cs: the bus's runner hands a script member's run to the script runner, an agent's to the launcher.
+        // As Hosting/CoreServices.cs: the bus's runner hands a script member's run to the script runner, an agent's to the launcher.
         _bus = new BusEngine(_db.OpenStore(), new ScriptDispatchRunner(new ScriptedRunner(), () => runner),
             new BusOptions { IdleOffer = false, SafetyPoll = TimeSpan.FromMilliseconds(50) });
         _store = new ScriptStore(_db.ConnectionString);

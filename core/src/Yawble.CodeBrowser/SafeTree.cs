@@ -218,6 +218,10 @@ public sealed class SafeTree
             // POSIX: what was opened must be a regular file (not a FIFO, device or folder swapped in).
             if (!OperatingSystem.IsWindows() && PosixHandles.FStat(stream.SafeFileHandle) is not { IsRegular: true })
                 throw CodeBrowserException.Refuse("the file is not a regular file; it is not opened");
+            // A hard link is the same file as one somewhere else (outside the clone, or a secret): never read. Checked
+            // before the handle's path, which for a hard-linked file may be any of its names (macOS returns either).
+            if (LinkCount(stream.SafeFileHandle) is not 1)
+                throw CodeBrowserException.Refuse("the file is a hard link to another file; it is not opened");
             var final = HandlePath(stream.SafeFileHandle);
             var root = FinalRoot();
             if (final is null || root is null || !IsUnder(final, root) || final.Length <= root.Length)
@@ -229,9 +233,6 @@ public sealed class SafeTree
                 if (IsDeniedName(segment)) throw CodeBrowserException.Refuse("the file is hidden: it may hold secrets");
             }
             if (_policyDenied?.Invoke(final) == true) throw CodeBrowserException.Refuse("the file is hidden: it may hold secrets");
-            // A hard link is the same file as one somewhere else (outside the clone, or a secret): never read.
-            if (LinkCount(stream.SafeFileHandle) is not 1)
-                throw CodeBrowserException.Refuse("the file is a hard link to another file; it is not opened");
         }
         else
         {

@@ -269,7 +269,7 @@ public class HeavyLeaseTests
         Assert.Equal(80, what.Length);
         Assert.EndsWith("…", what);
         Assert.Contains($"for \"{what}\"", await Lease(ben, "status"));
-        Assert.Equal("a heavy step", BusEngine.NormalizeWhat(" \n "));
+        Assert.Equal("a heavy step", HeavyLease.NormalizeWhat(" \n "));
     }
 
     [Fact]
