@@ -84,7 +84,8 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   `schema_migrations`. A shipped migration is never edited; changes are new migrations.
 - Transcripts: one owner-only file per run under `<data>/transcripts/`, indexed in SQLite.
 - Logs: the database logs (`audit_log`, `gateway_events`, `run_records`, `integration_calls`, `integration_asks`,
-  `usage_events`, `agent_changes`, `host_task_runs`, `transcripts`, `messages`, `board_trail`) and two log files: the
+  `usage_events`, `agent_changes`, `host_task_runs`, `transcripts`, `messages`, `board_trail`, `code_events`,
+  `concierge_messages`, `script_code_messages` with `script_proposals`) and two log files: the
   diagnostic log (`<data>/logs/core-<day>.log` and `shell-<day>.log`: everything the core and the window process report
   on standard error, with its time) and `<data>/cloud-link-audit.log`. `LogService` (`core/src/Yawble.Core/Logs/`) pages,
   filters, sorts and prunes them all; a member's activity is one query across them. Retention is per log, in
@@ -92,7 +93,8 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
   A prune of `messages` decides once, at its start, which deliverables go (ended, older than the cutoff, read by every
   cursor and needed by nothing still open) and deletes each whole: its messages, the runs and wakes they caused and its
   `deliverable_*` rows. A prune of `agent_changes` drops the table's delete trigger inside its own transaction and makes
-  it again before the commit, so nothing else can delete from it.
+  it again before the commit, so nothing else can delete from it. A prune of Concierge chats deletes each pruned chat's
+  folder under `teams/_concierge/` after the commit, refusing a path with a link on it.
 - Secrets never go into the database or a log (see [Connections and integrations](connections-and-integrations.md)).
 - A team's environment values are in the database encrypted (`teams.env`: the names readable, each value sealed with
   AES-256-GCM by `Teams/TeamEnvVault.cs`). The key is one entry in the credential store (`team-env.key`). Values found
