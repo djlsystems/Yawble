@@ -10,8 +10,10 @@ namespace Yawble.Core.Tests.Logs;
 /// The three logs that hold the work's history are kept a year by default, like every other log, through the same
 /// retention setting: Agent changes (each agent's newest change stays, and the log still refuses an ordinary delete),
 /// Board history (only cards in Done lose lines; a card cleared from Done goes whole once nothing about it is newer)
-/// and Team messages (a deliverable goes whole once it has ended and nothing still needs it). A real migrated database
-/// in a temp folder; every row is made up here.
+/// and Team messages (a deliverable goes whole once it has ended and nothing still needs it). The rest of what grew
+/// without a limit goes the same way: answered folder requests (Approvals), ended terminal sessions (Runs), code events,
+/// Concierge chats with their folders, and script chats and proposals. A real migrated database in a temp folder; every
+/// row is made up here.
 /// </summary>
 public sealed class HistoryRetentionTests : IDisposable
 {
