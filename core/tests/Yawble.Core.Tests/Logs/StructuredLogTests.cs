@@ -53,7 +53,16 @@ public sealed class StructuredLogTests : IDisposable
         Rows(Logs().Query(new LogQuery("diagnostics", Team: team, Member: member, AsOf: "9999", Level: level)));
 
     private static string[] Lines(string dir) =>
-        [.. Directory.GetFiles(Path.Combine(dir, FileLogs.DiagnosticsFolder)).SelectMany(File.ReadAllLines).Where(l => l.Length > 0)];
+        [.. Directory.GetFiles(Path.Combine(dir, FileLogs.DiagnosticsFolder)).SelectMany(ReadShared).Where(l => l.Length > 0)];
+
+    // Diag is process-wide: while a test has it attached, other tests running beside it append to the same file
+    // (File.AppendAllText, share Read), so read the way the log reader does, sharing write and delete.
+    private static string[] ReadShared(string file)
+    {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd().Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+    }
 
     // ---------------------------------------------------------------- the fields column
 
