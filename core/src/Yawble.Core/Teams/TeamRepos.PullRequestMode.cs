@@ -11,6 +11,37 @@ public static class RepoPullRequests
 {
     public const string Auto = "auto";
     public const string Never = "never";
+
+    /// <summary>How agents' texts name a repository: "the main repository" for the main one ("main" or none), else the extra's name.</summary>
+    public static string Label(string? repo) =>
+        string.IsNullOrWhiteSpace(repo) || string.Equals(repo.Trim(), TeamRepos.MainRepoName, StringComparison.OrdinalIgnoreCase) ? "the main repository" : repo.Trim();
+
+    /// <summary>The Manager's prompt line for a writable repository set to never (one on auto has none).</summary>
+    public static string ManagerLine(string teamBranch, string baseBranch, string label) =>
+        $"This team merges {teamBranch} into {baseBranch} directly and pushes {baseBranch} itself for {label}: the app opens no pull request there and pr_open is refused, " +
+        $"so never open one. Finish only when origin/{baseBranch} contains the work; the Concierge's Update reports where it landed.";
+
+    /// <summary>
+    /// What deliverable_complete's answer adds, for the team's writable repositories by setting: <paramref name="autoText"/>
+    /// (today's words) when none is set to never.
+    /// </summary>
+    public static string DeclaredNext(string autoText, IReadOnlyList<string> auto, IReadOnlyList<string> never) =>
+        never.Count == 0 ? autoText
+        : auto.Count == 0 ? ". After this run ends the app pushes the team branch; it opens no pull request (this team is set to Pull requests: never), " +
+                            "and the Concierge's Update reports where the work landed. End your turn."
+        : $". After this run ends the app pushes the team branch and tries to open its pull request into the base for {Names(auto)} (on auto); " +
+          $"it opens none for {Names(never)} (set to Pull requests: never). The Concierge's Update reports each pull request's address or why none was opened, " +
+          "and where the work landed for the rest. End your turn.";
+
+    /// <summary>The idle reminder's words in its deliverable_complete bullet, by the same split.</summary>
+    public static string ReminderNote(IReadOnlyList<string> auto, IReadOnlyList<string> never) =>
+        never.Count == 0 ? "(the branch and its commit; after the push the app tries to open its pull request, so promise none)"
+        : auto.Count == 0 ? "(the branch and its commit; the app opens no pull request for this team, so say where the work landed: origin/<base> or only the team branch)"
+        : $"(the branch and its commit; after the push the app tries to open the pull request for {Names(auto)} (on auto), so promise none, and opens none for " +
+          $"{Names(never)} (set to never), so say where that work landed: origin/<base> or only the team branch)";
+
+    private static string Names(IReadOnlyList<string> names) =>
+        names.Count == 1 ? names[0] : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1];
 }
 
 public sealed partial class TeamRepos
@@ -31,6 +62,19 @@ public sealed partial class TeamRepos
     {
         using var c = Open();
         return c.Scalar("SELECT id FROM teams WHERE name = $n COLLATE NOCASE;", ("$n", teamName)) is long id && NoPullRequests(id, repo);
+    }
+
+    /// <summary>
+    /// The team's writable repositories (the main one, then its writable extras) split by setting, each by its label
+    /// (<see cref="RepoPullRequests.Label"/>). Read-only references never get a pull request and are in neither list.
+    /// </summary>
+    public (IReadOnlyList<string> Auto, IReadOnlyList<string> Never) PullRequestModesOf(long teamId)
+    {
+        var auto = new List<string>();
+        var never = new List<string>();
+        foreach (var name in ExtrasOf(teamId).Where(e => e.Writable).Select(e => e.Name).Prepend(MainRepoName))
+            (NoPullRequests(teamId, name) ? never : auto).Add(RepoPullRequests.Label(name));
+        return (auto, never);
     }
 
     /// <summary>

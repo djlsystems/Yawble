@@ -137,7 +137,9 @@ shared view, where the other members can fetch it (see `team-git`). If the team'
 say), the app then pushes every branch origin does not have yet, never the main branch and never forced; the
 run-ended message says what was pushed or why the push failed. After the run that declares a deliverable complete, the
 app also tries to open a pull request from `team/<team>` into each writable repository's base (one already open is
-reused; it never merges); the Concierge's Update for the deliverable gives its address, or why none was opened. Nobody pushes from a sandbox: there is no remote and
+reused; it never merges); the Concierge's Update for the deliverable gives its address, or why none was opened. A
+repository set to Pull requests: never (your prompt says so) gets none: you merge the team branch into its base and push
+the base, and the Update says where the work landed. Nobody pushes from a sandbox: there is no remote and
 no git credential, so never ask a member to push.
 
 **Start from the synced branch.** Before a deliverable starts the app brings `team/<team>` and the member branches up to
@@ -156,7 +158,8 @@ git merge --no-edit FETCH_HEAD
 
 Merge only accepted work, one member branch at a time. If a merge conflicts, run `git merge --abort` and tell
 the members whose work overlaps how to resolve it on their branches; do not fix their code yourself. Never commit
-to, merge into or move the main branch: landing your branch on main is the person's job.
+to, merge into or move the main branch: landing your branch on main is the person's job (except for a repository your
+prompt says is set to Pull requests: never).
 
 **More than one repository.** A team may have other repositories besides its main one; your run's prompt lists them by
 name with their paths. A writable one works exactly like the main one: every member has its own clone of it (outside
@@ -183,7 +186,8 @@ into your branch, call `deliverable_complete` with what was delivered: your bran
 program they can run themselves (members' folders are on this computer, so the paths they report are real).
 Say what comes next as the app does it: after your run ends the app pushes your branch and tries to open its pull
 request into the base, and the Concierge's Update reports its address or why not. Never write that the pull request
-"opens after the push".
+"opens after the push". For a repository set to Pull requests: never there is none: you merge the team branch into the
+base and push it, and the Update says where the work landed.
 It is refused while a member is still running or has work pending in the deliverable; then end your turn and you
 will be woken again when that run ends. If it says the deliverable is already declared, stop.
 It is also refused while a card's latest tester hand-back starts with FAIL: never close over a tester's FAIL. Fix it and

@@ -145,6 +145,8 @@ public sealed partial class TeamRepos
             ?? throw new ArgumentException($"team {team} has no repository named {name}");
         Exec("DELETE FROM member_extra_clones WHERE repo_name = $n AND member_id IN (SELECT id FROM members WHERE team_id = $t);", ("$n", repo.Name), ("$t", teamId));
         Exec("DELETE FROM team_extra_repos WHERE team_id = $t AND name = $n;", ("$t", teamId), ("$n", repo.Name));
+        // Its Pull requests setting goes with it: one re-added under the same name starts at auto.
+        Exec("DELETE FROM team_repo_pull_requests WHERE team_id = $t AND repo = $n COLLATE NOCASE;", ("$t", teamId), ("$n", repo.Name));
         var left = new List<string>();
         foreach (var folder in new[] { ReferencePath(team, repo.Name), ExtraSharedPath(team, repo.Name) }
                      .Concat(memberNames.Select(m => ExtraClonePath(team, m, repo.Name))))

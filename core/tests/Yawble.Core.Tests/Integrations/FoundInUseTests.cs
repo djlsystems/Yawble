@@ -405,6 +405,44 @@ public class FoundInUseTests
     }
 
     [Fact]
+    public async Task PrOpenOnARepositorySetToNever_IsRefusedBeforeAnythingIsAskedOrRun_AndPrStatusStillRuns()
+    {
+        await using var rig = await Rig.Make(withRepos: true);
+        await rig.Repos!.EnsureTeamRepoAsync(rig.Alpha, "Alpha", Ct); Yawble.Core.Tests.Teams.AgentGit.Host(rig.Repos.RepoOf(rig.Alpha)!.Path, "remote", "add", "origin", "https://github.com/acme/app.git"); // on GitHub: gh's built-ins
+        var site = Path.Combine(rig.Db.Dir, "site");
+        Directory.CreateDirectory(site);
+        Yawble.Core.Tests.Teams.AgentGit.Host(site, "init", "-q", "-b", "trunk");
+        File.WriteAllText(Path.Combine(site, "README.md"), "# site\n");
+        Yawble.Core.Tests.Teams.AgentGit.Host(site, "add", "README.md");
+        Yawble.Core.Tests.Teams.AgentGit.Host(site, "-c", "user.name=Person", "-c", "user.email=p@example.invalid", "commit", "-q", "-m", "initial");
+        var siteBase = (await rig.Repos.AddExtraAsync(rig.Alpha, "Alpha", "site", site, null, writable: true, Ct)).BaseBranch;
+        await rig.AddFakeCli("gh"); // a fake gh: nothing here may reach GitHub
+        rig.Integrations.Discover.GetChecklist("gh", null); // the built-in rows
+        var baseBranch = rig.Repos.RepoOf(rig.Alpha)!.BaseBranch;
+        rig.Repos.SetPullRequestMode(rig.Alpha, "main", RepoPullRequests.Never);
+        rig.Repos.SetPullRequestMode(rig.Alpha, "site", RepoPullRequests.Never);
+
+        Assert.Equal($"the main repository is set to Pull requests: never: this team merges team/alpha into {baseBranch} directly and pushes it, so no pull request is opened",
+            await rig.CallAs("Alpha", "Ada", "pr_open", new { title = "Greeting", body = "Says hi.", reason = "done" }));
+        Assert.Equal($"site is set to Pull requests: never: this team merges team/alpha into {siteBase} directly and pushes it, so no pull request is opened",
+            await rig.CallAs("Alpha", "Ada", "pr_open", new { title = "Greeting", body = "Says hi.", reason = "done", repo = "site" }));
+        // Nothing asked the person and nothing ran: no approval row, no call logged.
+        Assert.Equal(0, rig.Integrations.PendingCount());
+        var calls = (JsonArray)(await rig.Rpc("integrations.calls", new JsonObject()))!;
+        Assert.DoesNotContain(calls, c => c!["integration"]!.GetValue<string>() == "gh");
+
+        // pr_status still reads.
+        var status = await rig.CallAs("Alpha", "Ada", "pr_status", new { });
+        Assert.DoesNotContain("Pull requests: never", status);
+        Assert.DoesNotContain("refused:", status);
+        Assert.Contains((JsonArray)(await rig.Rpc("integrations.calls", new JsonObject()))!, c => c!["integration"]!.GetValue<string>() == "gh");
+
+        // Back on auto, pr_open is decided as before (here: asked).
+        rig.Repos.SetPullRequestMode(rig.Alpha, "main", RepoPullRequests.Auto);
+        Assert.StartsWith("asked:", await rig.CallAs("Alpha", "Ada", "pr_open", new { title = "Greeting", body = "Says hi.", reason = "done" }));
+    }
+
+    [Fact]
     public async Task AShortGuessNeverCoversALongerCommand_AndARememberedRowStillRunsItsOwn()
     {
         await using var rig = await Rig.Make();

@@ -396,7 +396,7 @@ public sealed partial class CompanionService(
             if (issued.Count != 1) throw new ArgumentException($"refused: {tool} did not make a list to approve");
             return new Prepared(null, issued[0].Plan, issued[0].Key, null);
         }
-        var plan = CompanionTools.Describe(tool, args);
+        var plan = CompanionTools.Describe(tool, args, tool == "git_pr_open" && NoPullRequests(args));
         string? bound = null;
         switch (tool)
         {
@@ -454,6 +454,10 @@ public sealed partial class CompanionService(
         return teams.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))
                ?? throw new ArgumentException($"there is no team '{name}'. Teams: {string.Join(", ", teams.Select(t => t.Name))}");
     }
+
+    /// <summary>Whether the call's repository (team and repo, by name) is set to Pull requests: never.</summary>
+    private bool NoPullRequests(JsonObject args) =>
+        CompanionTools.Text(args, "team") is { } team && bus.Repos?.NoPullRequests(team, CompanionTools.Text(args, "repo")) == true;
 
     private async Task<JsonObject> GitStatusAsync(JsonObject args, CancellationToken ct)
     {

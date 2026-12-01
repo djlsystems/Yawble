@@ -55,6 +55,8 @@ Call `deliverable_complete` with:
   review the pull request on origin. After your run ends the app pushes `team/<team>` and tries to open a pull
   request from it into the base; the Concierge's Update reports its address, or why none was opened. So name the
   branch and its commit and say the app tries to open the pull request: never write that it "opens after the push".
+  A repository set to Pull requests: never gets no pull request: the Manager merges the team branch into the base and
+  pushes it, and the Update says where the work landed.
 
 Never commit to, merge into or move main, and never force anything: landing your branch on main is the
-person's job. If `deliverable_complete` says the deliverable is already declared, stop.
+person's job (except for a repository set to Pull requests: never, as above). If `deliverable_complete` says the deliverable is already declared, stop.
