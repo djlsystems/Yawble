@@ -839,10 +839,11 @@ public sealed class ConciergeReadTools(
 
     /// <summary>
     /// The repository a call names among a team's, the main one when it names none. A name the team does not have is
-    /// refused with the names it has.
+    /// refused with the names it has; a team with none is refused in words.
     /// </summary>
     public static T RepoNamed<T>(IReadOnlyList<T> repos, string? named, Func<T, string> nameOf, string team)
     {
+        if (repos.Count == 0) throw new ArgumentException($"{team} has no repository yet (it is made at the team's first run).");
         var want = named ?? "main";
         foreach (var r in repos)
             if (string.Equals(nameOf(r), want, StringComparison.OrdinalIgnoreCase)) return r;
