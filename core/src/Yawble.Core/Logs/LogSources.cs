@@ -9,13 +9,19 @@ public sealed record LogColumn(string Key, string Label, string Sql, string Kind
 /// before the cutoff (and match <paramref name="Where"/>). <paramref name="FileColumn"/>: a file each row names, deleted
 /// with it. <paramref name="Loss"/>: what the person loses, said before they confirm. <paramref name="Also"/>: more
 /// tables the log reads, pruned with it by the same cutoff (their own time column and Where; their own DefaultDays,
-/// Loss and FileColumn are not used).
+/// Loss and FileColumn are not used). <paramref name="Before"/>: the same, pruned before this table (rows that point at
+/// its rows, which a Where finds through them). <paramref name="Prepare"/>: statements run first in the prune's
+/// transaction (and in the preview's), with @cutoff and @quietSince, that fill the temp tables the Where clauses read, so
+/// every table goes by one decision taken once. <paramref name="Key"/>: the column a chunk of rows is chosen by (rowid;
+/// a table without one names its own). <paramref name="Lift"/>: triggers that refuse a delete, dropped for this prune
+/// only and made again exactly as they were in the same transaction.
 /// </summary>
 public sealed record LogPrune(string Table, string TimeColumn, int? DefaultDays, string Loss, string? Where = null, string? FileColumn = null,
-    IReadOnlyList<LogPrune>? Also = null)
+    IReadOnlyList<LogPrune>? Also = null, IReadOnlyList<LogPrune>? Before = null, string? Prepare = null, string Key = "rowid",
+    IReadOnlyList<string>? Lift = null)
 {
-    /// <summary>This table, then each in <see cref="Also"/>.</summary>
-    public IEnumerable<LogPrune> Tables => Also is null ? [this] : [this, .. Also];
+    /// <summary>Each in <see cref="Before"/>, this table, then each in <see cref="Also"/>.</summary>
+    public IEnumerable<LogPrune> Tables => [.. Before ?? [], this, .. Also ?? []];
 }
 
 /// <summary>
@@ -196,7 +202,11 @@ public static class LogSources
             ],
             "(t.subject LIKE 'member:%' AND substr(t.subject, 8, length(@team) + 1) = @team || '/' OR t.subject = 'manager:' || @team)",
             "(t.subject = 'member:' || @member OR (@name = 'Manager' AND t.subject = 'manager:' || @team))",
-            null, "it is the lasting record of which CLI and model each agent used (Settings > Agents, History); it is only ever added to"),
+            // The log is append-only (0035: triggers refuse an update and a delete). Pruning alone lifts the delete trigger, inside its
+            // transaction, and each subject's newest change stays however old: it says what the agent runs with now.
+            new("agent_changes", "at", 365,
+                "which CLI and model each agent used before the cutoff, and who changed it. Settings > Agents, History, shows only the changes after it. Each agent's newest change is never pruned.",
+                Where: "id < (SELECT max(k.id) FROM agent_changes k WHERE k.subject = agent_changes.subject)", Lift: ["agent_changes_no_delete"])),
 
         new("tasks", "Programs run on this computer", "Accountability",
             "Each run of a program you let agents run: which program, for which team, who asked, how it ended, and where its output went.",
