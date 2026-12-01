@@ -17,8 +17,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
     internal void Register(RouteTable routes)
     {
         // retros: true includes the Managers' retrospectives (the person's lists leave them out by default).
-        routes.Read("bus.deliverables", async (p, ct) => S(await bus.DeliverablesForScreenAsync(await ScreenTeamNameOf(p.Long("teamId"), ct), (int)(p.OptLong("limit") ?? 30), ct,
-            retros: p.OptBool("retros") ?? false)));
+        routes.Read("bus.deliverables", async (p, ct) => await TeamDeliverablesAsync(p, ct));
         routes.Change("bus.closeDeliverable", async (p, ct) => S(await bus.CloseDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("reason"), ct)));
         routes.Change("bus.stopDeliverable", async (p, ct) => new JsonObject { ["stopped"] = await bus.StopDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), ct) });
         routes.Change("bus.nudgeDeliverable", async (p, ct) => S(await bus.NudgeDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("note"), ct)));
@@ -28,6 +27,27 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         // The Deliverables page: every team's deliverables, and one in full (reads only).
         routes.Read("deliverables.list", async (p, ct) => await DeliverablesListAsync(p, ct));
         routes.Read("deliverables.get", async (p, ct) => await DeliverableGetAsync(p.Long("deliverable"), ct));
+    }
+
+    /// <summary>
+    /// bus.deliverables {teamId, limit?, retros?}: the team's deliverables, each with the Deliverables page's status and
+    /// waitingFor, so the Teams list and the Monitor say "Being worked" only while a run is on it, as the page does. An
+    /// ended one's status is its state; an open one the page does not list for this team (another team's): null.
+    /// </summary>
+    private async Task<JsonNode> TeamDeliverablesAsync(RpcArgs p, CancellationToken ct)
+    {
+        var teamId = p.Long("teamId");
+        var list = await bus.DeliverablesForScreenAsync(await ScreenTeamNameOf(teamId, ct), (int)(p.OptLong("limit") ?? 30), ct, retros: p.OptBool("retros") ?? false);
+        var page = (await bus.DeliverablesPageAsync(teamId, null, "open", 1, include: null, retros: true, ct)).Rows.ToDictionary(r => r.Summary.Id);
+        var items = S(list)!.AsArray();
+        foreach (var (w, node) in list.Zip(items))
+        {
+            var o = node!.AsObject();
+            var row = page.GetValueOrDefault(w.Id);
+            o["status"] = w.State != "open" ? w.State : row?.Status;
+            o["waitingFor"] = row?.WaitingFor;
+        }
+        return items;
     }
 
     /// <summary>How many of a deliverable's messages deliverables.get gives (newest first).</summary>

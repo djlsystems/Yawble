@@ -2,7 +2,8 @@ import type { DeliverableSummary } from '../../../shared/api';
 
 /**
  * THE DELIVERABLES ON THE WALL: each team's last few pieces of work (bus.deliverables), coloured and marked by how they
- * stand: done (a check), being worked (a play mark), waiting with nobody on it (a pause), closed (a cross), expired (a clock). The open
+ * stand: done (a check), being worked (a play mark), waiting for what comes next (an hourglass: a wake-up, a run slot,
+ * a member's run), waiting with nobody on it (a pause), closed (a cross), expired (a clock). The open
  * ones are nodes on the wall (below); the legend and the screen reader's list name them all. Live only: a replay
  * would have to fake their history, so it shows none.
  */
@@ -12,8 +13,8 @@ export const DeliverablesShown = 5;
 /** A team's tile in the Teams list: up to this many newest deliverables (and every open one, however old), scrolling inside the tile. */
 export const TileDeliverablesShown = 50;
 
-export type DeliverableStatus = 'completed' | 'working' | 'waiting' | 'closed' | 'expired';
-export type DeliverableIcon = 'check' | 'flow' | 'pause' | 'cross' | 'clock';
+export type DeliverableStatus = 'completed' | 'working' | 'pending' | 'waiting' | 'closed' | 'expired';
+export type DeliverableIcon = 'check' | 'flow' | 'hourglass' | 'pause' | 'cross' | 'clock';
 /**
  * Each state's mark as SVG paths on a 16-unit box, drawn inside a ring of radius 6.6 (the Monitor legend) or cropped to
  * viewBox "3 3 10 10" (a tile's deliverable rows). 'flow', two linked steps, is the deliverable mark the Deliverables buttons
@@ -22,29 +23,43 @@ export type DeliverableIcon = 'check' | 'flow' | 'pause' | 'cross' | 'clock';
 export const DeliverableIconPath: Record<DeliverableIcon, string> = {
   check: 'M4.5 8.5l2.5 2.5 4.5-5', flow: 'M4.5 4.5h2.8v2.8H4.5Z M8.7 8.7h2.8v2.8H8.7Z M5.9 7.3v2.8h2.8', pause: 'M6.5 5v6M9.5 5v6', cross: 'M5.5 5.5l5 5M10.5 5.5l-5 5',
   clock: 'M8 3.5a4.5 4.5 0 1 0 0.01 0M8 5.5V8l2 1.2',
+  hourglass: 'M5 3.5h6M5 12.5h6M5.5 3.5C5.5 6.5 10.5 6.5 10.5 8S5.5 9.5 5.5 12.5M10.5 3.5C10.5 6.5 5.5 6.5 5.5 8S10.5 9.5 10.5 12.5',
 };
 /** A Palette key (scene.ts) for each state's colour. */
-export type DeliverableTone = 'done' | 'start' | 'handback' | 'inkDim';
+export type DeliverableTone = 'done' | 'start' | 'progress' | 'handback' | 'inkDim';
 export interface DeliverableLook { status: DeliverableStatus; tone: DeliverableTone; icon: DeliverableIcon; label: string }
 
-/** The five states in the legend's order (expired: closed by the app after the team's idle days). */
+/** The six states in the legend's order (expired: closed by the app after the team's idle days). */
 export const DeliverableLooks: readonly DeliverableLook[] = [
   { status: 'completed', tone: 'done', icon: 'check', label: 'Completed' },
   { status: 'working', tone: 'start', icon: 'flow', label: 'Being worked' },
+  { status: 'pending', tone: 'progress', icon: 'hourglass', label: 'Waiting' },
   { status: 'waiting', tone: 'handback', icon: 'pause', label: 'Waiting, nobody on it' },
   { status: 'closed', tone: 'inkDim', icon: 'cross', label: 'Closed' },
   { status: 'expired', tone: 'inkDim', icon: 'clock', label: 'Expired' },
 ];
 const byStatus = Object.fromEntries(DeliverableLooks.map((l) => [l.status, l])) as Record<DeliverableStatus, DeliverableLook>;
 
-export function deliverableStatus(w: Pick<DeliverableSummary, 'state' | 'busy'>): DeliverableStatus {
+/**
+ * As the Deliverables page says it when the core sends its status: Being worked only while a run is on it; Waiting
+ * (pending) while a wake-up, a run slot or a member's run comes next; else waiting with nobody on it (needs you, idle,
+ * stopped). An older core sends no status: its busy list decides, as before.
+ */
+export function deliverableStatus(w: Pick<DeliverableSummary, 'state' | 'busy' | 'status'>): DeliverableStatus {
   if (w.state === 'completed') return 'completed';
   if (w.state === 'closed') return 'closed';
   if (w.state === 'expired') return 'expired';
+  if (w.status) return w.status === 'running' ? 'working' : w.status === 'waiting' ? 'pending' : 'waiting';
   return w.busy.length > 0 ? 'working' : 'waiting';
 }
 
-export function deliverableLook(w: Pick<DeliverableSummary, 'state' | 'busy'>): DeliverableLook {
+/** What a pending deliverable waits for, in the Deliverables page's words. */
+export const WaitingForSays: Record<string, string> = {
+  slot: 'waiting for a run slot', lease: 'waiting for the heavy-work lease', wake: 'waiting for a wake-up',
+  'waits-for-run': "waiting for another member's run to end", held: 'team paused', pending: 'has work waiting',
+};
+
+export function deliverableLook(w: Pick<DeliverableSummary, 'state' | 'busy' | 'status'>): DeliverableLook {
   return byStatus[deliverableStatus(w)];
 }
 
@@ -154,12 +169,14 @@ export function nodeLabelFont(zoom: number): number {
 /** At most this many deliverable nodes per team (the newest open ones). */
 export const DeliverableNodesEach = 12;
 
-export type DeliverableNodeStatus = 'working' | 'waiting' | 'blocked';
+export type DeliverableNodeStatus = 'working' | 'pending' | 'waiting' | 'blocked';
 export interface DeliverableNodeLook { status: DeliverableNodeStatus; tone: DeliverableTone | 'blocked'; icon: DeliverableIcon | 'bang' }
 
-export function deliverableNodeLook(w: Pick<DeliverableSummary, 'state' | 'busy'>, blocked: boolean): DeliverableNodeLook {
+export function deliverableNodeLook(w: Pick<DeliverableSummary, 'state' | 'busy' | 'status'>, blocked: boolean): DeliverableNodeLook {
   if (blocked) return { status: 'blocked', tone: 'blocked', icon: 'bang' };
-  return deliverableStatus(w) === 'working' ? { status: 'working', tone: 'start', icon: 'flow' } : { status: 'waiting', tone: 'handback', icon: 'pause' };
+  const s = deliverableStatus(w);
+  return s === 'working' ? { status: 'working', tone: 'start', icon: 'flow' }
+    : s === 'pending' ? { status: 'pending', tone: 'progress', icon: 'hourglass' } : { status: 'waiting', tone: 'handback', icon: 'pause' };
 }
 
 /** A team's open deliverables, newest first, at most DeliverableNodesEach. */

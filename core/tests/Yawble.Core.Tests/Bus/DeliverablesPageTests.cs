@@ -246,6 +246,26 @@ public class DeliverablesPageTests
     }
 
     [Fact]
+    public async Task BusDeliverables_CarryTheDeliverablesPagesStatus_SoAPendingDeliveryIsWaitingNotWorked()
+    {
+        await using var rig = await Rig.CreateAsync("Alpha:Ada");
+        var done = rig.Tell("Alpha", "Ada", "Ship it");
+        rig.Complete(done, "Alpha/Ada");
+        var idle = rig.Tell("Alpha", "Ada", "Nobody on this");
+        var queued = rig.Tell("Alpha", "Ada", "Queue me");
+        rig.Store.AddPending("Alpha/Ada", queued);
+
+        var items = (await rig.Rpc.DispatchAsync("bus.deliverables", new JsonObject { ["teamId"] = rig.Teams["Alpha"] }, Ct))!.AsArray();
+        JsonObject Item(long id) => items.Single(w => w!["id"]!.GetValue<long>() == id)!.AsObject();
+        Assert.Equal(("waiting", "pending"), (S(Item(queued)["status"]), S(Item(queued)["waitingFor"]))); // not in the run queue: pending
+        Assert.NotEmpty(Item(queued)["busy"]!.AsArray()); // the busy list still names the pending delivery
+        Assert.Equal(("idle", null), (S(Item(idle)["status"]), S(Item(idle)["waitingFor"])));
+        Assert.Equal("completed", S(Item(done)["status"]));
+        // The same as the Deliverables page says.
+        Assert.Equal("waiting", S(Row(await rig.List(), queued)["status"]));
+    }
+
+    [Fact]
     public async Task EveryOpenDeliverable_IsListed_PastTheLimit()
     {
         await using var rig = await Rig.CreateAsync("Alpha:Ada", "Beta:Bob");
