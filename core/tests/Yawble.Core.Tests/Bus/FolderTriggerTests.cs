@@ -59,6 +59,43 @@ public class FolderTriggerTests
     }
 
     [Fact]
+    public void ACloudFileArriving_Fires_AndAFileOrFolderWithALinkTagIsLeftOut()
+    {
+        var dir = Directory.CreateTempSubdirectory("yawble-watch-").FullName;
+        bool Is(string p, string relative) =>
+            string.Equals(Path.GetFullPath(p), Path.GetFullPath(Path.Combine(dir, relative)), StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            var (_, state) = FolderWatcher.Look(FolderWatcher.Listing(dir, "*.pdf"), null, T0, 10);
+            Directory.CreateDirectory(Path.Combine(dir, "cloud"));
+            Directory.CreateDirectory(Path.Combine(dir, "junction"));
+            File.WriteAllText(Path.Combine(dir, "scan.pdf"), "x");
+            File.WriteAllText(Path.Combine(dir, "cloud", "deep.pdf"), "x");
+            File.WriteAllText(Path.Combine(dir, "junction", "behind.pdf"), "x");
+            File.WriteAllText(Path.Combine(dir, "link.pdf"), "x");
+            Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = p =>
+                Is(p, "scan.pdf") || Is(p, "cloud") ? 0x9000001A
+                : Is(p, "junction") ? 0xA0000003
+                : Is(p, "link.pdf") ? 0xA000000C
+                : null;
+            try
+            {
+                var now = FolderWatcher.Listing(dir, "*.pdf");
+                Assert.Equal(["cloud/deep.pdf", "scan.pdf"], now.Keys.Order(StringComparer.Ordinal));
+                (_, state) = FolderWatcher.Look(now, state, T0.AddSeconds(30), 10);
+                var (fire, _) = FolderWatcher.Look(now, state, T0.AddSeconds(45), 10);
+                Assert.NotNull(fire);
+                Assert.Equal(["cloud/deep.pdf", "scan.pdf"], fire!.Added.Order(StringComparer.Ordinal));
+            }
+            finally { Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = null; }
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public async Task AFolderTriggerOnTheTeamsDocuments_TellsItsMemberWhatChanged()
     {
         using var db = new TempDb();
