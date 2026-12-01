@@ -359,6 +359,41 @@ public class DeliverablePullRequestTests
     }
 
     [Fact]
+    public async Task AMixedTeam_MainOnAuto_AWritableExtraSetToNever_AReadOnlyExtra_SkipsAndNamesOnlyTheWritableExtra()
+    {
+        var (f, manager, picked) = await TeamWithFinishedBranch();
+        using (f)
+        {
+            var site = RepoWithTeamBranch(Path.Combine(f.Db.Dir, "site-repo"), "https://github.com/example/site.git");
+            var docs = RepoWithTeamBranch(Path.Combine(f.Db.Dir, "docs-repo"), "https://github.com/example/docs.git");
+            await f.Repos.AddExtraAsync(manager.TeamId, "Alpha", "site", site, null, writable: true, Ct);
+            await f.Repos.AddExtraAsync(manager.TeamId, "Alpha", "docs", docs, null, writable: false, Ct);
+            f.Repos.SetPullRequestMode(manager.TeamId, "site", RepoPullRequests.Never);
+            var fake = new FakePullRequests();
+            var asked = new List<RepoProviderKind>();
+
+            var rows = await Never(f, fake, asked).OpenPullRequestsAsync(manager, 43, "t", "b", null, Ct);
+
+            // Main gets its pull request as before; the writable extra is skipped and says where the work landed; the
+            // read-only reference gets no row at all.
+            Assert.Equal([(TeamRepos.MainRepoName, DeliverablePullRequest.Opened), ("site", DeliverablePullRequest.Direct)], rows.Select(r => (r.Repo, r.State)));
+            Assert.Equal("only on team/alpha, trunk not updated", rows[1].Reason);
+            Assert.Equal([RepoProviderKind.GitHub], asked);
+            Assert.Equal(Path.GetFullPath(picked), Path.GetFullPath(Assert.Single(fake.OpenedIn)));
+
+            // The words agents read name only the writable extra as never; the read-only one is in neither list.
+            var (auto, never) = f.Repos.PullRequestModesOf(manager.TeamId);
+            Assert.Equal(["the main repository"], auto);
+            Assert.Equal(["site"], never);
+            var answer = RepoPullRequests.DeclaredNext("(auto words)", auto, never);
+            Assert.Contains("for the main repository (on auto)", answer);
+            Assert.Contains("it opens none for site (set to Pull requests: never)", answer);
+            Assert.DoesNotContain("docs", answer);
+            Assert.DoesNotContain("docs", RepoPullRequests.ReminderNote(auto, never));
+        }
+    }
+
+    [Fact]
     public void SetPullRequestMode_RefusesAnUnknownModeOrRepository_AndChangesNothing()
     {
         using var f = new TeamsFixture();
