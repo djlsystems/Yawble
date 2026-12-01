@@ -33,6 +33,8 @@ public static class RemoteAccess
         "updates.status",
         // The read-only code browser (members' clones), unless the person turned it off (Settings > Cloud Link).
         "code.",
+        // The agents one can choose (built-in and custom), their change history and an argument check: reads for every viewer.
+        "agentProfiles.list", "agentProfiles.history", "agentProfiles.check",
         // The cloud org dashboard: this computer's summary, and its live changes while a viewer watches.
         "org.",
         // A file sent in pieces, for the calls that take one (docs.upload, a message's images): a full viewer only.
@@ -130,6 +132,8 @@ public static class RemoteAccess
             "org.summary", "org.summary.watch", "org.summary.unwatch",
             "updates.status",
             "code.list", "code.open", "code.read", "code.close", "code.download",
+            // Custom agents in every agent picker, their change history, and a check of arguments that saves nothing.
+            "agentProfiles.list", "agentProfiles.history", "agentProfiles.check",
             // Scripts: the list, a script's files and versions, runs and their output (changing, saving and running are changes).
             .. Ui.ScriptsRpc.Reads,
         ],

@@ -125,6 +125,18 @@ public class RemoteAccessLevelTests
         Assert.Null(RemoteAccess.Refusal("teams.somethingNew", null, allowHostTerminals: true, RemoteAccess.Full));
     }
 
+    /// <summary>Custom agents appear in the cloud's agent pickers: the agentProfiles reads pass for every viewer.</summary>
+    [Theory]
+    [InlineData("agentProfiles.list")]
+    [InlineData("agentProfiles.history")]
+    [InlineData("agentProfiles.check")]
+    public void TheAgentProfileReads_PassForEveryViewer(string method)
+    {
+        Assert.True(RemoteAccess.Reads(method, null));
+        Assert.Null(RemoteAccess.Refusal(method, null, allowHostTerminals: false, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal(method, null, allowHostTerminals: false, RemoteAccess.Full));
+    }
+
     [Theory]
     [InlineData("teams.push")]
     [InlineData("teams.syncToBase")]

@@ -202,7 +202,7 @@ async function loadAgents() {
   try {
     const rows = await api.call('agentProfiles.list');
     customAgents.value = rows.filter((r) => r.custom).map((r) => ({ name: r.name, baseCli: r.baseCli }));
-  } catch { customAgents.value = []; /* a cloud viewer or an older core: built-ins only */ }
+  } catch { customAgents.value = []; /* an older core: built-ins only */ }
 }
 
 function newChat() {
