@@ -84,6 +84,9 @@ public sealed partial class BusEngine
             return team;
         }), ct);
         LogFirstAgent(manager!, Agents.Profiles.AgentChangeLog.HowTeamCreate);
+        // A team given a folder (picked, or cloned from an address) knows its main repository from now on, not only after
+        // its first run. Outside the bus gate (git runs); a failure leaves it to the first run, as before.
+        if (!string.IsNullOrWhiteSpace(repoPath) && Repos is { } repos) await repos.RecordAtCreationAsync(id, name.Trim(), ct);
         return id;
     }
 
