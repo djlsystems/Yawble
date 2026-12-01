@@ -107,6 +107,44 @@ public static class BacklogFiles
     }
 
     /// <summary>
+    /// Removes the folder of each item that is gone (a prune deletes archived items in SQL): every folder directly under
+    /// backlog/ named as an item's label (<see cref="BoardStore.Label"/>) whose item is not in <paramref name="items"/>
+    /// and is at most <paramref name="newest"/> (an item made since the ids were read is newer, and keeps its folder).
+    /// A folder named otherwise, and a link, are left alone, as is everything when backlog/ itself is or goes through a link.
+    /// A folder that cannot be removed is logged and skipped. Returns how many went.
+    /// </summary>
+    public static int Sweep(string? dataDir, IReadOnlySet<long> items, long newest, Action<string>? log = null)
+    {
+        if (dataDir is null) return 0;
+        var root = Path.Combine(dataDir, Folder);
+        if (!Directory.Exists(root) || Ops.PathLinks.FirstLink(dataDir, Folder) is not null) return 0;
+        var removed = 0;
+        foreach (var dir in Directory.EnumerateDirectories(root))
+        {
+            if (LabelId(Path.GetFileName(dir)) is not { } id || id > newest || items.Contains(id)) continue;
+            try
+            {
+                if (Ops.PathLinks.IsLink(dir)) continue;
+                foreach (var f in Ops.FolderWalk.Files(dir))
+                    if (f.Attributes.HasFlag(FileAttributes.ReadOnly)) f.Attributes &= ~FileAttributes.ReadOnly;
+                Directory.Delete(dir, recursive: true);
+                removed++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                log?.Invoke($"Backlog: the files of deleted item {Path.GetFileName(dir)} were not removed from {dir}: {e.Message}");
+            }
+        }
+        return removed;
+    }
+
+    /// <summary>The item id a folder name is the label of ("B007" is 7; "B7", "B0007" and "notes" are none).</summary>
+    public static long? LabelId(string? name) =>
+        name is { Length: > 1 } && name[0] == 'B' && name.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0
+        && long.TryParse(name.AsSpan(1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id)
+        && BoardStore.Label(id) == name ? id : null;
+
+    /// <summary>
     /// Puts an item's files in the team's documents, attachments/&lt;label&gt;/ (what was there goes first, files or not).
     /// Returns their full paths there, in the order they were added.
     /// </summary>

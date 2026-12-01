@@ -270,6 +270,58 @@ public sealed class HistoryRetentionTests : IDisposable
         Assert.Equal(2, Count("SELECT count(*) FROM backlog_dispatches"));
     }
 
+    [Fact]
+    public void BoardHistory_AnItemArchivedOverAYearAgoGoesWithItsAttachedFiles_OtherFoldersStay()
+    {
+        var archivedLongAgo = Item(400);
+        var archivedLately = Item(10);
+        var inTheList = Item(null);
+        foreach (var id in new[] { archivedLongAgo, archivedLately, inTheList })
+            Yawble.Core.Board.BacklogFiles.Attach(_db.Dir, Yawble.Core.Board.BoardStore.Label(id), "shot.png", Convert.ToBase64String([1, 2, 3]));
+        var backlog = Path.Combine(_db.Dir, Yawble.Core.Board.BacklogFiles.Folder);
+        var notALabel = Directory.CreateDirectory(Path.Combine(backlog, "notes")).FullName;
+        File.WriteAllText(Path.Combine(notALabel, "keep.txt"), "kept");
+        // Named like a label but not in the label's form: not an item's folder.
+        var paddedTooFar = Directory.CreateDirectory(Path.Combine(backlog, "B" + archivedLongAgo.ToString("0000"))).FullName;
+        // An item newer than any the database holds (made while the prune ran) keeps its folder.
+        var newer = Directory.CreateDirectory(Path.Combine(backlog, Yawble.Core.Board.BoardStore.Label(inTheList + 100))).FullName;
+
+        _logs.Sweep();
+
+        Assert.Equal(0, Count($"SELECT count(*) FROM backlog_items WHERE id = {archivedLongAgo}"));
+        Assert.False(Directory.Exists(Yawble.Core.Board.BacklogFiles.ItemDir(_db.Dir, Yawble.Core.Board.BoardStore.Label(archivedLongAgo))));
+        Assert.Single(Yawble.Core.Board.BacklogFiles.List(_db.Dir, Yawble.Core.Board.BoardStore.Label(archivedLately)));
+        Assert.Single(Yawble.Core.Board.BacklogFiles.List(_db.Dir, Yawble.Core.Board.BoardStore.Label(inTheList)));
+        Assert.True(File.Exists(Path.Combine(notALabel, "keep.txt")));
+        Assert.True(Directory.Exists(paddedTooFar));
+        Assert.True(Directory.Exists(newer));
+    }
+
+    [Fact]
+    public void BoardHistory_TheAttachedFilesSweep_NeverEntersALink_AndLogsAFolderItCannotRemove()
+    {
+        var gone = Path.Combine(_db.Dir, Yawble.Core.Board.BacklogFiles.Folder, Yawble.Core.Board.BoardStore.Label(1));
+        var linked = Path.Combine(_db.Dir, Yawble.Core.Board.BacklogFiles.Folder, Yawble.Core.Board.BoardStore.Label(2));
+        Directory.CreateDirectory(gone);
+        Directory.CreateDirectory(linked);
+        File.WriteAllText(Path.Combine(linked, "kept.txt"), "kept");
+        var logged = new List<string>();
+        Yawble.Core.Ops.PathLinks.SeenAsLink.Value = p => string.Equals(p, linked, StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            using (File.Open(Path.Combine(gone, "open.txt"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                Assert.Equal(0, Yawble.Core.Board.BacklogFiles.Sweep(_db.Dir, new HashSet<long>(), 5, logged.Add));
+            Assert.True(File.Exists(Path.Combine(linked, "kept.txt")));
+            Assert.Contains(logged, l => l.Contains(Yawble.Core.Board.BoardStore.Label(1)));
+
+            // Once nothing holds it open, the next sweep removes it; the link still stays.
+            Assert.Equal(1, Yawble.Core.Board.BacklogFiles.Sweep(_db.Dir, new HashSet<long>(), 5));
+            Assert.False(Directory.Exists(gone));
+            Assert.True(File.Exists(Path.Combine(linked, "kept.txt")));
+        }
+        finally { Yawble.Core.Ops.PathLinks.SeenAsLink.Value = null; }
+    }
+
     private long StateLine(long card, double daysAgo, string category, double? untilDaysAgo = null, string kind = "state")
     {
         using var c = new SqliteConnection(_db.ConnectionString);
