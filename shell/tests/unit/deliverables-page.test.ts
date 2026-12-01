@@ -405,6 +405,42 @@ describe('the Deliverables page', () => {
     w.unmount();
   });
 
+  it('retrospectives are left out until the Retrospectives toggle asks for them; each says what it looks back on', async () => {
+    const f = fake();
+    const retro = row({ id: 15, status: 'completed', title: 'Deliverable 10 is complete: do its retrospective', retroOf: 10, endedAt: iso(2), lastAt: iso(2) });
+    const inner = f.api.call;
+    f.api = { call: async (method: string, params: any) => {
+      const a = await (inner as any)(method, params);
+      if (method !== 'deliverables.list') return a;
+      return { ...a, deliverables: params.retros ? [retro, ...rows] : rows, counts: { ...counts, retros: 1 } };
+    } } as unknown as YawbleApi;
+    const w = await page(f);
+    await w.get('[data-test=deliverables-chip-all]').trigger('click');
+    await flushPromises();
+    expect(lastList(f).retros).toBeUndefined();
+    expect(ids(w)).not.toContain(15);
+    expect(w.get('[data-test=deliverables-retros-count]').text()).toBe('1');
+
+    await w.get('[data-test=deliverables-retros-toggle]').setValue(true);
+    await flushPromises();
+    expect(lastList(f).retros).toBe(true);
+    expect(ids(w)).toContain(15);
+    const tag = w.findAll('[data-test=deliverables-row]').find((r) => r.attributes('data-wf') === '15')!.get('[data-test=deliverables-retro-tag]');
+    expect(tag.text()).toBe('Retro of #10');
+    expect(w.findAll('[data-test=deliverables-retro-tag]')).toHaveLength(1);
+
+    await w.get('[data-test=deliverables-retros-toggle]').setValue(false);
+    await flushPromises();
+    expect(ids(w)).not.toContain(15);
+    w.unmount();
+  });
+
+  it('no retrospectives (or an older core): no toggle', async () => {
+    const w = await page();
+    expect(w.find('[data-test=deliverables-retros]').exists()).toBe(false);
+    w.unmount();
+  });
+
   it('nothing open: a friendly empty state with a button to the Backlog', async () => {
     const f = fake();
     f.list = [];

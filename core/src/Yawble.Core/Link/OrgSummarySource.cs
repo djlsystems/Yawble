@@ -35,6 +35,9 @@ public sealed class AppOrgSummarySource(
         var asks = new List<OrgAsk>();
         // A script is a member of its team, not an agent: it is left out of the team's agents and counted as a script.
         var scriptMembers = await bus.ScriptMemberIdsForScreenAsync(ct).ConfigureAwait(false);
+        // How each open deliverable stands, as the Deliverables page says it (every open one is on the page, whatever the limit).
+        var statuses = (await bus.DeliverablesPageAsync(null, null, "open", 1, include: null, retros: false, ct).ConfigureAwait(false))
+            .Rows.ToDictionary(r => r.Summary.Id, r => (r.Status, r.WaitingFor));
         foreach (var t in await bus.TeamsForScreenAsync(ct).ConfigureAwait(false))
         {
             var cards = await bus.AgentCardsForScreenAsync(t.Id, ct).ConfigureAwait(false);
@@ -49,15 +52,17 @@ public sealed class AppOrgSummarySource(
             asks.AddRange(decisions.Select(d => new OrgAsk("decision", t.Name, Field(d, "question") ?? Field(d, "text") ?? "a decision")));
             var reports = await bus.LatestReportsAsync(t.Name, ct).ConfigureAwait(false);
             var failedOwners = cards.Where(c => c.State != "running" && c.LastRunFailed).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var w in await bus.DeliverablesForScreenAsync(t.Name, 50, ct).ConfigureAwait(false))
+            foreach (var w in await bus.DeliverablesForScreenAsync(t.Name, 50, ct, retros: false).ConfigureAwait(false))
             {
+                var page = statuses.TryGetValue(w.Id, out var s) ? s : default;
                 var state = StateOf(w, decisions.Any(d => d.CorrelationId == w.Id),
-                    reports.Values.Any(r => r.CorrelationId == w.Id && r.Type == MessageTypes.Blocked), w.Owner is { } o && failedOwners.Contains(o));
+                    reports.Values.Any(r => r.CorrelationId == w.Id && r.Type == MessageTypes.Blocked), w.Owner is { } o && failedOwners.Contains(o), page.Status);
                 var onBoard = board?.CardsOfDeliverable(w.Id) ?? [];
                 var item = board?.ItemDispatchedAs(w.Id)
                     ?? (onBoard.Select(c => Board.BoardStore.ItemId(c.Item)).FirstOrDefault(i => i is not null) is { } id ? board?.Item(id) : null);
                 deliverables.Add(new OrgDeliverable(w.Id, t.Name, w.Title, item?.Label, item?.Title, state,
-                    onBoard.Count(c => c.Lane == "done"), onBoard.Count, w.StartedAt, w.LastAt, w.Owner, w.EndedAt, w.ExpiredAt, w.ExpiresAt, w.Time));
+                    onBoard.Count(c => c.Lane == "done"), onBoard.Count, w.StartedAt, w.LastAt, w.Owner, w.EndedAt, w.ExpiredAt, w.ExpiresAt, w.Time,
+                    state == OrgSummary.WaitingOnWork ? page.WaitingFor ?? "pending" : null));
             }
             if (integrations is not null)
                 asks.AddRange(integrations.Asks(t.Id, pendingOnly: true).Select(a => new OrgAsk("toolCall", t.Name, $"{a.Member}: {a.Integration} {string.Join(' ', a.Args)}".Trim())));
@@ -88,12 +93,20 @@ public sealed class AppOrgSummarySource(
         board?.OpenCardOf(team, c.Member.Name) is { } card ? $"card {card.Id}: {card.Title}" : c.StatusLine;
 
     /// <summary>The summary's state of a deliverable (OrgSummary.DeliverableStates).</summary>
-    internal static string StateOf(DeliverableSummary w, bool askingThePerson, bool blocked, bool ownerFailed) => w.State switch
+    /// <remarks>
+    /// <paramref name="status"/>: the Deliverables page's status of an open one (DeliverableStatuses), so the cloud says what
+    /// the window says: running only while a run is on it, waiting (waitingOnWork) while work is about to go on. Null (not
+    /// on the page): from its busy list as before.
+    /// </remarks>
+    internal static string StateOf(DeliverableSummary w, bool askingThePerson, bool blocked, bool ownerFailed, string? status = null) => w.State switch
     {
         "completed" => OrgSummary.Completed,
         "closed" => OrgSummary.Closed,
         "expired" => OrgSummary.Expired,
-        _ when askingThePerson => OrgSummary.WaitingOnPerson,
+        _ when askingThePerson || status == DeliverableStatuses.NeedsYou => OrgSummary.WaitingOnPerson,
+        _ when status == DeliverableStatuses.Running => OrgSummary.Running,
+        _ when status == DeliverableStatuses.Waiting => OrgSummary.WaitingOnWork,
+        _ when status is not null => blocked ? OrgSummary.Blocked : ownerFailed ? OrgSummary.Failed : OrgSummary.NobodyWorking,
         _ when w.Busy.Count > 0 => OrgSummary.Running,
         _ when blocked => OrgSummary.Blocked,
         _ when w.Undeclared && ownerFailed => OrgSummary.Failed,

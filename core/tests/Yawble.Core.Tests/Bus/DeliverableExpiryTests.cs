@@ -446,11 +446,11 @@ public class DeliverableExpiryTests
 
     // ---------------------------------------------------------------- over the wire: the JSON the shell reads, through UiRpc
 
-    /// <summary>The keys of a bus.deliverables item: the shell's DeliverableSummary plus expiryWarning (the contract), and the board's time.</summary>
+    /// <summary>The keys of a bus.deliverables item: the shell's DeliverableSummary plus expiryWarning (the contract), the board's time, and retroOf.</summary>
     public static readonly string[] DeliverableItemKeys =
     [
         "id", "title", "owner", "state", "undeclared", "busy", "ending", "startedAt", "lastAt", "messages",
-        "endedAt", "expiredAt", "expiresAt", "expiryWarning", "question", "time",
+        "endedAt", "expiredAt", "expiresAt", "expiryWarning", "question", "time", "retroOf",
     ];
 
     /// <summary>Team Alpha with Ada on a started engine with a manual clock, called through the RPC dispatcher.</summary>

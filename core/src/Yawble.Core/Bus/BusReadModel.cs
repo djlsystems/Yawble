@@ -92,14 +92,18 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
     }
 
     /// <summary>The list, from the store, the active runs and their quiet stretches given: the bus store and the state now under the gate, or a screen's reader and view.</summary>
+    /// <remarks><paramref name="retros"/>: false leaves out the Managers' retrospectives (the person's lists hide them).</remarks>
     internal IReadOnlyList<DeliverableSummary> DeliverablesOf(BusStore store, IReadOnlyList<RunContext> runs, Func<RunContext, RunActivitySpans> activityOf,
-        string team, int limit, DateTimeOffset now, bool time)
+        string team, int limit, DateTimeOffset now, bool time, bool retros = true)
     {
         var teamId = TeamId(store, team);
         var newest = Math.Clamp(limit, 1, 200);
         var all = store.DeliverablesOf(team, -1);
+        var retroOf = store.RetroRoots([.. all.Select(w => w.Id)]);
+        if (!retros) all = [.. all.Where(w => !retroOf.ContainsKey(w.Id))];
         var pending = store.Pending();
-        return all.Where((w, i) => i < newest || !store.DeliverableEnded(w.Id)).Select(w => Summary(store, runs, activityOf, teamId, team, w, pending, now, time)).ToArray();
+        return all.Where((w, i) => i < newest || !store.DeliverableEnded(w.Id))
+            .Select(w => Summary(store, runs, activityOf, teamId, team, w, pending, now, time) with { RetroOf = retroOf.TryGetValue(w.Id, out var of) ? of : null }).ToArray();
     }
 
     /// <summary>
