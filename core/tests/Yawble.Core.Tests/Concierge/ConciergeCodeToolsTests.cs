@@ -362,6 +362,22 @@ public class ConciergeCodeToolsTests : IDisposable
         Assert.Contains("Alpha has no repository 'main'. It has: old-site", await Refused(tools, "code_list", new JsonObject { ["team"] = "Alpha" }));
     }
 
+    [Fact]
+    public async Task ATeamMadeWithNoRepository_IsRefusedInWords_ByTheCodeTools()
+    {
+        using var f = new Teams.TeamsFixture();
+        f.Team();
+        await using var bus = new BusEngine(f.Db.OpenStore(), new UnavailableRunner(), new BusOptions { Repos = f.Repos, IdleOffer = false });
+        var tools = new ConciergeReadTools(bus, (m, _, _) => throw new Ipc.RpcException("unknown_method", m), f.Db.ConnectionString, remote: false);
+
+        foreach (var args in new[] { new JsonObject { ["team"] = "Alpha" }, new JsonObject { ["team"] = "Alpha", ["repo"] = "other" } })
+        {
+            var refused = await Refused(tools, "code_list", args);
+            Assert.Contains("Alpha has no repository yet (it is made at the team's first run).", refused);
+            Assert.DoesNotContain("It has:", refused);
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------ paths
 
     [Theory]

@@ -32,27 +32,37 @@ public static partial class CliRunner
         "appSettings", "env", "environmentVariables", "secrets", "outputs", "connectionStrings",
     };
 
-    /// <summary>Under a value key, the fields that name a value rather than hold it: kept.</summary>
+    /// <summary>
+    /// On an element of an array that is a value key's own value (env: [{name, value}], appSettings: [{name, value, slotSetting}]),
+    /// the fields that name a value rather than hold it: kept. Anywhere else under a value key (a map's entries included,
+    /// whatever their key) every value is blanked.
+    /// </summary>
     private static readonly HashSet<string> NameKeys = new(StringComparer.OrdinalIgnoreCase) { "name", "type", "secretRef" };
 
     private static readonly byte[] RedactedJson = Encoding.UTF8.GetBytes("\"[redacted]\"");
 
     /// <summary>
     /// JSON output with every string or number under a value key (<see cref="ValueKeys"/>, at any depth, whatever its shape: an
-    /// array of {name, value}, a map of name to value, nested {type, value}) replaced by "[redacted]"; names stay. Text that is
-    /// not JSON is returned as it is (<see cref="Redact"/> still applies). Output cut short (the 64 KB cap) is read as far as it
-    /// goes: a cut inside a value key ends in "[redacted]".
+    /// array of {name, value}, a map of name to value, nested {type, value}) replaced by "[redacted]"; only the names on an
+    /// array of {name, value} stay. Text that is not JSON is returned as it is (<see cref="Redact"/> still applies); a leading
+    /// byte order mark is dropped first. Several top-level values are each read. Output cut short (the 64 KB cap) is read as far
+    /// as it goes: a cut inside a value key ends in "[redacted]". It fails closed: where the reader stops on something that is
+    /// not JSON (Python's NaN, a stray word) after a name or value was read, everything from there on is replaced by "[redacted]".
     /// </summary>
     public static string RedactValues(string text)
     {
-        var start = text.AsSpan().TrimStart();
-        if (start.Length == 0 || start[0] is not ('{' or '[')) return text;
+        var lead = 0;
+        while (lead < text.Length && (char.IsWhiteSpace(text[lead]) || text[lead] == '\uFEFF')) lead++;
+        if (lead == text.Length || text[lead] is not ('{' or '[')) return text;
+        if (text.AsSpan(0, lead).Contains('\uFEFF')) text = text[lead..]; // a BOM before the JSON: dropped with the blank space around it
         var bytes = Encoding.UTF8.GetBytes(text);
-        var reader = new Utf8JsonReader(bytes, isFinalBlock: false, state: default);
+        var reader = new Utf8JsonReader(bytes, isFinalBlock: false, new JsonReaderState(new JsonReaderOptions { AllowMultipleValues = true }));
         using var output = new MemoryStream(bytes.Length);
         var copied = 0L;
-        var arrays = new Stack<bool>(); // per open container: whether it is an array
+        var arrays = new List<bool>(); // per open container, outermost first: whether it is an array
         var secretDepth = -1; // the depth of the value key being read, or -1
+        var failed = false;
+        var started = false; // a name or a value was read: from here on it is JSON, and a reader error fails closed
         string? property = null;
         try
         {
@@ -61,19 +71,23 @@ public static partial class CliRunner
                 switch (reader.TokenType)
                 {
                     case JsonTokenType.StartObject or JsonTokenType.StartArray:
-                        arrays.Push(reader.TokenType == JsonTokenType.StartArray);
+                        arrays.Add(reader.TokenType == JsonTokenType.StartArray);
                         break;
                     case JsonTokenType.EndObject or JsonTokenType.EndArray:
-                        arrays.TryPop(out _);
+                        if (arrays.Count > 0) arrays.RemoveAt(arrays.Count - 1);
                         if (reader.CurrentDepth == secretDepth) secretDepth = -1;
                         break;
                     case JsonTokenType.PropertyName:
+                        started = true;
                         property = reader.GetString();
                         if (secretDepth < 0 && ValueKeys.Contains(property ?? "")) secretDepth = reader.CurrentDepth;
                         break;
                     default: // a string, number, true, false or null
+                        started = true;
                         if (secretDepth < 0) break;
-                        var named = reader.CurrentDepth > secretDepth && !(arrays.TryPeek(out var inArray) && inArray) && NameKeys.Contains(property ?? "");
+                        // a field of an object that is an element of the array the value key holds: [{name, value}]
+                        var named = reader.CurrentDepth == secretDepth + 2 && arrays.Count >= 2 && !arrays[^1] && arrays[^2]
+                            && NameKeys.Contains(property ?? "");
                         if (!named && reader.TokenType is JsonTokenType.String or JsonTokenType.Number)
                         {
                             output.Write(bytes, (int)copied, (int)(reader.TokenStartIndex - copied));
@@ -85,12 +99,17 @@ public static partial class CliRunner
                 }
             }
         }
-        catch (JsonException) { } // not JSON after all, or a second value: what follows is handled below
-        var rest = bytes.AsSpan((int)copied);
-        if (secretDepth >= 0)
+        catch (JsonException)
         {
-            // cut short (or broken) inside a value key: keep what was read, blank the rest
-            var read = (int)(reader.BytesConsumed - copied);
+            // only brackets read ("[INFO] ..."): text that is not JSON, as it is
+            if (!started) return text;
+            failed = true; // NaN, a stray word, a broken value: fail closed below
+        }
+        var rest = bytes.AsSpan((int)copied);
+        if (secretDepth >= 0 || failed)
+        {
+            // cut short inside a value key, or the reader stopped: keep what was read, blank the rest
+            var read = (int)Math.Clamp(reader.BytesConsumed - copied, 0, rest.Length);
             output.Write(rest[..read]);
             if (!rest[read..].Trim(" \t\r\n"u8).IsEmpty) output.Write(Encoding.UTF8.GetBytes("[redacted]"));
         }

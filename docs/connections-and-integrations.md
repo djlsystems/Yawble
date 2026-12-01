@@ -34,9 +34,12 @@ Everything here is in **Settings > Integrations**, which has four tabs: **CLIs**
   `group show`, `resource list`, `acr list`, `acr repository list`, `account show`, `account list`, `version`
   and logs), every other `list` and `show` asks first, and `delete` is off. The reads that print values are floors
   (see [Rules](#rules)). In any JSON `az` prints, the values under the keys `appSettings`, `env`,
-  `environmentVariables`, `secrets`, `outputs` and `connectionStrings` are replaced by `[redacted]` (names kept),
-  whatever their shape, before the agent or the call log sees them. Output in another format (`-o table`, `-o tsv`)
-  only gets the token redaction every CLI gets.
+  `environmentVariables`, `secrets`, `outputs` and `connectionStrings` are replaced by `[redacted]`, whatever their
+  shape, before the agent or the call log sees them. Only the `name`, `type` and `secretRef` of an entry in a list
+  of `{name, value}` are kept; in a map every entry's value is replaced, whatever its key. Output in another format
+  (`-o table`, `-o tsv`) only gets the token redaction every CLI gets.
+- That redaction fails closed: where the JSON cannot be read further (Python's `NaN`, a stray word), everything from
+  that point on is replaced by `[redacted]`.
 - Any other CLI can be added by name with **+ Add CLI**. It starts with help and version allowed and everything else
   asking first.
 - System and destructive programs can never be added: `shutdown`, `format`, `diskpart`, `reg`, `del`, `rm`,
@@ -356,7 +359,8 @@ Rules are checked in this order:
    or `secret` in it, a `config` show or list (`webapp config show`, `functionapp config appsettings list`),
    `containerapp show` and `containerapp list` (both print the template with its environment variable values),
    `deployment ... show` and `deployment ... list` at every scope (they print the deployment's outputs), and any
-   `env list`.
+   `env list`. A floor holds whatever the order of the arguments: options before the command
+   (`az --only-show-errors containerapp show`, `az -o json deployment group show`) are skipped when it is matched.
 2. **The team's rules.**
 3. **The rules for every team.**
 4. **The CLI's defaults.**

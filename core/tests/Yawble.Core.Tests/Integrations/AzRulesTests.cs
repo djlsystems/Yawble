@@ -62,6 +62,27 @@ public class AzRulesTests
     }
 
     [Theory]
+    [InlineData("--only-show-errors containerapp show -n x -g y")]
+    [InlineData("--output json deployment group show -g rg -n main")]
+    public void AGlobalOptionBeforeTheCommand_DoesNotSlipPastAFloor(string line)
+    {
+        var (decision, rule) = CliRules.Decide(Args(line), Az, [Allow("*", "team")], []);
+        Assert.Equal(Decisions.Deny, decision);
+        Assert.Equal("floor", rule!.Layer);
+    }
+
+    [Theory, MemberData(nameof(Refused))]
+    public void EveryFloor_HoldsWithLeadingGlobalOptions(string line)
+    {
+        foreach (var prefix in new[] { "--only-show-errors", "-o json", "--output json", "--output=json", "--query name", "--subscription s", "--debug --verbose -o tsv" })
+            Assert.Equal(Decisions.Deny, CliRules.Decide(Args(prefix + " " + line), Az, [Allow("*", "team")], []).Decision);
+    }
+
+    [Fact]
+    public void ALeadingOption_BeforeANamedRead_StillDoesNotRefuseIt() =>
+        Assert.NotEqual(Decisions.Deny, CliRules.Decide(Args("--only-show-errors group list"), Az, [], []).Decision);
+
+    [Theory]
     [InlineData("group list")]
     [InlineData("group list --query [].name -o tsv")]
     [InlineData("group show -n rg")]
@@ -212,8 +233,66 @@ public class AzRulesTests
         Assert.DoesNotContain("s3cr3t", output);
     }
 
+    [Theory]
+    [InlineData("{\"appSettings\":{\"Name\":\"S3CRET1\",\"TYPE\":\"S3CRET2\",\"secretRef\":\"S3CRET3\"}}")]
+    [InlineData("{\"environmentVariables\":{\"name\":\"S3CRET1\"}}")]
+    [InlineData("{\"environmentVariables\":{\"TYPE\":\"S3CRET1\"}}")]
+    [InlineData("{\"env\":[{\"name\":\"X\",\"value\":{\"name\":\"S3CRET1\"}}]}")]
+    [InlineData("{\"appSettings\":{\"K\":[{\"name\":\"S3CRET1\"}]}}")]
+    [InlineData("{\"outputs\":{\"o\":{\"type\":\"S3CRET1\",\"value\":\"S3CRET2\"}}}")]
+    public void InAMap_EveryEntryIsBlanked_WhateverItsKey(string json)
+    {
+        var output = CliRunner.RedactValues(json);
+        Assert.DoesNotContain("S3CRET", output);
+        Parse(output); // still JSON
+    }
+
     [Fact]
-    public void DeploymentOutputs_AreBlanked_TheirTypesKept()
+    public void AnArrayOfNameValue_KeepsItsNamesTypesAndSecretRefs()
+    {
+        var output = CliRunner.RedactValues("""{"env":[{"name":"N1","type":"T1","secretRef":"R1","value":"S3CRET1"}],"appSettings":[{"name":"N2","value":"S3CRET2","slotSetting":false}]}""");
+        Assert.DoesNotContain("S3CRET", output);
+        var json = Parse(output);
+        Assert.Equal("N1", json["env"]![0]!["name"]!.GetValue<string>());
+        Assert.Equal("T1", json["env"]![0]!["type"]!.GetValue<string>());
+        Assert.Equal("R1", json["env"]![0]!["secretRef"]!.GetValue<string>());
+        Assert.Equal("N2", json["appSettings"]![0]!["name"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("\uFEFF{\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("\uFEFF[{\"name\":\"x\",\"properties\":{\"appSettings\":[{\"name\":\"K\",\"value\":\"S3CRET1\"}]}}]")]
+    [InlineData("  \uFEFF {\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    public void ABomBeforeTheJson_IsDropped_AndTheValuesBlanked(string text)
+    {
+        var output = CliRunner.RedactValues(text);
+        Assert.DoesNotContain("S3CRET", output);
+        Parse(output);
+    }
+
+    [Theory]
+    [InlineData("{\"x\":NaN,\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("{\"x\":Infinity,\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("{\"a\":1} garbage {\"appSettings\":{\"K\":\"S3CRET1\"}}")]
+    [InlineData("[{\"a\":1}]] {\"env\":[{\"name\":\"X\",\"value\":\"S3CRET1\"}]}")]
+    public void WhereTheReaderStops_TheRestIsRedacted(string text)
+    {
+        var output = CliRunner.RedactValues(text);
+        Assert.DoesNotContain("S3CRET", output);
+        Assert.EndsWith("[redacted]", output);
+    }
+
+    [Fact]
+    public void ASecondTopLevelValue_IsReadAndBlankedToo()
+    {
+        var output = CliRunner.RedactValues("{\"a\":1}\n{\"appSettings\":[{\"name\":\"K\",\"value\":\"S3CRET1\"}]}");
+        Assert.DoesNotContain("S3CRET", output);
+        Assert.Contains("\"name\":\"K\"", output);
+        Assert.StartsWith("{\"a\":1}\n", output);
+    }
+
+    [Fact]
+    public void DeploymentOutputs_AreBlanked_TypesToo()
     {
         const string text = """
             {
@@ -230,7 +309,8 @@ public class AzRulesTests
             """;
         var output = CliRunner.RedactValues(text);
         var outputs = Parse(output)["properties"]!["outputs"]!;
-        Assert.Equal("String", outputs["storageKey"]!["type"]!.GetValue<string>());
+        // outputs is a map: everything in an entry is blanked, its type too (only an array of {name, value} keeps names)
+        Assert.Equal("[redacted]", outputs["storageKey"]!["type"]!.GetValue<string>());
         Assert.Equal("[redacted]", outputs["storageKey"]!["value"]!.GetValue<string>());
         Assert.All(outputs["ports"]!["value"]!.AsArray(), x => Assert.Equal("[redacted]", x!.GetValue<string>()));
         Assert.Equal("[redacted]", outputs["conn"]!["value"]!["password"]!.GetValue<string>());
@@ -263,6 +343,7 @@ public class AzRulesTests
     [InlineData("hunter2\tDB_PASSWORD\n")]
     [InlineData("")]
     [InlineData("[redacted] is not JSON")]
+    [InlineData("[INFO] starting the container app\n[INFO] done\n")]
     public void TextThatIsNotJson_IsUnchanged(string text) => Assert.Equal(text, CliRunner.RedactValues(text));
 
     [Fact]
