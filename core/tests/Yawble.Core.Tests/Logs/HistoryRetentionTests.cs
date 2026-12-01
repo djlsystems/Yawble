@@ -650,4 +650,38 @@ public sealed class HistoryRetentionTests : IDisposable
         Assert.Equal(2, _logs.Prune("approvals", "9999-12-31")); // the answered one and its event; the waiting one stays
         Assert.Equal(waiting, Count("SELECT id FROM folder_asks"));
     }
+
+    // ------------------------------------------------------------------ terminal sessions (Runs)
+
+    private long Session(string state, double startedDaysAgo, double? endedDaysAgo)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO sessions (member_id, queue_id, state, queued_at, started_at, ended_at) VALUES (11, 1, @s, @a, @a, @e) RETURNING id;";
+        cmd.Parameters.AddWithValue("@s", state);
+        cmd.Parameters.AddWithValue("@a", Ago(startedDaysAgo));
+        cmd.Parameters.AddWithValue("@e", endedDaysAgo is { } e ? Ago(e) : DBNull.Value);
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+
+    [Fact]
+    public void TerminalSessions_EndedOnesGoWithTheRunsCutoff_ALiveOneNever()
+    {
+        var endedLongAgo = Session("ended", 500, 499);
+        var endedLately = Session("stopped", 500, 10);
+        var live = Session("running", 900, null);
+
+        _logs.SetRetention("runs", 0);
+        _logs.Sweep();
+        Assert.Equal(3, Count("SELECT count(*) FROM sessions"));
+
+        _logs.SetRetention("runs", 365);
+        _logs.Sweep();
+
+        Assert.Equal([endedLately, live], Ids("SELECT id FROM sessions ORDER BY id"));
+        Assert.DoesNotContain(endedLongAgo, Ids("SELECT id FROM sessions"));
+        _logs.Prune("runs", "9999-12-31");
+        Assert.Equal([live], Ids("SELECT id FROM sessions"));
+    }
 }

@@ -120,7 +120,9 @@ public static class LogSources
                 new("reason", "Reason", "t.reason"),
             ],
             "t.team = @team", "t.team = @team AND t.member = @name",
-            new("run_records", "started_at", 365, "how each run before the cutoff ended. The agent's last run and the Settings > Agents run history lose those runs.")),
+            // An ended interactive terminal session (sessions) goes by when it ended; one still going is never touched.
+            new("run_records", "started_at", 365, "how each run before the cutoff ended. The agent's last run and the Settings > Agents run history lose those runs, and ended terminal sessions from before the cutoff leave each team's count of runs and waits.",
+                Also: [new("sessions", "ended_at", null, "", Where: "state <> 'running' AND ended_at IS NOT NULL")])),
 
         new("tools", "Tool calls", "Accountability",
             "Each tool call an agent or a script made through an integration: the program, its action and arguments (the argument names and only the values that are not message content; a phone number to its last 4 digits), the rule that decided, how it ended (a program's exit code, a web API's HTTP status), how long it took, how much it returned, how it was made and in which deliverable. A script's routine mailbox list calls are one row per member per hour, unless one failed.",
