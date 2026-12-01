@@ -345,8 +345,16 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     {
         if (bus.Repos is not { } repos) return (null, null);
         if (string.IsNullOrWhiteSpace(repo)) return repos.RepoOf(teamId) is { } main ? (main.Path, main.BaseBranch) : (null, null);
-        var extra = repos.ExtrasOf(teamId).FirstOrDefault(e => string.Equals(e.Name, repo.Trim(), StringComparison.OrdinalIgnoreCase))
-            ?? throw new ArgumentException($"your team has no repository named '{repo}' (yours are: {string.Join(", ", repos.ExtrasOf(teamId).Select(e => e.Name).Prepend("the main one"))})");
+        var extras = repos.ExtrasOf(teamId);
+        var extra = extras.FirstOrDefault(e => string.Equals(e.Name, repo.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (extra is null)
+        {
+            var names = extras.Select(e => e.Name).ToList();
+            if (repos.RepoOf(teamId) is not null) names.Insert(0, "the main one");
+            throw new ArgumentException(names.Count == 0
+                ? "your team has no repository yet (it is made at the team's first run)."
+                : $"your team has no repository named '{repo}' (yours are: {string.Join(", ", names)})");
+        }
         return (extra.Path, extra.BaseBranch);
     }
 
