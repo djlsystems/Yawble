@@ -148,15 +148,26 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ProgramRequest_IsRefusedOnAReviewTurn_OverTheCloudLink_AndForAPairedProgram()
+    public async Task ProgramRequest_IsRefusedOnAReviewTurn_AndOverTheCloudLink_AndAPairedProgramOnlyAsks()
     {
-        foreach (var tools in new[] { Tools(byPerson: false), Tools(remote: true), Tools(actingFor: Actor.ExternalClient("claude-code")) })
+        foreach (var tools in new[] { Tools(byPerson: false), Tools(remote: true) })
         {
             var (text, isError) = await tools.CallToolAsync(ConciergeHostTasks.RequestTool, RequestArgs(), Ct);
             Assert.True(isError, text);
         }
         Assert.Empty(_f.Svc.Store.Tasks(_f.TeamId));
         Assert.Empty(_f.Svc.Store.PendingAsks(_f.TeamId));
+
+        // A paired program on this computer (yawble-companion) may ask: the request waits for the person, nothing is listed or run.
+        var (asked, askedError) = await Tools(actingFor: Actor.ExternalClient("claude-code")).CallToolAsync(ConciergeHostTasks.RequestTool, RequestArgs(), Ct);
+        Assert.False(askedError, asked);
+        Assert.StartsWith("asked", asked);
+        Assert.Contains("under the bell in the Yawble window", asked);
+        Assert.Contains("host_task_status", asked);
+        Assert.DoesNotContain("this chat", asked);
+        var ask = Assert.Single(_f.Svc.Store.PendingAsks(_f.TeamId));
+        Assert.Equal(ConciergeHostTasks.CompanionPrefix + "claude-code", ask.Member); // asked by the paired client, as its run would be
+        _f.Svc.Store.CloseAsk(ask.Id, "declined", null, null);
 
         var (oneLine, lineError) = await Tools().CallToolAsync(ConciergeHostTasks.RequestTool,
             new JsonObject { ["team"] = "Alpha", ["command"] = "deploy.cmd --all", ["reason"] = "r" }, Ct);

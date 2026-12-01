@@ -1330,6 +1330,13 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   `script_test_run` at `act`, and `script_create`, `script_save`, `script_run`, `script_trigger_set`,
   `script_settings_set` and `integration_action_allow` at `destructive`, each as a request you approve in the window. A save you approve after the
   files changed becomes a new request.
+- Programs a team may run on this computer: at `act` a paired program asks for one with `program_request` (the
+  program, its arguments, folder and a reason). It shows under the bell like an agent's request, and nothing runs until
+  you answer **Allow once**, **Always allow for this team** or **Don't allow**. `host_task_list` and `host_task_status`
+  show the list and a run's result; `host_task_run` (at `destructive`) runs one that is on the list.
+- A team's network allow list: `team_network_list` at `read`; `team_network_allow` at `destructive`, a request you
+  approve in the window that puts an exact host or a `*.domain` on the team's list for every agent and script of the
+  team (checked against each member's sandbox first); `team_network_remove` at `act` takes one off.
 - Setup is in the [README](../README.md).
 
 ## Updates

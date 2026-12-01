@@ -246,6 +246,18 @@ public sealed partial class CompanionService(
                 if (list.Count == 0) return new CompanionResult("There are no backups yet.", false);
                 return new CompanionResult(string.Join('\n', list.Select(b => $"- {b["name"]} ({b["reason"]}, {b["time"]}, {b["size"]} bytes)")), false);
             }
+            case CompanionTools.NetworkList:
+            {
+                var team = await TeamAsync(args, ct);
+                return new CompanionResult(NetworkListText(team.Name, await route("policy.teamHosts", new JsonObject { ["teamId"] = team.Id }, ct)), false);
+            }
+            case CompanionTools.NetworkRemove:
+            {
+                var team = await TeamAsync(args, ct);
+                var host = CompanionTools.Text(args, "host") ?? throw new ArgumentException("'host' is required");
+                var after = await route("policy.removeTeamHost", new JsonObject { ["teamId"] = team.Id, ["host"] = host }, ct);
+                return new CompanionResult($"ok: {host.Trim().ToLowerInvariant()} is off {team.Name}'s list.\n" + NetworkListText(team.Name, after), false);
+            }
             case "tell" or "answer":
                 foreach (var p in CompanionTools.ChatOnlyParameters) args.Remove(p); // never offered: no chat to attach from or wake
                 break;
@@ -253,8 +265,11 @@ public sealed partial class CompanionService(
         // byPerson: the person paired this client and granted its level; remote: reads keep to Cloud Link parity, and every
         // local-only tool would be refused here even if the level gate were bypassed. No conversation id: an external client
         // has no chat, so no watch is made for it and no chat attachment can be forwarded.
-        var turn = new ConciergeTurn("external:" + name, byPerson: true, remote: true);
-        var tools = new ConciergeTools(bus, store, route, () => null, null, _clock, actionsFor(turn, _book), remote: true, turn, Actor.ExternalClient(name));
+        // program_request is a local-only tool (it asks for a program on this computer), and the client is on this computer:
+        // it runs as a local call, and only raises a request the person answers under the bell.
+        var local = tool == ConciergeHostTasks.RequestTool;
+        var turn = new ConciergeTurn("external:" + name, byPerson: true, remote: !local);
+        var tools = new ConciergeTools(bus, store, route, () => null, null, _clock, actionsFor(turn, _book), remote: !local, turn, Actor.ExternalClient(name));
         var (text, isError) = await tools.CallToolAsync(tool, args, ct);
         // Every act call is audited. The Concierge's action tools audit themselves (concierge.<tool>); the rest are its older
         // tools, which go to the app's operations without passing the dispatcher's audit, so they are recorded here.
@@ -416,6 +431,17 @@ public sealed partial class CompanionService(
                 bound = sha ?? "unknown";
                 break;
             }
+            case CompanionTools.NetworkAllow:
+            {
+                var team = await TeamAsync(args, ct);
+                var host = (CompanionTools.Text(args, "host") ?? throw new ArgumentException("'host' is required")).ToLowerInvariant();
+                // Checked before the person is asked: a host the floor refuses would only fail after their click.
+                if (Policy.FloorRules.HostProblem(host) is { } problem) throw new ArgumentException($"'{host}' cannot be allowed: {problem}");
+                var hosts = await route("policy.teamHosts", new JsonObject { ["teamId"] = team.Id }, ct) as JsonObject;
+                if ((hosts?["hosts"] as JsonArray ?? []).Any(h => h?["host"]?.GetValue<string>() == host))
+                    return new Prepared($"nothing to do: {host} is already on {team.Name}'s network allow list.", "", null, null);
+                break;
+            }
             case "backup_restore":
             {
                 var backup = CompanionTools.Text(args, "backup") ?? throw new ArgumentException("'backup' is required");
@@ -446,6 +472,15 @@ public sealed partial class CompanionService(
     /// <summary>One of the Concierge's tools, local, in <paramref name="turn"/> of the companion's book.</summary>
     private Task<(string Text, bool IsError)> ConciergeCallAsync(string tool, JsonObject args, ConciergeTurn turn, Actor actor, CancellationToken ct) =>
         new ConciergeTools(bus, store, route, () => null, null, _clock, actionsFor(turn, _book), remote: false, turn, actor).CallToolAsync(tool, args, ct);
+
+    /// <summary>A team's network allow list (policy.teamHosts' answer) in lines.</summary>
+    private static string NetworkListText(string team, JsonNode? answer)
+    {
+        var hosts = (answer?["hosts"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        return hosts.Count == 0
+            ? $"{team}'s network allow list is empty: its runs reach only the app-wide list."
+            : $"{team}'s network allow list:\n" + string.Join('\n', hosts.Select(h => $"- {h["host"]} (added by {h["addedBy"]}{(h["addedVia"] is { } via ? $" via {via}" : "")}, {h["addedAt"]})"));
+    }
 
     private async Task<TeamSummary> TeamAsync(JsonObject args, CancellationToken ct)
     {
@@ -744,6 +779,13 @@ public sealed partial class CompanionService(
                 var outcome = m["outcome"]?.ToString() ?? "";
                 var message = m["message"]?.ToString() ?? "";
                 return outcome is "fast-forward" or "merged" or "up-to-date" ? ($"ok: {message}", false) : ($"not done ({outcome}): {message}", true);
+            }
+            case CompanionTools.NetworkAllow:
+            {
+                var team = await TeamAsync(r.Args, ct);
+                var host = (CompanionTools.Text(r.Args, "host") ?? throw new ArgumentException("'host' is required")).ToLowerInvariant();
+                var after = await route("policy.addTeamHost", new JsonObject { ["teamId"] = team.Id, ["host"] = host }, ct);
+                return ($"ok: every agent and script of {team.Name} may reach {host} from their next run.\n" + NetworkListText(team.Name, after), false);
             }
             case "backup_restore":
             {

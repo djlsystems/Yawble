@@ -135,7 +135,7 @@ public class AuditClassificationTests
         "ops.setKeepDaily",
         "policy.addTeamFolder",
         "policy.removeTeamFolder",
-        "policy.removeTeamHost",
+        "policy.removeTeamHost", "policy.addTeamHost",
         "policy.saveGlobal",
         "policy.saveLoosen",
         "policy.saveOverride",
