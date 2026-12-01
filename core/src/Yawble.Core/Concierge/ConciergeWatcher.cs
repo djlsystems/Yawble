@@ -171,7 +171,8 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
     /// <summary>
     /// The pull requests a declaring run's end carries (payload run.pullRequests, Teams.TeamRepoRunner.PullRequestsDetail),
     /// one per repository, main first and the others by name: "PR opened: &lt;url&gt;", "PR already open: &lt;url&gt;" or
-    /// "branch pushed, no PR yet: &lt;reason&gt;" (a repository other than main named first), joined by "; ". Null when there are none.
+    /// "branch pushed, no PR yet: &lt;reason&gt;", or for a repository set to never "no PR (set to never): &lt;where the work
+    /// landed&gt;" (a repository other than main named first), joined by "; ". Null when there are none.
     /// </summary>
     internal static string? PullRequestWords(JsonObject? p)
     {
@@ -186,6 +187,7 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
             {
                 Teams.DeliverablePullRequest.Opened => "PR opened: " + (url ?? "(the app was given no address)"),
                 Teams.DeliverablePullRequest.Existing => "PR already open: " + (url ?? "(the app was given no address)"),
+                Teams.DeliverablePullRequest.Direct => "no PR (set to never): " + Clip(Str(row, "reason") ?? "no reason recorded"),
                 _ => "branch pushed, no PR yet: " + Clip(Str(row, "reason") ?? "no reason recorded"),
             }));
         }

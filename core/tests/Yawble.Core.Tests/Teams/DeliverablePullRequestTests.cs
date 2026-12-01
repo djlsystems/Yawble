@@ -21,6 +21,8 @@ public class DeliverablePullRequestTests
         public IReadOnlyDictionary<string, string>? Open { get; init; } = new Dictionary<string, string>();
         public Exception? Refuse { get; init; }
         public List<(string Head, string Base, string Title, string Body)> Opened { get; } = [];
+        public List<string> OpenedIn { get; } = [];
+        public int Lists { get; private set; }
         public int Merges { get; private set; }
 
         public RepoProviderKind Kind => RepoProviderKind.GitHub;
@@ -30,10 +32,15 @@ public class DeliverablePullRequestTests
         {
             if (Refuse is not null) throw Refuse;
             Opened.Add((head, baseBranch, title, body));
+            OpenedIn.Add(repoPath);
             return Task.FromResult("https://github.com/example/service/pull/12\n");
         }
 
-        public Task<IReadOnlyDictionary<string, string>?> OpenListAsync(string repoPath, CancellationToken ct) => Task.FromResult(Open);
+        public Task<IReadOnlyDictionary<string, string>?> OpenListAsync(string repoPath, CancellationToken ct)
+        {
+            Lists++;
+            return Task.FromResult(Open);
+        }
 
         public Task<string> MergeAsync(string repoPath, long number, CancellationToken ct)
         {
@@ -54,13 +61,20 @@ public class DeliverablePullRequestTests
     {
         var f = new TeamsFixture();
         var (manager, _, _) = f.Team();
-        var picked = Path.Combine(f.Db.Dir, "persons-repo");
+        var picked = RepoWithTeamBranch(Path.Combine(f.Db.Dir, "persons-repo"), Origin, pushed, work);
+        await f.Repos.UseExistingRepoAsync(manager.TeamId, "Alpha", picked, Ct);
+        return (f, manager, picked);
+    }
+
+    /// <summary>A repository on base trunk with origin <paramref name="origin"/> (never contacted) and team/alpha.</summary>
+    private static string RepoWithTeamBranch(string picked, string origin, bool pushed = true, bool work = true)
+    {
         Directory.CreateDirectory(picked);
         AgentGit.Host(picked, "init", "-q", "-b", "trunk");
         File.WriteAllText(Path.Combine(picked, "README.md"), "# service\n");
         AgentGit.Host(picked, "add", "README.md");
         AgentGit.Host(picked, "-c", "user.name=Person", "-c", "user.email=p@example.invalid", "commit", "-q", "-m", "initial");
-        AgentGit.Host(picked, "remote", "add", "origin", Origin);
+        AgentGit.Host(picked, "remote", "add", "origin", origin);
         AgentGit.Host(picked, "update-ref", "refs/remotes/origin/trunk", "refs/heads/trunk");
         AgentGit.Host(picked, "branch", "team/alpha");
         if (work)
@@ -72,8 +86,7 @@ public class DeliverablePullRequestTests
             AgentGit.Host(picked, "checkout", "-q", "trunk");
         }
         if (pushed) AgentGit.Host(picked, "update-ref", "refs/remotes/origin/team/alpha", "refs/heads/team/alpha");
-        await f.Repos.UseExistingRepoAsync(manager.TeamId, "Alpha", picked, Ct);
-        return (f, manager, picked);
+        return picked;
     }
 
     private static TeamRepos With(TeamsFixture f, IPullRequestProvider? prs) =>
@@ -196,6 +209,173 @@ public class DeliverablePullRequestTests
             // The newer outcome replaces the older one for the same repository.
             Assert.Contains("no origin", Assert.Single(f.Repos.PullRequestsOf(41)).Reason);
         }
+    }
+
+    // ------------------------------------------------------------------ a repository set to never
+
+    /// <summary>
+    /// TeamRepos with a counting provider and a stand-in for the fetch of origin's base (no git transport): it runs
+    /// <paramref name="onFetch"/> in the repository, as a fetch that finds origin moved would, or fails when it is null
+    /// and <paramref name="fetchFails"/>.
+    /// </summary>
+    private static TeamRepos Never(TeamsFixture f, FakePullRequests fake, List<RepoProviderKind> asked, Action<string>? onFetch = null, bool fetchFails = false) =>
+        new(f.AppRoot, f.Db.ConnectionString, log: line => { lock (f.Log) f.Log.Add(line); })
+        {
+            PullRequestsFor = kind => { asked.Add(kind); return fake; },
+            FetchOriginSeam = (path, _) =>
+            {
+                onFetch?.Invoke(path);
+                return Task.FromResult(fetchFails ? new GitResult(128, "", "fatal: unable to access the origin") : new GitResult(0, "", ""));
+            },
+        };
+
+    private static string Sha7(string repo, string reference) => AgentGit.Host(repo, "rev-parse", reference)[..7];
+
+    [Fact]
+    public async Task SetToNever_WorkMergedAndOnOriginsBase_NoProviderIsAsked_AndTheRowSaysOriginHasIt()
+    {
+        var (f, manager, picked) = await TeamWithFinishedBranch();
+        using (f)
+        {
+            f.Repos.SetPullRequestMode(manager.TeamId, "main", RepoPullRequests.Never);
+            // The team merged into trunk and pushed it: origin's trunk is seen only after the fetch.
+            AgentGit.Host(picked, "merge", "-q", "--ff-only", "team/alpha");
+            var fake = new FakePullRequests();
+            var asked = new List<RepoProviderKind>();
+            var fetched = new List<string>();
+            var repos = Never(f, fake, asked, path => { fetched.Add(path); AgentGit.Host(path, "update-ref", "refs/remotes/origin/trunk", "refs/heads/trunk"); });
+
+            var row = Assert.Single(await repos.OpenPullRequestsAsync(manager, 40, "t", "b", TeamPublishReport.Nothing, Ct));
+
+            Assert.Empty(asked);
+            Assert.Equal(0, fake.Lists);
+            Assert.Empty(fake.Opened);
+            Assert.Single(fetched);
+            Assert.Equal(DeliverablePullRequest.Direct, row.State);
+            Assert.Null(row.Url);
+            Assert.Equal($"merged into trunk at {Sha7(picked, "trunk")}, origin/trunk has it", row.Reason);
+            var recorded = Assert.Single(repos.PullRequestsOf(40));
+            Assert.Equal((TeamRepos.MainRepoName, "team/alpha", "trunk", DeliverablePullRequest.Direct, (string?)null, row.Reason),
+                (recorded.Repo, recorded.Head, recorded.Base, recorded.State, recorded.Url, recorded.Reason));
+        }
+    }
+
+    [Fact]
+    public async Task SetToNever_MergedOnlyIntoTheLocalBase_SaysNotPushed_EvenWhenTheFetchFails()
+    {
+        var (f, manager, picked) = await TeamWithFinishedBranch();
+        using (f)
+        {
+            f.Repos.SetPullRequestMode(manager.TeamId, null, RepoPullRequests.Never);
+            AgentGit.Host(picked, "merge", "-q", "--ff-only", "team/alpha");
+            var fake = new FakePullRequests();
+            var asked = new List<RepoProviderKind>();
+
+            var row = Assert.Single(await Never(f, fake, asked, fetchFails: true).OpenPullRequestsAsync(manager, 40, "t", "b", null, Ct));
+
+            Assert.Empty(asked);
+            Assert.Equal(DeliverablePullRequest.Direct, row.State);
+            Assert.Equal($"merged into trunk at {Sha7(picked, "trunk")}, but origin/trunk does not have it (not pushed)", row.Reason);
+            Assert.Contains(f.Log, l => l.Contains("could not fetch origin's trunk") && l.Contains("unable to access the origin"));
+        }
+    }
+
+    [Fact]
+    public async Task SetToNever_WorkOnlyOnTheTeamBranch_OrNoTeamBranch_SaysSo()
+    {
+        var (f, manager, picked) = await TeamWithFinishedBranch();
+        using (f)
+        {
+            f.Repos.SetPullRequestMode(manager.TeamId, "MAIN", RepoPullRequests.Never);
+            var fake = new FakePullRequests();
+            var asked = new List<RepoProviderKind>();
+            var repos = Never(f, fake, asked);
+
+            var only = Assert.Single(await repos.OpenPullRequestsAsync(manager, 40, "t", "b", null, Ct));
+            Assert.Equal((DeliverablePullRequest.Direct, "only on team/alpha, trunk not updated"), (only.State, only.Reason));
+
+            AgentGit.Host(picked, "branch", "-D", "team/alpha");
+            var none = Assert.Single(await repos.OpenPullRequestsAsync(manager, 41, "t", "b", null, Ct));
+            Assert.Equal((DeliverablePullRequest.Direct, "main has no branch team/alpha, so there is nothing to report"), (none.State, none.Reason));
+
+            Assert.Empty(asked);
+            Assert.Equal(0, fake.Lists);
+            Assert.Empty(fake.Opened);
+        }
+    }
+
+    [Fact]
+    public async Task NoSetting_OrSetBackToAuto_TheProviderIsAskedAsBefore()
+    {
+        var (f, manager, _) = await TeamWithFinishedBranch();
+        using (f)
+        {
+            Assert.False(f.Repos.NoPullRequests(manager.TeamId, null));
+            var fake = new FakePullRequests();
+            var asked = new List<RepoProviderKind>();
+            var fetched = 0;
+            var repos = Never(f, fake, asked, _ => fetched++);
+
+            var row = Assert.Single(await repos.OpenPullRequestsAsync(manager, 40, "Add the feature", "body", null, Ct));
+            Assert.Equal([RepoProviderKind.GitHub], asked);
+            Assert.Equal(1, fake.Lists);
+            Assert.Equal([("team/alpha", "trunk", "Add the feature", "body")], fake.Opened);
+            Assert.Equal((DeliverablePullRequest.Opened, "https://github.com/example/service/pull/12"), (row.State, row.Url));
+            Assert.Equal(0, fetched); // the auto path fetches nothing
+
+            f.Repos.SetPullRequestMode(manager.TeamId, "main", RepoPullRequests.Never);
+            Assert.True(f.Repos.NoPullRequests(manager.TeamId, "Main"));
+            f.Repos.SetPullRequestMode(manager.TeamId, "main", " AUTO ");
+            Assert.False(f.Repos.NoPullRequests(manager.TeamId, "main"));
+            Assert.Equal(DeliverablePullRequest.Opened, Assert.Single(await repos.OpenPullRequestsAsync(manager, 41, "t", "b", null, Ct)).State);
+            Assert.Equal(2, asked.Count);
+        }
+    }
+
+    [Fact]
+    public async Task AMixedTeam_MainSetToNever_AnExtraOnAuto_GetsAPullRequestOnlyForTheExtra()
+    {
+        var (f, manager, picked) = await TeamWithFinishedBranch();
+        using (f)
+        {
+            var site = RepoWithTeamBranch(Path.Combine(f.Db.Dir, "site-repo"), "https://github.com/example/site.git");
+            await f.Repos.AddExtraAsync(manager.TeamId, "Alpha", "site", site, null, writable: true, Ct);
+            f.Repos.SetPullRequestMode(manager.TeamId, "main", RepoPullRequests.Never);
+            Assert.True(f.Repos.NoPullRequests("alpha", null));
+            Assert.False(f.Repos.NoPullRequests("Alpha", "SITE"));
+            Assert.False(f.Repos.NoPullRequests("nosuchteam", null));
+            var fake = new FakePullRequests();
+            var asked = new List<RepoProviderKind>();
+
+            var rows = await Never(f, fake, asked).OpenPullRequestsAsync(manager, 40, "t", "b", null, Ct);
+
+            Assert.Equal([(TeamRepos.MainRepoName, DeliverablePullRequest.Direct), ("site", DeliverablePullRequest.Opened)], rows.Select(r => (r.Repo, r.State)));
+            Assert.Equal("only on team/alpha, trunk not updated", rows[0].Reason);
+            Assert.Equal([RepoProviderKind.GitHub], asked);
+            Assert.Equal(Path.GetFullPath(site), Path.GetFullPath(Assert.Single(fake.OpenedIn)));
+            Assert.Equal([TeamRepos.MainRepoName, "site"], f.Repos.PullRequestsOf(40).Select(r => r.Repo));
+            Assert.NotEqual(picked, site);
+        }
+    }
+
+    [Fact]
+    public void SetPullRequestMode_RefusesAnUnknownModeOrRepository_AndChangesNothing()
+    {
+        using var f = new TeamsFixture();
+        var (manager, _, _) = f.Team();
+        var mode = Assert.Throws<ArgumentException>(() => f.Repos.SetPullRequestMode(manager.TeamId, null, "sometimes"));
+        Assert.Contains("use auto or never", mode.Message);
+        Assert.Throws<ArgumentException>(() => f.Repos.SetPullRequestMode(manager.TeamId, null, ""));
+        var repo = Assert.Throws<ArgumentException>(() => f.Repos.SetPullRequestMode(manager.TeamId, "nosuch", RepoPullRequests.Never));
+        Assert.Equal("the team has no repository named nosuch", repo.Message);
+        Assert.False(f.Repos.NoPullRequests(manager.TeamId, null));
+        Assert.False(f.Repos.NoPullRequests(manager.TeamId, "nosuch"));
+        // Setting it never touches the provider override, and clearing the override leaves it.
+        f.Repos.SetPullRequestMode(manager.TeamId, null, RepoPullRequests.Never);
+        f.Repos.SetHostSetting(manager.TeamId, null, RepoProviderKind.GitLab, null);
+        f.Repos.SetHostSetting(manager.TeamId, null, null, null);
+        Assert.Null(f.Repos.HostSettingOf(manager.TeamId, null));
+        Assert.True(f.Repos.NoPullRequests(manager.TeamId, null));
     }
 
     [Theory]

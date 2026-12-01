@@ -20,6 +20,8 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
         routes.Change("teams.removeRepo", async (p, ct) => await RemoveRepoAsync(p.Long("teamId"), p.Str("name"), ct));
         // A repository's provider override and link pattern (Team settings > Repositories).
         routes.Change("teams.setRepo", async (p, ct) => await SetRepoAsync(p.Long("teamId"), p, ct));
+        // Whether the app opens pull requests for a repository after a finished deliverable (auto) or never.
+        routes.Change("teams.setRepoPullRequests", async (p, ct) => await SetRepoPullRequestsAsync(p.Long("teamId"), p, ct));
     }
 
     /// <summary>Reads, or sets, whether the team's branches are pushed to its repository's origin after runs.</summary>
@@ -74,6 +76,7 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
             ["name"] = origin is null ? null : Teams.TeamRepos.SuggestRepoName(origin),
         };
         AddHost(o, host);
+        o["pullRequests"] = PullRequestMode(repos, teamId, Teams.TeamRepos.MainRepoName);
         return o;
     }
 
@@ -82,8 +85,13 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
     {
         var o = new JsonObject { ["name"] = e.Name, ["path"] = e.Path, ["writable"] = e.Writable, ["baseBranch"] = e.BaseBranch, ["source"] = e.Source };
         AddHost(o, await repos.HostViewAsync(teamId, e.Name, ct));
+        o["pullRequests"] = PullRequestMode(repos, teamId, e.Name);
         return o;
     }
+
+    /// <summary>A repository's pull request setting as teams.repos shows it: "auto" (the default) or "never".</summary>
+    private static string PullRequestMode(Teams.TeamRepos repos, long teamId, string repo) =>
+        repos.NoPullRequests(teamId, repo) ? Teams.RepoPullRequests.Never : Teams.RepoPullRequests.Auto;
 
     /// <summary>
     /// A repository's provider fields: provider = the person's OVERRIDE (null: detected),
@@ -113,6 +121,23 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
             provider = Teams.RepoProviders.FromWire(wire) ?? throw new RpcException("invalid", $"unknown provider '{wire}': use github, gitlab, bitbucket, azuredevops, gitea or none");
         var name = p.OptStr("name");
         try { repos.SetHostSetting(teamId, name, provider, p.OptStr("linkPattern")); }
+        catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
+        if (!string.IsNullOrWhiteSpace(name) && repos.ExtrasOf(teamId).FirstOrDefault(e => string.Equals(e.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)) is { } extra)
+            return await ExtraRepoJsonAsync(repos, teamId, extra, ct);
+        return await MainRepoJsonAsync(repos, teamId, ct) ?? new JsonObject();
+    }
+
+    /// <summary>
+    /// teams.setRepoPullRequests { teamId, name (an extra's name; absent, null or "main": the main repository),
+    /// pullRequests ("auto": the app opens them; "never": the team merges into the base directly) } -> the repository's
+    /// entry as in teams.repos, or {} when the main repository is not made yet.
+    /// </summary>
+    private async Task<JsonNode?> SetRepoPullRequestsAsync(long teamId, RpcArgs p, CancellationToken ct)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        await TeamNameOf(teamId, ct);
+        var name = p.OptStr("name");
+        try { repos.SetPullRequestMode(teamId, name, p.OptStr("pullRequests") ?? ""); }
         catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
         if (!string.IsNullOrWhiteSpace(name) && repos.ExtrasOf(teamId).FirstOrDefault(e => string.Equals(e.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)) is { } extra)
             return await ExtraRepoJsonAsync(repos, teamId, extra, ct);
