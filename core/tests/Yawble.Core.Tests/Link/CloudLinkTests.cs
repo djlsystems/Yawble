@@ -182,6 +182,15 @@ public class CloudLinkTests
         // with credentials allowed too, a server with secrets is saved
         Assert.Null(RemoteAccess.Refusal("integrations.mcpSave", new JsonObject { ["name"] = "x", ["command"] = "node", ["secrets"] = new JsonObject() },
             new CloudAllows(HostPrograms: true, Credentials: true)));
+        // credentials alone never save or import a server: a server is a program this computer runs
+        foreach (var key in new[] { "transport", "secrets", "connectionId", "auth", "url" })
+        {
+            JsonNode? v = key == "transport" ? "http" : key == "connectionId" ? 3 : key == "url" ? "https://x.test/" : new JsonObject { ["token"] = "x" };
+            Assert.Equal(CloudAllows.Refusal(CloudGroup.HostPrograms), RemoteAccess.Refusal("integrations.mcpSave",
+                new JsonObject { ["name"] = "x", ["command"] = "node", [key] = v }, new CloudAllows(Credentials: true)));
+        }
+        Assert.Equal(CloudAllows.Refusal(CloudGroup.HostPrograms), RemoteAccess.Refusal("integrations.mcpImport", new JsonObject { ["name"] = "x" }, new CloudAllows(Credentials: true)));
+        Assert.Null(RemoteAccess.Refusal("integrations.mcpImport", new JsonObject { ["name"] = "x" }, new CloudAllows(HostPrograms: true, Credentials: true)));
         // a plain local server needs host terminals; with them it is fine
         var local = new JsonObject { ["name"] = "x", ["command"] = "node" };
         Assert.NotNull(RemoteAccess.Refusal("integrations.mcpSave", local, Yawble.Core.Link.CloudAllows.None));

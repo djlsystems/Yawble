@@ -283,6 +283,10 @@ public static class RemoteAccess
             return $"'{method}' is not available through the Cloud Link";
         if (GroupOf(method, parameters, isRemoteMcp, isIntegration) is { } group && !allows.Has(group))
             return CloudAllows.Refusal(group);
+        // Saving or importing an MCP server defines a program this computer runs, whatever else it carries (secrets, a
+        // connection, a URL): it needs "Host terminals and programs" as well as the group named above.
+        if (method is "integrations.mcpSave" or "integrations.mcpImport" && !allows.HostPrograms)
+            return CloudAllows.Refusal(CloudGroup.HostPrograms);
         return null;
     }
 
