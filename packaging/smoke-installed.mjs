@@ -35,6 +35,9 @@ if (!executablePath) throw new Error('usage: smoke-installed.mjs <installed exec
 // The core's launcher needs <app root>/data (every run's deny list covers the app root), so the data dir is named data.
 const appRoot = mkdtempSync(path.join(os.tmpdir(), 'yawble-smoke-'));
 const dataDir = path.join(appRoot, 'data');
+// The window's profile (Electron's userData: cookies, storage, the single-instance lock, DevToolsActivePort) is a folder
+// of this run too, given with --user-data-dir: the person's own profile is never opened, and never with a debugging port.
+const userData = path.join(appRoot, 'userdata');
 const env = { ...process.env, YAWBLE_DATA_DIR: dataDir };
 // The installed app must use the core it bundles, not a development core from this environment.
 delete env.YAWBLE_CORE_PATH;
@@ -45,7 +48,7 @@ const resourcesPath = platform === 'osx' ? path.join(installed, 'Contents', 'Res
 const { fuses } = await verifyPackagedApp(installed, platform);
 console.log(`installed fuses: ${Object.entries(fuses).map(([n, v]) => `${n}=${v}`).join(', ')}`);
 
-const child = spawn(executablePath, ['--remote-debugging-port=0', ...(process.env.YAWBLE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [])], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+const child = spawn(executablePath, [`--user-data-dir=${userData}`, '--remote-debugging-port=0', ...(process.env.YAWBLE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [])], { env, stdio: ['ignore', 'ignore', 'pipe'] });
 // The shell forwards the core's stderr as "[core] ...". The core's launcher logs that it is off, and why, when the
 // install layout cannot run agents. Chromium says where its debugging port listens on the same stream.
 let coreLog = '';
@@ -62,7 +65,10 @@ const devtools = new Promise((resolve, reject) => {
 let browser = null;
 let ok = false;
 try {
-  browser = await chromium.connectOverCDP(await devtools, { timeout: 60_000 });
+  const endpoint = await devtools;
+  // Chromium writes DevToolsActivePort into the profile it opened: it must be this run's folder.
+  if (!existsSync(path.join(userData, 'DevToolsActivePort'))) throw new Error(`the installed app did not open the profile given with --user-data-dir (${userData}); stopping before it reads anything`);
+  browser = await chromium.connectOverCDP(endpoint, { timeout: 60_000 });
   const pages = browser.contexts()[0];
   const window = pages.pages()[0] ?? await pages.waitForEvent('page', { timeout: 60_000 });
   // The startup probe's warning is on the main window; the core's identity is on the System panel.

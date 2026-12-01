@@ -59,6 +59,17 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
         var key = new StringBuilder();
         var deletable = new List<(string Branch, string Sha)>();
         var remoteDeletable = new List<(string Branch, string Sha)>();
+        // The unmerged branches the plan deletes (their tips), and every ref it deletes: what the warning counts from.
+        var unmergedTips = new List<string>();
+        var unmergedBranches = new HashSet<string>(StringComparer.Ordinal);
+        var deletedRefs = new HashSet<string>(StringComparer.Ordinal);
+        // How many commits of an unmerged branch the base does not hold, for its own line.
+        async Task<string> Ahead(string tip)
+        {
+            string[] args = originBase is null ? ["rev-list", "--count", tip, "^" + baseSha] : ["rev-list", "--count", tip, "^" + baseSha, "^" + originBase];
+            var r = await git.TryRunAsync(path, args, ct);
+            return r.ExitCode == 0 && int.TryParse(r.Stdout.Trim(), out var n) ? $": {Commits(n)} not in {repo.BaseBranch}" : "";
+        }
         foreach (var branch in wanted.Distinct())
         {
             var sha = await RevAsync(path, "refs/heads/" + branch, ct);
@@ -91,8 +102,14 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
                     ? (true, null)
                     : (false, await ContainedProofAsync(path, repo.BaseBranch, baseSha, tip, ct)
                               ?? (originBase is not null && originBase != baseSha ? await ContainedProofAsync(path, "origin/" + repo.BaseBranch, originBase, tip, ct) : null));
-            static string How((bool Merged, string? Proof) s) =>
-                s.Merged ? " (merged)" : s.Proof is { } proof ? $" (contained in base: {proof})" : " (UNMERGED, you named it)";
+            async Task<string> How((bool Merged, string? Proof) s, string tip)
+            {
+                if (s.Merged) return " (merged)";
+                if (s.Proof is { } proof) return $" (contained in base: {proof})";
+                unmergedTips.Add(tip);
+                unmergedBranches.Add(branch);
+                return $" (UNMERGED, you named it{await Ahead(tip)})";
+            }
             if (sha is not null)
             {
                 var state = await State(sha);
@@ -101,7 +118,8 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
                     sb.AppendLine($"- {branch} ({Short(sha)}): KEPT, not merged into {repo.BaseBranch} (name it in unmerged_ok to delete it anyway)");
                     continue;
                 }
-                sb.AppendLine($"- delete {branch} at {sha}{How(state)}");
+                sb.AppendLine($"- delete {branch} at {sha}{await How(state, sha)}");
+                deletedRefs.Add("refs/heads/" + branch);
                 // What deleting it loses, the same text as the Git dialog's git.deletePreview.
                 foreach (var line in (await previews.DeletePreviewAsync(path, repo.BaseBranch, branch, ct)).Text.Split('\n'))
                     sb.Append("    ").AppendLine(line);
@@ -116,13 +134,15 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
                     sb.AppendLine($"- origin/{branch} ({Short(rsha)}): KEPT, not merged into {repo.BaseBranch}");
                     continue;
                 }
-                sb.AppendLine($"- delete origin/{branch} at {rsha}{How(state)}");
+                sb.AppendLine($"- delete origin/{branch} at {rsha}{await How(state, rsha)}");
+                deletedRefs.Add("refs/remotes/origin/" + branch);
                 key.Append("R ").Append(branch).Append(' ').AppendLine(rsha);
                 remoteDeletable.Add((branch, rsha));
             }
         }
         var empty = deletable.Count == 0 && remoteDeletable.Count == 0;
-        var text = $"{repo.Name} ({path}), base {repo.BaseBranch}:\n{(sb.Length == 0 ? "(nothing matched)\n" : sb.ToString())}";
+        var warning = unmergedTips.Count == 0 ? "" : await UnmergedWarningAsync(path, repo.BaseBranch, unmergedBranches.Count, unmergedTips, deletedRefs, ct) + "\n";
+        var text = $"{warning}{repo.Name} ({path}), base {repo.BaseBranch}:\n{(sb.Length == 0 ? "(nothing matched)\n" : sb.ToString())}";
         return new GitPlan(text.TrimEnd(), key.ToString(), empty, async token =>
         {
             var done = new StringBuilder();
@@ -377,6 +397,30 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
             }
         }
         return (exact, refused);
+    }
+
+    /// <summary>The first word of the line a plan carries when it deletes work the base does not hold: the window shows such a line apart, above the list.</summary>
+    public const string WarningPrefix = "WARNING: ";
+
+    private static string Commits(int n) => n == 1 ? "1 commit" : $"{n} commits";
+
+    /// <summary>
+    /// The warning of a plan that deletes unmerged branches: how many, and how many commits no branch that stays holds
+    /// (those are gone from this repository with the deletion; the commits another branch still holds are not counted).
+    /// </summary>
+    private async Task<string> UnmergedWarningAsync(string path, string baseBranch, int branches, IReadOnlyList<string> tips, IReadOnlySet<string> deletedRefs, CancellationToken ct)
+    {
+        var head = $"{WarningPrefix}{(branches == 1 ? "1 of these branches is" : $"{branches} of these branches are")} NOT merged into {baseBranch}.";
+        var refs = await git.TryRunAsync(path, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"], ct);
+        if (refs.ExitCode != 0) return $"{head} Deleting {(branches == 1 ? "it" : "them")} can lose work that is nowhere else.";
+        var staying = refs.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(r => !deletedRefs.Contains(r) && !r.EndsWith("/HEAD", StringComparison.Ordinal));
+        var count = await git.TryRunAsync(path, ["rev-list", "--count", .. tips.Distinct(), "--not", .. staying], ct);
+        if (count.ExitCode != 0 || !int.TryParse(count.Stdout.Trim(), out var lost))
+            return $"{head} Deleting {(branches == 1 ? "it" : "them")} can lose work that is nowhere else.";
+        return lost == 0
+            ? $"{head} No commit is lost: every commit of {(branches == 1 ? "it" : "them")} is also in a branch that stays."
+            : $"{head} Deleting {(branches == 1 ? "it" : "them")} removes {Commits(lost)} that no branch that stays holds: that work is then in no branch of this repository.";
     }
 
     private async Task<string?> RevAsync(string path, string reference, CancellationToken ct)

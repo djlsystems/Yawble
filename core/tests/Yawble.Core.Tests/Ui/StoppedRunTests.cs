@@ -9,6 +9,7 @@ using Yawble.Core.Storage;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Scheduling;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Ui;
@@ -44,22 +45,22 @@ public partial class StoppedRunTests
     [Fact]
     public void AStoppedRunGivesAttentionStopped_TheOtherFailureClassesStayFailed()
     {
-        Assert.Equal("stopped", UiRpc.Attention(Card("failed", FailureClasses.Stopped), Nobody, NoReports));
+        Assert.Equal("stopped", MonitorRoutes.Attention(Card("failed", FailureClasses.Stopped), Nobody, NoReports));
         foreach (var fc in new[] { FailureClasses.Timeout, FailureClasses.Idle, FailureClasses.Credential, FailureClasses.StartFailed, FailureClasses.Failed, null })
-            Assert.Equal("failed", UiRpc.Attention(Card("failed", fc), Nobody, NoReports));
+            Assert.Equal("failed", MonitorRoutes.Attention(Card("failed", fc), Nobody, NoReports));
         // An interrupted run (runs.state 'interrupted', class interrupted) is unchanged: no ring.
-        Assert.Null(UiRpc.Attention(Card("interrupted", FailureClasses.Interrupted), Nobody, NoReports));
-        Assert.Null(UiRpc.Attention(Card("completed", null), Nobody, NoReports));
-        Assert.Null(UiRpc.Attention(Card("failed", FailureClasses.Stopped, state: "running"), Nobody, NoReports)); // running again
+        Assert.Null(MonitorRoutes.Attention(Card("interrupted", FailureClasses.Interrupted), Nobody, NoReports));
+        Assert.Null(MonitorRoutes.Attention(Card("completed", null), Nobody, NoReports));
+        Assert.Null(MonitorRoutes.Attention(Card("failed", FailureClasses.Stopped, state: "running"), Nobody, NoReports)); // running again
     }
 
     [Fact]
     public void StoppedIsTheQuietest_DecisionAndBlockedComeFirst()
     {
         var stopped = Card("failed", FailureClasses.Stopped);
-        Assert.Equal("decision", UiRpc.Attention(stopped, new HashSet<string>(["tomas"], StringComparer.OrdinalIgnoreCase), NoReports));
+        Assert.Equal("decision", MonitorRoutes.Attention(stopped, new HashSet<string>(["tomas"], StringComparer.OrdinalIgnoreCase), NoReports));
         var reports = new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) { ["Tomas"] = M(MessageTypes.Blocked, new { reason = "no access" }) };
-        Assert.Equal("blocked", UiRpc.Attention(stopped, Nobody, reports));
+        Assert.Equal("blocked", MonitorRoutes.Attention(stopped, Nobody, reports));
     }
 
     // ------------------------------------------------------------------ the Monitor's feed
@@ -67,18 +68,18 @@ public partial class StoppedRunTests
     [Fact]
     public void TheFeedKindIsStoppedForAStoppedRun_AndFailedForAFailedOne_EachWithItsFailureClass()
     {
-        var stopped = UiRpc.MonitorRow(M(MessageTypes.Failed, new { reason = BusEngine.StoppedReason, failureClass = FailureClasses.Stopped }))!;
+        var stopped = MonitorRoutes.MonitorRow(M(MessageTypes.Failed, new { reason = BusEngine.StoppedReason, failureClass = FailureClasses.Stopped }))!;
         Assert.Equal("stopped", stopped["kind"]!.GetValue<string>());
         Assert.Equal(FailureClasses.Stopped, stopped["failureClass"]!.GetValue<string>());
 
-        var failed = UiRpc.MonitorRow(M(MessageTypes.Failed, new { reason = "wall-clock timeout", failureClass = FailureClasses.Timeout }))!;
+        var failed = MonitorRoutes.MonitorRow(M(MessageTypes.Failed, new { reason = "wall-clock timeout", failureClass = FailureClasses.Timeout }))!;
         Assert.Equal("failed", failed["kind"]!.GetValue<string>());
         Assert.Equal(FailureClasses.Timeout, failed["failureClass"]!.GetValue<string>());
 
-        var unclassed = UiRpc.MonitorRow(M(MessageTypes.Failed, new { reason = "crashed" }))!; // a notice with no failureClass
+        var unclassed = MonitorRoutes.MonitorRow(M(MessageTypes.Failed, new { reason = "crashed" }))!; // a notice with no failureClass
         Assert.Equal(("failed", FailureClasses.Failed), (unclassed["kind"]!.GetValue<string>(), unclassed["failureClass"]!.GetValue<string>()));
 
-        var completed = UiRpc.MonitorRow(M(MessageTypes.Completed, new { reason = (string?)null }))!;
+        var completed = MonitorRoutes.MonitorRow(M(MessageTypes.Completed, new { reason = (string?)null }))!;
         Assert.True(completed.ContainsKey("failureClass"));
         Assert.Null(completed["failureClass"]);
     }
@@ -260,9 +261,9 @@ public partial class StoppedRunTests
             Assert.Equal(("failed", FailureClasses.Stopped), (cards["stop"].LastRunState, cards["stop"].LastRunFailureClass));
             Assert.Equal(("failed", FailureClasses.Timeout), (cards["slow"].LastRunState, cards["slow"].LastRunFailureClass));
             Assert.Equal(("completed", (string?)null), (cards["fine"].LastRunState, cards["fine"].LastRunFailureClass));
-            Assert.Equal("stopped", UiRpc.Attention(cards["stop"], Nobody, NoReports));
-            Assert.Equal("failed", UiRpc.Attention(cards["slow"], Nobody, NoReports));
-            Assert.Null(UiRpc.Attention(cards["fine"], Nobody, NoReports));
+            Assert.Equal("stopped", MonitorRoutes.Attention(cards["stop"], Nobody, NoReports));
+            Assert.Equal("failed", MonitorRoutes.Attention(cards["slow"], Nobody, NoReports));
+            Assert.Null(MonitorRoutes.Attention(cards["fine"], Nobody, NoReports));
 
             // The member node as the window gets it: every one carries lastRunFailureClass (null when none).
             var nodes = Ipc.RpcDispatcher.Json is { } json
@@ -276,12 +277,12 @@ public partial class StoppedRunTests
             // The engine's own messages, through the feed row and the Concierge watch.
             var msgs = await engine.MessagesFromAsync(0, 1000, Ct);
             Message Ended(string who) => msgs.Single(m => m.Type == MessageTypes.Failed && m.Source == "Alpha/" + who);
-            var stoppedRow = UiRpc.MonitorRow(Ended("stop"))!;
+            var stoppedRow = MonitorRoutes.MonitorRow(Ended("stop"))!;
             Assert.Equal(("stopped", "stopped"), (stoppedRow["kind"]!.GetValue<string>(), stoppedRow["failureClass"]!.GetValue<string>()));
             Assert.Equal("stop", stoppedRow["member"]!.GetValue<string>());
-            var timeoutRow = UiRpc.MonitorRow(Ended("slow"))!;
+            var timeoutRow = MonitorRoutes.MonitorRow(Ended("slow"))!;
             Assert.Equal(("failed", FailureClasses.Timeout), (timeoutRow["kind"]!.GetValue<string>(), timeoutRow["failureClass"]!.GetValue<string>()));
-            var fineRow = UiRpc.MonitorRow(msgs.Single(m => m.Type == MessageTypes.Completed && m.Source == "Alpha/fine"))!;
+            var fineRow = MonitorRoutes.MonitorRow(msgs.Single(m => m.Type == MessageTypes.Completed && m.Source == "Alpha/fine"))!;
             Assert.Equal("completed", fineRow["kind"]!.GetValue<string>());
             Assert.Null(fineRow["failureClass"]);
             Assert.Null(ConciergeWatcher.Describe(Ended("stop"), "Alpha"));

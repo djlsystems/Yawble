@@ -128,7 +128,7 @@ test('first run: Settings > Agents, two teams, one agent\'s policy, a live termi
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
     !['CLAUDE_CONFIG_DIR', 'GROK_HOME', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'].includes(k)));
   const app = await electron.launch({
-    args: [...extra, shellDir],
+    args: [...extra, `--user-data-dir=${path.join(path.dirname(dataDir), 'userdata')}`, shellDir],
     env: { ...inherited, ...companionHome(), YAWBLE_DATA_DIR: dataDir, YAWBLE_INSTALL_DIR: install, PATH: `${clis}${path.delimiter}${process.env.PATH}`, YAWBLE_RUNNER: 'fake-pty', YAWBLE_CREDENTIAL_STORE: 'file', YAWBLE_FAKE_RUN_TICKS: '0',
       HOME: home } as Record<string, string>,
   });

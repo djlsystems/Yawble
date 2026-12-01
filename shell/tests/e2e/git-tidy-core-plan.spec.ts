@@ -1,4 +1,4 @@
-// The Git dialog's "Tidy…" against a plan shaped exactly like the core's git.tidyPlan answer (UiRpc.TidyPlanJson: repo
+// The Git dialog's "Tidy…" against a plan shaped exactly like the core's git.tidyPlan answer (GitRoutes.TidyPlanJson: repo
 // "main", baseBranch, notes, proof on every class, commits on moved and origin-only rows) instead of fake-core's own
 // plan. The fixture team has a cherry-picked member
 // branch, a member clone reset to main (moved), a scratch/ branch, a merged branch, an origin-only branch, a working one.
@@ -20,7 +20,7 @@ const BUILT = path.resolve(__dirname, '..', '..', 'out', 'git-tidy-core-plan', '
 const TEAM_SHA = '5bbb6ba450df8fe26f82ff2d9171b7d234fd2db1';
 const CLONE_SHA = 'e0f2a18c0ffee1234567890abcdef0123456789a';
 const NOTE = "TesterKofi's clone was not read: its .git is a file (a gitdir pointer)";
-/** What UiRpc.TidyPlanJson gives for the fixture team (field names and classes from TeamRepos.Tidy.cs). */
+/** What GitRoutes.TidyPlanJson gives for the fixture team (field names and classes from TeamRepos.Tidy.cs). */
 const corePlan = () => ({
   repos: [{
     repo: 'main', baseBranch: 'main', notes: [NOTE],

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using static Yawble.Core.Bus.MessageFields;
 
 namespace Yawble.Core.Bus;
 
@@ -34,30 +35,6 @@ public sealed partial class BusEngine
 {
     /// <summary>The script runner (set by the app); null: every member is an agent.</summary>
     public IScriptMemberHost? ScriptMembers { get; set; }
-
-    /// <summary>
-    /// A trigger's fire for a script's member: the structured payload (TriggerFired, FolderChange or EventItem) goes to its
-    /// script run; nothing is published. Null when the member is an agent (its fire is told to it as a message).
-    /// </summary>
-    private TriggerFire? FireScriptMember(TriggerRow row, MemberRef member, DateTimeOffset now, JsonObject? payload)
-    {
-        if (ScriptMembers is not { } scripts || !scripts.IsScriptMember(member.Id)) return null;
-        // A folder change is queued while the member's run goes on; every/cron/once (and Run now) are skipped.
-        var queue = payload is not null && row.Schedule.Kind == Yawble.Core.Triggers.TriggerKinds.Folder;
-        payload ??= new JsonObject
-        {
-            ["triggerId"] = row.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), // TriggerFired declares it a string
-            ["kind"] = row.Schedule.Kind,
-            ["firedAt"] = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"),
-        };
-        var fire = scripts.FireScript(member, TriggerSourcePrefix + row.Id, payload, queue);
-        // Routine, at debug, with the script run it started (or recorded as skipped).
-        Logs.Diag.Debug("scripts", $"trigger {row.Id} ({row.Name}) {fire.Outcome} script member {member.Qualified}"
-            + (fire.ScriptRunId is { } id ? $" (script run {id})" : "") + (fire.Reason is { } r ? ": " + r : ""),
-            ("team", member.Team), ("member", member.Qualified), ("trigger", row.Id), ("schedule", row.Schedule.Kind),
-            ("scriptRun", fire.ScriptRunId), ("status", fire.Outcome));
-        return fire;
-    }
 
     /// <summary>
     /// Adds a member that will be a script's member (the caller makes its script's row next). No agent is logged for it; its

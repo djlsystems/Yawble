@@ -185,7 +185,7 @@ public class ConciergeTests
                 lock (uiCalls) uiCalls.Add((method, p));
                 return Task.FromResult<JsonNode?>(new JsonObject { ["seq"] = 42, ["deliverable"] = 42 });
             },
-            _ => Task.FromResult("claude"));
+            _ => Task.FromResult("claude"), agentResolver: null);
 
         var sent = await service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "Get alpha a README", ["teamId"] = alpha }, Ct);
         var id = sent!["id"]!.GetValue<string>();
@@ -230,7 +230,7 @@ public class ConciergeTests
         await bus.StartAsync(Ct);
         var service = new ConciergeService(new ConciergeStore(db.ConnectionString), bus,
             (_, _) => Task.FromResult(new LaunchOutcome("r-x", RunEnd.StartFailed, "claude is not signed in on this computer", null, [])),
-            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("claude"));
+            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("claude"), agentResolver: null);
         var id = (await service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "hello" }, Ct))!["id"]!.GetValue<string>();
         JsonNode? c = null;
         await Wait.UntilAsync(async () => (c = await service.DispatchAsync("concierge.get", new JsonObject { ["id"] = id }, Ct))!["messages"]!.AsArray().Count == 2, "the failed answer");

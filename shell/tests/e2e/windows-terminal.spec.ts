@@ -29,7 +29,7 @@ test('real terminal windows: the Claude and Grok TUIs draw for the window they a
   const shots = path.join(root, 'screenshots', 'terminal');
   mkdirSync(shots, { recursive: true });
   const shellDir = path.resolve(__dirname, '..', '..');
-  const app = await electron.launch({ args: [shellDir], env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: path.join(root, 'data') } as Record<string, string> });
+  const app = await electron.launch({ args: [`--user-data-dir=${path.join(root, 'userdata')}`, shellDir], env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: path.join(root, 'data') } as Record<string, string> });
   try {
     const main = await app.firstWindow();
     await expect(main.locator('[data-test=team-title]')).toContainText('greeter', { timeout: 60_000 });

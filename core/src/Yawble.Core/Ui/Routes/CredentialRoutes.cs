@@ -1,0 +1,25 @@
+using System.Text.Json.Nodes;
+using static Yawble.Core.Ui.Routes.RouteResults;
+
+namespace Yawble.Core.Ui.Routes;
+
+/// <summary>The model credentials: what is stored, entering and removing a key or token, and each agent CLI's mode.</summary>
+internal sealed class CredentialRoutes(IModelCredentials credentials)
+{
+    /// <summary>This area's routes, each with whether it reads or changes.</summary>
+    internal void Register(RouteTable routes)
+    {
+        routes.Read("credentials.status", (p, ct) => S(credentials.Status()));
+        routes.Change("credentials.setClaudeSetupToken", (p, ct) => Then(() => credentials.SetClaudeSetupToken(p.Str("token"))));
+        routes.Change("credentials.setAnthropicApiKey", (p, ct) => Then(() => credentials.SetAnthropicApiKey(p.Str("key"))));
+        routes.Change("credentials.setXaiApiKey", (p, ct) => Then(() => credentials.SetXaiApiKey(p.Str("key"))));
+        routes.Change("credentials.remove", (p, ct) => Then(() => credentials.Remove(p.Str("which"))));
+        routes.Change("credentials.setMode", (p, ct) => Then(() => credentials.SetMode(p.Str("cli"), p.Str("mode"))));
+    }
+
+    private JsonNode? Then(Action action)
+    {
+        action();
+        return S(credentials.Status());
+    }
+}

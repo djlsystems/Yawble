@@ -181,7 +181,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             var cards = await bus.AgentCardsForScreenAsync(t.Id, ct);
             var asking = (await bus.OpenDecisionsForScreenAsync(t.Name, ct)).Select(m => m.Source[(m.Source.IndexOf('/') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var reports = await bus.LatestReportsAsync(t.Name, ct);
-            foreach (var c in cards) running[$"{t.Name}/{c.Member.Name}"] = (c.State, Ui.UiRpc.Attention(c, asking, reports), c.Lease, c.LeaseWhat, c.LeasePosition, c.DecisionId);
+            foreach (var c in cards) running[$"{t.Name}/{c.Member.Name}"] = (c.State, Ui.Routes.MonitorRoutes.Attention(c, asking, reports), c.Lease, c.LeaseWhat, c.LeasePosition, c.DecisionId);
         }
         var list = new JsonArray();
         var open = new HashSet<long>();

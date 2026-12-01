@@ -9,6 +9,7 @@ using Yawble.Core.Scripts;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Scripts;
@@ -62,7 +63,7 @@ internal sealed class ScriptChatRig : IAsyncDisposable
     {
         lock (Calls) Calls.Add((method, (JsonObject?)p?.DeepClone() ?? [], Actor.Current));
         if (ScriptsRpc.Handles(method)) return await Rpc.DispatchAsync(method, p, ct);
-        if (method == "triggers.save") return new JsonObject { ["id"] = (await Bus.SaveTriggerAsync(UiRpc.TriggerDraftOf(p), ct)).Id };
+        if (method == "triggers.save") return new JsonObject { ["id"] = (await Bus.SaveTriggerAsync(TriggerRoutes.TriggerDraftOf(p), ct)).Id };
         throw new RpcException("unknown_method", $"there is no method {method}");
     }
 

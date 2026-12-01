@@ -16,7 +16,7 @@ namespace Yawble.Core.Agents;
 /// whether it can read/write a few paths, so the guardrails are visible from inside. Either may be a custom agent's
 /// (its argument changes and default model applied); the member is still the base CLI's id, so one session per CLI.
 /// The first terminal line is the exact command line (<see cref="CommandLine"/>), built from this class's own
-/// detection, so <c>detector</c> is the launcher's (<see cref="LaunchHost.Clis"/>; Program.cs passes the same one).
+/// detection, so <c>detector</c> is the launcher's (<see cref="LaunchHost.Clis"/>; Hosting/CoreServices.cs passes the same one).
 ///
 /// The live sessions are listed (<see cref="Sessions"/>, agents.testSessions) so the person can get back to one after
 /// hiding the pane, and each start and end is pushed as <see cref="ChangedEvent"/> (window only: never over the Cloud

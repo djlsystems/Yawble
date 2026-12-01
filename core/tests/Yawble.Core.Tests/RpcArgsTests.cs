@@ -303,6 +303,65 @@ public sealed class RpcArgsTests
     {
         Assert.Equal("bad_params", ArgErrors.BadParams);
         Assert.Equal("bad_params", ArgErrors.Standard.Code);
-        Assert.Equal("bad_params", new RpcArgs(null).Bad("x").Code);
+        Assert.Equal("bad_params", Assert.IsType<RpcException>(new RpcArgs(null).Bad("x")).Code);
+    }
+
+    [Fact]
+    public void A_tools_errors_are_argument_exceptions_with_the_name_in_quotes()
+    {
+        var a = Parsed("""{ "blank": "  ", "inner": {}, "list": [{}], "big": 5000000000, "items": [1] }""", ArgErrors.Tool);
+
+        void Is(string message, Action read)
+        {
+            var e = Assert.Throws<ArgumentException>(read);
+            Assert.Equal(message, e.Message);
+            Assert.Null(e.ParamName);
+        }
+
+        Is("'name' is required", () => a.Str("name"));
+        Is("'name' is required", () => a.Filled("name"));
+        Is("'blank' is required", () => a.Text("blank"));
+        Is("'blank' is required", () => a.Text("blank", trim: false));
+        Is("'name' is required", () => a.OneOf("name", ["a"]));
+        Is("'name' is required", () => a.Obj("name"));
+        Is("'card' must be a number", () => a.Long("card"));
+        Is("'card' must be a number", () => a.Int("card"));
+        Is("big must be from 0 to 9", () => a.OptInt("big", 0, 9));
+        Is("blank must be one of: a, b", () => a.OptOneOf("blank", ["a", "b"]));
+        Is("on must be true or false", () => a.Bool("on"));
+        Is("items must be a list of texts", () => a.Strings("items"));
+        Is("'name' is required", () => a.Sub("inner").Str("name"));
+        Is("'name' is required", () => a.Subs("list").Single().Str("name"));
+        Is("say who", () => a.Str("name", "say who"));
+        Is("not like that", () => throw a.Bad("not like that"));
+        Assert.Null(a.OptText("blank"));
+        Assert.Null(a.OptLong("card"));
+    }
+
+    [Fact]
+    public void True_or_false_given_as_text_counts_only_when_asked_for()
+    {
+        var a = Parsed("""{ "yes": "true", "no": "False", "spaced": " TRUE ", "word": "yes", "one": 1, "empty": "", "on": true, "off": false }""");
+
+        Assert.True(a.OptBool("yes", fromText: true));
+        Assert.False(a.OptBool("no", fromText: true));
+        Assert.True(a.OptBool("spaced", fromText: true));
+        Assert.True(a.Flag("yes", fromText: true));
+        Assert.False(a.Flag("no", fromText: true));
+        Assert.True(a.Bool("spaced", fromText: true));
+        Assert.True(a.Bool("on", fromText: true));
+        Assert.False(a.OptBool("off", fromText: true));
+        foreach (var key in new[] { "word", "one", "empty", "missing" })
+        {
+            Assert.Null(a.OptBool(key, fromText: true));
+            Assert.False(a.Flag(key, fromText: true));
+            RefusedWith($"{key} must be true or false", () => a.Bool(key, fromText: true));
+        }
+        foreach (var key in new[] { "yes", "no", "spaced" })
+        {
+            Assert.Null(a.OptBool(key));
+            Assert.False(a.Flag(key));
+            RefusedWith($"{key} must be true or false", () => a.Bool(key));
+        }
     }
 }

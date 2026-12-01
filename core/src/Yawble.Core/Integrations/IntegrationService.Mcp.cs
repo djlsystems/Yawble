@@ -439,7 +439,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
 
     private async Task<string> CallMcpAsync(RunContext run, McpServerRow server, string tool, JsonObject args, CancellationToken ct)
     {
-        var reason = args[ReasonProperty] is JsonValue rv && rv.TryGetValue<string>(out var rs) && !string.IsNullOrWhiteSpace(rs) ? rs.Trim() : null;
+        var reason = new RpcArgs(args).OptText(ReasonProperty);
         var clean = args.DeepClone().AsObject();
         clean.Remove(ReasonProperty);
         var integration = "mcp:" + server.Name;

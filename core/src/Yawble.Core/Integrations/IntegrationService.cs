@@ -6,6 +6,7 @@ using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
 using Yawble.Core.Storage;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Integrations;
 
@@ -401,7 +402,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 $"Run the person's own `{r.Name}` ({entry.Label}) on their computer, with their sign-in, under the team's rules: some calls run at once, " +
                 "some ask the person first (you are woken with the result), some are never allowed. Give the arguments as a list, never a shell line. " +
                 "Use cli_commands to see which commands the person has discovered and what each does for your team, and cli_help to read a command's help first.\n\n" + summary,
-                ("args", "array", $"The arguments after `{r.Name}`, one per item, e.g. [\"pr\", \"list\", \"--state\", \"open\"].", true),
+                ToolParam.Strings("args", $"The arguments after `{r.Name}`, one per item, e.g. [\"pr\", \"list\", \"--state\", \"open\"].", true),
                 ("reason", "string", "Why you need this call, in one line (shown to the person if it asks them).", true),
                 ("repo", "string", RepoParameter, false));
         }).ToList();
@@ -422,12 +423,12 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         tools.Add(Tool("cli_help", "Read the help of an integration's command: cli_help(cli: \"gh\", args: [\"pr\", \"create\"]). " +
             "It takes the command's words only (letters, digits and dashes; no options, no values), and a command the rules refuse has no help.",
             ("cli", "string", $"One of: {string.Join(", ", enabled.Select(r => r.Name))}.", true),
-            ("args", "array", $"The command's words, one per item, at most {CliRules.HelpPathMax} (empty for the top level). No options: the help flag is added for you.", false)));
+            ToolParam.Strings("args", $"The command's words, one per item, at most {CliRules.HelpPathMax} (empty for the top level). No options: the help flag is added for you.", false)));
         tools.Add(Tool("cli_commands", "List the commands of an integration the person has discovered (their checklist), and what each does for YOUR team right now: " +
             "run (runs at once), ask (asks the person first, give a reason), refused (never allowed; do not try), or never (reveals a sign-in; never allowed). Read this before guessing a command. " +
             "Empty when the CLI was not discovered yet; then use cli_help. cli_commands(cli: \"gh\", prefix: [\"pr\"]).",
             ("cli", "string", $"One of: {string.Join(", ", enabled.Select(r => r.Name))}.", true),
-            ("prefix", "array", "Only the commands under this path (empty for all).", false)));
+            ToolParam.Strings("prefix", "Only the commands under this path (empty for all).", false)));
         return tools;
     }
 
@@ -483,8 +484,9 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 ?? throw new ArgumentException($"no integration named '{args["cli"]}' is enabled for your team");
             return CommandsFor(cli, run.Member.TeamId, Strings(args["prefix"]));
         }
-        var reason = args["reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) && !string.IsNullOrWhiteSpace(rs) ? rs.Trim() : null;
-        var repoName = args["repo"] is JsonValue pv && pv.TryGetValue<string>(out var ps) && !string.IsNullOrWhiteSpace(ps) ? ps.Trim() : null;
+        var a = new RpcArgs(args, ArgErrors.Tool);
+        var reason = a.OptText("reason");
+        var repoName = a.OptText("repo");
         var (repoPath, repoBase) = RepoFolder(run.Member.TeamId, repoName); // an unknown name is refused here, before anything runs
         if (tool is "pr_open" or "pr_status")
         {
@@ -500,7 +502,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             var teamBranch = Teams.TeamRepos.TeamBranchFor(run.Member.Team);
             var prArgs = tool == "pr_status"
                 ? provider.StatusArgs(teamBranch)
-                : provider.OpenArgs(teamBranch, baseBranch, Text(args, "title"), Text(args, "body"));
+                : provider.OpenArgs(teamBranch, baseBranch, a.Text("title"), a.Text("body"));
             // decided by the built-in's own row (pr_open / pr_status) of that CLI, the floors still checked on its real arguments
             return await DecideAndRunAsync(run, cli, prArgs, tool == "pr_status" ? reason ?? "read the team branch's pull requests" : reason, ct, repoName,
                 decideOn: [tool], action: tool);
@@ -540,9 +542,6 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         if (leaves.Count > Cap) sb.Append($"... {leaves.Count - Cap} more: narrow with prefix.\n");
         return sb.ToString();
     }
-
-    private static string Text(JsonObject args, string name) =>
-        args[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : throw new ArgumentException($"'{name}' is required");
 
     /// <summary>A call decided by the rules: refused, asked (a request for the person), or run now.</summary>
     /// <param name="decideOn">The words the rules decide on (a built-in's name, e.g. ["pr_open"]); the real arguments by default.</param>
@@ -958,27 +957,6 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         node is JsonArray a ? a.Select(n => n?.ToString() ?? "").Where(s => s.Length > 0).ToList()
         : node is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? throw new ArgumentException("give the arguments as a list, not one line")
         : [];
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters)
-        {
-            var prop = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-            if (p.Type == "array") prop["items"] = new JsonObject { ["type"] = "string" };
-            properties[p.Name] = prop;
-        }
-        return new JsonObject
-        {
-            ["name"] = name, ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object", ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
-    }
 
     /// <summary>
     /// A status command's JSON output (az account show) in a few words: the account's name and who is signed in, e.g.

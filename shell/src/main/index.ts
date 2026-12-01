@@ -7,9 +7,9 @@ import path from 'node:path';
 import { realpathSync, rmSync, statSync } from 'node:fs';
 import { documentPath, inside, runsWhenOpened } from './open-document';
 import { copyUpdateScript, linuxUpdatePlan, privateUpdateFolder } from './linux-update';
-import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine } from './diagnostic-log';
+import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine, surviveClosedOutput } from './diagnostic-log';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
-import { appFolder } from './app-folder';
+import { userDataFolder } from './app-folder';
 import { Channels, runningWords, type Overview } from '../shared/api';
 import { windowMayCall } from '../shared/methods';
 import { AppTray, applyStartAtLogin, needsYouToast, ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
@@ -28,7 +28,7 @@ let core: RunningCore | null = null;
 let client: CoreClient | null = null;
 let mainWindow: BrowserWindow | null = null;
 const terminalWindows = new Map<number, BrowserWindow>();
-app.setPath('userData', appFolder(process.platform, process.env, os.homedir()));
+app.setPath('userData', userDataFolder(app.commandLine.getSwitchValue('user-data-dir'), process.platform, process.env, os.homedir()));
 const dataDir = process.env.YAWBLE_DATA_DIR ?? path.join(app.getPath('userData'), 'data');
 const settingsFile = new ShellSettingsFile(path.join(dataDir, 'shell-settings.json'));
 const windowStateFile = new WindowStateFile(path.join(dataDir, 'window-state.json'));
@@ -36,6 +36,7 @@ const windowStateFile = new WindowStateFile(path.join(dataDir, 'window-state.jso
 // own output goes nowhere, so its console errors and uncaught errors are copied there too.
 const report = diagnosticLog(dataDir);
 captureMainOutput(report);
+surviveClosedOutput();
 report.file(shellStartLine({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform, arch: process.arch, packaged: app.isPackaged, dataDir }));
 let settings: ShellSettings = settingsFile.read();
 let tray: AppTray | null = null;

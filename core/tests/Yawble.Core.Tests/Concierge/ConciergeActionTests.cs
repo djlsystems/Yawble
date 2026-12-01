@@ -1146,7 +1146,7 @@ public class ConciergeActionTests : IDisposable
                 return Task.FromResult(new Yawble.Core.Launch.LaunchOutcome("r-x", Yawble.Core.Launch.RunEnd.StartFailed, "no agents in this test", null, []));
             },
             new Yawble.Core.Launch.RunRegistry(), new Yawble.Core.Ui.AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(new JsonObject()),
-            _ => Task.FromResult("claude"), followUpAfter: TimeSpan.Zero) { Actions = rig.Actions() };
+            _ => Task.FromResult("claude"), agentResolver: null, followUpAfter: TimeSpan.Zero) { Actions = rig.Actions() };
         Branch("members/p", merged: false);
 
         async Task<(ConciergeTools Tools, string Id)> SendAsync(string? id, Yawble.Core.Provenance.Actor who)

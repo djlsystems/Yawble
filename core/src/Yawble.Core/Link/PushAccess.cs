@@ -22,7 +22,7 @@ public static class PushAccess
             // "Something changed, ask again", with no data: the lists behind them are reads (board.list, app.overview,
             // network.asks, tools.asks, folder.asks).
             Board.BoardService.ChangedEvent,
-            Bus.BusEngine.LeaseChangedEvent,
+            Bus.HeavyLease.LeaseChangedEvent,
             Integrations.NetworkAskService.ChangedEvent,
             Integrations.ToolAskService.ChangedEvent,
             Integrations.FolderAskService.ChangedEvent,

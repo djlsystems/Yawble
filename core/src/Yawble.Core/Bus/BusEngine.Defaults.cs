@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Yawble.Core.Teams;
+using static Yawble.Core.Bus.HiringRules;
 
 namespace Yawble.Core.Bus;
 
@@ -38,7 +39,8 @@ public sealed partial class BusEngine
     public const string DefaultAgentKey = "concierge.defaultAgent", ManagerKey = "teams.manager", MembersKey = "teams.members",
         MemberNamesKey = "teams.memberNames", CountryKey = "teams.country";
 
-    private static readonly JsonSerializerOptions DefaultsJson = new(JsonSerializerDefaults.Web);
+    /// <summary>The saved defaults and the rules of a hire, asked under the gate.</summary>
+    private readonly HiringRules _hiring;
 
     /// <summary>The picker's random numbers (a test sets a seeded one).</summary>
     public Random NameRandom { get; set; } = Random.Shared;
@@ -50,7 +52,7 @@ public sealed partial class BusEngine
 
     /// <summary>The saved default agent for new Concierge conversations; null = the first available on this computer.</summary>
     public Task<string?> ConciergeDefaultAgentAsync(CancellationToken ct = default) =>
-        WithGate(() => Read<string>(DefaultAgentKey), ct);
+        WithGate(() => _hiring.Read<string>(DefaultAgentKey), ct);
 
     /// <summary>Saves the Concierge's default agent (null or empty: the first available). Refused for a name that is no agent.</summary>
     public Task<string?> SetConciergeDefaultAgentAsync(string? agent, CancellationToken ct = default) =>
@@ -63,7 +65,7 @@ public sealed partial class BusEngine
 
     // ---------------------------------------------------------------- teams
 
-    public Task<TeamDefaults> TeamDefaultsAsync(CancellationToken ct = default) => WithGate(ReadTeamDefaults, ct);
+    public Task<TeamDefaults> TeamDefaultsAsync(CancellationToken ct = default) => WithGate(_hiring.ReadTeamDefaults, ct);
 
     /// <summary>
     /// Saves Settings > Teams. A part left null keeps what is saved. The name text is cleaned
@@ -73,7 +75,7 @@ public sealed partial class BusEngine
         string? country, CancellationToken ct = default, IReadOnlyList<HireListRow>? hireList = null) =>
         WithGate(() => _store.InTransaction(() =>
         {
-            if (hireList is not null) _store.SetAppDefault(HireListKey, JsonSerializer.Serialize(CheckHireList(hireList), DefaultsJson));
+            if (hireList is not null) _store.SetAppDefault(HireListKey, JsonSerializer.Serialize(_hiring.CheckHireList(hireList), DefaultsJson));
             IReadOnlyList<RejectedName> rejected = [];
             if (manager is not null)
             {
@@ -100,69 +102,10 @@ public sealed partial class BusEngine
                 var known = MemberNameList.Country(country) ?? throw new BusRefusal("bad_country", $"'{country}' is not a country of the list");
                 _store.SetAppDefault(CountryKey, JsonSerializer.Serialize(known.Code, DefaultsJson));
             }
-            return new TeamDefaultsSaved(ReadTeamDefaults(), rejected);
+            return new TeamDefaultsSaved(_hiring.ReadTeamDefaults(), rejected);
         }), ct);
 
-    private static string CheckDefaultName(string? name, string who)
-    {
-        var label = string.Join(' ', (name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        try { MemberNames.IdFor(label); }
-        catch (ArgumentException e) { throw new BusRefusal("bad_name", $"{who}: {e.Message}"); }
-        return label;
-    }
-
-    private TeamDefaults ReadTeamDefaults()
-    {
-        var manager = Read<ManagerDefault>(ManagerKey) is { Name.Length: > 0, Cli.Length: > 0 } m ? m : new ManagerDefault("Manager", "claude");
-        var members = Read<List<MemberDefault>>(MembersKey)?.Where(r => r is { Name.Length: > 0, Cli.Length: > 0 }).ToList() ?? [];
-        var names = NameList();
-        var used = _store.GivenNames();
-        return new TeamDefaults(manager, members, names, SavedCountry().Code, MemberNameList.Countries, names.Count(n => IsGivenNameUsed(n, used)))
-        {
-            HireList = DefaultHireList(),
-        };
-    }
-
-    /// <summary>The saved member-name list (a malformed value reads as empty: a hire never fails on it).</summary>
-    private IReadOnlyList<string> NameList() =>
-        Read<List<string?>>(MemberNamesKey) is { } saved ? MemberNameList.Clean(saved).Names : [];
-
-    private NameCountry SavedCountry() => MemberNameList.Country(Read<string>(CountryKey)) ?? MemberNameList.Country(MemberNameList.DefaultCountry)!;
-
-    private T? Read<T>(string key)
-    {
-        if (_store.AppDefault(key) is not { } json) return default;
-        try { return JsonSerializer.Deserialize<T>(json, DefaultsJson); }
-        catch (JsonException) { return default; }
-    }
-
     // ---------------------------------------------------------------- first names
-
-    /// <summary>
-    /// Whether a first name is used by a member of any team (archived too; Managers do not count), compared
-    /// case-insensitively. A member whose first name is not known (from before first names were kept, and not
-    /// splittable from its id) counts by its id's end, only where a first name starts there: the id ends with the
-    /// name capitalized, after a lowercase letter ("DeveloperEster" uses Ester; "Tester" does not), or is the name.
-    /// </summary>
-    public static bool IsGivenNameUsed(string name, IReadOnlyList<GivenNameRow> members) =>
-        members.Any(m => m.GivenName is { } given
-            ? string.Equals(given, name, StringComparison.OrdinalIgnoreCase)
-            : EndsWithFirstName(m.Name, name));
-
-    private static bool EndsWithFirstName(string id, string name)
-    {
-        if (name.Length == 0 || id.Length < name.Length) return false;
-        if (id.Length == name.Length) return string.Equals(id, name, StringComparison.OrdinalIgnoreCase);
-        var tail = id[^name.Length..];
-        return char.IsUpper(tail[0]) && string.Equals(tail, name, StringComparison.OrdinalIgnoreCase) && char.IsLower(id[^(name.Length + 1)]);
-    }
-
-    /// <summary>A free first name from the list (<see cref="MemberNameList.Pick"/>), also free of <paramref name="alsoTaken"/>; null when none.</summary>
-    private string? PickGivenName(IReadOnlyCollection<string>? alsoTaken = null)
-    {
-        var used = _store.GivenNames();
-        return MemberNameList.Pick(NameList(), n => IsGivenNameUsed(n, used) || alsoTaken?.Contains(n, StringComparer.OrdinalIgnoreCase) == true, NameRandom);
-    }
 
     /// <summary>
     /// A new team's agents: the caller's own Manager name, agent and members where given, the saved defaults where not
@@ -178,7 +121,7 @@ public sealed partial class BusEngine
         CancellationToken ct = default, IReadOnlyList<string?>? roles = null, IReadOnlyList<HireListRow>? hireList = null) =>
         WithGate(() =>
         {
-            var defaults = ReadTeamDefaults();
+            var defaults = _hiring.ReadTeamDefaults();
             var manager = string.IsNullOrWhiteSpace(managerName) ? defaults.Manager.Name : managerName.Trim();
             var cli = string.IsNullOrWhiteSpace(managerCli) ? defaults.Manager.Cli : managerCli.Trim();
             var rows = members ?? defaults.Members.Where(m => m.OnNewTeams).Select(m => (m.Name, (string?)m.Cli)).ToList();
@@ -198,7 +141,7 @@ public sealed partial class BusEngine
                 {
                     try { MemberNames.IdFor(name); }
                     catch (ArgumentException e) { throw new BusRefusal("bad_name", e.Message); }
-                    var given = PickGivenName(picked) ?? throw new BusRefusal("no_free_name", MemberNameList.CreateNoFreeName(name));
+                    var given = _hiring.PickGivenName(picked) ?? throw new BusRefusal("no_free_name", MemberNameList.CreateNoFreeName(name));
                     picked.Add(given);
                     name = $"{name} {given}";
                 }
@@ -211,8 +154,8 @@ public sealed partial class BusEngine
             {
                 MemberRoles = plannedRoles,
                 // A default row whose role or agent has gone since it was saved is left out rather than refusing the team.
-                HireList = hireList is not null ? CheckHireList(hireList)
-                    : defaults.HireList.Where(r => { try { CheckHireList([r]); return true; } catch (BusRefusal) { return false; } }).ToList(),
+                HireList = hireList is not null ? _hiring.CheckHireList(hireList)
+                    : defaults.HireList.Where(r => { try { _hiring.CheckHireList([r]); return true; } catch (BusRefusal) { return false; } }).ToList(),
             };
         }, ct);
 
@@ -242,23 +185,5 @@ public sealed partial class BusEngine
             return _store.MemberRows(memberId: added.Id).Single();
         }), ct);
         LogFirstAgent(row, Agents.Profiles.AgentChangeLog.HowTeamCreate);
-    }
-
-    /// <summary>The hire name after the list: a job word alone gets a picked first name, a full name is checked unused. The full name and first name.</summary>
-    private (string Label, string? Given) HireName(string? name)
-    {
-        var label = string.Join(' ', (name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        if (label.Length > 0 && MemberNameList.IsJobWordOnly(label))
-        {
-            try { MemberNames.IdFor(label); }
-            catch (ArgumentException e) { throw new BusRefusal("bad_name", e.Message + "; name them for the job alone, e.g. 'Developer': the app adds the first name"); }
-            var given = PickGivenName() ?? throw new BusRefusal("bad_name", MemberNameList.HireNoFreeName(label, SavedCountry()));
-            return ($"{label} {given}", given);
-        }
-        var first = MemberNameList.GivenNameOf(label);
-        if (first is not null && _store.GivenNames().FirstOrDefault(m => IsGivenNameUsed(first, [m])) is { } taken)
-            throw new BusRefusal("exists",
-                $"the first name '{first}' is already used by a member ({taken.Name}); call hire again with another first name common in {SavedCountry().DisplayName()}, one not used by any member of any team");
-        return (label, first);
     }
 }

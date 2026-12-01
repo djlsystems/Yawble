@@ -56,7 +56,7 @@ public sealed class FolderAskRpcTests : IAsyncLifetime
         _layouts = new MemberLayouts(DataDir, Install, Home);
         var ui = new UiRpc(_bus, _policies, _layouts, new FakeModelCredentials(),
             new FakeHostTerminals(_terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(_terminals, _bus), _terminals, 16_384);
-        // Wired as Program.cs wires it: the member's layout from the bus rows, the person's tell.
+        // Wired as Hosting/CoreServices.cs wires it: the member's layout from the bus rows, the person's tell.
         _asks = new FolderAskService(_db.ConnectionString, _policies,
             async (memberId, ct) =>
             {

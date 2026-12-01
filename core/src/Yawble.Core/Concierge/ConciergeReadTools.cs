@@ -8,6 +8,8 @@ using Yawble.Core.Bus;
 using Yawble.Core.Integrations;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Concierge;
 
@@ -18,7 +20,7 @@ public sealed record GitRepoTarget(string Team, string Repo, string Path, string
 public sealed record GitCloneTarget(string Member, string Path);
 
 /// <summary>
-/// The Concierge's read tools: backlog, board, system status, git state per team, connections, usage.
+/// The Concierge's read tools: backlog, board, system status, git state per team, a team's committed code, connections, usage.
 /// They only read, so they never need approval; every answer is scrubbed of anything that looks like a secret before it
 /// leaves (a Connection's value is never read in the first place). A check that could not run is said, not skipped.
 /// Served by <see cref="ConciergeTools"/>, which hands them every call whose name is in <see cref="Names"/>.
@@ -41,7 +43,7 @@ public sealed class ConciergeReadTools(
 
     public static readonly IReadOnlyList<string> Names =
         ["backlog_list", "backlog_item", "board_list", "board_card", "system_status", "team_git", "git_tidy_plan", "git_merge_preview", "integrations_status", "usage", "doctor", "backup_now",
-         "skills_list", "skills_get"];
+         "skills_list", "skills_get", .. ConciergeCodeTools.Names];
 
     public static bool Handles(string name) => Names.Contains(name);
 
@@ -53,7 +55,7 @@ public sealed class ConciergeReadTools(
         if (remote && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
         var text = name switch
         {
-            "backlog_list" => await BacklogListAsync(Flag(args, "archived"), ct),
+            "backlog_list" => await BacklogListAsync(new RpcArgs(args).Flag("archived", fromText: true), ct),
             "backlog_item" => await BacklogItemAsync(Required(args, "item"), ct),
             "board_list" => await BoardListAsync(Optional(args, "team"), ct),
             "board_card" => await BoardCardAsync(Required(args, "card"), ct),
@@ -67,6 +69,7 @@ public sealed class ConciergeReadTools(
             "backup_now" => await BackupNowAsync(ct),
             "skills_list" => SkillsList(),
             "skills_get" => SkillGet(Required(args, "name")),
+            _ when ConciergeCodeTools.Names.Contains(name) => await CodeAsync(name, args, ct),
             _ => throw new ArgumentException($"unknown tool: {name}"),
         };
         return Scrub(text);
@@ -793,6 +796,57 @@ public sealed class ConciergeReadTools(
         return list;
     }
 
+    // ------------------------------------------------------------------------------------------------ code
+
+    /// <summary>
+    /// code_list, code_read and code_search: the team's committed code, read from its repository on the host
+    /// (<see cref="ConciergeCodeTools"/>). The repositories are the ones team_git reads and the team's read-only
+    /// reference repositories. Over the Cloud Link the Code dialog's rule applies (<see cref="CodeShownAsync"/>).
+    /// </summary>
+    private async Task<string> CodeAsync(string name, JsonObject args, CancellationToken ct)
+    {
+        var a = new RpcArgs(args, ArgErrors.Tool);
+        await CodeShownAsync(ct);
+        var team = await TeamNamedAsync(a.Text("team"), ct);
+        if (_git is null) throw new ArgumentException("git is not available to the app here, so no repository can be read");
+        var repos = (await _targets(team.Name, ct)).ToList();
+        if (gitTargets is null && bus.Repos is { } teamRepos)
+            repos.AddRange(teamRepos.ExtrasOf(team.Id).Where(e => !e.Writable).Select(e => new GitRepoTarget(team.Name, e.Name, e.Path, e.BaseBranch, [])));
+        if (repos.Count == 0) throw new ArgumentException($"{team.Name} has no repository yet (it is made at the team's first run).");
+        return await new ConciergeCodeTools(_git).CallAsync(name, RepoNamed(repos, a.OptText("repo"), r => r.Repo, team.Name), a, ct);
+    }
+
+    /// <summary>
+    /// Refuses a code tool in a turn from the Cloud Link when the person turned "Show members' code to cloud viewers"
+    /// off (Settings > Cloud Link), as <see cref="Link.RemoteAccess"/> refuses the Code dialog's calls then. A setting
+    /// that cannot be read counts as off.
+    /// </summary>
+    private async Task CodeShownAsync(CancellationToken ct)
+    {
+        if (!remote) return;
+        bool? shown = null;
+        try
+        {
+            if ((await ui("link.status", null, ct) as JsonObject)?["showCode"] is JsonValue v && v.TryGetValue<bool>(out var on)) shown = on;
+        }
+        catch (Exception e) when (e is Ipc.RpcException or ArgumentException) { }
+        if (shown is null)
+            throw new ArgumentException("code is not read over the Cloud Link here: the app could not check whether the person shows code to cloud viewers (Settings > Cloud Link). Nothing was read.");
+        if (shown == false) throw new ArgumentException(Link.RemoteAccess.CodeHidden);
+    }
+
+    /// <summary>
+    /// The repository a call names among a team's, the main one when it names none. A name the team does not have is
+    /// refused with the names it has.
+    /// </summary>
+    public static T RepoNamed<T>(IReadOnlyList<T> repos, string? named, Func<T, string> nameOf, string team)
+    {
+        var want = named ?? "main";
+        foreach (var r in repos)
+            if (string.Equals(nameOf(r), want, StringComparison.OrdinalIgnoreCase)) return r;
+        throw new ArgumentException($"{team} has no repository '{want}'. It has: {string.Join(", ", repos.Select(nameOf))}");
+    }
+
     // ------------------------------------------------------------------------------------------------ plumbing
 
     private async Task<TeamSummary> TeamNamedAsync(string name, CancellationToken ct)
@@ -851,9 +905,6 @@ public sealed class ConciergeReadTools(
     private static string? Optional(JsonObject args, string name) =>
         args[name] is JsonValue v && (v.TryGetValue<string>(out var s) ? s : v.ToString()) is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
 
-    private static bool Flag(JsonObject args, string name) =>
-        args[name] is JsonValue v && (v.TryGetValue<bool>(out var b) ? b : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var c) && c);
-
     private static int? Int(JsonObject args, string name) =>
         args[name] is JsonValue v ? (v.TryGetValue<int>(out var i) ? i : v.TryGetValue<string>(out var s) && int.TryParse(s, out var j) ? j : null) : null;
 
@@ -901,24 +952,7 @@ public sealed class ConciergeReadTools(
         yield return Tool("skills_list", "The skills you can load: procedures for work you do now and then (e.g. 'scripts': writing, checking, test-running and saving a team's scripts). Reads only.");
         yield return Tool("skills_get", "Loads one skill's text (see skills_list). Load 'scripts' before you write, fix, run or propose a script.",
             ("name", "string", "The skill's name, e.g. scripts.", true));
-    }
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
+        foreach (var d in ConciergeCodeTools.Definitions()) yield return d;
     }
 }
 

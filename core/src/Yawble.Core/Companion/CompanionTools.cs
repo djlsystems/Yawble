@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Concierge;
 using Yawble.Core.Goals;
 using Yawble.Core.Scripts;
+using Yawble.Core.Ipc;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Companion;
 
@@ -170,14 +172,14 @@ public static class CompanionTools
             "git_pr_open" => $"Open a pull request for branch {Text(args, "branch")} of {team} ({repo} repository) into the base branch, titled \"{Text(args, "title")}\"." +
                              (Text(args, "body") is { } body ? $"\nIts description, in full:\n{body}" : ""),
             "git_checkout_update" => $"Bring the checkout of {team}'s {repo} repository on this computer up to date with origin's base branch: a fast-forward only; uncommitted changes or commits origin lacks leave it as it is.",
-            "team_env_set" => Flag(args, "remove")
+            "team_env_set" => new RpcArgs(args).Flag("remove", fromText: true)
                 ? $"Remove environment variable {Text(args, "name")} from team {team}."
                 : $"Set environment variable {Text(args, "name")} for team {team} (the value is not shown here).",
             "doctor_fix" => $"Run the health fix {Text(args, "fix")}. If it removes or archives something, its exact list is shown for another approval first.",
             "team_create" => $"Create team {Text(args, "name")} with " + (Text(args, "manager_cli") is { } managerCli ? $"a {managerCli} Manager" : "the default Manager and members (Settings > Teams)") +
                              (Text(args, "repo_url") is { } url ? $", cloning {ConciergeReadTools.OriginForDisplay(url)}" : Text(args, "repo_path") is { } path ? $", working on the folder {path}" : "") + ".",
             "team_repo_add" => $"Give team {team} the repository {(Text(args, "repo_url") is { } u ? ConciergeReadTools.OriginForDisplay(u) : Text(args, "repo_path"))}" +
-                               (Text(args, "name") is { } n ? $" as {n}" : "") + (Flag(args, "read_only") ? " (a read-only reference)." : " (writable: every member gets a clone)."),
+                               (Text(args, "name") is { } n ? $" as {n}" : "") + (new RpcArgs(args).Flag("read_only", fromText: true) ? " (a read-only reference)." : " (writable: every member gets a clone)."),
             "team_repo_remove" => $"Take repository {Text(args, "name")} away from team {team} (its folder on this computer is kept).",
             "deliverable_close" => $"Close deliverable #{Text(args, "deliverable")} of team {team} without declaring it complete" + (Text(args, "reason") is { } r ? $": {r}" : "") + ".",
             "backup_now" => "Make a backup of the app's data now.",
@@ -200,26 +202,5 @@ public static class CompanionTools
         if (string.IsNullOrWhiteSpace(s)) return null;
         // Never clipped: a plan shows in full what will run (CompanionService refuses an argument over 8 KB).
         return s.Trim();
-    }
-
-    private static bool Flag(JsonObject args, string name) =>
-        args[name] is JsonValue v && (v.TryGetValue<bool>(out var b) ? b : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var c) && c);
-
-    private static JsonObject Tool(string name, string description, params (string Name, string Type, string Description, bool Required)[] parameters)
-    {
-        var properties = new JsonObject();
-        foreach (var p in parameters) properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
-        return new JsonObject
-        {
-            ["name"] = name,
-            ["description"] = description,
-            ["inputSchema"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = properties,
-                ["required"] = new JsonArray(parameters.Where(p => p.Required).Select(p => (JsonNode)JsonValue.Create(p.Name)!).ToArray()),
-                ["additionalProperties"] = false,
-            },
-        };
     }
 }

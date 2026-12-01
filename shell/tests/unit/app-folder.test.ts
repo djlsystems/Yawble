@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { appFolder } from '../../src/main/app-folder';
+import path from 'node:path';
+import { appFolder, userDataFolder } from '../../src/main/app-folder';
+
+describe('userDataFolder', () => {
+  it('takes the folder given with --user-data-dir', () => {
+    expect(userDataFolder('/tmp/yawble-smoke-1/userdata', 'darwin', {}, '/Users/a')).toBe(path.resolve('/tmp/yawble-smoke-1/userdata'));
+  });
+
+  it('is the app folder when no folder is given', () => {
+    expect(userDataFolder('', 'darwin', {}, '/Users/a')).toBe('/Users/a/Library/Application Support/Yawble');
+    expect(userDataFolder('  ', 'linux', {}, '/home/a')).toBe('/home/a/.local/share/yawble');
+  });
+});
 
 describe('appFolder', () => {
   it('uses local app data on Windows', () => {

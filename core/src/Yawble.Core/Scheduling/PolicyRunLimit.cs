@@ -42,7 +42,7 @@ public static class PolicyRunLimit
             try
             {
                 var n = store.GetGlobal().App.HeavyWorkAtOnce;
-                return n is >= 1 and <= Bus.BusEngine.MaxHeavyAtOnce ? n : 1;
+                return n is >= 1 and <= Bus.HeavyLease.MaxHeavyAtOnce ? n : 1;
             }
             catch (Exception)
             {

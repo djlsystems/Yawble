@@ -9,6 +9,7 @@ using Yawble.Core.Bus;
 using Yawble.Core.Connections;
 using Yawble.Core.Ipc;
 using Yawble.Core.Storage;
+using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Integrations;
 
@@ -580,38 +581,25 @@ public sealed partial class IntegrationService
                 sb.Append("- ").Append(o.Id).Append(" — ").Append(Clip(o.Summary.Length > 0 ? o.Summary : $"{o.Method} {o.Route}", 120)).Append('\n');
             if (open.Count > ApiListedActions) sb.Append($"... {open.Count - ApiListedActions} more: use action list.\n");
             if (open.Count == 0) sb.Append("(none is allowed for your team yet)\n");
-            yield return new JsonObject
-            {
-                ["name"] = ApiToolPrefix + ToolName(a.Name),
-                ["description"] = sb.ToString().TrimEnd(),
-                ["inputSchema"] = new JsonObject
-                {
-                    ["type"] = "object",
-                    ["properties"] = new JsonObject
-                    {
-                        ["action"] = new JsonObject { ["type"] = "string", ["description"] = "The action id (from the list, or see action \"list\"), or \"list\" / \"describe\"." },
-                        ["params"] = new JsonObject { ["type"] = "object", ["description"] = "The action's parameters by name, the request body as \"body\". For list: {\"filter\": \"text\"}. For describe: {\"action\": \"id\"}." },
-                        [ReasonProperty] = new JsonObject { ["type"] = "string", ["description"] = "Why you need this call, in one line (shown to the person if it asks them)." },
-                    },
-                    ["required"] = new JsonArray("action"),
-                    ["additionalProperties"] = false,
-                },
-            };
+            yield return Tool(ApiToolPrefix + ToolName(a.Name), sb.ToString().TrimEnd(),
+                ("action", "string", "The action id (from the list, or see action \"list\"), or \"list\" / \"describe\".", true),
+                ("params", "object", "The action's parameters by name, the request body as \"body\". For list: {\"filter\": \"text\"}. For describe: {\"action\": \"id\"}.", false),
+                (ReasonProperty, "string", "Why you need this call, in one line (shown to the person if it asks them).", false));
         }
     }
 
     /// <summary>An agent's call of an API tool: list and describe (always allowed, not logged), or an action decided by the rules and sent from here.</summary>
     private async Task<string> CallApiAsync(RunContext run, ApiRecord api, JsonObject args, CancellationToken ct)
     {
-        var action = args["action"] is JsonValue av && av.TryGetValue<string>(out var at) && at.Trim().Length > 0 ? at.Trim()
-            : throw new ArgumentException("give an action id (action \"list\" shows them)");
+        var a = new RpcArgs(args, ArgErrors.Tool);
+        var action = a.Text("action", message: "give an action id (action \"list\" shows them)");
         var prms = args["params"] switch
         {
             null => new JsonObject(),
             JsonObject o => (JsonObject)o.DeepClone(),
             _ => throw new ArgumentException("params is an object of parameters by name, e.g. {\"petId\": \"7\"}"),
         };
-        var reason = args[ReasonProperty] is JsonValue rv && rv.TryGetValue<string>(out var rs) && !string.IsNullOrWhiteSpace(rs) ? rs.Trim() : null;
+        var reason = a.OptText(ReasonProperty);
         var ops = ApiOps(api.Id);
         var team = ApiRulesOf(api.Id, run.Member.TeamId);
         var global = ApiRulesOf(api.Id, null);

@@ -15,8 +15,12 @@ interface Pending {
  *
  * No message is large: a file or long text in a call goes to the core in pieces first (chunkedCall.ts), so whatever
  * relays the socket can keep its messages small.
+ *
+ * `nextUrl`, when given, is asked for the address of every connection after the first (the cloud's embedded view: a
+ * view token opens one socket once, remoteViewToken.ts). Null, or a failure, means none yet: it is asked again after
+ * the same growing wait as a closed connection.
  */
-export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleApi {
+export function createRemoteApi(socketUrl: string = defaultSocketUrl(), nextUrl?: () => Promise<string | null>): YawbleApi {
   const pending = new Map<number, Pending>();
   const listeners = new Set<(event: CoreEvent) => void>();
   const queue: string[] = [];
@@ -27,8 +31,21 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleA
   let starting = true;
   const CLOSED = 'the connection to the instance closed';
 
+  let first = true;
+  const later = () => {
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 10_000);
+  };
   const connect = () => {
-    const ws = new WebSocket(socketUrl);
+    if (first || !nextUrl) {
+      first = false;
+      open(socketUrl);
+      return;
+    }
+    nextUrl().then((url) => { if (url) open(url); else later(); }, later);
+  };
+  const open = (url: string) => {
+    const ws = new WebSocket(url);
     socket = ws;
     ws.onopen = () => {
       starting = false;
@@ -60,8 +77,7 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl()): YawbleA
       for (const w of pending.values()) w.reject(new Error(why));
       pending.clear();
       for (const l of listeners) l({ event: 'remote.disconnected', data: { reason: why } });
-      setTimeout(connect, retry);
-      retry = Math.min(retry * 2, 10_000);
+      later();
     };
   };
   connect();

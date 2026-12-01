@@ -1,0 +1,241 @@
+using System.Text.Json.Nodes;
+using Yawble.Core.Bus;
+using Yawble.Core.Ipc;
+using Yawble.Core.Policy;
+using static Yawble.Core.Ui.Routes.RouteResults;
+using static Yawble.Core.Ui.Routes.MonitorRoutes;
+
+namespace Yawble.Core.Ui.Routes;
+
+/// <summary>
+/// Teams as the Teams pages and Team settings show and change them: making, pausing, archiving, resetting and deleting
+/// a team, its agents' cards, its variables, its standing approvals, its deliverable expiry and "Allow localhost
+/// (macOS)", the defaults for new teams, the role catalog and a team's hire list.
+/// </summary>
+internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberLayouts layouts, long? machineMemoryMb) : BusRoutes(engine)
+{
+    /// <summary>teams.agents' agentModel per card: the model the member's pill names and where the name comes from.</summary>
+    public Agents.MemberModels? Models { get; set; }
+
+    /// <summary>This area's routes, each with whether it reads or changes.</summary>
+    internal void Register(RouteTable routes)
+    {
+        routes.Read("teams.list", async (p, ct) => S(await bus.TeamsAsync(ct)));
+        routes.Change("teams.create", async (p, ct) => await CreateTeamAsync(p, ct));
+        // Settings > Teams: the default agents for new teams, the member-name list and its country.
+        routes.Read("teams.defaults", async (p, ct) => S(await bus.TeamDefaultsAsync(ct)));
+        routes.Change("teams.setDefaults", async (p, ct) => S(await SetTeamDefaultsAsync(p, ct)));
+        routes.Change("teams.generateNames", async (p, ct) => await GenerateNamesAsync(p, ct));
+        routes.Read("teams.agents", async (p, ct) => await AgentsAsync(p.Long("teamId"), ct));
+        // Settings > Teams > Roles: the role catalog; Team settings > Hiring: who the team's Manager may hire.
+        routes.Read("roles.list", async (p, ct) => S(await bus.RolesAsync(ct)));
+        routes.Change("roles.save", async (p, ct) => S(await bus.SaveRoleAsync(new RoleRow(p.OptStr("name") ?? "", p.OptStr("job") ?? "", p.OptStr("agent") ?? "", p.OptStr("model")),
+            p.OptStr("originalName"), ct)));
+        routes.Change("roles.remove", async (p, ct) => await Then(bus.RemoveRoleAsync(p.Str("name"), ct)));
+        routes.Read("teams.hireList", async (p, ct) => S(await bus.HireListAsync(await HireListTeamAsync(p, ct), ct)));
+        routes.Change("teams.setHireList", async (p, ct) => S(await bus.SetHireListAsync(await HireListTeamAsync(p, ct), HireRows(p["rows"]) ?? [], ct)));
+        routes.Change("teams.pause", async (p, ct) => await Then(bus.PauseTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Change("teams.resume", async (p, ct) => await Then(bus.ResumeTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Read("teams.quiet", async (p, ct) => S(await bus.TeamQuietAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Change("teams.archive", async (p, ct) => await Then(bus.ArchiveTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Change("teams.unarchive", async (p, ct) => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Change("teams.delete", async (p, ct) => await DeleteTeamAsync(p.Long("teamId"), p.Str("confirm"), ct));
+        routes.Change("teams.reset", async (p, ct) => S(await bus.ResetTeamAsync(await TeamNameOf(p.Long("teamId"), ct),
+            (p["members"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
+            new TeamResetOptions(p.Flag("dropWaiting"), p.Flag("clearHome"), p.Flag("removeClone"), p.Flag("clearDocuments")), ct)));
+        // { teamId } reads the team's deliverableExpiryDays (default 3), { teamId, days: 1-365 } sets it; both return { days }.
+        routes.ReadOrSet("teams.deliverableExpiry", "days", async (p, ct) => await DeliverableExpiryAsync(p, ct));
+        // { teamId } reads "Allow localhost (macOS)" (off by default), { teamId, on } sets it; both return { on }.
+        routes.ReadOrSet("teams.localhost", "on", async (p, ct) => await LocalhostSettingAsync(p, ct));
+        // Over the Cloud Link the names are shown and every value is TeamEnv.HiddenValue, on the read and on a save's
+        // answer; a save that sends that text back for a variable keeps the variable's stored value.
+        routes.Read("teams.env", async (p, ct) => S(EnvFor(await bus.TeamEnvAsync(await TeamNameOf(p.Long("teamId"), ct), ct))));
+        routes.Change("teams.setEnv", async (p, ct) => S(EnvFor(await bus.SetTeamEnvAsync(await TeamNameOf(p.Long("teamId"), ct), EnvEntries(p), ct, hiddenValues: ViaCloud))));
+        routes.Read("teams.approvals", async (p, ct) => S(await bus.TeamApprovalsAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Change("teams.addApproval", async (p, ct) => S(await bus.AddTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Str("text"),
+            Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
+        routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("id"), ct)));
+    }
+
+    /// <summary>teams.hireList / teams.setHireList name the team as team (its id or name) or teamId.</summary>
+    private async Task<long> HireListTeamAsync(RpcArgs p, CancellationToken ct)
+    {
+        if (p.OptLong("teamId") is { } id) return id;
+        if (p.OptLong("team") is { } byId) return byId;
+        var name = p.OptStr("team") ?? throw new RpcException("bad_params", "team is required");
+        return (await bus.TeamsAsync(ct)).FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))?.Id
+            ?? throw new RpcException("no_such_team", $"there is no team {name}");
+    }
+
+    /// <summary>Hire list rows [{role, agent, model|null}] (null when the field is absent).</summary>
+    private static List<HireListRow>? HireRows(JsonNode? rows) =>
+        rows is JsonArray a
+            ? a.Select(r => new RpcArgs(r)).Select(r => new HireListRow(r.OptStr("role") ?? "", r.OptStr("agent") ?? "", r.OptStr("model"))).ToList()
+            : null;
+
+    /// <summary>
+    /// teams.create {name, managerName?, managerCli?, members?: [{name, cli, model?, role?}], hireList?: [{role, agent, model}],
+    /// repoPath? | repoUrl?}. What is not given comes from Settings > Teams (the saved Manager, the member rows ticked "On new
+    /// teams", the default hire list); a member name that is a job word alone gets a first name from the member-name list,
+    /// or the team is refused before anything is made. A member row's role names it (when it has no name), gives its agent
+    /// (when it has none) and its standing job.
+    /// </summary>
+    private async Task<JsonNode?> CreateTeamAsync(RpcArgs p, CancellationToken ct)
+    {
+        var name = p.Str("name");
+        var members = p["members"] is JsonArray given
+            ? given.Select(n => (Name: n?["name"]?.GetValue<string>() ?? "", Cli: n?["cli"]?.GetValue<string>())).ToList()
+            : null;
+        var roles = p["members"] is JsonArray withRoles ? withRoles.Select(n => new RpcArgs(n).OptStr("role")).ToList() : null;
+        var plan = await bus.PlanNewTeamAsync(p.OptStr("managerName"), p.OptStr("managerCli"), members, ct, roles, HireRows(p["hireList"]));
+        var repoPath = p.OptStr("repoPath");
+        if (p.OptStr("repoUrl") is { Length: > 0 } url)
+        {
+            // A repository from a URL: cloned first (with the person's git), then used like a folder they picked.
+            if ((await bus.TeamsAsync(ct)).Any(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
+                throw new RpcException("exists", $"a team named {name.Trim()} already exists");
+            var repos = bus.Repos ?? throw new RpcException("unavailable", "cloning needs the app's data folder");
+            try { repoPath = await repos.CloneForTeamAsync(name.Trim(), url, ct); }
+            catch (ArgumentException e) { throw new RpcException("clone_failed", e.Message); }
+        }
+        var teamId = await bus.CreatePlannedTeamAsync(name, plan, repoPath, ct);
+        await SetNewTeamModelsAsync(teamId, plan, p, ct);
+        return new JsonObject { ["teamId"] = teamId };
+    }
+
+    /// <summary>
+    /// The models chosen in the New team dialog: managerModel, and members[i].model for the i-th member row (the plan keeps
+    /// the rows' order; a job word alone got a first name added, so the row is found by its planned name). A blank model
+    /// leaves the agent's default. Set like Member settings does (members.update), so the change log records it.
+    /// </summary>
+    private async Task SetNewTeamModelsAsync(long teamId, NewTeamPlan plan, RpcArgs p, CancellationToken ct)
+    {
+        static string Key(string n) { try { return Teams.MemberNames.IdFor(n); } catch (ArgumentException) { return n.Trim(); } }
+        var wanted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (p["members"] is JsonArray given)
+            for (var i = 0; i < given.Count && i < plan.Members.Count; i++)
+                if (new RpcArgs(given[i]).OptStr("model")?.Trim() is { Length: > 0 } model) wanted[Key(plan.Members[i].Name)] = model;
+        var managerModel = p.OptStr("managerModel")?.Trim();
+        if (wanted.Count == 0 && string.IsNullOrEmpty(managerModel)) return;
+        foreach (var row in (await bus.AllMemberRowsAsync(ct)).Where(r => r.TeamId == teamId))
+        {
+            var model = row.Role == "manager" ? managerModel : wanted.GetValueOrDefault(Key(row.Name));
+            if (!string.IsNullOrEmpty(model) && model != row.Model)
+                await bus.UpdateMemberAsync(row.Id, row.Cli, row.Instructions, model, row.Credential, ct);
+        }
+    }
+
+    /// <summary>teams.setDefaults {manager?: {name, cli}, members?: [{name, cli, onNewTeams}], memberNamesText?, country?, hireList?: [{role, agent, model}]} -> {saved, rejected}.</summary>
+    private Task<TeamDefaultsSaved> SetTeamDefaultsAsync(RpcArgs p, CancellationToken ct)
+    {
+        var manager = p.OptObj("manager") is not null
+            ? new ManagerDefault(p.Sub("manager").OptStr("name") ?? "", p.Sub("manager").OptStr("cli") ?? "")
+            : null;
+        var members = p["members"] is JsonArray rows
+            ? rows.Select(r => new MemberDefault(new RpcArgs(r).OptStr("name") ?? "", new RpcArgs(r).OptStr("cli") ?? "claude",
+                r?["onNewTeams"] is JsonValue v && v.TryGetValue<bool>(out var on) && on)).ToList()
+            : null;
+        return bus.SetTeamDefaultsAsync(manager, members, p.OptStr("memberNamesText"), p.OptStr("country"), ct, HireRows(p["hireList"]));
+    }
+
+    /// <summary>teams.generateNames {country} -> {names}: popular first names of the country from the Concierge's default agent, not saved.</summary>
+    private async Task<JsonNode?> GenerateNamesAsync(RpcArgs p, CancellationToken ct)
+    {
+        var country = Teams.MemberNameList.Country(p.Str("country")) ?? throw new RpcException("bad_country", $"'{p.Str("country")}' is not a country of the list");
+        var generate = bus.NameGenerator ?? throw new RpcException("unavailable", "generating names needs the app's agents");
+        var names = await generate(country.Code, ct);
+        return new JsonObject { ["names"] = new JsonArray(names.Select(n => (JsonNode?)n).ToArray()) };
+    }
+
+    private async Task<JsonNode?> AgentsAsync(long teamId, CancellationToken ct)
+    {
+        var cards = await bus.AgentCardsForScreenAsync(teamId, ct);
+        var everyone = await bus.AllMemberRowsForScreenAsync(ct);
+        var team = cards.FirstOrDefault()?.Member.Team;
+        // A card carries its member's open question (DecisionId): who is asking needs no second read of the questions.
+        var asking = cards.Where(c => c.DecisionId is not null).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // The global policy and the team's network allow list are the same for every card: read once, not once per card.
+        var shared = cards.Count == 0 ? null : policies.SharedOf(teamId);
+        var reports = team is null ? new Dictionary<string, Message>() : await bus.LatestReportsAsync(team, ct);
+        var list = new JsonArray();
+        foreach (var card in cards)
+        {
+            var node = S(card)!.AsObject();
+            node["attention"] = Attention(card, asking, reports);
+            node["hasClone"] = Code.CodeHost.HasClone(bus.Repos, card.Member);
+            // A script's member's tile is the script's (scripts.get), not an agent's.
+            node["kind"] = bus.ScriptMembers?.IsScriptMember(card.Member.Id) == true ? "script" : "agent";
+            if (Models is { } models) node["agentModel"] = Agents.MemberModels.Json(models.For(card.Member));
+            try
+            {
+                var effective = policies.Effective(card.Member.Id, layouts.For(card.Member, everyone), machineMemoryMb, shared!);
+                node["net"] = PolicyBanner.Net(effective.Policy);
+                node["wallTimeout"] = PolicyBanner.Duration(effective.Policy.Compute.WallTimeoutSec);
+                node["loosened"] = S(effective.Policy.Loosened);
+                node["policyProblems"] = S(effective.Violations);
+            }
+            catch (Exception e) when (e is PolicyException or ArgumentException)
+            {
+                node["policyProblems"] = new JsonArray(JsonValue.Create(e.Message));
+            }
+            list.Add(node);
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// teams.localhost: reads, or sets with "on" (true or false; anything else is refused), the team's "Allow localhost
+    /// (macOS)". A set is audited and is a full-access change (RemoteAccess: refused for a Visitor).
+    /// </summary>
+    private async Task<JsonNode> LocalhostSettingAsync(RpcArgs p, CancellationToken ct)
+    {
+        bool? on = null;
+        if (p["on"] is { } raw)
+        {
+            if (raw is not JsonValue v || !v.TryGetValue<bool>(out var b)) throw new RpcException("bad_request", "on must be true or false");
+            on = b;
+        }
+        return new JsonObject { ["on"] = await bus.TeamLocalhostAsync(await TeamNameOf(p.Long("teamId"), ct), on, ct) };
+    }
+
+    /// <summary>A team is deleted only when the person typed its name (the confirmation, checked here too).</summary>
+    private async Task<JsonNode?> DeleteTeamAsync(long teamId, string confirm, CancellationToken ct)
+    {
+        var team = await TeamNameOf(teamId, ct);
+        if (!string.Equals(confirm.Trim(), team, StringComparison.Ordinal))
+            throw new RpcException("not_confirmed", $"type the team's name, {team}, to delete it");
+        var left = await bus.DeleteTeamAsync(team, ct);
+        return new JsonObject { ["deleted"] = team, ["left"] = new JsonArray(left.Select(l => (JsonNode?)l).ToArray()) };
+    }
+
+    /// <summary>Whether the call in progress is a Cloud Link viewer's.</summary>
+    private static bool ViaCloud => Provenance.Actor.Current?.Via == Provenance.Actor.Cloud;
+
+    /// <summary>A team's variables as the caller may see them: whole in the window, names only (values hidden) over the Cloud Link.</summary>
+    private static IReadOnlyDictionary<string, string> EnvFor(IReadOnlyDictionary<string, string> env) => ViaCloud ? Teams.TeamEnv.Hidden(env) : env;
+
+    /// <summary>The env editor's rows, in order: [{name, value}].</summary>
+    private static List<KeyValuePair<string, string>> EnvEntries(RpcArgs p) =>
+        (p["entries"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(e => new KeyValuePair<string, string>((e["name"]?.GetValue<string>() ?? "").Trim(), e["value"]?.GetValue<string>() ?? ""))
+            .Where(e => e.Key.Length > 0).ToList();
+
+    /// <summary>teams.deliverableExpiry: a get-or-set like teams.push; "days" (a whole number 1-365) sets it.</summary>
+    private async Task<JsonObject> DeliverableExpiryAsync(RpcArgs p, CancellationToken ct)
+    {
+        var team = await TeamNameOf(p.Long("teamId"), ct);
+        var days = p["days"] switch
+        {
+            null => (int?)null,
+            JsonValue v when v.TryGetValue<int>(out var d) => d,
+            JsonValue v when v.TryGetValue<double>(out var x) && x == Math.Floor(x) && x is >= int.MinValue and <= int.MaxValue => (int)x,
+            _ => throw new RpcException("bad_request", "days must be a whole number of days from 1 to 365"),
+        };
+        if (days is < BusEngine.MinDeliverableExpiryDays or > BusEngine.MaxDeliverableExpiryDays)
+            throw new RpcException("bad_request", $"days must be {BusEngine.MinDeliverableExpiryDays} to {BusEngine.MaxDeliverableExpiryDays}");
+        return new JsonObject
+        {
+            ["days"] = days is { } set ? await bus.SetDeliverableExpiryDaysAsync(team, set, ct) : await bus.DeliverableExpiryDaysAsync(team, ct),
+        };
+    }
+}

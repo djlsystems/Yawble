@@ -17,7 +17,7 @@ test('window shows core version and getAvailableBackends() over IPC', async () =
   // Ubuntu 24.04's AppArmor default refuse. The app itself never disables it.
   const extra = process.env.YAWBLE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
   const app = await electron.launch({
-    args: [...extra, shellDir],
+    args: [...extra, `--user-data-dir=${path.join(path.dirname(dataDir), 'userdata')}`, shellDir],
     env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: dataDir } as Record<string, string>,
   });
   try {

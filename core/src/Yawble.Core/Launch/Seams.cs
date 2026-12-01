@@ -6,7 +6,7 @@ namespace Yawble.Core.Launch;
 
 // The seams to the credentials, gateway, bridge and transcripts (Credentials/, Gateway/, bridge/, Transcripts/). Each is small on purpose: the launcher
 // needs a port and a run token before it compiles, a verdict after the run, and a credential mode before it starts.
-// The real implementations are in GatewayWiring.cs (wired in Program.cs); the launcher tests also run with fakes
+// The real implementations are in GatewayWiring.cs (wired in LaunchWiring.cs); the launcher tests also run with fakes
 // (core/tests/.../Launch/LaunchFakes.cs).
 
 /// <summary>

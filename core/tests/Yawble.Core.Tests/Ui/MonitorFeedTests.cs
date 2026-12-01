@@ -1,5 +1,6 @@
 using Yawble.Core.Bus;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Ui;
@@ -13,7 +14,7 @@ public class MonitorFeedTests
     [Fact]
     public void AnInstructionIsAboutItsAddressee_FromItsSender()
     {
-        var row = UiRpc.MonitorRow(M("agent.instruction.payments/DeveloperPriya", """{"text":"Add a README"}""", "payments/Manager"))!;
+        var row = MonitorRoutes.MonitorRow(M("agent.instruction.payments/DeveloperPriya", """{"text":"Add a README"}""", "payments/Manager"))!;
         Assert.Equal("instruction", row["kind"]!.GetValue<string>());
         Assert.Equal("payments", row["team"]!.GetValue<string>());
         Assert.Equal("DeveloperPriya", row["member"]!.GetValue<string>());
@@ -31,7 +32,7 @@ public class MonitorFeedTests
     [InlineData(MessageTypes.DeliverableCompleted, """{"delivered":"done"}""", "done", "done")]
     public void AReportIsAboutItsSender(string type, string payload, string kind, string text)
     {
-        var row = UiRpc.MonitorRow(M(type, payload, "payments/TesterWren"))!;
+        var row = MonitorRoutes.MonitorRow(M(type, payload, "payments/TesterWren"))!;
         Assert.Equal(kind, row["kind"]!.GetValue<string>());
         Assert.Equal("TesterWren", row["member"]!.GetValue<string>());
         Assert.Equal(text, row["text"]!.GetValue<string>());
@@ -40,8 +41,8 @@ public class MonitorFeedTests
     [Fact]
     public void ThePersonIsNamedAsSuch_AndOtherMessagesAreLeftOut()
     {
-        Assert.Equal("person", UiRpc.MonitorRow(M("agent.instruction.payments/Manager", """{"text":"hi"}""", "person"))!["from"]!.GetValue<string>());
-        Assert.Null(UiRpc.MonitorRow(M("trigger.fired", "{}", "host")));
-        Assert.Null(UiRpc.MonitorRow(M(MessageTypes.Completed, "{}", "host"))); // no team to put it on
+        Assert.Equal("person", MonitorRoutes.MonitorRow(M("agent.instruction.payments/Manager", """{"text":"hi"}""", "person"))!["from"]!.GetValue<string>());
+        Assert.Null(MonitorRoutes.MonitorRow(M("trigger.fired", "{}", "host")));
+        Assert.Null(MonitorRoutes.MonitorRow(M(MessageTypes.Completed, "{}", "host"))); // no team to put it on
     }
 }
