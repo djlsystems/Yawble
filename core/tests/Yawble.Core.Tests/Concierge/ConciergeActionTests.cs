@@ -60,12 +60,14 @@ public class ConciergeActionTests : IDisposable
         public required ActionRepo Repo;
         public required ConciergeGit Git;
         public bool WithGh = true;
+        /// <summary>The team was made with No repository: the actions get an empty repository list.</summary>
+        public bool NoRepository;
 
         /// <summary>The actions for one turn: by default a new turn of conversation "c1", started by the person at this computer.</summary>
         public ConciergeActions Actions(ConciergeTurn? turn = null) => new(Bus,
             (m, p, _) => { Ui.Add((m, p)); return Task.FromResult<JsonNode?>(m == "teams.env" ? Env.DeepClone() : new JsonObject()); },
             (m, p, _) => { Board.Add((m, p)); return Task.FromResult<JsonNode?>(new JsonObject { ["label"] = "B006" }); },
-            Git, (_, _) => Task.FromResult<IReadOnlyList<ActionRepo>>([Repo]), Book,
+            Git, (_, _) => Task.FromResult<IReadOnlyList<ActionRepo>>(NoRepository ? [] : [Repo]), Book,
             WithGh ? (_, a, _) => { GhCalls.Add([.. a]); return Task.FromResult(new GitResult(0, a[1] switch { "view" => GhView, "list" => GhList, _ => "https://example.test/pr/7" }, "")); } : null,
             turn: turn ?? new ConciergeTurn("c1", byPerson: true, remote: false),
             cli: (tool, _, a, _) => { CliCalls.Add((tool, [.. a])); return Task.FromResult(CliAnswer(tool, a)); });
@@ -524,6 +526,23 @@ public class ConciergeActionTests : IDisposable
         Assert.Equal($"REFUSED: alpha/main: checkout not updated: {Work} has members/ines checked out, not main; nothing changed.",
             Call("git_checkout_update", rig.Actions(), new() { ["team"] = "alpha" }));
         Assert.Equal(2, fetched.Count); // the refused one never fetched
+    }
+
+    [Fact]
+    public async Task ATeamWithNoRepository_IsRefusedInWords_AndNothingRuns()
+    {
+        var fetched = new List<string>();
+        var rig = await MakeRigAsync(FetchlessRepos(fetched));
+        rig.NoRepository = true;
+        var old = Sha("main");
+
+        foreach (var args in new JsonObject[] { new() { ["team"] = "alpha" }, new() { ["team"] = "alpha", ["repo"] = "other" } })
+        {
+            var refused = Call("git_checkout_update", rig.Actions(), args);
+            Assert.Equal("REFUSED: alpha has no repository yet (it is made at the team's first run).", refused);
+        }
+        Assert.Empty(fetched);
+        Assert.Equal(old, Sha("main"));
     }
 
     [Fact]

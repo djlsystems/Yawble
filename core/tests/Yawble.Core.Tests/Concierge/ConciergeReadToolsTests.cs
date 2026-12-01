@@ -722,6 +722,19 @@ public class ConciergeReadToolsTests : IDisposable
         Assert.Contains("alpha has no repository yet", await Run(Tools((_, _) => Task.FromResult<IReadOnlyList<GitRepoTarget>>([])), "team_git", new() { ["team"] = "alpha" }));
     }
 
+    [Fact]
+    public async Task TeamGit_SaysInWords_WhenATeamWasMadeWithNoRepository()
+    {
+        using var f = new Teams.TeamsFixture();
+        f.Team();
+        await using var bus = new BusEngine(f.Db.OpenStore(), new UnavailableRunner(), new BusOptions { Repos = f.Repos, IdleOffer = false });
+        var tools = new ConciergeReadTools(bus, (m, _, _) => throw new Ipc.RpcException("unknown_method", m), f.Db.ConnectionString, remote: false);
+
+        var said = await Run(tools, "team_git", new() { ["team"] = "Alpha" });
+        Assert.Contains("Alpha has no repository yet (it is made at the team's first run).", said);
+        Assert.DoesNotContain("It has:", said);
+    }
+
     // ------------------------------------------------------------------------------------------------ registration
 
     [Fact]
