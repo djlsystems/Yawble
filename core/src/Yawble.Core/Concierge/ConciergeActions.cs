@@ -345,7 +345,11 @@ public sealed class ConciergeActions(
                 var prs = await PullRequestsAsync(team, repo, ct);
                 var branch = args.Text("branch", trim: false);
                 var r = await prs.OpenAsync(repo.Path, branch, repo.BaseBranch, args.Text("title", trim: false), args.OptText("body", trim: false) ?? "", ct);
-                return $"ok: opened a pull request on {RepoProviders.Label(prs.Kind)} for {branch} into {repo.BaseBranch}: {r}";
+                // The person asked for it by hand, so it opens; a repository set to never is only noted.
+                var never = bus.Repos?.NoPullRequests(team.Id, repo.Name) == true
+                    ? $" (note: {team.Name}'s {NeverLabel(repo.Name)} is set to Pull requests: never; the team merges into {repo.BaseBranch} directly)"
+                    : "";
+                return $"ok: opened a pull request on {RepoProviders.Label(prs.Kind)} for {branch} into {repo.BaseBranch}: {(never.Length == 0 ? r : r.TrimEnd() + never)}";
             }
             case "git_pr_merge":
             {
@@ -718,6 +722,10 @@ public sealed class ConciergeActions(
         var raw = args.Text("item", trim: false).Trim().TrimStart('B', 'b');
         return long.TryParse(raw, out var id) ? id : throw new ArgumentException("'item' is a backlog label such as B006");
     }
+
+    /// <summary>A repository after "team's": "main repository" for the main one, else its name.</summary>
+    private static string NeverLabel(string repo) =>
+        string.Equals(repo, TeamRepos.MainRepoName, StringComparison.OrdinalIgnoreCase) ? "main repository" : repo;
 
     private static string Label(JsonNode? item) => item?["label"]?.GetValue<string>() ?? "the item";
 

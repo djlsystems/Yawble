@@ -491,6 +491,22 @@ public class ConciergeWatchTests
         new(41, type, JsonSerializer.Serialize(payload), "alpha/Manager", correlation, 40, 1, DateTimeOffset.UtcNow);
 
     [Fact]
+    public void ARepositorySetToNever_SaysNoPr_AndWhereTheWorkLanded_NamingAnyButMain()
+    {
+        var direct = Yawble.Core.Teams.DeliverablePullRequest.Direct;
+        Assert.Equal(("done", "**djl**'s deliverable #40: no PR (set to never): only on team/djl, master not updated"), ConciergeWatcher.Describe(
+            Ended(MessageTypes.Completed, RunEndWith(Pr("main", direct, reason: "only on team/djl, master not updated"))), "djl", declaringEnd: true));
+
+        var mixed = ConciergeWatcher.Describe(Ended(MessageTypes.Completed, RunEndWith(
+            Pr("main", direct, reason: "merged into master at 1a2b3c4, origin/master has it"),
+            Pr("site", direct, reason: "merged into main at 5d6e7f8, but origin/main does not have it (not pushed)"),
+            Pr("docs", Yawble.Core.Teams.DeliverablePullRequest.Opened, url: "https://github.com/o/docs/pull/4"))), "djl", declaringEnd: true);
+        Assert.Equal(("done", "**djl**'s deliverable #40: no PR (set to never): merged into master at 1a2b3c4, origin/master has it; " +
+                              "site: no PR (set to never): merged into main at 5d6e7f8, but origin/main does not have it (not pushed); " +
+                              "docs: PR opened: https://github.com/o/docs/pull/4"), mixed);
+    }
+
+    [Fact]
     public void TheDeclaringRunsEnd_SaysThePullRequestPerRepository_NamingAnyButMain()
     {
         var opened = ConciergeWatcher.Describe(Ended(MessageTypes.Completed, RunEndWith(

@@ -415,6 +415,24 @@ public class ConciergeActionTests : IDisposable
     }
 
     [Fact]
+    public async Task APullRequestAskedForByHand_StillOpensOnARepositorySetToNever_WithANote()
+    {
+        var repos = new TeamRepos(_db.Dir, _db.ConnectionString);
+        var rig = await MakeRigAsync(repos);
+        Run(Work, "remote", "set-url", "origin", "https://github.com/acme/app.git"); // pull requests are GitHub's; gh is a fake
+        var teamId = (await rig.Bus.TeamsAsync(Ct)).Single(t => t.Name == "alpha").Id;
+
+        Assert.Equal("ok: opened a pull request on GitHub for members/ines into main: https://example.test/pr/7",
+            Call("git_pr_open", rig.Actions(), new() { ["team"] = "alpha", ["branch"] = "members/ines", ["title"] = "Add x" }));
+
+        repos.SetPullRequestMode(teamId, "main", RepoPullRequests.Never);
+        Assert.Equal("ok: opened a pull request on GitHub for members/ines into main: https://example.test/pr/7 " +
+                     "(note: alpha's main repository is set to Pull requests: never; the team merges into main directly)",
+            Call("git_pr_open", rig.Actions(), new() { ["team"] = "alpha", ["branch"] = "members/ines", ["title"] = "Add x" }));
+        Assert.Equal(2, rig.GhCalls.Count(c => c[1] == "create"));
+    }
+
+    [Fact]
     public async Task PullRequests_OpenDirectly_MergeAfterYes_NeverWithoutGh()
     {
         var rig = await MakeRigAsync();

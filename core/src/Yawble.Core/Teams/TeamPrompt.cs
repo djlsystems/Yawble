@@ -32,6 +32,8 @@ public static class TeamPrompt
             lines.Add(run.Member.Role == MemberRole.Manager
                 ? $"Your members commit on their own branches ({TeamRepos.MemberBranchPrefix(run.Member.Team)}<name>, e.g. {TeamRepos.BranchFor(run.Member.Team, "DeveloperPriya")}); the app brings each into the team's repository when their run ends. Your own branch, {c.Branch}, is the team's delivery branch: merge accepted work into it (see your role's Repositories section). The app pushes branches to the team repository's origin after each run; you never push."
                 : $"Your working directory is your own clone of the team's repository, on branch {c.Branch}. Commit your work there. There is no remote: never push.");
+            if (run.Engine.Repos is { } repos)
+                lines.AddRange(NoPullRequestLines(run.Member.Role, c, repo => repos.NoPullRequests(run.Member.TeamId, repo)));
             // Every branch of the team (teammates', the team branch) is in the team's bundle: say where, every run, so a
             // tester checking a developer's work never concludes it is unreachable.
             lines.Add($"Teammates' branches ({TeamRepos.MemberBranchPrefix(run.Member.Team)}<name>) and the team branch {TeamRepos.TeamBranchFor(run.Member.Team)} are in the team's bundle: " +
@@ -107,6 +109,23 @@ public static class TeamPrompt
         if (parts.Count == 0) return [];
         return ["The person's merged checkouts, where the person's CLIs (az, gh, git) run, are at: " + string.Join("; ", parts) +
                 ". A build or deploy run there uses exactly these commits: tag images and pin commits with them."];
+    }
+
+    /// <summary>
+    /// The Manager's line for each writable repository set to Pull requests: never (the main one, then the extras): the
+    /// team merges into the base itself, so the app opens no pull request there. None for a repository on auto or a
+    /// read-only reference, and none for a member (only the Manager merges into the base). <paramref name="never"/> says a
+    /// repository's setting by name ("main" or an extra's).
+    /// </summary>
+    public static IReadOnlyList<string> NoPullRequestLines(MemberRole role, MemberCheckout c, Func<string, bool> never)
+    {
+        var lines = new List<string>();
+        if (role != MemberRole.Manager) return lines;
+        if (never(TeamRepos.MainRepoName))
+            lines.Add(RepoPullRequests.ManagerLine(c.Branch, c.BaseBranch, RepoPullRequests.Label(TeamRepos.MainRepoName)));
+        foreach (var e in c.Extras.Where(e => e.Writable && never(e.Name)))
+            lines.Add(RepoPullRequests.ManagerLine(c.Branch, e.BaseBranch, RepoPullRequests.Label(e.Name)));
+        return lines;
     }
 
     /// <summary>The team's other repositories, one line each (none when it has only its main one).</summary>

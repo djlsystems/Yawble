@@ -9,7 +9,8 @@ namespace Yawble.Core.Teams;
 /// The pull request of a finished deliverable's team branch in one team repository, as the app left it after the run
 /// that declared the deliverable complete: <see cref="Opened"/> (the app opened it), <see cref="Existing"/> (one was
 /// already open for that head) or <see cref="None"/> with <see cref="Reason"/> (no origin, no pull requests for that
-/// host, the branch not on origin or adding nothing to the base, or the CLI's refusal).
+/// host, the branch not on origin or adding nothing to the base, or the CLI's refusal), or <see cref="Direct"/> for a
+/// repository set to never (<see cref="RepoPullRequests.Never"/>) with <see cref="Reason"/> saying where the work landed.
 /// </summary>
 /// <param name="Repo">"main" (the team's main repository) or the name of one of its other writable repositories.</param>
 /// <param name="Url">The pull request's web address, or what the CLI answered when it gave none; null for <see cref="None"/>.</param>
@@ -18,6 +19,7 @@ public sealed record DeliverablePullRequest(long Deliverable, string Repo, strin
     public const string Opened = "opened";
     public const string Existing = "existing";
     public const string None = "none";
+    public const string Direct = "direct";
 }
 
 public sealed partial class TeamRepos
@@ -63,7 +65,9 @@ public sealed partial class TeamRepos
         var results = new List<DeliverablePullRequest>();
         foreach (var (name, path, baseBranch) in repos)
         {
-            var (state, url, reason) = await PullRequestOfRepoAsync(member.TeamId, name, path, head, baseBranch, title, body, push, ct);
+            var (state, url, reason) = NoPullRequests(member.TeamId, name)
+                ? await DirectOfRepoAsync(member.TeamId, name, path, head, baseBranch, ct)
+                : await PullRequestOfRepoAsync(member.TeamId, name, path, head, baseBranch, title, body, push, ct);
             var row = new DeliverablePullRequest(deliverable, name, head, baseBranch, state, url, reason, _clock.GetUtcNow());
             Exec("INSERT OR REPLACE INTO deliverable_pull_requests (deliverable, team_id, repo, head, base, state, url, reason, at) " +
                  "VALUES ($d, $t, $r, $h, $b, $s, $u, $why, $at);",
@@ -73,6 +77,20 @@ public sealed partial class TeamRepos
             _log?.Invoke($"team {member.Team}: deliverable {deliverable}: {name}: pull request {state}{(url is null ? "" : " " + url)}{(reason is null ? "" : ": " + reason)}");
         }
         return results;
+    }
+
+    /// <summary>A repository set to never: no provider is asked; the row says where the work landed. Never throws for git.</summary>
+    private async Task<(string State, string? Url, string? Reason)> DirectOfRepoAsync(long teamId, string name, string path, string head, string baseBranch,
+        CancellationToken ct)
+    {
+        try
+        {
+            return (DeliverablePullRequest.Direct, null, await WhereWorkLandedAsync(teamId, name, path, head, baseBranch, ct));
+        }
+        catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return (DeliverablePullRequest.Direct, null, $"where the work landed could not be read: {PersonGitPush.Redact(ex.Message)}");
+        }
     }
 
     private async Task<(string State, string? Url, string? Reason)> PullRequestOfRepoAsync(long teamId, string name, string path, string head, string baseBranch,

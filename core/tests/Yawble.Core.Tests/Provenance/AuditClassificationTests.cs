@@ -176,6 +176,7 @@ public class AuditClassificationTests
         "teams.setEnv",
         "teams.setHireList",
         "teams.setRepo",
+        "teams.setRepoPullRequests",
         "teams.syncToBase",
         "teams.unarchive",
         "teams.deliverableExpiry",

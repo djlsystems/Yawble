@@ -491,6 +491,11 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         if (tool is "pr_open" or "pr_status")
         {
             var baseBranch = repoBase ?? throw new ArgumentException("your team has no repository here");
+            // A repository set to Pull requests: never gets none from an agent either: refused before anything is decided,
+            // asked or run. pr_status still reads.
+            if (tool == "pr_open" && bus.Repos?.NoPullRequests(run.Member.TeamId, repoName) == true)
+                throw new ArgumentException($"{Teams.RepoPullRequests.Label(repoName)} is set to Pull requests: never: this team merges " +
+                                            $"{Teams.TeamRepos.TeamBranchFor(run.Member.Team)} into {baseBranch} directly and pushes it, so no pull request is opened");
             // The repository's provider (the person's override, else its origin's) picks the pull request provider (
             // Teams/PullRequestProviders.cs) and so the CLI: gh, glab or az repos. Others have none from here, and nothing runs.
             var (kind, origin, name) = await PullRequestProviderOfAsync(run.Member.TeamId, repoName, repoPath, ct);
