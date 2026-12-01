@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  assetState, buildPath, checkSums, compareTags, pickRelease, pinnedKeysFrom, run, signatureValid, signSums, sumsText,
+  assetState, buildPath, checkSums, compareTags, pickRelease, pinnedKeysFrom, run, signatureValid, signSums, spawnCmd, sumsText,
 } from '../release-platform.mjs';
 
 const rel = (tagName, publishedAt, extra = {}) => ({ tagName, publishedAt, isDraft: false, isPrerelease: false, ...extra });
@@ -322,4 +322,13 @@ test('--check-setup checks the computer without a release, and builds or uploads
     assert.equal(await run(['--platform', 'mac', '--check-setup'], ready.opts), 0);
     assert.equal(ready.lines.at(-1), 'RESULT: setup ok for mac releases');
   } finally { ready.done(); }
+});
+
+test('a timed run that hits its limit takes everything it started with it (POSIX)', { skip: process.platform === 'win32' && 'process groups are POSIX' }, async () => {
+  // sh starts a background sleep (as xvfb-run starts Xvfb, or the app its core), prints its pid, and waits.
+  const r = await spawnCmd('sh', ['-c', 'sleep 30 & echo $!; wait'], { capture: 'all', timeoutMs: 1500 });
+  assert.equal(r.timedOut, true);
+  const pid = Number(r.stdout.trim().split(/\s+/)[0]);
+  assert.ok(pid > 0, r.stdout);
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }); // the background child is gone too
 });

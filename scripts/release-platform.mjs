@@ -32,7 +32,7 @@
 // at once instead of hanging the build (answer it with Always Allow once, at the Mac).
 // One run at a time per platform (a lock in ~/.config/yawble-release). Nothing prompts: gh must already be signed in.
 // The last line is "RESULT: ..." (the release watcher shows it). Exit 0: uploaded, or nothing to do. Else it failed.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -181,7 +181,7 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     return r.stdout ?? '';
   };
 
-  if (o.checkSetup) return checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh });
+  if (o.checkSetup) return await checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh });
 
   // 1-2. Which release, and what it already has.
   let target;
@@ -207,7 +207,7 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
   else linuxKey = readLinuxKey(config);
 
   // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
-  if (o.platform === 'mac') checkCodesign(cmd, childEnv);
+  if (o.platform === 'mac') await checkCodesign(cmd, childEnv);
 
   // One run at a time per platform.
   mkdirSync(config, { recursive: true });
@@ -257,7 +257,7 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     if (problems.length) throw new Error(`${p.sums} does not match the files: ${problems.join('; ')}`);
 
     // 5. The built app starts as a person would get it, and does not act as Node.
-    smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log });
+    await smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log });
 
     // 6. Upload, once more only if nothing of this platform arrived meanwhile, and check what the release lists.
     const now = assetState(o.platform, target.version, assetsOf().map((a) => a.name));
@@ -298,58 +298,58 @@ function readLinuxKey(config) {
 }
 
 /** Signs a scratch file with the Developer ID identity within a minute; a keychain prompt or no identity throws. */
-function checkCodesign(cmd, env) {
+async function checkCodesign(cmd, env) {
   const scratch = path.join(os.tmpdir(), `yawble-sign-check-${process.pid}`);
   writeFileSync(scratch, '#!/bin/sh\nexit 0\n');
   try {
-    const r = cmd('codesign', ['--force', '--sign', 'Developer ID Application', '--timestamp=none', scratch], { env, capture: true, timeoutMs: 60_000 });
+    const r = await cmd('codesign', ['--force', '--sign', 'Developer ID Application', '--timestamp=none', scratch], { env, capture: true, timeoutMs: 60_000 });
     if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac, run this once and answer Always Allow');
     if (r.status !== 0) throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-300)}`);
   } finally { rmSync(scratch, { force: true }); }
 }
 
 /** --check-setup: every check of this computer's setup, each line ok or the problem; nothing is built or uploaded. */
-function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh }) {
+async function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh }) {
   const problems = [];
-  const check = (what, fn) => {
-    try { const said = fn(); log(`ok    ${what}${said ? `: ${said}` : ''}`); }
+  const check = async (what, fn) => {
+    try { const said = await fn(); log(`ok    ${what}${said ? `: ${said}` : ''}`); }
     catch (e) { problems.push(what); log(`FAIL  ${what}: ${e.message}`); }
   };
-  const version = (program, args = ['--version']) => {
-    const r = cmd(program, args, { env: childEnv, capture: true, timeoutMs: 60_000 });
+  const version = async (program, args = ['--version']) => {
+    const r = await cmd(program, args, { env: childEnv, capture: true, timeoutMs: 60_000 });
     if (r.status !== 0) throw new Error(`${program} not found or failed (exit ${r.status}) on PATH ${childEnv.PATH}`);
     return (r.stdout ?? '').trim().split('\n')[0];
   };
-  check('gh signed in', () => { gh(['auth', 'status']); return 'yes'; });
-  check(`gh can read ${Repo}'s releases`, () => `newest ${pickRelease(JSON.parse(gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt'])))?.tag ?? 'none'}`);
-  check('git', () => version('git'));
-  check('Node.js 22 or later', () => {
-    const v = version('node');
+  await check('gh signed in', () => { gh(['auth', 'status']); return 'yes'; });
+  await check(`gh can read ${Repo}'s releases`, () => `newest ${pickRelease(JSON.parse(gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt'])))?.tag ?? 'none'}`);
+  await check('git', () => version('git'));
+  await check('Node.js 22 or later', async () => {
+    const v = await version('node');
     if (Number(/^v(\d+)/.exec(v)?.[1] ?? 0) < 22) throw new Error(`${v} is older than 22`);
     return v;
   });
-  check('npm', () => version('npm'));
-  check('.NET SDK', () => version('dotnet'));
+  await check('npm', () => version('npm'));
+  await check('.NET SDK', () => version('dotnet'));
   if (o.platform === 'mac') {
-    check('notary.json', () => { const n = readNotary(config); return n.key ? `API key ${n.keyId}` : `keychain profile ${n.profile}`; });
-    check('notarytool signs in', () => {
+    await check('notary.json', () => { const n = readNotary(config); return n.key ? `API key ${n.keyId}` : `keychain profile ${n.profile}`; });
+    await check('notarytool signs in', async () => {
       const n = readNotary(config);
       const signIn = n.key ? ['--key', n.key, '--key-id', n.keyId, '--issuer', n.issuer] : ['--keychain-profile', n.profile];
-      const r = cmd('xcrun', ['notarytool', 'history', ...signIn, '--output-format', 'json'], { env: childEnv, capture: true, timeoutMs: 120_000 });
+      const r = await cmd('xcrun', ['notarytool', 'history', ...signIn, '--output-format', 'json'], { env: childEnv, capture: true, timeoutMs: 120_000 });
       if (r.status !== 0) throw new Error(`notarytool history failed (exit ${r.status}${r.timedOut ? ', timed out' : ''})`);
       return 'yes';
     });
-    check('codesign uses the Developer ID key without a prompt', () => { checkCodesign(cmd, childEnv); return 'yes'; });
+    await check('codesign uses the Developer ID key without a prompt', async () => { await checkCodesign(cmd, childEnv); return 'yes'; });
   } else {
-    check('the Linux release key signs, verified with the key the app pins', () => {
+    await check('the Linux release key signs, verified with the key the app pins', () => {
       const pem = readLinuxKey(config);
       const bytes = Buffer.from(`check ${new Date().toISOString()}\n`);
       const cs = fileURLToPath(new URL('../core/src/Yawble.Core/Updates/ReleaseSignature.cs', import.meta.url));
       if (!signatureValid(bytes, signSums(bytes, pem), pinnedKeysFrom(readFileSync(cs, 'utf8')))) throw new Error('its signature does not verify with the pinned key');
       return 'yes';
     });
-    check('a display for the smoke check (xvfb-run)', () => {
-      if (cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 }).status === 0) return 'xvfb-run';
+    await check('a display for the smoke check (xvfb-run)', async () => {
+      if ((await cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 })).status === 0) return 'xvfb-run';
       if (childEnv.DISPLAY || childEnv.WAYLAND_DISPLAY) return 'a display, but a host task gets none: install xvfb-run';
       throw new Error('no xvfb-run: sudo dnf install xorg-x11-server-Xvfb');
     });
@@ -361,7 +361,7 @@ function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh }) {
  * The built app, started: Linux from the tarball unpacked into a temp folder, macOS the signed Yawble.app. Throws (so
  * nothing is uploaded) when a check fails or cannot run.
  */
-function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log }) {
+async function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log }) {
   let exe;
   let unpacked = null;
   if (o.platform === 'linux') {
@@ -380,14 +380,14 @@ function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log
     // else a display the environment names, else the checks cannot run and nothing is uploaded.
     let wrap = [];
     if (platform === 'linux') {
-      if (cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 }).status === 0) wrap = ['xvfb-run', '-a'];
+      if ((await cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 })).status === 0) wrap = ['xvfb-run', '-a'];
       else if (!childEnv.DISPLAY && !childEnv.WAYLAND_DISPLAY) {
         throw new Error('no display for the smoke check (install xvfb-run: sudo dnf install xorg-x11-server-Xvfb): nothing uploaded');
       }
     }
     const runIt = (program, args, opts) => (wrap.length ? cmd(wrap[0], [...wrap.slice(1), program, ...args], opts) : cmd(program, args, opts));
     log(`> smoke check: ${exe}`);
-    const smoke = runIt('node', [path.join(dir, 'packaging', 'smoke-installed.mjs'), exe], { cwd: dir, env: childEnv, timeoutMs: 300_000 });
+    const smoke = await runIt('node', [path.join(dir, 'packaging', 'smoke-installed.mjs'), exe], { cwd: dir, env: childEnv, timeoutMs: 300_000 });
     if (smoke.status !== 0) throw new Error(`the smoke check failed${smoke.timedOut ? ' (timed out)' : ''} (exit ${smoke.status}): the built app did not show its window with the bundled core`);
     // ELECTRON_RUN_AS_NODE=1 must not turn the app into Node (its RunAsNode fuse is off): it starts the app (or exits)
     // instead of running the script, so the marker never prints. It is stopped after 20 seconds either way.
@@ -397,7 +397,7 @@ function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log
     mkdirSync(path.join(scratch, 'data'), { recursive: true });
     let asNode;
     try {
-      asNode = runIt(exe, [`--user-data-dir=${path.join(scratch, 'userdata')}`, '-e', `process.stdout.write('${marker}')`], {
+      asNode = await runIt(exe, [`--user-data-dir=${path.join(scratch, 'userdata')}`, '-e', `process.stdout.write('${marker}')`], {
         env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1', YAWBLE_DATA_DIR: path.join(scratch, 'data') }, capture: 'all', timeoutMs: 20_000,
       });
     } finally { rmSync(scratch, { recursive: true, force: true }); }
@@ -414,15 +414,41 @@ function result(log, code, text) {
   return code;
 }
 
-function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
-  const r = spawnSync(program, args, {
-    cwd, env, encoding: 'utf8', stdio: capture === 'all' ? ['ignore', 'pipe', 'pipe'] : capture ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'],
-    ...(timeoutMs ? { timeout: timeoutMs, killSignal: 'SIGKILL' } : {}),
+/**
+ * Runs a program. Without a time limit: synchronously, and its result. With one (`timeoutMs`): a promise. The program
+ * then starts in a process group of its own (POSIX), and at the limit the WHOLE group is killed, so nothing it started
+ * survives it: xvfb-run's Xvfb, an app's helpers and its core. Before the promise settles the group is gone, so the
+ * caller may delete what they were using.
+ */
+export function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
+  const stdio = capture === 'all' ? ['ignore', 'pipe', 'pipe'] : capture ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'];
+  if (!timeoutMs) {
+    const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', stdio });
+    if (r.error) return { status: 127, stdout: String(r.error.message) };
+    const stdout = capture === 'all' ? `${r.stdout ?? ''}${r.stderr ?? ''}` : r.stdout ?? '';
+    return { status: r.status ?? 1, stdout };
+  }
+  return new Promise((resolve) => {
+    const posix = process.platform !== 'win32';
+    let child;
+    try { child = spawn(program, args, { cwd, env, stdio, detached: posix }); }
+    catch (e) { resolve({ status: 127, stdout: String(e.message) }); return; }
+    let out = '';
+    child.stdout?.setEncoding('utf8').on('data', (d) => { out += d; });
+    child.stderr?.setEncoding('utf8').on('data', (d) => { out += d; });
+    let timedOut = false;
+    const killGroup = () => {
+      try { if (posix) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* already gone */ }
+    };
+    const timer = setTimeout(() => { timedOut = true; killGroup(); }, timeoutMs);
+    child.on('error', (e) => { clearTimeout(timer); resolve({ status: 127, stdout: String(e.message) }); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      // The group leader can end before what it started (a launcher that hands off): whatever is left goes too.
+      killGroup();
+      resolve({ status: timedOut ? 124 : code ?? 1, stdout: out, timedOut });
+    });
   });
-  const timedOut = r.error?.code === 'ETIMEDOUT';
-  if (r.error && !timedOut) return { status: 127, stdout: String(r.error.message) };
-  const stdout = capture === 'all' ? `${r.stdout ?? ''}${r.stderr ?? ''}` : r.stdout ?? '';
-  return { status: timedOut ? 124 : r.status ?? 1, stdout, timedOut };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
