@@ -580,6 +580,11 @@ backlog.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
+  - An item can hold up to 10 attached files of any kind (a pasted screenshot too), each at most 10 MB. They are kept in
+    the app's data folder under backlog/<label>/ under safe names (`name-2.ext` when the name
+    is taken), and go when the item is deleted; archiving and restoring keep them. A dispatch copies them to the team's
+    documents, attachments/<label>/ (replacing what was there), and the Manager's dispatch text and its `backlog` show
+    end with their full paths. An item with no files reads as before.
   - An opened item lists each team it went to on one line: **Open team**, **Its board**, and **deliverable #N** (that
     team's latest deliverable for the item), which opens the Deliverables page with that deliverable selected.
 - **Deliverables**: every team's deliverables in one table, in the sidebar directly below Backlog (its badge counts the

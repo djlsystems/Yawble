@@ -489,7 +489,7 @@ public sealed class CoreServices : IAsyncDisposable
     private void MakeBoard()
     {
         Board = new Yawble.Core.Board.BoardService(new Yawble.Core.Board.BoardStore(_database), Bus,
-            line => _log($"board: {line}"));
+            line => _log($"board: {line}")) { DataDir = _dataDir };
         BindBoardToBus();
         // deliverable_digest reads the runs' transcripts.
         var digestTranscripts = new Yawble.Core.Transcripts.TranscriptStore(_dataDir, _database);
