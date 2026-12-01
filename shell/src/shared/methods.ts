@@ -104,6 +104,10 @@ export const CORE_METHODS = {
   'concierge.rename': m<Loose, any>(),
   'concierge.send': m<Loose, { id: string }>(),
   'concierge.setDefaults': m<Loose, any>(),
+  // Settings > Concierge > Notes: the kept versions, one version's text, Restore (a new version by the person).
+  'concierge.notesVersions': m<void, { versions: import('./api').ConciergeNotesVersion[]; current: number }>(),
+  'concierge.notesVersion': m<{ version: number }, { version: number; text: string }>(),
+  'concierge.notesRestore': m<{ version: number }, { version: number; restored: number }>(),
   'concierge.setTeam': m<Loose, any>(),
   'concierge.setWatch': m<Loose, ConciergeWatch>(),
   'concierge.stop': m<Loose, any>(),

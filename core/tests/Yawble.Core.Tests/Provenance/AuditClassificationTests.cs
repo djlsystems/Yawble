@@ -52,7 +52,7 @@ public class AuditClassificationTests
         "concierge.delete",
         "concierge.rename",
         "concierge.send",
-        "concierge.setDefaults",
+        "concierge.setDefaults", "concierge.notesRestore",
         "concierge.setTeam",
         "concierge.setWatch",
         "concierge.stop",

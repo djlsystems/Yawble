@@ -916,6 +916,19 @@ export interface Skill {
 export const TEAM_RETROS = 'team_retros';
 /** The Concierge's lessons, the global skill its own retrospectives keep (concierge_retros_write). */
 export const CONCIERGE_RETROS = 'concierge_retros';
+/** Settings > Concierge (concierge.defaults / setDefaults): the default agent, the notes limit and its choices, and the notes now. */
+export interface ConciergeDefaults {
+  defaultAgent: string | null;
+  /** Older cores: absent (no Notes block). */
+  notesLimit?: number;
+  notesLimits?: number[];
+  notes?: { chars: number; version: number; updatedAt: string | null };
+}
+/** A kept write of the Concierge's notes: by the Concierge, or a restore by the person. */
+export interface ConciergeNotesVersion { version: number; writer: 'concierge' | 'person' | string; at: string; chars: number }
+export const CONCIERGE_NOTES_VERSIONS = 'concierge.notesVersions';
+export const CONCIERGE_NOTES_VERSION = 'concierge.notesVersion';
+export const CONCIERGE_NOTES_RESTORE = 'concierge.notesRestore';
 /** Settings > Concierge's "Lessons: n, last updated ..." line ({} → TeamLessons; deliverable is always null). */
 export const SKILLS_CONCIERGE_LESSONS = 'skills.conciergeLessons';
 /** The writer of a version the Concierge wrote in a retrospective. */

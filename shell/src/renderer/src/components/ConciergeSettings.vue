@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { TeamLessons, YawbleApi } from '../../../shared/api';
+import type { ConciergeDefaults, TeamLessons, YawbleApi } from '../../../shared/api';
 import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../../../shared/api';
 import { openSkill } from '../skillLink';
 import { errorText, resolveApi } from '../api';
@@ -8,6 +8,7 @@ import { useAgentOptions } from '../agentOptions';
 import { savedConciergeAgent } from '../conciergeDefault';
 import { readOnly } from '../remoteAccess';
 import LoadingNote from './LoadingNote.vue';
+import ConciergeNotesSettings from './ConciergeNotesSettings.vue';
 
 // Settings > Concierge: the agent new Concierge conversations start on. Saved as soon as it is picked; existing
 // conversations keep their own agent. And the Concierge's lessons (its concierge_retros skill, kept by its own
@@ -18,6 +19,8 @@ const agentOptions = useAgentOptions(api);
 
 const loaded = ref(false);
 const value = ref<string | null>(null);
+/** concierge.defaults as read: the notes limit and size (an older core sends no notesLimit: no Notes block). */
+const defaults = ref<ConciergeDefaults | null>(null);
 const error = ref<string | null>(null);
 const saving = ref(false);
 const saved = ref(false);
@@ -33,6 +36,7 @@ function lessonsText(l: TeamLessons): string {
 onMounted(async () => {
   try {
     const d = await api.call('concierge.defaults');
+    defaults.value = d;
     value.value = d.defaultAgent ?? null;
     savedConciergeAgent.value = value.value;
     loaded.value = true;
@@ -79,6 +83,7 @@ function onChange(e: Event) {
       </select>
       <span v-if="saved" class="muted small" data-test="concierge-defaults-saved">Saved</span>
     </label>
+    <ConciergeNotesSettings v-if="defaults?.notesLimit" :api="api" :defaults="defaults" @changed="(d) => (defaults = d)" />
     <div v-if="lessons" class="lessons" data-test="concierge-lessons">
       <h3>Lessons</h3>
       <p class="small"><span data-test="concierge-lessons-line">{{ lessonsText(lessons) }}</span>

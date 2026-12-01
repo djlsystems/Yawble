@@ -173,6 +173,14 @@ chat ("keep this as a lesson: ...") and it keeps it at once. It can read a team'
 them. What the app could not do is not kept as a lesson: the Concierge says so in its answer, as something for the
 backlog.
 
+The Concierge also keeps **notes** across conversations: where work stands on each team, what it dispatched, and your
+preferences. Every turn gets the whole notes in its prompt, up to their limit: 32,000 characters by default, and 16,000,
+64,000 or 100,000 in **Settings > Concierge > Notes**, which also says how full they are. Each write replaces the whole
+text, so the app refuses one that was not made from the notes as they are now (it reads them again and merges), and one
+that drops much of them unless the Concierge says it is compacting them. Near the limit it compacts them: finished
+work folded into a line each, run-by-run history dropped, every preference and open item kept. Every write is kept (the
+newest 50): **Earlier versions** in Settings > Concierge shows each one, and **Restore** brings one back.
+
 ## Agent CLIs
 
 - Yawble is agent-agnostic. Supported: **Claude Code**, **Grok (xAI)**, **Codex (OpenAI)**, **GitHub Copilot**,
