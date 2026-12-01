@@ -27,7 +27,7 @@ test('real hello team: a new team, its Manager hires and runs a build-and-test t
   const shots = path.join(root, 'screenshots');
   mkdirSync(shots, { recursive: true });
   const shellDir = path.resolve(__dirname, '..', '..');
-  const app = await electron.launch({ args: [shellDir], env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: path.join(root, 'data') } as Record<string, string> });
+  const app = await electron.launch({ args: [`--user-data-dir=${path.join(root, 'userdata')}`, shellDir], env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: path.join(root, 'data') } as Record<string, string> });
   try {
     const main = await app.firstWindow();
     await main.setViewportSize({ width: 1300, height: 860 });

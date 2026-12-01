@@ -20,7 +20,7 @@ test('real demo: a Claude Manager splits a task between a Claude member and a Gr
   mkdirSync(shots, { recursive: true });
   const shellDir = path.resolve(__dirname, '..', '..');
   const app = await electron.launch({
-    args: [shellDir],
+    args: [`--user-data-dir=${path.join(root, 'userdata')}`, shellDir],
     env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: path.join(root, 'data') } as Record<string, string>,
   });
   let n = 0;
