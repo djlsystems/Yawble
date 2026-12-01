@@ -2,6 +2,12 @@
 // One platform's part of a desktop release, unattended: the macOS or the Linux files of the newest Yawble release.
 //
 //   node scripts/release-platform.mjs --platform mac|linux [--tag v<yyyy.mm.dd.N>] [--dry-run] [--build-dir <folder>]
+//   node scripts/release-platform.mjs --platform mac|linux --check-setup
+//
+// --check-setup checks this computer is ready, without a release and without building or uploading anything: gh signed
+// in, git, npm and dotnet found, Node 22 or later; macOS: notary.json, notarytool signs in with it, and codesign signs a
+// scratch file with the Developer ID key without a keychain prompt (run it once while someone is at the Mac, to answer
+// Always Allow); Linux: the release key signs and its signature verifies with the key the app pins, and xvfb-run is there.
 //
 // scripts/release.ps1 (Windows) publishes the release with the Windows installer. Each other computer runs this, from a
 // Yawble team's host task (the "MacOS Deploy" and "Linux Deploy" teams' release watcher script runs it when the newest
@@ -142,13 +148,14 @@ export function buildPath(givenPath, home, platform, nodeDir, delimiter = path.d
 }
 
 function parseArgs(argv) {
-  const o = { platform: null, tag: null, dryRun: false, buildDir: null };
+  const o = { platform: null, tag: null, dryRun: false, buildDir: null, checkSetup: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--platform') o.platform = argv[++i];
     else if (a === '--tag') o.tag = argv[++i];
     else if (a === '--dry-run') o.dryRun = true;
     else if (a === '--build-dir') o.buildDir = argv[++i];
+    else if (a === '--check-setup') o.checkSetup = true;
     else throw new Error(`unknown argument ${a}`);
   }
   if (!Platforms[o.platform]) throw new Error('--platform mac or --platform linux');
@@ -174,6 +181,8 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     return r.stdout ?? '';
   };
 
+  if (o.checkSetup) return checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh });
+
   // 1-2. Which release, and what it already has.
   let target;
   if (o.tag) target = { tag: o.tag, version: o.tag.slice(1) };
@@ -194,29 +203,11 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
   // Settings this platform needs, checked before the long build.
   const buildEnv = { ...childEnv };
   let linuxKey = null;
-  if (o.platform === 'mac') {
-    const file = path.join(config, 'notary.json');
-    if (!existsSync(file)) throw new Error(`no ${file}: put the App Store Connect API key there ({ "key": "<.p8 path>", "keyId": "...", "issuer": "..." })`);
-    const n = JSON.parse(readFileSync(file, 'utf8'));
-    if (n.key) Object.assign(buildEnv, { YAWBLE_NOTARY_KEY: n.key, YAWBLE_NOTARY_KEY_ID: n.keyId ?? '', YAWBLE_NOTARY_ISSUER: n.issuer ?? '' });
-    else if (n.profile) buildEnv.YAWBLE_NOTARY_PROFILE = n.profile;
-    else throw new Error(`${file} names neither an API key nor a profile`);
-  } else {
-    const file = path.join(config, 'linux-signing.pem');
-    if (!existsSync(file)) throw new Error(`no ${file}: the Linux release key signs SHA256SUMS-linux`);
-    linuxKey = readFileSync(file, 'utf8');
-  }
+  if (o.platform === 'mac') Object.assign(buildEnv, notaryEnv(readNotary(config)));
+  else linuxKey = readLinuxKey(config);
 
   // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
-  if (o.platform === 'mac') {
-    const scratch = path.join(os.tmpdir(), `yawble-sign-check-${process.pid}`);
-    writeFileSync(scratch, '#!/bin/sh\nexit 0\n');
-    try {
-      const r = cmd('codesign', ['--force', '--sign', 'Developer ID Application', '--timestamp=none', scratch], { env: childEnv, capture: true, timeoutMs: 60_000 });
-      if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac, run this once and answer Always Allow');
-      if (r.status !== 0) throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-300)}`);
-    } finally { rmSync(scratch, { force: true }); }
-  }
+  if (o.platform === 'mac') checkCodesign(cmd, childEnv);
 
   // One run at a time per platform.
   mkdirSync(config, { recursive: true });
@@ -279,6 +270,91 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
   } finally {
     rmSync(lock, { force: true });
   }
+}
+
+/** notary.json: { key, keyId, issuer } (an App Store Connect API key) or { profile } (a notarytool keychain profile). */
+function readNotary(config) {
+  const file = path.join(config, 'notary.json');
+  if (!existsSync(file)) throw new Error(`no ${file}: put the App Store Connect API key there ({ "key": "<.p8 path>", "keyId": "...", "issuer": "..." })`);
+  const n = JSON.parse(readFileSync(file, 'utf8'));
+  if (n.key) {
+    if (!n.keyId || !n.issuer) throw new Error(`${file}: an API key needs keyId and issuer too`);
+    if (!existsSync(n.key)) throw new Error(`${file}: no key file at ${n.key}`);
+    return n;
+  }
+  if (n.profile) return n;
+  throw new Error(`${file} names neither an API key nor a profile`);
+}
+
+/** The environment build.mjs reads the notarization sign-in from. */
+function notaryEnv(n) {
+  return n.key ? { YAWBLE_NOTARY_KEY: n.key, YAWBLE_NOTARY_KEY_ID: n.keyId, YAWBLE_NOTARY_ISSUER: n.issuer } : { YAWBLE_NOTARY_PROFILE: n.profile };
+}
+
+function readLinuxKey(config) {
+  const file = path.join(config, 'linux-signing.pem');
+  if (!existsSync(file)) throw new Error(`no ${file}: the Linux release key signs SHA256SUMS-linux`);
+  return readFileSync(file, 'utf8');
+}
+
+/** Signs a scratch file with the Developer ID identity within a minute; a keychain prompt or no identity throws. */
+function checkCodesign(cmd, env) {
+  const scratch = path.join(os.tmpdir(), `yawble-sign-check-${process.pid}`);
+  writeFileSync(scratch, '#!/bin/sh\nexit 0\n');
+  try {
+    const r = cmd('codesign', ['--force', '--sign', 'Developer ID Application', '--timestamp=none', scratch], { env, capture: true, timeoutMs: 60_000 });
+    if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac, run this once and answer Always Allow');
+    if (r.status !== 0) throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-300)}`);
+  } finally { rmSync(scratch, { force: true }); }
+}
+
+/** --check-setup: every check of this computer's setup, each line ok or the problem; nothing is built or uploaded. */
+function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh }) {
+  const problems = [];
+  const check = (what, fn) => {
+    try { const said = fn(); log(`ok    ${what}${said ? `: ${said}` : ''}`); }
+    catch (e) { problems.push(what); log(`FAIL  ${what}: ${e.message}`); }
+  };
+  const version = (program, args = ['--version']) => {
+    const r = cmd(program, args, { env: childEnv, capture: true, timeoutMs: 60_000 });
+    if (r.status !== 0) throw new Error(`${program} not found or failed (exit ${r.status}) on PATH ${childEnv.PATH}`);
+    return (r.stdout ?? '').trim().split('\n')[0];
+  };
+  check('gh signed in', () => { gh(['auth', 'status']); return 'yes'; });
+  check(`gh can read ${Repo}'s releases`, () => `newest ${pickRelease(JSON.parse(gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt'])))?.tag ?? 'none'}`);
+  check('git', () => version('git'));
+  check('Node.js 22 or later', () => {
+    const v = version('node');
+    if (Number(/^v(\d+)/.exec(v)?.[1] ?? 0) < 22) throw new Error(`${v} is older than 22`);
+    return v;
+  });
+  check('npm', () => version('npm'));
+  check('.NET SDK', () => version('dotnet'));
+  if (o.platform === 'mac') {
+    check('notary.json', () => { const n = readNotary(config); return n.key ? `API key ${n.keyId}` : `keychain profile ${n.profile}`; });
+    check('notarytool signs in', () => {
+      const n = readNotary(config);
+      const signIn = n.key ? ['--key', n.key, '--key-id', n.keyId, '--issuer', n.issuer] : ['--keychain-profile', n.profile];
+      const r = cmd('xcrun', ['notarytool', 'history', ...signIn, '--output-format', 'json'], { env: childEnv, capture: true, timeoutMs: 120_000 });
+      if (r.status !== 0) throw new Error(`notarytool history failed (exit ${r.status}${r.timedOut ? ', timed out' : ''})`);
+      return 'yes';
+    });
+    check('codesign uses the Developer ID key without a prompt', () => { checkCodesign(cmd, childEnv); return 'yes'; });
+  } else {
+    check('the Linux release key signs, verified with the key the app pins', () => {
+      const pem = readLinuxKey(config);
+      const bytes = Buffer.from(`check ${new Date().toISOString()}\n`);
+      const cs = fileURLToPath(new URL('../core/src/Yawble.Core/Updates/ReleaseSignature.cs', import.meta.url));
+      if (!signatureValid(bytes, signSums(bytes, pem), pinnedKeysFrom(readFileSync(cs, 'utf8')))) throw new Error('its signature does not verify with the pinned key');
+      return 'yes';
+    });
+    check('a display for the smoke check (xvfb-run)', () => {
+      if (cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 }).status === 0) return 'xvfb-run';
+      if (childEnv.DISPLAY || childEnv.WAYLAND_DISPLAY) return 'a display, but a host task gets none: install xvfb-run';
+      throw new Error('no xvfb-run: sudo dnf install xorg-x11-server-Xvfb');
+    });
+  }
+  return result(log, problems.length ? 7 : 0, problems.length ? `setup has ${problems.length} problem(s): ${problems.join('; ')}` : `setup ok for ${o.platform} releases`);
 }
 
 /**

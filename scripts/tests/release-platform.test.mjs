@@ -73,7 +73,7 @@ test('the pinned keys are read from ReleaseSignature.cs', () => {
 
 /** A fake world: a release with files, and fake gh / git / npm / node (build.mjs) that act on temp folders. */
 function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.12.01.2-x64.exe'], onMain = true, buildMakes = null,
-  smokeOk = true, xvfb = true, asNode = 'app', codesign = 'ok' } = {}) {
+  smokeOk = true, xvfb = true, asNode = 'app', codesign = 'ok', nodeVersion = 'v22.22.0' } = {}) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'rp-home-'));
   const config = path.join(home, '.config', 'yawble-release');
   mkdirSync(config, { recursive: true });
@@ -88,6 +88,8 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
       if (args[0] === '--help') return { status: xvfb ? 0 : 127, stdout: '' };
       return cmd(args[1], args.slice(2), opts); // -a, then the program under the virtual display
     }
+    if (args[0] === '--version') return { status: 0, stdout: program === 'node' ? nodeVersion : `${program} 1.0` };
+    if (program === 'xcrun') return { status: 0, stdout: '{"history":[]}' };
     if (program === 'codesign') return codesign === 'hang' ? { status: 124, stdout: '', timedOut: true } : { status: codesign === 'ok' ? 0 : 1, stdout: 'no identity found' };
     if (program === 'tar') {
       const into = args[args.indexOf('-C') + 1];
@@ -103,6 +105,7 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
     }
     if (program === 'node' && args[0]?.endsWith('smoke-installed.mjs')) return { status: smokeOk ? 0 : 1, stdout: '' };
     if (program === 'gh') {
+      if (args[0] === 'auth') return { status: 0, stdout: 'Logged in' };
       if (args[1] === 'list') return { status: 0, stdout: JSON.stringify([rel(`v${v}`, '2026-12-01T04:29:41Z'), rel('v2026.12.01.1', '2026-12-01T00:36:12Z')]) };
       if (args[1] === 'view') return { status: 0, stdout: JSON.stringify({ assets: state.assets }) };
       if (args[1] === 'upload') {
@@ -286,4 +289,37 @@ test('macOS: a Developer ID key that waits on a keychain prompt fails at once, b
     await assert.rejects(run(['--platform', 'mac'], w.opts), /keychain is asking to use the Developer ID key/);
     assert.ok(!w.state.calls.some((c) => c.startsWith('node ') || c.startsWith('git ')));
   } finally { w.done(); }
+});
+
+test('--check-setup checks the computer without a release, and builds or uploads nothing', async () => {
+  const linux = world();
+  try {
+    assert.equal(await run(['--platform', 'linux', '--check-setup'], linux.opts), 7); // no key yet
+    assert.ok(linux.lines.some((l) => l.startsWith('FAIL  the Linux release key signs')));
+    assert.ok(linux.lines.some((l) => l === 'ok    a display for the smoke check (xvfb-run): xvfb-run'));
+    assert.ok(!linux.state.calls.some((c) => c.startsWith('git clone') || c.startsWith('gh release upload') || c.includes('build.mjs')));
+  } finally { linux.done(); }
+
+  const mac = world({ platform: 'mac', codesign: 'hang', nodeVersion: 'v20.11.0' });
+  try {
+    const p8 = path.join(mac.config, 'AuthKey_TEST.p8');
+    writeFileSync(p8, 'fake key');
+    writeFileSync(path.join(mac.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
+    assert.equal(await run(['--platform', 'mac', '--check-setup'], mac.opts), 7);
+    assert.ok(mac.lines.includes('ok    notary.json: API key KEYID'));
+    assert.ok(mac.lines.includes('ok    notarytool signs in: yes'));
+    assert.ok(mac.lines.some((l) => l.startsWith('FAIL  codesign uses the Developer ID key without a prompt: codesign waited over a minute')));
+    assert.ok(mac.lines.some((l) => l.startsWith('FAIL  Node.js 22 or later: v20.11.0 is older than 22')));
+    assert.match(mac.lines.at(-1), /^RESULT: setup has 2 problem\(s\)/);
+    assert.ok(mac.state.calls.some((c) => c.startsWith('xcrun notarytool history --key ')));
+  } finally { mac.done(); }
+
+  const ready = world({ platform: 'mac' });
+  try {
+    const p8 = path.join(ready.config, 'AuthKey_TEST.p8');
+    writeFileSync(p8, 'fake key');
+    writeFileSync(path.join(ready.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
+    assert.equal(await run(['--platform', 'mac', '--check-setup'], ready.opts), 0);
+    assert.equal(ready.lines.at(-1), 'RESULT: setup ok for mac releases');
+  } finally { ready.done(); }
 });

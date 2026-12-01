@@ -212,3 +212,9 @@ trigger of 5 minutes asks GitHub's API for the releases (allow `api.github.com` 
 has none of the platform's files it runs the host task named in its `task` setting, with `platform` set to `mac` or
 `linux`. It tries a release at most `maxAttempts` times (3); three failed runs in a row put a question in Needs you.
 A try by hand: `node scripts/release-platform.mjs --platform linux --dry-run` says what it would do and changes nothing.
+`--check-setup` checks the computer itself, with no release needed and nothing built or uploaded: gh signed in, git,
+Node.js 22, npm and .NET found on the PATH a host task gets, and on macOS that notarytool signs in with notary.json and
+`codesign` uses the Developer ID key without a prompt; on Linux that the release key's signature verifies with the
+pinned key and `xvfb-run` is there. Add it as a second program on the team (`release-mac-check`, arguments
+`scripts/release-platform.mjs`, `--platform`, `mac`, `--check-setup`) and press **Run now** once while someone is at
+the Mac, to answer the keychain's **Always Allow** for the app.
