@@ -29,6 +29,14 @@ Everything here is in **Settings > Integrations**, which has four tabs: **CLIs**
 
 - The app knows `gh` (GitHub CLI), `git` and `az` (Azure CLI) well. Each comes with default rules: read-only
   commands allowed, changes asking first, a few destructive commands off.
+- `az` prints secrets in the clear from many reads (app settings, container environment variables, deployment
+  outputs), so its defaults are narrower: a named list of reads that print no setting values runs (`group list`,
+  `group show`, `resource list`, `acr list`, `acr repository list`, `account show`, `account list`, `version`
+  and logs), every other `list` and `show` asks first, and `delete` is off. The reads that print values are floors
+  (see [Rules](#rules)). In any JSON `az` prints, the values under the keys `appSettings`, `env`,
+  `environmentVariables`, `secrets`, `outputs` and `connectionStrings` are replaced by `[redacted]` (names kept),
+  whatever their shape, before the agent or the call log sees them. Output in another format (`-o table`, `-o tsv`)
+  only gets the token redaction every CLI gets.
 - Any other CLI can be added by name with **+ Add CLI**. It starts with help and version allowed and everything else
   asking first.
 - System and destructive programs can never be added: `shutdown`, `format`, `diskpart`, `reg`, `del`, `rm`,
@@ -344,6 +352,11 @@ Rules are checked in this order:
    read. The check is by word: `token`, `secret`, `password`, `credential`, `apikey`, `oauth`, `cookie`, `kubeconfig`,
    `api key`, `list keys`, `get-access-token` and more. Known CLIs add their own (`gh auth token`, `gh secret`,
    `az keyvault secret show`, `git config` and others). Floors are never loosened.
+   `az`'s floors also refuse every read that prints setting values: anything with `appsettings`, `connection-string`
+   or `secret` in it, a `config` show or list (`webapp config show`, `functionapp config appsettings list`),
+   `containerapp show` and `containerapp list` (both print the template with its environment variable values),
+   `deployment ... show` and `deployment ... list` at every scope (they print the deployment's outputs), and any
+   `env list`.
 2. **The team's rules.**
 3. **The rules for every team.**
 4. **The CLI's defaults.**

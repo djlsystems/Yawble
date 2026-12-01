@@ -2,7 +2,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import GlobalPolicyDialog from '../../src/renderer/src/components/GlobalPolicyDialog.vue';
 import ListEditor from '../../src/renderer/src/components/ListEditor.vue';
@@ -64,6 +64,8 @@ describe('Settings > Skills fills the page', () => {
   it('the page, the tab pane, the panel and the two panes form one fill chain on Skills only', async () => {
     const f = fakeApi({ 'skills.list': () => [{ kind: 'builtin', id: null, name: 'review', description: 'd', roles: ['member'], body: 'b', teamId: null, team: null }] });
     const w = keep(mount(SettingsView, { props: { api: f.api, tab: 'skills', teams: [] } }));
+    // The Skills section's file is fetched when it is first shown: one flushPromises is not always long enough.
+    await vi.waitFor(() => expect(w.find('[data-test=skills-layout]').exists()).toBe(true));
     await flushPromises();
     expect(w.get('[data-test=settings]').classes()).toContain('fill');
     expect(w.get('[data-test=settings-pane]').classes()).toContain('fill');
@@ -84,6 +86,7 @@ describe('Settings > Skills fills the page', () => {
   it('other tabs keep their normal page scrolling', async () => {
     const f = fakeApi({ 'policy.getGlobal': () => policy(), 'guardrail.get': () => ({ state: 'none', error: null }) });
     const w = keep(mount(SettingsView, { props: { api: f.api, tab: 'globalPolicy', teams: [] } }));
+    await vi.waitFor(() => expect(w.find('.inline-panel').exists()).toBe(true));
     await flushPromises();
     expect(w.get('[data-test=settings]').classes()).not.toContain('fill');
     expect(w.get('[data-test=settings-pane]').classes()).not.toContain('fill');

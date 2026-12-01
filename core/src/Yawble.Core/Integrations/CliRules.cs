@@ -225,14 +225,45 @@ public static class CliCatalog
             ],
             Env: new Dictionary<string, string> { ["GIT_TERMINAL_PROMPT"] = "0", ["GIT_PAGER"] = "cat", ["PAGER"] = "cat", ["GCM_INTERACTIVE"] = "never" },
             HelpFlag: "-h", ArgsFloor: GitFloor.Check),
-        new("az", "Azure CLI", "Azure resources with your own Azure sign-in: list and show, deployments and logs.",
+        // az prints secrets in the clear from many reads (app settings, container env, deployment outputs), so only reads
+        // that carry none run by themselves; every other list and show asks, and the reads that print values are floors.
+        // CliRunner.RedactValues also blanks those values in any JSON az prints.
+        new("az", "Azure CLI", "Azure resources with your own Azure sign-in: resource groups, resources, registries, the account and logs; other reads ask.",
             ["account", "show", "--output", "json"],
-            Floors: ["account get-access-token*", "*keys list*", "*list-keys*", "*keyvault secret show*", "*keyvault secret download*", "*credential*",
-                     "*show-connection-string*", "*list-publishing-*", "login*", "logout*", "account clear*", "*secret list*"],
+            Floors:
+            [
+                "account get-access-token*", "*keys list*", "*list-keys*", "*keyvault secret show*", "*keyvault secret download*", "*credential*",
+                "*show-connection-string*", "*list-publishing-*", "login*", "logout*", "account clear*", "*secret list*",
+                // app settings of a web or function app, under config or not, in any form: their values are secrets
+                "*appsettings*",
+                // a web or function app's config shows and lists (webapp config show, functionapp config ... list): settings and connection strings
+                "* config *show*",
+                "* config *list*",
+                // connection strings, whatever command prints them
+                "*connection-string*",
+                // a container app as a whole: show and list both print its template, environment variable values included
+                "containerapp show*",
+                "containerapp list*",
+                // a deployment's show and list print properties.outputs, at every scope (group, sub, mg, tenant, and the older deployment show)
+                "deployment * show*",
+                "deployment * list*",
+                "deployment show*",
+                "deployment list*",
+                // environment lists (containerapp env list and the like)
+                "*env list*",
+                // any command about secrets (keyvault secret, containerapp secret, ...)
+                "*secret*",
+            ],
             Preset:
             [
-                ("* list*", Decisions.Allow), ("* show*", Decisions.Allow), ("account show*", Decisions.Allow), ("version*", Decisions.Allow),
-                ("* logs*", Decisions.Allow), ("* delete*", Decisions.Deny),
+                // reads that print no setting values: these run
+                ("group list*", Decisions.Allow), ("group show*", Decisions.Allow), ("resource list*", Decisions.Allow),
+                ("acr list*", Decisions.Allow), ("acr repository list*", Decisions.Allow),
+                ("account show*", Decisions.Allow), ("account list*", Decisions.Allow), ("version*", Decisions.Allow),
+                ("* logs*", Decisions.Allow), ("* logs show*", Decisions.Allow),
+                // every other read may print a value: it asks (a named read above is more specific, so it wins)
+                ("* list*", Decisions.Ask), ("* show*", Decisions.Ask),
+                ("* delete*", Decisions.Deny),
                 // the built-in tools on an Azure DevOps repository (az repos): reading the team branch's PRs runs, opening one asks
                 ("pr_status*", Decisions.Allow), ("pr_open*", Decisions.Ask),
             ],
