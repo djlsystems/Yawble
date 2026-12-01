@@ -311,13 +311,13 @@ public class HostTaskEnvBindingTests
         JsonArray Binding(long cid) => [new JsonObject { ["name"] = "GH_TOKEN", ["connectionId"] = cid, ["field"] = "token" }];
 
         // With host terminals off, the Cloud Link refuses tasks.save before it reaches the core, bindings or not.
-        Assert.NotNull(RemoteAccess.Refusal("tasks.save", Save(Binding(id)), allowHostTerminals: false));
+        Assert.NotNull(RemoteAccess.Refusal("tasks.save", Save(Binding(id)), Yawble.Core.Link.CloudAllows.None));
 
         using (Actor.Use(Actor.CloudViewer("remote")))
         {
             var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.save", Save(Binding(id)), Ct));
             Assert.Equal("forbidden", e.Code);
-            Assert.Contains("on the computer itself", e.Message);
+            Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), e.Message);
             Assert.Empty(f.Svc.Store.Tasks(f.TeamId));
             await rpc.DispatchAsync("tasks.save", Save(null), Ct); // a task without bindings is theirs to save
         }
@@ -337,6 +337,14 @@ public class HostTaskEnvBindingTests
             Assert.Contains("GH_TOKEN", listed!.ToJsonString());
             Assert.DoesNotContain(Token, listed.ToJsonString());
         }
+
+        // "Credentials, connections and sign-ins" allowed for the Cloud Link: a full viewer re-points the binding; a Visitor never.
+        var other2 = AddConnection(f, "Other two", "other-token-value-2222222222");
+        using (Actor.Use(Actor.CloudViewer("visitor", "read", allows: Yawble.Core.Link.CloudAllows.All)))
+            await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.save", Save(Binding(other2)), Ct));
+        using (Actor.Use(Actor.CloudViewer("remote", allows: new Yawble.Core.Link.CloudAllows(Credentials: true))))
+            await rpc.DispatchAsync("tasks.save", Save(Binding(other2)), Ct);
+        Assert.Equal(other2.ToString(), f.Svc.Store.Task(f.TeamId, "release")!.Def.EnvFromConnections[0].ConnectionId);
 
         var refusedValue = await Assert.ThrowsAsync<RpcException>(() =>
         {
@@ -397,7 +405,7 @@ public class HostTaskEnvBindingTests
         using (Actor.Use(Actor.CloudViewer("remote")))
         {
             var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.preview", Preview(id.ToString()), Ct));
-            Assert.Contains("only be set or changed on the computer", e.Message);
+            Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), e.Message);
             Assert.DoesNotContain("Secret Corp Deploy Key", e.Message);
         }
     }

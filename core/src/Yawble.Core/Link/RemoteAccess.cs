@@ -3,10 +3,12 @@ using System.Text.Json.Nodes;
 namespace Yawble.Core.Link;
 
 /// <summary>
-/// What a person viewing this instance through the Cloud Link may call. The same screens as the desktop window,
-/// minus what only the person at this computer should do: the link's own settings, typing secrets into the app's
-/// credential store, and (unless the person at this computer allows it) the host terminals, which are a shell on this
-/// computer outside any sandbox.
+/// What a person viewing this instance through the Cloud Link may call. The same screens as the desktop window. What
+/// only the person at this computer may do unless they allow its group for cloud viewers (<see cref="CloudAllows"/>,
+/// Settings > Cloud Link): host terminals and programs, Concierge actions, installs and updates, credentials,
+/// connections and sign-ins, backups and restore, logs clean-up, agent terminals and Debug runs. Always on the computer
+/// only: the Cloud Link's own settings (link.*) and pairing, approving and revoking yawble-companion clients. A Visitor
+/// only reads, whatever is allowed.
 /// </summary>
 public static class RemoteAccess
 {
@@ -20,21 +22,28 @@ public static class RemoteAccess
         "ops.backups",
         // Network asks: listed and answered like the other policy changes (policy. is a screen prefix above).
         "network.",
-        // Host tool asks: listed and answered Not now like the network asks; Install is the window's alone (below).
+        // Host tool asks: listed and answered Not now like the network asks; Install under "Installs and updates" (GroupOf).
         // Check again only looks for the program again (it runs no installer): a remote viewer may use it after installing by hand.
-        "tools.catalog", "tools.asks", "tools.notNow", "tools.checkAgain",
+        "tools.catalog", "tools.asks", "tools.notNow", "tools.checkAgain", "tools.install",
+        // Backups: the list and their settings; making and restoring one under "Backups and restore" (GroupOf).
+        "ops.backupNow", "ops.restore", "ops.restoreStatus", "ops.keepDaily", "ops.setKeepDaily",
+        // Health, and its fixes under "Installs and updates" (one installs git).
+        "ops.doctor", "ops.doctorFix",
+        // The Concierge's requests for approval, as the bell lists them; answering them under "Concierge actions" (GroupOf).
+        "companion.list", "companion.actionStatus", "companion.decideAction",
         // Folder asks: exactly as the network asks, listed by any viewer and answered by a full one.
         "folder.",
-        // Whether git is installed (the banner's text); installing it is git.install, refused below.
+        // Whether git is installed (the banner's text); installing it (git.install) under "Installs and updates".
         "git.check",
-        // The Logs dialog, read only (pruning and retention are refused below).
+        // The Logs dialog (pruning and retention under "Logs clean-up").
         "logs.",
-        // Whether an update is available (installing it is the window's alone, below).
-        "updates.status",
+        // Whether an update is available, and checking, downloading and installing it under "Installs and updates".
+        "updates.",
         // The read-only code browser (members' clones), unless the person turned it off (Settings > Cloud Link).
         "code.",
         // The agents one can choose (built-in and custom), their change history and an argument check: reads for every viewer.
-        "agentProfiles.list", "agentProfiles.history", "agentProfiles.check",
+        // Changing a custom agent under "Host terminals and programs".
+        "agentProfiles.",
         // The cloud org dashboard: this computer's summary, and its live changes while a viewer watches.
         "org.",
         // A file sent in pieces, for the calls that take one (docs.upload, a message's images): a full viewer only.
@@ -121,7 +130,11 @@ public static class RemoteAccess
             "integrations.connections", "integrations.discoverStatus", "integrations.mcpList", "integrations.apiList", "integrations.watches",
             "integrations.taskRuns", "integrations.mcpParse", "integrations.emailList",
             "tasks.list", "tasks.asks", "tasks.runs",
-            "ops.backups",
+            "ops.backups", "ops.restoreStatus", "ops.keepDaily",
+            // Health as Settings shows it (ShapeResult leaves out what stays on the computer).
+            "ops.doctor",
+            // The Concierge's requests for approval, and how one ended (companion.list shows a cloud viewer only those).
+            "companion.list", "companion.actionStatus",
             "network.asks",
             "tools.catalog", "tools.asks",
             "folder.asks",
@@ -175,13 +188,17 @@ public static class RemoteAccess
             // A preview evaluates the definition against the checkout: part of editing a task, which a reader cannot save.
             "tasks.preview", "tasks.approve", "tasks.cancel", "tasks.decline", "tasks.delete", "tasks.revoke", "tasks.runNow", "tasks.save",
             "network.answer",
-            "tools.notNow", "tools.checkAgain",
+            "tools.notNow", "tools.checkAgain", "tools.install",
             "folder.answer",
+            "ops.backupNow", "ops.restore", "ops.setKeepDaily", "ops.doctorFix",
+            "companion.decideAction",
+            "updates.check", "updates.download", "updates.setAuto", "updates.installer",
+            "agentProfiles.duplicate", "agentProfiles.update", "agentProfiles.setDefaultModel", "agentProfiles.delete",
             "logs.prune", "logs.setRetention",
             // The pieces of a file for a call that changes something: as that call, never for a read-only viewer.
             "uploads.begin", "uploads.chunk", "uploads.cancel",
             .. Ui.ScriptsRpc.Changes,
-            // Breakpoints and a Debug run's controls: the window's alone (refused for every viewer below).
+            // Breakpoints and a Debug run's controls: under "Agent terminals and Debug runs" (GroupOf).
             .. Ui.ScriptsRpc.WindowOnly,
         ]);
 
@@ -213,122 +230,150 @@ public static class RemoteAccess
     /// commit and its file list and says codeShown = false (its diffs, git.commitDiff, are refused above).
     /// </summary>
     /// <remarks>deliverables.list and deliverables.get say whether this viewer may read the backlog (<c>backlog</c>; the shell
-    /// links item labels only then), and deliverables.get drops the item's spec when it may not.</remarks>
-    public static void ShapeResult(string method, JsonNode? result, bool showCode, string access = Full)
+    /// links item labels only then), and deliverables.get drops the item's spec when it may not. ops.doctor leaves out the
+    /// Cloud Link's own check, and the Connections check unless "Credentials, connections and sign-ins" is allowed.</remarks>
+    public static void ShapeResult(string method, JsonNode? result, bool showCode, string access = Full, CloudAllows? allows = null)
     {
         if (method == "git.commitShow" && !showCode && result is JsonObject commit && commit.ContainsKey("codeShown")) commit["codeShown"] = false;
         if (method is "deliverables.list" or "deliverables.get" && result is JsonObject page)
         {
-            var backlog = Refusal("backlog.item", null, allowHostTerminals: false, access, showCode: showCode) is null;
+            var backlog = Refusal("backlog.item", null, CloudAllows.None, access, showCode: showCode) is null;
             page["backlog"] = backlog;
             if (!backlog && method == "deliverables.get") page["spec"] = null;
+        }
+        if (method == "ops.doctor" && result is JsonObject health && health["checks"] is JsonArray checks)
+        {
+            var connections = access == Full && allows?.Credentials == true;
+            foreach (var c in checks.OfType<JsonObject>().ToList())
+                if ((c["id"] as JsonValue)?.TryGetValue<string>(out var id) == true && (id == "cloudLink" || id == "connections" && !connections))
+                    checks.Remove(c);
         }
     }
 
     /// <summary>Null when the call is allowed for a viewer with this access; otherwise the reason, as the remote person reads it.</summary>
     /// <param name="access"><see cref="Full"/> or <see cref="Read"/> (<see cref="AccessOf"/>): a read-only viewer's change call gets
-    /// <see cref="ReadOnlyRefusal"/>, whatever else would refuse it; a read goes on to the checks every viewer has.</param>
-    public static string? Refusal(string method, JsonObject? parameters, bool allowHostTerminals, string access, Func<string, bool>? isIntegration = null,
-        Func<string, bool>? isRemoteMcp = null, bool showCode = true) =>
-        access == Read && !Reads(method, parameters)
-            ? ReadOnlyRefusal
-            : Refusal(method, parameters, allowHostTerminals, isIntegration, isRemoteMcp, showCode);
+    /// <see cref="ReadOnlyRefusal"/>, whatever else would refuse it; a read goes on to the checks every viewer has. A read
+    /// that needs a group (an agent's terminal sessions, the logs' prune preview) is for a full viewer only, allowed or not.</param>
+    public static string? Refusal(string method, JsonObject? parameters, CloudAllows allows, string access, Func<string, bool>? isIntegration = null,
+        Func<string, bool>? isRemoteMcp = null, bool showCode = true)
+    {
+        if (access != Read) return Refusal(method, parameters, allows, isIntegration, isRemoteMcp, showCode);
+        if (!Reads(method, parameters)) return ReadOnlyRefusal;
+        var refusal = Refusal(method, parameters, allows, isIntegration, isRemoteMcp, showCode);
+        return refusal is null && GroupOf(method, parameters, isRemoteMcp, isIntegration) is { } group && allows.Has(group) ? ReadOnlyRefusal : refusal;
+    }
 
     /// <summary>Null when the call is allowed; otherwise the reason, as the remote person reads it.</summary>
+    /// <param name="allows">The groups the person at this computer allows for cloud viewers (Settings > Cloud Link): a call that
+    /// needs a group that is off gets <see cref="CloudAllows.Refusal"/>, naming the group.</param>
     /// <param name="showCode">"Show members' code to cloud viewers" (Settings > Cloud Link, on by default): off refuses every code. call.</param>
     /// <param name="isIntegration">Whether a CLI name is already an integration detected on this computer (a stored path to a program): remote detect / enable / discover / saveRule of it is allowed.</param>
-    public static string? Refusal(string method, JsonObject? parameters, bool allowHostTerminals, Func<string, bool>? isIntegration = null, Func<string, bool>? isRemoteMcp = null,
+    public static string? Refusal(string method, JsonObject? parameters, CloudAllows allows, Func<string, bool>? isIntegration = null, Func<string, bool>? isRemoteMcp = null,
         bool showCode = true)
     {
         if ((method.StartsWith("code.", StringComparison.Ordinal) || method is "git.commitDiff" or "git.mergeDiff") && !showCode)
             return CodeHidden;
-        // yawble-companion is local only: never paired, approved, listed or revoked from the Cloud Link.
-        if (method.StartsWith("companion.", StringComparison.Ordinal))
-            return "yawble-companion is paired, approved and revoked on the computer itself";
+        // yawble-companion is local only: never paired, approved or revoked from the Cloud Link. The Concierge's own
+        // requests for approval are listed (companion.list shows a cloud viewer only those) and answered under "Concierge actions".
+        if (method.StartsWith("companion.", StringComparison.Ordinal) && method is not ("companion.list" or "companion.actionStatus" or "companion.decideAction"))
+            return CompanionLocalOnly;
         if (method.StartsWith("link.", StringComparison.Ordinal))
-            return "the Cloud Link's settings can only be changed on the computer itself";
-        if (method.StartsWith("credentials.", StringComparison.Ordinal) && method != "credentials.status" && method != "credentials.setMode")
-            return "credentials can only be entered or removed on the computer itself";
-        // An agent's Terminal / Test is a session on this computer the person watches and types into (AgentTestSessions).
-        if (method is "agents.test" or "agents.stopTest" or "agents.testSessions")
-            return "an agent's terminal is opened in the app on the computer itself";
-        // ...and its session (agent-test:<cli>) is not attached, typed into, resized or stopped from the Cloud Link,
-        // host terminals allowed or not: it was started in the window, so it stays there.
-        if (method.StartsWith("terminal.", StringComparison.Ordinal)
-            && (parameters?["channel"] as JsonValue)?.TryGetValue<string>(out var agentChannel) == true && IsWindowOnlyChannel(agentChannel))
-            return "an agent's terminal is used in the app on the computer itself";
-        if (method == "runs.stop" && (parameters?["team"] as JsonValue)?.TryGetValue<string>(out var stopTeam) == true && stopTeam == Agents.AgentTestSessions.Team)
-            return "an agent's terminal is stopped in the app on the computer itself";
-        if (method.StartsWith("updates.", StringComparison.Ordinal) && method != "updates.status")
-            return Updates.UpdateRpc.LocalOnly;
-        if (Logs.LogRpc.ChangesLogs(method))
-            return Logs.LogRpc.LocalOnly;
-        if (method == "git.install")
-            return Teams.GitRpc.InstallRefusal;
-        // A Debug run is a person's session at the computer: a viewer sees the run and where it is paused, no more.
-        if (Ui.ScriptsRpc.WindowOnly.Contains(method))
-            return Ui.ScriptsRpc.WindowOnlyRefusal;
-        if (method == "tools.install")
-            return Integrations.ToolAskService.InstallRefusal;
-        if (method is "ops.backupNow" or "ops.restore")
-            return "backups can only be made or restored on the computer itself";
+            return LinkLocalOnly;
         if (!OnAllowList(method))
             return $"'{method}' is not available through the Cloud Link";
-        if (method == "integrations.openLogin")
-            return "opening a terminal happens on the computer itself: sign in there";
-        // Connections hold sign-ins, and setting up an API makes this computer fetch URLs: neither is for a remote viewer, host terminals or not.
-        if (method.StartsWith("integrations.connection", StringComparison.Ordinal))
-            return "connections can only be seen or changed on the computer itself";
-        // OAuth sign-ins (and finding a provider's addresses, which makes this computer fetch URLs) are for the person at the computer
+        if (GroupOf(method, parameters, isRemoteMcp, isIntegration) is { } group && !allows.Has(group))
+            return CloudAllows.Refusal(group);
+        return null;
+    }
+
+    /// <summary>What a cloud viewer reads for a companion call other than the Concierge's approvals: those stay on the computer.</summary>
+    public const string CompanionLocalOnly = "yawble-companion is paired, approved and revoked on the computer itself";
+
+    /// <summary>What a cloud viewer reads for a link. call: the Cloud Link's own settings stay on the computer.</summary>
+    public const string LinkLocalOnly = "the Cloud Link's settings can only be changed on the computer itself";
+
+    /// <summary>
+    /// The group a call needs over the Cloud Link (<see cref="CloudAllows"/>), or null when it needs none. Everything here
+    /// is the window's alone unless the person at this computer allows its group for cloud viewers.
+    /// </summary>
+    public static CloudGroup? GroupOf(string method, JsonObject? parameters, Func<string, bool>? isRemoteMcp = null, Func<string, bool>? isIntegration = null)
+    {
+        if (method == "companion.decideAction") return CloudGroup.ConciergeActions;
+        // Model credentials are typed into the app's credential store.
+        if (method.StartsWith("credentials.", StringComparison.Ordinal) && method != "credentials.status" && method != "credentials.setMode")
+            return CloudGroup.Credentials;
+        // An agent's Terminal / Test is a session on this computer the person watches and types into (AgentTestSessions),
+        // with its own channel (agent-test:<cli>) and run (team _agent-test).
+        if (method is "agents.test" or "agents.stopTest" or "agents.testSessions")
+            return CloudGroup.AgentTerminals;
+        if (method.StartsWith("terminal.", StringComparison.Ordinal)
+            && (parameters?["channel"] as JsonValue)?.TryGetValue<string>(out var agentChannel) == true && IsWindowOnlyChannel(agentChannel))
+            return CloudGroup.AgentTerminals;
+        if (method == "runs.stop" && (parameters?["team"] as JsonValue)?.TryGetValue<string>(out var stopTeam) == true && stopTeam == Agents.AgentTestSessions.Team)
+            return CloudGroup.AgentTerminals;
+        // A Debug run: breakpoints, stepping, and reading a paused run's values.
+        if (Ui.ScriptsRpc.WindowOnly.Contains(method))
+            return CloudGroup.AgentTerminals;
+        // Installing and updating: the app itself, git, a tool an agent asked for, an agent CLI, and Health's fixes (one installs git).
+        if (method.StartsWith("updates.", StringComparison.Ordinal) && method != "updates.status")
+            return CloudGroup.Installs;
+        if (method is "git.install" or "tools.install" or "agents.install" or "agents.checkForUpdates" or "ops.doctorFix")
+            return CloudGroup.Installs;
+        if (method is "ops.backupNow" or "ops.restore" or "ops.setKeepDaily")
+            return CloudGroup.Backups;
+        if (Logs.LogRpc.ChangesLogs(method))
+            return CloudGroup.Logs;
+        // Changing a custom agent defines a command line this computer runs.
+        if (method is "agentProfiles.duplicate" or "agentProfiles.update" or "agentProfiles.setDefaultModel" or "agentProfiles.delete" or "agents.setDefaultModel")
+            return CloudGroup.HostPrograms;
+        // A sign-in opens a terminal or a browser on this computer; Connections hold sign-ins; setting up an API makes this
+        // computer fetch URLs with them.
+        if (method == "integrations.openLogin" || method.StartsWith("integrations.connection", StringComparison.Ordinal))
+            return CloudGroup.Credentials;
         if (method is "integrations.websiteSignIn" or "integrations.websiteSignInDone" || method.StartsWith("integrations.oauth", StringComparison.Ordinal))
-            return "sign-ins happen on the computer itself";
+            return CloudGroup.Credentials;
         if (method is "integrations.apiSave" or "integrations.apiRemove" or "integrations.apiPeek"
             || method == "integrations.discover" && (parameters?["kind"] as JsonValue)?.TryGetValue<string>(out var kind) == true && kind == "api")
-            return "setting up an API happens on the computer itself";
-        // Remote MCP servers: sign-ins, imports (they read config files on this computer) and secrets are for the person at the computer, host terminals or not.
+            return CloudGroup.Credentials;
+        // Remote MCP servers: sign-ins, imports (they read config files on this computer) and secrets.
         if (method is "integrations.mcpImportScan" or "integrations.mcpImport" or "integrations.mcpSignIn")
-            return "sign-ins and imports happen on the computer itself";
+            return CloudGroup.Credentials;
         // (a url or transport key at all, or saving over an existing remote server, could repoint a server that keeps its token)
         if (method == "integrations.mcpSave" && parameters is not null && (parameters.ContainsKey("secrets") || parameters.ContainsKey("connectionId") || parameters.ContainsKey("auth")
             || parameters.ContainsKey("transport") || parameters.ContainsKey("url")
             || (parameters["name"] as JsonValue)?.TryGetValue<string>(out var saveName) == true && isRemoteMcp?.Invoke(saveName.Trim()) == true))
-            return "sign-ins and imports happen on the computer itself: add or change a remote MCP server there";
+            return CloudGroup.Credentials;
         if (method == "integrations.mcpRemove" && parameters is not null && parameters.ContainsKey("removeConnection"))
-            return "connections can only be changed on the computer itself";
+            return CloudGroup.Credentials;
         if (method == "integrations.mcpCheck" && (parameters?["name"] as JsonValue)?.TryGetValue<string>(out var checkName) == true && isRemoteMcp?.Invoke(checkName.Trim()) == true)
-            return "sign-ins and imports happen on the computer itself: a remote MCP server is read there";
+            return CloudGroup.Credentials;
         if (method == "integrations.discover" && IsMcpKind(parameters?["kind"]) && (parameters?["name"] as JsonValue)?.TryGetValue<string>(out var mcpName) == true
             && isRemoteMcp?.Invoke(mcpName.Trim()) == true)
-            return "sign-ins and imports happen on the computer itself: a remote MCP server is read there";
-        if (!allowHostTerminals)
+            return CloudGroup.Credentials;
+        // Defining a program the host then runs is equivalent to a host shell.
+        if (method == "integrations.mcpSave")
+            return CloudGroup.HostPrograms;
+        // Detecting, enabling or discovering runs the named program on this computer, and saving a rule adds it as an
+        // integration (which later calls run): only a CLI the app knows, or one already detected here, needs no group.
+        // Detect and enable never read 'kind'; discover reads it as its handler does (only "mcp" is a server, anything
+        // else a CLI). (No name at all: the handler refuses it, nothing runs.)
+        if ((method is "integrations.detect" or "integrations.enable" or "integrations.saveRule"
+            || method == "integrations.discover" && !IsMcpKind(parameters?["kind"])) && parameters?["name"] is not null)
         {
-            // Defining a program the host then runs is equivalent to a host shell.
-            if (method == "integrations.mcpSave")
-                return "adding an MCP server runs a program on this computer; do it on the computer, or allow host terminals for the Cloud Link";
-            // Detecting, enabling or discovering runs the named program on this computer, and saving a rule adds it as an
-            // integration (which later calls run): only a CLI the app knows, or one already detected here. Detect and enable
-            // never read 'kind'; discover reads it as its handler does (only "mcp" is a server, anything else a CLI).
-            // (No name at all: the handler refuses it, nothing runs.)
-            if ((method is "integrations.detect" or "integrations.enable" or "integrations.saveRule"
-                || method == "integrations.discover" && !IsMcpKind(parameters?["kind"])) && parameters?["name"] is not null)
-            {
-                var cli = (parameters?["name"] as JsonValue)?.TryGetValue<string>(out var n) == true ? n.Trim() : "";
-                if (cli.Length == 0 || Integrations.CliCatalog.Of(cli) is null && isIntegration?.Invoke(cli) != true)
-                    return $"adding '{cli}' runs a program on this computer that the app does not know; add it on the computer, or allow host terminals for the Cloud Link";
-            }
-            if (method == "tasks.save")
-                return "setting up a program agents may run names a program this computer runs; do it on the computer, or allow host terminals for the Cloud Link";
-            if (method.StartsWith("hostTerminal.", StringComparison.Ordinal))
-                return "host terminals are off for the Cloud Link; allow them in the app on this computer (Cloud Link)";
-            if (method.StartsWith("terminal.", StringComparison.Ordinal)
-                && (parameters?["channel"] as JsonValue)?.TryGetValue<string>(out var channel) == true
-                && channel.StartsWith("host:", StringComparison.Ordinal))
-                return "host terminals are off for the Cloud Link; allow them in the app on this computer (Cloud Link)";
+            var cli = (parameters?["name"] as JsonValue)?.TryGetValue<string>(out var n) == true ? n.Trim() : "";
+            if (cli.Length == 0 || Integrations.CliCatalog.Of(cli) is null && isIntegration?.Invoke(cli) != true)
+                return CloudGroup.HostPrograms;
         }
+        if (method == "tasks.save" || method.StartsWith("hostTerminal.", StringComparison.Ordinal))
+            return CloudGroup.HostPrograms;
+        if (method.StartsWith("terminal.", StringComparison.Ordinal)
+            && (parameters?["channel"] as JsonValue)?.TryGetValue<string>(out var channel) == true
+            && channel.StartsWith("host:", StringComparison.Ordinal))
+            return CloudGroup.HostPrograms;
         return null;
     }
 
-    /// <summary>A terminal channel only the window may use, never the Cloud Link: an agent's Terminal / Test session (agent-test:&lt;cli&gt;).</summary>
+    /// <summary>A terminal channel that is an agent's Terminal / Test session (agent-test:&lt;cli&gt;): over the Cloud Link only under "Agent terminals and Debug runs".</summary>
     public static bool IsWindowOnlyChannel(string channel) => channel.StartsWith(Agents.AgentTestSessions.ChannelPrefix, StringComparison.Ordinal);
 
     /// <summary>Whether a checklist call's 'kind' names an MCP server, read as IntegrationService.IsMcp reads it: only the text "mcp".</summary>

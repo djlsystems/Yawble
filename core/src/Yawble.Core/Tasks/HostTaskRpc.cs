@@ -72,18 +72,18 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     };
 
     /// <summary>
-    /// Null when the current actor may save <paramref name="def"/> over <paramref name="existing"/>; otherwise why not. A Cloud Link viewer may
-    /// not define or change a task's environment from Connections (Connections are seen and changed on the computer itself): adding,
+    /// Null when the current actor may save <paramref name="def"/> over <paramref name="existing"/>; otherwise why not. A Cloud Link viewer
+    /// defines or changes a task's environment from Connections only under "Credentials, connections and sign-ins": without it, adding,
     /// removing or re-pointing a binding is refused; a save that keeps the bindings exactly as they are is not.
     /// </summary>
     public static string? BindingRefusal(Actor? actor, HostTaskDef def, HostTaskDef? existing)
     {
-        if (actor?.Via != Actor.Cloud) return null;
+        if (actor?.Via != Actor.Cloud || Link.CloudAllows.Permit(actor, Link.CloudGroup.Credentials)) return null;
         static IEnumerable<(string, string, string)> Keys(IEnumerable<EnvBinding> list) =>
             list.Select(b => (b.Name, b.ConnectionId, b.Field)).OrderBy(k => k.Name, StringComparer.Ordinal);
         return Keys(def.EnvFromConnections).SequenceEqual(Keys(existing?.EnvFromConnections ?? []))
             ? null
-            : "a secret a program takes from a Connection can only be set or changed on the computer itself";
+            : Link.CloudAllows.Refusal(Link.CloudGroup.Credentials);
     }
 
     private async Task<JsonNode> SaveAsync(long teamId, HostTaskDef def, CancellationToken ct)

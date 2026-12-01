@@ -44,7 +44,14 @@ public sealed record Actor(string Via, string? User)
     /// <summary>For Via Cloud: the viewer's connection, as the site names it (every open view has its own). A file sent in pieces belongs to it.</summary>
     public string? Session { get; init; }
 
-    public static Actor CloudViewer(string user, string access = "full", string? session = null) => new(Cloud, user) { Access = access, Session = session };
+    /// <summary>
+    /// For Via Cloud: the groups the person at this computer allows for cloud viewers (Settings > Cloud Link), as they were
+    /// when the call came in. Handlers that the window alone may otherwise use check it (<see cref="Link.CloudAllows.Permit"/>).
+    /// </summary>
+    public Link.CloudAllows CloudAllows { get; init; } = Link.CloudAllows.None;
+
+    public static Actor CloudViewer(string user, string access = "full", string? session = null, Link.CloudAllows? allows = null) =>
+        new(Cloud, user) { Access = access, Session = session, CloudAllows = allows ?? Link.CloudAllows.None };
 
     /// <summary>A paired companion client (e.g. Claude Code) acting through the control endpoint, on behalf of the local account.</summary>
     public static Actor ExternalClient(string client) => new(External, LocalUser) { Client = client };

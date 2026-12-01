@@ -408,10 +408,19 @@ public sealed class LogServiceTests : IDisposable
     [Fact]
     public void ACloudViewerReadsLogs_NeverChangesThem()
     {
-        Assert.Null(RemoteAccess.Refusal("logs.query", null, allowHostTerminals: false));
-        Assert.Null(RemoteAccess.Refusal("logs.sources", null, allowHostTerminals: false));
-        Assert.Equal(LogRpc.LocalOnly, RemoteAccess.Refusal("logs.prune", null, allowHostTerminals: true));
-        Assert.Equal(LogRpc.LocalOnly, RemoteAccess.Refusal("logs.setRetention", null, allowHostTerminals: true));
+        Assert.Null(RemoteAccess.Refusal("logs.query", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(RemoteAccess.Refusal("logs.sources", null, Yawble.Core.Link.CloudAllows.None));
+        var logsOff = Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Logs);
+        Assert.Equal(logsOff, RemoteAccess.Refusal("logs.prune", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
+        Assert.Equal(logsOff, RemoteAccess.Refusal("logs.setRetention", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
+        Assert.Equal(logsOff, RemoteAccess.Refusal("logs.prunePreview", null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+        // "Logs clean-up" on: a full viewer prunes and sets retention; a Visitor still only reads (the preview too).
+        var logsOn = new Yawble.Core.Link.CloudAllows(Logs: true);
+        Assert.Null(RemoteAccess.Refusal("logs.prune", null, logsOn, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("logs.setRetention", null, logsOn, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("logs.prunePreview", null, logsOn, RemoteAccess.Full));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prune", null, logsOn, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prunePreview", null, logsOn, RemoteAccess.Read));
     }
 
     [Fact]

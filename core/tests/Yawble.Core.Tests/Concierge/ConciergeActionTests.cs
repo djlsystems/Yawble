@@ -1185,6 +1185,13 @@ public class ConciergeActionTests : IDisposable
         var cloudSaid = await CallTool(cloud, "git_push_branch", new() { ["team"] = "alpha", ["branch"] = "members/p" });
         Assert.Contains("only for the person at this computer", cloudSaid);
         Assert.NotEqual(Sha("members/p"), Run(Origin, "for-each-ref", "--format=%(objectname)", "refs/heads/members/p"));
+        Assert.Contains("only for the person at this computer", await CallTool(cloud, "team_archive", new() { ["team"] = "alpha" }));
+
+        // From the Cloud Link with "Concierge actions" allowed: the window's tools, asking for the yes as in the window; a Visitor never.
+        var (allowed, _) = await SendAsync(null, Yawble.Core.Provenance.Actor.CloudViewer("owner@example.test", allows: new Yawble.Core.Link.CloudAllows(ConciergeActions: true)));
+        Assert.StartsWith("NOT DONE", await CallTool(allowed, "team_archive", new() { ["team"] = "alpha" }));
+        var (visitor, _) = await SendAsync(null, Yawble.Core.Provenance.Actor.CloudViewer("visitor@example.test", "read", allows: Yawble.Core.Link.CloudAllows.All));
+        Assert.Contains("only for the person at this computer", await CallTool(visitor, "team_archive", new() { ["team"] = "alpha" }));
 
         // From anywhere but the window on this computer (here: a trigger, or the Concierge itself): treated as remote.
         foreach (var other in new[] { new Yawble.Core.Provenance.Actor(Yawble.Core.Provenance.Actor.Trigger, "x"),

@@ -227,8 +227,8 @@ public sealed partial class TeamNetworkAllowTests : IAsyncLifetime
         Assert.Contains(audit, r => r.Method == "policy.removeTeamHost" && r.Outcome.StartsWith("refused: not_found", StringComparison.Ordinal));
         Assert.DoesNotContain(audit, r => r.Method == "policy.teamHosts"); // a read
         // The Cloud Link may list and remove, as it may change the member policy.
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("policy.teamHosts", null, allowHostTerminals: false));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("policy.removeTeamHost", null, allowHostTerminals: false));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("policy.teamHosts", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("policy.removeTeamHost", null, Yawble.Core.Link.CloudAllows.None));
     }
 
     [Fact]

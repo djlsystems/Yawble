@@ -290,11 +290,11 @@ public class GoalsTests
     public void AVisitor_ReadsGoals_ButCannotSaveDeleteOrAssign()
     {
         Assert.True(RemoteAccess.Reads("goals.list", null));
-        Assert.NotEqual(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("goals.list", null, allowHostTerminals: false, RemoteAccess.Read));
+        Assert.NotEqual(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("goals.list", null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
         foreach (var change in new[] { "goals.save", "goals.delete", "goals.assign" })
         {
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(change, null, allowHostTerminals: false, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal(change, null, allowHostTerminals: false, RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(change, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(change, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
         }
     }
 

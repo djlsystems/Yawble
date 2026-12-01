@@ -225,8 +225,9 @@ public class GitProgramTests
     [Fact]
     public void ACloudViewerSeesTheCheck_NeverTheInstall()
     {
-        Assert.Null(RemoteAccess.Refusal("git.check", null, allowHostTerminals: false));
-        Assert.Equal(GitRpc.InstallRefusal, RemoteAccess.Refusal("git.install", null, allowHostTerminals: true));
+        Assert.Null(RemoteAccess.Refusal("git.check", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Installs), RemoteAccess.Refusal("git.install", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
+        Assert.Null(RemoteAccess.Refusal("git.install", null, new Yawble.Core.Link.CloudAllows(Installs: true)));
     }
 
     [Fact]
