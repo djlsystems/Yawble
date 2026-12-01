@@ -14,11 +14,12 @@ public sealed record LogColumn(string Key, string Label, string Sql, string Kind
 /// transaction (and in the preview's), with @cutoff and @quietSince, that fill the temp tables the Where clauses read, so
 /// every table goes by one decision taken once. <paramref name="Key"/>: the column a chunk of rows is chosen by (rowid;
 /// a table without one names its own). <paramref name="Lift"/>: triggers that refuse a delete, dropped for this prune
-/// only and made again exactly as they were in the same transaction.
+/// only and made again exactly as they were in the same transaction. <paramref name="FolderColumn"/>: a folder each row
+/// names, as a path relative to the app's root with '/' between names (NULL: none), deleted after the rows are.
 /// </summary>
 public sealed record LogPrune(string Table, string TimeColumn, int? DefaultDays, string Loss, string? Where = null, string? FileColumn = null,
     IReadOnlyList<LogPrune>? Also = null, IReadOnlyList<LogPrune>? Before = null, string? Prepare = null, string Key = "rowid",
-    IReadOnlyList<string>? Lift = null)
+    IReadOnlyList<string>? Lift = null, string? FolderColumn = null)
 {
     /// <summary>Each in <see cref="Before"/>, this table, then each in <see cref="Also"/>.</summary>
     public IEnumerable<LogPrune> Tables => [.. Before ?? [], this, .. Also ?? []];
@@ -322,6 +323,31 @@ public static class LogSources
             new("code_events", "recorded_at", 365,
                 "the code events recorded before the cutoff: the Monitor's code feed starts after it, and a commit's page no longer says which member made it or which deleted branch it was on.")),
 
+        new("concierge", "Concierge chats", "Work history",
+            "The person's chats with the Concierge: what the person asked, the Concierge's answers and the updates it posted about the teams.",
+            "concierge_messages t JOIN concierge_conversations c ON c.id = t.conversation_id LEFT JOIN teams tm ON tm.id = c.team_id", "t.id", "t.at",
+            [
+                new("at", "Time", "t.at", "time"),
+                new("chat", "Chat", "c.title"),
+                new("team", "Team", "tm.name", Filter: true),
+                new("role", "From", "t.role", Filter: true),
+                new("text", "Text", "substr(t.text, 1, 2000)"),
+                new("state", "Ended", "t.state", Filter: true),
+            ],
+            "tm.name = @team", null,
+            // A chat goes whole, by the one decision ConciergePrepare takes, with its folder. A watch that ended goes by when it
+            // ended, whichever chat it is in; an active watch is never touched.
+            new("concierge_messages", "at", 365,
+                "the chats with no activity since the cutoff: their messages, their ended watches and their folder, with the images saved in it. The newest chat, and a chat with a watch still active, are never pruned. Ended watches from before the cutoff go from every chat.",
+                Where: "conversation_id IN (SELECT id FROM temp.pruned_conversations)",
+                Prepare: ConciergePrepare,
+                Also:
+                [
+                    new("concierge_watches", "COALESCE(ended_at, created_at)", null, "", Where: "state <> 'active'"),
+                    new("concierge_conversations", "updated_at", null, "", Where: "id IN (SELECT id FROM temp.pruned_conversations)",
+                        FolderColumn: ConciergeFolder),
+                ])),
+
         new("board", "Board history", "Work history",
             "What happened to each card on the board: who moved it, comments, and what the team said about it.",
             "board_trail t JOIN board_cards c ON c.id = t.card_id", "t.id", "t.at",
@@ -429,6 +455,36 @@ public static class LogSources
         "card_id IN (SELECT id FROM board_cards WHERE lane = 'done' AND timeline_rebuild = 0) " +
         "AND id <> (SELECT k.id FROM board_timeline k WHERE k.card_id = board_timeline.card_id AND k.kind = 'state' " +
         $"AND k.category <> '{Board.TimeCategories.Scheduled}' ORDER BY k.at DESC, k.id DESC LIMIT 1)";
+
+    /// <summary>A chat's newest activity: its own last update, its newest message, and its watches' start and end.</summary>
+    private const string ChatActivity =
+        "max(c.updated_at, COALESCE((SELECT max(m.at) FROM concierge_messages m WHERE m.conversation_id = c.id), ''), " +
+        "COALESCE((SELECT max(COALESCE(w.ended_at, w.created_at)) FROM concierge_watches w WHERE w.conversation_id = c.id), ''))";
+
+    /// <summary>
+    /// Decides once which Concierge chats a prune deletes (0012), into temp.pruned_conversations: a chat whose newest
+    /// activity is before the cutoff, that is not the newest chat (the one the window opens first), and that has no watch
+    /// still active.
+    /// </summary>
+    private const string ConciergePrepare =
+        $"""
+        DROP TABLE IF EXISTS temp.pruned_conversations;
+        CREATE TEMP TABLE pruned_conversations (id TEXT PRIMARY KEY);
+        INSERT INTO temp.pruned_conversations (id)
+        SELECT c.id FROM concierge_conversations c
+        WHERE {ChatActivity} < @cutoff
+          AND c.id <> (SELECT n.id FROM concierge_conversations n ORDER BY n.updated_at DESC, n.rowid DESC LIMIT 1)
+          AND NOT EXISTS (SELECT 1 FROM concierge_watches w WHERE w.conversation_id = c.id AND w.state = 'active');
+        """;
+
+    /// <summary>
+    /// A pruned chat's folder (ConciergeService: team "_concierge", member "c-" and the first 12 characters of its id), relative
+    /// to the app's root; NULL while a chat that stays has the same folder.
+    /// </summary>
+    private const string ConciergeFolder =
+        "CASE WHEN EXISTS (SELECT 1 FROM concierge_conversations o WHERE substr(o.id, 1, 12) = substr(concierge_conversations.id, 1, 12) " +
+        "AND o.id NOT IN (SELECT id FROM temp.pruned_conversations)) THEN NULL " +
+        "ELSE 'teams/" + Concierge.ConciergeService.Team + "/members/c-' || substr(concierge_conversations.id, 1, 12) END";
 
     /// <summary>
     /// A board card that pruning deletes (with its trail and timeline): cleared from Done (0037), cleared before the cutoff,

@@ -542,8 +542,16 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         if (p.Prepare is not null) c.Exec(tx, p.Prepare, ("@cutoff", cutoff), ("@quietSince", quietSince));
         var lifted = Lift(c, tx, p.Lift);
         long deleted = 0;
+        var folders = new List<string>();
         foreach (var t in p.Tables)
         {
+            if (t.FolderColumn is not null)
+            {
+                using var named = c.Command(tx, $"SELECT {t.FolderColumn} FROM {t.Table} WHERE {PruneWhere(t)} AND {t.FolderColumn} IS NOT NULL;",
+                    ("@cutoff", cutoff), ("@quietSince", quietSince));
+                using var r = named.ExecuteReader();
+                while (r.Read()) folders.Add(r.GetString(0));
+            }
             if (t.FileColumn is not null)
             {
                 using var files = c.Command(tx, $"SELECT {t.FileColumn} FROM {t.Table} WHERE {PruneWhere(t)} AND {t.FileColumn} IS NOT NULL;",
@@ -562,7 +570,33 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         }
         foreach (var sql in lifted) c.Exec(tx, sql);
         tx.Commit();
+        // The rows are gone: their folders go after them, so a prune that fails keeps both.
+        foreach (var folder in folders) DeleteFolder(folder);
         return deleted;
+    }
+
+    /// <summary>
+    /// Deletes a folder under the app's root (the parent of its data folder) given by its path relative to the root, with
+    /// '/' between names. Nothing on the way down to it, nor the folder itself, may be a link or junction: then it stays. A
+    /// link inside it is removed, never followed. Nothing is deleted when the data folder has no app root above it.
+    /// </summary>
+    private void DeleteFolder(string relative)
+    {
+        if (Bus.BusHost.AppRootFor(dataDir) is not { } root) return;
+        var parts = relative.Split('/');
+        if (parts.Length < 2 || parts.Any(n => n.Length == 0 || n is "." or ".." || n.IndexOfAny([':', '\\', '\0']) >= 0)) return;
+        var folder = Path.Combine([root, .. parts]);
+        try
+        {
+            if (!Directory.Exists(folder) || Ops.PathLinks.FirstLink(root, Path.Combine(parts)) is not null) return;
+            foreach (var f in Ops.FolderWalk.Files(folder))
+                if (f.Attributes.HasFlag(FileAttributes.ReadOnly)) f.Attributes &= ~FileAttributes.ReadOnly;
+            Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke($"Logs: the folder {folder} was not deleted: {e.Message}");
+        }
     }
 
     /// <summary>

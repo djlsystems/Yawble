@@ -711,4 +711,94 @@ public sealed class HistoryRetentionTests : IDisposable
         Assert.Equal(0, Count("SELECT count(*) FROM code_events WHERE sha = 'old'"));
         Assert.Equal(2, Count("SELECT count(*) FROM code_events"));
     }
+
+    // ------------------------------------------------------------------ Concierge chats
+
+    /// <summary>A Concierge chat with one message from the person and an answer, last updated <paramref name="daysAgo"/>.</summary>
+    private void Chat(string id, double daysAgo, double? messageDaysAgo = null)
+    {
+        Exec("INSERT INTO concierge_conversations (id, title, cli, team_id, created_at, updated_at) VALUES (@id, 'a chat', 'claude', 1, @a, @a);",
+            ("@id", id), ("@a", Ago(daysAgo)));
+        Exec("INSERT INTO concierge_messages (conversation_id, role, text, at) VALUES (@id, 'user', 'how is web?', @m), (@id, 'assistant', 'fine', @m);",
+            ("@id", id), ("@m", Ago(messageDaysAgo ?? daysAgo)));
+    }
+
+    private void Watch(string id, string state, double createdDaysAgo, double? endedDaysAgo) =>
+        Exec("INSERT INTO concierge_watches (conversation_id, team, what, since_seq, created_at, expires_at, state, ended_at) VALUES (@id, 'web', 'the release', 0, @c, @c, @s, @e);",
+            ("@id", id), ("@c", Ago(createdDaysAgo)), ("@s", state), ("@e", endedDaysAgo is { } e ? Ago(e) : null));
+
+    /// <summary>A log service whose data folder is "data" under an app root, so it can find the chats' folders.</summary>
+    private (LogService Logs, string Root) WithAppRoot()
+    {
+        var root = Path.Combine(_db.Dir, "app");
+        Directory.CreateDirectory(Path.Combine(root, "data"));
+        return (new LogService(Path.Combine(root, "data"), _db.ConnectionString, new Fixed(Now)), root);
+    }
+
+    private static string ChatFolder(string root, string id)
+    {
+        var folder = Path.Combine(root, "teams", "_concierge", "members", "c-" + id[..12]);
+        Directory.CreateDirectory(Path.Combine(folder, "home"));
+        File.WriteAllText(Path.Combine(folder, "home", "picture.png"), "png");
+        return folder;
+    }
+
+    private long ChatRows(string id) => Count($"SELECT count(*) FROM concierge_conversations WHERE id = '{id}'") + Count($"SELECT count(*) FROM concierge_messages WHERE conversation_id = '{id}'");
+
+    [Fact]
+    public void ConciergeChats_AQuietChatGoesWholeWithItsFolder_TheNewestAWatchedAndARecentOneStay()
+    {
+        var (logs, root) = WithAppRoot();
+        const string quiet = "0123456789ab0000000000000000000a", watched = "1123456789ab0000000000000000000b",
+            talkedLately = "2123456789ab0000000000000000000c", newest = "3123456789ab0000000000000000000d";
+        Chat(quiet, 400);
+        Watch(quiet, "done", 450, 420);
+        var quietFolder = ChatFolder(root, quiet);
+        Chat(watched, 600);
+        Watch(watched, "active", 600, null);
+        Watch(watched, "expired", 700, 690); // ended long ago: goes, though its chat stays
+        Chat(talkedLately, 500, messageDaysAgo: 3);
+        Chat(newest, 380); // the newest chat, however old
+        var newestFolder = ChatFolder(root, newest);
+        Assert.Equal(8, logs.Query(new LogQuery("concierge", Team: "web"))["total"]!.GetValue<long>());
+
+        logs.SetRetention("concierge", 0);
+        Assert.False(logs.Sweep().ContainsKey("concierge"));
+        Assert.True(Directory.Exists(quietFolder));
+        logs.SetRetention("concierge", 365);
+        logs.Sweep();
+
+        Assert.Equal(0, ChatRows(quiet));
+        Assert.Equal(0, Count($"SELECT count(*) FROM concierge_watches WHERE conversation_id = '{quiet}'"));
+        Assert.False(Directory.Exists(quietFolder));
+        Assert.Equal(3, ChatRows(watched));
+        Assert.Equal(1, Count($"SELECT count(*) FROM concierge_watches WHERE conversation_id = '{watched}' AND state = 'active'"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM concierge_watches WHERE conversation_id = '{watched}'")); // the expired one went
+        Assert.Equal(3, ChatRows(talkedLately));
+        Assert.Equal(3, ChatRows(newest));
+        Assert.True(Directory.Exists(newestFolder));
+    }
+
+    [Fact]
+    public void ConciergeChats_AFolderThatIsALinkOrSharedWithAChatThatStays_IsNotDeleted()
+    {
+        var (logs, root) = WithAppRoot();
+        const string linked = "0123456789ab0000000000000000000a", sharer = "1123456789ab0000000000000000000b",
+            sharerTwin = "1123456789ab0000000000000000000f", newest = "3123456789ab0000000000000000000d";
+        Chat(linked, 400);
+        var linkedFolder = ChatFolder(root, linked);
+        Chat(sharer, 400);
+        var sharedFolder = ChatFolder(root, sharer);
+        Chat(sharerTwin, 10); // the same first 12 characters, so the same folder, and it stays
+        Chat(newest, 5);
+        Yawble.Core.Ops.PathLinks.SeenAsLink.Value = p => string.Equals(Path.GetFullPath(p), Path.GetFullPath(linkedFolder), StringComparison.OrdinalIgnoreCase);
+        try { logs.Sweep(); }
+        finally { Yawble.Core.Ops.PathLinks.SeenAsLink.Value = null; }
+
+        Assert.Equal(0, ChatRows(linked));
+        Assert.True(File.Exists(Path.Combine(linkedFolder, "home", "picture.png")));
+        Assert.Equal(0, ChatRows(sharer));
+        Assert.True(Directory.Exists(sharedFolder));
+        Assert.Equal(3, ChatRows(sharerTwin));
+    }
 }
