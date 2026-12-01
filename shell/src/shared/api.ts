@@ -1427,7 +1427,13 @@ export interface BacklogItem {
   id: number; label: string; team: string | null; title: string; body: string; state: 'pending' | 'ready' | 'declared' | 'implemented';
   archivedAt: string | null; dispatchedTeam: string | null; dispatchedDeliverable: number | null; dispatchedAt: string | null; inFlight: boolean;
   createdAt: string; updatedAt: string; dispatchCount: number;
+  /** Files the person attached (by stored name, the key for backlog.detach and backlog.attachment). An older core has none. */
+  attachments?: BacklogAttachment[];
 }
+/** A file attached to a backlog item: its stored name, its size in bytes, and whether it is an image (shown as a thumbnail). */
+export interface BacklogAttachment { name: string; size: number; image: boolean }
+/** An attachment's content, from backlog.attachment. */
+export interface BacklogAttachmentFile { name: string; size: number; base64: string }
 /** One dispatch of a backlog item (0023): its team and deliverable, read live from the bus, the board and usage records. */
 export interface BacklogDispatch {
   team: string; teamId: number | null; teamGone: boolean; deliverable: number; dispatchedAt: string; dispatchedBy: string | null;

@@ -572,7 +572,34 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         tx.Commit();
         // The rows are gone: their folders go after them, so a prune that fails keeps both.
         foreach (var folder in folders) DeleteFolder(folder);
+        if (p.Tables.Any(t => t.Table == "backlog_items")) SweepBacklogFiles(c);
         return deleted;
+    }
+
+    /// <summary>
+    /// A prune deletes archived backlog items in SQL: the files attached to them (backlog/&lt;label&gt;/ in the data folder)
+    /// go after them, with those of any item deleted before that left its folder behind. A failure is logged; the prune stands.
+    /// </summary>
+    private void SweepBacklogFiles(SqliteConnection c)
+    {
+        try
+        {
+            var items = new HashSet<long>();
+            long newest;
+            using (var tx = c.BeginTransaction(deferred: true))
+            {
+                using (var seq = c.Command(tx, "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'backlog_items'), 0);"))
+                    newest = Convert.ToInt64(seq.ExecuteScalar(), CultureInfo.InvariantCulture);
+                using var cmd = c.Command(tx, "SELECT id FROM backlog_items;");
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) items.Add(r.GetInt64(0));
+            }
+            Board.BacklogFiles.Sweep(dataDir, items, newest, log);
+        }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke($"Logs: the files of pruned backlog items were not removed: {e.Message}");
+        }
     }
 
     /// <summary>
