@@ -50,7 +50,7 @@ public class ConciergeRetrosTests
         var skills = new SkillCatalog(db.ConnectionString);
 
         Assert.Equal("empty", Assert.Throws<TeamRetrosRefusal>(() => skills.WriteConciergeRetros("  ", 0)).Code);
-        Assert.Equal("too_long", Assert.Throws<TeamRetrosRefusal>(() => skills.WriteConciergeRetros("- " + new string('x', ConciergeRetros.MaxChars), 0)).Code);
+        Assert.Equal("too_long", Assert.Throws<TeamRetrosRefusal>(() => skills.WriteConciergeRetros("- " + new string('x', ConciergeRetros.DefaultMaxChars), 0)).Code);
         Assert.Null(skills.ConciergeRetrosSkill());
         Assert.Empty(skills.Versions(null, ConciergeRetros.Name));
     }

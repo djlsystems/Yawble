@@ -21,6 +21,7 @@ public static class ConciergePrompt
     public const int HistoryChars = 14_000;
     public const int MaxChars = 26_000;
     public const int TeamsChars = 4_000;
+    /// <summary>The notes the prompt's other budgets were sized with: notes past this widen <see cref="MaxChars"/> by as much.</summary>
     public const int NotesChars = 4_000;
     public const int NewMessageChars = 6_000;
 
@@ -74,7 +75,9 @@ public static class ConciergePrompt
           done, and what was kept and why (working branches are the members' own, in use; own-work and origin-only ones
           need the person's look; scratch ones are the members' to delete in their clones).
         - Keep your notes current with notes_write after you dispatch work, after a decision, or when you learn a
-          preference: they are your memory across conversations. Notes say where things stand and what the person
+          preference: they are your memory across conversations. notes_write replaces them whole: start from your notes
+          as this prompt shows them, merge your change in, and write the whole text. Keep them inside their limit (the
+          heading says how full they are): compact them as you write when they near it, and never drop a preference. Notes say where things stand and what the person
           prefers. What you should do differently next time is a lesson, kept apart (concierge_retros_write, in a
           retrospective: skills_get concierge-retrospective); when the person tells you a lesson, keep it at once.
           Read the lessons under a heading that fits before you start that kind of work for any team.
@@ -181,8 +184,15 @@ public static class ConciergePrompt
     /// <param name="pending">This conversation's lists waiting for the person's yes (a turn does not keep earlier turns' tool answers).</param>
     public static string Build(string teams, string? focusTeam, string notes, IReadOnlyList<ConciergeMessageRow> history, DateTimeOffset now,
         bool review = false, IReadOnlyList<ConfirmationBook.PendingConfirmation>? pending = null, bool carriesOn = false,
-        IReadOnlyList<(string Id, string Tool, string Plan)>? waiting = null, string? lessons = null, bool retro = false)
+        IReadOnlyList<(string Id, string Tool, string Plan)>? waiting = null, string? lessons = null, bool retro = false,
+        int notesLimit = NotesChars, int lessonsLimit = Skills.ConciergeRetros.PromptBaseChars)
     {
+        // The notes go in whole up to their limit (Settings > Concierge): the prompt grows by what they take past
+        // NotesChars, so the conversation keeps its room.
+        notes = notes.Trim();
+        var lessonsText = (lessons ?? "").Trim();
+        var maxChars = MaxChars + Math.Max(0, Math.Min(notes.Length, notesLimit) - NotesChars)
+            + Math.Max(0, Math.Min(lessonsText.Length, lessonsLimit) - Skills.ConciergeRetros.PromptBaseChars);
         var sb = new StringBuilder();
         sb.AppendLine(Role.Trim());
         sb.AppendLine();
@@ -195,15 +205,19 @@ public static class ConciergePrompt
             ? "## Team in focus\nNone: the person is talking about all teams."
             : $"## Team in focus\n{focusTeam} (the person has this team open; assume it unless they name another).");
         sb.AppendLine();
-        sb.AppendLine("## Your notes");
-        sb.AppendLine(string.IsNullOrWhiteSpace(notes) ? "(none yet)" : Clip(notes.Trim(), NotesChars));
-        if (notes.Length > NotesChars) sb.AppendLine("(the rest: notes_read)");
+        sb.AppendLine(notes.Length == 0 ? "## Your notes" : $"## Your notes ({notes.Length:N0} of {notesLimit:N0} characters)");
+        sb.AppendLine(notes.Length == 0 ? "(none yet)" : NotesWhole(notes, notesLimit) ? notes : Clip(notes, notesLimit));
+        if (!NotesWhole(notes, notesLimit)) sb.AppendLine("(only part of your notes: call notes_read before notes_write)");
+        else if (notes.Length > notesLimit * ConciergeTools.NotesCompactShare)
+            sb.AppendLine($"(they are {100 * notes.Length / notesLimit}% of your limit: on your next notes_write, {char.ToLowerInvariant(ConciergeTools.NotesCompactHow[0])}{ConciergeTools.NotesCompactHow[1..]})");
         sb.AppendLine();
         if (!string.IsNullOrWhiteSpace(lessons))
         {
-            sb.AppendLine($"## {Skills.ConciergeRetros.PromptHeading}");
+            sb.AppendLine($"## {Skills.ConciergeRetros.PromptHeading} ({lessonsText.Length:N0} of {lessonsLimit:N0} characters)");
             sb.AppendLine("Kept by your retrospectives (concierge_retros_write); the person may edit them. Act on them where they apply:");
-            sb.AppendLine(Clip(lessons.Trim(), Skills.ConciergeRetros.MaxChars));
+            sb.AppendLine(Clip(lessonsText, lessonsLimit));
+            if (lessonsText.Length > lessonsLimit * ConciergeTools.NotesCompactShare)
+                sb.AppendLine($"(they are {100 * Math.Min(lessonsText.Length, lessonsLimit) / lessonsLimit}% of your limit: in your next retrospective, merge lessons that say the same and drop ones that no longer apply)");
             sb.AppendLine();
         }
         if (waiting is { Count: > 0 })
@@ -249,7 +263,7 @@ public static class ConciergePrompt
             ? "## What to do now\n" + (retro ? RetroAsk : carriesOn ? CarryOnAsk : ReviewAsk).Trim()
             : "## The person now says\n" + Clip(latest?.Text.Trim() ?? "", NewMessageChars);
         // What the conversation may take: the rest of the prompt comes first, and a little is kept for the heading and blank lines.
-        var room = Math.Clamp(MaxChars - sb.Length - ending.Length - 200, 0, HistoryChars);
+        var room = Math.Clamp(maxChars - sb.Length - ending.Length - 200, 0, HistoryChars);
         var kept = new List<string>();
         var total = 0;
         foreach (var m in Enumerable.Reverse(turns).Take(HistoryMessages))
@@ -276,8 +290,11 @@ public static class ConciergePrompt
         }
         sb.AppendLine(ending);
         var prompt = sb.ToString();
-        return prompt.Length <= MaxChars ? prompt : prompt[..MaxChars];
+        return prompt.Length <= maxChars ? prompt : prompt[..maxChars];
     }
+
+    /// <summary>Whether the prompt carries these notes whole (trimmed): then the turn has seen them and may write them.</summary>
+    public static bool NotesWhole(string notes, int notesLimit) => notes.Trim().Length <= notesLimit;
 
     private static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + " …(clipped)";
 

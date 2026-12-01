@@ -32,6 +32,7 @@ public sealed class UploadRpc(UploadStore store)
     public static readonly IReadOnlyDictionary<string, string> FileFields = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["docs.upload"] = "base64",
+        ["backlog.attach"] = "base64",
     };
 
     /// <summary>Calls whose field holds text that can be long: a document, a script's file, a script as one file, a backlog item's body.</summary>

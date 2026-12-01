@@ -122,8 +122,8 @@ public static class RemoteAccess
             "agents.runRecords", "agents.versionStatus",
             "runs.list",
             // concierge.read only clears the chat's unread marker: opening a chat is a read.
-            "concierge.list", "concierge.get", "concierge.read",
-            "board.list", "board.card", "backlog.list", "backlog.item",
+            "concierge.list", "concierge.get", "concierge.read", "concierge.notesVersions", "concierge.notesVersion",
+            "board.list", "board.card", "backlog.list", "backlog.item", "backlog.attachment",
             // A card's or a deliverable's timeline (the detail dialog); a Visitor may view it.
             "timeline.get",
             "integrations.list", "integrations.asks", "integrations.calls", "integrations.checklist", "integrations.connectionAttention",
@@ -174,9 +174,10 @@ public static class RemoteAccess
             "agents.test", "agents.stopTest", "agents.setDefaultModel", "agents.checkForUpdates", "agents.install",
             "runs.stop",
             "concierge.send", "concierge.stop", "concierge.rename", "concierge.delete", "concierge.setTeam", "concierge.unwatch", "concierge.setWatch",
+            "concierge.notesRestore",
             "board.clearDone", "board.restore", "board.move", "board.edit", "board.comment",
             "backlog.add", "backlog.archive", "backlog.delete", "backlog.dispatch", "backlog.dispatchNew", "backlog.edit", "backlog.move",
-            "backlog.position", "backlog.restore",
+            "backlog.position", "backlog.restore", "backlog.attach", "backlog.detach",
             "integrations.apiDeleteRule", "integrations.apiEnable", "integrations.emailSave", "integrations.emailEnable", "integrations.emailRemove", "integrations.apiRemove", "integrations.apiSave", "integrations.apiPeek", "integrations.approve",
             "integrations.decline", "integrations.connectionRemove", "integrations.connectionSave", "integrations.connectionTest",
             "integrations.deleteRule", "integrations.deleteWatch", "integrations.detect", "integrations.discover", "integrations.discoverCancel",

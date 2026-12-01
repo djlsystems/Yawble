@@ -38,6 +38,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "defaults",
         // A team skill's kept versions (skills.versions) and Team settings' "Lessons" line (teams.lessons); skills.restore is audited.
         "versions", "lessons", "conciergeLessons",
+        // The Concierge's kept notes versions and one version's text (Settings > Concierge); concierge.notesRestore is audited.
+        "notesVersions", "notesVersion",
     };
 
     /// <summary>Calls that read a setting, or set it when they carry its value: by method, the field that sets it.</summary>
@@ -97,6 +99,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "scripts.write", "scripts.renameFile", "scripts.deleteFile", "scripts.newFolder",
         // The pieces of a file on its way in: the call the file is for (docs.upload, a message with images) is recorded.
         "uploads.begin", "uploads.chunk", "uploads.cancel",
+        // One of a backlog item's attached files, read to show or save it (attaching and removing one are recorded).
+        "backlog.attachment",
         // A script's chat with its code concierge (a message to it, a stop, an undo and its agent are recorded).
         "scripts.codeChat",
         // A script's breakpoints as the person clicks them, where a Debug run is paused, and what the person does in a
@@ -104,11 +108,15 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "scripts.breakpoints", "scripts.breakpointsSet", "scripts.debugState", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties",
     };
 
+    /// <summary>Calls that change something although their last word is a read verb (terminal.attach reads, backlog.attach adds a file).</summary>
+    private static readonly HashSet<string> ChangeMethods = new(StringComparer.Ordinal) { "backlog.attach" };
+
     /// <summary>A call that only reads, by its name alone.</summary>
     public static bool IsReadOnly(string method)
     {
         var dot = method.LastIndexOf('.');
         var verb = dot < 0 ? method : method[(dot + 1)..];
+        if (ChangeMethods.Contains(method)) return false;
         return ReadVerbs.Contains(verb) || ReadMethods.Contains(method) || method.StartsWith("git.status", StringComparison.Ordinal);
     }
 

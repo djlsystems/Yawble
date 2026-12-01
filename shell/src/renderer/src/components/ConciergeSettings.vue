@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { TeamLessons, YawbleApi } from '../../../shared/api';
+import type { ConciergeDefaults, TeamLessons, YawbleApi } from '../../../shared/api';
 import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../../../shared/api';
 import { openSkill } from '../skillLink';
 import { errorText, resolveApi } from '../api';
@@ -8,6 +8,7 @@ import { useAgentOptions } from '../agentOptions';
 import { savedConciergeAgent } from '../conciergeDefault';
 import { readOnly } from '../remoteAccess';
 import LoadingNote from './LoadingNote.vue';
+import ConciergeNotesSettings from './ConciergeNotesSettings.vue';
 
 // Settings > Concierge: the agent new Concierge conversations start on. Saved as soon as it is picked; existing
 // conversations keep their own agent. And the Concierge's lessons (its concierge_retros skill, kept by its own
@@ -18,6 +19,8 @@ const agentOptions = useAgentOptions(api);
 
 const loaded = ref(false);
 const value = ref<string | null>(null);
+/** concierge.defaults as read: the notes limit and size (an older core sends no notesLimit: no Notes block). */
+const defaults = ref<ConciergeDefaults | null>(null);
 const error = ref<string | null>(null);
 const saving = ref(false);
 const saved = ref(false);
@@ -33,6 +36,7 @@ function lessonsText(l: TeamLessons): string {
 onMounted(async () => {
   try {
     const d = await api.call('concierge.defaults');
+    defaults.value = d;
     value.value = d.defaultAgent ?? null;
     savedConciergeAgent.value = value.value;
     loaded.value = true;
@@ -59,6 +63,15 @@ async function pick(next: string | null) {
   }
 }
 
+const lessonsSaving = ref(false);
+const lessonsError = ref<string | null>(null);
+async function setLessonsLimit(e: Event) {
+  lessonsError.value = null;
+  lessonsSaving.value = true;
+  try { defaults.value = await api.call('concierge.setDefaults', { lessonsLimit: Number((e.target as HTMLSelectElement).value) }); }
+  catch (x) { lessonsError.value = errorText(x); } finally { lessonsSaving.value = false; }
+}
+
 function onChange(e: Event) {
   const v = (e.target as HTMLSelectElement).value;
   void pick(v === '' ? null : v);
@@ -79,11 +92,19 @@ function onChange(e: Event) {
       </select>
       <span v-if="saved" class="muted small" data-test="concierge-defaults-saved">Saved</span>
     </label>
+    <ConciergeNotesSettings v-if="defaults?.notesLimit" :api="api" :defaults="defaults" @changed="(d) => (defaults = d)" />
     <div v-if="lessons" class="lessons" data-test="concierge-lessons">
       <h3>Lessons</h3>
       <p class="small"><span data-test="concierge-lessons-line">{{ lessonsText(lessons) }}</span>
         <template v-if="lessons.skillId !== null"> · <a href="#" data-test="concierge-lessons-link" @click.prevent="openSkill(null, CONCIERGE_RETROS)">Read or edit them in Settings &gt; Skills</a></template></p>
       <p class="muted small">Every turn of the Concierge gets its lessons (the concierge_retros skill) in its prompt, for any team. Each team keeps its own as well.</p>
+      <label v-if="defaults?.lessonsLimit" class="field">
+        <span><b>Lessons limit</b> <span class="muted">How long its lessons may be; near the limit its retrospectives merge and drop them.</span></span>
+        <select :value="defaults.lessonsLimit" data-test="concierge-lessons-limit" :disabled="readOnly || lessonsSaving" @change="setLessonsLimit">
+          <option v-for="l in defaults.lessonsLimits ?? []" :key="l" :value="l">{{ l.toLocaleString() }} characters</option>
+        </select>
+      </label>
+      <p v-if="lessonsError" class="error" data-test="concierge-lessons-limit-error">{{ lessonsError }}</p>
     </div>
   </section>
 </template>

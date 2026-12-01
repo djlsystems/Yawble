@@ -165,13 +165,22 @@ The Concierge learns the same way, across every team. When a plan it carried out
 something in it cost time (a program that failed or could not run, an approved action that failed), it gets one more
 turn in that chat for a retrospective: it keeps at most three lessons, or none, and says in a sentence what it kept.
 Its lessons are one text, the **concierge_retros** skill, under headings by where a lesson applies (all teams, a kind
-of work such as deploys, one team). Every turn of the Concierge gets that text in its prompt, so a lesson from one
+of work such as deploys, one team). They may be up to 8,000 characters by default (3,000, 16,000 or 32,000 in
+**Settings > Concierge > Lessons**); near the limit its retrospectives merge lessons and drop ones that no longer apply. Every turn of the Concierge gets that text in its prompt, so a lesson from one
 team's deploy is there for another team's. **Settings > Concierge** says how many lessons there are and when they
 were last written, and links to the text in **Settings > Skills**, where you edit it and restore an earlier version
 exactly as you do a team's. The Concierge never overwrites an edit of yours it has not read. Tell it a lesson in a
 chat ("keep this as a lesson: ...") and it keeps it at once. It can read a team's own lessons, and does not change
 them. What the app could not do is not kept as a lesson: the Concierge says so in its answer, as something for the
 backlog.
+
+The Concierge also keeps **notes** across conversations: where work stands on each team, what it dispatched, and your
+preferences. Every turn gets the whole notes in its prompt, up to their limit: 32,000 characters by default, and 16,000,
+64,000 or 100,000 in **Settings > Concierge > Notes**, which also says how full they are. Each write replaces the whole
+text, so the app refuses one that was not made from the notes as they are now (it reads them again and merges), and one
+that drops much of them unless the Concierge says it is compacting them. Near the limit it compacts them: finished
+work folded into a line each, run-by-run history dropped, every preference and open item kept. Every write is kept (the
+newest 50): **Earlier versions** in Settings > Concierge shows each one, and **Restore** brings one back.
 
 ## Agent CLIs
 
@@ -583,6 +592,11 @@ backlog.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
+  - An item can hold up to 10 attached files of any kind (a pasted screenshot too), each at most 10 MB. They are kept in
+    the app's data folder under backlog/<label>/ under safe names (`name-2.ext` when the name
+    is taken), and go when the item is deleted; archiving and restoring keep them. A dispatch copies them to the team's
+    documents, attachments/<label>/ (replacing what was there), and the Manager's dispatch text and its `backlog` show
+    end with their full paths. An item with no files reads as before.
   - An opened item lists each team it went to on one line: **Open team**, **Its board**, and **deliverable #N** (that
     team's latest deliverable for the item), which opens the Deliverables page with that deliverable selected.
 - **Deliverables**: every team's deliverables in one table, in the sidebar directly below Backlog (its badge counts the

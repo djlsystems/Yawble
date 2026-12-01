@@ -428,6 +428,13 @@ export interface DeliverableSummary {
    * lists leave retrospectives out unless asked ({ retros: true } on bus.deliverables and deliverables.list).
    */
   retroOf?: number | null;
+  /**
+   * bus.deliverables only: the Deliverables page's status (an ended one's: its state) and what a waiting one waits for,
+   * so every screen says "Being worked" only while a run is on it. Null for an open one the page lists under another
+   * team; absent from older cores (then the busy list decides).
+   */
+  status?: DeliverableRowStatus | null;
+  waitingFor?: 'slot' | 'lease' | 'wake' | 'waits-for-run' | 'held' | 'pending' | null;
 }
 
 // ---- Overall time and the timeline. The core computes every time; the screens only format. ----
@@ -909,6 +916,22 @@ export interface Skill {
 export const TEAM_RETROS = 'team_retros';
 /** The Concierge's lessons, the global skill its own retrospectives keep (concierge_retros_write). */
 export const CONCIERGE_RETROS = 'concierge_retros';
+/** Settings > Concierge (concierge.defaults / setDefaults): the default agent, the notes limit and its choices, and the notes now. */
+export interface ConciergeDefaults {
+  defaultAgent: string | null;
+  /** Older cores: absent (no Notes block). */
+  notesLimit?: number;
+  notesLimits?: number[];
+  /** The Concierge's lessons (concierge_retros): their limit and the choices. Older cores: absent (no picker). */
+  lessonsLimit?: number;
+  lessonsLimits?: number[];
+  notes?: { chars: number; version: number; updatedAt: string | null };
+}
+/** A kept write of the Concierge's notes: by the Concierge, or a restore by the person. */
+export interface ConciergeNotesVersion { version: number; writer: 'concierge' | 'person' | string; at: string; chars: number }
+export const CONCIERGE_NOTES_VERSIONS = 'concierge.notesVersions';
+export const CONCIERGE_NOTES_VERSION = 'concierge.notesVersion';
+export const CONCIERGE_NOTES_RESTORE = 'concierge.notesRestore';
 /** Settings > Concierge's "Lessons: n, last updated ..." line ({} → TeamLessons; deliverable is always null). */
 export const SKILLS_CONCIERGE_LESSONS = 'skills.conciergeLessons';
 /** The writer of a version the Concierge wrote in a retrospective. */

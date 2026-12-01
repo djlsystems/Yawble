@@ -81,7 +81,24 @@ public sealed class ConciergeTools(
     /// <summary>The script tools, onto the scripts and the scripts.* / triggers.* RPC.</summary>
     private readonly ScriptChatTools _scripts = new(bus, ui);
 
-    public const int NotesLimit = 16_000;
+    /// <summary>
+    /// The version of the notes this turn has seen whole: the prompt's, when it carried them whole, or notes_read's.
+    /// notes_write is refused when the notes are at another version (changed since, or only part of them was seen), so a
+    /// write is always merged into the whole text. Null: not seen whole yet.
+    /// </summary>
+    public int? NotesSeen { get; set; }
+
+    /// <summary>A write that keeps less than this share of the notes it replaces must say compact: true.</summary>
+    public const double NotesShrinkShare = 0.6;
+
+    /// <summary>A write that leaves the notes over this share of the limit is told to compact them next time.</summary>
+    public const double NotesCompactShare = 0.75;
+
+    /// <summary>What compacting the notes means (the tool's answers and refusals, and the prompt).</summary>
+    public const string NotesCompactHow =
+        "Compact them: fold finished work into one line each (what, where it landed, the commit), drop run-by-run history " +
+        "and anything the teams or the backlog already record, and merge repeated lines. Keep every preference of the " +
+        "person and everything still open or waiting.";
 
     public const string LessonsWriteTool = "concierge_retros_write", TeamLessonsTool = "team_lessons";
 
@@ -181,8 +198,8 @@ public sealed class ConciergeTools(
                 "tell" => await TellAsync(await TeamAsync(a.Text("team", trim: false), ct), a.Text("instruction", trim: false), a.Flag("follow_up", fromText: true), ct, a.OptText("images", trim: false)),
                 "answer" => await AnswerAsync(await TeamAsync(a.Text("team", trim: false), ct), Int(a, "question") ?? throw new ArgumentException("'question' is required"), a.Text("answer", trim: false), ct, a.OptText("images", trim: false)),
                 "team_create" => await CreateAsync(a, ct),
-                "notes_read" => store.Notes() is { Length: > 0 } notes ? notes : "(no notes yet)",
-                "notes_write" => WriteNotes(a.Text("text", trim: false)),
+                "notes_read" => ReadNotes(),
+                "notes_write" => WriteNotes(a.Text("text", trim: false), a.Flag("compact", fromText: true)),
                 LessonsWriteTool => WriteLessons(a.Text("text", trim: false)),
                 TeamLessonsTool => TeamLessons(await TeamAsync(a.Text("team", trim: false), ct)),
                 "watch" => await WatchAsync(await TeamAsync(a.Text("team", trim: false), ct), a.Text("what", trim: false), Long(a, "deliverable"),
@@ -528,7 +545,7 @@ public sealed class ConciergeTools(
         var catalog = new Skills.SkillCatalog(store.ConnectionString);
         try
         {
-            var written = catalog.WriteConciergeRetros(text, LessonsSeen);
+            var written = catalog.WriteConciergeRetros(text, LessonsSeen, store.LessonsLimit());
             LessonsSeen = written.Version;
             return $"ok: lessons saved (version {written.Version}, {Skills.TeamRetros.CountLessons(written.Body)} lessons). They are in every later turn's prompt; " +
                    $"the person reads and edits them in Settings > Skills ({Skills.ConciergeRetros.Name}).";
@@ -548,11 +565,37 @@ public sealed class ConciergeTools(
             ? $"{team.Name}'s lessons (kept by its Manager; every run of the team reads them):\n{body}"
             : $"{team.Name} has kept no lessons yet.";
 
-    private string WriteNotes(string text)
+    private string ReadNotes()
     {
-        if (text.Length > NotesLimit) throw new ArgumentException($"the notes are limited to {NotesLimit} characters; keep them short");
-        store.SaveNotes(text);
-        return "ok: notes saved (they replace the previous notes).";
+        var now = store.NotesNow();
+        NotesSeen = now.Version;
+        return now.Text.Length > 0 ? now.Text : "(no notes yet)";
+    }
+
+    /// <summary>
+    /// notes_write: the whole new text. Refused over the limit (Settings > Concierge), when the notes changed since this
+    /// turn saw them whole (notes_read, merge, write again), and when it keeps less than <see cref="NotesShrinkShare"/>
+    /// of them without compact: true, so a write from a part of the notes can never erase the rest. Every write is a
+    /// version the person can restore.
+    /// </summary>
+    private string WriteNotes(string text, bool compact)
+    {
+        var limit = store.NotesLimit();
+        if (text.Length > limit)
+            throw new ArgumentException($"your notes are limited to {limit:N0} characters (Settings > Concierge); this text is {text.Length:N0}. {NotesCompactHow} Then write the whole text again.");
+        var now = store.NotesNow();
+        if (NotesSeen != now.Version && now.Text.Length > 0) // empty notes: nothing a write could erase
+            throw new ArgumentException(NotesSeen is null
+                ? "you have not seen your whole notes in this turn: call notes_read, merge your change into the whole text, then write it."
+                : "your notes changed since you read them: call notes_read again, merge your change into the whole text, then write it.");
+        if (!compact && now.Text.Length > 1_000 && text.Length < now.Text.Length * NotesShrinkShare)
+            throw new ArgumentException($"this write keeps {text.Length:N0} of your {now.Text.Length:N0} characters of notes. If you meant to compact them, " +
+                $"check that every preference and open item is still there and call notes_write again with compact: true. Otherwise call notes_read and write the whole text.");
+        NotesSeen = store.SaveNotes(text);
+        var answer = $"ok: notes saved as version {NotesSeen} ({text.Length:N0} of {limit:N0} characters; the person can restore any earlier version).";
+        return text.Length > limit * NotesCompactShare
+            ? answer + $" They are {100 * text.Length / limit}% of your limit: {NotesCompactHow}"
+            : answer;
     }
 
     private static string From(Message m) => m.Source == MessageTypes.PersonSource ? "the person" : m.Source;
@@ -655,9 +698,12 @@ public sealed class ConciergeTools(
         Tool("backlog_add", "Put work in the person's backlog for later (it starts pending; the person marks it ready and dispatches it).",
             ("title", "string", "A short title.", true), ("body", "string", "What and why: the spec a Manager will cut into cards.", false),
             ("team", "string", "The team it is meant for (optional).", false)),
-        Tool("notes_read", "Your notes: what you keep across conversations with the person (preferences, what was dispatched, decisions)."),
-        Tool("notes_write", "Replace your notes. Keep them short and current; write after dispatching work, a decision, or learning a preference.",
-            ("text", "string", "The whole new notes text (markdown).", true)),
+        Tool("notes_read", "Your notes: what you keep across conversations with the person (preferences, what was dispatched, decisions). Your prompt carries them whole unless it says otherwise."),
+        Tool("notes_write", "Replace your notes with the whole new text: your notes as your prompt (or notes_read) gave them, with your change merged in. " +
+                            "Write after dispatching work, a decision, or learning a preference. Refused when they changed since you saw them whole, and when it " +
+                            "drops much of them without compact: true. Every write is a version the person can restore.",
+            ("text", "string", "The whole new notes text (markdown).", true),
+            ("compact", "boolean", "true when this write compacts the notes on purpose (it keeps much less than before); default false.", false)),
         Tool(LessonsWriteTool, "Replace your lessons: what you should do differently next time, for any team (in your prompt as \"Lessons from your earlier work\"). " +
                                $"Write them in a retrospective (skills_get {Skills.ConciergeRetros.HowTo}), or when the person tells you a lesson to keep. Every write is a version the person can restore.",
             ("text", "string", "The whole new lessons text (markdown: headings by where a lesson applies, one \"- \" line per lesson).", true)),

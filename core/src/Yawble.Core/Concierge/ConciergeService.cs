@@ -129,10 +129,68 @@ public sealed class ConciergeService
         "concierge.unwatch" => new JsonObject { ["stopped"] = EndWatch(Id(p), WatchId(p)) },
         "concierge.setWatch" => SetWatch(Id(p), WatchId(p), p.Flag("followUp")),
         // Settings > Concierge: the default agent for new conversations (null = the first available on this computer).
-        "concierge.defaults" => new JsonObject { ["defaultAgent"] = await _bus.ConciergeDefaultAgentAsync(ct) },
-        "concierge.setDefaults" => new JsonObject { ["defaultAgent"] = await SetDefaultAgentAsync(p, ct) },
+        "concierge.defaults" => Defaults(await _bus.ConciergeDefaultAgentAsync(ct)),
+        // setDefaults saves what it carries: defaultAgent (when given) and notesLimit (when given).
+        "concierge.setDefaults" => await SetDefaultsAsync(p, ct),
+        // Settings > Concierge > Notes: the kept versions, one version's text, and Restore (a new version, written by the person).
+        "concierge.notesVersions" => NotesVersionsJson(),
+        "concierge.notesVersion" => NotesVersionJson((int)p.Long("version")),
+        "concierge.notesRestore" => RestoreNotes((int)p.Long("version")),
         _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
     };
+
+    /// <summary>concierge.defaults: the default agent, the notes and lessons limits and their choices, and the notes now (size, version, saved).</summary>
+    private JsonObject Defaults(string? defaultAgent)
+    {
+        var notes = _store.NotesNow();
+        return new JsonObject
+        {
+            ["defaultAgent"] = defaultAgent,
+            ["notesLimit"] = _store.NotesLimit(),
+            ["notesLimits"] = new JsonArray([.. ConciergeStore.NotesLimits.Select(n => (JsonNode)n)]),
+            ["lessonsLimit"] = _store.LessonsLimit(),
+            ["lessonsLimits"] = new JsonArray([.. Skills.ConciergeRetros.Limits.Select(n => (JsonNode)n)]),
+            ["notes"] = new JsonObject { ["chars"] = notes.Text.Length, ["version"] = notes.Version, ["updatedAt"] = notes.UpdatedAt },
+        };
+    }
+
+    /// <summary>concierge.setDefaults: saves what it carries (defaultAgent, notesLimit, lessonsLimit); with none of them, the default agent (null).</summary>
+    private async Task<JsonObject> SetDefaultsAsync(RpcArgs p, CancellationToken ct)
+    {
+        var limits = p.Has("notesLimit") || p.Has("lessonsLimit");
+        try
+        {
+            if (p.Has("notesLimit")) _store.SetNotesLimit((int)p.Long("notesLimit"));
+            if (p.Has("lessonsLimit")) _store.SetLessonsLimit((int)p.Long("lessonsLimit"));
+        }
+        catch (ArgumentException e) { throw new RpcException("bad_params", e.Message); }
+        var agent = p.Object?.ContainsKey("defaultAgent") == true || !limits ? await SetDefaultAgentAsync(p, ct) : await _bus.ConciergeDefaultAgentAsync(ct);
+        return Defaults(agent);
+    }
+
+    private JsonObject NotesVersionsJson() => new()
+    {
+        ["versions"] = new JsonArray([.. _store.NotesVersions().Select(v => (JsonNode)new JsonObject
+        {
+            ["version"] = v.Version, ["writer"] = v.Writer, ["at"] = v.At, ["chars"] = v.Chars,
+        })]),
+        ["current"] = _store.NotesNow().Version,
+    };
+
+    private JsonObject NotesVersionJson(int version) => new()
+    {
+        ["version"] = version,
+        ["text"] = _store.NotesVersionText(version) ?? throw new RpcException("no_such_version", $"version {version} of the notes is not kept"),
+    };
+
+    /// <summary>Restore: the version's text becomes the notes again, as a new version written by the person (refused over the limit).</summary>
+    private JsonObject RestoreNotes(int version)
+    {
+        var text = _store.NotesVersionText(version) ?? throw new RpcException("no_such_version", $"version {version} of the notes is not kept");
+        if (text.Length > _store.NotesLimit())
+            throw new RpcException("too_long", $"version {version} is {text.Length:N0} characters, over the notes limit of {_store.NotesLimit():N0}: raise the limit first");
+        return new JsonObject { ["version"] = _store.SaveNotes(text, ConciergeStore.NotesWriterPerson), ["restored"] = version };
+    }
 
     private async Task<string?> SetDefaultAgentAsync(RpcArgs p, CancellationToken ct)
     {
@@ -356,9 +414,14 @@ public sealed class ConciergeService
             var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
             var lessons = new Skills.SkillCatalog(_store.ConnectionString).ConciergeRetrosNow();
             tools.LessonsSeen = lessons.Version;
-            var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, _store.Notes(), _store.Messages(id), _clock.GetLocalNow(),
+            var notes = _store.NotesNow();
+            var notesLimit = _store.NotesLimit();
+            var lessonsLimit = _store.LessonsLimit();
+            // A turn whose prompt carries the notes whole may write them; one that saw only part must read them first.
+            tools.NotesSeen = ConciergePrompt.NotesWhole(notes.Text, notesLimit) ? notes.Version : null;
+            var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, notes.Text, _store.Messages(id), _clock.GetLocalNow(),
                 review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn,
-                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro);
+                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro, notesLimit: notesLimit, lessonsLimit: lessonsLimit);
             Publish(TurnJson(turn, "running", null));
             _ = Task.Run(() => RunTurnAsync(turn, prompt, tools, carriesOn));
         }

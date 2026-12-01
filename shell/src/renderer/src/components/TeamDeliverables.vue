@@ -5,7 +5,7 @@ import { deliverableTime, type YawbleApi, type DeliverableSummary } from '../../
 import LoadingNote from './LoadingNote.vue';
 import OverallTime from '../timeline/OverallTime.vue';
 import { hasTime } from '../timeline/time';
-import { entryTime, latestDeliverables, TileDeliverablesShown, DeliverableIconPath, deliverableLook } from '../monitor/deliverables';
+import { entryTime, latestDeliverables, TileDeliverablesShown, DeliverableIconPath, deliverableLook, deliverableStatus, WaitingForSays } from '../monitor/deliverables';
 import ItemLink from '../deliverables/ItemLink.vue';
 import { openDeliverablesPage, deliverableItems, type ItemsOf } from '../deliverables/page';
 
@@ -37,8 +37,10 @@ async function loadItems() {
   const got = await deliverableItems(props.api, { teamId: props.teamId, limit: TileDeliverablesShown });
   if (got) items.value = got;
 }
-const tip = (w: DeliverableSummary) =>
-  `${deliverableLook(w).label} · #${w.id} ${w.title}${w.busy.length ? ` · ${w.busy.join(', ')}` : w.ending ? ` · ${w.ending}` : ''}`;
+const tip = (w: DeliverableSummary) => {
+  const waits = deliverableStatus(w) === 'pending' ? WaitingForSays[w.waitingFor ?? 'pending'] ?? WaitingForSays.pending : null;
+  return `${deliverableLook(w).label}${waits ? ` (${waits})` : ''} · #${w.id} ${w.title}${w.busy.length ? ` · ${w.busy.join(', ')}` : w.ending ? ` · ${w.ending}` : ''}`;
+};
 
 // A core that sends change events: read when the bus moves, and every 15 s beside that.
 usePoll(load, Math.max(5000, props.pollMs ?? 5000), { on: { api: props.api, events: [TEAMS_CHANGED] } });
@@ -73,6 +75,7 @@ usePoll(load, Math.max(5000, props.pollMs ?? 5000), { on: { api: props.api, even
 .twf-row.completed { --tone: var(--ok); }
 .twf-row.working { --tone: var(--info); }
 .twf-row.waiting { --tone: var(--warn); }
+.twf-row.pending { --tone: var(--accent); }
 .twf-row.closed, .twf-row.expired { --tone: var(--state-idle); }
 .twf-icon { color: var(--tone); width: 11px; height: 11px; justify-self: center; align-self: center; }
 .twf-row.working .twf-icon { animation: twf-pulse 1.6s ease-in-out infinite; }
