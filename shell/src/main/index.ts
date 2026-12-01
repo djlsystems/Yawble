@@ -66,7 +66,7 @@ async function connectCore(): Promise<CoreClient> {
   // The app's install folder (bin/ with yawble-bridge, yawble-grok-auth, yawble-guardcheck; roles/). The agent CLIs are not in
   // it: the core runs the ones the person installed, found where they are at every launch.
   const installDir = locateInstallDir(repoRoot, app.isPackaged ? process.resourcesPath : undefined);
-  core = await startCore(launch, { dataDir, installDir, onStarting: () => onCoreStarting?.() });
+  core = await startCore(launch, { dataDir, installDir, packaged: app.isPackaged, onStarting: () => onCoreStarting?.() });
   report.file(`the core started (process ${core.child.pid ?? '?'})`);
   core.child.once('exit', (code) => {
     report(`the core exited (${code})`);
