@@ -244,13 +244,23 @@ public sealed partial class TeamRepos
     public Task<string> CloneForTeamAsync(string team, string url, CancellationToken ct = default) =>
         CloneFromAddressAsync(team, url, ClonePathFor(team), ct);
 
-    /// <summary>Clones an address to a folder with the person's own git (no prompt). Returns the folder.</summary>
-    private async Task<string> CloneFromAddressAsync(string team, string url, string target, CancellationToken ct)
+    /// <summary>What a clone of something that is not a repository's address is refused with.</summary>
+    public const string NotAnAddress = "give the repository's address, e.g. https://git.example.com/owner/repo.git or git@git.example.com:owner/repo.git";
+
+    /// <summary>Whether <paramref name="url"/> is an address git may clone: https, http, ssh or file, or git@host:owner/repo (never an option).</summary>
+    public static bool IsAddress(string? url)
     {
         var u = (url ?? "").Trim();
         var ok = Uri.TryCreate(u, UriKind.Absolute, out var parsed) && (parsed.Scheme is "https" or "http" or "ssh" || parsed.Scheme == "file" && u.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
             || System.Text.RegularExpressions.Regex.IsMatch(u, @"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$"); // git@git.example.com:owner/repo.git
-        if (!ok || u.StartsWith('-')) throw new ArgumentException("give the repository's address, e.g. https://git.example.com/owner/repo.git or git@git.example.com:owner/repo.git");
+        return ok && !u.StartsWith('-');
+    }
+
+    /// <summary>Clones an address to a folder with the person's own git (no prompt). Returns the folder.</summary>
+    private async Task<string> CloneFromAddressAsync(string team, string url, string target, CancellationToken ct)
+    {
+        var u = (url ?? "").Trim();
+        if (!IsAddress(u)) throw new ArgumentException(NotAnAddress);
         if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
             throw new ArgumentException($"{target} is already there; pick it as the team's folder instead, or remove it first");
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);

@@ -181,7 +181,7 @@ public static class CompanionTools
                 : $"Set environment variable {Text(args, "name")} for team {team} (the value is not shown here).",
             "doctor_fix" => $"Run the health fix {Text(args, "fix")}. If it removes or archives something, its exact list is shown for another approval first.",
             "team_create" => $"Create team {Text(args, "name")} with " + (Text(args, "manager_cli") is { } managerCli ? $"a {managerCli} Manager" : "the default Manager and members (Settings > Teams)") +
-                             (Text(args, "repo_url") is { } url ? $", cloning {ConciergeReadTools.OriginForDisplay(url)}" : Text(args, "repo_path") is { } path ? $", working on the folder {path}" : "") + ".",
+                             RepoSummary(args) + ".",
             "team_repo_add" => $"Give team {team} the repository {(Text(args, "repo_url") is { } u ? ConciergeReadTools.OriginForDisplay(u) : Text(args, "repo_path"))}" +
                                (Text(args, "name") is { } n ? $" as {n}" : "") + (new RpcArgs(args).Flag("read_only", fromText: true) ? " (a read-only reference)." : " (writable: every member gets a clone)."),
             "team_repo_remove" => $"Take repository {Text(args, "name")} away from team {team} (its folder on this computer is kept).",
@@ -196,6 +196,16 @@ public static class CompanionTools
             _ => $"Run {tool}.",
         };
         return ConciergeReadTools.Scrub(text);
+    }
+
+    /// <summary>team_create's repositories as its plan names them: the main one (cloned or a folder) and the added ones, or none.</summary>
+    private static string RepoSummary(JsonObject args)
+    {
+        static string Show(string item) => Teams.TeamRepos.IsAddress(item) ? "cloning " + ConciergeReadTools.OriginForDisplay(item) : "the folder " + item;
+        var items = Concierge.ConciergeTools.RepoItems(new RpcArgs(args));
+        if (items.Count == 0)
+            return new RpcArgs(args).Flag("no_repo", fromText: true) ? ", with no repository (the app makes an empty one)" : ", with no repository given (refused: it asks for one or No repository)";
+        return ", main repository " + Show(items[0]) + (items.Count > 1 ? "; adding " + string.Join(", ", items.Skip(1).Select(Show)) : "");
     }
 
     /// <summary>A string argument (or a number, as text), trimmed; null when absent or blank.</summary>

@@ -86,7 +86,7 @@ public sealed class FolderAskRpcTests : IAsyncLifetime
 
     private async Task<(long TeamId, MemberRef Manager, MemberRef Ada, MemberRef Ben)> Team(string name = "payments")
     {
-        var teamId = (await Call("teams.create", new { name, managerCli = "claude", members = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var teamId = (await Call("teams.create", new { noRepo = true, name, managerCli = "claude", members = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
         foreach (var m in new[] { "Ada", "Ben" }) await Call("members.add", new { teamId, name = m, cli = "claude" });
         var agents = (await Call("teams.agents", new { teamId }))!.AsArray().Select(a => a!["member"]!).ToList();
         MemberRef Ref(JsonNode m) => new(m["id"]!.GetValue<long>(), teamId, name, m["name"]!.GetValue<string>(),

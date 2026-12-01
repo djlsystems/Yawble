@@ -165,7 +165,10 @@ public class AuditClassificationTests
         "teams.addApproval",
         "teams.addRepo",
         "teams.archive",
+        // The New team dialog's checks and suggestions use the person's own git and gh.
+        "teams.checkRepos",
         "teams.create",
+        "teams.githubRepos",
         "teams.delete",
         "teams.generateNames",
         "teams.localhost",
