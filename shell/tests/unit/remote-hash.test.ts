@@ -15,6 +15,14 @@ describe('parseRemoteHash (the remote view opened from the org dashboard)', () =
     expect(parseRemoteHash('#team=3')).toEqual({ kind: 'team', team: 3 });
   });
 
+  it('#teamName={name} asks for that team by its name, URL-decoded; an id wins over a name', () => {
+    expect(parseRemoteHash('#teamName=Engineering')).toEqual({ kind: 'teamName', name: 'Engineering' });
+    expect(parseRemoteHash('#teamname=DJL%20Websites%20System')).toEqual({ kind: 'teamName', name: 'DJL Websites System' });
+    expect(parseRemoteHash('#teamName=a%26b')).toEqual({ kind: 'teamName', name: 'a&b' });
+    expect(parseRemoteHash('#team=3&teamName=web')).toEqual({ kind: 'team', team: 3 });
+    for (const h of ['#teamName=', '#teamName=%20', '#teamName=%E0%A4%A', `#teamName=${'x'.repeat(201)}`]) expect(parseRemoteHash(h)).toBeNull();
+  });
+
   it('both: the deliverable wins and the team is its hint, in either order', () => {
     expect(parseRemoteHash('#deliverable=413&team=3')).toEqual({ kind: 'deliverable', deliverable: 413, team: 3 });
     expect(parseRemoteHash('#team=3&deliverable=413')).toEqual({ kind: 'deliverable', deliverable: 413, team: 3 });
@@ -147,8 +155,14 @@ describe('the remote view opens where the link says', () => {
     w.unmount();
   });
 
+  it('#teamName=web opens that team (the cloud dashboard knows teams by name)', async () => {
+    const w = await open('#teamName=web', { page: false });
+    expect(document.title).toContain('web');
+    w.unmount();
+  });
+
   it('an unknown team or garbage leaves the start page, with no error', async () => {
-    for (const h of ['#team=42', '#deliverable=x']) {
+    for (const h of ['#team=42', '#teamName=nobody', '#deliverable=x']) {
       const w = await open(h, { page: false });
       expect(w.find('[data-test=concierge-hero]').exists()).toBe(true);
       expect(w.find('[data-test=deliverables-view]').exists()).toBe(false);
