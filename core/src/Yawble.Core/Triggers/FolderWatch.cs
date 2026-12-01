@@ -64,8 +64,7 @@ public static class FolderWatcher
     {
         var listing = new Dictionary<string, long>(StringComparer.Ordinal);
         if (!Directory.Exists(folder)) return listing;
-        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", options))
+        foreach (var file in Ops.FolderWalk.Files(folder))
         {
             if (!string.IsNullOrWhiteSpace(glob) && !FileSystemName.MatchesSimpleExpression(glob.Trim(), file.Name, ignoreCase: true)) continue;
             listing[System.IO.Path.GetRelativePath(folder, file.FullName).Replace('\\', '/')] = file.Length;

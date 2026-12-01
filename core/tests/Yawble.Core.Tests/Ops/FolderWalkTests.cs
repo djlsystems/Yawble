@@ -64,4 +64,60 @@ public sealed class FolderWalkTests : IDisposable
         File.WriteAllBytes(Path.Combine(_root, "top.bin"), new byte[3]);
         Assert.Equal(10, FolderWalk.Size(_root));
     }
+
+    private const uint CloudTag = 0x9000001A;
+    private const uint SymlinkTag = 0xA000000C;
+    private const uint JunctionTag = 0xA0000003;
+
+    private bool Is(string path, string relative) =>
+        string.Equals(Path.GetFullPath(path), Path.GetFullPath(Path.Combine(_root, relative)), StringComparison.OrdinalIgnoreCase);
+
+    [Fact]
+    public void ACloudFileIsListed_AndACloudFolderIsEntered()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "cloud"));
+        File.WriteAllBytes(Path.Combine(_root, "placeholder.pdf"), new byte[5]);
+        File.WriteAllBytes(Path.Combine(_root, "cloud", "inside.pdf"), new byte[2]);
+        PathLinks.SeenWithReparseTag.Value = p => Is(p, "placeholder.pdf") || Is(p, "cloud") ? CloudTag : null;
+        try
+        {
+            Assert.Equal(["inside.pdf", "placeholder.pdf"], FolderWalk.Files(_root).Select(f => f.Name).Order());
+            Assert.Equal(["inside.pdf", "placeholder.pdf"], FolderWalk.Files(_root, "*.PDF").Select(f => f.Name).Order());
+            Assert.Equal(7, FolderWalk.Size(_root));
+        }
+        finally { PathLinks.SeenWithReparseTag.Value = null; }
+    }
+
+    [Theory]
+    [InlineData(SymlinkTag)]
+    [InlineData(JunctionTag)]
+    [InlineData(null)] // the tag cannot be read
+    public void AFileOrFolderWithALinkTag_IsSkippedAndNotEntered(uint? tag)
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "linked"));
+        File.WriteAllBytes(Path.Combine(_root, "linked", "behind.txt"), new byte[1]);
+        File.WriteAllBytes(Path.Combine(_root, "link.txt"), new byte[1]);
+        File.WriteAllBytes(Path.Combine(_root, "plain.txt"), new byte[1]);
+        PathLinks.SeenWithReparseTag.Value = p =>
+            !Is(p, "linked") && !Is(p, "link.txt") ? null : tag ?? throw new IOException("the tag cannot be read");
+        try
+        {
+            Assert.Equal(["plain.txt"], FolderWalk.Files(_root).Select(f => f.Name));
+        }
+        finally { PathLinks.SeenWithReparseTag.Value = null; }
+    }
+
+    [Fact]
+    public void AFolderSeenAsALink_IsNotEntered()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "linked"));
+        File.WriteAllBytes(Path.Combine(_root, "linked", "behind.txt"), new byte[1]);
+        File.WriteAllBytes(Path.Combine(_root, "plain.txt"), new byte[1]);
+        PathLinks.SeenAsLink.Value = p => Is(p, "linked");
+        try
+        {
+            Assert.Equal(["plain.txt"], FolderWalk.Files(_root).Select(f => f.Name));
+        }
+        finally { PathLinks.SeenAsLink.Value = null; }
+    }
 }

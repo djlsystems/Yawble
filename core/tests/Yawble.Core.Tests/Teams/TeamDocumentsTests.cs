@@ -85,6 +85,32 @@ public class TeamDocumentsTests
     }
 
     [Fact]
+    public void ACloudFileOrFolderIsListed_AndOneWithALinkTagIsNot()
+    {
+        var (db, docs) = Make();
+        using (db)
+        {
+            var root = docs.Root("Alpha");
+            foreach (var folder in new[] { "cloud", "junction", "unreadable" }) Directory.CreateDirectory(Path.Combine(root, folder));
+            foreach (var file in new[] { "placeholder.pdf", "link.txt", "plain.txt" }) File.WriteAllText(Path.Combine(root, file), "x");
+            bool Is(string p, string name) =>
+                string.Equals(Path.GetFullPath(p), Path.GetFullPath(Path.Combine(root, name)), StringComparison.OrdinalIgnoreCase);
+            Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = p =>
+                Is(p, "cloud") || Is(p, "placeholder.pdf") ? 0x9000001A
+                : Is(p, "junction") ? 0xA0000003
+                : Is(p, "link.txt") ? 0xA000000C
+                : Is(p, "unreadable") ? throw new IOException("the tag cannot be read")
+                : null;
+            try
+            {
+                var names = docs.List("Alpha", null)["entries"]!.AsArray().Select(e => e!["name"]!.GetValue<string>()).ToArray();
+                Assert.Equal(["cloud", "placeholder.pdf", "plain.txt"], names);
+            }
+            finally { Yawble.Core.Ops.PathLinks.SeenWithReparseTag.Value = null; }
+        }
+    }
+
+    [Fact]
     public void AnUploadWhoseNameIsALink_NeverWritesWhatTheLinkPointsAt()
     {
         var (db, docs) = Make();

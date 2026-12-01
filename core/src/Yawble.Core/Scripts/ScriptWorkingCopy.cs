@@ -56,8 +56,8 @@ public static class ScriptWorkingCopy
     {
         if (!Directory.Exists(folder)) return;
         if (PathLinks.IsLink(folder)) { Directory.Delete(folder); return; }
-        foreach (var f in Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
-            if ((File.GetAttributes(f) & FileAttributes.ReadOnly) != 0) File.SetAttributes(f, FileAttributes.Normal);
+        foreach (var f in FolderWalk.Files(folder))
+            if ((f.Attributes & FileAttributes.ReadOnly) != 0) f.Attributes = FileAttributes.Normal;
         Directory.Delete(folder, recursive: true);
     }
 
