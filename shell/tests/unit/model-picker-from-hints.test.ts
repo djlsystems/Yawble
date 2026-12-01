@@ -188,6 +188,8 @@ describe('New team: the Manager and member rows', () => {
     await type('manager-model-text', ' gpt-7-preview ');
     await choose('member-model-0', '__custom__');
     await type('member-model-0-text', 'claude-next');
+    q<HTMLInputElement>('team-no-repo')!.click(); // a team with no code: the explicit choice
+    await flushPromises();
     q<HTMLButtonElement>('create-team')!.click();
     await flushPromises();
     const sent = of('teams.create')[0].params;
@@ -203,6 +205,8 @@ describe('New team: the Manager and member rows', () => {
     await choose('member-cli-0', 'codex');
     expect(q('member-model-0')!.value).toBe('');
     expect(q('member-model-0-text')).toBeNull();
+    q<HTMLInputElement>('team-no-repo')!.click(); // a team with no code: the explicit choice
+    await flushPromises();
     q<HTMLButtonElement>('create-team')!.click();
     await flushPromises();
     const sent = of('teams.create')[0].params;

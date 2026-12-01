@@ -205,6 +205,8 @@ test('first run: Settings > Agents, two teams, one agent\'s policy, a live termi
     // one word ("Developer Ben" is DeveloperBen).
     await main.locator('[data-test=new-team]').first().click();
     await main.locator('[data-test=team-name]').fill('docs-site');
+    // The Repositories list checks each folder first: an empty one is made the team's repository.
+    mkdirSync(path.join(root, 'repos', 'docs-site'), { recursive: true });
     await main.locator('[data-test=team-repo]').fill(path.join(root, 'repos', 'docs-site'));
     await main.locator('[data-test=add-member-row]').click();
     await main.locator('[data-test=member-name-0]').fill('Writer Cleo');
@@ -213,6 +215,8 @@ test('first run: Settings > Agents, two teams, one agent\'s policy, a live termi
 
     await main.locator('[data-test=new-team]').first().click();
     await main.locator('[data-test=team-name]').fill('payments');
+    // The Repositories list checks each folder first: an empty one is made the team's repository.
+    mkdirSync(path.join(root, 'repos', 'payments'), { recursive: true });
     await main.locator('[data-test=team-repo]').fill(path.join(root, 'repos', 'payments'));
     await main.locator('[data-test=add-member-row]').click();
     await main.locator('[data-test=member-name-0]').fill('Developer Ada');

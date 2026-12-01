@@ -74,6 +74,9 @@ public sealed class UiRpc
     /// <inheritdoc cref="TeamRoutes.Models"/>
     public Agents.MemberModels? Models { get => _teams.Models; set => _teams.Models = value; }
 
+    /// <inheritdoc cref="TeamRoutes.HostCli"/>
+    public Teams.HostCliRunner HostCli { get => _teams.HostCli; set => _teams.HostCli = value; }
+
     /// <inheritdoc cref="ConversationRoutes.Dispatch"/>
     public Func<string, JsonObject?, CancellationToken, Task<JsonNode?>>? Dispatch { get => _conversation.Dispatch; set => _conversation.Dispatch = value; }
 

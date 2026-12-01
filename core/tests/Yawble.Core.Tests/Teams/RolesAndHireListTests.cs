@@ -102,7 +102,7 @@ public class RolesAndHireListTests
             return RunResult.Ok;
         });
         var rig = await Rig.StartAsync(runner);
-        var teamId = (await rig.Call("teams.create", new { name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var teamId = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
         await setUp(rig, teamId);
         await rig.Bus.PersonTellAsync("Alpha", "Manager", "build it", ct: Ct);
         await done.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
@@ -145,7 +145,7 @@ public class RolesAndHireListTests
         await using var rig = await Rig.StartAsync();
         foreach (var team in new[] { "Team B", "Team A" })
         {
-            var id = (await rig.Call("teams.create", new { name = team, managerCli = "claude", members = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+            var id = (await rig.Call("teams.create", new { noRepo = true, name = team, managerCli = "claude", members = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
             await rig.Call("teams.setHireList", new { team = id, rows = new object[] { new { role = "Tester", agent = "claude", model = (string?)null } } });
         }
         var refused = await rig.Refused("roles.remove", new { name = "Tester" });
@@ -172,7 +172,7 @@ public class RolesAndHireListTests
         Assert.Equal("no_such_role", (await rig.Refused("teams.setDefaults", new { hireList = new object[] { new { role = "Juggler", agent = "claude" } } })).Code);
 
         // A new team without a hireList starts from the defaults.
-        var fromDefaults = (await rig.Call("teams.create", new { name = "alpha", managerCli = "claude", members = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var fromDefaults = (await rig.Call("teams.create", new { noRepo = true, name = "alpha", managerCli = "claude", members = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
         var list = (await rig.Call("teams.hireList", new { teamId = fromDefaults }))!.AsArray();
         Assert.Equal(("Developer", "codex", "gpt-5"), (list[0]!["role"]!.GetValue<string>(), list[0]!["agent"]!.GetValue<string>(), list[0]!["model"]!.GetValue<string>()));
         Assert.Equal("Writes the code and its unit tests on its own branch.", list[0]!["job"]!.GetValue<string>());
@@ -180,7 +180,7 @@ public class RolesAndHireListTests
         // New team with its own list and a member row with a role (no name: named for the role; its agent and model as given).
         var beta = (await rig.Call("teams.create", new
         {
-            name = "beta", managerCli = "claude",
+            noRepo = true, name = "beta", managerCli = "claude",
             members = new object[] { new { name = "", cli = "codex", model = "gpt-5-mini", role = "Reviewer" }, new { name = "Developer Zed", cli = "claude" } },
             hireList = new object[] { new { role = "Reviewer", agent = "codex", model = (string?)null } },
         }))!["teamId"]!.GetValue<long>();

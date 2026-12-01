@@ -35,6 +35,7 @@ test('real hello team: a new team, its Manager hires and runs a build-and-test t
     await main.locator('[data-test=new-team]').first().click();
     await main.locator('[data-test=team-name]').fill(team);
     if (process.env.YAWBLE_HELLO_REPO) await main.locator('[data-test=team-repo]').fill(process.env.YAWBLE_HELLO_REPO);
+    else await main.locator('[data-test=team-no-repo]').check(); // no repository given: the explicit choice
     await main.locator('[data-test=manager-cli]').selectOption(process.env.YAWBLE_HELLO_MANAGER_CLI ?? 'claude');
     await main.screenshot({ path: path.join(shots, '1-new-team.png') });
     await main.locator('[data-test=create-team]').click();
