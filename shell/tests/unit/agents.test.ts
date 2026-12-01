@@ -5,6 +5,7 @@ import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
 import type { DetectedCli, YawbleApi } from '../../src/shared/api';
 import { isUiMethod } from '../../src/shared/methods';
 import { terminalPane } from '../../src/renderer/src/terminalPane';
+import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 
 // Settings > Agents, the detection side, against a scripted core (a fake API: no core, no CLI, no network port): a
 // live agents.detect on open, one tile per CLI, install help only when not found, and Test opening the CLI in the sandbox
@@ -232,16 +233,28 @@ describe('agents screen: detection', () => {
     expect(w.find('[data-test=agents-test-note]').exists()).toBe(false);
   });
 
-  it('a cloud viewer sees detection only: no agentProfiles calls, no Model / Edit / Duplicate / Delete / Update / Command line', async () => {
-    const { api, calls } = fakeApi({ 'agents.detect': () => [claude, grokMissing] }, true);
-    const w = mount(AgentsDialog, { props: { api } });
-    await flushPromises();
-    expect(calls.map((c) => c.method)).toEqual(['agents.detect']);
-    expect(w.get('[data-test=agent-cli-claude] [data-test=cli-found]').text()).toBe('Found');
-    // Terminal and Test are sessions on this computer: the window's only (agents.test is refused over the Cloud Link).
-    for (const b of ['terminal-claude', 'test-claude', 'tile-cmd', 'tile-model', 'tile-update', 'tile-duplicate', 'tile-edit', 'tile-delete'])
-      expect(w.find(`[data-test=${b}]`).exists()).toBe(false);
-    expect(w.get('[data-test=agents-remote-note]').text()).toContain('set on the computer itself');
+  it('a cloud viewer sees every agent; what its Cloud Link groups do not allow is disabled with the line that says where to allow it', async () => {
+    cloudAllows.value = { hostPrograms: false, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false };
+    try {
+      const { api, calls } = fakeApi({ ...quiet, 'agents.detect': () => [claude, grokMissing] }, true);
+      const w = mount(AgentsDialog, { props: { api } });
+      await flushPromises();
+      // Custom agents are listed in the cloud too; the Terminal / Test sessions are not asked for while their group is off.
+      expect(calls.map((c) => c.method)).toContain('agentProfiles.list');
+      expect(calls.map((c) => c.method)).not.toContain('agents.testSessions');
+      expect(w.get('[data-test=agent-cli-claude] [data-test=cli-found]').text()).toBe('Found');
+      for (const b of ['terminal-claude', 'test-claude', 'tile-model', 'tile-update', 'tile-duplicate'])
+        expect(w.get(`[data-test=agent-cli-claude] [data-test=${b}]`).attributes('disabled'), b).toBeDefined();
+      expect(w.get('[data-test=agent-cli-claude] [data-test=tile-cmd]').attributes('disabled')).toBeUndefined();
+      expect(w.findAll('[data-test=only-on-computer]').map((p) => p.attributes('data-group'))).toEqual(['agentTerminals', 'installs', 'hostPrograms']);
+      expect(w.get('[data-group=installs]').text()).toBe(onlyOnComputerText('installs'));
+
+      cloudAllows.value = { ...cloudAllows.value, agentTerminals: true, installs: true };
+      await flushPromises();
+      expect(w.get('[data-test=agent-cli-claude] [data-test=test-claude]').attributes('disabled')).toBeUndefined();
+      expect(w.get('[data-test=agent-cli-claude] [data-test=tile-update]').attributes('disabled')).toBeUndefined();
+      expect(w.findAll('[data-test=only-on-computer]').map((p) => p.attributes('data-group'))).toEqual(['hostPrograms']);
+    } finally { cloudAllows.value = null; }
   });
 
   it('the renderer may call agents.* through the bridge', () => {

@@ -585,8 +585,8 @@ public sealed class FolderAskTests : IDisposable
     [Fact]
     public void TheCloudLink_ListsAndAnswers_AsItDoesNetworkAsks()
     {
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("folder.asks", null, allowHostTerminals: false));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("folder.answer", new JsonObject { ["id"] = 1, ["choice"] = "read" }, allowHostTerminals: false));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("folder.asks", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("folder.answer", new JsonObject { ["id"] = 1, ["choice"] = "read" }, Yawble.Core.Link.CloudAllows.None));
         Assert.Equal(Yawble.Core.Link.RemoteAccess.Kind.Reads, Yawble.Core.Link.RemoteAccess.Kinds["folder.asks"]);
         Assert.Equal(Yawble.Core.Link.RemoteAccess.Kind.Changes, Yawble.Core.Link.RemoteAccess.Kinds["folder.answer"]);
         Assert.Equal(Yawble.Core.Link.RemoteAccess.Kinds["network.answer"], Yawble.Core.Link.RemoteAccess.Kinds["folder.answer"]);

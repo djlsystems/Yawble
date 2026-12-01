@@ -120,6 +120,7 @@ public class AuditClassificationTests
         "link.forget",
         "link.pair",
         "link.setAllowHostTerminals",
+        "link.setAllows",
         "link.setShowCode",
         "logs.prune",
         "logs.setRetention",

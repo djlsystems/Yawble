@@ -402,11 +402,11 @@ public class CommitViewTests
         foreach (var m in new[] { "git.commitShow", "git.commitDiff" })
         {
             Assert.True(RemoteAccess.Reads(m, new JsonObject()));
-            Assert.Null(RemoteAccess.Refusal(m, new JsonObject(), allowHostTerminals: false, RemoteAccess.Read, showCode: true));
+            Assert.Null(RemoteAccess.Refusal(m, new JsonObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: true));
             Assert.True(AuditLog.IsReadOnly(m));
         }
-        Assert.Null(RemoteAccess.Refusal("git.commitShow", new JsonObject(), allowHostTerminals: false, RemoteAccess.Read, showCode: false));
-        Assert.Equal(RemoteAccess.CodeHidden, RemoteAccess.Refusal("git.commitDiff", new JsonObject(), allowHostTerminals: false, RemoteAccess.Read, showCode: false));
+        Assert.Null(RemoteAccess.Refusal("git.commitShow", new JsonObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: false));
+        Assert.Equal(RemoteAccess.CodeHidden, RemoteAccess.Refusal("git.commitDiff", new JsonObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: false));
     }
 
     [Theory]

@@ -6,6 +6,9 @@ import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 import LoadingNote from './LoadingNote.vue';
 import { useNarrow } from '../narrowScreen';
+import OnlyOnComputer from './OnlyOnComputer.vue';
+import { cloudAllowed } from '../cloudAllows';
+import { readOnly } from '../remoteAccess';
 
 /**
  * Logs: every log the app keeps, one at a time, as a table that filters, sorts and loads pages as it scrolls. On this
@@ -83,7 +86,9 @@ const whoPick = computed<string>({
     member.value = v;
   },
 });
-const local = computed(() => !props.api.remote);
+/** Prune and Retention are offered to the window and to a full remote view; they work there under "Logs clean-up". */
+const local = computed(() => !props.api.remote || !readOnly.value);
+const mayLogs = computed(() => cloudAllowed(props.api, 'logs'));
 /** On a phone the filters fold behind a Filters button (closed at first), so the entries get the screen. */
 const filtersOpen = ref(false);
 /** On a phone Prune… and Retention… fold behind a ⋯ (the bar is then one row in landscape). */
@@ -336,11 +341,12 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
           <button v-if="phone" type="button" class="actions-toggle" :class="{ on: actionsOpen }" aria-label="More: Prune, Retention" :aria-expanded="actionsOpen"
             data-test="logs-actions-toggle" @click="actionsOpen = !actionsOpen">⋯</button>
           <div v-show="!phone || actionsOpen" class="actions" :class="{ menu: phone }" data-test="logs-actions" @click="actionsOpen = false">
-            <button v-if="sourceInfo?.prunable" type="button" :class="{ on: panel === 'prune' }" data-test="logs-prune-open" @click="panel = panel === 'prune' ? null : 'prune'; pruning = null">Prune…</button>
-            <button type="button" :class="{ on: panel === 'retention' }" data-test="logs-retention-open" @click="panel = panel === 'retention' ? null : 'retention'">Retention…</button>
+            <button v-if="sourceInfo?.prunable" type="button" :class="{ on: panel === 'prune' }" :disabled="!mayLogs" data-test="logs-prune-open" @click="panel = panel === 'prune' ? null : 'prune'; pruning = null">Prune…</button>
+            <button type="button" :class="{ on: panel === 'retention' }" :disabled="!mayLogs" data-test="logs-retention-open" @click="panel = panel === 'retention' ? null : 'retention'">Retention…</button>
           </div>
         </template>
       </div>
+      <OnlyOnComputer :api="api" group="logs" />
       <p v-if="sourceInfo && !phone" class="about muted small" data-test="logs-about">{{ sourceInfo.about }}</p>
 
       <!-- On a phone the filters (and the Sort by row) sit at the top of the list's scroller and scroll away with it, so

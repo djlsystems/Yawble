@@ -8,6 +8,7 @@ import CompanionPanel from '../../src/renderer/src/components/CompanionPanel.vue
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import { type CoreEvent, type YawbleApi } from '../../src/shared/api';
 import { isUiMethod } from '../../src/shared/methods';
+import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 
 // A fake API only: no core, no network. Each method answers from `answers`; anything else fails the call.
 function fakeApi(answers: Record<string, (params: any) => unknown>, extra: Partial<YawbleApi> = {}) {
@@ -278,14 +279,32 @@ describe('CompanionAsks', () => {
     expect(listeners).toHaveLength(0);
   });
 
-  it('HiddenInARemoteView', async () => {
-    const { api, calls, listeners } = fakeApi({ 'companion.list': () => list({ pairings: [pairing()] }) }, { remote: true });
-    const w = mount(CompanionAsks, { props: { api, pollMs: 60_000 } });
-    await flushPromises();
-    expect(w.find('[data-test=companion-pairing]').exists()).toBe(false);
-    expect(calls).toHaveLength(0);
-    expect(listeners).toHaveLength(0);
-    w.unmount();
+  it('InARemoteView_ListsTheConciergesRequests_AndAnswersThemOnlyUnderConciergeActions', async () => {
+    const concierge = { ...action('Merge pull request #3'), id: 'c1', client: 'Concierge', tool: 'git_pr_merge', team: 'alpha' };
+    const { api, calls } = fakeApi({
+      // The core lists a cloud viewer the Concierge's requests only (no pairing, no client).
+      'companion.list': () => list({ actions: [concierge] }),
+      'companion.decideAction': () => ({ id: 'c1', state: 'denied', plan: concierge.plan, result: null, nextId: null }),
+    }, { remote: true });
+    cloudAllows.value = { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false };
+    try {
+      const w = mount(CompanionAsks, { props: { api, pollMs: 60_000 } });
+      await flushPromises();
+      const card = w.get('[data-test=companion-action]');
+      expect(card.get('h3').text()).toContain('The Concierge asks to run git_pr_merge');
+      expect(card.get('[data-test=companion-approve]').attributes('disabled')).toBeDefined();
+      expect(card.get('[data-test=companion-deny]').attributes('disabled')).toBeDefined();
+      expect(card.get('[data-test=only-on-computer]').text()).toBe(onlyOnComputerText('conciergeActions'));
+      expect(onlyOnComputerText('conciergeActions')).toBe("This can only be done on the computer. Turn on 'Concierge actions' in Settings › Cloud Link on the computer to allow it here.");
+
+      cloudAllows.value = { ...cloudAllows.value, conciergeActions: true };
+      await flushPromises();
+      expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
+      await w.get('[data-test=companion-deny]').trigger('click');
+      await flushPromises();
+      expect(calls.find((c) => c.method === 'companion.decideAction')?.params).toEqual({ id: 'c1', approve: false });
+      w.unmount();
+    } finally { cloudAllows.value = null; }
   });
 
   it('ShowsNothingWhenTheCoreHasNoCompanion', async () => {

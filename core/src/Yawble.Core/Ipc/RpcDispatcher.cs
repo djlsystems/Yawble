@@ -124,6 +124,8 @@ public sealed class RpcDispatcher(
             "link.forget" => ForgetAsync(ct),
             "link.setAllowHostTerminals" => Task.FromResult<JsonNode?>(Then(() => Link().SetAllowHostTerminals(parameters?["allow"]?.GetValue<bool>() ?? false))),
             // Settings > Cloud Link, "Show members' code to cloud viewers" (the window only: link. is refused remotely).
+            // Settings > Cloud Link, the groups cloud viewers may be allowed ({ hostPrograms: true, ... }; the window only).
+            "link.setAllows" => Task.FromResult<JsonNode?>(Then(() => Link().SetAllows(parameters))),
             "link.setShowCode" => Task.FromResult<JsonNode?>(Then(() => Link().SetShowCode(parameters?["show"]?.GetValue<bool>() ?? true))),
             "runs.stop" => StopRunAsync(parameters, ct),
             // A file on its way in, in pieces (Uploads/UploadRpc.cs).
@@ -317,11 +319,15 @@ public sealed class RpcDispatcher(
         return Task.FromResult<JsonNode?>(AgentTests().Sessions());
     }
 
-    /// <summary>An agent's terminal is a session on this computer the person watches and types into: the window only (never the Cloud Link).</summary>
+    /// <summary>
+    /// An agent's terminal is a session on this computer the person watches and types into: the window, or a Cloud Link viewer
+    /// under "Agent terminals and Debug runs".
+    /// </summary>
     private static void WindowOnly()
     {
-        if (Provenance.Actor.Current is not { Via: Provenance.Actor.App })
-            throw new RpcException("forbidden", "an agent's terminal is opened in the app's window on this computer");
+        if (!Yawble.Core.Link.CloudAllows.Permit(Provenance.Actor.Current, Yawble.Core.Link.CloudGroup.AgentTerminals))
+            throw new RpcException("forbidden", Provenance.Actor.Current is { Via: Provenance.Actor.Cloud }
+                ? Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.AgentTerminals) : "an agent's terminal is opened in the app's window on this computer");
     }
 
     private async Task<JsonNode?> SchedulerState(CancellationToken ct) => Serialize(await scheduler!(ct));

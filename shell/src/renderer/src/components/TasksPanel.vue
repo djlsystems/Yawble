@@ -9,6 +9,7 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import ProgramOptionsForm from './ProgramOptionsForm.vue';
 import TaskAskCard from './TaskAskCard.vue';
+import { cloudAllowed, onlyOnComputerText } from '../cloudAllows';
 
 /**
  * Programs agents may run: per team, what the person allowed to run on this computer, outside the sandbox. Each entry
@@ -145,7 +146,7 @@ onMounted(load);
     <LoadingNote v-if="!loaded" text="Loading the programs…" />
     <template v-if="asks.length">
       <h4 data-test="tasks-waiting-title">Waiting for your answer</h4>
-      <TaskAskCard v-for="a in asks" :key="`ask-${a.id}`" :ask="a" :team="a.team ?? teamName" :busy="busy" :pending="pendingOf(a)"
+      <TaskAskCard v-for="a in asks" :key="`ask-${a.id}`" :ask="a" :api="api" :team="a.team ?? teamName" :busy="busy" :pending="pendingOf(a)"
         @once="answer(a, 'once')" @always="answer(a, 'always')" @decline="(n: string) => answer(a, 'decline', n)" />
     </template>
 
@@ -167,7 +168,8 @@ onMounted(load);
           <div v-if="t.problem" class="small warn" data-test="task-problem-text">It cannot run now: {{ t.problem }}</div>
         </div>
         <button v-if="t.runningRunId" :disabled="busy" data-test="task-stop" @click="cancel(t.runningRunId)"><BusyLabel :busy="doing === `stop:${t.runningRunId}`" text="Stopping…">Stop</BusyLabel></button>
-        <button v-else :disabled="busy" data-test="task-run-now" title="Run it now yourself" @click="runNow(t)"><BusyLabel :busy="doing === `run:${t.def.name}`" text="Starting…">Run now</BusyLabel></button>
+        <button v-else :disabled="busy || (t.confirmed === false && !cloudAllowed(api, 'hostPrograms'))" data-test="task-run-now"
+          :title="t.confirmed === false && !cloudAllowed(api, 'hostPrograms') ? onlyOnComputerText('hostPrograms') : 'Run it now yourself'" @click="runNow(t)"><BusyLabel :busy="doing === `run:${t.def.name}`" text="Starting…">Run now</BusyLabel></button>
         <button :disabled="busy" data-test="task-advanced" :aria-expanded="editing === t.def.name" @click="editing = editing === t.def.name ? null : t.def.name">Advanced</button>
         <button class="danger" :disabled="busy" data-test="task-revoke" @click="revoke(t)"><BusyLabel :busy="doing === `revoke:${t.def.name}`" text="Revoking…">Revoke</BusyLabel></button>
       </header>

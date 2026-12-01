@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
+import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import McpAddDialog from '../../src/renderer/src/components/McpAddDialog.vue';
 import McpServersPanel from '../../src/renderer/src/components/McpServersPanel.vue';
@@ -204,10 +205,10 @@ describe('McpAddDialog', () => {
     const { w, calls } = await open(base({ 'integrations.mcpImportScan': () => [cand()] }), true);
     expect(calls.some((c) => c.method === 'integrations.mcpImportScan')).toBe(false);
     expect(t(w, 'mcp-import').exists()).toBe(false);
-    expect(t(w, 'mcp-import-remote').text()).toBe('Sign-ins and imports are managed on the computer itself.');
+    expect(t(w, 'mcp-import-remote').text()).toBe(onlyOnComputerText('credentials'));
     await t(w, 'mode-remote').setValue(true);
     expect(t(w, 'f-signin').exists()).toBe(false);
-    expect(t(w, 'f-signin-remote').text()).toContain('managed on the computer itself');
+    expect(t(w, 'f-signin-remote').text()).toBe(onlyOnComputerText('credentials'));
     await t(w, 'mode-local').setValue(true);
     await t(w, 'env-add').trigger('click');
     await t(w, 'env-secret').setValue(true);

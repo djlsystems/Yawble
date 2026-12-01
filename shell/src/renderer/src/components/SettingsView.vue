@@ -53,7 +53,7 @@ const tabs = computed(() => [
   { id: 'integrations' as const, label: 'Integrations', test: 'open-integrations' },
   { id: 'scripts' as const, label: 'Scripts', test: 'open-scripts-settings' },
   ...(api.remote ? [] : [{ id: 'link' as const, label: 'Cloud Link', test: 'open-link' }]),
-  ...(api.remote ? [] : [{ id: 'health' as const, label: 'Health', test: 'open-health' }]),
+  { id: 'health' as const, label: 'Health', test: 'open-health' },
   ...(api.remote ? [] : [{ id: 'companion' as const, label: 'Companion', test: 'open-companion' }]),
   { id: 'system' as const, label: 'System', test: 'open-system' },
 ]);
@@ -115,10 +115,10 @@ async function set(patch: Partial<ShellSettings>) {
           </label>
         </template>
         <p v-else class="muted">These are set on the computer itself.</p>
-        <UpdatesSection v-if="!api.remote" :api="api" />
-        <BackupsSection v-if="!api.remote" :api="api" />
+        <UpdatesSection :api="api" />
+        <BackupsSection :api="api" />
       </section>
-      <HealthPanel v-else-if="tab === 'health' && !api.remote" :api="api" @open="emit('connections')" @changed="emit('changed')" />
+      <HealthPanel v-else-if="tab === 'health'" :api="api" @open="emit('connections')" @changed="emit('changed')" />
       <CompanionPanel v-else-if="tab === 'companion' && !api.remote" :api="api" />
       <AgentsDialog v-else-if="tab === 'agents'" inline :api="api" />
       <ConciergeSettings v-else-if="tab === 'concierge'" :api="api" />

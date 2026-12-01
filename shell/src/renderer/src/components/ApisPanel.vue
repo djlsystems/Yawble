@@ -6,6 +6,7 @@ import { errorText, resolveApi } from '../api';
 import { IntegrationDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import { cloudAllowed, cloudLine } from '../cloudAllows';
 
 /**
  * APIs: web services added by their address (and websites, which agents use in a browser window on this computer). The app reads the service's OpenAPI description (Discover) and lists its actions, which the
@@ -14,7 +15,8 @@ import BusyLabel from './BusyLabel.vue';
 const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[] }>();
 const emit = defineEmits<{ (e: 'count', n: number): void }>();
 const api = resolveApi(props.api);
-const remote = computed(() => !!api.remote);
+/** Adding, removing and discovering APIs needs "Credentials, connections and sign-ins" in a remote view. */
+const remote = computed(() => !cloudAllowed(api, 'credentials'));
 
 const apis = ref<ApiRow[]>([]);
 const error = ref<string | null>(null);
@@ -134,7 +136,7 @@ onBeforeUnmount(() => off?.());
       <button data-test="api-add" @click="add(false)">+ Add API</button>
       <button data-test="website-add" @click="add(true)">+ Add website</button>
     </div>
-    <p v-else class="muted small" data-test="apis-remote">APIs are added, removed and discovered on the computer itself.</p>
+    <p v-else class="muted small" data-test="apis-remote">{{ cloudLine('credentials') }}</p>
     <IntegrationDialog v-if="editing !== null" :key="(editingWebsite ? 'w:' : 'a:') + editing" :api="api" kind="api" :website="editingWebsite" :name="editing" :teams="teams" :initial-scope="null" @close="closed" @saved="load" />
   </section>
 </template>

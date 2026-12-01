@@ -312,10 +312,12 @@ public sealed class ToolAskTests : IDisposable
         Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() => _asks.InstallAsync(id, Ct))).Code);
         Assert.Empty(_host.Runs);
 
-        Assert.Equal(ToolAskService.InstallRefusal, Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, allowHostTerminals: true));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.asks", null, allowHostTerminals: false));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.catalog", null, allowHostTerminals: false));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.notNow", new JsonObject { ["id"] = id }, allowHostTerminals: false));
+        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Installs),
+            Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, new Yawble.Core.Link.CloudAllows(Installs: true)));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.asks", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.catalog", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.notNow", new JsonObject { ["id"] = id }, Yawble.Core.Link.CloudAllows.None));
         Assert.True(AuditLog.IsReadOnly("tools.asks"));
         Assert.True(AuditLog.IsReadOnly("tools.catalog"));
         Assert.False(AuditLog.IsReadOnly("tools.install"));

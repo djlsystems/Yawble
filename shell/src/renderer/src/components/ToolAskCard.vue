@@ -7,6 +7,8 @@ import { checkToolAgain } from '../../../shared/api';
 import { errorText } from '../api';
 import { displayName } from '../faces/faces';
 import BusyLabel from './BusyLabel.vue';
+import OnlyOnComputer from './OnlyOnComputer.vue';
+import { cloudAllowed, INSTALL_AT_COMPUTER } from '../cloudAllows';
 import { useBusy } from '../busy';
 import { usePhone } from '../phone';
 
@@ -14,7 +16,8 @@ import { usePhone } from '../phone';
  * One tool ask in Needs you: a developer tool from the app's catalog that a member asked for, with who asked, why, and
  * the exact command. Install calls tools.install (winget on Windows, pkexec on Linux) and shows its progress; a
  * cancelled or refused install keeps the item open. Where the app cannot install, the item shows the command and
- * Check again. Install runs only in the window on this computer. Everything shown is agent-influenced text: always
+ * Check again. A remote view installs only while "Installs and updates" is allowed for the Cloud Link (the install
+ * still runs on the computer, where Windows may ask for permission). Everything shown is agent-influenced text: always
  * plain text ({{ }}), never HTML.
  */
 const props = defineProps<{ ask: ToolAsk; api: YawbleApi }>();
@@ -24,8 +27,10 @@ const phone = usePhone();
 
 const name = computed(() => props.ask.displayName || props.ask.tool);
 const choices = computed(() => props.ask.choices ?? []);
-/** Install is offered here: the core can run winget or pkexec, and this is the window on this computer. */
-const canInstall = computed(() => props.ask.canInstall && !props.api.remote && (!choices.value.length || choices.value.includes('install')));
+/** Install is offered: the core can run winget or pkexec. */
+const canInstall = computed(() => props.ask.canInstall && (!choices.value.length || choices.value.includes('install')));
+/** Whether this view may install (the window always; a remote view under "Installs and updates"). */
+const mayInstall = computed(() => cloudAllowed(props.api, 'installs'));
 /** Check again: the core offers it (Linux and macOS); it installs nothing, so a remote view may use it too. */
 const canCheckAgain = computed(() => choices.value.includes('checkAgain'));
 const pkexec = computed(() => props.ask.installer === 'pkexec');
@@ -79,7 +84,7 @@ async function install() {
       else message.value = r.message; // the failure is also kept on the ask (error) for Try again
       emit('answered', r);
     } catch (e) {
-      error.value = props.api.remote ? `Install it in the Yawble window on the computer. (${errorText(e)})` : errorText(e);
+      error.value = errorText(e);
     } finally { progress.value = null; }
   }, 'install');
 }
@@ -129,9 +134,8 @@ async function notNow() {
     <p v-if="manualCommand" class="small" data-test="tool-ask-command">
       <span class="muted">{{ canCheckAgain ? 'Run this on the computer, then choose Check again:' : 'Run this on the computer, then tell the team to retry:' }}</span> <code>{{ manualCommand }}</code>
     </p>
-    <p v-if="api.remote && ask.canInstall" class="small hint" data-test="tool-ask-remote">
-      {{ canCheckAgain ? 'Install it in the Yawble window on the computer; here you can choose Check again or Not now.' : 'Install it in the Yawble window on the computer; here you can only say Not now.' }}
-    </p>
+    <OnlyOnComputer v-if="canInstall" :api="api" group="installs" />
+    <p v-if="api.remote && canInstall && mayInstall" class="small hint" data-test="tool-ask-remote">{{ INSTALL_AT_COMPUTER }}</p>
     <p v-if="homeOnly" class="small hint" data-test="tool-ask-homeOnly">{{ homeOnly }}</p>
 
     <p v-if="installing" class="small progress" data-test="tool-ask-progress" :data-phase="progress?.phase || 'installing'" role="status">
@@ -141,7 +145,7 @@ async function notNow() {
 
     <input v-if="!installing" v-model="note" class="note" placeholder="A note for the agent if you say Not now (optional)" maxlength="500" data-test="tool-ask-note" />
     <div class="buttons">
-      <button v-if="canInstall" class="primary" v-change data-test="tool-ask-install" :disabled="busy.is('answer') || installing" :aria-busy="installing"
+      <button v-if="canInstall" class="primary" v-change data-test="tool-ask-install" :disabled="!mayInstall || busy.is('answer') || installing" :aria-busy="installing"
         :title="`Runs the command above on this computer, then looks for ${ask.tool} again`" @click="install">
         <BusyLabel :busy="installing" text="Installing…">{{ installLabel }}</BusyLabel>
       </button>

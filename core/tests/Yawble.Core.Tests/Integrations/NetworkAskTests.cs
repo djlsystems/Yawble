@@ -451,9 +451,9 @@ public sealed class NetworkAskTests : IDisposable
     [Fact]
     public void TheCloudLinkMayListAndAnswer_LikeOtherPolicyChanges()
     {
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("network.asks", null, allowHostTerminals: false));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("network.answer", new JsonObject { ["id"] = 1, ["choice"] = "agent" }, allowHostTerminals: false));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("policy.saveLoosen", null, allowHostTerminals: false));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("network.asks", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("network.answer", new JsonObject { ["id"] = 1, ["choice"] = "agent" }, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("policy.saveLoosen", null, Yawble.Core.Link.CloudAllows.None));
         // The answer is audited (a change); the list is a read.
         Assert.False(AuditLog.IsReadOnly("network.answer"));
         Assert.True(AuditLog.IsReadOnly("network.asks"));

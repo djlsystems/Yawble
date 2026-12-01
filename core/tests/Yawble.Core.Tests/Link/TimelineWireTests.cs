@@ -66,8 +66,8 @@ public class TimelineWireTests
         var p = JsonNode.Parse(args)!.AsObject();
         Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["timeline.get"]);
         Assert.True(RemoteAccess.Reads("timeline.get", p));
-        Assert.Null(RemoteAccess.Refusal("timeline.get", p, allowHostTerminals: false, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("timeline.get", p, allowHostTerminals: false, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("timeline.get", p, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("timeline.get", p, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
         // Only that name: the prefix and a new name under it are not reads.
         Assert.False(RemoteAccess.Reads("timeline.", null));
         Assert.False(RemoteAccess.Reads("timeline.zzzNew", null));

@@ -756,18 +756,23 @@ public sealed class CoreServices : IAsyncDisposable
 
     /// <summary>
     /// "Needs You" counts the failing checks and the pairings and requests waiting for the person: the window's overview
-    /// reads services that stand on the window's own operations.
+    /// reads services that stand on the window's own operations. The Concierge's requests for approval (alerts of kind
+    /// "action") are counted and listed for the window and for Cloud Link viewers alike; a companion client's are the window's.
     /// </summary>
     private void BindNeedsYouToWindow()
     {
         var doctorService = Doctor;
         var conciergeApprovals = Approvals;
         Window.ExtraNeedsYou = Yawble.Core.Companion.CompanionHost.NeedsYou(
-            () => doctorService.LastFailCount + (Yawble.Core.Provenance.Actor.Current?.Via == Yawble.Core.Provenance.Actor.App ? conciergeApprovals.PendingCount : 0), Companion);
-        Window.ExtraAlerts = () => Yawble.Core.Provenance.Actor.Current?.Via == Yawble.Core.Provenance.Actor.App
+            () => doctorService.LastFailCount + (SeesConciergeActions() ? conciergeApprovals.PendingCount : 0), Companion);
+        Window.ExtraAlerts = () => SeesConciergeActions()
             ? conciergeApprovals.Pending().Select(e => (e.Asked, "action", $"{e.Tool}: {e.Plan.Split('\n', 2)[0].Trim()}", e.Team))
             : [];
     }
+
+    /// <summary>Whether the caller sees the Concierge's requests for approval in Needs you: the window and Cloud Link viewers.</summary>
+    internal static bool SeesConciergeActions() =>
+        Yawble.Core.Provenance.Actor.Current?.Via is Yawble.Core.Provenance.Actor.App or Yawble.Core.Provenance.Actor.Cloud;
 
     /// <summary>The dispatcher answers with the Cloud Link's own operations; a remote viewer's calls come back through the dispatcher.</summary>
     private void BindDispatcherToLink() => _dispatcherForLink.Bind(Dispatcher);

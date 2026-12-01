@@ -6,8 +6,8 @@ using Yawble.Core.Provenance;
 namespace Yawble.Core.Agents.Profiles;
 
 /// <summary>
-/// The window's calls for custom agents and the change history. The prefix is "agentProfiles.", which is not in
-/// RemoteAccess's list: none of this goes over the Cloud Link.
+/// The window's calls for custom agents and the change history. Over the Cloud Link (RemoteAccess) the reads (list,
+/// history, check) are open to every viewer.
 /// </summary>
 public sealed class AgentProfileRpc(AgentProfileStore store, AgentChangeLog log)
 {

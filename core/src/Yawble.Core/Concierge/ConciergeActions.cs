@@ -212,8 +212,8 @@ public sealed class ConciergeActions(
     public ConciergeHostTasks? HostTasks { get; set; }
 
     /// <summary>
-    /// What a turn started through the Cloud Link may not do (git deletes and anything hard to undo stay on
-    /// the computer). Remote viewers keep the read tools and the backlog and board actions.
+    /// What a turn started through the Cloud Link may not do unless the person allows "Concierge actions" for cloud viewers
+    /// (git deletes and anything hard to undo). Remote viewers keep the read tools and the backlog and board actions.
     /// </summary>
     public static readonly IReadOnlyList<string> LocalOnly =
     [
@@ -225,7 +225,8 @@ public sealed class ConciergeActions(
     public static string RemoteRefusal(string tool) =>
         $"refused: {tool} is only for the person at this computer, not over the Cloud Link (this conversation's message did not come from the app's window here: " +
         "it came through the Cloud Link, or from somewhere not known to be the person at the computer). " +
-        "Nothing was changed and no list was made. Tell the person they can do it on the computer itself; from here you can still read everything and use the backlog and board actions.";
+        "Nothing was changed and no list was made. Tell the person they can do it on the computer itself, or turn on 'Concierge actions' in Settings › Cloud Link on the computer to allow it from the cloud; " +
+        "from here you can still read everything and use the backlog and board actions.";
 
     /// <summary>The refusal a turn the person did not start (a watch's review of updates) gets for every action.</summary>
     public static string ReviewRefusal(string tool) =>
