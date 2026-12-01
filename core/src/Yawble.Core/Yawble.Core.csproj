@@ -27,6 +27,14 @@
     <EmbeddedResource Include="Policy/public_suffix_list.dat" LogicalName="Yawble.Core.Policy.public_suffix_list.dat" />
     <Content Include="../../../sandbox.lock.json" Link="sandbox.lock.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The test runners and stand-ins (TestRunners/: YAWBLE_RUNNER=fake-hang, fake-complete, fake-pty, YAWBLE_FAKE_RUN_TICKS)
+       are in Debug and test builds only. A Release core ships none of them, and ignores those switches (Bus/TestRunnerSwitches.cs). -->
+  <PropertyGroup Condition="'$(Configuration)' != 'Release'">
+    <DefineConstants>$(DefineConstants);YAWBLE_TEST_RUNNERS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <Compile Remove="TestRunners/**" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Yawble.Core.Tests" />
   </ItemGroup>

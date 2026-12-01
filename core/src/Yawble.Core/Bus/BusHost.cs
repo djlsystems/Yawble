@@ -3,7 +3,8 @@ namespace Yawble.Core.Bus;
 /// <summary>
 /// Starts the core's one bus engine over the app database. The runner is chosen by YAWBLE_RUNNER:
 /// unset → the core's sandbox launcher, or <see cref="UnavailableRunner"/> when it has none; "fake-hang" or
-/// "fake-complete" → <see cref="FakeAgentRunner"/>, which exists only so tests can drive and kill the real core process.
+/// "fake-complete" → FakeAgentRunner (TestRunners/), which exists only so tests can drive and kill the real core process.
+/// A Release core has no FakeAgentRunner and does not read YAWBLE_RUNNER (<see cref="TestRunnerSwitches"/>).
 /// </summary>
 public static class BusHost
 {
@@ -47,12 +48,17 @@ public static class BusHost
         Func<CancellationToken, Task<IReadOnlyList<AgentChoice>>>? availableAgents = null,
         Func<IAgentRunner, IAgentRunner>? wrapRunner = null, Teams.TeamEnvVault? envVault = null)
     {
+#if YAWBLE_TEST_RUNNERS
         var chosen = runner ?? env(RunnerVariable) switch
         {
             "fake-hang" => new FakeAgentRunner(FakeAgentRunner.Mode.Hang),
             "fake-complete" => new FakeAgentRunner(FakeAgentRunner.Mode.Complete),
             _ => launcher ?? new UnavailableRunner(),
         };
+#else
+        // A Release core has no test runners: YAWBLE_RUNNER is not read (TestRunnerSwitches logs that it is ignored).
+        var chosen = runner ?? launcher ?? new UnavailableRunner();
+#endif
         // One TeamRepos per core: its per-team lock serialises runs' fetch-back and push with the Git dialog's actions.
         var repos = appDataRoot is null ? null : new Teams.TeamRepos(appDataRoot, connectionString, log: log);
         if (runner is null && repos is not null && chosen is not UnavailableRunner)
@@ -85,20 +91,4 @@ public sealed class UnavailableRunner(string? reason = null) : IAgentRunner
 {
     public Task<RunResult> RunAsync(RunContext run, CancellationToken ct) =>
         Task.FromResult(RunResult.Fail(reason ?? "no agent launcher in this build"));
-}
-
-/// <summary>Test-only runner (no sandbox, no CLI). Hang: runs until the core stops. Complete: a member hands back, then the run ends.</summary>
-public sealed class FakeAgentRunner(FakeAgentRunner.Mode mode) : IAgentRunner
-{
-    public enum Mode { Hang, Complete }
-
-    public async Task<RunResult> RunAsync(RunContext run, CancellationToken ct)
-    {
-        if (mode == Mode.Hang)
-        {
-            await Task.Delay(Timeout.Infinite, ct);
-        }
-        if (run.Member.Role == MemberRole.Member) await run.HandbackAsync($"fake run {run.RunId} done", ct);
-        return RunResult.Ok;
-    }
 }
