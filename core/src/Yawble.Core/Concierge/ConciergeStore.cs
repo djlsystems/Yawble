@@ -13,6 +13,12 @@ public sealed record ConciergeMessageRow(
     long Id, string ConversationId, string Role, string Text, string At, string? State, string? Error,
     IReadOnlyList<ConciergeToolUse> Tools, string? Cli, string? RunKey, string? Team = null, string? Kind = null, long? Seq = null);
 
+/// <summary>The Concierge's notes now: the text, the version it is at (0: none kept yet) and when it was saved.</summary>
+public sealed record ConciergeNotesState(string Text, int Version, string? UpdatedAt);
+
+/// <summary>A kept write of the Concierge's notes (0078): who wrote it (concierge | person), when, and how long it is.</summary>
+public sealed record ConciergeNotesVersion(int Version, string Writer, string At, int Chars);
+
 /// <summary>A follow-up the Concierge keeps in a conversation: a deliverable it dispatched, or a whole team (0013).</summary>
 public sealed record WatchRow(
     long Id, string ConversationId, string Team, long? Deliverable, string What, bool FollowUp, long SinceSeq,
@@ -167,9 +173,82 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
         return c.Scalar("SELECT text FROM concierge_notes WHERE id = 1;") as string ?? "";
     }
 
-    public void SaveNotes(string text) =>
-        Exec("INSERT INTO concierge_notes (id, text, updated_at) VALUES (1, $t, $now) ON CONFLICT(id) DO UPDATE SET text = $t, updated_at = $now;",
-            ("$t", text), ("$now", Now()));
+    /// <summary>The notes now and the version they are at (0: never written since versions were kept).</summary>
+    public ConciergeNotesState NotesNow()
+    {
+        using var c = Open();
+        var row = c.QueryFirst("SELECT text, updated_at FROM concierge_notes WHERE id = 1;", r => (Text: r.GetString(0), At: r.GetString(1)));
+        var version = (int)c.ScalarLong("SELECT coalesce(max(version), 0) FROM concierge_notes_versions;");
+        return new ConciergeNotesState(row.Text ?? "", version, row.At);
+    }
+
+    /// <summary>
+    /// Saves the notes and keeps the write as a new version (the newest <see cref="NotesVersionsKept"/> are kept), in
+    /// one transaction. <paramref name="writer"/>: <see cref="NotesWriterConcierge"/> or <see cref="NotesWriterPerson"/>.
+    /// Returns the new version.
+    /// </summary>
+    public int SaveNotes(string text, string writer = NotesWriterConcierge)
+    {
+        using var c = Open();
+        return c.InTransaction(tx =>
+        {
+            var now = Now();
+            c.Exec(tx, "INSERT INTO concierge_notes (id, text, updated_at) VALUES (1, $t, $now) ON CONFLICT(id) DO UPDATE SET text = $t, updated_at = $now;",
+                ("$t", text), ("$now", now));
+            c.Exec(tx, "INSERT INTO concierge_notes_versions (text, writer, at) VALUES ($t, $w, $now);", ("$t", text), ("$w", writer), ("$now", now));
+            var version = (int)c.ScalarLong(tx, "SELECT last_insert_rowid();");
+            c.Exec(tx, "DELETE FROM concierge_notes_versions WHERE version <= $v - $keep;", ("$v", version), ("$keep", NotesVersionsKept));
+            return version;
+        });
+    }
+
+    /// <summary>The kept versions, newest first, without their text.</summary>
+    public IReadOnlyList<ConciergeNotesVersion> NotesVersions()
+    {
+        using var c = Open();
+        return c.Query("SELECT version, writer, at, length(text) FROM concierge_notes_versions ORDER BY version DESC;",
+            r => new ConciergeNotesVersion((int)r.GetInt64(0), r.GetString(1), r.GetString(2), (int)r.GetInt64(3)));
+    }
+
+    /// <summary>One kept version's text, or null when it is not kept.</summary>
+    public string? NotesVersionText(int version) =>
+        Scalar<string>("SELECT text FROM concierge_notes_versions WHERE version = $v;", ("$v", version));
+
+    public const int NotesVersionsKept = 50;
+    public const string NotesWriterConcierge = "concierge", NotesWriterPerson = "person";
+
+    /// <summary>The notes limits the person can pick (Settings > Concierge), in characters, and the default.</summary>
+    public static readonly IReadOnlyList<int> NotesLimits = [16_000, 32_000, 64_000, 100_000];
+    public const int DefaultNotesLimit = 32_000;
+    private const string NotesLimitKey = "concierge.notesLimit";
+
+    /// <summary>How long the Concierge's notes may be (Settings > Concierge); the whole notes go into every turn's prompt.</summary>
+    public int NotesLimit() =>
+        int.TryParse(Scalar<string>("SELECT value FROM app_meta WHERE key = $k;", ("$k", NotesLimitKey)), NumberStyles.None, CultureInfo.InvariantCulture, out var n)
+        && NotesLimits.Contains(n) ? n : DefaultNotesLimit;
+
+    private const string LessonsLimitKey = "concierge.lessonsLimit";
+
+    /// <summary>How long the Concierge's lessons (concierge_retros) may be (Settings > Concierge); they go into every turn's prompt.</summary>
+    public int LessonsLimit() =>
+        int.TryParse(Scalar<string>("SELECT value FROM app_meta WHERE key = $k;", ("$k", LessonsLimitKey)), NumberStyles.None, CultureInfo.InvariantCulture, out var n)
+        && Skills.ConciergeRetros.Limits.Contains(n) ? n : Skills.ConciergeRetros.DefaultMaxChars;
+
+    public int SetLessonsLimit(int limit)
+    {
+        if (!Skills.ConciergeRetros.Limits.Contains(limit)) throw new ArgumentException($"the lessons limit is one of {string.Join(", ", Skills.ConciergeRetros.Limits)} characters");
+        Exec("INSERT INTO app_meta (key, value) VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = $v;",
+            ("$k", LessonsLimitKey), ("$v", limit.ToString(CultureInfo.InvariantCulture)));
+        return limit;
+    }
+
+    public int SetNotesLimit(int limit)
+    {
+        if (!NotesLimits.Contains(limit)) throw new ArgumentException($"the notes limit is one of {string.Join(", ", NotesLimits)} characters");
+        Exec("INSERT INTO app_meta (key, value) VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = $v;",
+            ("$k", NotesLimitKey), ("$v", limit.ToString(CultureInfo.InvariantCulture)));
+        return limit;
+    }
 
     private IReadOnlyList<ConversationRow> Conversations(string where, params (string, object?)[] args)
     {

@@ -428,6 +428,13 @@ export interface DeliverableSummary {
    * lists leave retrospectives out unless asked ({ retros: true } on bus.deliverables and deliverables.list).
    */
   retroOf?: number | null;
+  /**
+   * bus.deliverables only: the Deliverables page's status (an ended one's: its state) and what a waiting one waits for,
+   * so every screen says "Being worked" only while a run is on it. Null for an open one the page lists under another
+   * team; absent from older cores (then the busy list decides).
+   */
+  status?: DeliverableRowStatus | null;
+  waitingFor?: 'slot' | 'lease' | 'wake' | 'waits-for-run' | 'held' | 'pending' | null;
 }
 
 // ---- Overall time and the timeline. The core computes every time; the screens only format. ----
@@ -909,6 +916,22 @@ export interface Skill {
 export const TEAM_RETROS = 'team_retros';
 /** The Concierge's lessons, the global skill its own retrospectives keep (concierge_retros_write). */
 export const CONCIERGE_RETROS = 'concierge_retros';
+/** Settings > Concierge (concierge.defaults / setDefaults): the default agent, the notes limit and its choices, and the notes now. */
+export interface ConciergeDefaults {
+  defaultAgent: string | null;
+  /** Older cores: absent (no Notes block). */
+  notesLimit?: number;
+  notesLimits?: number[];
+  /** The Concierge's lessons (concierge_retros): their limit and the choices. Older cores: absent (no picker). */
+  lessonsLimit?: number;
+  lessonsLimits?: number[];
+  notes?: { chars: number; version: number; updatedAt: string | null };
+}
+/** A kept write of the Concierge's notes: by the Concierge, or a restore by the person. */
+export interface ConciergeNotesVersion { version: number; writer: 'concierge' | 'person' | string; at: string; chars: number }
+export const CONCIERGE_NOTES_VERSIONS = 'concierge.notesVersions';
+export const CONCIERGE_NOTES_VERSION = 'concierge.notesVersion';
+export const CONCIERGE_NOTES_RESTORE = 'concierge.notesRestore';
 /** Settings > Concierge's "Lessons: n, last updated ..." line ({} → TeamLessons; deliverable is always null). */
 export const SKILLS_CONCIERGE_LESSONS = 'skills.conciergeLessons';
 /** The writer of a version the Concierge wrote in a retrospective. */
@@ -1404,7 +1427,13 @@ export interface BacklogItem {
   id: number; label: string; team: string | null; title: string; body: string; state: 'pending' | 'ready' | 'declared' | 'implemented';
   archivedAt: string | null; dispatchedTeam: string | null; dispatchedDeliverable: number | null; dispatchedAt: string | null; inFlight: boolean;
   createdAt: string; updatedAt: string; dispatchCount: number;
+  /** Files the person attached (by stored name, the key for backlog.detach and backlog.attachment). An older core has none. */
+  attachments?: BacklogAttachment[];
 }
+/** A file attached to a backlog item: its stored name, its size in bytes, and whether it is an image (shown as a thumbnail). */
+export interface BacklogAttachment { name: string; size: number; image: boolean }
+/** An attachment's content, from backlog.attachment. */
+export interface BacklogAttachmentFile { name: string; size: number; base64: string }
 /** One dispatch of a backlog item (0023): its team and deliverable, read live from the bus, the board and usage records. */
 export interface BacklogDispatch {
   team: string; teamId: number | null; teamGone: boolean; deliverable: number; dispatchedAt: string; dispatchedBy: string | null;

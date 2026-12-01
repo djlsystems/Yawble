@@ -13,8 +13,17 @@ public static class ConciergeRetros
     /// <summary>The name of the built-in skill that says how to do the retrospective.</summary>
     public const string HowTo = "concierge-retrospective";
 
-    /// <summary>The most the Concierge may write (the text goes into every turn's prompt).</summary>
-    public const int MaxChars = 3000;
+    /// <summary>
+    /// The most the Concierge may write when the person picked no limit (the text goes into every turn's prompt);
+    /// Settings > Concierge offers <see cref="Limits"/>.
+    /// </summary>
+    public const int DefaultMaxChars = 8_000;
+
+    /// <summary>The lessons limits the person can pick in Settings > Concierge, in characters.</summary>
+    public static readonly IReadOnlyList<int> Limits = [3_000, 8_000, 16_000, 32_000];
+
+    /// <summary>The lessons the prompt's other budgets were sized with: lessons past this widen the prompt by as much.</summary>
+    public const int PromptBaseChars = 3_000;
 
     /// <summary>The writer of the Concierge's own writes.</summary>
     public const string Writer = "concierge";
@@ -41,18 +50,19 @@ public sealed partial class SkillCatalog
 
     /// <summary>
     /// concierge_retros_write: the whole new text of the Concierge's lessons. Refused above
-    /// <see cref="ConciergeRetros.MaxChars"/>, and when the text changed since the Concierge read it
+    /// <paramref name="maxChars"/> (Settings > Concierge; <see cref="ConciergeRetros.DefaultMaxChars"/> when not given), and when the text changed since the Concierge read it
     /// (<paramref name="seenVersion"/>: the version in its prompt), so the person's edit in Settings is never overwritten
     /// unread. Keeps the skill's description and roles when it exists, creates it (roles: concierge) on the first write.
     /// </summary>
-    public SkillVersion WriteConciergeRetros(string text, int? seenVersion)
+    public SkillVersion WriteConciergeRetros(string text, int? seenVersion, int? maxChars = null)
     {
         const string tool = "concierge_retros_write";
         var body = (text ?? "").ReplaceLineEndings("\n").Trim();
         if (body.Length == 0)
             throw new TeamRetrosRefusal("empty", $"{tool} takes the whole new text of your lessons; it cannot be empty. To keep the lessons as they are, do not write.");
-        if (body.Length > ConciergeRetros.MaxChars)
-            throw new TeamRetrosRefusal("too_long", $"your lessons are at most {ConciergeRetros.MaxChars} characters; this text is {body.Length}. " +
+        var max = maxChars ?? ConciergeRetros.DefaultMaxChars;
+        if (body.Length > max)
+            throw new TeamRetrosRefusal("too_long", $"your lessons are at most {max:N0} characters (Settings > Concierge); this text is {body.Length:N0}. " +
                 "Merge or drop lessons (keep the ones you should act on in a later turn) and write it again.");
         var existing = ConciergeRetrosSkill();
         Save(ConciergeRetros.Name, existing?.Description ?? ConciergeRetros.Description, existing?.Roles ?? [ConciergeRole], body, null,

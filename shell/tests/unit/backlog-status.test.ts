@@ -24,6 +24,6 @@ describe("the backlog's status says what is happening to an item", () => {
     const status = w.findAll('[data-test=backlog-row]').map((r) => r.get('[data-test=backlog-status]').text());
     expect(status).toEqual(['Pending', 'Ready', 'Dispatched', 'In flight', 'Declared done']);
     // The status says it, so the title carries no separate "in flight" tag.
-    expect(w.findAll('[data-test=backlog-row]')[3].findAll('td')[2].text()).toBe('Item 4');
+    expect(w.findAll('[data-test=backlog-row]')[3].get('td.ttl').text()).toBe('Item 4');
   });
 });

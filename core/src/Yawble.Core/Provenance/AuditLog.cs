@@ -38,6 +38,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "defaults",
         // A team skill's kept versions (skills.versions) and Team settings' "Lessons" line (teams.lessons); skills.restore is audited.
         "versions", "lessons", "conciergeLessons",
+        // The Concierge's kept notes versions and one version's text (Settings > Concierge); concierge.notesRestore is audited.
+        "notesVersions", "notesVersion",
     };
 
     /// <summary>Calls that read a setting, or set it when they carry its value: by method, the field that sets it.</summary>

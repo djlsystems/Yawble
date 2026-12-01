@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 import { computed, onMounted, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
-import type { BacklogItem, BacklogItemDetail, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { BacklogAttachment, BacklogItem, BacklogItemDetail, YawbleApi, TeamSummary } from '../../../shared/api';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import { renderMarkdown } from '../markdown';
@@ -10,7 +10,10 @@ import { ago } from './cards';
 import LoadingNote from '../components/LoadingNote.vue';
 import BusyLabel from '../components/BusyLabel.vue';
 import Icon from '../components/Icon.vue';
+import BacklogBulkBar from './BacklogBulkBar.vue';
 import { useNarrow } from '../narrowScreen';
+import { backlogDraft } from './backlogDraft';
+import { formatSize, MaxAttachments, pastedImages, readFiles, saveFile, thumbUrl, type ReadyFile } from './backlogAttachments';
 import { openDeliverablesPage, type BacklogRequest } from '../deliverables/page';
 
 /**
@@ -91,13 +94,16 @@ function focusItem() {
 watch(() => props.focus?.seq, () => {
   const f = props.focus;
   if (!f) return;
+  // Coming back to the page with unsaved edits: this link was acted on before; the edits are what the person left.
+  if (f.seq === backlogDraft.focusSeq && backlogDraft.edit) return;
+  backlogDraft.focusSeq = f.seq;
   pendingFocus.value = { label: f.label, archived: f.archived, other: false };
   const want = f.archived ? 'archived' : 'live';
   if (tab.value !== want) switchTab(want);
   else focusItem();
 }, { immediate: true });
 
-onMounted(() => { void load(); });
+onMounted(() => { void load(); if (openId.value !== null) void loadDetail(); });
 // Each poll reads the list and the open item; a list that cannot be read slows the poll down.
 usePoll(async () => (await Promise.all([load(), loadDetail()]))[0], props.pollMs ?? 5000, { immediate: false });
 
@@ -130,6 +136,37 @@ const shown = computed(() => {
 function sortBy(key: SortKey) { sort.value = { key, desc: sort.value.key === key ? !sort.value.desc : false }; }
 const arrow = (key: SortKey) => (sort.value.key === key ? (sort.value.desc ? ' ▾' : ' ▴') : '');
 const canDrag = computed(() => tab.value === 'live' && sort.value.key === 'pos' && !sort.value.desc && !search.value.trim() && !teamFilter.value);
+
+// ---- ticked rows: the items the selection bar's actions apply to at once (as on the Deliverables page)
+// A tick is kept only while its row is shown: a filter, another tab or an item leaving the list unticks it.
+const picked = ref(new Set<number>());
+const pickedRows = computed(() => shown.value.filter((i) => picked.value.has(i.id)));
+const allPicked = computed(() => shown.value.length > 0 && pickedRows.value.length === shown.value.length);
+watch(shown, (rows) => {
+  if (!picked.value.size) return;
+  const ids = new Set(rows.map((i) => i.id));
+  const kept = [...picked.value].filter((id) => ids.has(id));
+  if (kept.length !== picked.value.size) picked.value = new Set(kept);
+});
+/** The row ticked or unticked last: Shift with the next click does the same to every row between the two. */
+let pickedLast: number | null = null;
+function pick(item: BacklogItem, e: MouseEvent) {
+  const next = new Set(picked.value);
+  const on = !next.has(item.id);
+  const rows = shown.value;
+  const from = e.shiftKey && pickedLast !== null ? rows.findIndex((r) => r.id === pickedLast) : -1;
+  const to = rows.findIndex((r) => r.id === item.id);
+  const range = from >= 0 && to >= 0 ? rows.slice(Math.min(from, to), Math.max(from, to) + 1) : [item];
+  for (const r of range) { if (on) next.add(r.id); else next.delete(r.id); }
+  picked.value = next;
+  pickedLast = item.id;
+}
+function pickAll() { picked.value = allPicked.value ? new Set() : new Set(shown.value.map((i) => i.id)); pickedLast = null; }
+function clearPicked() { picked.value = new Set(); pickedLast = null; }
+// A bulk action ended: the list is read once; the items that failed stay ticked to try again.
+async function bulkDone(keep: number[]) { picked.value = new Set(keep); pickedLast = null; await load(); await loadDetail(); }
+/** The table's columns: the checkbox column is not shown to a Visitor, who can change nothing. */
+const columns = computed(() => (readOnly.value ? 7 : 8));
 
 // ---- a phone: the rows wrap (no table columns), sorting is a select, a row's actions are in its ⋯ menu, and an
 // opened item takes the page (Back returns to the list).
@@ -168,17 +205,24 @@ async function drop(target: BacklogItem) {
 }
 
 // ---- add (typed, or from a document: the first # heading is the title, the whole file the spec)
-const adding = ref(false);
-const draft = ref({ title: '', body: '' });
+// Kept in backlogDraft, so leaving the page and coming back finds the form open with what was typed.
+const adding = computed({ get: () => backlogDraft.adding, set: (v: boolean) => { backlogDraft.adding = v; } });
+const draft = computed({ get: () => backlogDraft.draft, set: (v: { title: string; body: string }) => { backlogDraft.draft = v; } });
 const picker = ref<HTMLInputElement | null>(null);
 async function add() {
   const item = await act<BacklogItem>('backlog.add', { title: draft.value.title.trim(), body: draft.value.body });
   if (!item) return;
+  const files = newFiles.value;
   draft.value = { title: '', body: '' };
+  newFiles.value = [];
+  newProblem.value = null;
   adding.value = false;
   await load();
   select(item);
+  // The new item's files go now that it has an id, one by one; one the core refuses is named beside its list.
+  if (files.length) await sendFiles(item.id, files);
 }
+function cancelAdd() { adding.value = false; draft.value = { title: '', body: '' }; newFiles.value = []; newProblem.value = null; }
 async function upload(files: FileList | null) {
   const f = files?.[0];
   if (picker.value) picker.value.value = '';
@@ -196,11 +240,14 @@ async function upload(files: FileList | null) {
 const editTitle = ref('');
 const editBody = ref('');
 const preview = ref(true);
+// Unsaved edits left when the page was last shown: that item opens again with them (in Edit) once the list has it.
+if (backlogDraft.edit) { openId.value = backlogDraft.edit.id; editTitle.value = backlogDraft.edit.title; editBody.value = backlogDraft.edit.body; preview.value = false; }
 function select(item: BacklogItem) {
+  const kept = backlogDraft.edit?.id === item.id ? backlogDraft.edit : null;
   openId.value = item.id;
-  editTitle.value = item.title;
-  editBody.value = item.body;
-  preview.value = true;
+  editTitle.value = kept?.title ?? item.title;
+  editBody.value = kept?.body ?? item.body;
+  preview.value = !kept;
   confirmAgain.value = false;
   confirmDelete.value = false;
   dispatchOpen.value = false;
@@ -208,6 +255,13 @@ function select(item: BacklogItem) {
 }
 watch(open, (now, before) => { if (now && before?.id === now.id && !dirty.value) { editTitle.value = now.title; editBody.value = now.body; } });
 const dirty = computed(() => !!open.value && (editTitle.value !== open.value.title || editBody.value !== open.value.body));
+// The opened item's edits are kept while they differ from what is saved; closing the item, Save, Discard or the item
+// leaving the list (archived, deleted, another tab) drops them. Until the list has the item nothing changes.
+watch([openId, open, editTitle, editBody], () => {
+  if (openId.value === null) { backlogDraft.edit = null; return; }
+  if (!open.value) return;
+  backlogDraft.edit = dirty.value ? { id: open.value.id, title: editTitle.value, body: editBody.value } : null;
+});
 const rendered = computed(() => renderMarkdown(editBody.value || '_No spec yet._'));
 
 async function update(params: Record<string, unknown>, label = 'save') {
@@ -219,6 +273,111 @@ async function simple(method: 'backlog.archive' | 'backlog.restore' | 'backlog.d
   const id = open.value.id;
   if (await act(method, { id })) { openId.value = null; confirmDelete.value = false; await load(); }
 }
+
+// ---- attachments: files of any kind on an item (picked, dropped, or a screenshot pasted with Ctrl+V). A new item
+// holds its files here (not in backlogDraft: leaving the page drops them) until backlog.add gives it an id.
+const newFiles = ref<ReadyFile[]>([]);
+const newProblem = ref<string | null>(null);
+const attachProblem = ref<string | null>(null);
+const attachPicker = ref<HTMLInputElement | null>(null);
+const newAttachPicker = ref<HTMLInputElement | null>(null);
+// Files on their way to the core (their names count as taken), and the chain that sends them in order.
+const sending = ref<string[]>([]);
+let sendChain: Promise<void> = Promise.resolve();
+const attachments = computed<BacklogAttachment[]>(() => open.value?.attachments ?? []);
+// Image thumbnails, read with backlog.attachment once per item, name and size while the item is open.
+const thumbs = ref(new Map<string, string>());
+const thumbLoading = new Set<string>();
+const thumbKey = (id: number, a: BacklogAttachment) => `${id}/${a.name}/${a.size}`;
+const thumbOf = (a: BacklogAttachment) => (open.value ? thumbs.value.get(thumbKey(open.value.id, a)) : undefined);
+async function loadThumbs() {
+  const i = open.value;
+  if (!i) return;
+  for (const a of i.attachments ?? []) {
+    const key = thumbKey(i.id, a);
+    if (!a.image || thumbs.value.has(key) || thumbLoading.has(key)) continue;
+    thumbLoading.add(key);
+    try {
+      const f = await api.call('backlog.attachment', { id: i.id, name: a.name });
+      if (openId.value === i.id) thumbs.value = new Map(thumbs.value).set(key, thumbUrl(a.name, f.base64));
+    } catch { /* shown without a thumbnail */ } finally { thumbLoading.delete(key); }
+  }
+}
+watch(openId, () => { thumbs.value = new Map(); attachProblem.value = null; });
+watch(() => `${openId.value}:${attachments.value.map((a) => `${a.name}/${a.size}`).join('|')}`, () => { void loadThumbs(); }, { immediate: true });
+
+/** An item the core answered with (after attach or detach): the list shows it at once. */
+function patch(item: BacklogItem) { items.value = items.value.map((i) => (i.id === item.id ? { ...i, ...item } : i)); }
+
+function sendFiles(id: number, files: ReadyFile[]): Promise<void> {
+  sending.value = [...sending.value, ...files.map((f) => f.name)];
+  sendChain = sendChain.then(async () => {
+    for (const f of files) {
+      try {
+        const item = await api.call('backlog.attach', { id, name: f.name, base64: f.base64 });
+        if (item) patch(item);
+      } catch (e) { if (openId.value === id) attachProblem.value = errorText(e); }
+      finally { const at = sending.value.indexOf(f.name); if (at >= 0) sending.value = sending.value.filter((_, n) => n !== at); }
+    }
+  });
+  return sendChain;
+}
+async function attachToOpen(files: File[]) {
+  const i = open.value;
+  if (!i || i.archivedAt || readOnly.value || !files.length) return;
+  attachProblem.value = null;
+  const { ready, problem } = await readFiles(files, [...attachments.value.map((a) => a.name), ...sending.value]);
+  attachProblem.value = problem;
+  if (ready.length) await sendFiles(i.id, ready);
+}
+async function attachToNew(files: File[]) {
+  if (readOnly.value || !files.length) return;
+  newProblem.value = null;
+  const { ready, problem } = await readFiles(files, newFiles.value.map((f) => f.name));
+  newFiles.value = [...newFiles.value, ...ready];
+  newProblem.value = problem;
+}
+function filesPicked(e: Event, to: 'open' | 'new') {
+  const input = e.target as HTMLInputElement;
+  const files = [...(input.files ?? [])];
+  input.value = '';
+  void (to === 'open' ? attachToOpen(files) : attachToNew(files));
+}
+/** Ctrl+V: an image on the clipboard becomes an attachment; a text paste stays text. */
+function pasted(e: ClipboardEvent, to: 'open' | 'new') {
+  if (readOnly.value || (to === 'open' && (!open.value || open.value.archivedAt))) return;
+  const images = pastedImages(e);
+  if (!images.length) return;
+  e.preventDefault();
+  void (to === 'open' ? attachToOpen(images) : attachToNew(images));
+}
+// Files dragged from the desktop (not text, not a row being reordered).
+const dropTarget = ref<'open' | 'new' | null>(null);
+function dragOver(e: DragEvent, to: 'open' | 'new') {
+  if (readOnly.value || !e.dataTransfer?.types?.includes('Files')) return;
+  if (to === 'open' && open.value?.archivedAt) return;
+  e.preventDefault();
+  dropTarget.value = to;
+}
+function dropped(e: DragEvent, to: 'open' | 'new') {
+  dropTarget.value = null;
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (!files.length) return;
+  e.preventDefault();
+  void (to === 'open' ? attachToOpen(files) : attachToNew(files));
+}
+async function openAttachment(a: BacklogAttachment) {
+  const i = open.value;
+  if (!i) return;
+  try { saveFile(a.name, (await api.call('backlog.attachment', { id: i.id, name: a.name })).base64); } catch (e) { attachProblem.value = errorText(e); }
+}
+async function detach(a: BacklogAttachment) {
+  const i = open.value;
+  if (!i || readOnly.value) return;
+  attachProblem.value = null;
+  try { patch(await api.call('backlog.detach', { id: i.id, name: a.name })); } catch (e) { attachProblem.value = errorText(e); }
+}
+const newThumbs = computed(() => new Map(newFiles.value.filter((f) => f.image).map((f) => [f.name, thumbUrl(f.name, f.base64)])));
 
 // ---- dispatch
 const target = ref<number | 'new'>(props.teams[0]?.id ?? 'new');
@@ -331,17 +490,43 @@ const teamLinks = computed(() => {
       <p v-if="!phone && tab === 'live'" class="muted intro">Mark an item ready once you have read it, then dispatch it to a team.</p>
       <p v-if="error" class="error" data-test="backlog-error">{{ error }}</p>
 
-      <div v-if="adding" class="itemform" data-test="backlog-new">
+      <div v-if="adding" class="itemform" :class="{ dropping: dropTarget === 'new' }" data-test="backlog-new"
+        @paste="pasted($event, 'new')" @dragover="dragOver($event, 'new')" @dragleave="dropTarget = null" @drop="dropped($event, 'new')">
         <input v-model="draft.title" placeholder="Title" :maxlength="TitleMax" data-test="backlog-new-title" />
         <textarea v-model="draft.body" rows="8" placeholder="The spec, in Markdown: what, why, and how you will know it is done" data-test="backlog-new-body"></textarea>
-        <div class="buttons"><button @click="adding = false; draft = { title: '', body: '' }">Cancel</button><button class="primary" :disabled="busy || !draft.title.trim()" v-change data-test="backlog-new-save" :aria-busy="doing === 'backlog.add'" @click="add"><BusyLabel :busy="doing === 'backlog.add'" text="Adding…">Add</BusyLabel></button></div>
+        <div class="attach" data-test="backlog-new-attachments">
+          <div class="attach-head">
+            <span class="muted small">Attachments<template v-if="newFiles.length"> ({{ newFiles.length }}/{{ MaxAttachments }})</template></span>
+            <span class="grow" />
+            <button type="button" class="link" v-change data-test="backlog-new-attach" :disabled="newFiles.length >= MaxAttachments"
+              title="Attach files of any kind (or paste a screenshot with Ctrl+V); they are added with the item" @click="newAttachPicker?.click()">Attach files</button>
+            <input ref="newAttachPicker" type="file" multiple hidden data-test="backlog-new-attach-input" @change="filesPicked($event, 'new')" />
+          </div>
+          <ul v-if="newFiles.length" class="files">
+            <li v-for="(f, n) in newFiles" :key="f.name" data-test="backlog-new-attachment">
+              <span class="file">
+                <img v-if="newThumbs.get(f.name)" :src="newThumbs.get(f.name)" alt="" class="thumb" />
+                <Icon v-else name="docs" :size="16" />
+                <span class="fname">{{ f.name }}</span><span class="muted small">{{ formatSize(f.size) }}</span>
+              </span>
+              <button type="button" class="x" :title="`Remove ${f.name}`" :aria-label="`Remove ${f.name}`" data-test="backlog-new-attachment-remove" @click="newFiles = newFiles.filter((_, i) => i !== n)">×</button>
+            </li>
+          </ul>
+          <p v-if="newProblem" class="error small" data-test="backlog-new-attach-problem">{{ newProblem }}</p>
+        </div>
+        <div class="buttons"><button @click="cancelAdd">Cancel</button><button class="primary" :disabled="busy || !draft.title.trim()" v-change data-test="backlog-new-save" :aria-busy="doing === 'backlog.add'" @click="add"><BusyLabel :busy="doing === 'backlog.add'" text="Adding…">Add</BusyLabel></button></div>
       </div>
+
+      <BacklogBulkBar v-if="!readOnly && !(phone && open)" :rows="pickedRows" :archived="tab === 'archived'" :teams="teams" :teams-loading="teamsLoading" :api="api" :held="busy"
+        @busy="busy = $event" @done="bulkDone" @clear="clearPicked" />
 
       <div class="split" :class="{ withItem: !!open }" data-test="backlog-split">
         <div v-show="!(phone && open)" class="listwrap" data-test="backlog-listwrap">
         <table class="list">
           <thead>
             <tr>
+              <th v-if="!readOnly" class="pk"><input type="checkbox" :checked="allPicked" :indeterminate="pickedRows.length > 0 && !allPicked" :disabled="!shown.length"
+                aria-label="Select every item shown" title="Select every item shown" data-test="backlog-pick-all" @change="pickAll" /></th>
               <th class="sortable" @click="sortBy('pos')">#{{ arrow('pos') }}</th>
               <th class="sortable" @click="sortBy('label')">Id{{ arrow('label') }}</th>
               <th class="sortable" @click="sortBy('title')">Title{{ arrow('title') }}</th>
@@ -352,9 +537,10 @@ const teamLinks = computed(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="i in shown" :key="i.id" :class="{ sel: openId === i.id, drop: dropAt === i.id }" :aria-selected="openId === i.id" data-test="backlog-row"
+            <tr v-for="i in shown" :key="i.id" :class="{ sel: openId === i.id, drop: dropAt === i.id, picked: picked.has(i.id) }" :aria-selected="openId === i.id" data-test="backlog-row"
               :draggable="canDrag && !phone" @dragstart="dragging = i.id" @dragover.prevent="canDrag && (dropAt = i.id)" @dragleave="dropAt = null" @drop.prevent="drop(i)"
               @click="select(i)">
+              <td v-if="!readOnly" class="pk" @click.stop><input type="checkbox" :checked="picked.has(i.id)" :aria-label="`Select ${i.label}`" data-test="backlog-pick" @click="pick(i, $event)" /></td>
               <td class="muted pos">{{ position.get(i.id) }}</td>
               <td class="mono lbl">{{ i.label }}</td>
               <td class="ttl">{{ i.title }}</td>
@@ -376,13 +562,14 @@ const teamLinks = computed(() => {
                 </template>
               </td>
             </tr>
-            <tr v-if="!loaded && !error"><td colspan="7"><LoadingNote :text="tab === 'live' ? 'Loading the backlog…' : 'Loading archived items…'" /></td></tr>
-            <tr v-else-if="!shown.length && loaded"><td colspan="7" class="muted empty">{{ items.length ? 'Nothing matches.' : tab === 'live' ? 'Nothing in the backlog. Add the work you want done, then mark it ready and dispatch it to a team.' : 'Nothing archived.' }}</td></tr>
+            <tr v-if="!loaded && !error"><td :colspan="columns"><LoadingNote :text="tab === 'live' ? 'Loading the backlog…' : 'Loading archived items…'" /></td></tr>
+            <tr v-else-if="!shown.length && loaded"><td :colspan="columns" class="muted empty">{{ items.length ? 'Nothing matches.' : tab === 'live' ? 'Nothing in the backlog. Add the work you want done, then mark it ready and dispatch it to a team.' : 'Nothing archived.' }}</td></tr>
           </tbody>
         </table>
         </div>
 
-        <section v-if="open" class="item" data-test="backlog-item">
+        <section v-if="open" class="item" :class="{ dropping: dropTarget === 'open' }" data-test="backlog-item"
+          @paste="pasted($event, 'open')" @dragover="dragOver($event, 'open')" @dragleave="dropTarget = null" @drop="dropped($event, 'open')">
           <div class="ihead">
             <span class="mono">{{ open.label }}</span><span class="state" :class="shownState(open)">{{ ShownLabel[shownState(open)] }}</span>
             <span class="muted small">added {{ ago(open.createdAt) }}</span><span class="grow" />
@@ -466,6 +653,33 @@ const teamLinks = computed(() => {
             <button class="primary" :disabled="busy" data-test="backlog-item-save" :aria-busy="doing === 'save'" @click="update({ title: editTitle, body: editBody })"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
           </div>
 
+          <!-- The item's files: open or save one, remove one, attach more (the button, a drop, or Ctrl+V of a screenshot). -->
+          <div class="attach" data-test="backlog-attachments">
+            <div class="attach-head">
+              <span class="muted small">Attachments<template v-if="attachments.length"> ({{ attachments.length }}/{{ MaxAttachments }})</template></span>
+              <span class="grow" />
+              <template v-if="!open.archivedAt">
+                <button type="button" class="link" v-change data-test="backlog-attach" :disabled="attachments.length + sending.length >= MaxAttachments"
+                  :aria-busy="sending.length > 0" title="Attach files of any kind (or paste a screenshot with Ctrl+V)" @click="attachPicker?.click()">
+                  <BusyLabel :busy="sending.length > 0" text="Attaching…">Attach files</BusyLabel>
+                </button>
+                <input ref="attachPicker" type="file" multiple hidden data-test="backlog-attach-input" @change="filesPicked($event, 'open')" />
+              </template>
+            </div>
+            <ul v-if="attachments.length" class="files">
+              <li v-for="a in attachments" :key="a.name" data-test="backlog-attachment">
+                <button type="button" class="file" :title="`Open or save ${a.name}`" data-test="backlog-attachment-open" @click="openAttachment(a)">
+                  <img v-if="thumbOf(a)" :src="thumbOf(a)" alt="" class="thumb" data-test="backlog-attachment-thumb" />
+                  <Icon v-else :name="a.image ? 'image' : 'docs'" :size="16" />
+                  <span class="fname">{{ a.name }}</span><span class="muted small">{{ formatSize(a.size) }}</span>
+                </button>
+                <button v-if="!open.archivedAt" type="button" class="x" v-change :title="`Remove ${a.name}`" :aria-label="`Remove ${a.name}`" data-test="backlog-attachment-remove" @click="detach(a)">×</button>
+              </li>
+            </ul>
+            <p v-else-if="!open.archivedAt && !readOnly" class="muted small none">None yet: attach files, drop them here, or paste a screenshot (Ctrl+V).</p>
+            <p v-if="attachProblem" class="error small" data-test="backlog-attach-problem">{{ attachProblem }}</p>
+          </div>
+
           <div v-for="t in teamLinks" :key="t.teamId" class="links" data-test="backlog-team-links">
             <span class="muted small">{{ t.team }}</span>
             <button class="link" @click="emit('openTeam', t.teamId)">Open team</button>
@@ -515,6 +729,9 @@ const teamLinks = computed(() => {
 .list tr.sel td:first-child { box-shadow: inset 4px 0 0 var(--accent), inset 0 1px 0 color-mix(in srgb, var(--accent) 45%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent); }
 .list tr.sel td:last-child { box-shadow: inset -1px 0 0 color-mix(in srgb, var(--accent) 45%, transparent), inset 0 1px 0 color-mix(in srgb, var(--accent) 45%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent); }
 .list tr.drop td { border-top: 2px solid var(--accent); }
+.pk { width: 22px; padding-right: 0; cursor: default; }
+.pk input { margin: 0; cursor: pointer; vertical-align: middle; }
+.list tr.picked:not(.sel) td { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
 .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
@@ -562,6 +779,20 @@ const teamLinks = computed(() => {
 .link { border: 0; background: transparent; color: var(--accent); padding: 0; font-size: 12px; }
 .warn { color: var(--warn); margin: 0; }
 .error { color: var(--bad); }
+.attach { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line-soft); padding-top: 6px; }
+.attach-head { display: flex; align-items: center; gap: 8px; }
+.attach .none { margin: 0; }
+.attach .error { margin: 0; }
+.files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.files li { display: flex; align-items: center; gap: 4px; }
+.file { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 3px 4px; border-radius: 6px; text-align: left; font-size: 12.5px; color: var(--ink); }
+.files button.file { cursor: pointer; }
+.files button.file:hover { background: var(--hover); }
+.fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line-soft); flex: none; }
+.x { border: 0; background: transparent; color: var(--muted); padding: 0 6px; font-size: 16px; line-height: 1; }
+.x:hover { color: var(--bad); }
+.item.dropping, .itemform.dropping { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .row-menu { position: relative; display: inline-block; }
 .menu { position: absolute; right: 0; top: 100%; z-index: 3; display: flex; flex-direction: column; min-width: 190px; padding: 4px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px var(--shadow); }
@@ -603,6 +834,9 @@ const teamLinks = computed(() => {
   .list td.ttl { order: 5; flex: 1 1 100%; font-weight: 600; overflow-wrap: anywhere; }
   .list td.tm, .list td.when { order: 6; }
   .list td.acts { order: 4; }
+  .list tr[data-test=backlog-row] td.pk { width: 44px; height: 44px; display: grid; place-items: center; order: 0; }
+  .list td.pk input { width: 20px; height: 20px; }
+  .list tr.picked:not(.sel) { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
   .mini { min-width: 44px; min-height: 44px; font-size: 16px; }
   .tool { width: 44px; height: 44px; }
   .ihead .tool { width: 44px; height: 44px; }
@@ -611,5 +845,7 @@ const teamLinks = computed(() => {
   .toolbar { flex-wrap: wrap; }
   .item input, .dispatch select, .dispatch input, .buttons button { min-height: 44px; box-sizing: border-box; }
   .link { min-height: 44px; }
+  .files .file, .files .x { min-height: 44px; }
+  .files .x { min-width: 44px; }
 }
 </style>

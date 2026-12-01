@@ -352,6 +352,24 @@ describe('no sideways overflow on a phone', () => {
     expect(tabs + icons.length * 44 + 3 * px(st.value(head, 'gap'))).toBeLessThanOrEqual(content(Portrait.width, 10));
   });
 
+  it('Backlog: the selection bar wraps its buttons within 375 px; each checkbox and button is a 44 px target', async () => {
+    const w = await backlog(Portrait.width);
+    const st = new Styles('board/BacklogView.vue', 'board/BacklogBulkBar.vue');
+    const pk = w.get('[data-test=backlog-row] td.pk').element;
+    expect(st.value(pk, 'width')).toBe('44px');
+    expect(st.value(pk, 'height')).toBe('44px');
+    await w.get('[data-test=backlog-pick]').trigger('click');
+    const bar = w.get('[data-test=backlog-bulk] .bar').element;
+    expect(st.value(bar, 'flex-wrap')).toBe('wrap');
+    expect(st.value(bar, 'min-width')).toBe('0');
+    const buttons = [...bar.querySelectorAll('button')];
+    expect(buttons.length).toBeGreaterThan(4);
+    for (const b of buttons) expect(st.value(b, 'min-height'), b.textContent!).toBe('44px');
+    // The widest button (its text, a 14 px icon, the gap and padding) fits a line of the bar on its own.
+    const widest = Math.max(...buttons.map((b) => b.textContent!.trim().length * Char + 14 + 5 + 24));
+    expect(widest).toBeLessThanOrEqual(content(Portrait.width, 10) - 2 * 8 - 2);
+  });
+
   it('the Team page: the title gives way to ⋯ (Documents and Deliverables are in the drawer); the Tell placeholder is whole at 375 px', async () => {
     const w = await teamPage(Portrait.width);
     const st = new Styles('components/TeamView.vue');

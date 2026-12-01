@@ -106,6 +106,10 @@ export function drawDeliverableIcon(c: CanvasRenderingContext2D, icon: Deliverab
       path(false, [5.25, 7], [5.25, 10.75], [9, 10.75]);
       break;
     case 'pause': path(false, [5.5, 3.5], [5.5, 12.5]); path(false, [10.5, 3.5], [10.5, 12.5]); break;
+    case 'hourglass': // waiting for what comes next: two bars and the glass between them
+      path(false, [5, 3.5], [11, 3.5]); path(false, [5, 12.5], [11, 12.5]);
+      path(false, [5.5, 3.5], [10.5, 12.5]); path(false, [10.5, 3.5], [5.5, 12.5]);
+      break;
     case 'cross': path(false, [4, 4], [12, 12]); path(false, [12, 4], [4, 12]); break;
     case 'clock': { // expired: a clock face with its hands
       const [cx, cy] = P(8, 8);

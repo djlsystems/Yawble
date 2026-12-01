@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memberKey, MonitorModel, RunEndShowMs, RunStaleMs, teamKey, deliverableKey, type Effect, type FeedRow, type TeamSnapshot } from '../../src/renderer/src/monitor/model';
 import { MonitorScene } from '../../src/renderer/src/monitor/scene';
 import { capEffects, cardOf, DensityCaps, FocusDim, focusAlpha, onYouNode, pulsePeriodMs, runFill, teamOfKey, youNodeAt } from '../../src/renderer/src/monitor/rhythm';
-import { busyMembers, openDeliverables, deliverableEnds, deliverableNodeLook, DeliverableNodesEach } from '../../src/renderer/src/monitor/deliverables';
+import { busyMembers, openDeliverables, deliverableEnds, deliverableLook, deliverableNodeLook, DeliverableNodesEach } from '../../src/renderer/src/monitor/deliverables';
 import { readStep, type StepKind, type StepRow } from '../../src/renderer/src/monitor/steps';
 import type { DeliverableSummary } from '../../src/shared/api';
 
@@ -107,6 +107,17 @@ describe('the deliverable nodes', () => {
     expect(deliverableNodeLook(wf(2, 'open', ['x']), false)).toMatchObject({ status: 'working', icon: 'flow' });
     expect(deliverableNodeLook(wf(4), false)).toMatchObject({ status: 'waiting', icon: 'pause' });
     expect(deliverableNodeLook(wf(4), true)).toMatchObject({ status: 'blocked', tone: 'blocked', icon: 'bang' });
+  });
+
+  it("with the core's status, Being worked only while a run is on it, as the Deliverables page says", () => {
+    const pending = { ...wf(5, 'open', ['Manager has 1 pending delivery in this deliverable']), status: 'waiting' as const, waitingFor: 'wake' as const };
+    expect(deliverableNodeLook(pending, false)).toMatchObject({ status: 'pending', icon: 'hourglass', tone: 'progress' });
+    expect(deliverableLook(pending)).toMatchObject({ status: 'pending', label: 'Waiting' });
+    expect(deliverableLook({ ...wf(6, 'open', ['Ada is running']), status: 'running' })).toMatchObject({ status: 'working', label: 'Being worked' });
+    expect(deliverableLook({ ...wf(7, 'open', ['Ada has 1 pending delivery']), status: 'needs-you' }).status).toBe('waiting');
+    expect(deliverableLook({ ...wf(8), status: 'idle' }).status).toBe('waiting');
+    expect(deliverableLook({ ...wf(9, 'completed'), status: 'completed' }).status).toBe('completed');
+    expect(deliverableLook(wf(10, 'open', ['Ada has 1 pending delivery'])).status).toBe('working'); // an older core: busy decides
   });
 
   it('a deliverable that completes or closes leaves with its own effect; the model tracks the blocked look', () => {

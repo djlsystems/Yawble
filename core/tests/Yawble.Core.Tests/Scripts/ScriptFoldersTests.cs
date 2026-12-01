@@ -196,6 +196,66 @@ public sealed class ScriptFoldersTests : IDisposable
         finally { PathLinks.SeenAsLink.Value = null; }
     }
 
+    private static bool Is(string root, string path, string relative) =>
+        string.Equals(Path.GetFullPath(path), Path.GetFullPath(Path.Combine(root, relative)), StringComparison.OrdinalIgnoreCase);
+
+    [Theory]
+    [InlineData(0xA000000CU)] // symbolic link
+    [InlineData(0xA0000003U)] // junction
+    [InlineData(null)] // the tag cannot be read
+    public async Task AFolderOrFileWithALinkTag_IsRefusedByTheFileSteps_AndLeftOutOfTheListing(uint? tag)
+    {
+        await New();
+        var root = _folders.FolderOf("logger");
+        Directory.CreateDirectory(Path.Combine(root, "linked"));
+        File.WriteAllText(Path.Combine(root, "linked", "behind.js"), "behind");
+        File.WriteAllText(Path.Combine(root, "link.js"), "link");
+        PathLinks.SeenWithReparseTag.Value = p =>
+            !Is(root, p, "linked") && !Is(root, p, "link.js") ? null : tag ?? throw new IOException("the tag cannot be read");
+        try
+        {
+            foreach (var refused in new Action[]
+            {
+                () => _folders.Write("logger", "linked/x.js", "x"),
+                () => _folders.Read("logger", "linked/behind.js"),
+                () => _folders.Read("logger", "link.js"),
+                () => _folders.Write("logger", "link.js", "x"),
+            })
+                Assert.Contains("goes through a link, which is not followed", Assert.Throws<ScriptProblem>(refused).Message);
+            Assert.Equal(["main.js", "script.json"], _folders.Files("logger").Select(f => f.Path));
+        }
+        finally { PathLinks.SeenWithReparseTag.Value = null; }
+        Assert.False(File.Exists(Path.Combine(root, "linked", "x.js")));
+        Assert.Equal("link", File.ReadAllText(Path.Combine(root, "link.js")));
+    }
+
+    [Fact]
+    public async Task ACloudFileOrFolder_IsReadWrittenAndListed_AsAPlainOne()
+    {
+        await New();
+        var root = _folders.FolderOf("logger");
+        Directory.CreateDirectory(Path.Combine(root, "cloud"));
+        File.WriteAllText(Path.Combine(root, "cloud", "inside.js"), "in");
+        File.WriteAllText(Path.Combine(root, "placeholder.js"), "ph");
+        PathLinks.SeenWithReparseTag.Value = p =>
+            Is(root, p, "cloud") ? 0x9000001A
+            : Is(root, p, "placeholder.js") ? 0x9000701A // another of the cloud family
+            : Is(root, p, "cloud/inside.js") ? 0x80000013 // DEDUP
+            : null;
+        try
+        {
+            Assert.Equal("ph", _folders.Read("logger", "placeholder.js"));
+            Assert.Equal("in", _folders.Read("logger", "cloud/inside.js"));
+            _folders.Write("logger", "cloud/new.js", "new");
+            _folders.Write("logger", "placeholder.js", "changed");
+            Assert.Equal("changed", _folders.Read("logger", "placeholder.js"));
+            Assert.Equal(["cloud", "cloud/inside.js", "cloud/new.js", "main.js", "placeholder.js", "script.json"],
+                _folders.Files("logger").Select(f => f.Path));
+        }
+        finally { PathLinks.SeenWithReparseTag.Value = null; }
+        Assert.Equal("new", File.ReadAllText(Path.Combine(root, "cloud", "new.js")));
+    }
+
     [Fact]
     public async Task FilesCanBeRenamedAndDeleted_AndAFileOver1MbIsRefused()
     {
