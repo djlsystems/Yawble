@@ -74,8 +74,24 @@ public class AzRulesTests
     [Theory, MemberData(nameof(Refused))]
     public void EveryFloor_HoldsWithLeadingGlobalOptions(string line)
     {
-        foreach (var prefix in new[] { "--only-show-errors", "-o json", "--output json", "--output=json", "--query name", "--subscription s", "--verbose --only-show-errors -o tsv" })
+        foreach (var prefix in new[] { "--only-show-errors", "-o json", "--output json", "--output=json", "--query name", "--subscription s", "--verbose --only-show-errors -o tsv",
+                     "--", "--only-show-errors --", "-o json --", "-- --only-show-errors", "-- -o json" })
             Assert.Equal(Decisions.Deny, CliRules.Decide(Args(prefix + " " + line), Az, [Allow("*", "team")], []).Decision);
+    }
+
+    // az parses with argparse, which takes a "--" before the command and runs it: for az a "--" is skipped like an option.
+    [Theory]
+    [InlineData("-- containerapp show -n x -g y")]
+    [InlineData("--only-show-errors -- containerapp show -n x -g y")]
+    [InlineData("-- containerapp list")]
+    [InlineData("-- deployment group show -g rg -n m")]
+    [InlineData("-o json -- deployment show")]
+    [InlineData("-- login")]
+    public void ADoubleDashBeforeTheCommand_DoesNotSlipPastAFloor(string line)
+    {
+        var (decision, rule) = CliRules.Decide(Args(line), Az, [Allow("*", "team")], []);
+        Assert.Equal(Decisions.Deny, decision);
+        Assert.Equal("floor", rule!.Layer);
     }
 
     [Theory]

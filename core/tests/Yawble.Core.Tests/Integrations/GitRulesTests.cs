@@ -32,6 +32,34 @@ public class GitRulesTests
     }
 
     [Theory]
+    [InlineData("--no-pager config --get remote.origin.url")]
+    [InlineData("--no-pager credential fill")]
+    [InlineData("--no-pager --git-dir=/elsewhere log")]
+    [InlineData("--no-pager -c core.sshCommand=evil log")]
+    [InlineData("--no-pager -C C:/other status")]
+    public void RealFloors_HoldWithLeadingOptions(string line)
+    {
+        var args = line.Split(' ');
+        Assert.Equal(Decisions.Deny, Decide(args));
+        Assert.Equal(Decisions.Deny, CliRules.Decide(args, CliCatalog.Of("git"), [new CliRule("*", Decisions.Allow, "team")], []).Decision);
+    }
+
+    [Fact]
+    public void OnlyGit_EndsTheLeadingOptionsAtADoubleDash()
+    {
+        Assert.True(CliCatalog.Of("git")!.DashDashEndsOptions);
+        Assert.False(CliCatalog.Of("az")!.DashDashEndsOptions);
+        Assert.False(CliCatalog.Of("gh")!.DashDashEndsOptions);
+    }
+
+    [Fact]
+    public void Gh_ADoubleDashBeforeAuthToken_IsStillRefused()
+    {
+        var gh = CliCatalog.Of("gh");
+        Assert.Equal(Decisions.Deny, CliRules.Decide(["--", "auth", "token"], gh, [new CliRule("*", Decisions.Allow, "team")], []).Decision);
+    }
+
+    [Theory]
     [InlineData("push", "origin", "main")]
     [InlineData("commit", "-m", "x")]
     [InlineData("checkout", "main")]

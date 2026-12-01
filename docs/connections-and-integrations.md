@@ -365,7 +365,9 @@ Rules are checked in this order:
    `env list`, and `--debug` anywhere in the call (it prints the response bodies as `DEBUG:` lines, which are not
    JSON, so the value redaction cannot blank them). A floor holds whatever the order of the arguments: options before
    the command (`az --only-show-errors containerapp show`, `az -o json deployment group show`) are skipped when it is
-   matched, up to a lone `--` (what follows it are paths, so `git --no-pager log -- config` is not refused).
+   matched. A lone `--` among them is skipped like an option for az, gh and every other CLI (az runs
+   `az -- containerapp show`, so it is still refused). Only for git does a lone `--` end the options: git refuses a
+   `--` before its command, so what follows it are paths, and `git --no-pager log -- config` is not refused.
 2. **The team's rules.**
 3. **The rules for every team.**
 4. **The CLI's defaults.**
