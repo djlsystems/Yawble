@@ -493,11 +493,15 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         var p = s.Prune ?? throw new ArgumentException($"{s.Title} is kept: {s.KeptBecause}");
         var quietSince = QuietSince();
         using var c = Open();
+        // A source that prepares its decision writes temp tables: in a transaction that is rolled back, so a preview
+        // changes nothing.
+        using var tx = c.BeginTransaction(deferred: true);
+        if (p.Prepare is not null) c.Exec(tx, p.Prepare, ("@cutoff", cutoff), ("@quietSince", quietSince));
         long count = 0, files = 0;
         string? oldest = null, newest = null;
         foreach (var t in p.Tables)
         {
-            using var cmd = c.Command($"SELECT COUNT(*), MIN({t.TimeColumn}), MAX({t.TimeColumn}) {(t.FileColumn is null ? "" : $", COUNT({t.FileColumn})")} FROM {t.Table} WHERE {PruneWhere(t)};",
+            using var cmd = c.Command(tx, $"SELECT COUNT(*), MIN({t.TimeColumn}), MAX({t.TimeColumn}) {(t.FileColumn is null ? "" : $", COUNT({t.FileColumn})")} FROM {t.Table} WHERE {PruneWhere(t)};",
                 ("@cutoff", cutoff), ("@quietSince", quietSince));
             using var r = cmd.ExecuteReader();
             r.Read();
@@ -506,6 +510,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
             if (!r.IsDBNull(2) && (newest is null || string.CompareOrdinal(r.GetString(2), newest) > 0)) newest = r.GetString(2);
             if (t.FileColumn is not null) files += r.GetInt64(3);
         }
+        tx.Rollback();
         return new(s.Id, s.Title, cutoff, count, oldest, newest, p.Loss, files);
     }
 
@@ -522,7 +527,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     /// Deletes the entries of <paramref name="source"/> before <paramref name="cutoff"/>; how many went. A source's
     /// tables are pruned in one transaction, so a log that reads several tables loses its old entries from all of them
     /// or from none. Each table is deleted <see cref="PruneChunk"/> rows at a time, so no single statement holds a
-    /// year of rows.
+    /// year of rows. Foreign keys are checked at the commit, not after each chunk: a chunk may take a row before the rows
+    /// that point at it, which a later chunk takes.
     /// </summary>
     public long Prune(string source, string cutoff)
     {
@@ -532,9 +538,20 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         var quietSince = QuietSince();
         using var c = Open();
         using var tx = c.BeginTransaction();
+        c.Exec(tx, "PRAGMA defer_foreign_keys = ON;");
+        if (p.Prepare is not null) c.Exec(tx, p.Prepare, ("@cutoff", cutoff), ("@quietSince", quietSince));
+        var lifted = Lift(c, tx, p.Lift);
         long deleted = 0;
+        var folders = new List<string>();
         foreach (var t in p.Tables)
         {
+            if (t.FolderColumn is not null)
+            {
+                using var named = c.Command(tx, $"SELECT {t.FolderColumn} FROM {t.Table} WHERE {PruneWhere(t)} AND {t.FolderColumn} IS NOT NULL;",
+                    ("@cutoff", cutoff), ("@quietSince", quietSince));
+                using var r = named.ExecuteReader();
+                while (r.Read()) folders.Add(r.GetString(0));
+            }
             if (t.FileColumn is not null)
             {
                 using var files = c.Command(tx, $"SELECT {t.FileColumn} FROM {t.Table} WHERE {PruneWhere(t)} AND {t.FileColumn} IS NOT NULL;",
@@ -542,7 +559,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
                 using var r = files.ExecuteReader();
                 while (r.Read()) DeleteFile(r.GetString(0));
             }
-            using var cmd = c.Command(tx, $"DELETE FROM {t.Table} WHERE rowid IN (SELECT rowid FROM {t.Table} WHERE {PruneWhere(t)} LIMIT {PruneChunk});",
+            using var cmd = c.Command(tx, $"DELETE FROM {t.Table} WHERE {t.Key} IN (SELECT {t.Key} FROM {t.Table} WHERE {PruneWhere(t)} LIMIT {PruneChunk});",
                 ("@cutoff", cutoff), ("@quietSince", quietSince));
             int n;
             do
@@ -551,8 +568,51 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
                 deleted += n;
             } while (n > 0);
         }
+        foreach (var sql in lifted) c.Exec(tx, sql);
         tx.Commit();
+        // The rows are gone: their folders go after them, so a prune that fails keeps both.
+        foreach (var folder in folders) DeleteFolder(folder);
         return deleted;
+    }
+
+    /// <summary>
+    /// Deletes a folder under the app's root (the parent of its data folder) given by its path relative to the root, with
+    /// '/' between names. Nothing on the way down to it, nor the folder itself, may be a link or junction: then it stays. A
+    /// link inside it is removed, never followed. Nothing is deleted when the data folder has no app root above it.
+    /// </summary>
+    private void DeleteFolder(string relative)
+    {
+        if (Bus.BusHost.AppRootFor(dataDir) is not { } root) return;
+        var parts = relative.Split('/');
+        if (parts.Length < 2 || parts.Any(n => n.Length == 0 || n is "." or ".." || n.IndexOfAny([':', '\\', '\0']) >= 0)) return;
+        var folder = Path.Combine([root, .. parts]);
+        try
+        {
+            if (!Directory.Exists(folder) || Ops.PathLinks.FirstLink(root, Path.Combine(parts)) is not null) return;
+            foreach (var f in Ops.FolderWalk.Files(folder))
+                if (f.Attributes.HasFlag(FileAttributes.ReadOnly)) f.Attributes &= ~FileAttributes.ReadOnly;
+            Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke($"Logs: the folder {folder} was not deleted: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Drops each of <paramref name="triggers"/> in <paramref name="tx"/> and returns the statements that make them again,
+    /// read from the schema as they are, for the caller to run before it commits. A trigger the schema lacks is skipped.
+    /// </summary>
+    private static List<string> Lift(SqliteConnection c, SqliteTransaction tx, IReadOnlyList<string>? triggers)
+    {
+        var again = new List<string>();
+        foreach (var name in triggers ?? [])
+        {
+            if (c.Scalar(tx, "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = @n;", ("@n", name)) is not string sql) continue;
+            c.Exec(tx, $"DROP TRIGGER \"{name}\";");
+            again.Add(sql + ";");
+        }
+        return again;
     }
 
     /// <summary>Deletes a file the app wrote under its data folder; nothing outside it.</summary>

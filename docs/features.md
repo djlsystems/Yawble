@@ -575,7 +575,8 @@ backlog.
 - **Backlog**: work you want done, most important first.
   - Add an item, read it and mark it ready, then dispatch it to a team's Manager or to **A new team…**.
   - When the team declares the work complete, only you mark it implemented.
-  - Items can be archived and restored. **Dispatches** shows each dispatch with its token counts.
+  - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
+    [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
   - An opened item lists each team it went to on one line: **Open team**, **Its board**, and **deliverable #N** (that
     team's latest deliverable for the item), which opens the Deliverables page with that deliverable selected.
 - **Deliverables**: every team's deliverables in one table, in the sidebar directly below Backlog (its badge counts the
@@ -730,7 +731,11 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     hour, across that member's runs. Every other row's Times is 1.
   - **Usage**: **Model usage**, tokens per model request (`usage_events`).
   - **Agent output**: **Transcripts**.
-  - **Work history**: **Team messages**, **Board history** and **Script runs**. Script runs has one row for each run
+  - **Work history**: **Team messages**, **Board history**, **Code events**, **Concierge chats**, **Script chats and
+    proposals** and **Script runs**. Code events is what reached each team's repository, as the Monitor shows it
+    (commits, merges into the team branch, landings, pushes, deleted branches); a deleted team's code events go with
+    it. Concierge chats is the person's chats with the Concierge. Script chats and proposals is each script's chat with
+    the agent that writes its code, and the scripts Managers proposed with the person's answer. Script runs has one row for each run
     of a script, test runs included: when it started, the team, the script, what started it (`trigger:<id>`, `tell`,
     `agent:<member>`, `person`, `concierge`, `program:<name>`, or `test:concierge` and `test:program:<name>` for a
     test run), what ran (a saved version, the working files or a test run), the outcome
@@ -766,17 +771,35 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
 - **Prune…** deletes a log's entries older than a chosen age, or all of them. It first says how many entries and files
   go, their date range, and what is lost, and deletes only after **Delete**. Approvals still waiting for an answer are
   never pruned, and an answered one is kept by when it was answered. Pruning Approvals also removes answered host tool
-  requests (installed, or Not now) with their history. A tool request still waiting or installing, a tool's Not now
+  requests (installed, or Not now) with their history, and answered folder requests with their events (Approvals
+  lists folder requests too). A folder request still waiting is never pruned. A tool request still waiting or installing, a tool's Not now
   from the last 24 hours (for the team and that tool under any of its names, such as dotnet-sdk-10 and dotnet-sdk-lts),
   and a host denial from the last 24 hours are kept even when pruning all of it, so the 24-hour quiet holds. Team
-  messages and Board history are never pruned: the team pages, deliverables and the Monitor's replay
-  are built from them. Script runs lose their ended runs older than the chosen age, with each run's output and
+  messages lose whole deliverables that ended before the chosen age, with their runs: such a deliverable leaves the
+  Deliverables page, the team page and its goal, and the Monitor's history starts after it. A deliverable still open,
+  one with a question not answered, a card of it still on the board, a backlog item in the list that was given to it,
+  anything a member or the board has not read yet, and each member's newest report and newest run are never pruned.
+  App events (messages of no deliverable) older than the age go too. One prune takes at most 500 deliverables, oldest
+  first; the daily sweep takes the rest on later days. Board history loses the lines of cards in Done older than the
+  age; a card cleared from Done with nothing newer than the age goes whole, with its time accounting. A card on the
+  board keeps all of its history. A card in Done also loses its time accounting lines older than the age, all but
+  its newest state, so its time and its deliverable's count only what is newer. Backlog items archived before the age go with Board history, with the record of
+  their dispatches. Script runs lose their ended runs older than the chosen age, with each run's output and
   result; a team's newest 20 ended runs of each script and a run still going are never pruned, and a script's runs
   all go when the script is deleted, as a team's runs of it do when it is disabled on the team. A run that is gone is said to be gone where its number is asked for (the script's page,
-  `script_result`, `script_run_get`). Agent changes are never pruned: they are the lasting record of which CLI and model
-  each agent used.
+  `script_result`, `script_run_get`). Agent changes lose the changes older than the age, but each agent's newest
+  change stays however old; nothing else can delete or change the log.
+- Pruning Runs also removes ended terminal sessions older than the age; a session still going is never pruned.
+  Code events go by when the app recorded them. Concierge chats lose whole chats with nothing newer than the age, with
+  their folder (never through a link, and not while another chat that stays has the same folder); the newest chat and
+  a chat with a watch still active are never pruned, and an ended watch goes by when it ended. Script chats and
+  proposals lose old chat turns, but each script keeps its newest message from the person and from the agent and a
+  turn Undo can still take back; a proposal waiting, one answered Never, and the newest proposal of each name in a team
+  are never pruned.
 - **Retention…** sets how long each log is kept (or forever). Once a day the app deletes what is older. Defaults: a
-  year for accountability, security and usage, 30 days for transcripts and script runs, 14 days for diagnostics.
+  year for accountability, security, usage and work history (Team messages, Board history, Code events, Concierge
+  chats, Script chats and proposals), 30 days for transcripts
+  and script runs, 14 days for diagnostics. Only All activity has no retention of its own: it is read from the other logs.
 - Rows are redacted when they are read: known secrets and token-shaped text show as `[redacted]`. The Logs page, `logs.query` over the Cloud Link and the live tail all use the
   same redaction, so a row reads the same everywhere.
 - **Tool calls** keeps, for every integration (web APIs, websites, Email, MCP servers and CLIs such as gh and az), the

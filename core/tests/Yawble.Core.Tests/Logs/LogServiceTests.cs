@@ -183,8 +183,8 @@ public sealed class LogServiceTests : IDisposable
         _logs.Prune("approvals", "9999-12-31");
         Assert.Equal("pending", Assert.Single(Rows(Q(new LogQuery("approvals"))))["state"]!.GetValue<string>());
 
-        // Team messages and the board's history are kept.
-        Assert.Throws<ArgumentException>(() => _logs.PrunePreview("messages", cutoff));
+        // All activity is read from the other logs: it has nothing of its own to prune.
+        Assert.Throws<ArgumentException>(() => _logs.PrunePreview(LogSources.Activity, cutoff));
         Assert.Throws<ArgumentException>(() => _logs.Prune(LogSources.Activity, cutoff));
     }
 
@@ -329,27 +329,6 @@ public sealed class LogServiceTests : IDisposable
     }
 
     [Fact]
-    public void AgentChangesAreKept_AndASweepOverOldOnesReportsNoFailure()
-    {
-        Exec("INSERT INTO agent_changes (at, kind, subject, from_agent, to_agent, from_model, to_model, effective_model, actor_via, actor_user, how) VALUES (@a, 'member-model', 'member:web/DeveloperAda', 'claude', 'claude', 'opus', 'sonnet', 'sonnet', 'app', 'pat', 'settings');", ("@a", Ago(900)));
-        var before = Q(new LogQuery("changes"))["total"]!.GetValue<long>();
-        var failures = new List<string>();
-        var logs = new LogService(_db.Dir, _db.ConnectionString, _clock, failures.Add);
-
-        var swept = logs.Sweep();
-
-        Assert.DoesNotContain(failures, l => l.Contains("failed"));
-        Assert.False(swept.ContainsKey("changes"));
-        Assert.Equal(before, Q(new LogQuery("changes"))["total"]!.GetValue<long>()); // the 900-day-old change stays
-        // It is listed as kept, with why; it has no retention to set and nothing to prune.
-        var source = LogSources.Find("changes")!;
-        Assert.Null(source.Prune);
-        Assert.False(string.IsNullOrWhiteSpace(source.KeptBecause));
-        Assert.Throws<ArgumentException>(() => logs.SetRetention("changes", 30));
-        Assert.Throws<ArgumentException>(() => logs.Prune("changes", logs.CutoffFor(365)));
-    }
-
-    [Fact]
     public void Retention_DefaultsSetAndSweep()
     {
         Assert.Equal(365, _logs.RetentionDays("audit"));
@@ -357,7 +336,7 @@ public sealed class LogServiceTests : IDisposable
         Assert.Equal(14, _logs.RetentionDays("diagnostics"));
         _logs.SetRetention("gateway", 0);
         Assert.Equal(0, _logs.RetentionDays("gateway"));
-        Assert.Throws<ArgumentException>(() => _logs.SetRetention("messages", 30));
+        Assert.Throws<ArgumentException>(() => _logs.SetRetention(LogSources.Activity, 30));
         Assert.Throws<ArgumentException>(() => _logs.SetRetention("audit", -1));
 
         var swept = _logs.Sweep();
