@@ -86,6 +86,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "deliverables.list", "deliverables.get",
         // A team's hire list as Team settings > Hiring shows it (teams.setHireList is audited).
         "teams.hireList",
+        // What Make main would change (teams.makeMain is audited).
+        "teams.makeMainPreview",
         // Opening and closing the read-only Code view change nothing (a download is recorded).
         "code.open", "code.close",
         // Settings > Scripts read-out (tellOtherTeams, runLimit); scripts.setAppSettings is audited.

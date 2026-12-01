@@ -1037,6 +1037,12 @@ export const TEAMS_SET_REPO = 'teams.setRepo';
 /** teams.setRepoPullRequests {teamId, name? (an extra's; absent: the main one), pullRequests: 'auto' | 'never'}; answers
  * like teams.setRepo, an error for a bad value or an unknown repository. */
 export const TEAMS_SET_REPO_PULL_REQUESTS = 'teams.setRepoPullRequests';
+/** teams.makeMainPreview {teamId, name (an added writable repository)}: what Make main would change, one line each. */
+export const TEAMS_MAKE_MAIN_PREVIEW = 'teams.makeMainPreview';
+export interface MakeMainPreview { lines: string[] }
+/** teams.makeMain {teamId, name}: refused with code 'running' (names the members) or 'unmerged' (names member and branch). */
+export const TEAMS_MAKE_MAIN = 'teams.makeMain';
+export interface MakeMainResult { main: string; path: string; oldName: string | null; oldPath: string; oldRemoved: boolean; left: string[] }
 /** A linkPattern template is used for the kind whose placeholders it holds exactly; {base} and
  * {path} may appear in any template. */
 export const LINK_PATTERN_KINDS: { kind: GitWebLinkKind; placeholders: string[] }[] = [
