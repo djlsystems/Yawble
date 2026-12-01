@@ -1,0 +1,461 @@
+#!/usr/bin/env node
+// One platform's part of a desktop release, unattended: the macOS or the Linux files of the newest Yawble release.
+//
+//   node scripts/release-platform.mjs --platform mac|linux [--tag v<yyyy.mm.dd.N>] [--dry-run] [--build-dir <folder>]
+//   node scripts/release-platform.mjs --platform mac|linux --check-setup
+//
+// --check-setup checks this computer is ready, without a release and without building or uploading anything: gh signed
+// in, git, npm and dotnet found, Node 22 or later; macOS: notary.json, notarytool signs in with it, and codesign signs a
+// scratch file with the Developer ID key without a keychain prompt (run it once while someone is at the Mac, to answer
+// Always Allow); Linux: the release key signs and its signature verifies with the key the app pins, and xvfb-run is there.
+//
+// scripts/release.ps1 (Windows) publishes the release with the Windows installer. Each other computer runs this, from a
+// Yawble team's host task (the "MacOS Deploy" and "Linux Deploy" teams' release watcher script runs it when the newest
+// release lacks its files), or by hand. It:
+//   1. picks the newest published release (not a draft, not a prerelease) named v<yyyy.mm.dd.N>, or --tag;
+//   2. stops with "nothing to do" when the release already has this platform's files, and refuses when it has only
+//      some of them (that needs a person: nothing is overwritten);
+//   3. builds at that tag in its own clone (--build-dir, default ~/yawble-release/<platform>-build), never in the
+//      checkout it was started from, after checking the tag is on origin/main;
+//   4. macOS: node packaging/build.mjs --rid osx-arm64 --sign, signed with the keychain's Developer ID identity and
+//      notarized with the App Store Connect API key in ~/.config/yawble-release/notary.json
+//      ({ "key": "<path to AuthKey_XXXX.p8>", "keyId": "...", "issuer": "..." }, or { "profile": "<keychain profile>" }).
+//      Linux: node packaging/build.mjs --rid linux-x64, then SHA256SUMS-linux signed with the Linux release key
+//      (~/.config/yawble-release/linux-signing.pem) and the signature checked against the key the app pins
+//      (core/src/Yawble.Core/Updates/ReleaseSignature.cs) before anything is uploaded;
+//   5. checks every file against its checksum list, then starts the built app the way a person would get it (Linux:
+//      unpacked from the tarball; macOS: the signed Yawble.app): packaging/smoke-installed.mjs must see its window
+//      with the bundled core (a display is needed: on Linux without one it runs under xvfb-run, and with neither it
+//      stops before uploading), and ELECTRON_RUN_AS_NODE=1 must not make it act as Node;
+//   6. uploads with gh release upload (never --clobber), and checks the release then lists each file at its size.
+// macOS also signs a scratch file first, with a time limit, so a keychain prompt for the Developer ID key fails the run
+// at once instead of hanging the build (answer it with Always Allow once, at the Mac).
+// One run at a time per platform (a lock in ~/.config/yawble-release). Nothing prompts: gh must already be signed in.
+// The last line is "RESULT: ..." (the release watcher shows it). Exit 0: uploaded, or nothing to do. Else it failed.
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const Repo = 'djlsystems/Yawble';
+export const TagPattern = /^v\d{4}\.\d{2}\.\d{2}\.\d+$/;
+
+/** Each platform: the OS it builds on, build.mjs's RID and flags, where the files land, and which release files are its. */
+export const Platforms = {
+  mac: {
+    os: 'darwin', rid: 'osx-arm64', sign: true,
+    files: (v) => [`Yawble-${v}-mac-arm64.dmg`, `Yawble-${v}-mac-arm64.zip`, 'SHA256SUMS-mac'],
+    sums: 'SHA256SUMS-mac',
+    owns: (name) => name === 'SHA256SUMS-mac' || /-mac-[a-z0-9]+\.(dmg|zip)$/.test(name),
+  },
+  linux: {
+    os: 'linux', rid: 'linux-x64', sign: false,
+    files: (v) => [`yawble-${v}-linux-x64.tar.gz`, 'SHA256SUMS-linux', 'SHA256SUMS-linux.sig'],
+    sums: 'SHA256SUMS-linux',
+    owns: (name) => name === 'SHA256SUMS-linux' || name === 'SHA256SUMS-linux.sig' || /-linux-[a-z0-9]+\.tar\.gz$/.test(name),
+  },
+};
+
+/** The newest published release named like a release tag: { tag, version } or null. `releases` is gh release list's JSON. */
+export function pickRelease(releases) {
+  const ok = releases.filter((r) => !r.isDraft && !r.isPrerelease && TagPattern.test(r.tagName ?? ''));
+  ok.sort((a, b) => Date.parse(b.publishedAt ?? 0) - Date.parse(a.publishedAt ?? 0) || compareTags(b.tagName, a.tagName));
+  return ok.length ? { tag: ok[0].tagName, version: ok[0].tagName.slice(1) } : null;
+}
+
+/** Orders v<yyyy.mm.dd.N> tags by their numbers. */
+export function compareTags(a, b) {
+  const n = (t) => t.slice(1).split('.').map(Number);
+  const [x, y] = [n(a), n(b)];
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}
+
+/**
+ * Where the release stands for a platform: 'done' (every file it needs is there), 'none' (none of its files) or
+ * 'partial' (some of its files, or a file of its kind under another name): `present` and `missing` name them.
+ */
+export function assetState(platform, version, assetNames) {
+  const p = Platforms[platform];
+  const want = p.files(version);
+  const present = assetNames.filter((n) => p.owns(n));
+  const missing = want.filter((n) => !assetNames.includes(n));
+  const state = missing.length === 0 && present.every((n) => want.includes(n)) ? 'done' : present.length === 0 ? 'none' : 'partial';
+  return { state, present, missing, want };
+}
+
+/** SHA256SUMS text for files (two spaces between hash and name, as sha256sum writes it). */
+export function sumsText(files) {
+  return files.map((f) => `${createHash('sha256').update(readFileSync(f)).digest('hex')}  ${path.basename(f)}`).join('\n') + '\n';
+}
+
+/** Checks a checksum list against the files in `dir`: every line's file exists and has that hash. Returns the problems. */
+export function checkSums(text, dir) {
+  const problems = [];
+  const lines = text.split('\n').filter((l) => l.trim());
+  if (lines.length === 0) problems.push('the checksum list is empty');
+  for (const line of lines) {
+    const m = /^([0-9a-f]{64}) [ *](.+)$/.exec(line.trim());
+    if (!m) { problems.push(`not a checksum line: ${line}`); continue; }
+    const file = path.join(dir, m[2]);
+    if (!existsSync(file)) { problems.push(`listed but missing: ${m[2]}`); continue; }
+    const actual = createHash('sha256').update(readFileSync(file)).digest('hex');
+    if (actual !== m[1]) problems.push(`${m[2]}: SHA-256 ${actual}, the list says ${m[1]}`);
+  }
+  return problems;
+}
+
+/** The Linux release signature: ECDSA P-256 with SHA-256 over the checksum file's bytes, DER, one line of base64. */
+export function signSums(sumsBytes, privateKeyPem) {
+  const key = createPrivateKey(privateKeyPem);
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('the Linux release key must be an EC P-256 private key');
+  return cryptoSign('sha256', sumsBytes, { key, dsaEncoding: 'der' }).toString('base64');
+}
+
+/** Whether `signature` (base64) is a signature of `sumsBytes` by one of the pinned keys (base64 SubjectPublicKeyInfo). */
+export function signatureValid(sumsBytes, signature, pinnedKeys) {
+  const der = Buffer.from(signature.trim(), 'base64');
+  return pinnedKeys.some((k) => {
+    try {
+      const key = createPublicKey({ key: Buffer.from(k, 'base64'), format: 'der', type: 'spki' });
+      return cryptoVerify('sha256', sumsBytes, { key, dsaEncoding: 'der' }, der);
+    } catch { return false; }
+  });
+}
+
+/** The public keys the app pins, read from ReleaseSignature.cs at the tag being released. */
+export function pinnedKeysFrom(csText) {
+  const block = /PinnedKeys\s*=\s*\[([\s\S]*?)\];/.exec(csText);
+  if (!block) throw new Error('ReleaseSignature.cs has no PinnedKeys list');
+  return [...block[1].matchAll(/"([A-Za-z0-9+/=]{60,})"/g)].map((m) => m[1]);
+}
+
+/**
+ * The PATH the build's programs get (a host task gets a small one): first the folder of the node running this, so npm
+ * and build.mjs use the same Node, and the person's own .NET in ~/.dotnet (the SDK releases are built with, ahead of a
+ * system one); then the given PATH; then the usual places.
+ */
+export function buildPath(givenPath, home, platform, nodeDir, delimiter = path.delimiter) {
+  const join = platform === 'win32' ? path.win32.join : path.posix.join;
+  const front = [nodeDir, join(home, '.dotnet')];
+  const back = platform === 'darwin'
+    ? ['/opt/homebrew/bin', '/usr/local/bin', '/usr/local/share/dotnet']
+    : ['/usr/local/bin', '/usr/bin', join(home, '.local', 'bin')];
+  const seen = new Set();
+  return [...front, ...(givenPath ?? '').split(delimiter), ...back].filter((d) => d && !seen.has(d) && seen.add(d)).join(delimiter);
+}
+
+function parseArgs(argv) {
+  const o = { platform: null, tag: null, dryRun: false, buildDir: null, checkSetup: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--platform') o.platform = argv[++i];
+    else if (a === '--tag') o.tag = argv[++i];
+    else if (a === '--dry-run') o.dryRun = true;
+    else if (a === '--build-dir') o.buildDir = argv[++i];
+    else if (a === '--check-setup') o.checkSetup = true;
+    else throw new Error(`unknown argument ${a}`);
+  }
+  if (!Platforms[o.platform]) throw new Error('--platform mac or --platform linux');
+  if (o.tag && !TagPattern.test(o.tag)) throw new Error(`--tag must look like v2026.12.01.2, not ${o.tag}`);
+  return o;
+}
+
+/**
+ * The run. `cmd(program, args, { cwd, env, capture })` runs a program and returns { status, stdout }: the real one
+ * spawns it; tests give a fake. `home` is where ~/.config/yawble-release and the default build folder are.
+ */
+export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync } = {}) {
+  const o = parseArgs(argv);
+  const p = Platforms[o.platform];
+  if (platform !== p.os) throw new Error(`the ${o.platform} files are built on ${p.os}; this is ${platform}`);
+  const config = path.join(home, '.config', 'yawble-release');
+  const childEnv = { ...env, PATH: buildPath(env.PATH, home, platform, nodeDir) };
+  if (exists(path.join(home, '.dotnet', 'dotnet'))) childEnv.DOTNET_ROOT = path.join(home, '.dotnet');
+  for (const k of Object.keys(childEnv)) if (/^YAWBLE_BUILD_/.test(k)) delete childEnv[k]; // the version comes from the tag
+  const gh = (args, opts = {}) => {
+    const r = cmd('gh', args, { env: childEnv, capture: true, ...opts });
+    if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-400)}`);
+    return r.stdout ?? '';
+  };
+
+  if (o.checkSetup) return await checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh });
+
+  // 1-2. Which release, and what it already has.
+  let target;
+  if (o.tag) target = { tag: o.tag, version: o.tag.slice(1) };
+  else {
+    const list = JSON.parse(gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt']));
+    target = pickRelease(list);
+    if (!target) return result(log, 0, `nothing to do: ${Repo} has no published release`);
+  }
+  const assetsOf = () => JSON.parse(gh(['release', 'view', target.tag, '--repo', Repo, '--json', 'assets'])).assets ?? [];
+  const before = assetState(o.platform, target.version, assetsOf().map((a) => a.name));
+  if (before.state === 'done') return result(log, 0, `nothing to do: ${target.tag} already has its ${o.platform} files`);
+  if (before.state === 'partial') {
+    return result(log, 3, `${target.tag} has only some ${o.platform} files (${before.present.join(', ')}; missing ${before.missing.join(', ') || 'none'}): a person must look; nothing was changed`);
+  }
+  log(`> ${target.tag}: no ${o.platform} files yet; will build ${p.files(target.version).join(', ')}`);
+  if (o.dryRun) return result(log, 0, `dry run: would build and upload the ${o.platform} files of ${target.tag}`);
+
+  // Settings this platform needs, checked before the long build.
+  const buildEnv = { ...childEnv };
+  let linuxKey = null;
+  if (o.platform === 'mac') Object.assign(buildEnv, notaryEnv(readNotary(config)));
+  else linuxKey = readLinuxKey(config);
+
+  // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
+  if (o.platform === 'mac') await checkCodesign(cmd, childEnv);
+
+  // One run at a time per platform.
+  mkdirSync(config, { recursive: true });
+  const lock = path.join(config, `${o.platform}.lock`);
+  if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs < 3 * 3600_000) {
+    return result(log, 4, `another ${o.platform} release run holds ${lock} (since ${statSync(lock).mtime.toISOString()}): nothing was changed`);
+  }
+  writeFileSync(lock, `${target.tag} ${new Date().toISOString()}\n`);
+  try {
+    // 3. Its own clone, at the tag, clean; the tag must be on origin/main.
+    const dir = o.buildDir ?? path.join(home, 'yawble-release', `${o.platform}-build`);
+    const git = (args, opts = {}) => {
+      const r = cmd('git', args, { cwd: dir, env: childEnv, ...opts });
+      if (r.status !== 0) throw new Error(`git ${args[0]} failed (exit ${r.status})`);
+      return r.stdout ?? '';
+    };
+    if (!existsSync(path.join(dir, '.git'))) {
+      mkdirSync(path.dirname(dir), { recursive: true });
+      git(['clone', `https://github.com/${Repo}.git`, dir], { cwd: path.dirname(dir) });
+    }
+    git(['fetch', '--force', '--tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
+    git(['checkout', '--force', '--detach', target.tag]);
+    git(['clean', '-ffdx']);
+    if (cmd('git', ['merge-base', '--is-ancestor', target.tag, 'origin/main'], { cwd: dir, env: childEnv }).status !== 0) {
+      return result(log, 5, `${target.tag} is not on origin/main: nothing was built`);
+    }
+
+    // 4. Build.
+    for (const sub of ['shell', 'packaging']) {
+      if (cmd('npm', ['ci'], { cwd: path.join(dir, sub), env: buildEnv }).status !== 0) throw new Error(`npm ci in ${sub} failed`);
+    }
+    const buildArgs = ['packaging/build.mjs', '--rid', p.rid, ...(p.sign ? ['--sign'] : [])];
+    if (cmd('node', buildArgs, { cwd: dir, env: buildEnv }).status !== 0) throw new Error(`node ${buildArgs.join(' ')} failed`);
+    const out = path.join(dir, 'artifacts', 'installers', p.rid);
+    const want = p.files(target.version);
+    if (o.platform === 'linux') {
+      const sums = readFileSync(path.join(out, p.sums));
+      const sig = signSums(sums, linuxKey);
+      const keys = pinnedKeysFrom(readFileSync(path.join(dir, 'core', 'src', 'Yawble.Core', 'Updates', 'ReleaseSignature.cs'), 'utf8'));
+      if (!signatureValid(sums, sig, keys)) throw new Error('the signature of SHA256SUMS-linux does not verify with the key the app pins: wrong linux-signing.pem?');
+      writeFileSync(path.join(out, 'SHA256SUMS-linux.sig'), sig + '\n');
+    }
+    const files = want.map((n) => path.join(out, n));
+    const missing = files.filter((f) => !existsSync(f));
+    if (missing.length) throw new Error(`the build did not make ${missing.map((f) => path.basename(f)).join(', ')} (it made ${readdirSync(out).join(', ')})`);
+    const problems = checkSums(readFileSync(path.join(out, p.sums), 'utf8'), out);
+    if (problems.length) throw new Error(`${p.sums} does not match the files: ${problems.join('; ')}`);
+
+    // 5. The built app starts as a person would get it, and does not act as Node.
+    await smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log });
+
+    // 6. Upload, once more only if nothing of this platform arrived meanwhile, and check what the release lists.
+    const now = assetState(o.platform, target.version, assetsOf().map((a) => a.name));
+    if (now.state !== 'none') return result(log, now.state === 'done' ? 0 : 3, `${target.tag} got ${o.platform} files while this built (${now.present.join(', ')}): nothing uploaded`);
+    gh(['release', 'upload', target.tag, ...files, '--repo', Repo], { capture: false });
+    const listed = new Map(assetsOf().map((a) => [a.name, a.size]));
+    const wrong = files.filter((f) => listed.get(path.basename(f)) !== statSync(f).size);
+    if (wrong.length) throw new Error(`after the upload the release does not list ${wrong.map((f) => path.basename(f)).join(', ')} at its size`);
+    return result(log, 0, `uploaded ${want.join(', ')} to ${target.tag}`);
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+/** notary.json: { key, keyId, issuer } (an App Store Connect API key) or { profile } (a notarytool keychain profile). */
+function readNotary(config) {
+  const file = path.join(config, 'notary.json');
+  if (!existsSync(file)) throw new Error(`no ${file}: put the App Store Connect API key there ({ "key": "<.p8 path>", "keyId": "...", "issuer": "..." })`);
+  const n = JSON.parse(readFileSync(file, 'utf8'));
+  if (n.key) {
+    if (!n.keyId || !n.issuer) throw new Error(`${file}: an API key needs keyId and issuer too`);
+    if (!existsSync(n.key)) throw new Error(`${file}: no key file at ${n.key}`);
+    return n;
+  }
+  if (n.profile) return n;
+  throw new Error(`${file} names neither an API key nor a profile`);
+}
+
+/** The environment build.mjs reads the notarization sign-in from. */
+function notaryEnv(n) {
+  return n.key ? { YAWBLE_NOTARY_KEY: n.key, YAWBLE_NOTARY_KEY_ID: n.keyId, YAWBLE_NOTARY_ISSUER: n.issuer } : { YAWBLE_NOTARY_PROFILE: n.profile };
+}
+
+function readLinuxKey(config) {
+  const file = path.join(config, 'linux-signing.pem');
+  if (!existsSync(file)) throw new Error(`no ${file}: the Linux release key signs SHA256SUMS-linux`);
+  return readFileSync(file, 'utf8');
+}
+
+/** Signs a scratch file with the Developer ID identity within a minute; a keychain prompt or no identity throws. */
+async function checkCodesign(cmd, env) {
+  const scratch = path.join(os.tmpdir(), `yawble-sign-check-${process.pid}`);
+  writeFileSync(scratch, '#!/bin/sh\nexit 0\n');
+  try {
+    const r = await cmd('codesign', ['--force', '--sign', 'Developer ID Application', '--timestamp=none', scratch], { env, capture: true, timeoutMs: 60_000 });
+    if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac, run this once and answer Always Allow');
+    if (r.status !== 0) throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-300)}`);
+  } finally { rmSync(scratch, { force: true }); }
+}
+
+/** --check-setup: every check of this computer's setup, each line ok or the problem; nothing is built or uploaded. */
+async function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh }) {
+  const problems = [];
+  const check = async (what, fn) => {
+    try { const said = await fn(); log(`ok    ${what}${said ? `: ${said}` : ''}`); }
+    catch (e) { problems.push(what); log(`FAIL  ${what}: ${e.message}`); }
+  };
+  const version = async (program, args = ['--version']) => {
+    const r = await cmd(program, args, { env: childEnv, capture: true, timeoutMs: 60_000 });
+    if (r.status !== 0) throw new Error(`${program} not found or failed (exit ${r.status}) on PATH ${childEnv.PATH}`);
+    return (r.stdout ?? '').trim().split('\n')[0];
+  };
+  await check('gh signed in', () => { gh(['auth', 'status']); return 'yes'; });
+  await check(`gh can read ${Repo}'s releases`, () => `newest ${pickRelease(JSON.parse(gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt'])))?.tag ?? 'none'}`);
+  await check('git', () => version('git'));
+  await check('Node.js 22 or later', async () => {
+    const v = await version('node');
+    if (Number(/^v(\d+)/.exec(v)?.[1] ?? 0) < 22) throw new Error(`${v} is older than 22`);
+    return v;
+  });
+  await check('npm', () => version('npm'));
+  await check('.NET SDK', () => version('dotnet'));
+  if (o.platform === 'mac') {
+    await check('notary.json', () => { const n = readNotary(config); return n.key ? `API key ${n.keyId}` : `keychain profile ${n.profile}`; });
+    await check('notarytool signs in', async () => {
+      const n = readNotary(config);
+      const signIn = n.key ? ['--key', n.key, '--key-id', n.keyId, '--issuer', n.issuer] : ['--keychain-profile', n.profile];
+      const r = await cmd('xcrun', ['notarytool', 'history', ...signIn, '--output-format', 'json'], { env: childEnv, capture: true, timeoutMs: 120_000 });
+      if (r.status !== 0) throw new Error(`notarytool history failed (exit ${r.status}${r.timedOut ? ', timed out' : ''})`);
+      return 'yes';
+    });
+    await check('codesign uses the Developer ID key without a prompt', async () => { await checkCodesign(cmd, childEnv); return 'yes'; });
+  } else {
+    await check('the Linux release key signs, verified with the key the app pins', () => {
+      const pem = readLinuxKey(config);
+      const bytes = Buffer.from(`check ${new Date().toISOString()}\n`);
+      const cs = fileURLToPath(new URL('../core/src/Yawble.Core/Updates/ReleaseSignature.cs', import.meta.url));
+      if (!signatureValid(bytes, signSums(bytes, pem), pinnedKeysFrom(readFileSync(cs, 'utf8')))) throw new Error('its signature does not verify with the pinned key');
+      return 'yes';
+    });
+    await check('a display for the smoke check (xvfb-run)', async () => {
+      if ((await cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 })).status === 0) return 'xvfb-run';
+      if (childEnv.DISPLAY || childEnv.WAYLAND_DISPLAY) return 'a display, but a host task gets none: install xvfb-run';
+      throw new Error('no xvfb-run: sudo dnf install xorg-x11-server-Xvfb');
+    });
+  }
+  return result(log, problems.length ? 7 : 0, problems.length ? `setup has ${problems.length} problem(s): ${problems.join('; ')}` : `setup ok for ${o.platform} releases`);
+}
+
+/**
+ * The built app, started: Linux from the tarball unpacked into a temp folder, macOS the signed Yawble.app. Throws (so
+ * nothing is uploaded) when a check fails or cannot run.
+ */
+async function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log }) {
+  let exe;
+  let unpacked = null;
+  if (o.platform === 'linux') {
+    unpacked = path.join(os.tmpdir(), `yawble-release-smoke-${process.pid}`);
+    rmSync(unpacked, { recursive: true, force: true });
+    mkdirSync(unpacked, { recursive: true });
+    if (cmd('tar', ['-xzf', path.join(out, `yawble-${target.version}-linux-x64.tar.gz`), '-C', unpacked], { env: childEnv }).status !== 0) throw new Error('the tarball did not unpack');
+    const top = readdirSync(unpacked);
+    exe = top.length === 1 ? path.join(unpacked, top[0], 'yawble') : path.join(unpacked, 'yawble');
+  } else {
+    exe = path.join(out, 'mac-arm64', 'Yawble.app', 'Contents', 'MacOS', 'Yawble');
+  }
+  try {
+    if (!exists(exe)) throw new Error(`the built app has no executable at ${exe}`);
+    // A display: macOS has the person's session. Linux uses xvfb-run when it is there (a host task gets no DISPLAY),
+    // else a display the environment names, else the checks cannot run and nothing is uploaded.
+    let wrap = [];
+    if (platform === 'linux') {
+      if ((await cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 })).status === 0) wrap = ['xvfb-run', '-a'];
+      else if (!childEnv.DISPLAY && !childEnv.WAYLAND_DISPLAY) {
+        throw new Error('no display for the smoke check (install xvfb-run: sudo dnf install xorg-x11-server-Xvfb): nothing uploaded');
+      }
+    }
+    const runIt = (program, args, opts) => (wrap.length ? cmd(wrap[0], [...wrap.slice(1), program, ...args], opts) : cmd(program, args, opts));
+    log(`> smoke check: ${exe}`);
+    const smoke = await runIt('node', [path.join(dir, 'packaging', 'smoke-installed.mjs'), exe], { cwd: dir, env: childEnv, timeoutMs: 300_000 });
+    if (smoke.status !== 0) throw new Error(`the smoke check failed${smoke.timedOut ? ' (timed out)' : ''} (exit ${smoke.status}): the built app did not show its window with the bundled core`);
+    // ELECTRON_RUN_AS_NODE=1 must not turn the app into Node (its RunAsNode fuse is off): it starts the app (or exits)
+    // instead of running the script, so the marker never prints. It is stopped after 20 seconds either way.
+    const marker = 'YAWBLE_RUN_AS_NODE_ACTIVE';
+    // Its own profile and data folder, as the smoke check's: never the person's (the app may start for real here).
+    const scratch = path.join(os.tmpdir(), `yawble-release-asnode-${process.pid}`);
+    mkdirSync(path.join(scratch, 'data'), { recursive: true });
+    let asNode;
+    try {
+      asNode = await runIt(exe, [`--user-data-dir=${path.join(scratch, 'userdata')}`, '-e', `process.stdout.write('${marker}')`], {
+        env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1', YAWBLE_DATA_DIR: path.join(scratch, 'data') }, capture: 'all', timeoutMs: 20_000,
+      });
+    } finally { rmSync(scratch, { recursive: true, force: true }); }
+    // As Node it would print the marker, or refuse the Chromium switch ("bad option: --user-data-dir=...").
+    if ((asNode.stdout ?? '').includes(marker) || /bad option/i.test(asNode.stdout ?? '')) throw new Error('with ELECTRON_RUN_AS_NODE=1 the built app ran as Node: its RunAsNode fuse is not off; nothing uploaded');
+    log('> smoke check passed; ELECTRON_RUN_AS_NODE=1 does not make it Node');
+  } finally {
+    if (unpacked) rmSync(unpacked, { recursive: true, force: true });
+  }
+}
+
+function result(log, code, text) {
+  log(`RESULT: ${text}`);
+  return code;
+}
+
+/**
+ * Runs a program. Without a time limit: synchronously, and its result. With one (`timeoutMs`): a promise. The program
+ * then starts in a process group of its own (POSIX), and at the limit the WHOLE group is killed, so nothing it started
+ * survives it: xvfb-run's Xvfb, an app's helpers and its core. Before the promise settles the group is gone, so the
+ * caller may delete what they were using.
+ */
+export function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
+  const stdio = capture === 'all' ? ['ignore', 'pipe', 'pipe'] : capture ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'];
+  if (!timeoutMs) {
+    const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', stdio });
+    if (r.error) return { status: 127, stdout: String(r.error.message) };
+    const stdout = capture === 'all' ? `${r.stdout ?? ''}${r.stderr ?? ''}` : r.stdout ?? '';
+    return { status: r.status ?? 1, stdout };
+  }
+  return new Promise((resolve) => {
+    const posix = process.platform !== 'win32';
+    let child;
+    try { child = spawn(program, args, { cwd, env, stdio, detached: posix }); }
+    catch (e) { resolve({ status: 127, stdout: String(e.message) }); return; }
+    let out = '';
+    child.stdout?.setEncoding('utf8').on('data', (d) => { out += d; });
+    child.stderr?.setEncoding('utf8').on('data', (d) => { out += d; });
+    let timedOut = false;
+    const killGroup = () => {
+      try { if (posix) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* already gone */ }
+    };
+    const timer = setTimeout(() => { timedOut = true; killGroup(); }, timeoutMs);
+    child.on('error', (e) => { clearTimeout(timer); resolve({ status: 127, stdout: String(e.message) }); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      // The group leader can end before what it started (a launcher that hands off): whatever is left goes too.
+      killGroup();
+      resolve({ status: timedOut ? 124 : code ?? 1, stdout: out, timedOut });
+    });
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = await run(process.argv.slice(2));
+  } catch (e) {
+    console.log(`RESULT: failed: ${e.message}`);
+    process.exitCode = 1;
+  }
+}
