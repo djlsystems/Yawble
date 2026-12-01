@@ -310,7 +310,8 @@ still an agent's terminal window.
 
   | State | Meaning |
   |---|---|
-  | `running` | An agent is working it (running, queued, or about to be woken). |
+  | `running` | A run is on it now. |
+  | `waitingOnWork` | No run is on it, but work is about to go on: `waitingFor` says what it waits for (`slot`, `lease`, `wake`, `waits-for-run`, `held` or `pending`), as the Deliverables page's Waiting does. |
   | `waitingOnPerson` | A question in it waits for the person. |
   | `blocked` | An agent reported it is blocked, and nothing is working it. |
   | `nobodyWorking` | Open, and nothing is running, queued or waiting to be woken. |

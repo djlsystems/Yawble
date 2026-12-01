@@ -49,6 +49,8 @@ if (fromHash) {
   if (fromHash.selected !== undefined) selected.value = fromHash.selected;
 }
 const filters = ref<Filters>(start);
+/** The Managers' retrospectives are left out unless this is ticked (the chips' Retrospectives toggle); off each time the page opens. */
+const showRetros = ref(false);
 /** The goal the page is filtered to (opened from the Goals page): not remembered, cleared with its chip. */
 const goalFilter = ref<GoalFilter | null>(null);
 /** The deliverable the page was opened at when the list does not hold it (an old one past the newest): read by itself. */
@@ -83,6 +85,7 @@ async function load() {
     const a = await api.call(DELIVERABLES_LIST, {
       ...(f.teamId !== null ? { teamId: f.teamId } : {}), ...(f.q.trim() ? { q: f.q.trim() } : {}), state: f.chip, limit: Limit,
       ...(goalFilter.value ? { goal: goalFilter.value.id } : {}),
+      ...(showRetros.value ? { retros: true } : {}),
     });
     if (n !== asked) return; // a newer filter asked meanwhile
     noteFresh(a.deliverables);
@@ -109,7 +112,7 @@ async function loadGoals() {
 onMounted(loadGoals);
 async function goalChanged() { await Promise.all([load(), loadGoals()]); }
 let typing: ReturnType<typeof setTimeout> | null = null;
-watch([() => filters.value.teamId, () => filters.value.chip, () => goalFilter.value?.id], () => { void load(); });
+watch([() => filters.value.teamId, () => filters.value.chip, () => goalFilter.value?.id, showRetros], () => { void load(); });
 watch(() => filters.value.q, () => { if (typing) clearTimeout(typing); typing = setTimeout(() => { typing = null; void load(); }, 200); });
 watch(filters, (f) => saveFilters(f), { deep: true });
 onMounted(() => { void load(); });
@@ -148,7 +151,9 @@ const shown = computed(() => {
   const f = filters.value;
   const g = goalFilter.value;
   const inGoal = (w: DeliverableRow) => !g || w.goal === undefined || (g.id === 'none' ? !w.goal : w.goal?.id === g.id);
-  const rows = rowsAll.value.filter((w) => (f.teamId === null || w.teamId === f.teamId) && inChip(w, f.chip) && matchesText(w, f.q) && inGoal(w));
+  // A retrospective: only with the toggle on, unless it is the one the page was opened at.
+  const inRetros = (w: DeliverableRow) => showRetros.value || w.retroOf == null || w.id === selected.value;
+  const rows = rowsAll.value.filter((w) => (f.teamId === null || w.teamId === f.teamId) && inChip(w, f.chip) && matchesText(w, f.q) && inGoal(w) && inRetros(w));
   return sortRows(rows, f.sort);
 });
 const counts = computed(() => answer.value?.counts ?? null);
@@ -306,6 +311,10 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
             <Icon name="goals" :size="13" />{{ goalFilter.id === 'none' ? 'No goal' : `Goal: ${goalFilter.name}` }}
             <button type="button" class="chip-x" aria-label="Clear the goal filter" title="Clear the goal filter" data-test="deliverables-goal-chip-clear" @click="goalFilter = null">×</button>
           </span>
+          <label v-if="showRetros || (counts?.retros ?? 0) > 0" class="chip retro-toggle" :class="{ on: showRetros }" data-test="deliverables-retros"
+            title="The Managers' retrospectives: each looks back on a completed deliverable and keeps the team's lessons">
+            <input v-model="showRetros" type="checkbox" data-test="deliverables-retros-toggle" />Retrospectives<span class="n" data-test="deliverables-retros-count">{{ counts?.retros ?? 0 }}</span>
+          </label>
           <span class="grow" />
           <span v-if="summary && !phone" class="summary muted" data-test="deliverables-summary">
             {{ summary }}
@@ -353,6 +362,7 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
                   </td>
                   <td class="ttl">
                     <span class="wid mono">#<template v-for="(p, i) in highlight(String(w.id), filters.q)" :key="i"><mark v-if="p.hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
+                    <span v-if="w.retroOf != null" class="retro-tag" data-test="deliverables-retro-tag" :title="`The retrospective of deliverable #${w.retroOf}`">Retro of #{{ w.retroOf }}</span>
                     <span class="wtitle" data-test="deliverables-title"><template v-for="(p, i) in highlight(w.title, filters.q)" :key="i"><mark v-if="p.hit" data-test="deliverables-hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
                   </td>
                   <td class="itm"><ItemLink :item="w.item" :backlog="backlogReadable" :q="filters.q" /></td>
@@ -462,6 +472,8 @@ tr.closed .st-word, tr.expired .st-word { color: var(--muted); }
 .ttl { min-width: 220px; }
 .wid { color: var(--muted); margin-right: 6px; }
 .wtitle { font-weight: 500; }
+.retro-tag { font-size: 11px; padding: 0 6px; margin-right: 6px; border-radius: 8px; background: var(--chip); color: var(--ink-soft); white-space: nowrap; }
+.retro-toggle input { margin: 0; }
 tr.closed .wtitle, tr.expired .wtitle { color: var(--ink-soft); font-weight: 400; }
 mark { background: color-mix(in srgb, var(--pill-yellow-bg) 85%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--pill-yellow-ink) 25%, transparent); }
 .itm, .tm { white-space: nowrap; }

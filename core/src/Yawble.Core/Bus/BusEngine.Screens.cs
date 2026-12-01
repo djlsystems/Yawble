@@ -33,8 +33,8 @@ public sealed partial class BusEngine
 
     public Task<IReadOnlyList<LiveRunActivity>> LiveActivityAsync(CancellationToken ct = default) => Screens.LiveActivityAsync(ct);
 
-    public Task<IReadOnlyList<DeliverableSummary>> DeliverablesForScreenAsync(string team, int limit = 30, CancellationToken ct = default, bool time = true) =>
-        Screens.DeliverablesForScreenAsync(team, limit, ct, time);
+    public Task<IReadOnlyList<DeliverableSummary>> DeliverablesForScreenAsync(string team, int limit = 30, CancellationToken ct = default, bool time = true, bool retros = true) =>
+        Screens.DeliverablesForScreenAsync(team, limit, ct, time, retros);
 
     public Task<IReadOnlyDictionary<long, DeliverableExpiryWarning>> ExpiryWarningsForScreenAsync(string team, CancellationToken ct = default) =>
         Screens.ExpiryWarningsForScreenAsync(team, ct);
@@ -44,6 +44,9 @@ public sealed partial class BusEngine
 
     public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit, Func<long, bool>? include, CancellationToken ct) =>
         Screens.DeliverablesPageAsync(teamId, q, state, limit, include, ct);
+
+    public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit, Func<long, bool>? include, bool retros, CancellationToken ct) =>
+        Screens.DeliverablesPageAsync(teamId, q, state, limit, include, retros, ct);
 
     public Task<DeliverableRow?> DeliverableRowAsync(long deliverable, CancellationToken ct = default) => Screens.DeliverableRowAsync(deliverable, ct);
 
