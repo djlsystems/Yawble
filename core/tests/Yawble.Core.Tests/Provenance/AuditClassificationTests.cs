@@ -169,6 +169,7 @@ public class AuditClassificationTests
         "teams.delete",
         "teams.generateNames",
         "teams.localhost",
+        "teams.makeMain",
         "teams.pause",
         "teams.push",
         "teams.removeApproval",

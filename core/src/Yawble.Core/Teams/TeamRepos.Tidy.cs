@@ -87,7 +87,8 @@ public sealed partial class TeamRepos
     public async Task<TeamGitTidyPlan> GitTidyPlanAsync(long teamId, string team, CancellationToken ct = default)
     {
         var repos = new List<(string Name, TeamRepo Repo)>();
-        if (RepoOf(teamId) is { } main && Directory.Exists(main.Path)) repos.Add((MainRepoName, main));
+        // The unused app-made main (empty, while the team works in an added repository) is left out: its branches are the added one's.
+        if (RepoOf(teamId) is { } main && Directory.Exists(main.Path) && !await MainIsUnusedAppMadeAsync(teamId, team, ct)) repos.Add((MainRepoName, main));
         foreach (var e in ExtrasOf(teamId).Where(e => e.Writable && Directory.Exists(e.Path)))
             repos.Add((e.Name, new TeamRepo(teamId, e.Path, false, e.BaseBranch)));
         return await WithTeamLock(teamId, async () =>

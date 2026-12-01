@@ -22,6 +22,46 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
         routes.Change("teams.setRepo", async (p, ct) => await SetRepoAsync(p.Long("teamId"), p, ct));
         // Whether the app opens pull requests for a repository after a finished deliverable (auto) or never.
         routes.Change("teams.setRepoPullRequests", async (p, ct) => await SetRepoPullRequestsAsync(p.Long("teamId"), p, ct));
+        // Make main: what it would change (read-only), and the switch itself.
+        routes.Read("teams.makeMainPreview", async (p, ct) => await MakeMainPreviewAsync(p.Long("teamId"), p.Str("name"), ct));
+        routes.Change("teams.makeMain", async (p, ct) => await MakeMainAsync(p.Long("teamId"), p.Str("name"), ct));
+    }
+
+    /// <summary>teams.makeMainPreview { teamId, name (an added writable repository) } -> { lines: [string] }: what Make main would change.</summary>
+    private async Task<JsonNode?> MakeMainPreviewAsync(long teamId, string name, CancellationToken ct)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        var team = await TeamNameOf(teamId, ct);
+        try
+        {
+            var lines = await repos.MakeMainPreviewAsync(teamId, team, name, ct);
+            return new JsonObject { ["lines"] = new JsonArray([.. lines.Select(l => (JsonNode?)JsonValue.Create(l))]) };
+        }
+        catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
+        catch (Teams.GitException e) { throw new RpcException("git_failed", e.Message); }
+    }
+
+    /// <summary>
+    /// teams.makeMain { teamId, name } -> { main, path, oldName (null: the old main was removed), oldPath, oldRemoved, left: [string] }.
+    /// Refused with code <c>running</c> (names the running members) and <c>unmerged</c> (names each member and branch whose
+    /// clone has commits the team's repository does not).
+    /// </summary>
+    private async Task<JsonNode?> MakeMainAsync(long teamId, string name, CancellationToken ct)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        var team = await TeamNameOf(teamId, ct);
+        try
+        {
+            var done = await repos.MakeMainAsync(teamId, team, name, async token => (await bus.TeamQuietAsync(team, token)).Working, ct);
+            return new JsonObject
+            {
+                ["main"] = done.Name, ["path"] = done.Path, ["oldName"] = done.OldName, ["oldPath"] = done.OldPath, ["oldRemoved"] = done.OldRemoved,
+                ["left"] = new JsonArray([.. done.Left.Select(l => (JsonNode?)JsonValue.Create(l))]),
+            };
+        }
+        catch (Teams.TeamGitRefusal e) { throw new RpcException(e.Code, e.Message); }
+        catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
+        catch (Teams.GitException e) { throw new RpcException("git_failed", e.Message); }
     }
 
     /// <summary>Reads, or sets, whether the team's branches are pushed to its repository's origin after runs.</summary>
@@ -65,7 +105,7 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
     }
 
     /// <summary>teams.repos' main entry, or null before the team's repository is made. Its origin (redacted) shows which repository it is.</summary>
-    private static async Task<JsonObject?> MainRepoJsonAsync(Teams.TeamRepos repos, long teamId, CancellationToken ct)
+    private async Task<JsonObject?> MainRepoJsonAsync(Teams.TeamRepos repos, long teamId, CancellationToken ct)
     {
         if (repos.RepoOf(teamId) is not { } main) return null;
         var host = await repos.HostViewAsync(teamId, Teams.TeamRepos.MainRepoName, ct);
@@ -77,6 +117,9 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
         };
         AddHost(o, host);
         o["pullRequests"] = PullRequestMode(repos, teamId, Teams.TeamRepos.MainRepoName);
+        // hidden: the main repository is the unused app-made one while the team works in an added repository; the Git
+        // dialog opens on the added one and shows this one only when asked.
+        o["hidden"] = (await bus.TeamsForScreenAsync(ct)).FirstOrDefault(t => t.Id == teamId) is { } team && await repos.MainIsUnusedAppMadeAsync(teamId, team.Name, ct);
         return o;
     }
 
