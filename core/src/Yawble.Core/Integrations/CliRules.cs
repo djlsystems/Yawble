@@ -35,8 +35,9 @@ public static class CliRules
         if (CredentialFloor.Check(args) is { } word) return (Decisions.Deny, new CliRule(CredentialFloor.Reason(word), Decisions.Deny, "floor"));
         if (entry is not null)
         {
+            var lines = FloorLines(args).ToList();
             foreach (var floor in entry.Floors)
-                if (Matches(floor, line)) return (Decisions.Deny, new CliRule(floor, Decisions.Deny, "floor"));
+                if (lines.Any(l => Matches(floor, l))) return (Decisions.Deny, new CliRule(floor, Decisions.Deny, "floor"));
             if (entry.ArgsFloor?.Invoke(args) is { } never) return (Decisions.Deny, new CliRule(never, Decisions.Deny, "floor"));
         }
         foreach (var layer in new[] { team, global, (IReadOnlyList<CliRule>)(entry?.Preset.Select(p => new CliRule(p.Pattern, p.Decision, "preset")).ToList() ?? []) })
@@ -67,6 +68,26 @@ public static class CliRules
     }
 
     public static string Join(IReadOnlyList<string> args) => string.Join(' ', args.Select(a => a.Trim()).Where(a => a.Length > 0));
+
+    /// <summary>
+    /// The lines a floor is matched against: the whole line, and the line without each run of leading options, so a global
+    /// option before the command ("az --only-show-errors containerapp show", "az -o json deployment group show") cannot slip
+    /// past an anchored floor. An option may or may not take a value ("--output json", "--debug"): both readings are tried, so
+    /// a floor errs on the safe side.
+    /// </summary>
+    public static IEnumerable<string> FloorLines(IReadOnlyList<string> args)
+    {
+        var words = args.Select(a => (a ?? "").Trim()).Where(a => a.Length > 0).ToList();
+        yield return string.Join(' ', words);
+        for (var i = 0; i < words.Count; i++)
+        {
+            // a leading option, or the word right after one (which may be its value)
+            var option = words[i].StartsWith('-');
+            var value = !option && i > 0 && words[i - 1].StartsWith('-') && !words[i - 1].Contains('=');
+            if (!option && !value) yield break;
+            yield return string.Join(' ', words.Skip(i + 1));
+        }
+    }
 
     /// <summary>
     /// Whether a pattern matches a line. A trailing " *" means "these words, alone or followed by more": "pr lock *" matches "pr lock" and
