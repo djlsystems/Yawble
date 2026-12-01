@@ -12,7 +12,7 @@ test('real git dialog: merge the team branch to main', async () => {
   const root = process.env.YAWBLE_GIT_ROOT!;
   const team = process.env.YAWBLE_GIT_TEAM!;
   const shellDir = path.resolve(__dirname, '..', '..');
-  const app = await electron.launch({ args: [shellDir], env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: path.join(root, 'data') } as Record<string, string> });
+  const app = await electron.launch({ args: [`--user-data-dir=${path.join(root, 'userdata')}`, shellDir], env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: path.join(root, 'data') } as Record<string, string> });
   try {
     const main = await app.firstWindow();
     await main.setViewportSize({ width: 1300, height: 860 });

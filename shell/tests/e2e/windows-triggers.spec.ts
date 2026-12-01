@@ -16,7 +16,7 @@ test('real triggers: create a trigger in the dialog and run it now', async () =>
   const instruction = process.env.YAWBLE_TRIGGER_INSTRUCTION ?? 'Reply with the single word pong, then hand back with delivered: pong.';
   const wake = process.env.YAWBLE_TRIGGER_WAKE;
   const shellDir = path.resolve(__dirname, '..', '..');
-  const app = await electron.launch({ args: [shellDir], env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: path.join(root, 'data') } as Record<string, string> });
+  const app = await electron.launch({ args: [`--user-data-dir=${path.join(root, 'userdata')}`, shellDir], env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: path.join(root, 'data') } as Record<string, string> });
   try {
     const main = await app.firstWindow();
     await main.setViewportSize({ width: 1300, height: 860 });
