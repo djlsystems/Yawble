@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
 import type { AgentCard, CredentialStatus, MemberPolicyView, YawbleApi } from '../../src/shared/api';
@@ -59,7 +59,8 @@ describe('main window', () => {
     // The window opens on the Concierge; the team is one click away in the sidebar.
     expect(w.find('[data-test=concierge-hero]').exists()).toBe(true);
     await w.get('[data-test=team-item]').trigger('click');
-    await flushPromises();
+    // The team page's file is fetched when it is first opened: a few flushPromises are not always long enough.
+    await vi.waitFor(() => expect(w.find('[data-test=agent-Manager] [data-test=agent-face-state]').exists()).toBe(true));
     await flushPromises();
     expect(w.get('[data-test=agent-Manager] [data-test=agent-face-state]').text()).toBe('Running');
     expect(w.get('[data-test=agent-Manager] [data-test=agent-output]').text()).toBe('Split work');
