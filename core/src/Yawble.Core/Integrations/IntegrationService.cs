@@ -846,7 +846,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         // In the person's checkout of the team's repository (the one named, else the main one), so a CLI that reads the
         // git remote (gh) knows which repository it is, and one that uploads the folder (az acr build .) sends merged work.
         var cwd = RepoFolder(teamId, repo).Path;
-        return await CliRunner.RunAsync(path, args, cwd, entry?.Env, null, ct);
+        // az prints app settings, container env and deployment outputs in the clear: their values are blanked (CliRunner.RedactValues)
+        return await CliRunner.RunAsync(path, args, cwd, entry?.Env, null, ct, redactValues: string.Equals(row.Name, "az", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string Show(CliOutput o)
