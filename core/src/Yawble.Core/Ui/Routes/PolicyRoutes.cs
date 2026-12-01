@@ -24,6 +24,8 @@ internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, Membe
         // The team's network allow list (0041): "Allow for this team" adds to it; the team's settings list it with Remove.
         routes.Read("policy.teamHosts", async (p, ct) => await TeamHostsAsync(p.Long("teamId"), ct));
         routes.Change("policy.removeTeamHost", async (p, ct) => await RemoveTeamHostAsync(p.Long("teamId"), p.Str("host"), ct));
+        // The person adds a host to the team's list directly (yawble-companion's team_network_allow, after their click in the window).
+        routes.Change("policy.addTeamHost", async (p, ct) => await AddTeamHostAsync(p.Long("teamId"), p.Str("host"), ct));
         // The team's folder list (0064): Team settings > Folders lists it, adds to it and removes from it; a folder
         // ask answered for the whole team adds to it too. Only the person adds or removes.
         routes.Read("policy.teamFolders", async (p, ct) => await TeamFoldersAsync(p.Long("teamId"), ct));
@@ -136,6 +138,21 @@ internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, Membe
         var hosts = (p["hosts"] as JsonArray ?? throw new RpcException("bad_params", "hosts is required (a list of host names)"))
             .Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").Take(500).ToList();
         return new JsonArray(hosts.Select(h => (JsonNode?)new JsonObject { ["host"] = h, ["problem"] = FloorRules.HostProblem(h) }).ToArray());
+    }
+
+    /// <summary>
+    /// policy.addTeamHost {teamId, host}: puts an exact host or a "*.example.com" domain on the team's list, checked against
+    /// every member's run as "Allow for this team" is (NetworkAskService.AllowForTeamAsync); answers as policy.teamHosts.
+    /// </summary>
+    private async Task<JsonNode?> AddTeamHostAsync(long teamId, string host, CancellationToken ct)
+    {
+        await TeamNameOf(teamId, ct);
+        var name = host.Trim().ToLowerInvariant();
+        if (FloorRules.HostProblem(name) is { } problem) throw new RpcException("bad_params", $"'{name}' cannot be allowed: {problem}");
+        var asks = bus.NetworkAsks ?? throw new RpcException("unavailable", "network allow lists are not available in this core");
+        try { await asks.AllowForTeamAsync(teamId, name, ct); }
+        catch (PolicyException e) { throw new RpcException("refused", string.Join("; ", e.Errors)); }
+        return await TeamHostsAsync(teamId, ct);
     }
 
     /// <summary>policy.removeTeamHost {teamId, host}: takes it off the team's list (the dispatcher audits the call); answers as policy.teamHosts.</summary>

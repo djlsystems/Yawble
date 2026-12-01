@@ -38,7 +38,8 @@ const dataDir = path.join(appRoot, 'data');
 // The window's profile (Electron's userData: cookies, storage, the single-instance lock, DevToolsActivePort) is a folder
 // of this run too, given with --user-data-dir: the person's own profile is never opened, and never with a debugging port.
 const userData = path.join(appRoot, 'userdata');
-const env = { ...process.env, YAWBLE_DATA_DIR: dataDir };
+// The companion's home (control.json) is this run's too: the started core never takes over the person's companion.
+const env = { ...process.env, YAWBLE_DATA_DIR: dataDir, YAWBLE_HOME: path.join(appRoot, 'companion') };
 // The installed app must use the core it bundles, not a development core from this environment.
 delete env.YAWBLE_CORE_PATH;
 // The installed files, read before anything starts. macOS: the bundle holding <app>/Contents/MacOS/<executable>.

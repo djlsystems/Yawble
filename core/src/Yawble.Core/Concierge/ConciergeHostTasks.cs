@@ -115,15 +115,17 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
 
     /// <summary>
     /// <c>program_request</c>: asks the person to let a program run for a team (<see cref="HostTaskService.RequestProgramAsync"/>).
-    /// It only raises the request: the person answers it on the card. A paired companion client is never offered it.
+    /// It only raises the request: the person answers it on the card (Allow once, Always allow for the team, or Don't allow),
+    /// so a paired companion client may ask too: nothing runs until the person allows it.
     /// </summary>
     public async Task<string> RequestAsync(long teamId, string team, JsonObject args, ConciergeTurn turn, CancellationToken ct)
     {
-        if (Actor.Current is { Via: Actor.External }) throw new ArgumentException($"{RequestTool} is not for a paired program: it runs a program already on the team's list with {RunTool}");
+        var external = Actor.Current is { Via: Actor.External };
         var requester = Requester(turn, Actor.Current);
-        var result = await Service.RequestProgramAsync(teamId, HostTaskRpc.ReadRequest(args, RequestTool), requester, "concierge", 0, 0, ct);
-        return HostTaskRpc.RequestAnswer(result,
-            $"The app posts an Update in this chat with the answer and, when it is allowed, the result. Tell the person in one sentence that a request for {team} waits for their answer, then end your turn.");
+        var result = await Service.RequestProgramAsync(teamId, HostTaskRpc.ReadRequest(args, RequestTool), requester, external ? "companion" : "concierge", 0, 0, ct);
+        return HostTaskRpc.RequestAnswer(result, external
+            ? $"The person answers it under the bell in the Yawble window (Allow once, Always allow for {team}, or Don't allow). Once allowed it is on {team}'s list: see it with {ListTool} and a run's result with {StatusTool}."
+            : $"The app posts an Update in this chat with the answer and, when it is allowed, the result. Tell the person in one sentence that a request for {team} waits for their answer, then end your turn.");
     }
 
     /// <summary>Where a run stands: its state, exit code, duration and the end of its log (live while it runs).</summary>
