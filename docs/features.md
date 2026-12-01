@@ -1318,7 +1318,8 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - A Cloud Link viewer is told an update is available; it is installed on the computer itself. macOS gets a link to the
   release page.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own
-  `SHA256SUMS-linux`. Linux builds are not signed: the tarball's SHA-256 must match that list, and it must hold one
+  `SHA256SUMS-linux`, which must carry a valid signature by the publisher's Linux release key in
+  `SHA256SUMS-linux.sig` (a release without it is not offered). The tarball's SHA-256 must match that list, and it must hold one
   app folder with nothing inside that leads outside it. **Restart to update** quits the app, a copy of the install's
   `apply-update.sh`, in a new temporary folder that only you can open, waits until nothing runs from the install,
   runs the new `install.sh` over the same folder and starts Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you

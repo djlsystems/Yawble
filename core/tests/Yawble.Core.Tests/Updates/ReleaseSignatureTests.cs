@@ -169,6 +169,17 @@ public sealed class ReleaseSignatureTests : IDisposable
     }
 
     [Fact]
+    public void PinnedKeys_HoldTheLinuxReleaseKey_WhichAcceptsItsKnownSignature()
+    {
+        // A signature the holder of the Linux release key made of this text, to show the pinned key is that key.
+        const string signed = "yawble signing test\n";
+        const string signature = "MEYCIQD4sHkt/D8VVkVgQmwu3LSyKH0L1faLT13uDSPUqbeqDwIhAIasmzWPmTVLHtiKMLdVp3oW8CN6OkTmUFgqYhoY5LUZ";
+        Assert.Single(ReleaseSignature.PinnedKeys);
+        Assert.True(ReleaseSignature.Valid(signed, signature, ReleaseSignature.PinnedKeys));
+        Assert.False(ReleaseSignature.Valid(signed + " ", signature, ReleaseSignature.PinnedKeys));
+    }
+
+    [Fact]
     public void Valid_RefusesAKeyOfAnotherCurve()
     {
         using var big = ECDsa.Create(ECCurve.NamedCurves.nistP384);
