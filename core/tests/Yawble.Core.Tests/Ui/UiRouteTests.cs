@@ -79,6 +79,7 @@ public class UiRouteTests
         monitor.snapshot: read
         monitor.steps: read
         policy.addTeamFolder: change
+        policy.addTeamHost: change
         policy.checkHosts: read
         policy.getGlobal: read
         policy.getMember: read

@@ -438,6 +438,31 @@ public class CompanionRpcTests : IDisposable
     }
 
     [Fact]
+    public async Task ASecondCore_LeavesTheRunningCoresControlFile_AndKeepsItsCompanionOff()
+    {
+        await using var rig = await MakeRigAsync();
+        // The person's app wrote control.json; a second core starts with the same home (a release's smoke check).
+        var theirs = new ControlFile(CompanionProtocol.Version, "/tmp/yawble-x/yawble-ctl-theirs.sock", 424242, "2026.12.01.2", DateTimeOffset.UtcNow);
+        ControlDiscovery.Write(_home, theirs);
+        var lines = new List<string>();
+        await using (var host = CompanionHost.Start(_home, _db.Dir, ServiceFor(rig.Bus), null, lines.Add, alive: pid => pid == 424242))
+        {
+            Assert.Null(host.Address);
+            Assert.Contains("another Yawble core (pid 424242", host.Problem);
+            Assert.Equal(theirs.Address, ControlDiscovery.Read(_home)!.Address); // untouched
+            Assert.StartsWith("companion: ", Assert.Single(lines));
+        }
+        Assert.Equal(theirs.Address, ControlDiscovery.Read(_home)!.Address); // and not removed when this one stops
+
+        // A file left by a core that is gone is replaced, as before.
+        await using (var host = CompanionHost.Start(_home, _db.Dir, ServiceFor(rig.Bus), null, _ => { }, alive: _ => false))
+        {
+            Assert.NotNull(host.Address);
+            Assert.Equal(host.Address, ControlDiscovery.Read(_home)!.Address);
+        }
+    }
+
+    [Fact]
     public async Task AMalformedYawbleHomeLeavesTheCoreRunningWithoutTheEndpoint()
     {
         await using var rig = await MakeRigAsync();

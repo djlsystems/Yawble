@@ -461,14 +461,15 @@ public class ProgramRequestTests
     // ------------------------------------------------------------------ the Concierge
 
     [Fact]
-    public void TheRequestToolIsTheConciergesAtThisComputerOnly_AndNeverACompanionClients()
+    public void TheRequestTool_IsTheConciergesAtThisComputer_AndAnActLevelCompanionClients()
     {
         Assert.Contains(ConciergeHostTasks.RequestTool, ConciergeTools.ToolNames);
         Assert.Contains(ConciergeHostTasks.RequestTool, ConciergeTools.Acting);    // never on a turn the person did not start
         Assert.Contains(ConciergeHostTasks.RequestTool, ConciergeTools.LocalOnly); // never over the Cloud Link
-        Assert.Null(CompanionTools.LevelOf(ConciergeHostTasks.RequestTool, []));
-        foreach (var level in Enum.GetValues<CompanionLevel>())
-            Assert.DoesNotContain(CompanionTools.Definitions(level), t => t!["name"]!.GetValue<string>() == ConciergeHostTasks.RequestTool);
+        // A paired client on this computer may ask at the act level: the request itself waits for the person's answer.
+        Assert.Equal(CompanionLevel.Act, CompanionTools.LevelOf(ConciergeHostTasks.RequestTool, []));
+        Assert.DoesNotContain(CompanionTools.Definitions(CompanionLevel.Read), t => t!["name"]!.GetValue<string>() == ConciergeHostTasks.RequestTool);
+        Assert.Contains(CompanionTools.Definitions(CompanionLevel.Act), t => t!["name"]!.GetValue<string>() == ConciergeHostTasks.RequestTool);
 
         var schema = HostTaskRpc.RequestToolDefinition("program_request", forConcierge: true);
         Assert.Equal(["program", "reason", "team"], schema["inputSchema"]!["required"]!.AsArray().Select(r => r!.GetValue<string>()).Order().ToArray());
