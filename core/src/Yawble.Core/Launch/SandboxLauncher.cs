@@ -19,7 +19,8 @@ namespace Yawble.Core.Launch;
 /// (<see cref="LinuxResolverMasks.Present"/>; the real disk when null, tests pass a fake). <paramref name="UserTempDir"/> is
 /// macOS's per-user temp folder (DARWIN_USER_TEMP_DIR), where each run gets its own short folder
 /// (<see cref="RunTempFolder"/>); read from the system when null. <paramref name="RunTempOwner"/> is this core, written in
-/// the owner marker beside each run's folder so another app instance's sweep keeps it.
+/// the owner marker beside each run's folder so another app instance's sweep keeps it. <paramref name="ToolsNow"/>, when
+/// set, is read at every launch in place of both: its PATH folders and its read-only grants (<see cref="HostTools.DetectSet"/>).
 /// </summary>
 public sealed record LaunchHost(
     TargetOs Os,
@@ -33,7 +34,14 @@ public sealed record LaunchHost(
     Func<IReadOnlyList<string>>? ToolFoldersNow = null,
     Func<string, string?>? RealPath = null,
     string? UserTempDir = null,
-    RunTempOwner? RunTempOwner = null);
+    RunTempOwner? RunTempOwner = null,
+    Func<HostToolSet>? ToolsNow = null);
+
+/// <summary>
+/// The host tools a run gets: the folders on its PATH (<see cref="RunLayout.HostToolFolders"/>) and what it may read of
+/// them (<see cref="RunLayout.HostToolGrants"/>; folders or single files).
+/// </summary>
+public sealed record HostToolSet(IReadOnlyList<string> PathFolders, IReadOnlyList<string> ReadOnly);
 
 /// <summary>Host tools every run gets on PATH, read-only (<see cref="RunLayout.HostToolFolders"/>).</summary>
 public static class HostTools
@@ -84,42 +92,142 @@ public static class HostTools
 
     /// <summary>
     /// macOS: the developer tools a member may run from where the person installed them, outside the system folders.
-    /// Only the .NET SDK: its install folder (sdk/, host/, shared/ beside the dotnet program) is the whole tool, so the
-    /// program's own folder is enough to grant. A Homebrew Node.js or Python needs more of its prefix than that.
+    /// The .NET SDK: its install folder (sdk/, host/, shared/ beside the dotnet program) is the whole tool, so the
+    /// program's own folder is granted. Node.js (scripts run on it): its real prefix, exactly (<see cref="DetectMacTools"/>).
     /// </summary>
-    public static IReadOnlyList<string> MacTools { get; } = ["dotnet"];
+    public static IReadOnlyList<string> MacTools { get; } = ["dotnet", "node"];
 
-    /// <summary>Where Microsoft's installer and the dotnet-sdk cask put the SDK, and Homebrew's links on Apple silicon and Intel.</summary>
+    /// <summary>Where Microsoft's installer and the dotnet-sdk cask put the SDK, Homebrew's links on Apple silicon and Intel, and the nodejs.org installer's /usr/local/bin.</summary>
     public static IReadOnlyList<string> MacKnownFolders { get; } = ["/usr/local/share/dotnet", "/opt/homebrew/bin", "/usr/local/bin"];
 
-    /// <summary>
-    /// macOS: for each of <see cref="MacTools"/>, the real folder of the first such program in <paramref name="folders"/>
-    /// (after links: /opt/homebrew/bin/dotnet is /usr/local/share/dotnet/dotnet). A run is granted that folder read-only
-    /// and has it on its PATH. The app started from the Dock has launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), so the
-    /// folders come from the core's PATH, then /etc/paths and /etc/paths.d (what Terminal's PATH is made from), then the
-    /// known install folders. Never a folder inside the app's own root, the person's home itself or the root.
-    /// </summary>
+    /// <summary>The run's PATH folders for the host tools (<see cref="DetectMacTools"/>).</summary>
     public static IReadOnlyList<string> DetectMac(string appDataRoot, IEnumerable<string> folders, string home,
-        Func<string, bool> exists, Func<string, string?> realPath)
+        Func<string, bool> exists, Func<string, string?> realPath) =>
+        DetectMacTools(appDataRoot, folders, home, exists, realPath).PathFolders;
+
+    /// <summary>
+    /// macOS: for each of <see cref="MacTools"/>, the first such program in <paramref name="folders"/>, after links. The app
+    /// started from the Dock has launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), so the folders come from the core's PATH,
+    /// then /etc/paths and /etc/paths.d (what Terminal's PATH is made from), then the known install folders.
+    /// <list type="bullet">
+    /// <item>dotnet: its real folder (/opt/homebrew/bin/dotnet is /usr/local/share/dotnet/dotnet), on PATH and read-only.</item>
+    /// <item>node from Homebrew (real program &lt;prefix&gt;/Cellar/&lt;formula&gt;/&lt;version&gt;/bin/node): that keg, read-only, and
+    /// the keg of each library it loads from the same Homebrew prefix (libuv, openssl@3, icu4c, ... through
+    /// &lt;prefix&gt;/opt links: <paramref name="libraries"/>, read from the program's load commands), so node starts under
+    /// the sandbox. Its real bin folder is on PATH.</item>
+    /// <item>node from the nodejs.org installer or any other prefix (real program &lt;prefix&gt;/bin/node): the program file
+    /// itself and &lt;prefix&gt;/lib/node_modules when it is there, read-only. Its bin folder is on PATH unless it already is
+    /// (<see cref="MacRunPath"/>: /usr/local/bin), so the folder is never granted.</item>
+    /// </list>
+    /// Never a grant inside or holding the app's own root, the person's home or anything holding it, or the root; never
+    /// a whole Homebrew prefix or /usr/local.
+    /// </summary>
+    /// <param name="folderExists">Whether a folder is there (Directory.Exists when null).</param>
+    /// <param name="libraries">The install names of the libraries a program loads (<see cref="MachO.Dylibs"/> when null).</param>
+    public static HostToolSet DetectMacTools(string appDataRoot, IEnumerable<string> folders, string home,
+        Func<string, bool> exists, Func<string, string?> realPath, Func<string, bool>? folderExists = null,
+        Func<string, IReadOnlyList<string>>? libraries = null)
     {
+        folderExists ??= Directory.Exists;
+        libraries ??= MachO.Dylibs;
         var root = appDataRoot.TrimEnd('/') + "/";
         var profile = home.TrimEnd('/');
+        bool Safe(string grant)
+        {
+            if (grant.Length == 0 || grant == "/" || !grant.StartsWith('/')) return false;
+            var g = grant.TrimEnd('/') + "/";
+            if (g == profile + "/" || (profile + "/").StartsWith(g, StringComparison.Ordinal)) return false; // the home or above it
+            if (g.StartsWith(root, StringComparison.Ordinal) || root.StartsWith(g, StringComparison.Ordinal)) return false; // the app's root
+            return true;
+        }
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal).ToList();
-        var found = new List<string>();
+        var path = new List<string>();
+        var grants = new List<string>();
+        void Add(List<string> list, string item) { if (!list.Contains(item, StringComparer.Ordinal)) list.Add(item); }
         foreach (var tool in MacTools)
         {
             foreach (var dir in dirs)
             {
                 var program = dir + "/" + tool;
                 if (!exists(program)) continue;
-                var real = realPath(program) ?? program;
-                var folder = Path.GetDirectoryName(real)?.Replace('\\', '/');
-                if (string.IsNullOrEmpty(folder) || folder == "/" || folder == profile || (folder + "/").StartsWith(root, StringComparison.Ordinal)) continue;
-                if (!found.Contains(folder, StringComparer.Ordinal)) found.Add(folder);
+                var real = (realPath(program) ?? program).Replace('\\', '/');
+                var folder = Parent(real);
+                if (folder is null || folder == "/" || folder == profile || !Safe(folder)) continue;
+                if (tool != "node")
+                {
+                    Add(path, folder);
+                    Add(grants, folder);
+                    break;
+                }
+                if (NodeGrants(real, folder, realPath, folderExists, libraries) is not { } node || !node.All(Safe)) continue;
+                if (!MacRunPath.Contains(folder, StringComparer.Ordinal)) Add(path, folder);
+                foreach (var g in node) Add(grants, g);
                 break;
             }
         }
-        return found;
+        return new HostToolSet(path, grants);
+    }
+
+    /// <summary>
+    /// The read-only grants a node at <paramref name="real"/> (no link) needs: a Homebrew keg and its library kegs, or the
+    /// program file and its prefix's lib/node_modules. Null when it is not a plain &lt;prefix&gt;/bin/node.
+    /// </summary>
+    private static List<string>? NodeGrants(string real, string bin, Func<string, string?> realPath, Func<string, bool> folderExists,
+        Func<string, IReadOnlyList<string>> libraries)
+    {
+        if (Keg(real) is { } keg)
+        {
+            var brew = keg.Prefix;
+            var grants = new List<string> { keg.Folder };
+            // The libraries it loads from the same Homebrew prefix, and theirs (openssl's libssl loads its libcrypto).
+            var seen = new HashSet<string>(StringComparer.Ordinal) { real };
+            var queue = new Queue<string>([real]);
+            while (queue.Count > 0 && seen.Count < 256)
+            {
+                foreach (var lib in libraries(queue.Dequeue()))
+                {
+                    if (!lib.StartsWith(brew + "/", StringComparison.Ordinal)) continue; // the system's own, or @rpath inside the keg
+                    var libReal = (realPath(lib) ?? lib).Replace('\\', '/');
+                    if (Keg(libReal) is not { } libKeg || libKeg.Prefix != brew) continue;
+                    if (!grants.Contains(libKeg.Folder, StringComparer.Ordinal)) grants.Add(libKeg.Folder);
+                    if (seen.Add(libReal)) queue.Enqueue(libReal);
+                }
+            }
+            return grants;
+        }
+        if (!bin.EndsWith("/bin", StringComparison.Ordinal)) return null;
+        var prefix = bin.Length == 4 ? "" : bin[..^4];
+        var modules = prefix + "/lib/node_modules";
+        return folderExists(modules) ? [real, modules] : [real];
+    }
+
+    /// <summary>&lt;prefix&gt;/Cellar/&lt;formula&gt;/&lt;version&gt; holding <paramref name="real"/>, and that Homebrew prefix; null when it is in no keg.</summary>
+    private static (string Prefix, string Folder)? Keg(string real)
+    {
+        var at = real.IndexOf("/Cellar/", StringComparison.Ordinal);
+        if (at <= 0) return null;
+        var parts = real[(at + "/Cellar/".Length)..].Split('/');
+        if (parts.Length < 3 || parts[0] is "" or "." or ".." || parts[1] is "" or "." or "..") return null;
+        return (real[..at], real[..at] + "/Cellar/" + parts[0] + "/" + parts[1]);
+    }
+
+    private static string? Parent(string path)
+    {
+        var at = path.LastIndexOf('/');
+        return at < 0 ? null : at == 0 ? "/" : path[..at];
+    }
+
+    /// <summary>
+    /// The host tools a run gets: <see cref="HostToolSet.PathFolders"/> on its PATH, <see cref="HostToolSet.ReadOnly"/>
+    /// granted read-only. macOS: <see cref="DetectMacTools"/>; elsewhere the two are the same (<see cref="Detect"/>).
+    /// </summary>
+    public static HostToolSet DetectSet(string appDataRoot)
+    {
+        if (OperatingSystem.IsMacOS())
+            return DetectMacTools(appDataRoot, MacCandidateFolders(null), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                File.Exists, RealPath);
+        var folders = Detect(appDataRoot);
+        return new HostToolSet(folders, folders);
     }
 
     /// <summary>macOS: the core's PATH (or <paramref name="pathVariable"/>), /etc/paths, /etc/paths.d/*, then <see cref="MacKnownFolders"/>.</summary>
@@ -477,11 +585,13 @@ public sealed class SandboxLauncher(
             // CLI path, the grants) is the same canonical path the compiler and the sandbox see. Otherwise a symlinked root
             // (macOS /var -> /private/var) gives a HOME that differs from the granted workspace.
             string Root(string p) => host.Canonicalize is { } c ? c(p) : p;
+            var tools = host.ToolsNow?.Invoke();
             layout = RunLayout.Standard(host.Os, Root(host.Home), Root(host.AppDataRoot), Root(host.InstallDir),
                 new PolicyMember(member.Team, member.Name), member.Cli, cliInstall,
                 probe is null ? members.All() : [.. members.All(), .. probe.ExtraMembers]) with
                 {
-                    HostToolFolders = host.ToolFoldersNow?.Invoke() ?? host.ToolFolders ?? [],
+                    HostToolFolders = tools?.PathFolders ?? host.ToolFoldersNow?.Invoke() ?? host.ToolFolders ?? [],
+                    HostToolGrants = tools?.ReadOnly,
                     // Looked at every launch: a resolver started or stopped on the host since the last run counts.
                     ResolverMasks = host.Os == TargetOs.Linux ? LinuxResolverMasks.Present(host.RealPath ?? LinuxResolverMasks.RealPath) : [],
                 };

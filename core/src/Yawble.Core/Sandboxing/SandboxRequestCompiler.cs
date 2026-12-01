@@ -311,7 +311,8 @@ public static partial class SandboxRequestCompiler
         {
             var system = string.Join(':', l.Os == TargetOs.MacOS ? Launch.HostTools.MacRunPath : Launch.HostTools.LinuxRunPath);
             // macOS: the app's dotnet wrapper first (DotnetShimFolder: MSBuild's worker sockets would go to /tmp, which the
-            // sandbox refuses), then the host's .NET SDK folder (HostTools.DetectMac), granted read-only like the Windows tool folders.
+            // sandbox refuses), then the host's .NET SDK folder and Node.js bin folder (HostTools.DetectMacTools; granted read-only
+            // through RunLayout.HostToolGrants: a Homebrew Node.js's whole keg, a nodejs.org one as single files).
             string[] shim = l.Os == TargetOs.MacOS ? [new PolicyPaths(l.Os, l.Home).Combine(l.AppBinDir, DotnetShimFolder)] : [];
             env["PATH"] = string.Join(':', [.. shim, .. l.CliInstall.PathFolders, .. l.HostToolFolders, l.AppBinDir, system]);
             // macOS: the run's own short folder (RunTempFolder), so .NET's pipes ($TMPDIR/CoreFxPipe_<name>) fit in a

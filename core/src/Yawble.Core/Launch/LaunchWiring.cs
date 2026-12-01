@@ -132,8 +132,8 @@ public sealed class LaunchWiring : IAsyncDisposable
         }
         var host = new LaunchHost(TargetOsExtensions.Host, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             appRoot, Path.GetFullPath(install), clis, HostPathCanonicalizer.Canonicalize,
-            ToolFoldersNow: () => HostTools.Detect(appRoot), // read at every run: a git installed while the app runs is on the next run's PATH
-            UserTempDir: userTemp, RunTempOwner: runTempOwner);
+            // Read at every run: a git or Node.js installed while the app runs is on the next run's PATH.
+            UserTempDir: userTemp, RunTempOwner: runTempOwner, ToolsNow: () => HostTools.DetectSet(appRoot));
         // Paths are canonicalised (symlinks resolved) before they are compared or handed to the sandbox.
         var agentDefaults = new Agents.AgentDefaultsStore(connectionString);
         var modelSettings = Agents.CliModelSettings.ForThisComputer();

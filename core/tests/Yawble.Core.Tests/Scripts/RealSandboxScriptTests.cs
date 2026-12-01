@@ -70,7 +70,7 @@ public class RealSandboxScriptTests(ITestOutputHelper output)
             var launch = new ScriptLaunch(exported, "main.js", new NodeProgram(), bytes => { lock (printed) printed.Append(Encoding.UTF8.GetString(bytes.Span)); });
             var context = new ScriptRunContext(runId, script, new JsonObject { ["kind"] = "folder", ["added"] = new JsonArray("a.jpg") }, new JsonObject { ["threshold"] = 0.6 }, Test: false);
             var bus = new ScriptBus(context, store, calls: null, new FakeWaits(), Ct);
-            var host = kit.Host with { ToolFoldersNow = () => HostTools.Detect(kit.Host.AppDataRoot) };
+            var host = kit.Host with { ToolsNow = () => HostTools.DetectSet(kit.Host.AppDataRoot) };
             var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(kit.ConnectionString),
                 new PolicyStore(kit.ConnectionString, canonicalize: HostPathCanonicalizer.Canonicalize), new FakeCredentialModes(),
                 new GatewayRunFactory(kit.Gateways), RealSandboxHost.Backend(), new RunRecordStore(kit.ConnectionString), new RunRegistry());
@@ -145,7 +145,7 @@ public class RealSandboxScriptTests(ITestOutputHelper output)
             using var session = new ScriptDebugSession(runId, script.Id, [new ScriptBreakpoint("main.js", 5), new ScriptBreakpoint("lib/helper.js", 2)],
                 new FakeWaits(), TimeProvider.System, () => { });
             var bus = new ScriptBus(context, store, calls: null, new FakeWaits(), Ct, session);
-            var host = kit.Host with { ToolFoldersNow = () => HostTools.Detect(kit.Host.AppDataRoot) };
+            var host = kit.Host with { ToolsNow = () => HostTools.DetectSet(kit.Host.AppDataRoot) };
             var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(kit.ConnectionString),
                 new PolicyStore(kit.ConnectionString, canonicalize: HostPathCanonicalizer.Canonicalize), new FakeCredentialModes(),
                 new GatewayRunFactory(kit.Gateways), RealSandboxHost.Backend(), new RunRecordStore(kit.ConnectionString), new RunRegistry());
