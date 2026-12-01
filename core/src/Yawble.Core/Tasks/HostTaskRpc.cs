@@ -128,7 +128,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             {
                 ["id"] = t.Id, ["def"] = DefJson(t.Def), ["commandLine"] = CommandLine(t.Def),
                 // Who made the entry (the person, or a request: who asked and why), and whether the person allowed it yet.
-                ["origin"] = t.Origin, ["askedBy"] = t.AskedBy, ["reason"] = t.Reason, ["allowed"] = t.Allowed,
+                ["origin"] = t.Origin, ["askedBy"] = t.AskedBy, ["reason"] = t.Reason, ["allowed"] = t.Allowed, ["confirmed"] = t.Confirmed,
                 ["envFromConnectionsShown"] = Arr(t.Def.EnvFromConnections.Select(b => b.Shown)),
                 ["approval"] = await tasks.ApprovalStateAsync(t, ct),
                 ["approvedAt"] = approval?.ApprovedAt, ["approvedCommit"] = approval?.CommitSha, ["approvedBy"] = approval?.ApprovedBy,

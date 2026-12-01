@@ -4,6 +4,7 @@ import { usePoll } from '../usePoll';
 import type { UpdateInfo, UpdateStatus, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
+import { cloudAllowed, cloudLine } from '../cloudAllows';
 
 /**
  * The line at the top of the window about an update to the app itself (updates.status): downloading, ready to install
@@ -97,7 +98,10 @@ defineExpose({ checkNow, refresh });
 <template>
   <div v-if="show" class="update-banner" role="status" data-test="update-banner" :data-state="status!.state">
     <template v-if="api.remote">
-      <span class="text">Yawble {{ status!.latest }} is available. It is installed on the computer itself.</span>
+      <span class="text">Yawble {{ status!.latest }} is available. The app restarts on the computer to install it.</span>
+      <button v-if="status!.canInstall && status!.state === 'available'" type="button" :disabled="busy === 'download' || !cloudAllowed(api, 'installs')"
+        data-test="update-download" @click="download"><BusyLabel :busy="busy === 'download'" text="Downloading…">Download</BusyLabel></button>
+      <span v-if="!cloudAllowed(api, 'installs')" class="small" data-test="update-remote-note">{{ cloudLine('installs') }}</span>
     </template>
     <template v-else-if="adminOnly">
       <span class="text" data-test="update-admin-only">Yawble {{ status!.latest }} is available. It is installed for everyone on this computer, so your administrator installs updates.</span>

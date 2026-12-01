@@ -2,6 +2,7 @@
 // "Environment from a Connection" in the host task editor, and the in-use note in Connections.
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
+import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 afterEach(() => { stopConfirmStubs(); });
 import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel.vue';
@@ -149,7 +150,7 @@ describe('a program agents may run: a secret from a Connection', () => {
     expect(v.find('[data-test=task-save]').attributes('disabled')).toBeDefined();
   });
 
-  it('over the Cloud Link the bindings show by name only and cannot be changed', async () => {
+  it('over the Cloud Link the bindings show by name only and cannot be changed, and Save waits for Host terminals and programs', async () => {
     const { api, calls } = fakeApi({ 'tasks.list': () => ({ tasks: [task], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.preview': preview }, true);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
@@ -157,10 +158,12 @@ describe('a program agents may run: a secret from a Connection', () => {
     await flushPromises();
     const box = w.find('[data-test=task-bindings]');
     expect(box.find('[data-test=task-binding-text]').text()).toBe("GH_TOKEN ← Connection 'GitHub release (Yawble)' (token)");
-    expect(box.find('[data-test=task-bindings-remote]').exists()).toBe(true);
+    expect(box.get('[data-test=only-on-computer]').text()).toBe(onlyOnComputerText('credentials'));
     expect(box.find('[data-test=binding-add]').exists()).toBe(false);
     expect(box.find('select').exists()).toBe(false);
     expect(calls.some((c) => c.method === 'integrations.connections')).toBe(false);
+    expect(w.get('[data-test=task-save]').attributes('disabled')).toBeDefined();
+    expect(w.find('[data-group=hostPrograms]').text()).toBe(onlyOnComputerText('hostPrograms'));
   });
 });
 

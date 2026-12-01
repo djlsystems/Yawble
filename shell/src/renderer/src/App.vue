@@ -47,6 +47,7 @@ import { parseRemoteHash } from './remoteHash';
 import { loadConciergeDefault, newChatAgent, savedConciergeAgent } from './conciergeDefault';
 import { isEmbed, startEmbedBridge, type EmbedNavState } from './embed';
 import { readOnly } from './remoteAccess';
+import { applyCloudAllows } from './cloudAllows';
 import EmbedRenameDialog from './components/EmbedRenameDialog.vue';
 
 // The main window: the sidebar (New chat, the places, the teams, the Concierge chats) and one place at a time. The
@@ -174,6 +175,8 @@ async function refresh() {
   try {
     const next = await api.call('app.overview');
     noteChangeEvents(api, next);
+    // A cloud viewer's overview says which Cloud Link groups the person at the computer allows (cloudAllows.ts).
+    if (api.remote) applyCloudAllows(next);
     setIfChanged(overview, next); // the same answer again draws nothing
     error.value = null;
     if (selected.value !== null && !next.teams.some((t) => t.id === selected.value)) selected.value = null;
@@ -612,7 +615,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       <HostChecksBanner :api="api" />
       <GitBanner :api="api" />
       <UpdateBanner ref="updateBanner" :api="api" />
-      <CompanionAsks v-if="!api.remote" :api="api" :poll-ms="pollMs" />
+      <CompanionAsks :api="api" :poll-ms="pollMs" />
       <!-- Hosts agents were refused, waiting for the person (in a remote view too); the Board shows them in its Needs You lane instead. -->
       <NetworkAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" />
       <!-- Developer tools agents asked for (request_tool): Install in the window only, Not now anywhere; on the Board, its Needs You lane. -->

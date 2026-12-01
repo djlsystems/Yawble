@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
 import type { UpdateStatus, YawbleApi } from '../../../shared/api';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
+import OnlyOnComputer from './OnlyOnComputer.vue';
+import { cloudAllowed } from '../cloudAllows';
+import { vChange } from '../remoteAccess';
 
 /** Settings > General, Updates: this version, the newest release, automatic checks, Check now. */
 const props = defineProps<{ api: YawbleApi; pollMs?: number }>();
+/** Whether this view may check, download and set updates (the window always; a remote view under "Installs and updates"). */
+const may = computed(() => cloudAllowed(props.api, 'installs'));
 
 const status = ref<UpdateStatus | null>(null);
 const checking = ref(false);
@@ -57,7 +62,7 @@ usePoll(() => (checking.value ? undefined : load()), props.pollMs ?? 5000, { imm
       <a v-if="status.available" :href="status.notesUrl" target="_blank" rel="noopener">What's new</a>
     </p>
     <label v-if="status && !status.managed" class="check">
-      <input type="checkbox" :checked="status.auto" data-test="updates-auto" @change="setAuto(($event.target as HTMLInputElement).checked)" />
+      <input type="checkbox" :checked="status.auto" :disabled="!may" data-test="updates-auto" @change="setAuto(($event.target as HTMLInputElement).checked)" />
       <span>
         <b>Check for updates automatically</b>
         <span class="muted">On start and every 6 hours, from GitHub Releases. A newer version is downloaded and checked
@@ -65,7 +70,8 @@ usePoll(() => (checking.value ? undefined : load()), props.pollMs ?? 5000, { imm
           it is installed only when you choose Restart to update.</span>
       </span>
     </label>
-    <button v-if="!status?.managed" type="button" :disabled="checking" data-test="updates-check" @click="check"><BusyLabel :busy="checking" text="Checking…">Check now</BusyLabel></button>
+    <OnlyOnComputer :api="api" group="installs" />
+    <button v-if="!status?.managed" type="button" v-change :disabled="checking || !may" data-test="updates-check" @click="check"><BusyLabel :busy="checking" text="Checking…">Check now</BusyLabel></button>
     <p v-if="error" class="error" data-test="updates-error">{{ error }}</p>
   </section>
 </template>

@@ -38,6 +38,7 @@ import {
 } from './scripts';
 import { debugMoveOf, holdsBreakpoints, pausedText, type Breakpoint, type DebugMove, type DebugState } from './scripts';
 import { UNASSIGNED, keepRunAs, runAsOf, type ScriptBreak } from './scripts';
+import { cloudAllowed, cloudBlocked } from '../cloudAllows';
 
 const props = defineProps<{
   teams: TeamSummary[];
@@ -679,8 +680,12 @@ const place = computed(() => (run.value && run.value.status === 'failed' ? error
 
 // ---------------------------------------------------------------- breakpoints and a Debug run
 
-/** Breakpoints are set, and a Debug run is started and controlled, in the app's own window only. */
-const canDebug = computed(() => !api.remote && !readOnly.value);
+/**
+ * Breakpoints are set, and a Debug run is started and controlled, in the app's window, or in a full remote view under
+ * "Agent terminals and Debug runs" (Settings › Cloud Link); a remote view without it shows Debug disabled with the line.
+ */
+const canDebug = computed(() => !readOnly.value && cloudAllowed(api, 'agentTerminals'));
+const debugLine = computed(() => cloudBlocked(api, 'agentTerminals'));
 const breakpoints = ref<Breakpoint[]>([]);
 /** The script's going Debug run and where it is paused (scripts.debugState); null when it has none. */
 const debug = ref<DebugState | null>(null);
@@ -928,8 +933,8 @@ const when = (iso: string | null) => {
           </select>
         </label>
         <button v-change data-test="script-run" :title="runTeam ? `Run the files as the editor shows them, for real, as ${runTeam.team}` : 'Enable it on a team first: a run is always a team\'s'" :disabled="!runTeam || going || busy.is('run')" @click="runForReal"><BusyLabel :busy="busy.is('run', 'run')" text="Starting…">Run</BusyLabel></button>
-        <button v-if="canDebug" data-test="script-debug" :title="runTeam ? 'Run the files as the editor shows them, for real, and stop at the breakpoints (click left of a line\'s number to set one)' : 'Enable it on a team first: a run is always a team\'s'"
-          :disabled="!runTeam || going || busy.is('run')" @click="startDebug"><BusyLabel :busy="busy.is('run', 'debug')" text="Starting…">Debug</BusyLabel></button>
+        <button v-if="canDebug || debugLine" data-test="script-debug" :title="debugLine ?? (runTeam ? 'Run the files as the editor shows them, for real, and stop at the breakpoints (click left of a line\'s number to set one)' : 'Enable it on a team first: a run is always a team\'s')"
+          :disabled="!canDebug || !runTeam || going || busy.is('run')" @click="startDebug"><BusyLabel :busy="busy.is('run', 'debug')" text="Starting…">Debug</BusyLabel></button>
         <button v-change data-test="script-stop" :disabled="!going || busy.is('stop')" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
         <button v-if="!phone && !codeShown" data-test="script-code-show" title="Show this script's Concierge: a chat with an agent that edits this script's files" @click="showCode(true)">Concierge</button>
         <button data-test="script-history-open" title="The saved versions: when, who saved each and from where" @click="show('history')">History</button>

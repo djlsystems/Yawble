@@ -57,7 +57,7 @@ defineExpose({ load });
 
 <template>
   <section v-if="shown.length || error" class="program-asks" data-test="program-asks">
-    <TaskAskCard v-for="a in shown" :key="a.id" :ask="a" :team="a.team" :busy="sending?.id === a.id" :pending="sending?.id === a.id ? sending.what : null"
+    <TaskAskCard v-for="a in shown" :key="a.id" :ask="a" :api="api" :team="a.team" :busy="sending?.id === a.id" :pending="sending?.id === a.id ? sending.what : null"
       @once="answer(a, 'once')" @always="answer(a, 'always')" @decline="(n: string) => answer(a, 'decline', n)" />
     <p v-if="error" class="error small" data-test="program-ask-error" role="alert">{{ error }}</p>
   </section>

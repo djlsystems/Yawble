@@ -6,6 +6,9 @@ import { callByName, errorText, resolveApi } from '../api';
 import { IntegrationDialog, McpAddDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import { cloudAllowed } from '../cloudAllows';
+import OnlyOnComputer from './OnlyOnComputer.vue';
+import { vChange } from '../remoteAccess';
 
 /**
  * MCP servers: local servers the person runs on this computer, their tools offered to the teams chosen. Edit opens the same
@@ -15,7 +18,10 @@ import BusyLabel from './BusyLabel.vue';
 const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[] }>();
 const emit = defineEmits<{ (e: 'count', n: number): void }>();
 const api = resolveApi(props.api);
-const remote = computed(() => !!api.remote);
+/** A remote server's sign-in, its Connection and checking it need "Credentials, connections and sign-ins" in a remote view. */
+const remote = computed(() => !cloudAllowed(api, 'credentials'));
+/** Adding a server defines a program this computer runs: "Host terminals and programs". */
+const mayAdd = computed(() => cloudAllowed(api, 'hostPrograms'));
 
 const servers = ref<McpServerInfo[]>([]);
 const error = ref<string | null>(null);
@@ -120,7 +126,8 @@ onMounted(load);
         <button class="link danger" :disabled="busy === s.name" :data-test="`mcp-remove-${s.name}`" @click="remove(s)"><BusyLabel :busy="doing(s.name, 'integrations.mcpRemove')" text="Removing…">Remove</BusyLabel></button>
       </header>
     </div>
-    <div class="row"><button data-test="mcp-add-open" @click="adding = true">+ Add MCP server</button></div>
+    <div class="row"><button v-change data-test="mcp-add-open" :disabled="!mayAdd" @click="adding = true">+ Add MCP server</button></div>
+    <OnlyOnComputer :api="api" group="hostPrograms" />
     <McpAddDialog v-if="adding" :api="api" @close="adding = false; load()" @saved="load" @discover="discoverNew" />
     <IntegrationDialog v-if="editing" :api="api" kind="mcp" :name="editing" :teams="teams" :initial-scope="null" @close="closed" @saved="load" />
   </section>

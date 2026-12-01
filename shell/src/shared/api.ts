@@ -192,7 +192,10 @@ export interface LinkStatus {
   instanceName: string | null;
   org: string | null;
   workgroup: string | null;
+  /** "Host terminals and programs", under its stored name (the same as allows.hostPrograms). */
   allowHostTerminals: boolean;
+  /** Every group cloud viewers may be allowed (link.setAllows sets them); absent from an older core. */
+  allows?: CloudAllows;
   /** "Show members' code to cloud viewers" (link.setShowCode {show}; on unless the person turned it off). */
   showCode?: boolean;
   viewers: string[];
@@ -672,6 +675,8 @@ export interface TaskAskDetail {
   asker?: string | null;
   /** 'request': an agent asked for this program; 'person': the person set it up and an agent asks to run it. */
   origin?: 'person' | 'request';
+  /** Whether the person set it up or allowed it on the computer (a cloud viewer answers it otherwise only under "Host terminals and programs"). */
+  confirmed?: boolean;
   /** Where it runs: a repository of the team (repo, branch; scripts: its files the command names) or one of the team's folders. */
   place?: 'repo' | 'folder'; repo?: string | null; branch?: string | null; scripts?: string[];
   secrets?: TaskAskSecret[];
@@ -718,6 +723,8 @@ export interface HostTaskInfo {
   origin?: 'person' | 'request'; askedBy?: string | null; reason?: string | null;
   /** False while a request's entry waits for the person's first answer. */
   allowed?: boolean;
+  /** Whether the person set it up or allowed it on the computer (a cloud viewer runs it otherwise only under "Host terminals and programs"). */
+  confirmed?: boolean;
 }
 export interface TaskPreview {
   problem: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; commandLineOnly: boolean;
@@ -741,8 +748,18 @@ export function runningWords(running: number, scripts = 0): string {
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
 export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
-/** changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly. */
-export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
+/**
+ * A group of things the desktop window can do that a cloud viewer may do only when the person at the computer turns it on
+ * (Settings › Cloud Link; core Link/CloudAllows.cs). Labels: renderer cloudAllows.ts.
+ */
+export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'credentials' | 'backups' | 'logs' | 'agentTerminals';
+/** Which groups are on (link.status allows; app.overview cloudAllows for a cloud viewer). */
+export type CloudAllows = Record<CloudGroup, boolean>;
+/**
+ * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
+ * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
+ */
+export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
 /**
