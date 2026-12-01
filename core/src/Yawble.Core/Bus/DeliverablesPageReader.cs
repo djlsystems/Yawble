@@ -111,7 +111,8 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
     /// The page from one read of the database (<paramref name="store"/>) and the engine's state in <paramref name="view"/>.
     /// It touches nothing else of the engine, so it runs without the gate.
     /// </summary>
-    internal DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include)
+    /// <remarks><paramref name="retros"/>: false leaves out the Managers' retrospectives, from the rows and the counts; counts["retros"] says how many.</remarks>
+    internal DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include, bool retros = true)
     {
         var now = store.Clock.GetUtcNow();
         var teams = store.Teams();
@@ -125,6 +126,9 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         // 1. Which deliverables, and whose (HeadsOfTeams), and the goal filter.
         var heads = HeadsOfTeams(store.DeliverableHeads(), teamById, teamByName, byQualified, teamId, only);
         if (include is not null) heads = heads.Where(h => include(h.Head.Id)).ToList();
+        var retroOf = new Dictionary<long, long>();
+        foreach (var (h, _, _) in heads)
+            if (h.Root is { } root && BusStore.RetroOf(root) is { } of) retroOf[h.Id] = of;
 
         // 2. The backlog item each came from (its dispatch, else the root's payload item) and so its clean title.
         var items = ItemsOf(heads.Select(h => h.Head).ToList());
@@ -145,6 +149,10 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         var words = (q ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length > 0)
             candidates = candidates.Where(c => words.All(w => Haystack(c, byTeam).Any(s => s.Contains(w, StringComparison.OrdinalIgnoreCase)))).ToList();
+
+        // The retrospectives the filters matched: left out unless asked for, and counted either way.
+        var retroCount = candidates.Count(c => retroOf.ContainsKey(c.Head.Id));
+        if (!retros) candidates = candidates.Where(c => !retroOf.ContainsKey(c.Head.Id)).ToList();
 
         // 4. Each one's status: an ended one by its end; an open one from its thread and what works it now.
         var open = candidates.Where(c => !c.Head.Ended).Select(c => c.Head.Id).ToList();
@@ -191,6 +199,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
             ["done"] = candidates.Count(c => c.Status == DeliverableStatuses.Completed),
             ["closed"] = candidates.Count(c => c.Status is DeliverableStatuses.Closed or DeliverableStatuses.Expired),
             ["completedToday"] = candidates.Count(c => c.Status == DeliverableStatuses.Completed && c.Head.EndAt?.UtcDateTime.Date == today),
+            ["retros"] = retroCount,
         };
         foreach (var s in new[] { DeliverableStatuses.Running, DeliverableStatuses.Waiting, DeliverableStatuses.Idle, DeliverableStatuses.Stopped, DeliverableStatuses.Completed, DeliverableStatuses.Expired })
             counts[s] = candidates.Count(c => c.Status == s);
@@ -209,6 +218,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
             var owner = c.Owner ?? manager;
             var summary = PageSummary(store, view, c, owner, shownThreads[c.Head.Id], byTeam.GetValueOrDefault(c.Team.Id) ?? [], pending,
                 wakes.GetValueOrDefault(c.Head.Id), times.GetValueOrDefault(c.Head.Id));
+            if (retroOf.TryGetValue(c.Head.Id, out var looksBack)) summary = summary with { RetroOf = looksBack };
             rows.Add(new DeliverableRow(summary, c.Team.Name, c.Team.Id, owner?.Id, c.Status, c.WaitingFor, c.Working, c.Item,
                 [.. c.Members.OrderBy(m => m.State switch { "running" => 0, "lease" => 1, _ => 2 }).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)]));
         }

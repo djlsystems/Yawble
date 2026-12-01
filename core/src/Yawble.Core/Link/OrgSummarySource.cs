@@ -49,7 +49,7 @@ public sealed class AppOrgSummarySource(
             asks.AddRange(decisions.Select(d => new OrgAsk("decision", t.Name, Field(d, "question") ?? Field(d, "text") ?? "a decision")));
             var reports = await bus.LatestReportsAsync(t.Name, ct).ConfigureAwait(false);
             var failedOwners = cards.Where(c => c.State != "running" && c.LastRunFailed).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var w in await bus.DeliverablesForScreenAsync(t.Name, 50, ct).ConfigureAwait(false))
+            foreach (var w in await bus.DeliverablesForScreenAsync(t.Name, 50, ct, retros: false).ConfigureAwait(false))
             {
                 var state = StateOf(w, decisions.Any(d => d.CorrelationId == w.Id),
                     reports.Values.Any(r => r.CorrelationId == w.Id && r.Type == MessageTypes.Blocked), w.Owner is { } o && failedOwners.Contains(o));

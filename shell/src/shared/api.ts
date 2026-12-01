@@ -423,6 +423,11 @@ export interface DeliverableSummary {
   question?: number | null;
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
   time?: ItemTime | null;
+  /**
+   * A Manager's retrospective: the completed deliverable it looks back on; null (older cores: absent) for any other. The
+   * lists leave retrospectives out unless asked ({ retros: true } on bus.deliverables and deliverables.list).
+   */
+  retroOf?: number | null;
 }
 
 // ---- Overall time and the timeline. The core computes every time; the screens only format. ----
@@ -514,6 +519,8 @@ export interface DeliverableCounts {
   all: number; open: number; needsYou: number; done: number; closed: number;
   running: number; waiting: number; idle: number; stopped: number; completed: number; expired: number;
   completedToday: number;
+  /** The retrospectives the team and text filters match, whether or not the list includes them (older cores: absent). */
+  retros?: number;
 }
 export interface DeliverablesListAnswer {
   deliverables: DeliverableRow[]; counts: DeliverableCounts; truncated: boolean;
