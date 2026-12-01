@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 import { computed, onMounted, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import type { BacklogItem, BacklogItemDetail, YawbleApi, TeamSummary } from '../../../shared/api';
@@ -10,6 +10,7 @@ import { ago } from './cards';
 import LoadingNote from '../components/LoadingNote.vue';
 import BusyLabel from '../components/BusyLabel.vue';
 import Icon from '../components/Icon.vue';
+import BacklogBulkBar from './BacklogBulkBar.vue';
 import { useNarrow } from '../narrowScreen';
 import { openDeliverablesPage, type BacklogRequest } from '../deliverables/page';
 
@@ -130,6 +131,37 @@ const shown = computed(() => {
 function sortBy(key: SortKey) { sort.value = { key, desc: sort.value.key === key ? !sort.value.desc : false }; }
 const arrow = (key: SortKey) => (sort.value.key === key ? (sort.value.desc ? ' ▾' : ' ▴') : '');
 const canDrag = computed(() => tab.value === 'live' && sort.value.key === 'pos' && !sort.value.desc && !search.value.trim() && !teamFilter.value);
+
+// ---- ticked rows: the items the selection bar's actions apply to at once (as on the Deliverables page)
+// A tick is kept only while its row is shown: a filter, another tab or an item leaving the list unticks it.
+const picked = ref(new Set<number>());
+const pickedRows = computed(() => shown.value.filter((i) => picked.value.has(i.id)));
+const allPicked = computed(() => shown.value.length > 0 && pickedRows.value.length === shown.value.length);
+watch(shown, (rows) => {
+  if (!picked.value.size) return;
+  const ids = new Set(rows.map((i) => i.id));
+  const kept = [...picked.value].filter((id) => ids.has(id));
+  if (kept.length !== picked.value.size) picked.value = new Set(kept);
+});
+/** The row ticked or unticked last: Shift with the next click does the same to every row between the two. */
+let pickedLast: number | null = null;
+function pick(item: BacklogItem, e: MouseEvent) {
+  const next = new Set(picked.value);
+  const on = !next.has(item.id);
+  const rows = shown.value;
+  const from = e.shiftKey && pickedLast !== null ? rows.findIndex((r) => r.id === pickedLast) : -1;
+  const to = rows.findIndex((r) => r.id === item.id);
+  const range = from >= 0 && to >= 0 ? rows.slice(Math.min(from, to), Math.max(from, to) + 1) : [item];
+  for (const r of range) { if (on) next.add(r.id); else next.delete(r.id); }
+  picked.value = next;
+  pickedLast = item.id;
+}
+function pickAll() { picked.value = allPicked.value ? new Set() : new Set(shown.value.map((i) => i.id)); pickedLast = null; }
+function clearPicked() { picked.value = new Set(); pickedLast = null; }
+// A bulk action ended: the list is read once; the items that failed stay ticked to try again.
+async function bulkDone(keep: number[]) { picked.value = new Set(keep); pickedLast = null; await load(); await loadDetail(); }
+/** The table's columns: the checkbox column is not shown to a Visitor, who can change nothing. */
+const columns = computed(() => (readOnly.value ? 7 : 8));
 
 // ---- a phone: the rows wrap (no table columns), sorting is a select, a row's actions are in its ⋯ menu, and an
 // opened item takes the page (Back returns to the list).
@@ -337,11 +369,16 @@ const teamLinks = computed(() => {
         <div class="buttons"><button @click="adding = false; draft = { title: '', body: '' }">Cancel</button><button class="primary" :disabled="busy || !draft.title.trim()" v-change data-test="backlog-new-save" :aria-busy="doing === 'backlog.add'" @click="add"><BusyLabel :busy="doing === 'backlog.add'" text="Adding…">Add</BusyLabel></button></div>
       </div>
 
+      <BacklogBulkBar v-if="!readOnly && !(phone && open)" :rows="pickedRows" :archived="tab === 'archived'" :teams="teams" :teams-loading="teamsLoading" :api="api" :held="busy"
+        @busy="busy = $event" @done="bulkDone" @clear="clearPicked" />
+
       <div class="split" :class="{ withItem: !!open }" data-test="backlog-split">
         <div v-show="!(phone && open)" class="listwrap" data-test="backlog-listwrap">
         <table class="list">
           <thead>
             <tr>
+              <th v-if="!readOnly" class="pk"><input type="checkbox" :checked="allPicked" :indeterminate="pickedRows.length > 0 && !allPicked" :disabled="!shown.length"
+                aria-label="Select every item shown" title="Select every item shown" data-test="backlog-pick-all" @change="pickAll" /></th>
               <th class="sortable" @click="sortBy('pos')">#{{ arrow('pos') }}</th>
               <th class="sortable" @click="sortBy('label')">Id{{ arrow('label') }}</th>
               <th class="sortable" @click="sortBy('title')">Title{{ arrow('title') }}</th>
@@ -352,9 +389,10 @@ const teamLinks = computed(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="i in shown" :key="i.id" :class="{ sel: openId === i.id, drop: dropAt === i.id }" :aria-selected="openId === i.id" data-test="backlog-row"
+            <tr v-for="i in shown" :key="i.id" :class="{ sel: openId === i.id, drop: dropAt === i.id, picked: picked.has(i.id) }" :aria-selected="openId === i.id" data-test="backlog-row"
               :draggable="canDrag && !phone" @dragstart="dragging = i.id" @dragover.prevent="canDrag && (dropAt = i.id)" @dragleave="dropAt = null" @drop.prevent="drop(i)"
               @click="select(i)">
+              <td v-if="!readOnly" class="pk" @click.stop><input type="checkbox" :checked="picked.has(i.id)" :aria-label="`Select ${i.label}`" data-test="backlog-pick" @click="pick(i, $event)" /></td>
               <td class="muted pos">{{ position.get(i.id) }}</td>
               <td class="mono lbl">{{ i.label }}</td>
               <td class="ttl">{{ i.title }}</td>
@@ -376,8 +414,8 @@ const teamLinks = computed(() => {
                 </template>
               </td>
             </tr>
-            <tr v-if="!loaded && !error"><td colspan="7"><LoadingNote :text="tab === 'live' ? 'Loading the backlog…' : 'Loading archived items…'" /></td></tr>
-            <tr v-else-if="!shown.length && loaded"><td colspan="7" class="muted empty">{{ items.length ? 'Nothing matches.' : tab === 'live' ? 'Nothing in the backlog. Add the work you want done, then mark it ready and dispatch it to a team.' : 'Nothing archived.' }}</td></tr>
+            <tr v-if="!loaded && !error"><td :colspan="columns"><LoadingNote :text="tab === 'live' ? 'Loading the backlog…' : 'Loading archived items…'" /></td></tr>
+            <tr v-else-if="!shown.length && loaded"><td :colspan="columns" class="muted empty">{{ items.length ? 'Nothing matches.' : tab === 'live' ? 'Nothing in the backlog. Add the work you want done, then mark it ready and dispatch it to a team.' : 'Nothing archived.' }}</td></tr>
           </tbody>
         </table>
         </div>
@@ -515,6 +553,9 @@ const teamLinks = computed(() => {
 .list tr.sel td:first-child { box-shadow: inset 4px 0 0 var(--accent), inset 0 1px 0 color-mix(in srgb, var(--accent) 45%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent); }
 .list tr.sel td:last-child { box-shadow: inset -1px 0 0 color-mix(in srgb, var(--accent) 45%, transparent), inset 0 1px 0 color-mix(in srgb, var(--accent) 45%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent); }
 .list tr.drop td { border-top: 2px solid var(--accent); }
+.pk { width: 22px; padding-right: 0; cursor: default; }
+.pk input { margin: 0; cursor: pointer; vertical-align: middle; }
+.list tr.picked:not(.sel) td { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
 .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
@@ -603,6 +644,9 @@ const teamLinks = computed(() => {
   .list td.ttl { order: 5; flex: 1 1 100%; font-weight: 600; overflow-wrap: anywhere; }
   .list td.tm, .list td.when { order: 6; }
   .list td.acts { order: 4; }
+  .list tr[data-test=backlog-row] td.pk { width: 44px; height: 44px; display: grid; place-items: center; order: 0; }
+  .list td.pk input { width: 20px; height: 20px; }
+  .list tr.picked:not(.sel) { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
   .mini { min-width: 44px; min-height: 44px; font-size: 16px; }
   .tool { width: 44px; height: 44px; }
   .ihead .tool { width: 44px; height: 44px; }

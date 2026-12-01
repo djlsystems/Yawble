@@ -293,7 +293,7 @@ describe('the Backlog on a phone', () => {
     const row = w.findAll('[data-test=backlog-row]')[1]!;
     expect(row.attributes('draggable')).toBe('true');
     expect(row.find('[title="Higher priority"]').exists()).toBe(true);
-    expect(w.findAll('thead th').length).toBe(7);
+    expect(w.findAll('thead th').length).toBe(8); // the pick checkbox, #, Id, Title, Status, Team, Modified, the row's actions
     await row.trigger('click');
     await settle();
     expect(w.find('[data-test=backlog-item-back]').exists()).toBe(false);
