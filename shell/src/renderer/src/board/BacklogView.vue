@@ -12,6 +12,7 @@ import BusyLabel from '../components/BusyLabel.vue';
 import Icon from '../components/Icon.vue';
 import BacklogBulkBar from './BacklogBulkBar.vue';
 import { useNarrow } from '../narrowScreen';
+import { backlogDraft } from './backlogDraft';
 import { openDeliverablesPage, type BacklogRequest } from '../deliverables/page';
 
 /**
@@ -92,13 +93,16 @@ function focusItem() {
 watch(() => props.focus?.seq, () => {
   const f = props.focus;
   if (!f) return;
+  // Coming back to the page with unsaved edits: this link was acted on before; the edits are what the person left.
+  if (f.seq === backlogDraft.focusSeq && backlogDraft.edit) return;
+  backlogDraft.focusSeq = f.seq;
   pendingFocus.value = { label: f.label, archived: f.archived, other: false };
   const want = f.archived ? 'archived' : 'live';
   if (tab.value !== want) switchTab(want);
   else focusItem();
 }, { immediate: true });
 
-onMounted(() => { void load(); });
+onMounted(() => { void load(); if (openId.value !== null) void loadDetail(); });
 // Each poll reads the list and the open item; a list that cannot be read slows the poll down.
 usePoll(async () => (await Promise.all([load(), loadDetail()]))[0], props.pollMs ?? 5000, { immediate: false });
 
@@ -200,8 +204,9 @@ async function drop(target: BacklogItem) {
 }
 
 // ---- add (typed, or from a document: the first # heading is the title, the whole file the spec)
-const adding = ref(false);
-const draft = ref({ title: '', body: '' });
+// Kept in backlogDraft, so leaving the page and coming back finds the form open with what was typed.
+const adding = computed({ get: () => backlogDraft.adding, set: (v: boolean) => { backlogDraft.adding = v; } });
+const draft = computed({ get: () => backlogDraft.draft, set: (v: { title: string; body: string }) => { backlogDraft.draft = v; } });
 const picker = ref<HTMLInputElement | null>(null);
 async function add() {
   const item = await act<BacklogItem>('backlog.add', { title: draft.value.title.trim(), body: draft.value.body });
@@ -228,11 +233,14 @@ async function upload(files: FileList | null) {
 const editTitle = ref('');
 const editBody = ref('');
 const preview = ref(true);
+// Unsaved edits left when the page was last shown: that item opens again with them (in Edit) once the list has it.
+if (backlogDraft.edit) { openId.value = backlogDraft.edit.id; editTitle.value = backlogDraft.edit.title; editBody.value = backlogDraft.edit.body; preview.value = false; }
 function select(item: BacklogItem) {
+  const kept = backlogDraft.edit?.id === item.id ? backlogDraft.edit : null;
   openId.value = item.id;
-  editTitle.value = item.title;
-  editBody.value = item.body;
-  preview.value = true;
+  editTitle.value = kept?.title ?? item.title;
+  editBody.value = kept?.body ?? item.body;
+  preview.value = !kept;
   confirmAgain.value = false;
   confirmDelete.value = false;
   dispatchOpen.value = false;
@@ -240,6 +248,13 @@ function select(item: BacklogItem) {
 }
 watch(open, (now, before) => { if (now && before?.id === now.id && !dirty.value) { editTitle.value = now.title; editBody.value = now.body; } });
 const dirty = computed(() => !!open.value && (editTitle.value !== open.value.title || editBody.value !== open.value.body));
+// The opened item's edits are kept while they differ from what is saved; closing the item, Save, Discard or the item
+// leaving the list (archived, deleted, another tab) drops them. Until the list has the item nothing changes.
+watch([openId, open, editTitle, editBody], () => {
+  if (openId.value === null) { backlogDraft.edit = null; return; }
+  if (!open.value) return;
+  backlogDraft.edit = dirty.value ? { id: open.value.id, title: editTitle.value, body: editBody.value } : null;
+});
 const rendered = computed(() => renderMarkdown(editBody.value || '_No spec yet._'));
 
 async function update(params: Record<string, unknown>, label = 'save') {
