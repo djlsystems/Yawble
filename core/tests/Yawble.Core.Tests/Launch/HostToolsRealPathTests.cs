@@ -130,6 +130,40 @@ public sealed class HostToolsRealPathTests
     }
 
     [Fact]
+    public void DetectLinuxTools_WithASharedFolderThatIsALink_NeverGrantsItWholeByItsRealPath()
+    {
+        // ~/.local, ~/.nvm/versions/node and /usr/local each a link to another disk: realpath gives a node in them by the
+        // target's path, whose prefix is the shared folder itself.
+        var disk = new FakeRealpath(
+            new()
+            {
+                ["/home/a/.local"] = "/data/local",
+                ["/home/a/.nvm"] = "/data/nvm",
+                ["/home/a/.volta/tools/image/node"] = "/data/volta-node",
+                ["/usr/local"] = "/data/usrlocal",
+                ["/opt/n"] = "/data/n",
+            },
+            [
+                "/home/a", "/data/local", "/data/local/share", "/data/nvm", "/data/nvm/versions", "/data/nvm/versions/node",
+                "/data/volta-node", "/data/usrlocal", "/data/n",
+                "/data/local/bin/node", "/data/nvm/versions/node/bin/node", "/data/volta-node/bin/node", "/data/usrlocal/bin/node",
+                "/data/local/node/bin/node", "/data/n/bin/node",
+            ]);
+        string? Real(string p) => HostTools.LinkedPath(p, disk.Resolve, windows: false);
+        HostToolSet Detect(string folder) => HostTools.DetectLinuxTools("/home/a/.local/share/yawble", [folder], "/home/a",
+            p => disk.Resolve(p) is not null, Real, _ => new Version(22, 11, 0), _ => false);
+
+        Assert.Equal(["/data/local/bin/node"], Detect("/home/a/.local/bin").ReadOnly);
+        Assert.Equal(["/data/local/bin"], Detect("/home/a/.local/bin").PathFolders);
+        Assert.Equal(["/data/nvm/versions/node/bin/node"], Detect("/home/a/.nvm/versions/node/bin").ReadOnly);
+        Assert.Equal(["/data/volta-node/bin/node"], Detect("/home/a/.volta/tools/image/node/bin").ReadOnly);
+        Assert.Equal(["/data/usrlocal/bin/node"], Detect("/usr/local/bin").ReadOnly);
+        // A Node.js's own prefix under a linked ~/.local, or itself a link, is still granted as that prefix.
+        Assert.Equal(["/data/local/node"], Detect("/home/a/.local/node/bin").ReadOnly);
+        Assert.Equal(["/data/n"], Detect("/opt/n/bin").ReadOnly);
+    }
+
+    [Fact]
     public void OnTheRealDisk_AFileInASymlinkedFolder_ResolvesThroughIt()
     {
         if (OperatingSystem.IsWindows()) Assert.Skip("realpath(3) is macOS and Linux only");

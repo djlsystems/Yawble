@@ -409,6 +409,10 @@ public static class HostTools
                 profile + "/.volta", profile + "/.volta/tools", profile + "/.volta/tools/image", profile + "/.volta/tools/image/node",
                 profile + "/.fnm", profile + "/.fnm/node-versions", profile + "/.config", profile + "/.cache",
             ]);
+        // Each also after links: a linked ~/.local (/home/a/.local -> /data/local) gives ~/.local/bin/node as
+        // /data/local/bin/node, whose prefix /data/local is ~/.local itself; so is a linked /usr/local or /opt.
+        foreach (var folder in shared.ToList())
+            if (realPath(folder)?.Replace('\\', '/').TrimEnd('/') is { Length: > 0 } real && real != folder) shared.Add(real);
         bool IsShared(string prefix) => shared.Contains(prefix) || prefix.EndsWith("/node-versions", StringComparison.Ordinal);
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal);
         HostToolSet? first = null;
