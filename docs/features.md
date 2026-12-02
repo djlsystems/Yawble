@@ -211,6 +211,10 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - **sign-in copied into the run**: Antigravity (Windows). Signed in with a Google account, it talks to Google over TLS,
     which the gateway cannot hold. At each launch the app reads its sign-in from Windows Credential Manager, refuses the
     run if that is empty or not JSON, and writes it into the member's own folder; nothing is copied back after the run.
+    The copy is removed when the run ends (done, failed, stopped or a start that failed), and again before any run of
+    that member on another CLI, so a member whose agent you change never finds it. A link there is removed itself, never
+    what it points at. If the copy cannot be removed, the app logs it and does not start the member's run on another
+    CLI until it is gone.
 - Claude Code on macOS keeps its sign-in in the login Keychain item "Claude Code-credentials". The app's gateway reads
   it there with macOS's own `security` tool, the same tool Claude Code uses to keep the item, so macOS shows no
   Keychain prompt. The gateway keeps the token in memory and reads the item again only shortly before the token
