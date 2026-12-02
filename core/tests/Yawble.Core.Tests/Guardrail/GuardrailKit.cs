@@ -97,9 +97,10 @@ internal sealed class GuardrailKit : IAsyncDisposable
     /// The core's real sandbox launcher on this kit (real per-run gateway with NO credentials, real policy store, real
     /// run records), with the given backend: <see cref="NativeSandboxBackend"/> for a real sandbox, or a scripted one.
     /// </summary>
-    public SandboxLauncher Launcher(ISandboxBackend backend, ICredentialModes? modes = null, RunRegistry? registry = null) =>
+    public SandboxLauncher Launcher(ISandboxBackend backend, ICredentialModes? modes = null, RunRegistry? registry = null, Action<string>? log = null) =>
         new(Host, new SqliteMemberDirectory(ConnectionString), new PolicyStore(ConnectionString, canonicalize: HostPathCanonicalizer.Canonicalize),
-            modes ?? new FakeCredentialModes(), new GatewayRunFactory(Gateways), backend, new RunRecordStore(ConnectionString), registry ?? new RunRegistry());
+            modes ?? new FakeCredentialModes(), new GatewayRunFactory(Gateways), backend, new RunRecordStore(ConnectionString), registry ?? new RunRegistry(),
+            log: log);
 
     public GuardrailCheck Check(ISandboxBackend backend, ICredentialModes? modes = null) =>
         new(Launcher(backend, modes), ConnectionString) { DecoyListener = DecoyListener };
