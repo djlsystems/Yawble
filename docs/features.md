@@ -1368,8 +1368,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   the installed app (your data stays), and the app starts again. While agents are working it asks first. **Later**
   hides the line until a newer version.
 - With automatic checks off, a newer release is offered with **Download** instead.
-- A Cloud Link viewer is told an update is available; it is installed on the computer itself. macOS gets a link to the
-  release page.
+- A Cloud Link viewer is told an update is available; it is installed on the computer itself.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own
   `SHA256SUMS-linux`, which must carry a valid signature by the publisher's Linux release key in
   `SHA256SUMS-linux.sig` (a release without it is not offered). The tarball's SHA-256 must match that list, and it must hold one
@@ -1378,6 +1377,17 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   runs the new `install.sh` over the same folder and starts Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you
   may change (the default `~/.local/opt/yawble`). A system-wide install in `/opt`, or a run from source, gets a link
   to the release page.
+- On macOS the release's file is `Yawble-<version>-mac-<arch>.zip` for the Mac's architecture (arm64, or x64 when
+  the release has it), listed in `SHA256SUMS-mac`, which must carry a valid signature by the same publisher key in
+  `SHA256SUMS-mac.sig`. A release without the zip for this Mac, `SHA256SUMS-mac` or its signature is not offered. The
+  zip's SHA-256 must match that list. It is then unpacked into a folder only you can open (`<data>/updates/mac-staging`):
+  it must hold one `Yawble.app` with nothing in it (a file or a link) that leads outside it, and that bundle must pass
+  `codesign --verify --deep --strict`, Gatekeeper (`spctl -a -t exec`), and carry the same Team ID (DJL Systems,
+  JJJWHP3F52, read from the running app) and bundle identifier as the running app. Any failure changes nothing and the
+  Update line says why. This is checked again just before **Restart to update** hands the bundle over. It works when
+  Yawble runs from `/Applications` or `~/Applications` (by its real place) and you may change that folder. Run from the
+  mounted dmg or another volume, from `~/Downloads` or another folder, or from an Applications folder you may not
+  change, the app says why and gives a link to the release page.
 - An older version of Yawble does not open data that a newer version has changed. It says so, changes nothing and
   does not start; install the newest version to continue.
 
