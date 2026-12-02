@@ -153,18 +153,17 @@ public static class SignInCatalog
     public static Credentials.IHostCredentialReader Store { get; set; } = Credentials.HostCredentials.ForThisHost();
 
     /// <summary>
-    /// Codex: ~/.codex/auth.json (or $CODEX_HOME/auth.json), COPIED into the member's CODEX_HOME at launch and written
-    /// back when the run refreshed it (<see cref="SignInAccess.CopyIn"/>). A run
-    /// in the sandbox with a copy older than Codex's refresh interval refreshes it at auth.openai.com and rotates the refresh
-    /// token; the host's copy then no longer works until the new one is copied back.
+    /// Codex: ~/.codex/auth.json (or $CODEX_HOME/auth.json). Every run the app starts (headless and the terminal session)
+    /// is gateway-held: the gateway reads this file per request and the member's CODEX_HOME gets only a placeholder.
+    /// <see cref="SignInAccess.CopyIn"/> is for the host sign-in mode the compiler still knows (CodexHostSignIn: COPIED into
+    /// the member's CODEX_HOME and written back when the run refreshed it), which the app's wiring never selects.
     /// </summary>
     public static CliSignIn Codex(DetectionHost h)
     {
         var dir = h.FromVar("CODEX_HOME") ?? h.Combine(h.Home, ".codex");
         var file = h.Combine(dir, "auth.json");
         return Make([new CliSignInFile(file, SignInAccess.CopyIn, h.Fs.FileExists(file), "Codex's sign-in (auth.json)")],
-            new Dictionary<string, string>(), "codex", "run 'codex' in your own terminal and sign in (codex login)", gatewayHeld: true,
-            inside: CodexTerminalCopy);
+            new Dictionary<string, string>(), "codex", "run 'codex' in your own terminal and sign in (codex login)", gatewayHeld: true);
     }
 
     /// <summary>The Credential Manager targets of GitHub Copilot CLI's own sign-in: one per GitHub account.</summary>
@@ -220,20 +219,15 @@ public static class SignInCatalog
             new Dictionary<string, string>(), "antigravity", "run 'agy' in your own terminal and sign in");
     }
 
-    /// <summary>Said on Codex's card: the one kind of Codex run that has the sign-in itself inside its sandbox.</summary>
-    public const string CodexTerminalCopy =
-        " A terminal session is different: it gets a copy of this sign-in in the agent's own folder, where the agent can read it.";
-
     /// <param name="gatewayHeld">The gateway holds this sign-in (Claude, Grok, Codex, GitHub Copilot): agents never see it.</param>
-    /// <param name="inside">Added to the gateway-held text: the runs of this CLI that do get the sign-in itself.</param>
     /// <param name="renews">Whether the text says the person's own CLI renews the sign-in (left out for GitHub Copilot).</param>
     internal static CliSignIn Make(IReadOnlyList<CliSignInFile> files, IReadOnlyDictionary<string, string> env, string cli, string how, bool gatewayHeld = false,
-        string inside = "", bool renews = true)
+        bool renews = true)
     {
         var missing = files.Where(f => !f.Present).ToList();
         if (missing.Count == 0 && gatewayHeld)
             return new CliSignIn(SignInStatus.SignedIn, $"Signed in on this computer ({string.Join(", ", files.Select(f => f.Path))}). Agents use this sign-in "
-                + $"through the app's gateway, which adds it to each model request: agents never see it" + (renews ? $", and your own {cli} renews it." : ".") + inside, files, env);
+                + $"through the app's gateway, which adds it to each model request: agents never see it" + (renews ? $", and your own {cli} renews it." : "."), files, env);
         return missing.Count == 0
             ? new CliSignIn(SignInStatus.SignedIn, $"Signed in on this computer ({string.Join(", ", files.Select(f => f.Path))}). Agents use this sign-in, "
                 + string.Join(", ", files.Select(f => f.Access switch
