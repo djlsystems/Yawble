@@ -46,9 +46,12 @@ public sealed record DeniedPathChange(string Given, string? Emitted, string Why)
 /// <item>a real folder or file, also through valid links: kept as given;</item>
 /// <item>a plain missing path, the missing part not reached through a link: kept as given (1.1.0 allows missing trailing names);</item>
 /// <item>a path through a dangling link: its would-be target (the real folder the links lead to plus the missing names)
-/// is denied in its place, so that place stays denied if it appears during the run;</item>
+/// is denied in its place, so that place stays denied if it appears during the run (a trailing slash given is kept);</item>
+/// <item>a missing name followed by "..": left out, as the OS stops at the missing name and no form of it exists to deny;</item>
 /// <item>a loop (more than <see cref="MaxLinks"/> links) or a link that cannot be read: left out, as no form of it exists to deny.</item>
 /// </list>
+/// Names are resolved one at a time like realpath(3), never collapsed by text: ".." goes to the parent of the real folder
+/// reached (at / it stays /). Every emitted path is absolute and normal (<see cref="IsNormal"/>).
 /// The production canonicaliser (<see cref="HostPathCanonicalizer"/>) already sends most dangling links as their targets;
 /// this walk is the last word on the list the request carries, whatever canonicaliser ran. Windows is never walked.
 /// </summary>
@@ -59,16 +62,21 @@ public static class DeniedLinks
 
     /// <summary>
     /// The list the request carries in place of <paramref name="denied"/> (in order, without duplicates) and each change.
-    /// A kept path is returned exactly as given (a trailing slash is never stripped).
+    /// A kept path is returned exactly as given (a trailing slash is never stripped). A rewritten path is never /, the
+    /// home or one of <paramref name="never"/> (the app root, the grants): such a rewrite is left out instead.
     /// </summary>
     public static (List<string> Denied, IReadOnlyList<DeniedPathChange> Changes) Apply(
-        IReadOnlyList<string> denied, Func<string, PathEntry> lstat, PolicyPaths paths)
+        IReadOnlyList<string> denied, Func<string, PathEntry> lstat, PolicyPaths paths, IEnumerable<string>? never = null)
     {
         var result = new List<string>();
         var changes = new List<DeniedPathChange>();
+        var forbidden = new List<string> { "/", paths.Home };
+        forbidden.AddRange(never ?? []);
         foreach (var given in denied)
         {
             var (emitted, why) = Check(given, lstat);
+            if (why is not null && emitted is { } e && forbidden.Any(f => paths.Same(e.Length > 1 ? e.TrimEnd('/') : e, f.Length > 1 ? f.TrimEnd('/') : f)))
+                (emitted, why) = (null, $"{why} whose would-be form {e} is never denied (the root, the home, the app root or a grant)");
             if (why is not null) changes.Add(new DeniedPathChange(given, emitted, why));
             if (emitted is not null && !result.Any(r => paths.Same(r, emitted))) result.Add(emitted);
         }
@@ -82,8 +90,12 @@ public static class DeniedLinks
     public static (string? Emitted, string? Why) Check(string path, Func<string, PathEntry> lstat)
     {
         if (!path.StartsWith('/')) return (path, null);
+        // A trailing slash is kept on what is emitted, rewritten or not.
+        var slash = path.Length > 1 && path.EndsWith('/') ? "/" : "";
         var current = "/";
         // Each pending name, and whether it came from a link's target (a missing one of those means a dangling link).
+        // Names are taken one at a time, as realpath(3) does: "." stays, ".." goes to the parent of the REAL folder
+        // reached so far (at / it stays /), and a link puts its target's names in front.
         var pending = Split(path).Select(n => (Name: n, FromLink: false)).ToList();
         var links = 0;
         while (pending.Count > 0)
@@ -111,24 +123,41 @@ public static class DeniedLinks
                     continue;
                 case PathEntryKind.Unreadable:
                     // The person's account cannot look there, and the run uses the same account.
-                    return links == 0 ? (path, null) : (null, $"behind a link that cannot be followed ({next} cannot be read)");
+                    if (links > 0) return (null, $"behind a link that cannot be followed ({next} cannot be read)");
+                    return IsNormal(path) ? (path, null) : (null, $"a path not in normal form behind a folder that cannot be read ({next})");
                 default:
-                    if (!fromLink) return (path, null);
-                    // A dangling link: the real folder reached plus the missing names. A ".." among them is taken
-                    // lexically and the result walked again (a link it then reaches is followed), as the canonicaliser does.
+                    // The missing name and every name after it. A ".." after a missing name has no would-be form: the OS
+                    // stops at the missing name (ENOENT), so no place exists to deny and the path is left out.
                     var tail = new List<string> { name };
-                    tail.AddRange(pending.Select(p => p.Name));
-                    var target = Join(current, tail);
-                    if (!tail.Contains("..")) return (target, "a dangling link");
-                    if (++links > MaxLinks) return (null, $"a link loop (more than {MaxLinks} links on the way)");
-                    if (Collapse(target) is not { } again) return (null, "a dangling link whose target climbs above the root");
-                    current = "/";
-                    pending = [.. Split(again).Select(n => (n, true))];
-                    continue;
+                    tail.AddRange(pending.Select(p => p.Name).Where(n => n != "."));
+                    if (tail.Contains("..")) return (null, $"a missing folder followed by .. ({next} is missing)");
+                    var wouldBe = Join(current, tail) + slash;
+                    // A plain missing path (the missing name not reached through a link): 1.1.0 allows it, kept as given.
+                    if (!fromLink) return IsNormal(path) ? (path, null) : (wouldBe, "a path not in normal form");
+                    // A dangling link: the real folder reached plus the missing names.
+                    return (wouldBe, "a dangling link");
             }
         }
-        return (path, null);
+        return Kept(path, current + (current == "/" ? "" : slash));
     }
+
+    /// <summary>
+    /// True when <paramref name="path"/> is absolute and normal: no "." or ".." name and no "//" (one trailing slash is
+    /// allowed). Seatbelt and Landlock match the literal path, so every path the request carries must be in this form.
+    /// </summary>
+    public static bool IsNormal(string path)
+    {
+        if (!path.StartsWith('/')) return false;
+        if (path == "/") return true;
+        var body = path.EndsWith('/') ? path[1..^1] : path[1..];
+        return body.Split('/').All(n => n.Length > 0 && n != "." && n != "..");
+    }
+
+    // A path the walk found real: kept as given when normal, else its resolved form (never the root).
+    private static (string? Emitted, string? Why) Kept(string path, string resolved) =>
+        IsNormal(path) ? (path, null)
+        : resolved == "/" ? (null, "a path not in normal form that resolves to the root")
+        : (resolved, "a path not in normal form");
 
     /// <summary>The real disk's lstat: a link (with its target as written), present, missing or unreadable.</summary>
     public static PathEntry HostLstat(string path)
@@ -148,26 +177,10 @@ public static class DeniedLinks
 
     private static string Join(string folder, IEnumerable<string> names) => "/" + string.Join('/', Split(folder).Concat(names));
 
+    // ".." of the real folder reached so far; at / it stays / (as the OS does).
     private static string Parent(string folder)
     {
         var i = folder.TrimEnd('/').LastIndexOf('/');
         return i <= 0 ? "/" : folder[..i];
-    }
-
-    private static string? Collapse(string path)
-    {
-        var stack = new List<string>();
-        foreach (var s in Split(path))
-        {
-            if (s == ".") continue;
-            if (s == "..")
-            {
-                if (stack.Count == 0) return null;
-                stack.RemoveAt(stack.Count - 1);
-                continue;
-            }
-            stack.Add(s);
-        }
-        return "/" + string.Join('/', stack);
     }
 }

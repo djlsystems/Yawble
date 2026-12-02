@@ -173,7 +173,8 @@ public static partial class SandboxRequestCompiler
         // denied as its would-be target; a loop is left out (DeniedLinks). Windows is unchanged.
         IReadOnlyList<DeniedPathChange> deniedChanges = [];
         if (os != TargetOs.Windows && run.DeniedLstat is { } lstat)
-            (denied, deniedChanges) = DeniedLinks.Apply(denied, lstat, paths);
+            (denied, deniedChanges) = DeniedLinks.Apply(denied, lstat, paths,
+                [R(l.Home), R(l.AppDataRoot), .. readwrite, .. readonlyPaths]);
 
         var env = BaseEnvironment(run, runTemp);
         foreach (var (k, v) in AgentPresets.Environment(l, run.Credential, run.RunToken)) env[k] = v;
