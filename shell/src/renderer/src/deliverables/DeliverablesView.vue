@@ -13,6 +13,8 @@ import { workerSays } from '../waiting';
 import { useNarrow } from '../narrowScreen';
 import { pushEscape } from '../escapeClose';
 import { readOnly } from '../remoteAccess';
+import { cloudAllowed } from '../cloudAllows';
+import OnlyOnComputer from '../components/OnlyOnComputer.vue';
 import OverallTime from '../timeline/OverallTime.vue';
 import { hasTime, openTimeline } from '../timeline/time';
 import ItemLink from './ItemLink.vue';
@@ -21,6 +23,10 @@ import DeliverablePane from './DeliverablePane.vue';
 import DeliverableStatusIcon from './DeliverableStatusIcon.vue';
 import GoalPicker from '../goals/GoalPicker.vue';
 import AssignGoalDialog from '../goals/AssignGoalDialog.vue';
+import WorkChart from '../charts/WorkChart.vue';
+import '../charts/workChart.css';
+import { defaultBucket, rememberedBucket } from '../charts/workChart';
+import type { WorkBucket, WorkBucketSize } from '../../../shared/workSeries';
 import {
   Chips, DefaultFilters, formatHash, highlight, inChip, isDeliverablesHash, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows, statusLook, statusTip,
   summaryLine, todayByHour, type Chip, type Filters, type GoalFilter, type SortKey, type DeliverablesRequest,
@@ -78,15 +84,21 @@ const answer = ref<DeliverablesListAnswer | null>(null);
 const error = ref<string | null>(null);
 const Limit = 500;
 let asked = 0;
+/** What deliverables.list is asked to filter by (without its limit): the work chart asks stats.workSeries with the same object. */
+function listFilter(): Record<string, unknown> {
+  const f = filters.value;
+  return {
+    ...(f.teamId !== null ? { teamId: f.teamId } : {}), ...(f.q.trim() ? { q: f.q.trim() } : {}), state: f.chip,
+    ...(goalFilter.value ? { goal: goalFilter.value.id } : {}),
+    ...(showRetros.value ? { retros: true } : {}),
+  };
+}
 async function load() {
   const n = ++asked;
-  const f = filters.value;
+  const filter = listFilter();
+  void loadChart(filter);
   try {
-    const a = await api.call(DELIVERABLES_LIST, {
-      ...(f.teamId !== null ? { teamId: f.teamId } : {}), ...(f.q.trim() ? { q: f.q.trim() } : {}), state: f.chip, limit: Limit,
-      ...(goalFilter.value ? { goal: goalFilter.value.id } : {}),
-      ...(showRetros.value ? { retros: true } : {}),
-    });
+    const a = await api.call(DELIVERABLES_LIST, { ...filter, limit: Limit });
     if (n !== asked) return; // a newer filter asked meanwhile
     noteFresh(a.deliverables);
     answer.value = a;
@@ -99,6 +111,72 @@ async function load() {
     return false;
   }
 }
+// ---- the work chart: stats.workSeries with the list's filter over the chosen range, in this computer's zone ----
+// Asked again when the filter, the range or the period changes, and with the list's poll at most once a minute. A
+// core without the method (or any error) hides the chart quietly; the next change asks again.
+const ChartKey = 'deliverables';
+const ChartRanges = [
+  { id: '7d', label: 'Last 7 days', days: 7 }, { id: '30d', label: 'Last 30 days', days: 30 }, { id: '90d', label: 'Last 90 days', days: 90 },
+  { id: '6m', label: 'Last 6 months', days: 182 }, { id: '1y', label: 'Last year', days: 365 }, { id: '2y', label: 'Last 2 years', days: 730 },
+  { id: '5y', label: 'Last 5 years', days: 1826 },
+] as const;
+type ChartRangeId = (typeof ChartRanges)[number]['id'];
+const RangeStore = 'yawble.deliverables.chartRange';
+function keptRange(): ChartRangeId {
+  try { const v = localStorage.getItem(RangeStore); if (ChartRanges.some((r) => r.id === v)) return v as ChartRangeId; } catch { /* no storage */ }
+  return '30d';
+}
+const chartRange = ref<ChartRangeId>(keptRange());
+/** The range's first and last instant: local midnight `days - 1` days ago, to now. */
+function rangeOf(id: ChartRangeId, now = new Date()): { from: Date; to: Date } {
+  const days = ChartRanges.find((r) => r.id === id)?.days ?? 30;
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
+  return { from, to: now };
+}
+const chartBucket = ref<WorkBucketSize>(rememberedBucket(ChartKey) ?? defaultBucket(rangeOf(chartRange.value).from, rangeOf(chartRange.value).to));
+const series = ref<WorkBucket[] | null>(null);
+/** The bucket the shown series is in (the switch shows the chosen one at once; the lines change when the answer comes). */
+const seriesBucket = ref<WorkBucketSize>(chartBucket.value);
+const localZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; } })();
+let chartAsked = 0;
+let chartLast = '';
+let chartAt = 0;
+/**
+ * Whether this view may ask for the chart: the window always; a remote view (a full viewer or a Visitor) only while
+ * 'Work statistics' is on in Settings › Cloud Link, else the core refuses it and the page shows that line instead.
+ */
+const mayChart = computed(() => cloudAllowed(api, 'workStats'));
+async function loadChart(filter: Record<string, unknown> = listFilter()) {
+  if (!mayChart.value) { ++chartAsked; chartLast = ''; series.value = null; return; }
+  const key = JSON.stringify([filter, chartRange.value, chartBucket.value]);
+  if (key === chartLast && Date.now() - chartAt < 60_000) return; // the same question, asked less than a minute ago
+  chartLast = key; chartAt = Date.now();
+  const n = ++chartAsked;
+  const bucket = chartBucket.value;
+  const { from, to } = rangeOf(chartRange.value);
+  try {
+    const a = await api.call('stats.workSeries', { filter, bucket, from: from.toISOString(), to: to.toISOString(), ...(localZone ? { tz: localZone } : {}) });
+    if (n !== chartAsked) return;
+    series.value = Array.isArray(a?.buckets) ? a.buckets : null;
+    seriesBucket.value = bucket;
+  } catch {
+    if (n !== chartAsked) return;
+    series.value = null; // asked again on the next change, or a minute on with the poll
+  }
+}
+function setChartRange(v: string) {
+  const r = ChartRanges.find((x) => x.id === v);
+  if (!r) return;
+  chartRange.value = r.id;
+  try { localStorage.setItem(RangeStore, r.id); } catch { /* not remembered */ }
+  // No period chosen on this page yet: the new range's default.
+  if (!rememberedBucket(ChartKey)) { const { from, to } = rangeOf(r.id); chartBucket.value = defaultBucket(from, to); }
+  void loadChart();
+}
+function setChartBucket(b: WorkBucketSize) { chartBucket.value = b; void loadChart(); }
+// Turned on or off at the computer (the next app.overview says so): asked at once, or the chart goes.
+watch(mayChart, () => { void loadChart(); });
+
 // ---- the goals every row's picker offers: one goals.list with each load (an older core without goals: none) ----
 const goals = ref<Goal[] | null>(null);
 async function loadGoals() {
@@ -323,6 +401,16 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
           </span>
         </div>
         <p v-if="summary && phone && !open" class="summary muted phone-sum" data-test="deliverables-summary">{{ summary }}</p>
+        <section v-if="series" v-show="!(phone && open)" class="work" aria-label="Work over time" data-test="deliverables-work-chart">
+          <div class="work-head">
+            <h3>Work over time</h3>
+            <select :value="chartRange" aria-label="Range" title="Range" data-test="deliverables-work-range" @change="setChartRange(($event.target as HTMLSelectElement).value)">
+              <option v-for="r in ChartRanges" :key="r.id" :value="r.id">{{ r.label }}</option>
+            </select>
+          </div>
+          <WorkChart :buckets="series" :bucket="seriesBucket" :storage-key="ChartKey" @bucket-change="setChartBucket" />
+        </section>
+        <OnlyOnComputer v-if="!mayChart" v-show="!(phone && open)" :api="api" group="workStats" />
         <p v-if="error" class="error" data-test="deliverables-error">{{ error }}</p>
         <p v-if="notFound" class="note" role="status" data-test="deliverables-not-found">{{ notFound }}
           <button class="link" data-test="deliverables-not-found-dismiss" @click="notFound = null">Dismiss</button></p>
@@ -441,6 +529,10 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
 .spark path { fill: none; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
 .s-started { stroke: var(--state-running); opacity: .55; }
 .s-completed { stroke: var(--ok); }
+.work { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.work-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.work-head h3 { margin: 0; font-size: 13px; font-weight: 600; flex: 1; }
+.work-head select { font: inherit; font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
 .error { color: var(--bad); }
 .note { margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; color: var(--ink-soft); display: flex; gap: 10px; align-items: center; }
 .muted { color: var(--muted); }
@@ -525,6 +617,8 @@ mark { background: color-mix(in srgb, var(--pill-yellow-bg) 85%, transparent); c
   .chip { padding: 3px 9px; }
   .chips .grow { display: none; }
   .phone-sum { margin: 0 0 6px; font-size: 12.5px; }
+  .work { padding: 8px; }
+  .work-head select { min-height: 44px; box-sizing: border-box; }
   .list.narrow td.tm, .list.narrow td.who, .list.narrow td.when { display: block; }
   .split.withItem { grid-template-columns: minmax(0, 1fr); }
   .listwrap { overflow: visible; }

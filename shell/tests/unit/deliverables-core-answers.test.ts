@@ -169,7 +169,7 @@ describe('the real core answers, as the page shows them', () => {
     const pane = w.find('[data-test=deliverable-pane]');
     expect(pane.find('[data-test=deliverable-pane-spec]').text()).toContain('the spec');
     expect(pane.find('[data-test=deliverable-pane-actions]').exists()).toBe(false);
-    expect(f.calls.map((c) => c.method).filter((m) => !m.startsWith('deliverables.') && m !== 'goals.list')).toEqual([]); // reads only
+    expect(f.calls.map((c) => c.method).filter((m) => !m.startsWith('deliverables.') && m !== 'goals.list' && m !== 'stats.workSeries')).toEqual([]); // reads only
   });
 
   it('backlog: false (a viewer that may not read the backlog): item labels are plain text and no spec section', async () => {

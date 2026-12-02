@@ -54,6 +54,7 @@ const GROUP_TEXT: Record<CloudGroup, string> = {
   backups: 'Back up now, restore a backup (the app restarts), and set how many daily backups are kept.',
   logs: 'Delete old log entries and set how long each log is kept.',
   agentTerminals: "Open an agent's Terminal and Test sessions; set breakpoints and step through a script's Debug run.",
+  workStats: 'See the work-over-time chart: how many deliverables were open, completed and closed, and the agent and script hours, per day, week, month, quarter or year. Nothing else: no titles, messages or files. People with read-only access may see it too while this is on.',
 };
 
 /** The groups as the core keeps them; an older core says only whether host terminals are allowed. */
