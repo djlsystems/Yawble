@@ -27,6 +27,8 @@ export interface MacUpdatePlan {
   args: string[];
   /** The helper's whole environment: a fixed PATH, so no program it calls comes from elsewhere. */
   env: Record<string, string>;
+  /** The paths macInstallProblem accepted: what checkMacFiles looks at on disk (never the core's raw answer). */
+  files: Pick<MacInstaller, 'staged' | 'target' | 'helper'>;
 }
 
 const posix = path.posix;
@@ -35,10 +37,13 @@ function clean(p: string): string {
   return p.length > 1 ? p.replace(/\/+$/, '') : p;
 }
 
-/** An absolute POSIX path with no ".", ".." or empty part, and no control character. */
+/**
+ * An absolute POSIX path with no ".", ".." or empty part, no trailing slash and no control character. A trailing slash
+ * is refused, never stripped: lstat("<link>/") follows the link, so "<bundle>/" would pass checkMacFiles' link check.
+ */
 function plainAbsolute(p: unknown): p is string {
   if (typeof p !== 'string' || !p.startsWith('/') || p.length > 4096 || [...p].some((c) => c.charCodeAt(0) < 0x20 || c === '\x7f')) return false;
-  return clean(p).split('/').slice(1).every((s) => s !== '' && s !== '.' && s !== '..');
+  return p.split('/').slice(1).every((s) => s !== '' && s !== '.' && s !== '..');
 }
 
 /**
@@ -51,9 +56,9 @@ export function macInstallProblem(answer: unknown, dataDir: string, home: string
   for (const key of ['staged', 'target', 'helper'] as const) {
     if (!plainAbsolute(a[key])) return `the core gave no plain absolute path as ${key}`;
   }
-  const staged = clean(a.staged!);
-  const target = clean(a.target!);
-  const helper = clean(a.helper!);
+  const staged = a.staged!;
+  const target = a.target!;
+  const helper = a.helper!;
   const expectStaged = posix.join(clean(dataDir), ...StagingFolder, AppName);
   if (staged !== expectStaged) return `the staged bundle ${staged} is not ${expectStaged}`;
   if (helper !== posix.join(staged, HelperInBundle)) return `the helper ${helper} is not the staged bundle's ${HelperInBundle}`;
@@ -88,15 +93,17 @@ export function macUpdatePlan(answer: unknown, dataDir: string, home: string, co
   const problem = macInstallProblem(answer, dataDir, home);
   if (problem) throw new Error(`cannot install this update: ${problem}`);
   const a = answer as MacInstaller;
+  const files = { staged: a.staged, target: a.target, helper: a.helper };
   const copy = posix.join(copyDir, 'apply-update-mac.sh');
-  if (clean(copy).startsWith(clean(a.staged) + '/') || clean(copy).startsWith(clean(a.target) + '/')) throw new Error('the helper\'s copy must be outside the bundles');
+  if (clean(copy).startsWith(files.staged + '/') || clean(copy).startsWith(files.target + '/')) throw new Error('the helper\'s copy must be outside the bundles');
   const log = posix.join(clean(dataDir), 'logs', 'update.log');
   const waitFor = pids.filter((p) => Number.isInteger(p) && p > 0).map(String);
   return {
-    script: clean(a.helper),
+    script: files.helper,
     copy,
     program: '/bin/sh',
-    args: [copy, clean(a.staged), clean(a.target), log, ...waitFor],
+    args: [copy, files.staged, files.target, log, ...waitFor],
     env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home, LANG: 'en_US.UTF-8' },
+    files,
   };
 }
