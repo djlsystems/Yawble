@@ -4,7 +4,8 @@ namespace Yawble.Core.Sandboxing;
 
 /// <summary>
 /// The sandbox request contract this app speaks: every request is pinned to the
-/// published 1.0.0 contract with telemetry explicitly off, whatever SDK release is underneath.
+/// published 1.0.0 contract with telemetry explicitly off, whatever SDK release is underneath. Off turns off the
+/// sandbox's optional events only; its four Required Windows events are sent anyway (<see cref="SandboxTelemetry"/>).
 /// </summary>
 public static class SandboxPin
 {

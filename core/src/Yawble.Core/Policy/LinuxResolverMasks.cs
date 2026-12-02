@@ -4,11 +4,14 @@ namespace Yawble.Core.Policy;
 /// Linux: the host paths through which a name lookup inside the sandbox reaches a resolver OUTSIDE the sandbox's private
 /// network namespace, so the lookup would leave without the gateway. Every one that is on the host is denied in
 /// every Linux request (<see cref="RunLayout.ImplicitDenied"/>), which the sandbox turns into a mask: an empty tmpfs over a
-/// folder, /dev/null over a file. The sandbox binds /run/systemd/resolve, /run/NetworkManager and /run/resolvconf
-/// read-only, which does not stop connect(2) on a socket: without the masks getaddrinfo asks systemd-resolved, the
-/// system bus, Avahi or nscd on the host. With /etc/nsswitch.conf and /etc/resolv.conf masked, glibc loads no lookup
-/// module and asks the sandbox's own loopback. A user who exists only in sssd or LDAP has no passwd entry inside.
-/// docs/architecture.md ("Linux name lookups") gives the reasoning.
+/// folder, /dev/null over a file. Sandbox release 1.0.1 binds /run/systemd/resolve, /run/NetworkManager and
+/// /run/resolvconf read-only, which does not stop connect(2) on a socket: without the masks getaddrinfo asks
+/// systemd-resolved, the system bus, Avahi or nscd on the host. Release 1.1.0 binds none of them (it copies the resolver
+/// file and keeps the host's resolver sockets out); the masks stay, as a grant reaching /run would reopen those routes
+/// and the seccomp filter still allows Unix sockets. With /etc/nsswitch.conf and /etc/resolv.conf masked, glibc loads no
+/// lookup module and asks the sandbox's own loopback. A user who exists only in sssd or LDAP has no passwd entry inside.
+/// Release 1.1.0 refuses to start on a denied path that is a dangling link or a loop (Linux and macOS), and
+/// <see cref="Present"/> never emits one. docs/architecture.md ("Linux name lookups") gives the reasoning.
 /// </summary>
 public static class LinuxResolverMasks
 {
