@@ -130,23 +130,62 @@ public sealed class LinuxUsrLocalVerifyTests
     [InlineData("/")]
     [InlineData("/home")]
     [InlineData(App)]
+    [InlineData("/usr/local")]
+    [InlineData("/usr/local/lib")]
+    [InlineData("/usr/local/bin")]
+    [InlineData(Home + "/.local")]
+    [InlineData("/opt")]
     public void NodeModulesLinkedToTheHomeOrTheRoot_IsNeverGranted(string target)
     {
         // A real /usr/local/bin/node, but /usr/local/lib/node_modules is a link: the grant is bound where it really goes.
         var disk = new Disk().Node("/usr/local/bin/node", "22.11.0").Link("/usr/local/lib/node_modules", target).Folder(target);
         var set = disk.Detect();
-        try
-        {
-            AssertNoBroadGrant(disk, set);
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            // Skipped, not failed, until the grant is checked by its real path; it passes by itself once it is.
-            Assert.Skip(
-                $"Open fault: /usr/local/lib/node_modules linked to '{target}' is granted ({string.Join(", ", set.ReadOnly)}): the /usr/local " +
-                "branch of DetectLinuxTools checks the modules folder neither with SafeGrant nor by its real path, and readonlyPaths " +
-                "and SandboxRequestInvariants take a grant as given, so the sandbox binds the link's target. " + e.Message);
-        }
+        AssertNoBroadGrant(disk, set);
+        Assert.Equal(["/usr/local/bin/node"], set.ReadOnly);
+        Assert.Empty(set.PathFolders);
+    }
+
+    [Fact]
+    public void NodeModulesInALinkLoop_IsNotGranted_TheProgramStillIs()
+    {
+        var disk = new Disk().Node("/usr/local/bin/node", "22.11.0")
+            .Link("/usr/local/lib/node_modules", "/usr/local/lib/other").Link("/usr/local/lib/other", "/usr/local/lib/node_modules");
+        Assert.Throws<IOException>(() => disk.Real("/usr/local/lib/node_modules"));
+        var set = disk.Detect();
+        Assert.Equal(["/usr/local/bin/node"], set.ReadOnly);
+    }
+
+    [Fact]
+    public void NodeModulesLinkedToNothing_IsNotGranted()
+    {
+        var disk = new Disk().Node("/usr/local/bin/node", "22.11.0").Link("/usr/local/lib/node_modules", "/gone/node_modules");
+        var set = disk.Detect();
+        Assert.Equal(["/usr/local/bin/node"], set.ReadOnly);
+    }
+
+    [Theory]
+    [InlineData("/home")]
+    [InlineData(Home)]
+    [InlineData("/")]
+    [InlineData("/data/lib")]
+    public void NodeModulesUnderALinkedLib_IsNotGranted(string target)
+    {
+        // /usr/local/lib itself is the link: /usr/local/lib/node_modules is really <target>/node_modules, outside /usr/local.
+        var disk = new Disk().Node("/usr/local/bin/node", "22.11.0").Link("/usr/local/lib", target)
+            .Folder((target == "/" ? "" : target) + "/node_modules");
+        var set = disk.Detect();
+        AssertNoBroadGrant(disk, set);
+        Assert.Equal(["/usr/local/bin/node"], set.ReadOnly);
+    }
+
+    [Fact]
+    public void NodeModulesLinkedDeeperInsideUsrLocal_IsGrantedByItsRealPath()
+    {
+        var disk = new Disk().Node("/usr/local/bin/node", "22.11.0")
+            .Link("/usr/local/lib/node_modules", "/usr/local/share/node/node_modules").Folder("/usr/local/share/node/node_modules");
+        var set = disk.Detect();
+        Assert.Equal(["/usr/local/bin/node", "/usr/local/share/node/node_modules"], set.ReadOnly);
+        AssertNoBroadGrant(disk, set);
     }
 
     [Fact]

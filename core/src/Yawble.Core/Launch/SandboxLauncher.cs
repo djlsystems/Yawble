@@ -395,7 +395,8 @@ public static class HostTools
     /// <item>Really in /usr/bin or /bin (<see cref="LinuxSandboxReads"/>, after links): nothing, as every run's PATH has it and
     /// every sandbox reads it. A link in a system folder that goes into the home is not system: it is granted as below.</item>
     /// <item>Really /usr/local/bin/node: on every run's PATH, but the sandbox does not mount /usr/local, so the program file
-    /// and /usr/local/lib/node_modules (when there) are granted read-only. A link there is skipped (it is not inside).</item>
+    /// and /usr/local/lib/node_modules (when there, by its real path, and only while that is still inside /usr/local and
+    /// no shared folder, the home or the app's root) are granted read-only. A link there is skipped (it is not inside).</item>
     /// <item>Elsewhere, real program &lt;prefix&gt;/bin/node: &lt;prefix&gt; read-only (~/.local/node,
     /// ~/.nvm/versions/node/v22.11.0, an fnm installation folder), and its real bin folder on PATH.</item>
     /// <item>When &lt;prefix&gt; is a folder that holds more than this Node.js (~/.local, /opt, /usr/local, an nvm, Volta or fnm
@@ -429,6 +430,26 @@ public static class HostTools
         foreach (var folder in shared.ToList())
             if (realPath(folder)?.Replace('\\', '/').TrimEnd('/') is { Length: > 0 } real && real != folder) shared.Add(real);
         bool IsShared(string prefix) => shared.Contains(prefix) || prefix.EndsWith("/node-versions", StringComparison.Ordinal);
+        // /usr/local as given and after links: a modules folder is granted only by its real path, and only while that is
+        // still at least two levels inside /usr/local (never /usr/local, /usr/local/lib or another folder of programs).
+        var usrLocal = new List<string> { "/usr/local" };
+        if (TryReal("/usr/local") is { } realLocal && realLocal != "/usr/local") usrLocal.Add(realLocal);
+        string? TryReal(string path)
+        {
+            try
+            {
+                var r = (realPath(path) ?? path).Replace('\\', '/');
+                return r.Length > 1 ? r.TrimEnd('/') : r;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; } // a loop, unreadable
+        }
+        string? UsrLocalModules(string given)
+        {
+            if (TryReal(given) is not { } real || !Safe(given) || !Safe(real) || IsShared(given) || IsShared(real)) return null;
+            foreach (var local in usrLocal)
+                if (real.StartsWith(local + "/", StringComparison.Ordinal) && real[(local.Length + 1)..].Contains('/')) return real;
+            return null;
+        }
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal);
         HostToolSet? first = null;
         foreach (var dir in dirs)
@@ -447,8 +468,11 @@ public static class HostTools
                 // the program file itself and /usr/local/lib/node_modules, read-only, never /usr/local. Only a real file
                 // called node: a link there (node -> node-22) is not in the sandbox, so node would not be found by name.
                 if (name != "node") continue;
-                var modules = "/usr/local/lib/node_modules";
-                set = new HostToolSet([], folderExists(modules) ? [real, modules] : [real]);
+                const string modules = "/usr/local/lib/node_modules";
+                var grants = new List<string> { real };
+                if (UsrLocalModules(modules) is { } realModules && folderExists(realModules)) grants.Add(realModules);
+                if (!grants.All(Safe)) continue;
+                set = new HostToolSet([], grants);
             }
             else if (system)
             {
