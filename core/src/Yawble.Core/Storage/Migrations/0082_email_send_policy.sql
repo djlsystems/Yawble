@@ -1,4 +1,4 @@
--- 0079 a mailbox's send: who a team may send to through it, how, and how much; and the sends counted against the caps.
+-- 0082 a mailbox's send: who a team may send to through it, how, and how much; and the sends counted against the caps.
 -- Append-only: never edit this file once shipped; change the schema in a later numbered step.
 --
 -- email_send_policies: one per mailbox (email_integrations) and team. recipients is a JSON list of exact addresses and
