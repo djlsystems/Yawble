@@ -23,6 +23,9 @@ namespace Yawble.Core.Launch;
 /// set, is read at every launch in place of both: its PATH folders and its read-only grants (<see cref="HostTools.DetectSet"/>).
 /// <paramref name="WindowsBuildNow"/> (Windows): this PC's build, read before every launch; a build below
 /// <see cref="WindowsBuildCheck"/>'s table ends the launch before the sandbox is called, with the build it needs. Null: no check.
+/// <paramref name="Lstat"/> (Linux and macOS): the lstat-like look at the host each run's deny list is walked with
+/// (<see cref="DeniedLinks"/>: a dangling link is denied as its would-be target, a loop is left out, each logged); the
+/// real disk when null, tests pass a fake.
 /// </summary>
 public sealed record LaunchHost(
     TargetOs Os,
@@ -38,7 +41,8 @@ public sealed record LaunchHost(
     string? UserTempDir = null,
     RunTempOwner? RunTempOwner = null,
     Func<HostToolSet>? ToolsNow = null,
-    Func<WindowsBuild?>? WindowsBuildNow = null);
+    Func<WindowsBuild?>? WindowsBuildNow = null,
+    Func<string, PathEntry>? Lstat = null);
 
 /// <summary>
 /// The host tools a run gets: the folders on its PATH (<see cref="RunLayout.HostToolFolders"/>) and what it may read of
@@ -1004,9 +1008,13 @@ public sealed class SandboxLauncher(
                         TeamEnv = member.TeamEnv,
                         // The team's "Allow localhost (macOS)"; the compiler uses it for macOS requests only.
                         AllowLocalhost = member.AllowLocalhost,
+                        // Linux and macOS: the deny list is looked at on the host at every launch (a link mended or
+                        // broken since the last run counts).
+                        DeniedLstat = host.Os == TargetOs.Windows ? null : host.Lstat ?? DeniedLinks.HostLstat,
                     };
                     Compiling?.Invoke(spec);
                     compiled = SandboxRequestCompiler.Compile(policy, spec, host.Canonicalize);
+                    foreach (var change in compiled.DeniedChanges) log?.Invoke($"{runKey}: {change.Describe()}");
                     // What this run really ran with, for the run's record (and cost over time): agent, resolved model, CLI version, argv.
                     records.RanWith(runKey, member.Agent ?? cliName, resolvedModel.Model, resolvedModel.Source, cliInstall.Version,
                         Agents.RunArgv.ForRecord(compiled.Argv, request.Prompt, [token, .. layout.CliInstall.SecretEnvironment.Values, AgentPresets.CopilotPlaceholder(token)]));
