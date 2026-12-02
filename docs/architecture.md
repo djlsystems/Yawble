@@ -205,6 +205,15 @@ native library.
   core's own and its run is not live, when its owner's process is gone (pid not running, or running with another start
   time), or when it has no readable marker and is more than 24 hours old. It keeps another live core's folders, removes
   a marker whose folder is gone, and never follows a link. The dotnet wrapper and the MSBuild variables are unchanged.
+- **Claude's shell tools on Windows.** A Windows Claude run uses the PowerShell tool only. Git Bash cannot start in a
+  ProcessContainer (msys-2.0.dll fails with 0xC0000142, which the Bash tool showed as 66), so the seeded
+  `settings.json` denies the Bash tool (`permissions.deny: ["Bash"]`, `defaultMode` stays `bypassPermissions`).
+  `CLAUDE_CODE_DISABLE_WINDOWS_SHELL_LAUNCHER=1` makes Claude Code start PowerShell directly: its `cmd.exe` wrapper
+  crashed in the container (0xC0000005), so every call reported "Exit code 5". `PSModulePath` is set to the two
+  system module folders (`C:\Program Files\WindowsPowerShell\Modules`, `C:\Windows\System32\WindowsPowerShell\v1.0\Modules`).
+  If it is not set, Windows PowerShell adds the relative `WindowsPowerShell\Modules` first, because the container's
+  Documents folder does not resolve, and a cloned repo's own module could load. A team variable cannot set it in any
+  case, and the invariants refuse any other value. Linux, macOS and the other CLIs are unchanged.
 - **Allow localhost (macOS).** The request input has `AllowLocalhost`, set from the team's setting. The setting is off
   by default and set per team; turning it on or off is in the audit log, and a Cloud Link Visitor cannot set it (the
   core refuses the change).
