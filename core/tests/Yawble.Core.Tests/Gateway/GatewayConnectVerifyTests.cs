@@ -356,11 +356,10 @@ public sealed class GatewayConnectVerifyTests
     }
 
     /// <summary>
-    /// Still open: HttpWire.ReadBodyAsync parses the size with Convert.ToInt64(…, 16) and a bad one throws
-    /// FormatException / ArgumentOutOfRangeException / OverflowException, which ServeAsync does not catch: the client gets
-    /// no answer at all and nothing is logged. Expected: 400 Bad Request, as a bad Content-Length gets.
+    /// A chunk size that is not hex, empty, or out of range (negative as a long, or past it) is answered 400 Bad Request
+    /// and logged as a bad request, as a bad Content-Length is.
     /// </summary>
-    [Theory(Skip = "Known gap: a bad chunk size gets no 400; HttpWire.ReadBodyAsync throws past ServeAsync. Un-skip when fixed.")]
+    [Theory]
     [MemberData(nameof(BadChunkSizes))]
     public async Task ABadChunkSize_IsAnswered400_AndLoggedAsABadRequest(string why, string size)
     {
