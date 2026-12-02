@@ -32,9 +32,31 @@ public static class HttpWire
     };
 
     /// <summary>Reads one request head, or null at a clean end of stream before any byte.</summary>
-    public static async Task<WireRequest?> ReadHeadAsync(Stream s, CancellationToken ct)
+    public static Task<WireRequest?> ReadHeadAsync(Stream s, CancellationToken ct) => ReadHeadAsync(s, new MemoryStream(), ct);
+
+    /// <summary>
+    /// Reads one request head within <paramref name="timeout"/>, all of it (a client sending a byte at a time still has
+    /// only that long). Null at a clean end of stream, or when the time runs out before any byte (an idle kept-alive
+    /// connection); a 408 <see cref="WireException"/> when it runs out inside a head.
+    /// </summary>
+    public static async Task<WireRequest?> ReadHeadAsync(Stream s, TimeSpan timeout, CancellationToken ct)
     {
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timer.CancelAfter(timeout);
         var buffer = new MemoryStream();
+        try
+        {
+            return await ReadHeadAsync(s, buffer, timer.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            if (buffer.Length == 0) return null;
+            throw new WireException(408, "request head not received in time");
+        }
+    }
+
+    private static async Task<WireRequest?> ReadHeadAsync(Stream s, MemoryStream buffer, CancellationToken ct)
+    {
         var one = new byte[1];
         while (true)
         {
@@ -134,7 +156,7 @@ public static class HttpWire
     public static string Reason(int status) => status switch
     {
         200 => "OK", 202 => "Accepted", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
-        405 => "Method Not Allowed", 413 => "Content Too Large", 431 => "Request Header Fields Too Large", 502 => "Bad Gateway",
+        405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 431 => "Request Header Fields Too Large", 502 => "Bad Gateway",
         503 => "Service Unavailable", _ => "Status",
     };
 }
