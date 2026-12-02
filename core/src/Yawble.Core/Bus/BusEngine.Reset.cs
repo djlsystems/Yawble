@@ -105,25 +105,6 @@ public sealed partial class BusEngine
         if (options.ClearDocuments) Empty(Path.Combine(repos.TeamRoot(team), Teams.TeamDocuments.Folder), left);
     }
 
-    /// <summary>Removes everything inside a folder, keeping the folder.</summary>
-    private static void Empty(string folder, List<string> left)
-    {
-        if (!Directory.Exists(folder)) return;
-        foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
-        {
-            try
-            {
-                if (entry is DirectoryInfo d) DeleteTree(d.FullName);
-                else
-                {
-                    entry.Attributes &= ~FileAttributes.ReadOnly;
-                    entry.Delete();
-                }
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                left.Add($"{entry.FullName}: {e.Message}");
-            }
-        }
-    }
+    /// <summary>Removes everything inside a folder, keeping the folder; a link in it is removed itself, never followed.</summary>
+    private static void Empty(string folder, List<string> left) => Ops.TreeRemoval.Empty(folder, left);
 }

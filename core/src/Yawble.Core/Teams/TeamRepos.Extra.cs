@@ -351,18 +351,6 @@ public sealed partial class TeamRepos
     private void UpdateExtraClone(long memberId, string name, string set, params (string, object)[] args) =>
         Exec($"UPDATE member_extra_clones SET {set} WHERE member_id = $member AND repo_name = $repo;", [.. args, ("$member", memberId), ("$repo", name)]);
 
-    private static void DeleteTreeQuietly(string folder, List<string> left)
-    {
-        if (!Directory.Exists(folder)) return;
-        try
-        {
-            foreach (var f in Ops.FolderWalk.Files(folder))
-                if (f.Attributes.HasFlag(FileAttributes.ReadOnly)) f.Attributes &= ~FileAttributes.ReadOnly;
-            Directory.Delete(folder, recursive: true);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            left.Add($"{folder}: {e.Message}");
-        }
-    }
+    /// <summary>Removes a folder the app made, never following a link in it (<see cref="Ops.TreeRemoval"/>); what stays is listed.</summary>
+    private static void DeleteTreeQuietly(string folder, List<string> left) => Ops.TreeRemoval.Remove(folder, left);
 }

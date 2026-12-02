@@ -137,16 +137,11 @@ public sealed partial class BusEngine
             throw new BusRefusal("busy", $"the deleted team '{name}' is still being removed from this computer. Try again in a moment.");
     }
 
-    /// <summary>Removes a folder whose git objects are read-only (Windows refuses to delete those as they are).</summary>
-    private static void DeleteTree(string folder)
-    {
-        foreach (var file in Ops.FolderWalk.Files(folder).Select(f => f.FullName))
-        {
-            var attributes = File.GetAttributes(file);
-            if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
-        }
-        Directory.Delete(folder, recursive: true);
-    }
+    /// <summary>
+    /// Removes a folder whose git objects are read-only (Windows refuses to delete those as they are), never following a
+    /// link in it (<see cref="Ops.TreeRemoval"/>); an IOException names what is left.
+    /// </summary>
+    private static void DeleteTree(string folder) => Ops.TreeRemoval.Delete(folder);
 
     /// <summary>
     /// The team's environment variables: every name with its value. A value this computer cannot read (its key is not

@@ -26,16 +26,18 @@ public sealed record LinkSettings(
     bool AllowCredentials = false,
     bool AllowBackups = false,
     bool AllowLogs = false,
-    bool AllowAgentTerminals = false)
+    bool AllowAgentTerminals = false,
+    bool AllowWorkStats = false)
 {
     /// <summary>The groups these settings allow for cloud viewers.</summary>
-    public CloudAllows Allows => new(AllowHostTerminals, AllowConciergeActions, AllowInstalls, AllowCredentials, AllowBackups, AllowLogs, AllowAgentTerminals);
+    public CloudAllows Allows => new(AllowHostTerminals, AllowConciergeActions, AllowInstalls, AllowCredentials, AllowBackups, AllowLogs, AllowAgentTerminals, AllowWorkStats);
 
     /// <summary>These settings with the groups set as <paramref name="allows"/> says.</summary>
     public LinkSettings WithAllows(CloudAllows allows) => this with
     {
         AllowHostTerminals = allows.HostPrograms, AllowConciergeActions = allows.ConciergeActions, AllowInstalls = allows.Installs,
         AllowCredentials = allows.Credentials, AllowBackups = allows.Backups, AllowLogs = allows.Logs, AllowAgentTerminals = allows.AgentTerminals,
+        AllowWorkStats = allows.WorkStats,
     };
 }
 
@@ -436,54 +438,126 @@ public sealed class CloudLink : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// The close reason the cloud site sends on every link socket when it stops for a deploy (with status 1001,
+    /// EndpointUnavailable). Only this exact text with that status counts: "Restarting", "restarting " or "restarting-x" do not.
+    /// </summary>
+    public const string RestartingReason = "restarting";
+
+    /// <summary>After a restarting close: how many failed connects in a row wait <see cref="RestartDelay"/> without growing,
+    /// while the site's replacement starts. After that the usual backoff (1 s doubling to 30 s) applies.</summary>
+    internal const int RestartRetries = 20;
+
+    /// <summary>Whether a close is the site's restarting close (<see cref="RestartingReason"/> with EndpointUnavailable, exactly).</summary>
+    internal static bool IsRestartClose(WebSocketCloseStatus? status, string? description) =>
+        status == WebSocketCloseStatus.EndpointUnavailable && string.Equals(description, RestartingReason, StringComparison.Ordinal);
+
+    /// <summary>The wait before reconnecting to a restarting site: 1 to 3 s, spread by <paramref name="jitter"/> (0..1) so
+    /// computers do not all come back in the same instant.</summary>
+    internal static TimeSpan RestartDelay(double jitter) => TimeSpan.FromSeconds(1 + 2 * Math.Clamp(jitter, 0, 1));
+
+    /// <summary>Opens the link socket (tests give a fake); null: the real ClientWebSocket to the site.</summary>
+    internal Func<LinkSettings, CancellationToken, Task<WebSocket>>? OpenSocket { get; set; }
+
+    /// <summary>Waits between connects (tests record the waits instead).</summary>
+    internal Func<TimeSpan, CancellationToken, Task> Wait { get; set; } = Task.Delay;
+
+    /// <summary>The jitter of <see cref="RestartDelay"/>, 0..1.</summary>
+    internal Func<double> Jitter { get; set; } = Random.Shared.NextDouble;
+
+    /// <summary>The site answered the socket's connect with 401 or 403: it no longer knows this computer.</summary>
+    private sealed class SiteRefusedException() : Exception("the cloud site refused this computer");
+
+    private static async Task<WebSocket> OpenClientSocketAsync(LinkSettings s, CancellationToken ct)
+    {
+        var ws = new ClientWebSocket();
+        ws.Options.CollectHttpResponseDetails = true;
+        ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+        ws.Options.SetRequestHeader("Authorization", $"Bearer {s.InstanceId}.{s.Secret}");
+        try
+        {
+            await ws.ConnectAsync(WebSocketUri(s.Url), ct).ConfigureAwait(false);
+            return ws;
+        }
+        catch (Exception e) when (e is WebSocketException or HttpRequestException)
+        {
+            var refused = ws.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+            ws.Dispose();
+            if (refused) throw new SiteRefusedException();
+            throw;
+        }
+        catch
+        {
+            ws.Dispose();
+            throw;
+        }
+    }
+
     private async Task ConnectLoopAsync(CancellationToken ct)
     {
         var delay = TimeSpan.FromSeconds(1);
         var attempt = 0; // connections made by this loop, said when one ends
+        var restartRetries = 0; // failed connects left that wait the short restart delay (after a restarting close)
         while (!ct.IsCancellationRequested)
         {
             LinkSettings? s;
             lock (_lock) s = _settings;
             if (s is null) return;
             SetState("connecting", null);
-            using var ws = new ClientWebSocket();
-            ws.Options.CollectHttpResponseDetails = true;
-            ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
-            ws.Options.SetRequestHeader("Authorization", $"Bearer {s.InstanceId}.{s.Secret}");
+            WebSocket socket;
             try
             {
-                await ws.ConnectAsync(WebSocketUri(s.Url), ct).ConfigureAwait(false);
+                socket = await (OpenSocket ?? OpenClientSocketAsync)(s, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
+            catch (SiteRefusedException)
+            {
+                lock (_lock)
+                {
+                    _settings = null;
+                    TryDelete(_settingsFile);
+                }
+                SetState("off", "the cloud site no longer knows this computer (it was detached there)");
+                return;
+            }
             catch (Exception e) when (e is WebSocketException or HttpRequestException)
             {
-                if (ws.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                {
-                    lock (_lock)
-                    {
-                        _settings = null;
-                        TryDelete(_settingsFile);
-                    }
-                    SetState("off", "the cloud site no longer knows this computer (it was detached there)");
-                    return;
-                }
                 SetState("offline", $"cannot reach the cloud site: {e.Message}");
-                try { await Task.Delay(delay, ct).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                if (restartRetries > 0)
+                {
+                    // The site said it is restarting: its replacement is starting, so try again soon, with no growing backoff.
+                    restartRetries--;
+                    try { await Wait(RestartDelay(Jitter()), ct).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                    continue;
+                }
+                try { await Wait(delay, ct).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
                 delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 30));
                 continue;
             }
+            using var ws = socket;
             delay = TimeSpan.FromSeconds(1);
+            restartRetries = 0;
             attempt++;
             SetState("connected", null);
             await ServeAsync(ws, s, ct, attempt, delay).ConfigureAwait(false);
             lock (_lock) { _viewers = []; _cloudVersion = null; }
             _sessionAccess.Clear();
             if (ct.IsCancellationRequested) return;
-            SetState("offline", "the connection to the cloud site closed; reconnecting");
-            try { await Task.Delay(delay, ct).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+            var wait = delay;
+            if (IsRestartClose(ws.CloseStatus, ws.CloseStatusDescription))
+            {
+                wait = RestartDelay(Jitter());
+                restartRetries = RestartRetries;
+                Logs.Diag.Write(Logs.LogLevels.Info, "link",
+                    FormattableString.Invariant($"Cloud Link: the cloud site is restarting, connection {attempt}, reconnecting in {wait.TotalSeconds:0.#}s"),
+                    ("attempt", attempt), ("delay_ms", (long)wait.TotalMilliseconds));
+                SetState("offline", "the cloud site is restarting; reconnecting");
+            }
+            else SetState("offline", "the connection to the cloud site closed; reconnecting");
+            try { await Wait(wait, ct).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
         }
     }
 
@@ -496,7 +570,7 @@ public sealed class CloudLink : IAsyncDisposable
         FormattableString.Invariant($"Cloud Link: connection ended ({e.GetType().Name}) after {connected.TotalSeconds:0}s, connection {attempt}, ")
         + (reconnectIn is { } d ? FormattableString.Invariant($"reconnecting in {d.TotalSeconds:0.#}s") : "not reconnecting (stopping)") + ": " + e.Message;
 
-    private async Task ServeAsync(ClientWebSocket ws, LinkSettings s, CancellationToken ct, int attempt = 1, TimeSpan? reconnectDelay = null)
+    private async Task ServeAsync(WebSocket ws, LinkSettings s, CancellationToken ct, int attempt = 1, TimeSpan? reconnectDelay = null)
     {
         var connected = System.Diagnostics.Stopwatch.StartNew();
         var sendLock = new SemaphoreSlim(1, 1);
@@ -692,9 +766,9 @@ public sealed class CloudLink : IAsyncDisposable
                 // The remote view learns its access from the app info it already asks for (the window never sees this field).
                 if (method == "core.getInfo" && result is JsonObject info) info["remoteAccess"] = access;
                 // The remote view learns which groups are allowed here from the overview it already reads (cloudAllows):
-                // a Visitor's are all off, since a Visitor only reads.
+                // a Visitor's are all off but the read groups that are on (CloudAllows.ReadGroups), since a Visitor only reads.
                 if (method == "app.overview" && result is JsonObject overview)
-                    overview["cloudAllows"] = (access == RemoteAccess.Full ? allows : CloudAllows.None).ToJson();
+                    overview["cloudAllows"] = (access == RemoteAccess.Full ? allows : allows.ForVisitor()).ToJson();
                 RemoteAccess.ShapeResult(method, result, showCode, access, allows);
                 reply["result"] = result;
             }

@@ -851,8 +851,11 @@ export interface TeamAlert { kind: string; title: string; team: string | null; t
  * A group of things the desktop window can do that a cloud viewer may do only when the person at the computer turns it on
  * (Settings › Cloud Link; core Link/CloudAllows.cs). Labels: renderer cloudAllows.ts.
  */
-export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'credentials' | 'backups' | 'logs' | 'agentTerminals';
-/** Which groups are on (link.status allows; app.overview cloudAllows for a cloud viewer). */
+export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'credentials' | 'backups' | 'logs' | 'agentTerminals' | 'workStats';
+/**
+ * Which groups are on (link.status allows; app.overview cloudAllows for a cloud viewer: a Visitor's shows the read groups
+ * that are on, every other group as off).
+ */
 export type CloudAllows = Record<CloudGroup, boolean>;
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
@@ -1506,6 +1509,11 @@ export interface BoardCard {
   lease?: { state: 'holding' | 'waiting'; what: string | null; position: number | null };
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
   time?: ItemTime | null;
+  /**
+   * The deliverables that retried this card after the person allowed a host and nothing of its member was open
+   * (board_card_retries, 0079), oldest first. A retry deliverable makes no card of its own. Older cores: absent.
+   */
+  retries?: { deliverable: number; at: string }[] | null;
 }
 export interface BoardTrailLine { id: number; at: string; source: string; kind: string; text: string }
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }
