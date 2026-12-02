@@ -115,21 +115,35 @@ public sealed partial class TeamRepos
             throw new ArgumentException($"team {team} already has a repository named {repoName}");
 
         string full;
+        var cloned = false;   // this call made the clone: a later step that fails removes it again
+        var keepFolder = false; // the clone's folder was there (empty) before: only what the clone wrote goes
         if (hasUrl)
         {
             var target = ExtraClonePathFor(team, repoName);
+            keepFolder = Directory.Exists(target);
             full = await CloneFromAddressAsync(team, url!, target, ct);
+            cloned = true;
         }
         else
         {
             full = await CheckPickedAsync(team, path!, ct);
         }
-        if (RepoOf(teamId) is { } primary && string.Equals(Path.GetFullPath(primary.Path), full, PathComparison))
-            throw new ArgumentException($"{full} is already team {team}'s main repository");
-        var baseBranch = await CurrentBranchAsync(full, ct) ?? "main";
-        Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
-            ("$t", teamId), ("$n", repoName), ("$p", full), ("$w", writable ? 1 : 0), ("$b", baseBranch),
-            ("$s", hasUrl ? PersonGitPush.Redact(url!.Trim()) : DBNull.Value), ("$c", Now()));
+        string baseBranch;
+        try
+        {
+            if (RepoOf(teamId) is { } primary && string.Equals(Path.GetFullPath(primary.Path), full, PathComparison))
+                throw new ArgumentException($"{full} is already team {team}'s main repository");
+            baseBranch = await CurrentBranchAsync(full, ct) ?? "main";
+            Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
+                ("$t", teamId), ("$n", repoName), ("$p", full), ("$w", writable ? 1 : 0), ("$b", baseBranch),
+                ("$s", hasUrl ? PersonGitPush.Redact(url!.Trim()) : DBNull.Value), ("$c", Now()));
+        }
+        catch (Exception) when (cloned)
+        {
+            // Never a folder the person picked (cloned is false for those): only the clone this call made.
+            RemoveCloneQuietly(full, keepFolder);
+            throw;
+        }
         _log?.Invoke($"team {team}: added repository {repoName} ({(writable ? "writable" : "reference")}) at {full}");
         return new ExtraRepo(teamId, repoName, full, writable, baseBranch, hasUrl ? url : null);
     }
