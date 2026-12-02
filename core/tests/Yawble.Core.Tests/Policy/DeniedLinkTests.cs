@@ -77,6 +77,50 @@ public class DeniedLinkTests
             return current;
         }
 
+        /// <summary>
+        /// The production canonicaliser on the fake disk (HostPathCanonicalizer's POSIX walk): a link in any component is
+        /// followed and a ".." goes to the real parent of what is resolved so far; at the first missing name the rest is
+        /// appended, a ".." in it collapsed by text and the result walked again. The path unchanged on a loop.
+        /// </summary>
+        public string Canonical(string path)
+        {
+            var current = "/";
+            var pending = path.Split('/', StringSplitOptions.RemoveEmptyEntries).ToList();
+            var hops = 0;
+            while (pending.Count > 0)
+            {
+                var part = pending[0];
+                pending.RemoveAt(0);
+                if (part == ".") continue;
+                if (part == "..") { current = Parent(current); continue; }
+                var next = (current == "/" ? "" : current) + "/" + part;
+                if (links.TryGetValue(next, out var t))
+                {
+                    if (++hops > 40) return path;
+                    if (t.StartsWith('/')) current = "/";
+                    pending.InsertRange(0, t.Split('/', StringSplitOptions.RemoveEmptyEntries));
+                    continue;
+                }
+                if (!present.Contains(next))
+                {
+                    List<string> tail = [part, .. pending];
+                    if (!tail.Contains("..")) return next + string.Concat(pending.Select(s => "/" + s));
+                    if (++hops > 40) return path;
+                    var stack = current.Split('/', StringSplitOptions.RemoveEmptyEntries).ToList();
+                    foreach (var s in tail)
+                    {
+                        if (s == "..") { if (stack.Count > 0) stack.RemoveAt(stack.Count - 1); }
+                        else if (s != ".") stack.Add(s);
+                    }
+                    current = "/";
+                    pending = stack;
+                    continue;
+                }
+                current = next;
+            }
+            return current;
+        }
+
         private static string Parent(string p)
         {
             var i = p.TrimEnd('/').LastIndexOf('/');
@@ -553,6 +597,195 @@ public class DeniedLinkTests
         var compiled = SandboxRequestCompiler.Compile(WithGrants("~/src/proj"), null, null, run, Canon);
         Assert.Contains("/data/src/proj", Denied(compiled));
         Assert.DoesNotContain("/data/src/proj", compiled.Request["filesystem"]!["readwritePaths"]!.AsArray().Select(n => n!.GetValue<string>()));
+    }
+
+    // ---- card 1002: a ".." after a link in a policy path is resolved where the OS resolves it (realpath(3))
+
+    /// <summary>~/l -> ~/src/x (absolute), with the grants ~/src/proj (rw) and ~/src/ref (ro) and the app root present.</summary>
+    private static FakeDisk DotDotHome() =>
+        AliceHome().Folder(AliceRw).Folder(AliceRo).Folder(AliceApp).Folder("/home/alice/src/x").Link("/home/alice/l", "/home/alice/src/x");
+
+    /// <summary>The production pipeline on the fake disk: its canonicaliser (as HostPathCanonicalizer), the walk, the invariants.</summary>
+    private static (string? Refused, CompiledRun? Run) Production(TargetOs os, FakeDisk disk, GlobalPolicy global)
+    {
+        var run = PolicyFixtures.Run(os, CredentialMode.ClaudeSubscription) with { DeniedLstat = disk.Lstat };
+        try
+        {
+            var c = SandboxRequestCompiler.Compile(global, null, null, run, disk.Canonical);
+            var problems = SandboxRequestInvariants.Check(c, run, disk.Canonical);
+            return problems.Count > 0 ? ("invariants: " + string.Join(" | ", problems), null) : (null, c);
+        }
+        catch (PolicyException e) { return (string.Join(" | ", e.Errors), null); }
+    }
+
+    private static List<string> Granted(CompiledRun c, string key) =>
+        c.Request["filesystem"]![key]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+
+    private static void AssertRefusedAsALink(TargetOs os, FakeDisk disk, GlobalPolicy global, string written, string place, string what)
+    {
+        var (refused, _) = Production(os, disk, global);
+        Assert.NotNull(refused);
+        Assert.Contains($"filesystem: the denied '{written}' is a link to '{place}' ({what})", refused);
+        Assert.Contains($"take '{written}' out of the deny list", refused);
+    }
+
+    [Theory]
+    [InlineData("~/l/../proj", "/home/alice/l/../proj", AliceRw)]               // onto the read/write grant
+    [InlineData("~/l/../ref", "/home/alice/l/../ref", AliceRo)]                 // onto the read-only grant
+    [InlineData("~/l/../proj/", "/home/alice/l/../proj", AliceRw)]              // a trailing slash
+    [InlineData("~/l//..//proj", "/home/alice/l/../proj", AliceRw)]             // //
+    [InlineData("~/l/./.././proj", "/home/alice/l/../proj", AliceRw)]           // /./
+    [InlineData("/home/alice/l/../proj", "/home/alice/l/../proj", AliceRw)]     // written in full
+    public void ADotDotAfterALinkInAPolicyDenialOntoAGrant_RefusesTheRun(string denial, string written, string place)
+    {
+        // l -> ~/src/x: to the OS ~/l/../proj is ~/src/proj (the grant), never ~/proj as the text says.
+        AssertRefusedAsALink(TargetOs.Linux, DotDotHome(), WithGrants(denial), written, place, "a grant");
+        // The read-only grant ~/proj the text names changes nothing: the denial is still the grant it reaches.
+        var global = WithGrants(denial) with { Filesystem = WithGrants(denial).Filesystem with { Readonly = ["~/src/ref", "~/proj"] } };
+        AssertRefusedAsALink(TargetOs.Linux, DotDotHome().Folder("/home/alice/proj"), global, written, place, "a grant");
+    }
+
+    [Theory]
+    [InlineData("~/l/../..", "/home/alice/l/../..", "/home/alice", "the home")]
+    [InlineData("~/l/../../", "/home/alice/l/../..", "/home/alice", "the home")]
+    [InlineData("~/l/../../.local/share/yawble", "/home/alice/l/../../.local/share/yawble", AliceApp, "the app root")]
+    [InlineData("~/dotfiles/r/../../..", "/home/alice/dotfiles/r/../../..", "/", "the root")]      // by text /home
+    [InlineData("~/dotfiles/r//../.././../", "/home/alice/dotfiles/r/../../..", "/", "the root")]
+    public void ADotDotAfterALinkInAPolicyDenialOntoTheHomeTheAppRootOrTheRoot_RefusesTheRun(string denial, string written, string place, string what)
+    {
+        var disk = DotDotHome().Folder("/srv/a/b").Link("/home/alice/dotfiles/r", "/srv/a/b");
+        AssertRefusedAsALink(TargetOs.Linux, disk, WithGrants(denial), written, place, what);
+    }
+
+    [Fact]
+    public void TwoLinksEachFollowedByDotDot_RefusesTheRun()
+    {
+        // ~/a -> src/x (relative), ~/src/b -> ~/src/y: ~/a/.. is ~/src, ~/src/b/.. is ~/src again, then proj.
+        var disk = DotDotHome().Folder("/home/alice/src/y").Link("/home/alice/a", "src/x").Link("/home/alice/src/b", "/home/alice/src/y");
+        AssertRefusedAsALink(TargetOs.Linux, disk, WithGrants("~/a/../b/../proj"), "/home/alice/a/../b/../proj", AliceRw, "a grant");
+    }
+
+    [Fact]
+    public void ADotDotAfterALinkUnderALinkedParent_RefusesTheRun()
+    {
+        // ~/p -> dotfiles, ~/dotfiles/l -> ../src/x: ~/p/l/.. is ~/src.
+        var disk = DotDotHome().Link("/home/alice/p", "dotfiles").Link("/home/alice/dotfiles/l", "../src/x");
+        AssertRefusedAsALink(TargetOs.Linux, disk, WithGrants("~/p/l/../proj"), "/home/alice/p/l/../proj", AliceRw, "a grant");
+    }
+
+    [Theory]
+    [InlineData("~/l/../Proj/", "/Users/alice/l/../Proj", "/Users/alice/src/Proj")]
+    [InlineData("~/l/../PROJ", "/Users/alice/l/../PROJ", "/Users/alice/src/PROJ")]
+    public void OnMacOS_ADotDotAfterALinkOntoAGrantInAnotherCase_RefusesTheRun(string denial, string written, string place)
+    {
+        // The fake disk is case-sensitive: the name is missing, so the canonicaliser keeps it as written under the real ~/src.
+        var disk = new FakeDisk().Folder("/Users/alice/Library").Folder("/Users/alice/src/proj").Folder("/Users/alice/src/x")
+            .Link("/Users/alice/l", "/Users/alice/src/x");
+        var global = PolicyFixtures.Global with
+        {
+            Filesystem = PolicyFixtures.Global.Filesystem with { Readwrite = ["~/src/proj"], Denied = [.. PolicyFixtures.Global.Filesystem.Denied, denial] },
+        };
+        AssertRefusedAsALink(TargetOs.MacOS, disk, global, written, place, "a grant");
+    }
+
+    [Fact]
+    public void AGrantWrittenWithADotDotAfterALink_IsGrantedAtItsRealPlace()
+    {
+        var global = PolicyFixtures.Global with
+        {
+            Filesystem = PolicyFixtures.Global.Filesystem with { Readwrite = ["~/l/../proj"], Readonly = ["~/l/../ref/"] },
+        };
+        var (refused, c) = Production(TargetOs.Linux, DotDotHome(), global);
+        Assert.Null(refused);
+        Assert.Contains(AliceRw, Granted(c!, "readwritePaths"));
+        Assert.DoesNotContain("/home/alice/proj", Granted(c!, "readwritePaths"));
+        Assert.Contains(AliceRo, Granted(c!, "readonlyPaths"));
+        Assert.DoesNotContain("/home/alice/ref", Granted(c!, "readonlyPaths"));
+        // A denial written the same way as the grant: the place itself as given, the old rule (deny wins, the grant goes).
+        var same = global with { Filesystem = global.Filesystem with { Denied = [.. global.Filesystem.Denied, "~/l/../proj"] } };
+        var (refused2, c2) = Production(TargetOs.Linux, DotDotHome(), same);
+        Assert.Null(refused2);
+        Assert.Contains(AliceRw, Denied(c2!));
+        Assert.DoesNotContain(AliceRw, Granted(c2!, "readwritePaths"));
+    }
+
+    [Fact]
+    public void ADotDotAfterALinkWithNoGrantThere_IsDeniedAtTheRealPlace()
+    {
+        var disk = DotDotHome().Folder("/home/alice/src/secret");
+        var (refused, c) = Production(TargetOs.Linux, disk, WithGrants("~/l/../secret"));
+        Assert.Null(refused);
+        Assert.Contains("/home/alice/src/secret", Denied(c!));
+        Assert.DoesNotContain("/home/alice/secret", Denied(c!));
+    }
+
+    [Theory]
+    [InlineData("~/src/../src/proj")]
+    [InlineData("~/dotfiles/../src/proj/")]
+    public void ADotDotAfterARealFolder_IsUnchanged_DenyWinsAndTheGrantGoes(string denial)
+    {
+        // No link on the way: the text and the disk agree, the old rule.
+        var (refused, c) = Production(TargetOs.Linux, DotDotHome(), WithGrants(denial));
+        Assert.Null(refused);
+        Assert.Contains(AliceRw, Denied(c!));
+        Assert.DoesNotContain(AliceRw, Granted(c!, "readwritePaths"));
+        var (_, c2) = Production(TargetOs.Linux, DotDotHome(), WithGrants("~/dotfiles/../secret"));
+        Assert.Contains("/home/alice/secret", Denied(c2!));
+    }
+
+    [Theory]
+    [InlineData("~/gone/../secret", "/home/alice/secret")]
+    [InlineData("~/l/gone/../secret", "/home/alice/src/x/secret")]  // the link first, then the missing name: text after it
+    public void AMissingNameThenDotDot_IsUnchanged_CollapsedByText(string denial, string place)
+    {
+        var (refused, c) = Production(TargetOs.Linux, DotDotHome(), WithGrants(denial));
+        Assert.Null(refused);
+        Assert.Contains(place, Denied(c!));
+        // Onto a grant through a missing name: no link met, the old rule (deny wins).
+        var (refused2, c2) = Production(TargetOs.Linux, DotDotHome(), WithGrants("~/gone/../src/proj"));
+        Assert.Null(refused2);
+        Assert.Contains(AliceRw, Denied(c2!));
+        Assert.DoesNotContain(AliceRw, Granted(c2!, "readwritePaths"));
+    }
+
+    [Fact]
+    public void Resolve_HandsDotDotToTheCanonicaliserOnLinuxAndMacOS_AndCollapsesItFirstOnWindows()
+    {
+        var seen = new List<string>();
+        string Spy(string p) { seen.Add(p); return p; }
+        Assert.Equal("/home/alice/proj", new PolicyPaths(TargetOs.Linux, "/home/alice", Spy).Resolve("~/l/./..//proj/"));
+        Assert.Equal("/Users/alice/proj", new PolicyPaths(TargetOs.MacOS, "/Users/alice", Spy).Resolve("~/l/../proj"));
+        Assert.Equal(@"C:\Users\alice\proj", new PolicyPaths(TargetOs.Windows, @"C:\Users\alice", Spy).Resolve(@"~\l\..\proj"));
+        Assert.Equal(["/home/alice/l/../proj", "/Users/alice/l/../proj", @"C:\Users\alice\proj"], seen);
+        // With no canonicaliser (golden tests) the text collapse is as before: above the root is still unusable.
+        var plain = new PolicyPaths(TargetOs.Linux, "/home/alice");
+        Assert.Equal("/home/alice/proj", plain.Resolve("~/l/../proj"));
+        Assert.Null(plain.Resolve("/home/../../x"));
+        Assert.Null(plain.Resolve("relative/../x"));
+        Assert.Equal("/", plain.Expand("//./"));
+        Assert.Equal("/home/alice/l/../..", plain.Expand("~/l/../../"));
+    }
+
+    [Fact]
+    public void OnTheRealDisk_ADotDotAfterALinkIsResolvedPhysically()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows resolves .. by text: the POSIX walk runs only on Linux and macOS hosts");
+        var dir = HostPathCanonicalizer.Canonicalize(Directory.CreateDirectory(Path.Combine(TestTemp.Root, "yawble-1002-" + Guid.NewGuid().ToString("N")[..8])).FullName);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "src", "x"));
+            Directory.CreateDirectory(Path.Combine(dir, "src", "proj"));
+            Directory.CreateSymbolicLink(Path.Combine(dir, "l"), Path.Combine(dir, "src", "x"));
+            var paths = new PolicyPaths(TargetOsExtensions.Host, dir, HostPathCanonicalizer.Canonicalize);
+            Assert.Equal(dir + "/src/proj", paths.Resolve(dir + "/l/../proj"));
+            Assert.Equal(dir + "/src/proj", paths.Resolve(dir + "/l/../proj/"));
+            Assert.Equal(dir + "/src/new", paths.Resolve(dir + "/l/../new"));         // a missing tail under the real parent
+            Assert.Equal(dir + "/secret", paths.Resolve(dir + "/gone/../secret"));    // a missing name then ..: by text
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
     }
 
     [Fact]
