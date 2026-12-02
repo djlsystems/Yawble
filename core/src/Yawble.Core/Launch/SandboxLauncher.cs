@@ -297,11 +297,12 @@ public static class HostTools
 
     /// <summary>
     /// Linux: the Node.js a script runs on. The first node in <paramref name="folders"/> (<see cref="LinuxNodeFolders"/>)
-    /// that is node itself after links (a link to a shim, Volta's or snap's, is skipped) and reports 22 or later; when none
-    /// does, the first one found at all, so the launch says which old version it is (<see cref="Scripts.NodeProgram.TooOldMessage"/>).
+    /// that is node itself after links (a link to a shim, Volta's or snap's, is skipped; a system one may really be nodejs or
+    /// node-22, see <see cref="IsNodeName"/>) and reports 22 or later; when none does, the first one found at all, so the
+    /// launch says which old version it is (<see cref="Scripts.NodeProgram.TooOldMessage"/>).
     /// <list type="bullet">
-    /// <item>In a system folder (<see cref="LinuxRunPath"/>, or a link to one): nothing, as every run's PATH has it and
-    /// every sandbox reads it.</item>
+    /// <item>Really in a system folder (<see cref="LinuxRunPath"/>, after links): nothing, as every run's PATH has it and
+    /// every sandbox reads it. A link in a system folder that goes into the home is not system: it is granted as below.</item>
     /// <item>Elsewhere, real program &lt;prefix&gt;/bin/node: &lt;prefix&gt; read-only (~/.local/node,
     /// ~/.nvm/versions/node/v22.11.0, an fnm installation folder), and its real bin folder on PATH.</item>
     /// <item>When &lt;prefix&gt; is a folder that holds more than this Node.js (~/.local, /opt, /usr/local, an nvm, Volta or fnm
@@ -342,13 +343,22 @@ public static class HostTools
             var program = dir + "/node";
             if (!exists(program)) continue;
             var real = (realPath(program) ?? program).Replace('\\', '/');
-            if (!real.EndsWith("/node", StringComparison.Ordinal)) continue; // a shim (volta-shim, snap), not node itself
             if (Parent(real) is not { } folder) continue;
-            var system = LinuxRunPath.Contains(dir, StringComparer.Ordinal) || LinuxRunPath.Contains(folder, StringComparer.Ordinal);
+            var name = real[(folder.Length + 1)..];
+            // Only where the program really is counts: a system folder's link into the home is granted like any home node.
+            var system = LinuxRunPath.Contains(folder, StringComparer.Ordinal);
             HostToolSet set;
-            if (system) set = new HostToolSet([], []);
+            if (system)
+            {
+                if (!IsNodeName(name)) continue; // a shim (snap), not node itself
+                // nodejs or node-22 is run as node only through a link called node in a system folder.
+                if (name != "node" && !LinuxRunPath.Contains(dir, StringComparer.Ordinal)) continue;
+                set = new HostToolSet([], []);
+            }
             else
             {
+                // Its real bin folder goes on PATH, so the program there must be called node; anything else (volta-shim) is skipped.
+                if (name != "node") continue;
                 if (!folder.EndsWith("/bin", StringComparison.Ordinal) || folder.Length <= 4) continue;
                 var prefix = folder[..^4];
                 List<string> grants;
@@ -366,6 +376,16 @@ public static class HostTools
             first ??= set;
         }
         return first ?? new HostToolSet([], []);
+    }
+
+    /// <summary>A system Node.js's real file name: node, nodejs (Debian alternatives), or node, an optional '-' and digits (node-22, node22).</summary>
+    private static bool IsNodeName(string name)
+    {
+        if (name is "node" or "nodejs") return true;
+        if (!name.StartsWith("node", StringComparison.Ordinal)) return false;
+        var rest = name[4..];
+        if (rest.StartsWith('-')) rest = rest[1..];
+        return rest.Length > 0 && rest.All(char.IsAsciiDigit);
     }
 
     /// <summary>macOS: the core's PATH (or <paramref name="pathVariable"/>), /etc/paths, /etc/paths.d/*, then <see cref="MacKnownFolders"/>.</summary>

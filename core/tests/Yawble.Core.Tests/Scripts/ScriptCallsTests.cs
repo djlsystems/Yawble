@@ -188,6 +188,86 @@ public sealed class ScriptCallsTests : IDisposable
     }
 
     [Fact]
+    public async Task ATellTheBusRefuses_DeletesTheCopies_AndSendsNothing()
+    {
+        var calls = Calls();
+        var a = Path.Combine(_photos, "a.jpg");
+        var b = Path.Combine(_photos, "b.jpg");
+        File.WriteAllText(a, "a");
+        File.WriteAllText(b, "b");
+        _bus.Refuse = new BusRefusal("archived", "the team is archived");
+        var refused = await Assert.ThrowsAsync<ScriptRefusal>(() =>
+            Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "x", ["attach"] = new JsonArray(a, b) }));
+        Assert.Equal("the team is archived", refused.Message);
+        Assert.True(Directory.Exists(Path.Combine(_docs, Yawble.Core.Ui.Attachments.Folder))); // the copies were made, then deleted
+        Assert.Empty(Directory.GetFiles(_docs, "*", SearchOption.AllDirectories));
+        Assert.Empty(_bus.Told);
+        Assert.Equal(["a", "b"], [File.ReadAllText(a), File.ReadAllText(b)]); // the originals stay
+    }
+
+    [Fact]
+    public async Task ATellToAnotherTeam_CopiesTheAttachmentIntoThatTeamsDocuments()
+    {
+        var engineering = Directory.CreateDirectory(Path.Combine(_db.Dir, "engineering-docs")).FullName;
+        var calls = new ScriptCalls(_bus, _store, _api, t => t == "engineering" ? engineering : _docs, () => _otherTeams, _ => [_photos]);
+        var log = Path.Combine(_photos, "build.log");
+        File.WriteAllText(log, "error CS1002");
+        await Tell(calls, Run(), new JsonObject { ["team"] = "engineering", ["text"] = "The build failed.", ["attach"] = new JsonArray(log) });
+
+        Assert.Empty(Directory.GetFiles(_docs, "*", SearchOption.AllDirectories));
+        var copy = Directory.GetFiles(engineering, "*", SearchOption.AllDirectories).Single();
+        Assert.Equal(Path.Combine(engineering, Yawble.Core.Ui.Attachments.Folder), Path.GetDirectoryName(copy));
+        Assert.Equal("error CS1002", File.ReadAllText(copy));
+        var told = _bus.Told.Single();
+        Assert.Equal(("engineering", "Lead"), (told.Team, told.Member));
+        Assert.Contains("\n- " + copy, told.Text);
+    }
+
+    [Fact]
+    public async Task AnAttachmentOver100MB_IsRefused_AndNothingIsCopiedOrSent()
+    {
+        var calls = Calls();
+        var big = Path.Combine(_photos, "big.mov");
+        var small = Path.Combine(_photos, "small.jpg");
+        File.WriteAllText(small, "s");
+        using (var f = new FileStream(big, FileMode.Create)) f.SetLength(ScriptCalls.MaxAttachmentBytes + 1); // sparse: nothing written
+        var refused = await Assert.ThrowsAsync<ScriptRefusal>(() =>
+            Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "x", ["attach"] = new JsonArray(small, big) }));
+        Assert.Equal($"'{big}' is larger than 100 MB, the most tell attaches; nothing was sent", refused.Message);
+        Assert.False(Directory.Exists(Path.Combine(_docs, Yawble.Core.Ui.Attachments.Folder)));
+        Assert.Empty(_bus.Told);
+        // Exactly 100 MB passes the check, but copying it would write 100 MB for real (a copy is not sparse): not tested here.
+    }
+
+    [Fact]
+    public async Task MoreThan20Attachments_AreRefused_AndNothingIsCopiedOrSent()
+    {
+        var calls = Calls();
+        var files = Enumerable.Range(1, 21).Select(i => Path.Combine(_photos, $"{i}.jpg")).ToList();
+        foreach (var file in files) File.WriteAllText(file, "j");
+        var refused = await Assert.ThrowsAsync<ScriptRefusal>(() =>
+            Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "x", ["attach"] = new JsonArray([.. files.Select(f => (JsonNode)f)]) }));
+        Assert.Equal("tell attaches 21 files; the most is 20; nothing was sent", refused.Message);
+        Assert.False(Directory.Exists(Path.Combine(_docs, Yawble.Core.Ui.Attachments.Folder)));
+        Assert.Empty(_bus.Told);
+
+        await Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "x", ["attach"] = new JsonArray([.. files.Take(20).Select(f => (JsonNode)f)]) });
+        Assert.Equal(20, Directory.GetFiles(_docs, "*", SearchOption.AllDirectories).Length);
+        Assert.Contains("The script attached 20 files", _bus.Told.Single().Text);
+    }
+
+    [Fact]
+    public void TheInstruction_PutsTheHeifNoteOnHeicHeifAndHif_InAnyCase()
+    {
+        var text = ScriptCalls.AttachmentsText([@"C:\d\attachments\1-a.HEIC", @"C:\d\attachments\2-b.hif", @"C:\d\attachments\3-c.heif", @"C:\d\attachments\4-d.jpg"]);
+        Assert.Contains(@"- C:\d\attachments\1-a.HEIC (" + ScriptCalls.HeifNote + ")", text);
+        Assert.Contains(@"- C:\d\attachments\2-b.hif (" + ScriptCalls.HeifNote + ")", text);
+        Assert.Contains(@"- C:\d\attachments\3-c.heif (" + ScriptCalls.HeifNote + ")", text);
+        Assert.EndsWith(@"- C:\d\attachments\4-d.jpg", text);
+        Assert.Contains("copied as it is (not converted to JPEG)", ScriptCalls.HeifNote);
+    }
+
+    [Fact]
     public async Task TheCapRefusesTheNextTell()
     {
         _store.Limits(_script.Id, null, 2);

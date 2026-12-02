@@ -185,6 +185,78 @@ public sealed class LinuxNodeToolsTests
     }
 
     [Fact]
+    public void ASystemFolderLinkIntoNvm_IsGrantedItsVersionFolder_AndItsRealBinIsOnPath()
+    {
+        var disk = new Disk().Link("/usr/local/bin/node", Home + "/.nvm/versions/node/v22.11.0/bin/node")
+            .Node(Home + "/.nvm/versions/node/v22.11.0/bin/node", "22.11.0");
+
+        var found = disk.Detect("");
+
+        Assert.Equal([Home + "/.nvm/versions/node/v22.11.0/bin"], found.PathFolders);
+        Assert.Equal([Home + "/.nvm/versions/node/v22.11.0"], found.ReadOnly);
+        Assert.Equal([Home + "/.nvm/versions/node/v22.11.0/bin/node"], disk.Asked);
+        AssertNothingBroad(found.ReadOnly);
+    }
+
+    [Fact]
+    public void ASystemFolderLinkIntoLocal_IsGrantedTheProgramAndItsNodeModules()
+    {
+        var disk = new Disk().Link("/usr/local/bin/node", Home + "/.local/bin/node").Node(Home + "/.local/bin/node", "22.11.0");
+        disk.Folders.Add(Home + "/.local/lib/node_modules");
+
+        var found = disk.Detect("");
+
+        Assert.Equal([Home + "/.local/bin"], found.PathFolders);
+        Assert.Equal([Home + "/.local/bin/node", Home + "/.local/lib/node_modules"], found.ReadOnly);
+        AssertNothingBroad(found.ReadOnly);
+    }
+
+    [Theory]
+    [InlineData("/usr/bin/nodejs")] // Debian: /usr/bin/node -> /etc/alternatives/node -> /usr/bin/nodejs
+    [InlineData("/usr/bin/node-22")] // Fedora-style versioned program
+    [InlineData("/usr/bin/node22")]
+    public void ASystemNodeLinkToADifferentlyNamedNode_IsSystem_WithNoGrantAndNothingOnPath(string real)
+    {
+        var disk = new Disk().Link("/usr/bin/node", real).Node(real, "22.3.0").Node(Home + "/.local/node/bin/node", "24.0.0");
+
+        var found = disk.Detect();
+
+        Assert.Empty(found.PathFolders);
+        Assert.Empty(found.ReadOnly);
+        Assert.Equal([real], disk.Asked); // the home one is never even asked
+    }
+
+    [Fact]
+    public void AHomeLinkToNodejs_IsSkipped_AsNothingCalledNodeWouldBeOnPath()
+    {
+        var disk = new Disk().Link(Home + "/.local/bin/node", "/usr/bin/nodejs").Node(Home + "/.local/node/bin/node", "22.11.0");
+        disk.Versions["/usr/bin/nodejs"] = new Version(22, 3, 0);
+
+        var found = disk.Detect("");
+
+        Assert.Equal([Home + "/.local/node/bin"], found.PathFolders);
+        Assert.Equal([Home + "/.local/node"], found.ReadOnly);
+        Assert.DoesNotContain("/usr/bin/nodejs", disk.Asked);
+    }
+
+    [Theory]
+    [InlineData("/usr/bin/snap")] // snap's node is a link to snap itself
+    [InlineData(Home + "/.volta/bin/volta-shim")]
+    [InlineData("/usr/bin/nodeenv")]
+    [InlineData("/usr/bin/node-")]
+    public void ASystemNodeLinkToAShim_IsSkipped(string shim)
+    {
+        var disk = new Disk().Link("/usr/bin/node", shim).Node(shim, "22.0.0") // would answer for node: never used
+            .Node(Home + "/.local/node/bin/node", "22.11.0");
+
+        var found = disk.Detect();
+
+        Assert.Equal([Home + "/.local/node/bin"], found.PathFolders);
+        Assert.Equal([Home + "/.local/node"], found.ReadOnly);
+        Assert.DoesNotContain(shim, disk.Asked);
+    }
+
+    [Fact]
     public void AnFnmInstallationFromFnmDir_IsGrantedAsItsInstallationFolder()
     {
         var disk = new Disk().Node("/data/fnm/node-versions/v22.5.0/installation/bin/node", "22.5.0");

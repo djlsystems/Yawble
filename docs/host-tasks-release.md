@@ -213,10 +213,12 @@ has none of the platform's files it runs the host task named in its `task` setti
 `linux`. It tries a release at most `maxAttempts` times (3); three failed runs in a row put a question in Needs you.
 The watcher itself is a script, so it runs on Node.js 22 or later inside the team's sandbox (see
 [Scripts](features.md#scripts) for where the app looks for it):
-- Linux: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` is used first and needs no grant. Without one of 22
+- Linux: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` is used first and needs no grant
+  (also when it is really `nodejs` or `node-22` behind a `node` link; a link there into the home is granted like a
+  per-user install). Without one of 22
   or later, the app looks on its own PATH, then in `~/.local/bin`, `~/.local/node/bin`, nvm's
   `~/.nvm/versions/node/*/bin`, Volta's `~/.volta/tools/image/node/*/bin` and fnm's `node-versions/*/installation/bin`
-  (`$FNM_DIR`, `~/.local/share/fnm`), newest version first, following links. The run gets that Node.js's real `bin`
+  (`$FNM_DIR`, `~/.local/share/fnm`, `~/.fnm`), newest version first, following links. The run gets that Node.js's real `bin`
   folder on its PATH and only its own install folder read-only (`~/.local/node`, `~/.nvm/versions/node/v22.11.0`),
   never the home folder, `~/.local` or `~/.nvm`. A Node.js unpacked straight into `~/.local` is granted as the single
   file `~/.local/bin/node` and `~/.local/lib/node_modules`.
