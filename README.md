@@ -68,9 +68,10 @@ Each release on this repository's [Releases](https://github.com/djlsystems/Yawbl
 - **Linux:** `yawble-<version>-linux-x64.tar.gz`, with `SHA256SUMS-linux` and its signature `SHA256SUMS-linux.sig`;
   unpack it and run its `install.sh`.
 
-The app checks GitHub Releases for newer versions (Settings > General > Updates). On Windows and Linux it offers
-**Restart to update** once the newer release's file is downloaded and its checksum and signature check out; on macOS
-it links to the release page.
+The app checks GitHub Releases for newer versions (Settings > General > Updates). On Windows, macOS and Linux it offers
+**Restart to update** once the newer release's file is downloaded and its checksum and signature check out. On macOS
+that needs the app in Applications (or ~/Applications) in a folder you can write to; elsewhere it links to the release
+page.
 
 The app keeps its data in `%LOCALAPPDATA%\Yawble` on Windows, `~/Library/Application Support/Yawble` on macOS and
 `~/.local/share/yawble` on Linux.
