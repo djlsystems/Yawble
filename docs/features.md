@@ -202,9 +202,19 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - Claude Code: the app's switch, a Claude subscription, or an Anthropic API key.
   - Grok: the app's switch, your Grok login, or an xAI API key.
   - The other CLIs: their own sign-in on this computer.
-- Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. Two cases put
-  your sign-in inside a member's own folder, where its agent can read it: a Codex terminal session, and every
-  Antigravity run.
+- Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. One case puts
+  your sign-in inside a member's own folder, where its agent can read it: every Antigravity run.
+- Each agent's card in Settings > Agents says where its sign-in is during its runs, and its Command line dialog says it
+  for each run kind:
+  - **sign-in held by Yawble**: Claude Code, Grok, GitHub Copilot, and Codex (headless runs and terminal sessions). The
+    run has only its run token; the gateway adds your sign-in to each model request.
+  - **sign-in copied into the run**: Antigravity (Windows). Signed in with a Google account, it talks to Google over TLS,
+    which the gateway cannot hold. At each launch the app reads its sign-in from Windows Credential Manager, refuses the
+    run if that is empty or not JSON, and writes it into the member's own folder; nothing is copied back after the run.
+    The copy is removed when the run ends (done, failed, stopped or a start that failed), and again before any run of
+    that member on another CLI, so a member whose agent you change never finds it. A link there is removed itself, never
+    what it points at. If the copy cannot be removed, the app logs it and does not start the member's run on another
+    CLI until it is gone.
 - Claude Code on macOS keeps its sign-in in the login Keychain item "Claude Code-credentials". The app's gateway reads
   it there with macOS's own `security` tool, the same tool Claude Code uses to keep the item, so macOS shows no
   Keychain prompt. The gateway keeps the token in memory and reads the item again only shortly before the token
@@ -237,8 +247,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 
 - Every agent run, Concierge turn and guardrail check runs in its own sandbox.
 - Each run has its own gateway on this computer. It is the run's only network path, and it adds the real credential
-  to model requests outside the sandbox. The sandbox holds no model credential, except in a Codex terminal session
-  and an Antigravity run, which get a copy of your sign-in to that CLI.
+  to model requests outside the sandbox. The sandbox holds no model credential, except in an Antigravity run, which
+  gets a copy of your sign-in to that CLI.
 - The run gets a random run token. It works only for that run and stops when the run ends.
 - Network: model and team traffic go through the gateway. Other hosts are reachable only if allowed; every refusal
   is logged.
@@ -1368,8 +1378,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   the installed app (your data stays), and the app starts again. While agents are working it asks first. **Later**
   hides the line until a newer version.
 - With automatic checks off, a newer release is offered with **Download** instead.
-- A Cloud Link viewer is told an update is available; it is installed on the computer itself. macOS gets a link to the
-  release page.
+- A Cloud Link viewer is told an update is available; it is installed on the computer itself.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own
   `SHA256SUMS-linux`, which must carry a valid signature by the publisher's Linux release key in
   `SHA256SUMS-linux.sig` (a release without it is not offered). The tarball's SHA-256 must match that list, and it must hold one
@@ -1378,6 +1387,25 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   runs the new `install.sh` over the same folder and starts Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you
   may change (the default `~/.local/opt/yawble`). A system-wide install in `/opt`, or a run from source, gets a link
   to the release page.
+- On macOS the release's file is `Yawble-<version>-mac-<arch>.zip` for the Mac's architecture (arm64, or x64 when
+  the release has it), listed in `SHA256SUMS-mac`, which must carry a valid signature by the same publisher key in
+  `SHA256SUMS-mac.sig`. A release without the zip for this Mac, `SHA256SUMS-mac` or its signature is not offered. The
+  zip's SHA-256 must match that list. It is then unpacked into a folder only you can open (`<data>/updates/mac-staging`):
+  it must hold one `Yawble.app` with nothing in it (a file or a link) that leads outside it, and that bundle must pass
+  `codesign --verify --deep --strict`, Gatekeeper (`spctl -a -t exec`), and carry the same Team ID (DJL Systems,
+  JJJWHP3F52, read from the running app) and bundle identifier as the running app. Any failure changes nothing and the
+  Update line says why. This is checked again just before **Restart to update** hands the bundle over. It works when
+  Yawble runs from `/Applications` or `~/Applications` (by its real place) and you may change that folder. Run from the
+  mounted dmg or another volume, from `~/Downloads` or another folder, or from an Applications folder you may not
+  change, the app says why ("this copy cannot update itself: ...", in the Update line at the top of the window and in
+  Settings > General, Updates) and gives a link to the release page instead of Download and Restart to update.
+  **Restart to update** first checks what the core hands over (the staged bundle exactly
+  `<data>/updates/mac-staging/Yawble.app`, its own `Contents/Resources/apply-update-mac.sh`, which is a file and not a
+  link, and the installed `Yawble.app` directly in `/Applications` or `~/Applications`), copies that helper into a new
+  temporary folder only you can open, stops the core and quits. The helper waits until the app and the core have exited
+  (60 s at most, else nothing changes), moves the installed `Yawble.app` aside, moves the new one in, removes
+  `com.apple.quarantine` from the new bundle only, and starts it with `open -n`; if moving it in or starting it fails,
+  the old bundle is put back and started. It writes what it did to `<data>/logs/update.log`.
 - An older version of Yawble does not open data that a newer version has changed. It says so, changes nothing and
   does not start; install the newest version to continue.
 

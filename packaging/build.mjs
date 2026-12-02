@@ -260,6 +260,9 @@ const config = {
     category: 'public.app-category.developer-tools',
     // The Yawble mark at 512 px (electron-builder makes the .icns); shell/resources/icon.png is 256, too small for macOS.
     icon: path.join(here, 'mac', 'icon.png'),
+    // Restart to update's helper, sealed by the bundle's signature, at Yawble.app/Contents/Resources/apply-update-mac.sh:
+    // the path the core's MacBundleCheck.Helper names and the shell's mac-update.ts checks (added to extraResources above).
+    extraResources: [{ from: path.join(here, 'mac', 'apply-update.sh'), to: 'apply-update-mac.sh' }],
     ...(macSign
       ? {
           // The keychain's Developer ID Application identity (or the one YAWBLE_MAC_IDENTITY names). Every Mach-O in the

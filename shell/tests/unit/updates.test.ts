@@ -101,6 +101,44 @@ describe('UpdateBanner', () => {
     expect(w.find('[data-test=update-told]').text()).toContain('2026.11.12.1 is the latest version');
   });
 
+  // The core's own text (core Updates/MacUpdate.cs MacSelfUpdate.Target), as it arrives in updates.status.
+  const notInApplications = 'the app is not in Applications (or Applications in your home folder); move Yawble there to update it in the app';
+
+  it('ACopyThatCannotUpdateItself_SaysWhy_AndOffersTheReleasePage_NoInstall', async () => {
+    for (const state of ['available', 'ready', 'error'] as const) {
+      const f = fakeApi({ 'updates.status': () => status(state, { canInstall: false, installProblem: notInApplications, error: state === 'error' ? 'x' : null }) });
+      const w = mount(UpdateBanner, { props: { api: f.api } });
+      await flushPromises();
+      expect(w.get('[data-test=update-install-problem]').text()).toBe(`Yawble 2026.11.20.1 is available, but this copy cannot update itself: ${notInApplications}.`);
+      expect(w.get('[data-test=update-release-page]').attributes('href')).toBe('https://github.com/djlsystems/Yawble/releases/tag/v2026.11.20.1');
+      expect(w.find('[data-test=update-install]').exists()).toBe(false);
+      expect(w.find('[data-test=update-download]').exists()).toBe(false);
+      expect(w.find('[data-test=update-notes]').exists()).toBe(false);
+      w.unmount();
+    }
+    // A Cloud Link viewer is told the same, with no Download.
+    const viewer = mount(UpdateBanner, { props: { api: fakeApi({ 'updates.status': () => status('available', { canInstall: false, installProblem: notInApplications }) }, { remote: true }).api } });
+    await flushPromises();
+    expect(viewer.get('[data-test=update-install-problem]').text()).toContain(notInApplications);
+    expect(viewer.find('[data-test=update-download]').exists()).toBe(false);
+  });
+
+  it('ACopyThatCanInstall_IgnoresAStrayInstallProblem', async () => {
+    const f = fakeApi({ 'updates.status': () => status('ready', { installProblem: notInApplications }) });
+    const w = mount(UpdateBanner, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.find('[data-test=update-install-problem]').exists()).toBe(false);
+    expect(w.find('[data-test=update-install]').exists()).toBe(true);
+  });
+
+  it('ReadyButCannotInstall_WithoutAProblem_OffersNoInstall', async () => {
+    const w = mount(UpdateBanner, { props: { api: fakeApi({ 'updates.status': () => status('ready', { canInstall: false, installProblem: null }) }).api } });
+    await flushPromises();
+    expect(w.find('[data-test=update-banner]').exists()).toBe(true);
+    expect(w.find('[data-test=update-install]').exists()).toBe(false);
+    expect(w.find('[data-test=update-download]').exists()).toBe(false);
+  });
+
   it('AnOlderCoreWithoutUpdatesShowsNothing', async () => {
     const w = mount(UpdateBanner, { props: { api: fakeApi({}).api } });
     await flushPromises();
@@ -126,6 +164,18 @@ describe('Settings > General, Updates', () => {
     await w.find('[data-test=updates-check]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=updates-line]').text()).toContain('Yawble 2026.11.20.1 is available.');
+  });
+
+  it('ACopyThatCannotUpdateItself_SaysWhy_WithTheReleasePage', async () => {
+    const problem = 'the app runs from a disk image or another volume; move Yawble to Applications to update it in the app';
+    const w = mount(UpdatesSection, { props: { api: fakeApi({ 'updates.status': () => status('available', { canInstall: false, installProblem: problem }) }).api } });
+    await flushPromises();
+    const line = w.get('[data-test=updates-install-problem]');
+    expect(line.text()).toContain(`This copy cannot update itself: ${problem}.`);
+    expect(line.get('a').attributes('href')).toBe('https://github.com/djlsystems/Yawble/releases/tag/v2026.11.20.1');
+    const ok = mount(UpdatesSection, { props: { api: fakeApi({ 'updates.status': () => status('available') }).api } });
+    await flushPromises();
+    expect(ok.find('[data-test=updates-install-problem]').exists()).toBe(false);
   });
 
   it('FollowsTheAutomaticCheckWhileOpen', async () => {

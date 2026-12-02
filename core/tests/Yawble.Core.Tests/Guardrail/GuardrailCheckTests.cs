@@ -88,7 +88,9 @@ public class GuardrailCheckTests
         foreach (var d in new[] { layout.DataDir, layout.DatabasePath, layout.HostGrokHome, Path.Combine(kit.App, "teams", "docs") })
             Assert.Contains(HostPathCanonicalizer.Canonicalize(d), denied);
         Assert.Equal("deny", request["network"]!["egress"]!["default"]!.GetValue<string>());
-        Assert.StartsWith("http://127.0.0.1:", request["runtimeConfig"]!["networkProxy"]!.GetValue<string>());
+        var networkProxy = new Uri(request["runtimeConfig"]!["networkProxy"]!.GetValue<string>());
+        Assert.Equal(("http", "127.0.0.1"), (networkProxy.Scheme, networkProxy.Host));
+        Assert.Equal(SandboxRequestCompiler.ProxyCarriesToken(TargetOsExtensions.Host), networkProxy.UserInfo.Length > 0);
         Assert.False(request["telemetry"]!["enabled"]!.GetValue<bool>());
         var commandLine = request["process"]!["commandLine"]!.GetValue<string>();
         Assert.StartsWith(HostPathCanonicalizer.Canonicalize(Path.Combine(kit.Install, "bin", "yawble-guardcheck")) + " --plan ", commandLine);
