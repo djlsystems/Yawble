@@ -161,6 +161,47 @@ public class WindowsBuildCheckTests
     public void OtherCodes_AreNotAboutTheHost(string? code) =>
         Assert.Null(WindowsBuildCheck.ExplainRefusal(code, new WindowsBuild(19045, 1)));
 
+    /// <summary>Sandbox 1.1.0's message for a host without the PSEC baseline contract (base_container_runner.rs:151), sent as policy_validation.</summary>
+    private const string BaselineUnsupported =
+        "this host does not support the baseline Process Security Environment contract version, so the BaseContainer backend cannot be provided";
+
+    [Theory]
+    [InlineData(SandboxRefusalCode.BackendUnavailable, "Windows ProcessContainer is unavailable: PSEC is not enabled", true)]
+    [InlineData(SandboxRefusalCode.UnsupportedContainment, "the engine does not support it", true)]
+    [InlineData(SandboxRefusalCode.PolicyValidation, BaselineUnsupported, true)]
+    [InlineData(SandboxRefusalCode.PolicyValidation, BaselineUnsupported + " (0x80070032)", true)] // extended_error folded in
+    [InlineData(SandboxRefusalCode.PolicyValidation, "network.allowedHosts entry 'a b' is not a host name", false)]
+    [InlineData(SandboxRefusalCode.PolicyValidation, "the required Process Security Environment schema version is not supported", false)]
+    [InlineData(SandboxRefusalCode.PolicyValidation, "the request says: " + BaselineUnsupported, false)] // not at the start
+    [InlineData(SandboxRefusalCode.PolicyValidation, "", false)]
+    [InlineData(SandboxRefusalCode.BackendError, BaselineUnsupported, false)]
+    [InlineData(SandboxRefusalCode.MalformedRequest, "x", false)]
+    [InlineData(SandboxRefusalCode.Unknown, BaselineUnsupported, false)]
+    public void OnlyARefusalAboutTheHost_IsExplained(SandboxRefusalCode code, string message, bool host)
+    {
+        var refusal = new SandboxRefusal(code, code.Wire(), message);
+        Assert.Equal(host, WindowsBuildCheck.IsHostRefusal(refusal));
+        var explained = WindowsBuildCheck.ExplainRefusal(refusal, new WindowsBuild(26100, 9300));
+        if (!host) { Assert.Null(explained); return; }
+        Assert.StartsWith($"The sandbox cannot run on this Windows ({code.Wire()}), although this PC has build 26100.9300", explained);
+    }
+
+    [Fact]
+    public void NoRefusal_IsNotExplained()
+    {
+        Assert.False(WindowsBuildCheck.IsHostRefusal(null));
+        Assert.Null(WindowsBuildCheck.ExplainRefusal((SandboxRefusal?)null, new WindowsBuild(26100, 9300)));
+    }
+
+    [Fact]
+    public void TheBaselineRefusal_OnATooOldBuild_SaysTheBuild_AndNamesTheCodeSent()
+    {
+        var refusal = new SandboxRefusal(SandboxRefusalCode.PolicyValidation, "policy_validation", BaselineUnsupported);
+        Assert.Equal(
+            "Yawble needs Windows 11 24H2 build 26100.9278 or later; this PC has build 26100.1. Run Windows Update, then try again. (the sandbox refused to start: policy_validation)",
+            WindowsBuildCheck.ExplainRefusal(refusal, new WindowsBuild(26100, 1)));
+    }
+
     [Fact]
     public void TheFfiStatuses_MapToTheirWireCodes()
     {

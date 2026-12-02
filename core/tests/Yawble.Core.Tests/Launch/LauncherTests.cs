@@ -483,6 +483,126 @@ public class LauncherTests
         Assert.Equal($"the agent CLI exited with code {exitCode}", Payload.Field(outcome, "reason"));
     }
 
+    // ------------------------------------------------------------------ a Windows host refusal, in plain words
+
+    /// <summary>A Windows host whose build is read by the fake (null: it could not be read), and an executor that writes <paramref name="stderr"/> and exits.</summary>
+    private static async Task<LaunchKit> WindowsKit(string stderr, int exitCode, Func<WindowsBuild?>? build = null)
+    {
+        var kit = await LaunchKit.StartAsync(hostWith: (_, host) =>
+            host with { Os = TargetOs.Windows, WindowsBuildNow = build ?? (() => new WindowsBuild(26200, 9278)) });
+        kit.Backend.ExecutorReportsOnStderr = true;
+        kit.Backend.Stdout = stderr;
+        kit.Backend.Script = async (_, p) => { await Task.Delay(200); p.Exit(exitCode); };
+        return kit;
+    }
+
+    private static Task<LaunchOutcome> RunOnce(LaunchKit kit) =>
+        kit.Launcher.RunAsync(new LaunchRequest("alpha", "dev1", RunKind.Headless, "hi", null), Ct);
+
+    private const string OnThisBuild =
+        "although this PC has build 26200.9278 and the sandbox lists Windows 11 25H2 build 26200.9278 or later. Run Windows Update, then try again; " +
+        "Doctor (Settings) shows the sandbox's own check.";
+
+    private const string Baseline =
+        "this host does not support the baseline Process Security Environment contract version, so the BaseContainer backend cannot be provided";
+
+    public static TheoryData<string, string, int> HostRefusals => new()
+    {
+        { "plain", PsecRefusal + "\n", -1 },
+        // What 1.1.0 really adds (extended_error), and fields a later one may add: still its refusal.
+        { "extra fields", """{"error":{"code":"backend_unavailable","message":"no PSEC","extended_error":"0x80070032","operation":"Op","details":{"k":[1]},"future":true}}""" + "\n", -1 },
+        { "byte-order mark", "\uFEFF" + PsecRefusal + "\n", -1 },
+        { "warning line first", "WARNING: proxy support on Windows is best-effort\n[INFO] x\n" + PsecRefusal + "\n", -1 },
+        { "terminal codes", "\u001b[31mWARNING: x\u001b[0m\r\n\u001b[0m" + PsecRefusal + "\r\n", -1 },
+        { "unsupported containment", """{"error":{"code":"unsupported_containment","message":"not built in"}}""" + "\n", 1 },
+        { "baseline as policy_validation", "{\"error\":{\"code\":\"policy_validation\",\"message\":\"" + Baseline + "\"}}\n", 1 },
+    };
+
+    [Theory]
+    [MemberData(nameof(HostRefusals))]
+    public async Task OnWindows_AHostRefusal_IsExplainedWithThisPcsBuild(string name, string stderr, int exitCode)
+    {
+        _ = name;
+        await using var kit = await WindowsKit(stderr, exitCode);
+        var outcome = await RunOnce(kit);
+        Assert.Equal(RunEnd.StartFailed, outcome.End);
+        Assert.NotNull(outcome.Refusal);
+        Assert.Equal($"The sandbox cannot run on this Windows ({outcome.Refusal.WireCode}), " + OnThisBuild, outcome.Reason);
+    }
+
+    public static TheoryData<string, string, int, string> OtherFailures => new()
+    {
+        // Prose is never read: today's reason.
+        { "prose only", "Error: backend_unavailable: ProcessContainer requires native PSEC support\n", -1, "the agent CLI exited with code -1" },
+        // A line that is not an envelope of one key is not the executor's.
+        { "extra top-level key", """{"error":{"code":"backend_unavailable","message":"x"},"hint":"update"}""" + "\n", -1, "the agent CLI exited with code -1" },
+        { "on a prose line", "WARNING: " + PsecRefusal + "\n", -1, "the agent CLI exited with code -1" },
+        { "unknown code", """{"error":{"code":"host_too_old","message":"update Windows"}}""" + "\n", -1, "the sandbox failed (host_too_old): update Windows" },
+        { "a bad request", """{"error":{"code":"policy_validation","message":"network.allowedHosts entry 'a b' is not a host name"}}""" + "\n", 1,
+            "the sandbox refused the run (policy_validation): network.allowedHosts entry 'a b' is not a host name" },
+        { "a version a request raised", """{"error":{"code":"policy_validation","message":"the required Process Security Environment schema version is not supported"}}""" + "\n", 1,
+            "the sandbox refused the run (policy_validation): the required Process Security Environment schema version is not supported" },
+        { "a malformed request", """{"error":{"code":"malformed_request","message":"bad json"}}""" + "\n", 1, "the sandbox refused the run (malformed_request): bad json" },
+        { "a runtime failure", """{"error":{"code":"backend_error","message":"boom"}}""" + "\n", -1, "the sandbox failed (backend_error): boom" },
+    };
+
+    [Theory]
+    [MemberData(nameof(OtherFailures))]
+    public async Task OnWindows_AnyOtherFailure_KeepsTodaysReason(string name, string stderr, int exitCode, string reason)
+    {
+        _ = name;
+        await using var kit = await WindowsKit(stderr, exitCode);
+        var outcome = await RunOnce(kit);
+        Assert.Equal(reason, outcome.Reason);
+        Assert.DoesNotContain("Windows Update", outcome.Reason);
+    }
+
+    [Fact]
+    public async Task OnWindows_AHostRefusal_WhenTheBuildCannotBeRead_StillSaysWhatToDo()
+    {
+        var reads = 0;
+        await using var kit = await WindowsKit(PsecRefusal + "\n", -1, () => { reads++; return null; });
+        var outcome = await RunOnce(kit);
+        Assert.Equal(RunEnd.StartFailed, outcome.End);
+        Assert.Equal(
+            "The sandbox cannot run on this Windows (backend_unavailable). Yawble needs Windows 11 24H2 build 26100.9278, 25H2 build 26200.9278, " +
+            "26H2 build 26300.9550, 26H1 build 28000.2804 or later, by release; this PC's build could not be read. Run Windows Update, then try again.",
+            outcome.Reason);
+        Assert.Equal(2, reads); // once before the run, once for the refusal
+    }
+
+    [Fact]
+    public async Task OnWindows_TheLibrarysHostRefusal_IsExplained_AndTheAppsOwnProblemIsNot()
+    {
+        await using var kit = await WindowsKit("", 0);
+        kit.Backend.Refuse = new SandboxStartException(4, "the sandbox refused the request (status 4, backend_unavailable): no PSEC",
+            SandboxRefusal.FromStatus(4, "no PSEC"));
+        var library = await RunOnce(kit);
+        Assert.Equal(RunEnd.StartFailed, library.End);
+        Assert.Equal("The sandbox cannot run on this Windows (backend_unavailable), " + OnThisBuild, library.Reason);
+
+        kit.Backend.Refuse = new SandboxStartException(11, "the sandbox refused the request (status 11, policy_validation): bad path",
+            SandboxRefusal.FromStatus(11, "bad path"));
+        Assert.Equal("the sandbox refused the request (status 11, policy_validation): bad path", (await RunOnce(kit)).Reason);
+
+        kit.Backend.Refuse = new SandboxStartException(4, "wxc-exec.exe is missing at C:\\x");
+        var own = await RunOnce(kit);
+        Assert.Null(own.Refusal);
+        Assert.Equal("wxc-exec.exe is missing at C:\\x", own.Reason);
+    }
+
+    [Fact]
+    public async Task WithoutTheBuildCheck_AHostRefusalKeepsTodaysReason()
+    {
+        // A host wired without WindowsBuildNow (off Windows, LaunchWiring sets none): no build check, so no explanation.
+        await using var bare = await LaunchKit.StartAsync(hostWith: (_, host) => host with { Os = TargetOs.Windows, WindowsBuildNow = null });
+        bare.Backend.ExecutorReportsOnStderr = true;
+        bare.Backend.Stdout = PsecRefusal + "\n";
+        bare.Backend.Script = async (_, p) => { await Task.Delay(200); p.Exit(-1); };
+        Assert.Equal("the sandbox refused the run (backend_unavailable): ProcessContainer requires native PSEC support on this host",
+            (await RunOnce(bare)).Reason);
+    }
+
     [Fact]
     public async Task ACoreStopKillsTheSandboxAndLeavesTheRunToBeReportedInterrupted()
     {
