@@ -138,7 +138,7 @@ public static class RemoteAccess
             "ops.doctor",
             // The Concierge's requests for approval, and how one ended (companion.list shows a cloud viewer only those).
             "companion.list", "companion.actionStatus",
-            "network.asks",
+            "network.asks", "network.certCheckHosts",
             "tools.catalog", "tools.asks",
             "folder.asks",
             "logs.query", "logs.sources", "logs.values", "logs.who", "logs.prunePreview",
