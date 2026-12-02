@@ -303,6 +303,13 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     told to use the https:// address: plain http is refused even once the host is allowed. Only a refused plain-http
     request to a real outside host carries this note. A gateway virtual host (`*.yawble.internal`), a model vendor or
     sign-in host, and an https refusal (CONNECT or `https://` absolute-form) never do.
+  - **Certificate checks:** the one exception to "only https". A built-in list of certificate-revocation (OCSP and
+    CRL) hosts of the major certificate authorities (Let's Encrypt, DigiCert, Amazon Trust, GlobalSign, Google Trust
+    Services, Sectigo, Comodo, Entrust, IdenTrust, Microsoft) is reachable from every run without an ask: a plain-http
+    absolute-form GET or POST on port 80 to a listed host is forwarded, and for `*.microsoft.com` only under `/pki/`.
+    Names are compared after IDN and case normalisation, by label boundary; user info, a trailing dot, a Host header
+    naming another host, another port, CONNECT and other methods are handled as for any host. Each forward is a
+    counted `cert-check` row in the gateway log, never a refusal. The list is read with `network.certCheckHosts`.
   - **Limit:** at most five different hosts wait per member at once, counted by host even when they are one grouped
     item. A repeat of a host already waiting only counts up.
   - **Domain allows in the policy editors:** the global allowed hosts (Settings > Guardrails) and a member's Loosen…
