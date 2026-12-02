@@ -235,6 +235,11 @@ public static class SandboxRequestInvariants
             foreach (var c in changes.Where(c => c.Emitted is not null))
                 if (never.Any(n => paths.Same(Bare(c.Emitted!), Bare(n))))
                     Fail($"denied path '{c.Given}' is rewritten to '{c.Emitted}', which is never denied (the root, the home, the app root or a grant)");
+            // Nor is any denied path one of those places (a link resolved before the walk, or a forged request): a denial
+            // that lands there refuses the run (DeniedLinks, PolicyMerger), it is never carried as that place.
+            foreach (var d in denied)
+                if (never.Any(n => paths.Same(Bare(d), Bare(n))))
+                    Fail($"filesystem.deniedPaths: '{d}' is never denied (the root, the home, the app root or a grant)");
         }
         foreach (var implicitDeny in l.ImplicitDenied.Select(R))
         {

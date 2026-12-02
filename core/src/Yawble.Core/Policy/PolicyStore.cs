@@ -46,6 +46,11 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         {
             return e.Errors;
         }
+        catch (DeniedPathRefusedException e)
+        {
+            // A denied path a link on this computer turns into /, the home, the app root or a grant: every run would be refused.
+            return e.Reasons;
+        }
     };
 
     public static RunSpec SampleRun(RunLayout layout) => new()

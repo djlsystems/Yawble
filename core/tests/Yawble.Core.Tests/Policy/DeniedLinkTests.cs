@@ -316,18 +316,270 @@ public class DeniedLinkTests
     }
 
     [Fact]
-    public void ARewriteIsNeverTheRootTheHomeTheAppRootOrAGrant()
+    public void ARewriteOntoTheRootTheHomeTheAppRootOrAGrantRefusesTheRun()
     {
         var paths = new PolicyPaths(TargetOs.Linux, "/home/alice");
-        // A rewrite that would deny a grant (a missing grant folder): left out, logged.
+        // A rewrite that would deny a grant (a missing grant folder): never dropped, never denied as the grant: refused.
         var disk = AliceHome().Link("/home/alice/.ssh", "/srv/grant");
-        var (denied, changes) = DeniedLinks.Apply(["/home/alice/.ssh", "/home/alice/.aws/"], disk.Lstat, paths, ["/srv/grant", "/home/alice/.aws"]);
-        Assert.DoesNotContain(denied, d => d.StartsWith("/srv", StringComparison.Ordinal));
-        var change = Assert.Single(changes, c => c.Given == "/home/alice/.ssh");
-        Assert.Null(change.Emitted);
-        Assert.Contains("never denied", change.Why);
-        // A kept path is never touched by this rule.
-        Assert.Contains("/home/alice/.aws/", denied);
+        var e = Assert.Throws<DeniedPathRefusedException>(() =>
+            DeniedLinks.Apply(["/home/alice/.ssh", "/home/alice/.aws/"], disk.Lstat, paths, ["/srv/grant", "/home/alice/.aws"]));
+        Assert.Equal("denied path /home/alice/.ssh is a dangling link onto /srv/grant (the app root or a grant)", Assert.Single(e.Reasons).Split(':')[0]);
+        // A kept path given as one of those places, no link on the way, is never touched by this rule.
+        var (denied, changes) = DeniedLinks.Apply(["/home/alice/.aws/"], disk.Lstat, paths, ["/srv/grant", "/home/alice/.aws"]);
+        Assert.Equal(["/home/alice/.aws/"], denied);
+        Assert.Empty(changes);
+    }
+
+    // ---- a denied path a link turns into /, the home, the app root or a grant refuses the run
+
+    private const string AliceRw = "/home/alice/src/proj";
+    private const string AliceRo = "/home/alice/src/ref";
+    private const string AliceApp = "/home/alice/.local/share/yawble";
+
+    /// <summary>The fixture's policy with a read/write grant (~/src/proj), a read-only one (~/src/ref) and extra denials.</summary>
+    private static GlobalPolicy WithGrants(params string[] denied) => PolicyFixtures.Global with
+    {
+        Filesystem = PolicyFixtures.Global.Filesystem with
+        {
+            Readwrite = ["~/src/proj"],
+            Readonly = ["~/src/ref"],
+            Denied = [.. PolicyFixtures.Global.Filesystem.Denied, .. denied],
+        },
+    };
+
+    private static DeniedPathRefusedException Refused(TargetOs os, FakeDisk disk, GlobalPolicy global) =>
+        Assert.Throws<DeniedPathRefusedException>(() => Compile(os, disk, global));
+
+    /// <summary>The one reason for <paramref name="given"/>, up to its colon: "denied path X is a link to Y (what)".</summary>
+    private static string Reason(DeniedPathRefusedException e, string given) =>
+        Assert.Single(e.Reasons, r => r.StartsWith($"denied path {given} ", StringComparison.Ordinal)).Split(": ")[0];
+
+    [Theory]
+    // A valid link onto each place, its target written plainly, with a trailing slash, with // or /./, relative.
+    [InlineData("/home/alice", "/home/alice", "the home")]
+    [InlineData("/home/alice/", "/home/alice", "the home")]
+    [InlineData("..", "/home", null)]
+    [InlineData("../alice/.", "/home/alice", "the home")]
+    [InlineData("//home//alice/./", "/home/alice", "the home")]
+    [InlineData("/", "/", "the root")]
+    [InlineData("../..", "/", "the root")]
+    [InlineData("/./", "/", "the root")]
+    [InlineData(AliceApp, AliceApp, "the app root")]
+    [InlineData(".local/share/yawble/", AliceApp, "the app root")]
+    [InlineData(".local//share/./yawble", AliceApp, "the app root")]
+    [InlineData(AliceRw, AliceRw, "a read/write grant")]
+    [InlineData("src/proj/", AliceRw, "a read/write grant")]
+    [InlineData("/home/alice//src/./proj", AliceRw, "a read/write grant")]
+    [InlineData(AliceRo, AliceRo, "a read-only grant")]
+    [InlineData("./src/ref/", AliceRo, "a read-only grant")]
+    public void AValidPolicyDenialLinkOntoTheHomeTheRootTheAppRootOrAGrantRefusesTheRun(string target, string place, string? what)
+    {
+        var disk = AliceHome().Folder(AliceRw).Folder(AliceRo).Folder(AliceApp).Link("/home/alice/.ssh", target);
+        if (what is null)
+        {
+            // /home is none of them: kept as given (deny ~/.ssh; the OS resolves it to /home).
+            Assert.Contains("/home/alice/.ssh", Denied(Compile(TargetOs.Linux, disk, WithGrants())));
+            return;
+        }
+        var e = Refused(TargetOs.Linux, disk, WithGrants());
+        Assert.Equal($"denied path /home/alice/.ssh is a link to {place} ({what})", Reason(e, "/home/alice/.ssh"));
+        Assert.Contains("mend or remove the link, or take /home/alice/.ssh out of the deny list", e.Message);
+        // Given with a trailing slash: the same.
+        var paths = new PolicyPaths(TargetOs.Linux, "/home/alice");
+        var slashed = Assert.Throws<DeniedPathRefusedException>(() => DeniedLinks.Apply(["/home/alice/.ssh/"], disk.Lstat, paths,
+            [(AliceApp, "the app root"), (AliceRw, "a read/write grant"), (AliceRo, "a read-only grant")]));
+        Assert.Equal($"denied path /home/alice/.ssh/ is a link to {place} ({what})", Reason(slashed, "/home/alice/.ssh/"));
+    }
+
+    [Theory]
+    // A dangling link whose would-be target is a (missing) grant, written in each form, with and without a trailing slash.
+    [InlineData("src/proj", AliceRw, "a read/write grant")]
+    [InlineData("src/proj/", AliceRw, "a read/write grant")]
+    [InlineData("/home/alice//src/./proj", AliceRw, "a read/write grant")]
+    [InlineData("//home/alice/src/proj/", AliceRw, "a read/write grant")]
+    [InlineData("src/ref", AliceRo, "a read-only grant")]
+    [InlineData("./src/./ref//", AliceRo, "a read-only grant")]
+    public void ADanglingPolicyDenialOntoAGrantRefusesTheRun(string target, string place, string what)
+    {
+        var disk = AliceHome().Folder("/home/alice/src").Link("/home/alice/.ssh", target);
+        var e = Refused(TargetOs.Linux, disk, WithGrants());
+        Assert.Equal($"denied path /home/alice/.ssh is a dangling link onto {place} ({what})", Reason(e, "/home/alice/.ssh"));
+        var slashed = Assert.Throws<DeniedPathRefusedException>(() => DeniedLinks.Apply(["/home/alice/.ssh/"], disk.Lstat,
+            new PolicyPaths(TargetOs.Linux, "/home/alice"), [place]));
+        Assert.Contains("/home/alice/.ssh/ is a dangling link onto " + place, Assert.Single(slashed.Reasons));
+    }
+
+    [Theory]
+    [InlineData("/home/alice", "the home")]
+    [InlineData("/home/alice/", "the home")]
+    [InlineData("//home/./alice", "the home")]
+    [InlineData(AliceApp, "the app root")]
+    [InlineData("/home/alice/.local/share//yawble/", "the app root")]
+    public void ADanglingLinkOntoAMissingHomeOrAppRootRefusesTheRun(string target, string what)
+    {
+        // A dangling link onto the home or the app root needs that place missing: here only /srv and /home exist.
+        var disk = new FakeDisk().Folder("/srv").Folder("/home").Link("/srv/keys", target);
+        var e = Refused(TargetOs.Linux, disk, WithGrants("/srv/keys"));
+        Assert.Equal($"denied path /srv/keys is a dangling link onto {(what == "the home" ? "/home/alice" : AliceApp)} ({what})", Reason(e, "/srv/keys"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThroughASecondLinkRefusesTheRun(bool valid)
+    {
+        var disk = AliceHome().Folder("/home/alice/src").Link("/home/alice/.ssh", "dotfiles/ssh").Link("/home/alice/dotfiles/ssh", "../src/proj/");
+        if (valid) disk.Folder(AliceRw);
+        var e = Refused(TargetOs.Linux, disk, WithGrants());
+        Assert.Equal($"denied path /home/alice/.ssh is {(valid ? "a link to" : "a dangling link onto")} {AliceRw} (a read/write grant)", Reason(e, "/home/alice/.ssh"));
+    }
+
+    [Theory]
+    [InlineData(true, "/home/alice/dot/proj")]
+    [InlineData(false, "/home/alice/dot/proj")]
+    [InlineData(true, "/home/alice/dot/./proj/")]
+    [InlineData(false, "/home/alice/dot//proj/")]
+    public void ViaALinkedParentRefusesTheRun(bool valid, string given)
+    {
+        // ~/dot -> src: ~/dot/proj is the grant ~/src/proj, real or still missing.
+        var disk = AliceHome().Folder("/home/alice/src").Link("/home/alice/dot", "src");
+        if (valid) disk.Folder(AliceRw);
+        // The merger normalises the policy's spelling (//, /., a trailing slash) before the walk sees it.
+        var e = Refused(TargetOs.Linux, disk, WithGrants(given));
+        Assert.Equal($"denied path /home/alice/dot/proj is a link to {AliceRw} (a read/write grant)", Reason(e, "/home/alice/dot/proj"));
+        // Given to the walk as written: the same place.
+        var direct = Assert.Throws<DeniedPathRefusedException>(() => DeniedLinks.Apply([given], disk.Lstat,
+            new PolicyPaths(TargetOs.Linux, "/home/alice"), [AliceRw]));
+        Assert.Contains($" {AliceRw} (", Assert.Single(direct.Reasons));
+    }
+
+    [Theory]
+    [InlineData("/USERS/alice/SRC/proj", true)]
+    [InlineData("/users/ALICE/src/PROJ/", false)]
+    [InlineData("/Users/Alice", true)]
+    public void OnMacOSADifferentCaseIsTheSamePlace(string target, bool implicitSsh)
+    {
+        // The fake disk is case-sensitive, so the link dangles: its would-be target is the grant (or the home) in another case.
+        var disk = new FakeDisk().Folder("/Users/alice/Library").Folder("/Users/alice/src");
+        var global = PolicyFixtures.Global with { Filesystem = PolicyFixtures.Global.Filesystem with { Readwrite = ["~/src/proj"] } };
+        var given = implicitSsh ? "/Users/alice/.ssh" : "/Users/alice/.claude";
+        disk.Link(given, target);
+        var e = Assert.Throws<DeniedPathRefusedException>(() => Compile(TargetOs.MacOS, disk, global));
+        Assert.Equal($"denied path {given} is a dangling link onto {target.TrimEnd('/')} ({(target == "/Users/Alice" ? "the home" : "a read/write grant")})", Reason(e, given));
+    }
+
+    [Theory]
+    [InlineData(TargetOs.Linux, "/home/alice", "/.claude", false)]
+    [InlineData(TargetOs.Linux, "/home/alice", "/.claude", true)]
+    [InlineData(TargetOs.Linux, "/home/alice", "/.claude.json", true)]
+    [InlineData(TargetOs.MacOS, "/Users/alice", "/.claude", false)]
+    [InlineData(TargetOs.MacOS, "/Users/alice", "/.claude", true)]
+    [InlineData(TargetOs.MacOS, "/Users/alice", "/.ssh", false)]
+    [InlineData(TargetOs.MacOS, "/Users/alice", "/.ssh", true)]
+    [InlineData(TargetOs.MacOS, "/Users/alice", "/Library/Keychains", false)]
+    public void EachImplicitDenialOntoAGrantRefusesTheRun(TargetOs os, string home, string name, bool valid)
+    {
+        // Before this rule an implicit denial dangling onto a grant was left out and the run started with the grant open.
+        var disk = new FakeDisk().Folder(home + "/Library").Folder(home + "/src").Link(home + name, home + "/src/new/");
+        if (valid) disk.Folder(home + "/src/new");
+        var global = PolicyFixtures.Global with { Filesystem = PolicyFixtures.Global.Filesystem with { Readwrite = ["~/src/new"] } };
+        var e = Assert.Throws<DeniedPathRefusedException>(() => Compile(os, disk, global));
+        Assert.Equal($"denied path {home + name} is {(valid ? "a link to" : "a dangling link onto")} {home}/src/new (a read/write grant)", Reason(e, home + name));
+        // As given with a trailing slash (~/.claude/): the same.
+        var slashed = Assert.Throws<DeniedPathRefusedException>(() => DeniedLinks.Apply([home + name + "/"], disk.Lstat,
+            new PolicyPaths(os, home), [home + "/src/new"]));
+        Assert.Contains($"denied path {home + name}/ is", Assert.Single(slashed.Reasons));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheAppsCredentialFolderOntoAGrantRefusesTheRun(bool valid)
+    {
+        var credentials = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription).Layout.CredentialDir;
+        var disk = AliceHome().Folder("/home/alice/src").Link(credentials, "/home/alice/src/proj");
+        if (valid) disk.Folder(AliceRw);
+        var e = Refused(TargetOs.Linux, disk, WithGrants());
+        Assert.Equal($"denied path {credentials} is {(valid ? "a link to" : "a dangling link onto")} {AliceRw} (a read/write grant)", Reason(e, credentials));
+    }
+
+    [Fact]
+    public void ALinkOntoAPathInsideAGrantIsStillDeniedAtItsTarget()
+    {
+        var dangling = AliceHome().Folder(AliceRw).Link("/home/alice/.ssh", "src/proj/keys");
+        var compiled = Compile(TargetOs.Linux, dangling, WithGrants());
+        Assert.Contains(AliceRw + "/keys", Denied(compiled));
+        Assert.Contains(AliceRw, compiled.Request["filesystem"]!["readwritePaths"]!.AsArray().Select(n => n!.GetValue<string>()));
+        Assert.Empty(SandboxRequestInvariants.Check(compiled, PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription)));
+        // A valid one: kept as given (the OS resolves it to the folder inside the grant).
+        var valid = AliceHome().Folder(AliceRw + "/keys").Link("/home/alice/.ssh", "src/proj/keys");
+        Assert.Contains("/home/alice/.ssh", Denied(Compile(TargetOs.Linux, valid, WithGrants())));
+        // A loop is still left out, a missing name followed by .. too.
+        var loop = AliceHome().Link("/home/alice/.ssh", ".ssh");
+        Assert.Null(Assert.Single(Compile(TargetOs.Linux, loop, WithGrants()).DeniedChanges).Emitted);
+        var dotdot = AliceHome().Folder(AliceRw).Link("/home/alice/.ssh", "gone/../src/proj");
+        Assert.StartsWith("a missing folder followed by ..", Assert.Single(Compile(TargetOs.Linux, dotdot, WithGrants()).DeniedChanges).Why);
+    }
+
+    [Theory]
+    [InlineData("/home/alice", "the home")]
+    [InlineData("/", "the root")]
+    [InlineData(AliceApp, "the app root")]
+    [InlineData(AliceRw, "a grant")]
+    [InlineData(AliceRo, "a grant")]
+    public void ThroughTheProductionCanonicaliserAValidLinkRefusesTheRun(string target, string what)
+    {
+        // Production resolves every path before the walk: the merger, which still has each denial as given, refuses it.
+        var disk = AliceHome().Folder(AliceRw).Folder(AliceRo).Folder(AliceApp).Link("/home/alice/.ssh", target);
+        string Canon(string p) => disk.Real(p) ?? p;
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription) with { DeniedLstat = disk.Lstat };
+        var e = Assert.Throws<PolicyException>(() => SandboxRequestCompiler.Compile(WithGrants(), null, null, run, Canon));
+        Assert.Contains(e.Errors, r => r.StartsWith($"filesystem: the denied '/home/alice/.ssh' is a link to '{target}' ({what})", StringComparison.Ordinal));
+        // An implicit denial (~/.claude) the same; and without the walk (no lstat) too.
+        var claude = AliceHome().Folder(AliceRw).Link("/home/alice/.claude", "src/proj");
+        string ClaudeCanon(string p) => claude.Real(p) ?? p;
+        var e2 = Assert.Throws<PolicyException>(() => SandboxRequestCompiler.Compile(WithGrants(), null, null,
+            PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription), ClaudeCanon));
+        Assert.Contains(e2.Errors, r => r.StartsWith($"filesystem: the denied '/home/alice/.claude' is a link to '{AliceRw}' (a grant)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ADenialGivenAsTheGrantItselfStillDropsTheGrant()
+    {
+        // No link on the denial (even with a linked parent shared by the grant): the old rule, deny wins, the grant goes.
+        var disk = AliceHome().Folder("/data/src/proj").Link("/home/alice/src", "/data/src");
+        string Canon(string p) => disk.Real(p) ?? p;
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription) with { DeniedLstat = disk.Lstat };
+        var compiled = SandboxRequestCompiler.Compile(WithGrants("~/src/proj"), null, null, run, Canon);
+        Assert.Contains("/data/src/proj", Denied(compiled));
+        Assert.DoesNotContain("/data/src/proj", compiled.Request["filesystem"]!["readwritePaths"]!.AsArray().Select(n => n!.GetValue<string>()));
+    }
+
+    [Fact]
+    public void WindowsIsNeverWalkedNorRefusedForALink()
+    {
+        var run = PolicyFixtures.Run(TargetOs.Windows, CredentialMode.ClaudeSubscription);
+        var plain = SandboxRequestCompiler.Compile(PolicyFixtures.Global, null, null, run);
+        // Every path a link to the home, as the walk and the canonicaliser would see it: Windows is unchanged.
+        var walked = SandboxRequestCompiler.Compile(PolicyFixtures.Global, null, null, run with { DeniedLstat = _ => PathEntry.LinkTo(@"C:\Users\alice") });
+        Assert.Equal(plain.RequestJson, walked.RequestJson);
+        Assert.DoesNotContain(PolicyMerger.Merge(PolicyFixtures.Global, null, null, run.Layout,
+            p => p.EndsWith(@"\.ssh", StringComparison.OrdinalIgnoreCase) ? @"C:\Users\alice" : p).Violations,
+            v => v.Contains("is a link to"));
+    }
+
+    [Fact]
+    public void TheInvariantsRefuseADeniedPathThatIsTheRootTheHomeTheAppRootOrAGrant()
+    {
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription);
+        var compiled = SandboxRequestCompiler.Compile(WithGrants(), null, null, run);
+        Assert.Empty(SandboxRequestInvariants.Check(compiled, run));
+        foreach (var forged in new[] { "/", "/home/alice", "/home/alice/", AliceApp, AliceRw + "/", AliceRo })
+        {
+            var request = (JsonObject)compiled.Request.DeepClone();
+            request["filesystem"]!["deniedPaths"]!.AsArray().Add(forged);
+            Assert.Contains(SandboxRequestInvariants.CheckRequest(request, run), p => p == $"filesystem.deniedPaths: '{forged}' is never denied (the root, the home, the app root or a grant)");
+        }
     }
 
     [Fact]

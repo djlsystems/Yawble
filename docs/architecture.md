@@ -187,8 +187,19 @@ native library.
   never turns into an open door. Names are taken one at a time as realpath(3) takes them, never collapsed by text:
   `.` stays, `..` goes to the parent of the real folder reached (at `/` it stays `/`). A `..` after a missing name
   (`~/.ssh -> gone/..`) has no would-be form, as the OS stops at the missing name: that path is left out, like a loop
-  (more than 40 links) or a link that cannot be read. A rewrite is never `/`, the home, the app root or a grant, and
-  every path the request carries is absolute and normal (no `.`, `..` or `//`; checked by the invariants). Each path
+  (more than 40 links) or a link that cannot be read. A denied path (policy or implicit, `~/.ssh`, `~/.claude`, the
+  app's credential folder, macOS `~/Library/Keychains`) whose place is `/`, the home, the app root or a grant (a
+  read/write or read-only one) refuses the run: a dangling link's would-be target, a valid link's real target (a link
+  in any component, through a second link or a linked parent, the target written with `//`, `/./` or a trailing slash,
+  macOS in any case), or a path not in normal form that resolves there. Denying that place would shut the run out of
+  it and leaving the path out would leave it open, so it is never dropped and never denied as that place; the reason
+  names the denied path and where it points (`DeniedPathRefusedException` from the walk; the policy dry run shows it).
+  The production canonicaliser resolves a valid link before the walk sees it, so `PolicyMerger`, which still has each
+  denial as given, refuses the same case as a policy violation ("the denied '~/.ssh' is a link to '/home/alice' (the
+  home)"). A denial given as the place itself, with no link on the way, keeps the old rule (deny wins; a denied grant is
+  dropped with a note). A link onto a path inside a grant is still denied at its target. The invariants refuse a
+  request whose `deniedPaths` holds `/`, the home, the app root or a grant, and every path the request carries is
+  absolute and normal (no `.`, `..` or `//`). Each path
   rewritten or left out is named in the launcher's log with the reason, and the invariants accept an implicit denial
   only in its listed form. A link mended later is denied as given from the next launch on. Windows is unchanged.
   `LinuxResolverMasks.Present` still leaves out a missing or dangling resolver path on its own.
