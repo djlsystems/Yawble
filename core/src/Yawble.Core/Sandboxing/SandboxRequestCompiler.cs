@@ -44,6 +44,13 @@ public sealed record RunSpec
     /// </summary>
     public bool AllowLocalhost { get; init; }
 
+    /// <summary>
+    /// Linux and macOS: an lstat-like look at the host the deny list is walked with before it goes into the request
+    /// (<see cref="DeniedLinks"/>: a dangling link becomes its would-be target, a loop is left out). The launcher gives
+    /// the host's (<see cref="Yawble.Core.Launch.LaunchHost.Lstat"/>, the real disk when unset); null: the list goes as compiled. Ignored on Windows.
+    /// </summary>
+    public Func<string, PathEntry>? DeniedLstat { get; init; }
+
     /// <summary>macOS: this run's own short temp folder (<see cref="RunTempFolder"/>); null elsewhere.</summary>
     public string? RunTemp => Layout.Os == TargetOs.MacOS && Layout.UserTempDir is { } t ? RunTempFolder.PathFor(t, RunId) : null;
 }
@@ -61,6 +68,9 @@ public sealed record CompiledRun(
 {
     /// <summary>The exact argv the request's command line was joined from (unredacted: record it through RunArgv.ForRecord).</summary>
     public IReadOnlyList<string> Argv { get; init; } = [];
+
+    /// <summary>Linux and macOS: each denied path the request carries in another form or leaves out (<see cref="DeniedLinks"/>), for the launcher's log.</summary>
+    public IReadOnlyList<DeniedPathChange> DeniedChanges { get; init; } = [];
 
     /// <summary>The exact JSON submitted to the sandbox.</summary>
     public string RequestJson => Request.ToJsonString(SandboxJson.Compact);
@@ -159,6 +169,12 @@ public static partial class SandboxRequestCompiler
                 if (!readonlyPaths.Any(p => paths.Same(p, n)) && !readwrite.Any(p => paths.Same(p, n))) readonlyPaths.Add(n);
             }
         var denied = Ordered(l.ImplicitDenied.Concat(policy.Denied));
+        // Linux and macOS: sandbox 1.1.0 refuses a denied path that is a dangling link or a loop. A dangling link is
+        // denied as its would-be target; a loop is left out (DeniedLinks). Windows is unchanged.
+        IReadOnlyList<DeniedPathChange> deniedChanges = [];
+        if (os != TargetOs.Windows && run.DeniedLstat is { } lstat)
+            (denied, deniedChanges) = DeniedLinks.Apply(denied, lstat, paths,
+                [R(l.Home), R(l.AppDataRoot), .. readwrite, .. readonlyPaths]);
 
         var env = BaseEnvironment(run, runTemp);
         foreach (var (k, v) in AgentPresets.Environment(l, run.Credential, run.RunToken)) env[k] = v;
@@ -245,7 +261,7 @@ public static partial class SandboxRequestCompiler
                 AgentPresets.Vhosts(run.Credential)),
             AgentPresets.Seeds(l, run.Credential),
             policy)
-        { Argv = argv };
+        { Argv = argv, DeniedChanges = deniedChanges };
 
         var problems = SandboxRequestInvariants.Check(compiled, run, canonicalize);
         if (problems.Count > 0)
