@@ -35,4 +35,17 @@ public class GatewayAddressTests
         Assert.Null(GatewayAddress.FromEnvironment(Env(("HTTP_PROXY", "http://127.0.0.1:5000")), out var error));
         Assert.Contains("YAWBLE_RUN_TOKEN", error);
     }
+
+    [Fact]
+    public void TakesAProxyUrlWithTheRunTokenAsPassword_AndNeverEchoesABadOne()
+    {
+        var gateway = GatewayAddress.FromEnvironment(
+            Env(("HTTP_PROXY", "http://yawble:yawrt_secret@127.0.0.1:41234"), ("YAWBLE_RUN_TOKEN", "yawrt_secret")), out var error);
+        Assert.Null(error);
+        Assert.Equal(41234, gateway!.Proxy.Port);
+
+        Assert.Null(GatewayAddress.FromEnvironment(Env(("HTTP_PROXY", "socks5://yawble:yawrt_secret@127.0.0.1:1"), ("YAWBLE_RUN_TOKEN", "t")), out error));
+        Assert.Contains("HTTP_PROXY", error);
+        Assert.DoesNotContain("yawrt_secret", error);
+    }
 }

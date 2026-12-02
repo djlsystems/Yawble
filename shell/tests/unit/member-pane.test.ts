@@ -255,8 +255,8 @@ describe("a member's pane: Report | Activity | Terminal", () => {
     });
     const w = mount(MemberPane, { props: { card: card(), api: fakeApi().api, pollMs: 60_000 } as any, global: { stubs: { TerminalView: Probe } } });
     mounted.push(w);
-    await flushPromises();
-    expect(seen).toEqual([true]);
+    // TerminalView is a lazy component: its screen mounts once its module has loaded, which can take more than a tick.
+    await vi.waitFor(() => expect(seen).toEqual([true]), { timeout: 5000 });
   });
 
   it("Open interactive CLI opens the agent's terminal window and starts nothing here; held while the member runs", async () => {
