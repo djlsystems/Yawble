@@ -22,6 +22,11 @@ public enum CloudGroup
     Logs,
     /// <summary>An agent's Terminal / Test sessions, and a script's breakpoints and Debug runs.</summary>
     AgentTerminals,
+    /// <summary>
+    /// Work statistics (stats.workSeries: deliverables, agent time and script time per period). A read group: while it is on,
+    /// a Visitor may read them too (<see cref="CloudAllows.ReadGroups"/>), as a Visitor reads the Deliverables page.
+    /// </summary>
+    WorkStats,
 }
 
 /// <summary>
@@ -35,13 +40,23 @@ public sealed record CloudAllows(
     bool Credentials = false,
     bool Backups = false,
     bool Logs = false,
-    bool AgentTerminals = false)
+    bool AgentTerminals = false,
+    bool WorkStats = false)
 {
     public static CloudAllows None { get; } = new();
 
-    public static CloudAllows All { get; } = new(true, true, true, true, true, true, true);
+    public static CloudAllows All { get; } = new(true, true, true, true, true, true, true, true);
 
     public static IReadOnlyList<CloudGroup> Groups { get; } = Enum.GetValues<CloudGroup>();
+
+    /// <summary>
+    /// The groups that only let viewers read: while one is on, a Visitor may make its reads too (the other groups' reads
+    /// are for a full viewer only, allowed or not).
+    /// </summary>
+    public static IReadOnlyList<CloudGroup> ReadGroups { get; } = [CloudGroup.WorkStats];
+
+    /// <summary>These allows as a Visitor has them: only the read groups that are on.</summary>
+    public CloudAllows ForVisitor() => ReadGroups.Aggregate(None, (a, g) => a.With(g, Has(g)));
 
     public bool Has(CloudGroup group) => group switch
     {
@@ -52,6 +67,7 @@ public sealed record CloudAllows(
         CloudGroup.Backups => Backups,
         CloudGroup.Logs => Logs,
         CloudGroup.AgentTerminals => AgentTerminals,
+        CloudGroup.WorkStats => WorkStats,
         _ => false,
     };
 
@@ -64,6 +80,7 @@ public sealed record CloudAllows(
         CloudGroup.Backups => this with { Backups = on },
         CloudGroup.Logs => this with { Logs = on },
         CloudGroup.AgentTerminals => this with { AgentTerminals = on },
+        CloudGroup.WorkStats => this with { WorkStats = on },
         _ => this,
     };
 
@@ -77,6 +94,7 @@ public sealed record CloudAllows(
         CloudGroup.Backups => "backups",
         CloudGroup.Logs => "logs",
         CloudGroup.AgentTerminals => "agentTerminals",
+        CloudGroup.WorkStats => "workStats",
         _ => throw new ArgumentOutOfRangeException(nameof(group)),
     };
 
@@ -90,6 +108,7 @@ public sealed record CloudAllows(
         CloudGroup.Backups => "Backups and restore",
         CloudGroup.Logs => "Logs clean-up",
         CloudGroup.AgentTerminals => "Agent terminals and Debug runs",
+        CloudGroup.WorkStats => "Work statistics",
         _ => throw new ArgumentOutOfRangeException(nameof(group)),
     };
 

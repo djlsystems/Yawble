@@ -655,6 +655,28 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - The Deliverables dialog and a team tile's deliverables show each deliverable's item label as the same link, and a
     deliverable node's panel on the Monitor names its backlog item.
   - Time only: no tokens or cost.
+- **Work statistics** (the core's `stats.workSeries`, read only): the deliverables, agent time and script time of the
+  Deliverables page's filter, per period, for a chart.
+  - Asked with `{ filter, bucket, from, to, tz }`. **filter** is exactly what `deliverables.list` takes (team, text,
+    state, goal, retros), read by the same code: the series counts exactly the deliverables the list shows, without the
+    list's row cap. **bucket** is `day`, `week`, `month`, `quarter` or `year`; left out, the range picks it (a day up to
+    30 days, a week up to about six months, a month up to two years, else a quarter). **from** and **to** are a date
+    (`2026-11-01`: that day; as **to**, the whole day) or an ISO time with its offset. **tz** is an IANA zone
+    (`Europe/London`); left out, this computer's. On Windows the core finds IANA zones through a table it carries
+    (`core/src/Yawble.Core/Stats/iana-windows-zones.tsv`), since it runs without ICU.
+  - Each bucket starts at local midnight in that zone (a week on Monday, a quarter on 1 January, April, July or
+    October) and is given as a UTC instant, so computers asked with the same zone return the same starts and the cloud
+    adds them up per start. A DST day is 23 or 25 hours. Periods with nothing in them are there, as zeros.
+  - Per bucket: **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or ended
+    in; in the bucket it ended in by how it ended (closed also counts expired), before that as open. **agentMs**: its
+    agents' runs (a run across a boundary is split, one still running counts up to now; a script's member and
+    interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split and up to now; a run a
+    tell started counts with the deliverable it ran in (when the filter keeps it), any other with its team (when the
+    filter's team, or all teams, includes it).
+  - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
+  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (off until you turn it on). It is a read
+    group: while it is on, a Visitor reads the statistics too, as a Visitor reads the Deliverables page; off, every
+    viewer is told to turn it on on the computer. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's
   size and when it was last modified.
   - Every member reads and writes it as plain files.

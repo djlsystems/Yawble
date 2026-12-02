@@ -65,7 +65,7 @@ public class CloudAllowsTests
         Assert.Equal("This can only be done on the computer. Turn on 'Installs and updates' in Settings › Cloud Link on the computer to allow it here.",
             CloudAllows.Refusal(CloudGroup.Installs));
         Assert.Equal(["Host terminals and programs", "Concierge actions", "Installs and updates", "Credentials, connections and sign-ins",
-            "Backups and restore", "Logs clean-up", "Agent terminals and Debug runs"], CloudAllows.Groups.Select(CloudAllows.Label));
+            "Backups and restore", "Logs clean-up", "Agent terminals and Debug runs", "Work statistics"], CloudAllows.Groups.Select(CloudAllows.Label));
     }
 
     [Theory]
