@@ -197,7 +197,15 @@ native library.
   The production canonicaliser resolves a valid link before the walk sees it, so `PolicyMerger`, which still has each
   denial as given, refuses the same case as a policy violation ("the denied '~/.ssh' is a link to '/home/alice' (the
   home)"). A denial given as the place itself, with no link on the way, keeps the old rule (deny wins; a denied grant is
-  dropped with a note). A link onto a path inside a grant is still denied at its target. The invariants refuse a
+  dropped with a note). A link onto a path inside a grant is still denied at its target. On Linux and macOS a `..` in
+  a policy path (a denial, a grant, a team folder or a FolderAsk) is resolved where the OS resolves it: `PolicyPaths.
+  Resolve` tidies only `~`, separators, `.`, empty segments and a trailing slash (`PolicyPaths.Expand`) and hands the
+  `..` to the canonicaliser, which follows a link before the `..` after it (realpath(3)); only what it leaves (a `..`
+  after a missing name, or no canonicaliser as in the golden tests) is collapsed by text. So with `~/l -> ~/src/x`,
+  `~/l/../proj` is `~/src/proj`, never `~/proj`: a grant written so is granted at `~/src/proj`, and a denial written so
+  onto a grant, the home, the app root or `/` refuses the run (the merger compares the given form with each `..` kept;
+  a denial whose real place is its text collapsed, such as `x/..` with `x` a real folder, met no link and keeps the old
+  rule). Windows collapses `..` first, as before. The invariants refuse a
   request whose `deniedPaths` holds `/`, the home, the app root or a grant, and every path the request carries is
   absolute and normal (no `.`, `..` or `//`). Each path
   rewritten or left out is named in the launcher's log with the reason, and the invariants accept an implicit denial
