@@ -297,18 +297,11 @@ public sealed class SafeTree
         return all;
     }
 
-    /// <summary>A symlink, a junction or any other reparse point: never followed.</summary>
-    internal static bool IsLink(FileSystemInfo e)
-    {
-        try
-        {
-            return e.Attributes.HasFlag(FileAttributes.ReparsePoint) || e.LinkTarget is not null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return true;
-        }
-    }
+    /// <summary>
+    /// A symlink, a junction or any reparse point but a plain one: never followed. The core's PathLinks rule (shared source):
+    /// a cloud (OneDrive Files On-Demand), deduplicated or compressed file is plain; a reparse tag that cannot be read is a link.
+    /// </summary>
+    internal static bool IsLink(FileSystemInfo e) => Yawble.Core.Ops.PathLinks.IsLink(e.FullName);
 
     internal static bool IsUnder(string path, string root)
     {

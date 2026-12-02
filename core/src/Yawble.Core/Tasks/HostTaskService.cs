@@ -773,15 +773,17 @@ public sealed class HostTaskService
         return f.StartsWith(r, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 
-    /// <summary>True when any folder or file from <paramref name="root"/> (exclusive) down to <paramref name="full"/> is a link or junction.</summary>
-    private static bool PathHasLink(string root, string full)
+    /// <summary>
+    /// True when any folder or file from <paramref name="root"/> (exclusive) down to <paramref name="full"/> is a link or junction
+    /// (PathLinks' rule: a cloud, deduplicated or compressed file is plain, a reparse tag that cannot be read is a link).
+    /// </summary>
+    internal static bool PathHasLink(string root, string full)
     {
         var rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         for (var p = Path.GetFullPath(full).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
              p.Length > rootFull.Length && p.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase); p = Path.GetDirectoryName(p) ?? "")
         {
-            FileSystemInfo info = Directory.Exists(p) ? new DirectoryInfo(p) : new FileInfo(p);
-            if (info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null)) return true;
+            if (Ops.PathLinks.IsLink(p)) return true;
         }
         return false;
     }

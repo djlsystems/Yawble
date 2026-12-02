@@ -450,7 +450,7 @@ public sealed record CloneHead(string? Branch, string? Detached)
         try
         {
             var info = new FileInfo(System.IO.Path.Combine(gitDir, "HEAD"));
-            if (!info.Exists || info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.Length > MaxBytes) return null;
+            if (!info.Exists || Ops.PathLinks.IsLink(info.FullName) || info.Length > MaxBytes) return null;
             var buffer = new byte[MaxBytes + 1];
             int n;
             using (var stream = new FileStream(info.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
