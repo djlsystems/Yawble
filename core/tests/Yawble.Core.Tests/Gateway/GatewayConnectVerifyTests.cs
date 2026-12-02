@@ -356,11 +356,10 @@ public sealed class GatewayConnectVerifyTests
     }
 
     /// <summary>
-    /// Still open: HttpWire.ReadBodyAsync parses the size with Convert.ToInt64(…, 16) and a bad one throws
-    /// FormatException / ArgumentOutOfRangeException / OverflowException, which ServeAsync does not catch: the client gets
-    /// no answer at all and nothing is logged. Expected: 400 Bad Request, as a bad Content-Length gets.
+    /// A chunk size that is not hex, empty, or out of range (negative as a long, or past it) is answered 400 Bad Request
+    /// and logged as a bad request, as a bad Content-Length is.
     /// </summary>
-    [Theory(Skip = "Known gap: a bad chunk size gets no 400; HttpWire.ReadBodyAsync throws past ServeAsync. Un-skip when fixed.")]
+    [Theory]
     [MemberData(nameof(BadChunkSizes))]
     public async Task ABadChunkSize_IsAnswered400_AndLoggedAsABadRequest(string why, string size)
     {
@@ -375,5 +374,50 @@ public sealed class GatewayConnectVerifyTests
         }
         Assert.True(reply.StartsWith("HTTP/1.1 400"), $"chunk size {why}: got '{reply}'");
         Assert.Contains(f.Log.Read(12), e => e.Kind == GatewayEventKinds.BadRequest && e.Status == 400);
+    }
+
+    // ---- The chunk size parse: bypass inputs ----
+
+    /// <summary>
+    /// (why, chunked body as sent after the head, expected status, expected log kind). A body that parses reaches the bus
+    /// with no run token, so it is answered 401 and logged Unauthorized; a size the parser refuses is 400; a size past
+    /// MaxRequestBody (64 MiB by default) is 413 before any buffer is made for it, including when the first chunk already
+    /// counts against the cap (where the old body.Length + size overflowed).
+    /// </summary>
+    public static TheoryData<string, string, int, string> ChunkSizeBypasses() => new()
+    {
+        { "a plus sign", "+10\r\n", 400, GatewayEventKinds.BadRequest },
+        { "a minus sign", "-1\r\n", 400, GatewayEventKinds.BadRequest },
+        { "a 0x prefix", "0x10\r\n", 400, GatewayEventKinds.BadRequest },
+        { "a space inside", "1 0\r\n", 400, GatewayEventKinds.BadRequest },
+        { "the smallest negative long", "8000000000000000\r\n", 400, GatewayEventKinds.BadRequest },
+        { "spaces round a valid size", " a \r\n0123456789\r\n0\r\n\r\n", 401, GatewayEventKinds.Unauthorized },
+        { "a chunk extension", "a;x=y\r\n0123456789\r\n0;x=y\r\n\r\n", 401, GatewayEventKinds.Unauthorized },
+        { "upper-case hex", "A\r\n0123456789\r\n0\r\n\r\n", 401, GatewayEventKinds.Unauthorized },
+        { "the largest long", "7fffffffffffffff\r\n", 413, GatewayEventKinds.BadRequest },
+        { "the cap plus one", "4000001\r\n", 413, GatewayEventKinds.BadRequest },
+        { "a huge second chunk after a first one", "a\r\n0123456789\r\n7ffffffffffffffa\r\n", 413, GatewayEventKinds.BadRequest },
+        { "a second chunk one past the cap", "a\r\n0123456789\r\n3fffff7\r\n", 413, GatewayEventKinds.BadRequest },
+    };
+
+    [Theory]
+    [MemberData(nameof(ChunkSizeBypasses))]
+    public async Task AChunkSizeBypass_IsAnswered_Logged_AndGivesItsSlotBack(string why, string chunked, int status, string kind)
+    {
+        await using var f = await FixtureAsync();
+        using var host = Host(f, perRun: 1);
+        await using var gateway = Run(host, 13);
+        string reply;
+        await using (var s = await ProxyClient.ConnectAsync(gateway.Port))
+        {
+            await s.WriteAsync(Encoding.ASCII.GetBytes(
+                "POST http://bus.yawble.internal/mcp HTTP/1.1\r\nHost: bus.yawble.internal\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n" + chunked), Ct);
+            reply = await ReadToCloseAsync(s, TimeSpan.FromSeconds(10));
+        }
+        Assert.True(reply.StartsWith($"HTTP/1.1 {status}"), $"chunked body with {why}: got '{reply}'");
+        Assert.Contains(f.Log.Read(13), e => e.Kind == kind && e.Status == status);
+        await WaitForAsync(() => gateway.OpenConnections == 0 && host.Connections.Open == 0, $"the slot back after {why}");
+        var (again, _, c) = await ProxyClient.RawAsync(gateway, "GET http://bus.yawble.internal/mcp HTTP/1.1\r\nHost: bus.yawble.internal\r\n\r\n");
+        using (c) Assert.StartsWith("HTTP/1.1 401", again);
     }
 }
