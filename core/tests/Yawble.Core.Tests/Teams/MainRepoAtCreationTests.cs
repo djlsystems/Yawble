@@ -255,12 +255,13 @@ public sealed class MainRepoAtCreationTests : IAsyncLifetime
 
     /// <summary>
     /// teams.create refuses a picked folder that is neither a repository nor empty (NewTeamReposTests) and makes an empty
-    /// one a repository, so an empty main folder's row is recorded at creation. backlog.dispatchNew (and the Concierge's
-    /// backlog_dispatch with new_team) hands its folder to the bus unchecked: a folder that is not a repository still
-    /// makes the team, gets no row, and the first run says why.
+    /// one a repository, so an empty main folder's row is recorded at creation; backlog.dispatchNew (and the Concierge's
+    /// backlog_dispatch with new_team) checks its folder the same way (DispatchNewRepoTests). The bus itself
+    /// (BusEngine.CreateTeamAsync) does not check: a team it is given a folder that is not a repository for is still made,
+    /// gets no row, and its first run says why.
     /// </summary>
     [Fact]
-    public async Task AnEmptyPickedFolderGetsItsRow_AFolderThatIsNotARepositoryStillMakesTheTeam_AndTheFirstRunSaysWhy()
+    public async Task AnEmptyPickedFolderGetsItsRow_ATeamTheBusMakesOnAFolderThatIsNotARepository_HearsWhyAtItsFirstRun()
     {
         var empty = Directory.CreateDirectory(Path.Combine(_root, "empty")).FullName;
         var withRow = await CreateTeamAsync("web", repoPath: empty);

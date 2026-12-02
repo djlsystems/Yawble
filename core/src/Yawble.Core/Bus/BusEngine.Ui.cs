@@ -234,6 +234,10 @@ public sealed partial class BusEngine
     public Task<long?> ActiveRunOfAsync(long memberId, CancellationToken ct = default) =>
         WithGate(() => _active.Values.FirstOrDefault(a => a.Context.Member.Id == memberId)?.Context.RunId, ct);
 
+    /// <summary>Whether a member ("team/name", as a message's source) has a run going in this process now.</summary>
+    public Task<bool> IsRunningAsync(string qualified, CancellationToken ct = default) =>
+        WithGate(() => _active.Values.Any(a => string.Equals(a.Context.Member.Qualified, qualified, StringComparison.OrdinalIgnoreCase)), ct);
+
     /// <summary>
     /// Stop: <see cref="StopMemberAsync(long, CancellationToken)"/>. Cancels the member's active
     /// run (recorded failed, class "stopped") or its interactive session, or withdraws a session still waiting for a

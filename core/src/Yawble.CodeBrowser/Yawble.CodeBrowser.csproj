@@ -4,8 +4,15 @@
   <PropertyGroup>
     <RootNamespace>Yawble.CodeBrowser</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- PathLinks reads a reparse tag through FindFirstFileW (a pointer to its WIN32_FIND_DATA). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Yawble.CodeBrowser.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The core's link rule, compiled in as shared source (an internal copy in this assembly, with its own test seams):
+         a cloud, deduplicated or compressed file is plain; any other reparse point, or an unreadable tag, is a link. -->
+    <Compile Include="../Yawble.Core/Ops/PathLinks.cs" Link="Shared/PathLinks.cs" />
   </ItemGroup>
 </Project>

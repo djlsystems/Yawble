@@ -120,8 +120,9 @@ public sealed record RunLayout
     /// <summary>
     /// What a run may read of the host tools, read-only, when it is not exactly <see cref="HostToolFolders"/>: macOS grants
     /// a Homebrew Node.js's keg (and its libraries' kegs) with only its bin folder on PATH, and a nodejs.org Node.js as the
-    /// single file /usr/local/bin/node and /usr/local/lib/node_modules (<see cref="Launch.HostTools.DetectMacTools"/>).
-    /// Null: <see cref="HostToolFolders"/> is the grant list too. Set by the launcher.
+    /// single file /usr/local/bin/node and /usr/local/lib/node_modules (<see cref="Launch.HostTools.DetectMacTools"/>);
+    /// Linux grants a per-user Node.js's prefix (~/.local/node, an nvm version folder) with only its bin folder on PATH
+    /// (<see cref="Launch.HostTools.DetectLinuxTools"/>). Null: <see cref="HostToolFolders"/> is the grant list too. Set by the launcher.
     /// </summary>
     public IReadOnlyList<string>? HostToolGrants { get; init; }
 

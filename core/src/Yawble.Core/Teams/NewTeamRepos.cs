@@ -143,6 +143,19 @@ public static class NewTeamRepos
         return Refused($"{full} is not a git repository: choose a repository's folder, or an empty one");
     }
 
+    /// <summary>
+    /// Makes a repository in a picked folder whose check found it empty (teams.create, backlog.dispatchNew); does nothing
+    /// for any other folder. The .git it makes is listed in <paramref name="inited"/> first, so a team that is then not
+    /// made removes it again with <see cref="TeamRepos.RemoveMade"/> (the folder was empty, so the .git is the app's).
+    /// </summary>
+    public static async Task InitIfEmptyAsync(string team, string path, NewTeamRepoCheck check, TeamRepos repos, List<string> inited, CancellationToken ct)
+    {
+        if (!check.Empty) return;
+        var full = System.IO.Path.GetFullPath(path);
+        inited.Add(System.IO.Path.Combine(full, ".git"));
+        await repos.InitEmptyFolderAsync(team, full, ct);
+    }
+
     /// <summary>The checks as teams.checkRepos answers them: {results: [{ok, reason?}]}.</summary>
     public static JsonObject Json(IReadOnlyList<NewTeamRepoCheck> checks) => new()
     {

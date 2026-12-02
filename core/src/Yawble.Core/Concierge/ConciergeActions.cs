@@ -770,7 +770,7 @@ public sealed class ConciergeActions(
             ("item", "string", "The item.", true), ("team", "string", "The team to dispatch to.", false),
             ("again", "boolean", "true to dispatch again though it is in flight (only on purpose).", false),
             ("new_team", "string", "Instead: make a team with this name and dispatch there.", false), ("manager_cli", "string", "new_team: the Manager's CLI (default: the saved default Manager, Settings > Teams).", false),
-            ("repo_path", "string", "new_team: repository folder.", false), ("repo_url", "string", "new_team: repository address to clone.", false)),
+            ("repo_path", "string", "new_team: repository folder (a git repository, or an empty folder the app makes one in).", false), ("repo_url", "string", "new_team: repository address to clone.", false)),
         Tool("backlog_archive", "Archive a backlog item (reversible with backlog_restore).", ("item", "string", "The item.", true)),
         Tool("backlog_restore", "Bring an archived backlog item back.", ("item", "string", "The item.", true)),
         Tool("board_move", "Move a board card to a lane (todo, in-progress, blocked, done); the team's Manager is told.",

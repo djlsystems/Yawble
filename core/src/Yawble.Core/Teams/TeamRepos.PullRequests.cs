@@ -14,12 +14,32 @@ namespace Yawble.Core.Teams;
 /// </summary>
 /// <param name="Repo">"main" (the team's main repository) or the name of one of its other writable repositories.</param>
 /// <param name="Url">The pull request's web address, or what the CLI answered when it gave none; null for <see cref="None"/>.</param>
-public sealed record DeliverablePullRequest(long Deliverable, string Repo, string Head, string Base, string State, string? Url, string? Reason, DateTimeOffset At)
+/// <param name="Push">What became of the team branch's push to this repository's origin, as the app found it right after
+/// the run's publish: <see cref="Pushed"/>, <see cref="NoOrigin"/>, <see cref="PushOff"/>, <see cref="PushFailed"/> or
+/// <see cref="NotPushed"/>. Carried in the run end's payload (run.pullRequests), not stored: null for a row read back
+/// (<see cref="TeamRepos.PullRequestsOf"/>) or when it could not be read.</param>
+public sealed record DeliverablePullRequest(long Deliverable, string Repo, string Head, string Base, string State, string? Url, string? Reason, DateTimeOffset At,
+    string? Push = null)
 {
     public const string Opened = "opened";
     public const string Existing = "existing";
     public const string None = "none";
     public const string Direct = "direct";
+
+    /// <summary>Origin has the team branch at the team's tip.</summary>
+    public const string Pushed = "pushed";
+
+    /// <summary>The repository has no origin: nothing is pushed.</summary>
+    public const string NoOrigin = "noOrigin";
+
+    /// <summary>The person turned pushing to origin off for this team.</summary>
+    public const string PushOff = "off";
+
+    /// <summary>The run's publish failed or was refused, and origin does not have the team's tip.</summary>
+    public const string PushFailed = "failed";
+
+    /// <summary>Origin does not have the team's tip, and the publish did not fail (nothing of the team's to push).</summary>
+    public const string NotPushed = "notPushed";
 }
 
 public sealed partial class TeamRepos
@@ -68,7 +88,8 @@ public sealed partial class TeamRepos
             var (state, url, reason) = NoPullRequests(member.TeamId, name)
                 ? await DirectOfRepoAsync(member.TeamId, name, path, head, baseBranch, ct)
                 : await PullRequestOfRepoAsync(member.TeamId, name, path, head, baseBranch, title, body, push, ct);
-            var row = new DeliverablePullRequest(deliverable, name, head, baseBranch, state, url, reason, _clock.GetUtcNow());
+            var row = new DeliverablePullRequest(deliverable, name, head, baseBranch, state, url, reason, _clock.GetUtcNow(),
+                await PushOfRepoAsync(member.TeamId, path, head, push, ct));
             Exec("INSERT OR REPLACE INTO deliverable_pull_requests (deliverable, team_id, repo, head, base, state, url, reason, at) " +
                  "VALUES ($d, $t, $r, $h, $b, $s, $u, $why, $at);",
                 ("$d", deliverable), ("$t", member.TeamId), ("$r", name), ("$h", head), ("$b", baseBranch), ("$s", state), ("$u", url), ("$why", reason),
@@ -77,6 +98,27 @@ public sealed partial class TeamRepos
             _log?.Invoke($"team {member.Team}: deliverable {deliverable}: {name}: pull request {state}{(url is null ? "" : " " + url)}{(reason is null ? "" : ": " + reason)}");
         }
         return results;
+    }
+
+    /// <summary>
+    /// What became of the team branch's push to this repository's origin, read from git right after the run's publish:
+    /// no origin, pushing off, origin at the team's tip (pushed), or not there (the publish failed or was refused, or it
+    /// had nothing to push). Null when git could not be read. Never guessed from a reason's words.
+    /// </summary>
+    private async Task<string?> PushOfRepoAsync(long teamId, string path, string head, TeamPublishReport? push, CancellationToken ct)
+    {
+        try
+        {
+            if (await OriginOfAsync(path, ct) is null) return DeliverablePullRequest.NoOrigin;
+            if (!PushesToOrigin(teamId)) return DeliverablePullRequest.PushOff;
+            if (await RevAsync(path, "refs/heads/" + head, ct) is { } tip && await RevAsync(path, "refs/remotes/origin/" + head, ct) == tip)
+                return DeliverablePullRequest.Pushed;
+            return push is { Result: TeamPublishResult.PushFailed or TeamPublishResult.Rejected } ? DeliverablePullRequest.PushFailed : DeliverablePullRequest.NotPushed;
+        }
+        catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>A repository set to never: no provider is asked; the row says where the work landed. Never throws for git.</summary>

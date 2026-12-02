@@ -57,13 +57,15 @@ public static class HostTools
     /// (Git for Windows: ...\Git\cmd, which runs without MSYS2; its sh-based parts cannot start in a ProcessContainer,
     /// microsoft/mxc#1061), the .NET SDK, Node.js and Python, as the person installed them. Never a folder inside the app's own
     /// root, never the person's home itself, and never WindowsApps (its python.exe is a Store alias, not Python).
-    /// macOS: see <see cref="DetectMac"/>. Linux: none (the tools are in the system folders every sandbox reads).
+    /// macOS: see <see cref="DetectMac"/>. Linux: a per-user Node.js's real bin folder when no system one is 22 or later
+    /// (<see cref="DetectLinuxTools"/>); the other tools are in the system folders every sandbox reads.
     /// </summary>
     public static IReadOnlyList<string> Detect(string appDataRoot, string? pathVariable = null, string? home = null)
     {
         if (OperatingSystem.IsMacOS())
             return DetectMac(appDataRoot, MacCandidateFolders(pathVariable), home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 File.Exists, RealPath);
+        if (OperatingSystem.IsLinux()) return DetectLinux(appDataRoot, pathVariable, home).PathFolders;
         if (!OperatingSystem.IsWindows()) return [];
         var root = Path.GetFullPath(appDataRoot).TrimEnd('\\') + "\\";
         var profile = (home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)).TrimEnd('\\');
@@ -219,15 +221,171 @@ public static class HostTools
 
     /// <summary>
     /// The host tools a run gets: <see cref="HostToolSet.PathFolders"/> on its PATH, <see cref="HostToolSet.ReadOnly"/>
-    /// granted read-only. macOS: <see cref="DetectMacTools"/>; elsewhere the two are the same (<see cref="Detect"/>).
+    /// granted read-only. macOS: <see cref="DetectMacTools"/>; Linux: <see cref="DetectLinuxTools"/>; Windows: the two are
+    /// the same (<see cref="Detect"/>).
     /// </summary>
     public static HostToolSet DetectSet(string appDataRoot)
     {
         if (OperatingSystem.IsMacOS())
             return DetectMacTools(appDataRoot, MacCandidateFolders(null), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 File.Exists, RealPath);
+        if (OperatingSystem.IsLinux()) return DetectLinux(appDataRoot, null, null);
         var folders = Detect(appDataRoot);
         return new HostToolSet(folders, folders);
+    }
+
+    private static HostToolSet DetectLinux(string appDataRoot, string? pathVariable, string? home)
+    {
+        home ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var folders = LinuxNodeFolders(home, pathVariable ?? Environment.GetEnvironmentVariable("PATH"),
+            Environment.GetEnvironmentVariable("FNM_DIR"), ChildFolders);
+        return DetectLinuxTools(appDataRoot, folders, home, File.Exists, RealPath, Scripts.NodeProgram.VersionOf);
+    }
+
+    /// <summary>
+    /// Linux: where a script's Node.js is looked for, in order. <see cref="LinuxRunPath"/> first (a system Node.js there
+    /// is preferred and needs no grant), then the core's PATH (<paramref name="pathVariable"/>), then the per-user installs
+    /// in <paramref name="home"/>: ~/.local/bin, ~/.local/node/bin, nvm's ~/.nvm/versions/node/*/bin, Volta's ~/.volta/bin
+    /// (links to its shim, skipped) and ~/.volta/tools/image/node/*/bin, and fnm's &lt;fnm dir&gt;/node-versions/*/installation/bin
+    /// for <paramref name="fnmDir"/> ($FNM_DIR), ~/.local/share/fnm and ~/.fnm; each version folder newest first.
+    /// </summary>
+    /// <param name="children">The names of a folder's subfolders (none when it is not there).</param>
+    public static IReadOnlyList<string> LinuxNodeFolders(string home, string? pathVariable, string? fnmDir,
+        Func<string, IReadOnlyList<string>> children)
+    {
+        var list = new List<string>(LinuxRunPath);
+        list.AddRange((pathVariable ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries));
+        var h = home.Trim().TrimEnd('/');
+        if (h.StartsWith('/'))
+        {
+            IEnumerable<string> Versions(string folder, string below) =>
+                Newest(children(folder)).Select(v => folder + "/" + v + below);
+            list.Add(h + "/.local/bin");
+            list.Add(h + "/.local/node/bin");
+            list.AddRange(Versions(h + "/.nvm/versions/node", "/bin"));
+            list.Add(h + "/.volta/bin");
+            list.AddRange(Versions(h + "/.volta/tools/image/node", "/bin"));
+            var fnm = new List<string>();
+            if (fnmDir?.Trim() is { Length: > 1 } f && f.StartsWith('/')) fnm.Add(f.TrimEnd('/'));
+            fnm.Add(h + "/.local/share/fnm");
+            fnm.Add(h + "/.fnm");
+            foreach (var root in fnm.Distinct(StringComparer.Ordinal))
+                list.AddRange(Versions(root + "/node-versions", "/installation/bin"));
+        }
+        return list.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d)
+            .Where(d => d.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>Version folder names ("v22.11.0", "22.11.0") newest first; names that are no version after them, by name.</summary>
+    private static IEnumerable<string> Newest(IEnumerable<string> names) => names
+        .Where(n => n.Length > 0 && n is not "." and not ".." && !n.Contains('/'))
+        .Select(n => (Name: n, Version: Scripts.NodeProgram.Parse(n)))
+        .OrderBy(n => n.Version is null)
+        .ThenByDescending(n => n.Version)
+        .ThenBy(n => n.Name, StringComparer.Ordinal)
+        .Select(n => n.Name);
+
+    /// <summary>The names of a folder's subfolders; none when it is not there or cannot be read.</summary>
+    public static IReadOnlyList<string> ChildFolders(string folder)
+    {
+        try
+        {
+            return Directory.Exists(folder) ? Directory.GetDirectories(folder).Select(Path.GetFileName).OfType<string>().ToList() : [];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// <summary>
+    /// Linux: the Node.js a script runs on. The first node in <paramref name="folders"/> (<see cref="LinuxNodeFolders"/>)
+    /// that is node itself after links (a link to a shim, Volta's or snap's, is skipped; a system one may really be nodejs or
+    /// node-22, see <see cref="IsNodeName"/>) and reports 22 or later; when none does, the first one found at all, so the
+    /// launch says which old version it is (<see cref="Scripts.NodeProgram.TooOldMessage"/>).
+    /// <list type="bullet">
+    /// <item>Really in a system folder (<see cref="LinuxRunPath"/>, after links): nothing, as every run's PATH has it and
+    /// every sandbox reads it. A link in a system folder that goes into the home is not system: it is granted as below.</item>
+    /// <item>Elsewhere, real program &lt;prefix&gt;/bin/node: &lt;prefix&gt; read-only (~/.local/node,
+    /// ~/.nvm/versions/node/v22.11.0, an fnm installation folder), and its real bin folder on PATH.</item>
+    /// <item>When &lt;prefix&gt; is a folder that holds more than this Node.js (~/.local, /opt, /usr/local, an nvm, Volta or fnm
+    /// folder of versions): only the program file and &lt;prefix&gt;/lib/node_modules when it is there.</item>
+    /// </list>
+    /// Never a grant of the home or anything holding it, the root, or anything inside or holding the app's own root.
+    /// </summary>
+    /// <param name="version">What <c>node --version</c> says (null: not a node that runs).</param>
+    /// <param name="folderExists">Whether a folder is there (Directory.Exists when null).</param>
+    public static HostToolSet DetectLinuxTools(string appDataRoot, IEnumerable<string> folders, string home,
+        Func<string, bool> exists, Func<string, string?> realPath, Func<string, Version?> version, Func<string, bool>? folderExists = null)
+    {
+        folderExists ??= Directory.Exists;
+        var root = appDataRoot.TrimEnd('/') + "/";
+        var profile = home.TrimEnd('/');
+        bool Safe(string grant)
+        {
+            if (grant.Length == 0 || grant == "/" || !grant.StartsWith('/')) return false;
+            var g = grant.TrimEnd('/') + "/";
+            if (g == profile + "/" || (profile + "/").StartsWith(g, StringComparison.Ordinal)) return false; // the home or above it
+            if (g.StartsWith(root, StringComparison.Ordinal) || root.StartsWith(g, StringComparison.Ordinal)) return false; // the app's root
+            return true;
+        }
+        // Folders that hold more than one Node.js or other programs: never granted whole.
+        var shared = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "/usr", "/usr/local", "/opt", "/home", "/root", "/snap", "/var", "/etc", "/tmp", "/nix", "/srv", "/mnt", "/media",
+            profile + "/.local", profile + "/.local/share", profile + "/.local/share/fnm", profile + "/.local/share/fnm/node-versions",
+            profile + "/.nvm", profile + "/.nvm/versions", profile + "/.nvm/versions/node",
+            profile + "/.volta", profile + "/.volta/tools", profile + "/.volta/tools/image", profile + "/.volta/tools/image/node",
+            profile + "/.fnm", profile + "/.fnm/node-versions", profile + "/.config", profile + "/.cache",
+        };
+        bool IsShared(string prefix) => shared.Contains(prefix) || prefix.EndsWith("/node-versions", StringComparison.Ordinal);
+        var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal);
+        HostToolSet? first = null;
+        foreach (var dir in dirs)
+        {
+            var program = dir + "/node";
+            if (!exists(program)) continue;
+            var real = (realPath(program) ?? program).Replace('\\', '/');
+            if (Parent(real) is not { } folder) continue;
+            var name = real[(folder.Length + 1)..];
+            // Only where the program really is counts: a system folder's link into the home is granted like any home node.
+            var system = LinuxRunPath.Contains(folder, StringComparer.Ordinal);
+            HostToolSet set;
+            if (system)
+            {
+                if (!IsNodeName(name)) continue; // a shim (snap), not node itself
+                // nodejs or node-22 is run as node only through a link called node in a system folder.
+                if (name != "node" && !LinuxRunPath.Contains(dir, StringComparer.Ordinal)) continue;
+                set = new HostToolSet([], []);
+            }
+            else
+            {
+                // Its real bin folder goes on PATH, so the program there must be called node; anything else (volta-shim) is skipped.
+                if (name != "node") continue;
+                if (!folder.EndsWith("/bin", StringComparison.Ordinal) || folder.Length <= 4) continue;
+                var prefix = folder[..^4];
+                List<string> grants;
+                if (!IsShared(prefix) && Safe(prefix)) grants = [prefix];
+                else
+                {
+                    var modules = prefix + "/lib/node_modules";
+                    grants = folderExists(modules) ? [real, modules] : [real];
+                }
+                if (!grants.All(Safe) || !Safe(folder)) continue;
+                set = new HostToolSet([folder], grants);
+            }
+            if (version(real) is not { } v) continue;
+            if (v >= Scripts.NodeProgram.Minimum) return set;
+            first ??= set;
+        }
+        return first ?? new HostToolSet([], []);
+    }
+
+    /// <summary>A system Node.js's real file name: node, nodejs (Debian alternatives), or node, an optional '-' and digits (node-22, node22).</summary>
+    private static bool IsNodeName(string name)
+    {
+        if (name is "node" or "nodejs") return true;
+        if (!name.StartsWith("node", StringComparison.Ordinal)) return false;
+        var rest = name[4..];
+        if (rest.StartsWith('-')) rest = rest[1..];
+        return rest.Length > 0 && rest.All(char.IsAsciiDigit);
     }
 
     /// <summary>macOS: the core's PATH (or <paramref name="pathVariable"/>), /etc/paths, /etc/paths.d/*, then <see cref="MacKnownFolders"/>.</summary>
