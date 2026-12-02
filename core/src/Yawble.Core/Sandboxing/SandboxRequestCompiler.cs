@@ -170,11 +170,15 @@ public static partial class SandboxRequestCompiler
             }
         var denied = Ordered(l.ImplicitDenied.Concat(policy.Denied));
         // Linux and macOS: sandbox 1.1.0 refuses a denied path that is a dangling link or a loop. A dangling link is
-        // denied as its would-be target; a loop is left out (DeniedLinks). Windows is unchanged.
+        // denied as its would-be target; a loop is left out (DeniedLinks). A denied path a link turns into /, the home, the
+        // app root or a grant refuses the run (DeniedPathRefusedException). Windows is unchanged.
         IReadOnlyList<DeniedPathChange> deniedChanges = [];
         if (os != TargetOs.Windows && run.DeniedLstat is { } lstat)
             (denied, deniedChanges) = DeniedLinks.Apply(denied, lstat, paths,
-                [R(l.Home), R(l.AppDataRoot), .. readwrite, .. readonlyPaths]);
+            [
+                (R(l.Home), "the home"), (R(l.AppDataRoot), "the app root"),
+                .. readwrite.Select(g => (g, "a read/write grant")), .. readonlyPaths.Select(g => (g, "a read-only grant")),
+            ]);
 
         var env = BaseEnvironment(run, runTemp);
         foreach (var (k, v) in AgentPresets.Environment(l, run.Credential, run.RunToken)) env[k] = v;
