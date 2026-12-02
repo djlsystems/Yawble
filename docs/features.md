@@ -283,12 +283,24 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     listing all of them.
   Only the host or the domain allow you chose is added, only after your click, through the same checks as a policy
   change; it applies from the member's next run. A later refusal of a host the domain allow covers is not asked about:
-  the agent is told the host is allowed from its next run. After an allow the team's Manager is told "<host> is now allowed for <member>; retry what was
-  blocked"; allows within 5 s of each other reach it as one message listing every host ("crl3.digicert.com and
-  ocsp.digicert.com are now allowed for Priya; ..."), so it runs once. A domain allow is one message too, naming the
-  pattern and every member whose requests it closed ("*.digicert.com is now allowed for Priya and Bo; ..."). A member whose own override narrows the host list also gets the host in its loosen block for an everywhere
-  answer; a team's list is added after the override, so it reaches that member as it is. The Manager is told only once
-  the member's effective hosts include it. If the policy store refuses the change, the item stays and shows why: in a
+  the agent is told the host is allowed from its next run.
+  - **Retry in place:** after an allow, each member whose request it closed is told "<host> is now allowed for
+    <member>; retry what was blocked" itself, inside the work it already has open: its card not in Done in the
+    request's deliverable, a run going, or its newest card not in Done, in a deliverable not ended. No new deliverable
+    is started for it. Only when nothing of that member is open is the team's Manager told: in the request's
+    deliverable while it is open, else in one new deliverable that retries the blocked card ("This retries card N.").
+    A member removed from the team since it asked is told nothing.
+  - **30 s batching:** allows reaching one receiver (a member, or the Manager when nothing is open) within 30 seconds
+    of each other are one message listing every host ("crl3.digicert.com and ocsp.digicert.com are now allowed for
+    Priya; ..."), so it runs once. Who receives it is looked up again when the 30 seconds end. A domain allow is one
+    message too, naming the pattern and every member whose requests it closed ("*.digicert.com is now allowed for
+    Priya and Bo; ...").
+  - **Retry chip:** a deliverable started to retry a card makes no card of its own. The original card gets a "retry"
+    line in its trail and, on the board, a small chip "Retried in deliverable N" ("Retried in deliverables N and M"
+    for more than one).
+  A member whose own override narrows the host list also gets the host in its loosen block for an everywhere
+  answer; a team's list is added after the override, so it reaches that member as it is. The allow notice is sent only
+  once the member's effective hosts include it. If the policy store refuses the change, the item stays and shows why: in a
   remote view, a call the Cloud Link refuses says to answer it in the window, and any other failure shows its own
   error. **Allow for this team** is one write, checked against every member's run first, so a refusal changes nothing.
   - **The team's allow list** (see Sandbox and policy): a member's policy shows each team host as
@@ -310,6 +322,12 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     Names are compared after IDN and case normalisation, by label boundary; user info, a trailing dot, a Host header
     naming another host, another port, CONNECT and other methods are handled as for any host. Each forward is a
     counted `cert-check` row in the gateway log, never a refusal. The list is read with `network.certCheckHosts`.
+    A certificate check is never a network ask: it adds nothing to Needs you or to the Monitor's "need you" count.
+  - **Certificate-check list in Settings:** Settings > Network shows the list read-only: each host's pattern (an exact
+    name, or `*.suffix` for any name under it), its certificate authority, and "only /pki/" where a path limit applies,
+    with plain http on port 80, GET or POST. It states the known gap: `oneocsp.microsoft.com` is not listed, so its
+    checks (outside `/pki/`) are refused like any other plain-http request. When the list cannot be read, it says so in one line instead of
+    showing an empty list.
   - **Limit:** at most five different hosts wait per member at once, counted by host even when they are one grouped
     item. A repeat of a host already waiting only counts up.
   - **Domain allows in the policy editors:** the global allowed hosts (Settings > Guardrails) and a member's Loosen…
@@ -1482,6 +1500,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Teams | **Default agents** for new teams (the Manager's name and agent, and optional members, each ticked **On new teams** or offered as a one-click add), and **Member names**: the list new members' first names come from, with **Generate** for a country |
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit |
+| Network | The built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http, read-only (see Network approvals) |
 | Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
 | Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
