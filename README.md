@@ -13,6 +13,7 @@
   <a href="https://yawble.ai">yawble.ai</a> ·
   <a href="https://yawble.ai/download">Download</a> ·
   <a href="https://yawble.ai/get-started">Get started</a> ·
+  <a href="https://cloud.yawble.ai">Cloud</a> ·
   <a href="https://www.youtube.com/@Yawble">YouTube</a> ·
   <a href="https://x.com/_Yawble">X</a>
 </p>
@@ -82,7 +83,9 @@ The app keeps its data in `%LOCALAPPDATA%\Yawble` on Windows, `~/Library/Applica
 - [Features](docs/features.md): a technical reference of what each part of the app does.
 - [Connections and integrations](docs/connections-and-integrations.md): tools for agents and how their secrets are
   kept.
-- [Cloud Link](docs/cloud-link.md): viewing the app from a browser.
+- [Cloud Link](docs/cloud-link.md): viewing the app from a browser. [Yawble Cloud](https://cloud.yawble.ai) puts every
+  computer running Yawble on one page, and it is multiplayer: the people you invite follow the work and answer
+  approvals together.
 - [Deploying Yawble in an organization](docs/deploying.md): silent install for all users, the update policy, removal.
 
 ## Build from source
