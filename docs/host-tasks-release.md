@@ -181,7 +181,7 @@ runs `scripts/release-platform.mjs` for it, started by a script instead of a per
 | Runs in | the repository, folder `.` |
 | Time limit | `5400` (npm installs, the .NET publish, the build and, on the Mac, notarization) |
 | Name | `release-mac` (or `release-linux`), set to **Always allow** |
-| What to check after it ran (Advanced) | the release page: its `-mac-arm64.dmg`, `.zip` and `SHA256SUMS-mac` (or `-linux-x64.tar.gz`, `SHA256SUMS-linux` and `.sig`) |
+| What to check after it ran (Advanced) | the release page: its `-mac-arm64.dmg`, `.zip`, `SHA256SUMS-mac` and `.sig` (or `-linux-x64.tar.gz`, `SHA256SUMS-linux` and `.sig`) |
 
 What it does: it picks the newest published release named `v<yyyy.mm.dd.N>`, stops with "nothing to do" when the
 release already has the platform's files and refuses when it has only some of them. Otherwise it builds at that tag in
@@ -204,8 +204,12 @@ The computer needs, once:
   **Always Allow**.
 - Linux: `xvfb-run` (`sudo dnf install xorg-x11-server-Xvfb`) for the smoke check, since a host task has no display;
   without it, and without a display, nothing is uploaded.
-- Linux: the Linux release key in `~/.config/yawble-release/linux-signing.pem`. The script signs `SHA256SUMS-linux` with
-  it and checks the signature against the key the app pins before it uploads anything.
+- Both: the release key (EC P-256) in `~/.config/yawble-release/release-signing.pem` (its first name,
+  `linux-signing.pem`, still works). The script signs the platform's checksum list (`SHA256SUMS-mac` or
+  `SHA256SUMS-linux`) with it into `SHA256SUMS-mac.sig` or `SHA256SUMS-linux.sig`, checks that signature against the
+  key the app pins (`ReleaseSignature.cs` at the tag), and checks the written files again just before the upload: a
+  `.sig` that does not verify, or any of the platform's files missing, uploads nothing. The app offers a Mac or Linux
+  update only with a valid `.sig`, so the same key must be on the Mac and on the Linux computer.
 
 The script `scripts/release-watcher` (import it on the Scripts page, enable it on the team) starts it: an **Every**
 trigger of 5 minutes asks GitHub's API for the releases (allow `api.github.com` for the team), and when the newest one
@@ -233,7 +237,7 @@ The host task (`release-platform.mjs`) runs outside the sandbox with the `node` 
 A try by hand: `node scripts/release-platform.mjs --platform linux --dry-run` says what it would do and changes nothing.
 `--check-setup` checks the computer itself, with no release needed and nothing built or uploaded: gh signed in, git,
 Node.js 22, npm and .NET found on the PATH a host task gets, and on macOS that notarytool signs in with notary.json and
-`codesign` uses the Developer ID key without a prompt; on Linux that the release key's signature verifies with the
-pinned key and `xvfb-run` is there. Add it as a second program on the team (`release-mac-check`, arguments
+`codesign` uses the Developer ID key without a prompt; on both that the release key's signature verifies with the
+pinned key; on Linux that `xvfb-run` is there. Add it as a second program on the team (`release-mac-check`, arguments
 `scripts/release-platform.mjs`, `--platform`, `mac`, `--check-setup`) and press **Run now** once while someone is at
 the Mac, to answer the keychain's **Always Allow** for the app.

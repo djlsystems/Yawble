@@ -32,8 +32,14 @@ public interface IInstallerCheck
     /// <summary>Null when the file may run (a valid signature by the app's publisher, or on Linux a sound tarball); otherwise why not.</summary>
     string? Problem(string file);
 
-    /// <summary>Whether it checks the publisher's signature (Windows), or only what the file holds (Linux: no signature).</summary>
+    /// <summary>Whether it checks the publisher's signature (Windows, macOS), or only what the file holds (Linux: no signature).</summary>
     bool ChecksPublisher => true;
+
+    /// <summary>
+    /// What else the shell needs to install the file just checked, added to updates.installer beside its path (macOS: the
+    /// staged bundle, the app it replaces and the helper, <see cref="MacBundleCheck"/>); null when the path is enough.
+    /// </summary>
+    JsonObject? InstallPlan() => null;
 }
 
 /// <summary>The release versions (yyyy.mm.dd.N) and how a build's version compares with them.</summary>
@@ -66,14 +72,18 @@ public static class ReleaseVersion
 /// signature by the publisher. Only then is it ready, and only the window installs it (the shell quits and runs it).
 /// On Linux (os "linux") the file is the release's tarball, listed in SHA256SUMS-linux, and it has no signature: its
 /// SHA-256 and its layout (<see cref="LinuxTarballCheck"/>) are checked, and the shell's apply-update.sh installs it over
-/// an install.sh install. Where the app cannot replace itself (canInstall false) the release's page is offered.
+/// an install.sh install. On macOS (os "mac") the file is the release's Yawble-&lt;version&gt;-mac-&lt;arch&gt;.zip, listed in
+/// SHA256SUMS-mac (signed like SHA256SUMS-linux), unpacked to a private staging folder and verified there
+/// (<see cref="MacBundleCheck"/>: codesign, Gatekeeper and the running app's Team ID) before anything changes; the shell
+/// swaps the staged bundle in with its helper. Where the app cannot replace itself (canInstall false) the release's page
+/// is offered, and installProblem (in the status) says why.
 /// With publisher keys (sumsKeys, <see cref="ReleaseSignature"/>) the checksum file itself must carry the publisher's
 /// signature, in the release's file of the same name ending in .sig, before anything is downloaded.
 /// </summary>
 public sealed class UpdateService(
     string dataDir, string connectionString, string currentVersion, IReleaseFeed feed, IInstallerCheck check,
     bool canInstall, string arch, TimeProvider? clock = null, Action<string>? log = null, Func<bool>? managed = null, string os = "win",
-    IReadOnlyList<string>? sumsKeys = null)
+    IReadOnlyList<string>? sumsKeys = null, string? installProblem = null)
 {
     private readonly IReadOnlyList<string> _sumsKeys = sumsKeys ?? [];
 
@@ -105,12 +115,20 @@ public sealed class UpdateService(
 
     private bool Linux => os == "linux";
 
-    public string InstallerName(string version) => Linux ? $"yawble-{version}-linux-{arch}.tar.gz" : $"Yawble-Setup-{version}-{arch}.exe";
+    private bool Mac => os == "mac";
 
-    /// <summary>The release's checksum file for this computer's installer: Windows and Linux each have their own.</summary>
-    public string SumsName => Linux ? "SHA256SUMS-linux" : "SHA256SUMS";
+    public string InstallerName(string version) =>
+        Linux ? $"yawble-{version}-linux-{arch}.tar.gz" : Mac ? $"Yawble-{version}-mac-{arch}.zip" : $"Yawble-Setup-{version}-{arch}.exe";
 
-    private string OldPattern => Linux ? "yawble-*-linux-*" : "Yawble-Setup-*";
+    /// <summary>The release's checksum file for this computer's installer: Windows, Linux and macOS each have their own.</summary>
+    public string SumsName => Linux ? "SHA256SUMS-linux" : Mac ? "SHA256SUMS-mac" : "SHA256SUMS";
+
+    private string OldPattern => Linux ? "yawble-*-linux-*" : Mac ? "Yawble-*-mac-*" : "Yawble-Setup-*";
+
+    /// <summary>The refusal where updates come from the release page, with why when it is known.</summary>
+    private string ReleasePageOnly => installProblem is null
+        ? $"updates are installed from the release page on this computer: {ReleasesUrl}"
+        : $"{installProblem}; updates are installed from the release page: {ReleasesUrl}";
 
     public JsonObject Status()
     {
@@ -124,6 +142,7 @@ public sealed class UpdateService(
                 ["available"] = _latest is not null && ReleaseVersion.IsNewer(_latest.Version, currentVersion),
                 ["notesUrl"] = _latest?.PageUrl ?? ReleasesUrl,
                 ["canInstall"] = canInstall,
+                ["installProblem"] = canInstall ? null : installProblem,
                 ["checksPublisher"] = check.ChecksPublisher || ChecksSumsSignature,
                 ["auto"] = Auto(),
                 ["managed"] = Managed,
@@ -178,6 +197,8 @@ public sealed class UpdateService(
             }
             if (latest is null || !ReleaseVersion.IsNewer(latest.Version, currentVersion)) { Set("upToDate"); return Status(); }
             if (Ready(latest.Version)) { Set("ready"); return Status(); }
+            // macOS: a release without this Mac's zip, SHA256SUMS-mac or its signature is not offered for install.
+            if (Mac && canInstall && MissingFiles(latest) is { } missing) { Set("error", missing); return Status(); }
             Set("available");
             if (download && canInstall) await DownloadLockedAsync(latest, ct).ConfigureAwait(false);
             return Status();
@@ -192,7 +213,7 @@ public sealed class UpdateService(
     public async Task<JsonObject> DownloadAsync(CancellationToken ct)
     {
         if (Managed) throw new InvalidOperationException(ManagedMessage);
-        if (!canInstall) throw new InvalidOperationException($"updates are installed from the release page on this computer: {ReleasesUrl}");
+        if (!canInstall) throw new InvalidOperationException(ReleasePageOnly);
         ReleaseInfo? latest;
         lock (_lock) latest = _latest;
         if (latest is null || !ReleaseVersion.IsNewer(latest.Version, currentVersion)) return await CheckAsync(download: true, ct).ConfigureAwait(false);
@@ -212,19 +233,10 @@ public sealed class UpdateService(
     private async Task DownloadLockedAsync(ReleaseInfo release, CancellationToken ct)
     {
         var name = InstallerName(release.Version);
-        var asset = release.Assets.FirstOrDefault(a => a.Name == name);
-        var sums = release.Assets.FirstOrDefault(a => a.Name == SumsName);
-        if (asset is null || sums is null)
-        {
-            Set("error", $"release {release.Version} has no {name} with a {SumsName} for this computer");
-            return;
-        }
+        if (MissingFiles(release) is { } missing) { Set("error", missing); return; }
+        var asset = release.Assets.First(a => a.Name == name);
+        var sums = release.Assets.First(a => a.Name == SumsName);
         var signature = release.Assets.FirstOrDefault(a => a.Name == SumsName + ReleaseSignature.Suffix);
-        if (ChecksSumsSignature && signature is null)
-        {
-            Set("error", $"release {release.Version} has no {SumsName + ReleaseSignature.Suffix}: its {SumsName} is not signed by the publisher");
-            return;
-        }
         if (!FromThisRepository(asset.Url) || !FromThisRepository(sums.Url) || (ChecksSumsSignature && !FromThisRepository(signature!.Url)))
         {
             Set("error", "the release's files are not on this app's GitHub Releases");
@@ -275,6 +287,17 @@ public sealed class UpdateService(
         }
     }
 
+    /// <summary>Why <paramref name="release"/> cannot be installed here for want of a file (this computer's installer, its checksum file, the signature), or null.</summary>
+    private string? MissingFiles(ReleaseInfo release)
+    {
+        var name = InstallerName(release.Version);
+        if (!release.Assets.Any(a => a.Name == name) || !release.Assets.Any(a => a.Name == SumsName))
+            return $"release {release.Version} has no {name} with a {SumsName} for this computer";
+        if (ChecksSumsSignature && !release.Assets.Any(a => a.Name == SumsName + ReleaseSignature.Suffix))
+            return $"release {release.Version} has no {SumsName + ReleaseSignature.Suffix}: its {SumsName} is not signed by the publisher";
+        return null;
+    }
+
     /// <summary>Whether the installer for <paramref name="version"/> is already downloaded and still verifies.</summary>
     private bool Ready(string version)
     {
@@ -294,10 +317,23 @@ public sealed class UpdateService(
         ReleaseInfo? latest;
         lock (_lock) latest = _latest;
         if (Managed) throw new InvalidOperationException(ManagedMessage);
-        if (!canInstall) throw new InvalidOperationException($"updates are installed from the release page on this computer: {ReleasesUrl}");
+        if (!canInstall) throw new InvalidOperationException(ReleasePageOnly);
         if (latest is null || !ReleaseVersion.IsNewer(latest.Version, currentVersion) || !Ready(latest.Version))
             throw new InvalidOperationException("no update is downloaded and verified yet");
         lock (_lock) return _installer!;
+    }
+
+    /// <summary>
+    /// updates.installer: the installer to run (<see cref="InstallerToRun"/>, verified again now) as path, and on macOS
+    /// what that check staged for the shell: staged (the verified Yawble.app), target (the running app it replaces) and
+    /// helper (the staged bundle's apply-update-mac.sh).
+    /// </summary>
+    public JsonObject Installer()
+    {
+        var result = new JsonObject { ["path"] = InstallerToRun() };
+        if (check.InstallPlan() is { } plan)
+            foreach (var (key, value) in plan.ToList()) { plan.Remove(key); result[key] = value; }
+        return result;
     }
 
     /// <summary>When automatic checks are on: a minute after start, then every <see cref="Every"/>, check and download.</summary>

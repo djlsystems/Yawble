@@ -52,6 +52,8 @@ export const CORE_METHODS = {
   'agents.versionStatus': m<Loose, AgentVersionStatus>(),
 
   'app.overview': m<None, Overview>(),
+  'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, { size: { w: number; h: number } | null }>(),
+  'app.teamTiles': m<None, { size: { w: number; h: number } | null }>(),
   'app.version': m<Loose, AppVersion>(),
 
   'backlog.add': m<Loose, any>(),

@@ -103,7 +103,7 @@
     }
   },
   "runtimeConfig": {
-    "networkProxy": "http://127.0.0.1:47001"
+    "networkProxy": "http://yawble:golden-run-token-0123456789abcdefghijklmnopqrstuv@127.0.0.1:47001"
   },
   "ui": {
     "disable": false,
