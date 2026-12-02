@@ -1,5 +1,6 @@
 using System.Text;
 using Yawble.Core.Sandboxing;
+using Yawble.Core.Tests.Ops;
 using Yawble.Core.Tests.Policy;
 using Xunit;
 
@@ -289,6 +290,64 @@ public class RunTempFolderTests
         Assert.NotNull(found);
         Assert.StartsWith("/", found);
         Assert.EndsWith("/T/", found);
+    }
+
+    // Links seen through PathLinks.SeenWithReparseTag: a symbolic link, a junction and an unreadable tag are links; a cloud
+    // placeholder or deduplicated file is plain. The old check (LinkTarget alone) let an unreadable one through.
+
+    [Fact]
+    public void AMarkerSeenAsALinkIsNotRead_ACloudOrDedupMarkerIs()
+    {
+        using var dir = new ScratchDir();
+        var kinds = ReparseTagSeam.Names.ToDictionary(k => RunTempFolder.Name("marker-" + k) + RunTempFolder.MarkerSuffix);
+        foreach (var marker in kinds.Keys) RunTempFolder.Create(Path.Combine(dir.Path, marker[..^RunTempFolder.MarkerSuffix.Length]), CoreA);
+        using (ReparseTagSeam.ByName(name => kinds.GetValueOrDefault(name)))
+        {
+            foreach (var (marker, kind) in kinds)
+            {
+                var owner = RunTempFolder.ReadMarker(Path.Combine(dir.Path, marker));
+                if (ReparseTagSeam.Links.Contains(kind)) Assert.Null(owner);
+                else Assert.Equal(CoreA, owner);
+            }
+        }
+    }
+
+    [Fact]
+    public void TheSweepNeverEntersARunFolderSeenAsALink_ButRemovesACloudOrDedupOne()
+    {
+        using var dir = new ScratchDir();
+        var kinds = ReparseTagSeam.Names.ToDictionary(k => RunTempFolder.Name("folder-" + k));
+        foreach (var name in kinds.Keys)
+        {
+            RunTempFolder.Create(Path.Combine(dir.Path, name), CoreB);
+            File.WriteAllText(Path.Combine(dir.Path, name, "inside.txt"), "x");
+        }
+
+        IReadOnlyList<string> removed;
+        using (ReparseTagSeam.ByName(name => kinds.GetValueOrDefault(name)))
+            removed = RunTempFolder.Sweep(dir.Path, _ => false, CoreA, _ => false); // CoreB is gone
+
+        var plain = kinds.Where(k => ReparseTagSeam.Plain.Contains(k.Value)).Select(k => k.Key).Order().ToList();
+        Assert.Equal(plain, removed.Order().ToList());
+        foreach (var (name, kind) in kinds)
+        {
+            var kept = ReparseTagSeam.Links.Contains(kind);
+            Assert.Equal(kept, File.Exists(Path.Combine(dir.Path, name, "inside.txt")));
+            Assert.Equal(kept, File.Exists(Path.Combine(dir.Path, name + RunTempFolder.MarkerSuffix)));
+        }
+    }
+
+    [Fact]
+    public void AnOrphanMarkerIsRemovedWhetherItIsSeenAsALinkOrAsPlain()
+    {
+        using var dir = new ScratchDir();
+        var kinds = ReparseTagSeam.Names.ToDictionary(k => RunTempFolder.Name("orphan-" + k) + RunTempFolder.MarkerSuffix);
+        foreach (var marker in kinds.Keys) File.WriteAllText(Path.Combine(dir.Path, marker), CoreB.Serialize());
+
+        using (ReparseTagSeam.ByName(name => kinds.GetValueOrDefault(name)))
+            Assert.Empty(RunTempFolder.Sweep(dir.Path, _ => false, CoreA, _ => false));
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(dir.Path));
     }
 
     private sealed class ScratchDir : IDisposable

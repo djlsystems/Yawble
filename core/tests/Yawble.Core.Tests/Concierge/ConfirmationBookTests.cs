@@ -53,6 +53,62 @@ public class ConfirmationBookTests
         Assert.Empty(book.PendingIn("c1"));
     }
 
+    private static string Scope(string repo, string team = "alpha") => ConfirmationBook.ScopeOf(team, repo);
+
+    [Fact]
+    public void AChangedListVoidsOnlyThatRepositorysEarlierList()
+    {
+        // Turn 1 shows a list for main-repo and one for cloud-repo; in turn 2 main-repo's list changed.
+        var book = new ConfirmationBook(new ManualClock(DateTimeOffset.UtcNow));
+        var one = Person();
+        var main = book.Issue(one, "git_branches_delete", "main-repo", "Delete in main", "team=alpha, repo=main-repo", Scope("main-repo"));
+        var cloud = book.Issue(one, "git_branches_delete", "cloud-repo", "Delete in cloud", "team=alpha, repo=cloud-repo", Scope("cloud-repo"));
+        var two = Person();
+        Assert.Equal((ConfirmationBook.Outcome.Changed, (string?)null), book.RedeemPending(two, "git_branches_delete", "main-repo-changed", Scope("main-repo")));
+        Assert.Equal([cloud], book.PendingIn("c1").Select(p => p.Token));
+        Assert.Equal((ConfirmationBook.Outcome.Ok, cloud), book.RedeemPending(two, "git_branches_delete", "cloud-repo", Scope("cloud-repo")));
+        Assert.NotEqual(main, cloud);
+    }
+
+    [Fact]
+    public void TheChangedRepositoryStillGivesChanged_InAnyCaseOfItsNames()
+    {
+        var book = new ConfirmationBook(new ManualClock(DateTimeOffset.UtcNow));
+        book.Issue(Person(), "git_prune", "k1", "Prune main", scope: ConfirmationBook.ScopeOf("Alpha", null));
+        Assert.Equal(ConfirmationBook.Outcome.Changed, book.RedeemPending(Person(), "git_prune", "k2", ConfirmationBook.ScopeOf(" alpha ", "MAIN")).Outcome);
+        Assert.Empty(book.PendingIn("c1"));
+    }
+
+    [Fact]
+    public void TheSameRepositoryInAnotherTeamIsNotVoided()
+    {
+        var book = new ConfirmationBook(new ManualClock(DateTimeOffset.UtcNow));
+        var beta = book.Issue(Person(), "git_branches_delete", "beta-main", "Delete in beta", scope: Scope("main", "beta"));
+        Assert.Equal(ConfirmationBook.Outcome.Unknown, book.RedeemPending(Person(), "git_branches_delete", "alpha-main", Scope("main", "alpha")).Outcome);
+        Assert.Equal((ConfirmationBook.Outcome.Ok, beta), book.RedeemPending(Person(), "git_branches_delete", "beta-main", Scope("main", "beta")));
+    }
+
+    [Fact]
+    public void AToolWithoutARepositoryVoidsTheSameTeamsEarlierList_NotAnotherTeams()
+    {
+        var book = new ConfirmationBook(new ManualClock(DateTimeOffset.UtcNow));
+        var one = Person();
+        book.Issue(one, "team_archive", "alpha-k1", "Archive alpha", scope: ConfirmationBook.ScopeOf("alpha", null));
+        var beta = book.Issue(one, "team_archive", "beta-k1", "Archive beta", scope: ConfirmationBook.ScopeOf("beta", null));
+        Assert.Equal(ConfirmationBook.Outcome.Changed, book.RedeemPending(Person(), "team_archive", "alpha-k2", ConfirmationBook.ScopeOf("alpha", null)).Outcome);
+        Assert.Equal([beta], book.PendingIn("c1").Select(p => p.Token));
+    }
+
+    [Fact]
+    public void ThisTurnsListsOfTheSameRepositoryAreKept()
+    {
+        var book = new ConfirmationBook(new ManualClock(DateTimeOffset.UtcNow));
+        var one = Person();
+        book.Issue(one, "git_branches_delete", "k1", "Delete some", scope: Scope("main"));
+        Assert.Equal(ConfirmationBook.Outcome.Unknown, book.RedeemPending(one, "git_branches_delete", "k2", Scope("main")).Outcome);
+        Assert.Single(book.PendingIn("c1"));
+    }
+
     [Fact]
     public void AnExpiredListOrAnotherConversationsIsNeverFound()
     {

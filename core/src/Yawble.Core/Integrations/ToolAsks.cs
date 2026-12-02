@@ -242,11 +242,12 @@ public sealed class SystemToolHost(IGitHost git, string appDataRoot) : IToolHost
     {
         if (OperatingSystem.IsWindows())
             return HostTools.Detect(appDataRoot).Select(d => Path.Combine(d, program + ".exe")).FirstOrDefault(File.Exists);
-        // Linux: only the system folders a run's PATH has (HostTools.LinuxRunPath), which every sandbox reads: a program
+        // Linux: the system folders a run's PATH has (HostTools.LinuxRunPath), which every sandbox reads, and for node the
+        // per-user Node.js a run is granted (HostTools.DetectLinuxTools: ~/.local/node, nvm, Volta, fnm); any other program
         // the core's own PATH finds under the home folder is one a run cannot use (FoundOnlyInHome).
         // macOS: the folders a run gets (HostTools.DetectMac, then the system ones), not the core's PATH: started from the
         // Dock that is launchd's /usr/bin:/bin:/usr/sbin:/sbin, and a Homebrew or installer .NET SDK was never found.
-        IEnumerable<string> dirs = OperatingSystem.IsLinux() ? HostTools.LinuxRunPath
+        IEnumerable<string> dirs = OperatingSystem.IsLinux() ? (program == "node" ? [.. HostTools.Detect(appDataRoot), .. HostTools.LinuxRunPath] : HostTools.LinuxRunPath)
             : OperatingSystem.IsMacOS() ? [.. HostTools.Detect(appDataRoot), .. HostTools.MacRunPath] : CorePath();
         return dirs.Select(d => Path.Combine(d, program)).FirstOrDefault(File.Exists);
     }
