@@ -437,24 +437,48 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     /// <summary>
     /// Makes a team for an item and dispatches it there (Yawble dispatch-to-new): the saved default Manager (Settings >
     /// Teams; on the CLI given, when one is) and the default members ticked "On new teams", working on a folder on this
-    /// computer or a repository cloned from its address, like the New team dialog.
+    /// computer or a repository cloned from its address, like the New team dialog. A picked folder is checked as
+    /// teams.create checks it, before the team is made: one that is neither a git repository nor empty is refused
+    /// (repo_refused, no team); an empty one becomes a repository, so the team's main repository is recorded at creation.
     /// </summary>
     private async Task<JsonNode> DispatchNewAsync(long id, string name, string? managerCli, string? repoPath, string? repoUrl, CancellationToken ct)
     {
         var item = ItemOr(id);
         if (item.State != "ready") throw new RpcException("not_ready", "only a ready item can be dispatched: read it and mark it ready first");
-        if ((await bus.TeamsAsync(ct)).Any(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
-            throw new RpcException("exists", $"a team named {name.Trim()} already exists");
+        var team = name.Trim();
+        if ((await bus.TeamsAsync(ct)).Any(t => string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
+            throw new RpcException("exists", $"a team named {team} already exists");
         NewTeamPlan plan;
         try { plan = await bus.PlanNewTeamAsync(null, managerCli, null, ct); }
         catch (BusRefusal e) { throw new RpcException(e.Code, e.Message); }
+        Teams.NewTeamRepoCheck? folder = null;
+        if (repoUrl is null && !string.IsNullOrWhiteSpace(repoPath))
+        {
+            repoPath = repoPath.Trim();
+            folder = (await Teams.NewTeamRepos.CheckAsync([new Teams.NewTeamRepo(null, repoPath)], team, bus.Repos, ct))[0];
+            if (!folder.Ok) throw new RpcException("repo_refused", folder.Reason!);
+            if (folder.Empty && bus.Repos is null) throw new RpcException("unavailable", "making a repository in an empty folder needs the app's data folder");
+        }
         if (repoUrl is not null)
         {
             var repos = bus.Repos ?? throw new RpcException("unavailable", "cloning needs the app's data folder");
-            try { repoPath = await repos.CloneForTeamAsync(name.Trim(), repoUrl, ct); }
+            try { repoPath = await repos.CloneForTeamAsync(team, repoUrl, ct); }
             catch (ArgumentException e) { throw new RpcException("clone_failed", e.Message); }
         }
-        var teamId = await bus.CreatePlannedTeamAsync(name.Trim(), plan, repoPath, ct);
+        var inited = new List<string>(); // the .git this call made in an empty folder
+        long teamId;
+        try
+        {
+            if (folder is not null) await Teams.NewTeamRepos.InitIfEmptyAsync(team, repoPath!, folder, bus.Repos!, inited, ct);
+            teamId = await bus.CreatePlannedTeamAsync(team, plan, repoPath, ct);
+        }
+        catch (Exception) when (inited.Count > 0)
+        {
+            // No team: the folder is left as the person picked it (empty), to pick again.
+            var left = new List<string>();
+            foreach (var git in inited) Teams.TeamRepos.RemoveMade(git, left);
+            throw;
+        }
         return await DispatchItemAsync(id, teamId, again: true, ct);
     }
 

@@ -125,18 +125,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
                 else
                 {
                     repoPath = main.Path;
-                    if (checks[0].Empty) { await repos!.InitEmptyFolderAsync(team, Path.GetFullPath(main.Path!), ct); inited.Add(Path.Combine(Path.GetFullPath(main.Path!), ".git")); }
+                    await Teams.NewTeamRepos.InitIfEmptyAsync(team, main.Path!, checks[0], repos!, inited, ct);
                 }
             }
             teamId = await bus.CreatePlannedTeamAsync(name, plan, repoPath, ct);
             for (var i = 1; i < list.Count; i++)
             {
                 var r = list[i];
-                if (r.Path is { } folder && checks[i].Empty)
-                {
-                    await repos!.InitEmptyFolderAsync(team, Path.GetFullPath(folder), ct);
-                    inited.Add(Path.Combine(Path.GetFullPath(folder), ".git"));
-                }
+                if (r.Path is { } folder) await Teams.NewTeamRepos.InitIfEmptyAsync(team, folder, checks[i], repos!, inited, ct);
                 var extra = await repos!.AddExtraAsync(teamId.Value, team, Teams.NewTeamRepos.NameOf(r), r.Path, r.Url, writable: true, ct);
                 if (r.Url is not null) made.Add(extra.Path);
                 added.Add(extra.Name);
