@@ -525,8 +525,15 @@ public static class HostTools
 /// <summary>The command line shown for an agent: one per run kind (see <see cref="SandboxLauncher.DescribeAsync"/>).</summary>
 /// <param name="HeadlessGroups">The headless line in parts (launcher tokens and built-in groups), for the agent editor.</param>
 /// <param name="InteractiveGroups">The interactive line in parts.</param>
+/// <param name="HeadlessMode">The credential mode a headless run of this agent uses (the launch's own choice).</param>
+/// <param name="InteractiveMode">The credential mode a terminal session uses.</param>
 public sealed record AgentCommandLines(CommandLineDescription Headless, CommandLineDescription Interactive,
-    CommandLineGroups HeadlessGroups, CommandLineGroups InteractiveGroups);
+    CommandLineGroups HeadlessGroups, CommandLineGroups InteractiveGroups, CredentialMode HeadlessMode, CredentialMode InteractiveMode)
+{
+    /// <summary>The agent's sign-in mode for the UI: "copied" when any run kind has the sign-in inside, else "held".</summary>
+    public string SignInMode => AgentPresets.SignInMode(HeadlessMode) == AgentPresets.SignInCopied || AgentPresets.SignInMode(InteractiveMode) == AgentPresets.SignInCopied
+        ? AgentPresets.SignInCopied : AgentPresets.SignInHeld;
+}
 
 /// <summary>A member as the launcher needs it: its policy id and its CLI preset.</summary>
 /// <param name="TeamEnv">The team's environment variables (0016), given to the run under the app's own.</param>
@@ -672,9 +679,8 @@ public sealed class SandboxLauncher(
             AgentCli.Grok => CredentialMode.GrokLogin,
             var other => AgentPresets.HostSignInMode(other),
         };
-        // Codex's TUI requires an HTTPS ChatGPT backend, which the gateway's plain-HTTP
-        // codex.yawble.internal is not: an interactive session keeps the host sign-in; headless runs stay gateway-held.
-        if (mode == CredentialMode.CodexGatewaySignIn && kind == RunKind.Interactive) return CredentialMode.CodexHostSignIn;
+        // Both run kinds of Codex are gateway-held: its terminal UI reads the same config.toml as exec (chatgpt_base_url and
+        // the model provider on plain-HTTP codex.yawble.internal, no WebSockets) and needs no HTTPS backend.
         // macOS: Claude's sign-in is in the login Keychain, which no sandbox is given; only the gateway-held mode exists there.
         if (mode == CredentialMode.ClaudeHostSignIn && host.Os == TargetOs.MacOS) return CredentialMode.ClaudeGatewaySignIn;
         return mode;
@@ -710,7 +716,8 @@ public sealed class SandboxLauncher(
             AgentPresets.Describe(headless, headlessMode, RunKind.Headless, m, custom),
             AgentPresets.Describe(interactive, interactiveMode, RunKind.Interactive, m, custom),
             AgentPresets.DescribeGroups(headless, headlessMode, RunKind.Headless, m, custom),
-            AgentPresets.DescribeGroups(interactive, interactiveMode, RunKind.Interactive, m, custom));
+            AgentPresets.DescribeGroups(interactive, interactiveMode, RunKind.Interactive, m, custom),
+            headlessMode, interactiveMode);
     }
 
     public RunRegistry Registry => registry;
@@ -960,8 +967,13 @@ public sealed class SandboxLauncher(
                     if (probe is null && layout.CliInstall.SignInCopies.Count > 0)
                         signInCopy = await SignInCopy.PrepareAsync(layout, _clock, log is null ? null : line => log($"{runKey}: {line}"), ct);
                     // Antigravity: the person's sign-in where agy reads it when the OS store is denied (the member's own home).
+                    // It is removed when the run ends (the finally below).
                     if (antigravitySignIn is not null)
                         Ops.HostWrites.WriteAllText(layout.Workspace, AgentPresets.AntigravityTokenFile(layout), antigravitySignIn);
+                    // Any other CLI: a copy an earlier Antigravity run of this member left (a crash, the app closed mid-run)
+                    // goes before this run starts; a run that would find it is not started.
+                    if (mode != CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
+                        throw new InvalidOperationException(left + ", so this run is not started");
                     var submitted = compiled.Request;
                     if (probe is not null)
                     {
@@ -1062,6 +1074,11 @@ public sealed class SandboxLauncher(
         finally
         {
             if (runTemp is not null) RunTempFolder.Remove(runTemp);
+            // Antigravity: the copy of the person's Google sign-in goes however the run ends (done, failed, stopped,
+            // cancelled, or a start that failed after the write); one that cannot be removed is logged, and the next run
+            // of this member on another CLI is not started while it is there.
+            if (mode == CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
+                log?.Invoke($"{runKey}: {left}");
         }
     }
 
