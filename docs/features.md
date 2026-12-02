@@ -991,7 +991,8 @@ Connection (such as `GH_TOKEN` for a release script); the value is hidden in the
 
 ## Scripts
 
-A script is a folder of JavaScript files that stands by itself. A team uses a script once the script is enabled on
+A script is a folder of JavaScript files that stands by itself: a deterministic workflow, which runs known steps the
+same way every time, and works with the team's agents and integrations. A team uses a script once the script is enabled on
 the team; any number of teams can use the same script, and a script can be used by no team while it is being written.
 Node.js runs a script inside the sandbox of the team it runs as, under the same policy as that team's agents. If the
 steps are known and repeat, make it a script; if it needs judgment, give it to an agent. A script can ask an agent for
