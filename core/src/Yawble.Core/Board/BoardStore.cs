@@ -299,9 +299,21 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
 
     public int TrailCount(long cardId) => (int)Scalar("SELECT count(*) FROM board_trail WHERE card_id = $c;", ("$c", cardId));
 
-    /// <summary>A deleted team's cards go with it, and their trails and timelines: all of them, or none.</summary>
+    /// <summary>
+    /// Records a retry deliverable of the card (0079): the Manager's new deliverable for blocked work whose host the
+    /// person allowed once nothing was open for the member. Once per (card, deliverable).
+    /// </summary>
+    public void AddRetry(long cardId, long deliverable, string? at = null) =>
+        Exec("INSERT OR IGNORE INTO board_card_retries (card_id, deliverable, at) VALUES ($c, $w, $at);", ("$c", cardId), ("$w", deliverable), ("$at", at ?? Now()));
+
+    /// <summary>The card's retry deliverables, oldest first.</summary>
+    public IReadOnlyList<(long Deliverable, string At)> Retries(long cardId) =>
+        Query("SELECT deliverable, at FROM board_card_retries WHERE card_id = $c ORDER BY at, deliverable;", r => (r.GetInt64(0), r.GetString(1)), ("$c", cardId));
+
+    /// <summary>A deleted team's cards go with it, and their trails, timelines and retries: all of them, or none.</summary>
     public void DeleteTeam(string team) =>
         Together("delete_team", [("$t", team)],
+            "DELETE FROM board_card_retries WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
             "DELETE FROM board_trail WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
             "DELETE FROM board_timeline WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
             "DELETE FROM board_cards WHERE team = $t COLLATE NOCASE;");
