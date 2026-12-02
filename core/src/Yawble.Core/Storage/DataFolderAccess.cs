@@ -1,4 +1,6 @@
+using System.IO.Enumeration;
 using Yawble.Core.Companion;
+using Yawble.Core.Ops;
 
 namespace Yawble.Core.Storage;
 
@@ -75,21 +77,29 @@ public static class DataFolderAccess
         return AppFolderNames.Contains(Path.GetFileName(full), StringComparer.Ordinal) ? full : null;
     }
 
-    private static void Walk(string root, List<string> changed)
+    /// <summary>
+    /// Tightens <paramref name="root"/> and everything under it with <paramref name="tighten"/> (tests pass their own; the
+    /// default is <see cref="UserOnlyFile.Tighten"/>). A link (<see cref="PathLinks.IsLink(ref FileSystemEntry)"/>: one whose
+    /// reparse tag cannot be read counts as a link, a cloud or deduplicated file or folder does not) is never followed or changed.
+    /// </summary>
+    internal static void Walk(string root, List<string> changed, Func<string, bool>? tighten = null)
     {
+        tighten ??= UserOnlyFile.Tighten;
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = false, IgnoreInaccessible = true, AttributesToSkip = 0, ReturnSpecialDirectories = false,
+        };
         var pending = new Stack<string>();
         pending.Push(root);
         while (pending.Count > 0)
         {
             var dir = pending.Pop();
-            if (UserOnlyFile.Tighten(dir)) changed.Add(dir);
-            IEnumerable<FileSystemInfo> entries;
+            if (tighten(dir)) changed.Add(dir);
+            List<(string Path, bool IsDirectory, bool IsLink)> entries;
             try
             {
-                entries = new DirectoryInfo(dir).EnumerateFileSystemInfos("*", new EnumerationOptions
-                {
-                    RecurseSubdirectories = false, IgnoreInaccessible = true, AttributesToSkip = 0, ReturnSpecialDirectories = false,
-                }).ToList();
+                entries = new FileSystemEnumerable<(string, bool, bool)>(dir,
+                    (ref FileSystemEntry e) => (e.ToFullPath(), e.IsDirectory, PathLinks.IsLink(ref e)), options).ToList();
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -97,9 +107,9 @@ public static class DataFolderAccess
             }
             foreach (var entry in entries)
             {
-                if (entry.LinkTarget is not null) continue; // never followed, never changed
-                if (entry is DirectoryInfo) pending.Push(entry.FullName);
-                else if (UserOnlyFile.Tighten(entry.FullName)) changed.Add(entry.FullName);
+                if (entry.IsLink) continue; // never followed, never changed
+                if (entry.IsDirectory) pending.Push(entry.Path);
+                else if (tighten(entry.Path)) changed.Add(entry.Path);
             }
         }
     }
