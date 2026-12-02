@@ -37,7 +37,8 @@ public sealed class BusScriptTells(BusEngine bus) : IScriptTellBus
 /// - the instruction says it comes from the script and its run, and whether the script waits;
 /// - <c>reply</c> is the shape the closing summary must have ({ field: 'string' | 'number' | 'boolean' | 'any', nested
 ///   objects, [shape] for a list}); the reply is read as JSON and checked, and a mismatch is refused naming the field;
-/// - <c>attach</c>: files the run can read, copied into the told team's documents;
+/// - <c>attach</c>: files the run can read, at most <see cref="MaxAttachments"/> of <see cref="MaxAttachmentBytes"/> each,
+///   copied into the told team's documents, all or nothing (deleted again when the bus refuses the tell);
 /// - a run may send at most its script's <c>max_tells</c>;
 /// - a run started again after the app closed is handed the deliverable of the matching waiting tell the interrupted
 ///   run sent (same target, text, reply shape and attachments), each one once, and sends nothing for it;
@@ -74,6 +75,12 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
     Func<ScriptUse, IReadOnlyList<string>> readableRoots, TimeProvider? clock = null, ITeamMailboxes? mailboxes = null) : IScriptCalls
 {
     public static readonly TimeSpan DefaultTellTimeout = TimeSpan.FromHours(24);
+
+    /// <summary>The most files one tell attaches.</summary>
+    public const int MaxAttachments = 20;
+
+    /// <summary>The largest file a tell attaches (100 MB).</summary>
+    public const long MaxAttachmentBytes = 100L * 1024 * 1024;
 
     /// <summary>How often a waiting tell's deliverable is looked at.</summary>
     public TimeSpan PollEvery { get; init; } = TimeSpan.FromSeconds(2);
@@ -136,7 +143,12 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         if (run.Test)
             return run.TellReplies?[member]?.DeepClone() is { } made ? Reply(made is JsonValue mv && mv.TryGetValue<string>(out var s) ? s : made.ToJsonString(), shape) : null;
 
+        if (files.Count > MaxAttachments)
+            throw new ScriptRefusal($"tell attaches {files.Count} files; the most is {MaxAttachments}; nothing was sent");
         var attachments = files.Select(f => Readable(script, f)).ToList();
+        foreach (var (file, full) in files.Zip(attachments))
+            if (new FileInfo(full).Length > MaxAttachmentBytes)
+                throw new ScriptRefusal($"'{file}' is larger than {MaxAttachmentBytes / 1024 / 1024} MB, the most tell attaches; nothing was sent");
         long deliverable;
         if (wait && Earlier(run, state, Fingerprint(team, member, text, shape, attachments)) is { } open)
         {

@@ -127,6 +127,16 @@ public sealed record RunLayout
     public IReadOnlyList<string>? HostToolGrants { get; init; }
 
     /// <summary>
+    /// macOS: host-tool links the run reads as links, read-only: each Homebrew &lt;prefix&gt;/opt/&lt;formula&gt; a Node.js library is
+    /// loaded through (Seatbelt checks the link itself, not only its keg; <see cref="Launch.HostTools.DetectMacTools"/>). Unlike
+    /// every other grant they are never canonicalised (that would turn each into its keg): the compiler puts each in
+    /// readonlyPaths as it is, lexically normalised. The sandbox library (1.0.1) writes every readonlyPaths entry as
+    /// (subpath "..."), which on a link matches only the link: whatever is reached through it is checked at its real
+    /// path, the keg. Ignored on other OSes. Set by the launcher; empty otherwise.
+    /// </summary>
+    public IReadOnlyList<string> HostToolLinks { get; init; } = [];
+
+    /// <summary>
     /// Linux: the <see cref="LinuxResolverMasks"/> present on this host (set by the launcher, which looks at the host);
     /// denied in every request. Empty elsewhere.
     /// </summary>

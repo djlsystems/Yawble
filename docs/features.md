@@ -1001,14 +1001,18 @@ Scripts need Node.js 22 or later; the app does not ship it. A run is refused wit
 when none is found, or with the version it found when that is older. Where the app looks, and what a run may read:
 - **Windows**: the folder of the first `node.exe` on PATH, on the run's PATH and read-only.
 - **Linux**: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` first (every run reads these; nothing is
-  granted). Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
+  granted; it may really be `nodejs` or `node-22` behind a `node` link there, while a `node` link there that goes into
+  the home is granted like a per-user install). Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
   nvm (`~/.nvm/versions/node/*/bin`), Volta (`~/.volta/tools/image/node/*/bin`; its `~/.volta/bin` shim is skipped)
-  and fnm (`node-versions/*/installation/bin` under `$FNM_DIR` or `~/.local/share/fnm`), newest version first, after
+  and fnm (`node-versions/*/installation/bin` under `$FNM_DIR`, `~/.local/share/fnm` or `~/.fnm`), newest version first, after
   links. Its real `bin` folder goes on the run's PATH and its own install folder is granted read-only (for example
   `~/.local/node`), never the home folder, `~/.local`, `~/.nvm` or the app's own folder.
 - **macOS**: the app's PATH, `/etc/paths`, `/etc/paths.d`, `/opt/homebrew/bin` and `/usr/local/bin`. A Homebrew
-  Node.js's keg (and its libraries' kegs) is granted read-only; a nodejs.org one as `/usr/local/bin/node` and
-  `/usr/local/lib/node_modules`.
+  Node.js's keg (and its libraries' kegs) is granted read-only, with each `<prefix>/opt/<formula>` link its libraries
+  are loaded through, granted as the link itself (never `<prefix>/opt` or the prefix). When it loads OpenSSL
+  (`openssl@3`), it also gets OpenSSL's config folder `<prefix>/etc/openssl@3` and the folder its `cert.pem` link leads
+  to (`<prefix>/etc/ca-certificates`), only inside the prefix. `<prefix>` is `/opt/homebrew`, or `/usr/local` on Intel
+  (never `/usr/local` itself). A nodejs.org one is granted as `/usr/local/bin/node` and `/usr/local/lib/node_modules`.
 
 - **A script, and the teams that use it.**
   - **The script** is its files, its saved versions with who saved each, its breakpoints and its own Concierge's
