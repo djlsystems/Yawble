@@ -260,6 +260,34 @@ describe('NetworkAsks', () => {
     w.unmount();
   });
 
+  // Certificate checks (OCSP/CRL to the built-in hosts) are counted "cert-check" gateway rows, never an ask:
+  // should one (or a decided ask) reach the list, Needs you shows no card and counts nothing for it.
+  it('ACertCheckGatewayRowOrADecidedAsk_IsNoCardAndNoCount_OnlyRealAsksCount', async () => {
+    const certRow = { id: 41, at: '2026-12-02T20:00:00Z', runId: 9, kind: 'cert-check', refused: false, vhost: 'ocsp.digicert.com',
+      method: 'POST', path: '/', status: 200, detail: 'certificate check', count: 6, team: 'Alpha', member: 'Alpha/DeveloperInes', memberName: 'DeveloperInes' };
+    let rows: unknown[] = [certRow, { ...certRow, id: 42, state: 'cert-check' }, ask({ id: 43, host: 'crl3.digicert.com', state: 'allowed' as NetworkAsk['state'] }), null, ask({ id: 44 })];
+    const { api, emit } = fakeApi({ 'network.asks': () => rows });
+    const w = mount(NetworkAsks, { props: { api, pollMs: 60_000, banner: true } });
+    await flushPromises();
+    expect(w.findAll('[data-test=network-ask]').map((c) => c.attributes('data-id'))).toEqual(['44']);
+    expect(w.text()).toContain('an agent asks');
+    expect(w.text()).not.toContain('ocsp.digicert.com');
+    expect(w.emitted('count')?.at(-1)).toEqual([1]);
+
+    rows = [certRow];
+    emit('network.asksChanged');
+    await flushPromises();
+    expect(w.find('[data-test=network-asks]').exists()).toBe(false);
+    expect(w.emitted('count')?.at(-1)).toEqual([0]);
+
+    rows = { hosts: ['ocsp.digicert.com'] } as unknown as unknown[]; // not a list: nothing, no crash
+    emit('network.asksChanged');
+    await flushPromises();
+    expect(w.find('[data-test=network-asks]').exists()).toBe(false);
+    expect(w.emitted('count')?.at(-1)).toEqual([0]);
+    w.unmount();
+  });
+
   it('AnOlderCoreWithoutNetworkAsks_ShowsNothing', async () => {
     const { api } = fakeApi({});
     const w = mount(NetworkAsks, { props: { api, pollMs: 60_000, banner: true } });
