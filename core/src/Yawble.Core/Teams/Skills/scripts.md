@@ -142,7 +142,7 @@ with the person's note. The wait does not count toward the script's timeout. An 
 
 A mailbox turned on for the team is an integration too, by its name. Its operations are `list` (`folder`, and
 `since`, `unreadOnly`, `max`, `after`), `get` (`id`), `search` (`folder`, `query`), `thread` (`threadId`), `markRead`
-(`id`) and `move` (`id`, `folder`); there is no send or delete. `list` gives `{ messages, cursorReset }`, each message
+(`id`), `move` (`id`, `folder`) and `send` (`to`, `cc`, `subject`, `text`, `html`, `attach`); there is no delete. `list` gives `{ messages, cursorReset }`, each message
 with `id`, `threadId`, `folder`, `from` (`name`, `address`), `to`, `cc`, `subject`, `receivedAt`, `snippet`,
 `hasAttachments` and `unread`; `get` adds `body`. To see each message once, keep the last message's `id` in `saved`
 and pass it as `after`:
@@ -151,6 +151,19 @@ and pass it as `after`:
 const mail = await integration('Support inbox').call('list', { folder: 'INBOX', after: saved.get('lastId') ?? null, since: settings.since });
 for (const m of mail.messages) log(m.receivedAt, m.from.address, m.subject);
 if (mail.messages.length) await saved.set('lastId', mail.messages.at(-1).id);
+```
+
+`send` goes out only to the addresses and `@domain`s the person allowed for your team on that mailbox; anything else
+throws naming the address, and with none allowed nothing can be sent. Give each address as its own string (`to:
+['a@example.com', 'b@example.com']`), bare: no display name, no list in one string, no line break in it or in the
+subject. `attach` takes full paths of files in the team's documents or a folder granted to the script, within the
+mailbox's size cap; a link is not followed. A team sends at most the daily cap (50 by default) through a mailbox in 24
+hours, and one run at most the run cap (10); past either the call throws. Where the person chose "ask first", the send
+waits for their approval in Needs you; declined, it throws with their note. A Test run sends nothing and logs
+`[test run] would send to <recipients>: <subject>`.
+
+```js
+await integration('Releases').call('send', { to: 'releases@example.com', subject: `Release ${version}`, text: notes });
 ```
 
 A step that must run outside the sandbox (signing, a deploy, a release) is a host task: one of the programs the person
