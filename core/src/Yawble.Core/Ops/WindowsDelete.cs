@@ -18,7 +18,7 @@ internal static partial class WindowsDelete
     private const int ErrorInvalidFunction = 1, ErrorAccessDenied = 5, ErrorNotSupported = 50, ErrorInvalidParameter = 87;
 
     /// <summary>
-    /// Opens the name itself (never a link's target) with DELETE (and FILE_WRITE_ATTRIBUTES) access and sets FileDispositionInfoEx with DELETE |
+    /// Opens the name itself (a link too: a read-only file symbolic link or junction goes this way, the link and never its target) with DELETE (and FILE_WRITE_ATTRIBUTES) access and sets FileDispositionInfoEx with DELETE |
     /// POSIX_SEMANTICS | IGNORE_READONLY_ATTRIBUTE. Where the file system does not support that, the file's link count is
     /// read on the same handle and returned with Deleted false; nothing is changed. Any other failure throws.
     /// </summary>
@@ -36,13 +36,40 @@ internal static partial class WindowsDelete
         return new(false, (int)info.NumberOfLinks);
     }
 
-    /// <summary>The path as CreateFileW takes it beyond MAX_PATH: \\?\C:\... or \\?\UNC\server\share\...</summary>
-    private static string Native(string path)
+    /// <summary>
+    /// The path as Windows takes it beyond MAX_PATH and WITHOUT normalising it: \\?\C:\... or \\?\UNC\server\share\... A
+    /// \\?\ path is passed to the file system as it is, so a name ending in a dot or a space ("ro.", "sp ", ".. ") stays that
+    /// name; a plain path loses the dot or space (Win32 normalisation), and "ro." reaches "ro", ".. " the parent folder.
+    /// A path already fully qualified, with backslashes only and no "." or ".." segment (what a folder walk joins), is
+    /// prefixed as it is; any other path is made full first (it is the caller's own, normalised as before). Off Windows the
+    /// path is returned unchanged.
+    /// </summary>
+    internal static string Extended(string path)
     {
-        var full = Path.GetFullPath(path);
+        if (!OperatingSystem.IsWindows()) return path;
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)) return path;
+        var full = AsWalked(path) ? path : Path.GetFullPath(path);
         if (full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal)) return full;
         return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
     }
+
+    /// <summary>The plain form of an <see cref="Extended"/> path: \\?\UNC\server\... to \\server\..., \\?\C:\... to C:\...</summary>
+    internal static string Plain(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + path[8..];
+        return path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+    }
+
+    private static bool AsWalked(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.Contains('/')) return false;
+        var start = path.StartsWith(@"\\", StringComparison.Ordinal) ? 2 : 0;
+        foreach (var segment in path[start..].Split('\\'))
+            if (segment is "." or "..") return false;
+        return true;
+    }
+
+    private static string Native(string path) => Extended(path);
 
     private static Exception Failure(string path, int error)
     {
