@@ -88,7 +88,7 @@ public sealed class TeamRepoRunner(IAgentRunner inner, TeamRepos repos, Action<s
             if (prs is not null)
                 details[PullRequestsDetail] = prs.Select(p => new Dictionary<string, object?>
                 {
-                    ["repo"] = p.Repo, ["head"] = p.Head, ["base"] = p.Base, ["state"] = p.State, ["url"] = p.Url, ["reason"] = p.Reason,
+                    ["repo"] = p.Repo, ["head"] = p.Head, ["base"] = p.Base, ["state"] = p.State, ["url"] = p.Url, ["reason"] = p.Reason, ["push"] = p.Push,
                 }).ToList();
             return result with { Details = details };
         }
