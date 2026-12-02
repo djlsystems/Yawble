@@ -59,13 +59,9 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
     /// </summary>
     private async Task<JsonNode> DeliverablesListAsync(RpcArgs p, CancellationToken ct)
     {
-        if (p["limit"] is JsonValue lv && !RpcArgs.WholeNumber(lv, out _)) throw new RpcException("bad_params", "limit must be a number");
-        long? teamId = p["teamId"] is null ? null : p.Long("teamId");
-        if (bus.Board is { } board) await board.ProjectAsync(ct); // the cards and times include everything said so far
-        var (assigned, goals) = await bus.DeliverableGoalsAsync(ct);
-        var include = GoalFilter(p, assigned, goals);
-        var page = await bus.DeliverablesPageAsync(teamId, p.OptStr("q"), p.OptStr("state"), (int)(p.OptLong("limit") ?? BusScreens.DefaultPageLimit), include,
-            p.OptBool("retros") ?? false, ct);
+        var f = await FilterAsync(bus, p, ct);
+        var page = await bus.DeliverablesPageAsync(f.TeamId, f.Q, f.State, f.Limit, f.Include, f.Retros, ct);
+        var (assigned, goals) = (f.Assigned, f.Goals);
         return new JsonObject
         {
             ["deliverables"] = new JsonArray([.. page.Rows.Select(r => (JsonNode)WithGoal(DeliverableRowJson(r), r.Summary.Id, assigned, goals))]),
@@ -75,6 +71,25 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             ["backlog"] = true,
             ["now"] = page.Now.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
         };
+    }
+
+    /// <summary>deliverables.list's filter as read from a call: the team, text, state and goal filters, retros, and the row cap.</summary>
+    internal sealed record ListFilter(long? TeamId, string? Q, string? State, Func<long, bool>? Include, bool Retros, int Limit,
+        IReadOnlyDictionary<long, long> Assigned, IReadOnlyDictionary<long, Goals.Goal> Goals);
+
+    /// <summary>
+    /// Reads deliverables.list's filter {teamId?, q?, state?, goal?, limit?, retros?} from <paramref name="p"/>: the one reader
+    /// of it, for deliverables.list and stats.workSeries' filter alike, so both keep exactly the same deliverables.
+    /// </summary>
+    internal static async Task<ListFilter> FilterAsync(BusEngine bus, RpcArgs p, CancellationToken ct)
+    {
+        if (p["limit"] is JsonValue lv && !RpcArgs.WholeNumber(lv, out _)) throw new RpcException("bad_params", "limit must be a number");
+        long? teamId = p["teamId"] is null ? null : p.Long("teamId");
+        if (bus.Board is { } board) await board.ProjectAsync(ct); // the cards and times include everything said so far
+        var (assigned, goals) = await bus.DeliverableGoalsAsync(ct);
+        var include = GoalFilter(p, assigned, goals);
+        return new ListFilter(teamId, p.OptStr("q"), p.OptStr("state"), include, p.OptBool("retros") ?? false,
+            (int)(p.OptLong("limit") ?? BusScreens.DefaultPageLimit), assigned, goals);
     }
 
     /// <summary>deliverables.get {deliverable}: {deliverable, cards, messages, spec, backlog}.</summary>
