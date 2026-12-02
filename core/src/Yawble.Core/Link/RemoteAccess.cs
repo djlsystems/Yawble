@@ -133,7 +133,7 @@ public static class RemoteAccess
             "timeline.get",
             "integrations.list", "integrations.asks", "integrations.calls", "integrations.checklist", "integrations.connectionAttention",
             "integrations.connections", "integrations.discoverStatus", "integrations.mcpList", "integrations.apiList", "integrations.watches",
-            "integrations.taskRuns", "integrations.mcpParse", "integrations.emailList",
+            "integrations.taskRuns", "integrations.mcpParse", "integrations.emailList", "integrations.emailPolicy",
             "tasks.list", "tasks.asks", "tasks.runs",
             "ops.backups", "ops.restoreStatus", "ops.keepDaily",
             // Health as Settings shows it (ShapeResult leaves out what stays on the computer).
@@ -189,7 +189,7 @@ public static class RemoteAccess
             "board.clearDone", "board.restore", "board.move", "board.edit", "board.comment",
             "backlog.add", "backlog.archive", "backlog.delete", "backlog.dispatch", "backlog.dispatchNew", "backlog.edit", "backlog.move",
             "backlog.position", "backlog.restore", "backlog.attach", "backlog.detach",
-            "integrations.apiDeleteRule", "integrations.apiEnable", "integrations.emailSave", "integrations.emailEnable", "integrations.emailRemove", "integrations.apiRemove", "integrations.apiSave", "integrations.apiPeek", "integrations.approve",
+            "integrations.apiDeleteRule", "integrations.apiEnable", "integrations.emailSave", "integrations.emailEnable", "integrations.emailRemove", "integrations.emailPolicySet", "integrations.apiRemove", "integrations.apiSave", "integrations.apiPeek", "integrations.approve",
             "integrations.decline", "integrations.connectionRemove", "integrations.connectionSave", "integrations.connectionTest",
             "integrations.deleteRule", "integrations.deleteWatch", "integrations.detect", "integrations.discover", "integrations.discoverCancel",
             "integrations.enable", "integrations.mcpCheck", "integrations.mcpDeleteRule", "integrations.mcpEnable", "integrations.mcpImport",
