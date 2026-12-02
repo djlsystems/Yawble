@@ -186,13 +186,14 @@ const arch = builder.Arch[archName];
 const name = macSign ? `Yawble-${buildVersion}-mac-${archName}` : sign ? `Yawble-Setup-${buildVersion}-${archName}` : os === 'linux' ? `yawble-${buildVersion}-${rid}` : `yawble-${buildVersion}-${rid}-unsigned`;
 // The NSIS hooks (nsis-include.mjs): customInstall puts the build's version in the uninstall entry (Settings > Apps,
 // inventory tools; electron-builder writes package.json's, and yyyy.mm.dd.N is not semver), and customUnInstall
-// removes the person's data on a real uninstall (never on an update; "Keep my data" and --keep-data keep it).
-const { nsisInclude: nsisIncludeText } = await import('./nsis-include.mjs');
+// removes the person's data on a real uninstall (never on an update; "Keep my data" and --keep-data keep it);
+// customInit stops on a Windows build below windows-builds.json's minimum for its release line.
+const { nsisInclude: nsisIncludeText, loadWindowsBuilds } = await import('./nsis-include.mjs');
 const { flipAppFuses, verifyPackagedApp, validatesIntegrity } = await import('./fuses.mjs');
 // The packed app's Electron: the executable (Windows, Linux) or the .app bundle (macOS). Set when it is packed.
 let packedApp = null;
 const nsisInclude = path.join(stage, 'installer.nsh');
-writeFileSync(nsisInclude, nsisIncludeText({ buildVersion }));
+writeFileSync(nsisInclude, nsisIncludeText({ buildVersion, windowsBuilds: loadWindowsBuilds(repo) }));
 const config = {
   appId: 'com.djlsystems.yawble',
   productName: 'Yawble',

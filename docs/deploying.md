@@ -48,7 +48,20 @@ What each person sets up for themselves:
 
 ## Requirements
 
-- **Windows 11** 24H2 or later, with the August 2026 update or later (the sandbox needs it).
+- **Windows 11** at one of these builds or later, by release (the sandbox's ProcessContainer needs them):
+
+  | Release | Build |
+  |---|---|
+  | 24H2 | 26100.9278 |
+  | 25H2 | 26200.9278 |
+  | 26H2 | 26300.9550 |
+  | 26H1 | 28000.2804 |
+
+  A release newer than these is accepted. The installer reads the PC's build (`CurrentBuild` and `UBR` under
+  `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`) and stops on an older one, silent installs too (exit code 2),
+  saying which build it needs. Doctor's Sandbox line shows the build, and a run on an older build does not start: it
+  says the same. The builds come from `windows-builds.json` in the source, which follows Microsoft's sandbox
+  (microsoft/mxc) list.
 - **git** 2.38 or later on PATH. Git for Windows deployed by IT for all users is found as it is.
 
 ## Updates

@@ -86,5 +86,8 @@ public interface IDoctorSystem
     SandboxState Sandbox();
 
     LinkState Link();
+
+    /// <summary>This PC's Windows build (CurrentBuild.UBR); null off Windows or when it cannot be read (no check then).</summary>
+    Sandboxing.WindowsBuild? WindowsBuild() => null;
 }
 
