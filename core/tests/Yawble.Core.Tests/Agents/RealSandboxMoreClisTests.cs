@@ -10,7 +10,7 @@ namespace Yawble.Core.Tests.Agents;
 /// <summary>
 /// Codex and GitHub Copilot as members, under a REAL sandbox with the person's REAL CLIs and sign-ins (the launch
 /// a member run gets: preset arguments, environment, seeded config, the CLI's vendor hosts by CONNECT): the CLI
-/// answers a prompt. Codex runs on a COPY of ~/.codex/auth.json; a copy the run refreshed is written back. A real model
+/// answers a prompt. Codex (headless and its terminal UI) and Copilot are held by the gateway. A real model
 /// call on the person's account: only with YAWBLE_REAL_SIGNIN_PROMPT=1.
 /// </summary>
 [Collection(RealSandboxGuardrailCollection.Name)]
@@ -113,5 +113,9 @@ public class RealSandboxMoreClisTests(ITestOutputHelper output)
         Assert.DoesNotContain("workspace session not found", screen);
         Assert.DoesNotContain("program not found", screen);
         Assert.Contains("Worked for", screen); // the turn finished (Grok's TUI footer)
+        // Codex's terminal session is held by the gateway like its headless runs: the gateway put the person's token on.
+        if (id == "codex")
+            Assert.Contains(kit.Gateways.Log.Read(), e => e.Kind == Yawble.Core.Gateway.GatewayEventKinds.Forward && e.Status is >= 200 and < 300
+                                                          && (e.Detail ?? "").Contains("credential swapped: bearer (host Codex sign-in)"));
     }
 }
