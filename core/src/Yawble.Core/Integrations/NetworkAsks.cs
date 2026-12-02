@@ -99,6 +99,9 @@ public interface INetworkPolicy
 /// <summary>Tells a member something as the person (the bus's PersonTellAsync): joins the deliverable of <paramref name="causation"/> when given.</summary>
 public delegate Task NetworkAskTell(string team, string member, string text, long? causation, CancellationToken ct);
 
+/// <summary>The same tell with fields added to the instruction's payload (the bus's PersonTellAsync extra): a retry's marker.</summary>
+public delegate Task NetworkAskRetryTell(string team, string member, string text, long? causation, JsonObject extra, CancellationToken ct);
+
 /// <summary>
 /// Network asks: a run's gateway refusing a host that is not on the agent's allowlist, or the agent's request_host tool,
 /// raises one pending ask per (team, member, host); repeats only count up. The person answers in Needs you: allow it for
@@ -107,8 +110,9 @@ public delegate Task NetworkAskTell(string team, string member, string text, lon
 /// (when <see cref="DomainPattern"/> offers one) for "*.&lt;registrable domain&gt;", which closes every waiting ask it covers
 /// at that scope. One member's waiting asks with one registrable domain are one item in Needs you, answered together
 /// (<see cref="AnswerGroupAsync"/>); the per-member cap still counts hosts. The policy store makes every
-/// change; nothing is allowed without the person's answer. After an allow the team's Manager is told to retry; after a
-/// deny the agent is told. A member removed from the team has its waiting asks closed (BusStore.DeleteMember). Each ask
+/// change; nothing is allowed without the person's answer. After an allow each member it reached is told to retry, in its
+/// open work (a run going, or a card not in Done in a deliverable not ended); with none, its team's Manager is, in a new
+/// deliverable marked as the retry of the blocked card (<see cref="RetryOfCards"/>). After a deny the agent is told. A member removed from the team has its waiting asks closed (BusStore.DeleteMember). Each ask
 /// and its answer is in the Approvals log (Logs/LogSources.cs).
 /// </summary>
 public sealed class NetworkAskService(string connectionString, INetworkPolicy policy, NetworkAskTell tell, TimeProvider? clock = null) : IHostRefusals
@@ -187,7 +191,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
             HostAskOutcome.Asked or HostAskOutcome.Pending =>
                 $"asked: the person is asked to allow {r.Host} (network request {r.Id}){(r.Outcome == HostAskOutcome.Pending ? "; it was already waiting, and your reason is added" : "")}. " +
                 $"A host the person allows is reachable from your next run, not this one. Hand back now as blocked on {r.Host} (say what it is for); " +
-                "the Manager is told when it is allowed. Do not retry in a loop or try another site.",
+                "when it is allowed you are told to retry in this card (the Manager is, once it is closed). Do not retry in a loop or try another site.",
             HostAskOutcome.Denied =>
                 $"refused: the person denied {r.Host} for you; it is not asked again before {r.QuietUntil:yyyy-MM-dd HH:mm} UTC. " +
                 "Do not try another site: carry on without it, or hand back blocked on it.",
@@ -359,7 +363,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     /// The person's answer to a grouped item in Needs you: <paramref name="id"/> and the other asks in
     /// <paramref name="ids"/>, all waiting for one member with one registrable domain. Each is answered in turn with the
     /// same choice (an ask an earlier answer already covered is skipped), so Allow answers every listed host; the notices
-    /// merge in the Manager's notice window. Deny denies every listed host and tells the member once, listing them all.
+    /// merge in the receiver's notice window, so the item is one note. Deny denies every listed host and tells the member once, listing them all.
     /// With no other ids it is <see cref="AnswerAsync"/>.
     /// </summary>
     public async Task<JsonObject> AnswerGroupAsync(long id, IReadOnlyList<long> ids, string choice, string? note, bool domain, CancellationToken ct)
@@ -377,7 +381,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         }
 
         // A Deny tells each member once, after every ask is answered, listing all of its denied hosts; an Allow's
-        // notices already merge in the Manager's notice window.
+        // notices already merge in the receiver's notice window.
         var deny = choice == NetworkAskChoices.Deny;
         var denied = new List<NetworkAskRow>();
         var result = await AnswerAsync(id, choice, note, ct, domain, tellDeny: !deny);
@@ -517,17 +521,23 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         var told = new JsonArray();
         if (allow)
         {
-            // Each affected team's Manager: "<host> is now allowed for <member>; retry what was blocked". Notices to one
-            // Manager within NoticeWindow are gathered into one wake listing every host (AllowedText).
-            foreach (var team in closed.GroupBy(a => a.TeamId))
+            // Each member reached: "<host> is now allowed for <member>; retry what was blocked", told to that member in its
+            // open work (a run going, or a card not in Done in a deliverable not ended), else to its team's Manager. A
+            // member removed from the team since it asked is told nothing. Notices to one receiver within NoticeWindow are
+            // gathered into one note listing every host (AllowedText); this answer's notices to one receiver are one.
+            var receivers = new List<(Receiver To, List<RetryAsk> Asks)>();
+            foreach (var member in closed.GroupBy(a => (a.TeamId, Key: a.MemberId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? a.Member.ToLowerInvariant())))
             {
-                var first = team.First();
-                if (_asks.ManagerOf(team.Key) is not { } manager) continue;
-                var names = string.Join(" and ", team.Select(a => a.MemberName).Distinct(StringComparer.OrdinalIgnoreCase));
-                var causation = team.Select(a => a.CausationSeq).FirstOrDefault(s => s is not null);
-                if (await NoticeAsync(team.Key, first.Team, manager, new AllowNotice(target, names, choice, first.Team, causation), ct))
-                    told.Add($"{first.Team}/{manager}");
+                if (Asker(member.First()) is not { } stillHere) continue;
+                var retry = new RetryAsk(stillHere, new AllowNotice(target, stillHere.Name, choice, stillHere.Team, member.Select(a => a.CausationSeq).FirstOrDefault(s => s is not null)),
+                    member.Select(a => a.Deliverable).OfType<long>().Distinct().ToList());
+                if (ReceiverOf(retry) is not { } to) continue;
+                var at = receivers.FindIndex(r => r.To.Key == to.Key);
+                if (at < 0) receivers.Add((to, [retry]));
+                else receivers[at].Asks.Add(retry);
             }
+            foreach (var (to, asks) in receivers)
+                if (await NoticeAsync(to, asks, ct)) told.Add($"{to.Team}/{to.Name}");
         }
         else if (tellDeny)
         {
@@ -561,42 +571,72 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     // ------------------------------------------------------------------ "now allowed" notices
 
     /// <summary>
-    /// How long "now allowed" notices to one team's Manager are gathered before it is told once, listing every host
-    /// (one dotnet restore needed four hosts, and each allow woke the Manager). The window opens with the first
-    /// notice; every notice to the same Manager before it closes joins it. Zero or less: each notice is told at once.
+    /// How long "now allowed" notices to one receiver (the member in its open work, or the team's Manager) are gathered
+    /// before it is told once, listing every host (one dotnet restore needed four hosts, each approved on its own). The
+    /// window opens with the first notice; every notice to the same receiver before it closes joins it. Zero or less:
+    /// each answer's notices are told at once.
     /// </summary>
-    public TimeSpan NoticeWindow { get; set; } = TimeSpan.FromSeconds(5);
+    public TimeSpan NoticeWindow { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Waits out the notice window; null: a timer on the service's clock. Tests give a fake one.</summary>
     public Func<TimeSpan, Task>? NoticeDelay { get; set; }
 
-    /// <summary>One allow to tell a Manager about: the host, the members it was allowed for, and the answer's scope.</summary>
-    internal sealed record AllowNotice(string Host, string Names, string Choice, string Team, long? Causation);
-
-    private sealed record NoticeBatch(string Team, string Manager, List<AllowNotice> Items);
-
-    // Open windows, by (team id, Manager); guarded by _lock.
-    private readonly Dictionary<(long TeamId, string Manager), NoticeBatch> _notices = [];
+    /// <summary>
+    /// Tells the Manager about a retry with the marker (production: the bus's PersonTellAsync with its extra); null: the
+    /// plain tell, without it. The extra is <c>{ "retryOfCards": [card ids] }</c> (<see cref="RetryOfCards"/>).
+    /// </summary>
+    public NetworkAskRetryTell? RetryTell { get; set; }
 
     /// <summary>
-    /// Tells the Manager about an allow, or adds it to the Manager's open window (opening one when none is). True when
-    /// the Manager is told or will be at the window's end; false when it was told at once and is gone.
+    /// The payload field of the instruction that starts a retry deliverable: the ids of the board cards whose blocked
+    /// work it retries. The board makes no card for it (Board/BoardProjector.cs) and lists it on those cards (retries).
     /// </summary>
-    private async Task<bool> NoticeAsync(long teamId, string team, string manager, AllowNotice notice, CancellationToken ct)
+    public const string RetryOfCards = "retryOfCards";
+
+    /// <summary>One allow to tell about: the host, the members it was allowed for, and the answer's scope.</summary>
+    internal sealed record AllowNotice(string Host, string Names, string Choice, string Team, long? Causation);
+
+    /// <summary>One member's part of an answer: who, the notice, and the deliverables its asks came from.</summary>
+    private sealed record RetryAsk(Who Member, AllowNotice Notice, IReadOnlyList<long> Deliverables);
+
+    /// <summary>Who is told: the member itself (<paramref name="Member"/> set) or the team's Manager.</summary>
+    private sealed record Receiver(long TeamId, string Team, string Name, long? Member)
     {
-        if (NoticeWindow <= TimeSpan.Zero) return await _asks.TellAsync(team, manager, AllowedText([notice]), notice.Causation, ct);
-        var key = (teamId, manager.ToLowerInvariant());
+        public (long, string) Key => (TeamId, Name.ToLowerInvariant());
+    }
+
+    private sealed record NoticeBatch(Receiver To, List<RetryAsk> Items);
+
+    // Open windows, by (team id, receiver's name); guarded by _lock.
+    private readonly Dictionary<(long TeamId, string Name), NoticeBatch> _notices = [];
+
+    /// <summary>Where a member's open work is: a deliverable not ended and its card there (null: a run with no card).</summary>
+    internal sealed record OpenWork(long Deliverable, long? Card);
+
+    /// <summary>The member, when it has open work; else the team's Manager; null when there is no Manager.</summary>
+    private Receiver? ReceiverOf(RetryAsk ask) =>
+        OpenWorkOf(ask.Member, ask.Deliverables) is not null
+            ? new Receiver(ask.Member.TeamId, ask.Member.Team, ask.Member.Name, ask.Member.MemberId)
+            : _asks.ManagerOf(ask.Member.TeamId) is { } manager ? new Receiver(ask.Member.TeamId, ask.Member.Team, manager, null) : null;
+
+    /// <summary>
+    /// Tells the receiver about the allows, or adds them to its open window (opening one when none is). True when it is
+    /// told or will be at the window's end; false when it was told at once and is gone.
+    /// </summary>
+    private async Task<bool> NoticeAsync(Receiver to, List<RetryAsk> asks, CancellationToken ct)
+    {
+        if (NoticeWindow <= TimeSpan.Zero) return await FlushAsync(new NoticeBatch(to, asks), ct);
         NoticeBatch batch;
         lock (_lock)
         {
-            if (_notices.TryGetValue(key, out var open))
+            if (_notices.TryGetValue(to.Key, out var open))
             {
-                open.Items.Add(notice);
+                open.Items.AddRange(asks);
                 return true;
             }
-            _notices[key] = batch = new NoticeBatch(team, manager, [notice]);
+            _notices[to.Key] = batch = new NoticeBatch(to, [.. asks]);
         }
-        _ = FlushLaterAsync(key, batch);
+        _ = FlushLaterAsync(to.Key, batch);
         return true;
     }
 
@@ -604,28 +644,79 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     {
         try { await (NoticeDelay ?? (w => Task.Delay(w, _clock)))(NoticeWindow).ConfigureAwait(false); }
         catch (Exception) { /* told now rather than never */ }
-        List<AllowNotice> items;
+        List<RetryAsk> items;
         lock (_lock)
         {
             _notices.Remove(key);
             items = [.. batch.Items];
         }
-        try
-        {
-            // The window outlives the answer, so the answer's token does not apply; it joins the first ask's deliverable that has one.
-            await _asks.TellAsync(batch.Team, batch.Manager, AllowedText(items), items.Select(i => i.Causation).FirstOrDefault(c => c is not null), CancellationToken.None);
-        }
-        catch (Exception e) { Console.Error.WriteLine($"network asks: telling {batch.Team}/{batch.Manager} a host is allowed failed: {e.Message}"); }
+        // The window outlives the answer, so the answer's token does not apply.
+        try { await FlushAsync(batch with { Items = items }, CancellationToken.None); }
+        catch (Exception e) { Console.Error.WriteLine($"network asks: telling {batch.To.Team}/{batch.To.Name} a host is allowed failed: {e.Message}"); }
     }
 
     /// <summary>
-    /// What the Manager is told about one or more allows: "api.nuget.org is now allowed for Priya; retry what was
-    /// blocked. It applies to runs that start from now on." Allows for the same members at the same scope share one
-    /// sentence ("crl3.digicert.com and ocsp.digicert.com are now allowed for Priya; ..."), in the order they came.
+    /// Tells a gathered note. To a member: in its open work, looked up again (its run may have ended and its card or
+    /// deliverable closed inside the window: then its Manager is told instead, and a member removed meanwhile is told
+    /// nothing). To the Manager: <see cref="TellManagerAsync"/>.
+    /// </summary>
+    private async Task<bool> FlushAsync(NoticeBatch batch, CancellationToken ct)
+    {
+        if (batch.To.Member is not { } memberId) return await TellManagerAsync(batch.To, batch.Items, ct);
+        var who = MemberById(memberId, batch.To.TeamId);
+        if (who is null) return false;
+        var asks = batch.Items.Select(i => i with { Member = who }).ToList();
+        if (OpenWorkOf(who, asks.SelectMany(a => a.Deliverables).Distinct().ToList()) is { } work)
+        {
+            // Joins the open deliverable (its first message): the member's card there takes the note as new work.
+            try
+            {
+                await tell(who.Team, who.Name, AllowedText(asks.Select(a => a.Notice).ToList()), work.Deliverable, ct);
+                return true;
+            }
+            catch (BusRefusal) { /* it cannot be joined (ended meanwhile, too deep): the Manager is told instead */ }
+        }
+        return _asks.ManagerOf(who.TeamId) is { } manager && await TellManagerAsync(new Receiver(who.TeamId, who.Team, manager, null), asks, ct);
+    }
+
+    /// <summary>
+    /// Nothing is open for the members: their Manager is told. When an ask's deliverable has not ended, the note joins it
+    /// (as before). Otherwise, when the members' blocked cards are known (each member's card in the ask's deliverable, else
+    /// its newest card), it starts one new deliverable marked as their retry (<see cref="RetryOfCards"/>; the text names
+    /// the cards). With no card known it is the plain note in the first ask's deliverable, as before.
+    /// </summary>
+    private async Task<bool> TellManagerAsync(Receiver manager, IReadOnlyList<RetryAsk> asks, CancellationToken ct)
+    {
+        var text = AllowedText(asks.Select(a => a.Notice).ToList());
+        var causation = asks.Select(a => a.Notice.Causation).FirstOrDefault(c => c is not null);
+        var deliverables = asks.SelectMany(a => a.Deliverables).Distinct().ToList();
+        if (deliverables.Where(DeliverableOpen).Select(d => (long?)d).FirstOrDefault() is { } open)
+            return await _asks.TellAsync(manager.Team, manager.Name, text, causation is { } c && CorrelationOf(c) == open ? c : open, ct);
+        var cards = asks.Select(a => BlockedCardOf(a.Member, a.Deliverables)).OfType<long>().Distinct().ToList();
+        if (cards.Count == 0) return await _asks.TellAsync(manager.Team, manager.Name, text, causation, ct);
+        text += cards.Count == 1 ? $" This retries card {cards[0]}." : $" This retries cards {JoinAnd(cards.Select(c => c.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList())}.";
+        var extra = new JsonObject { [RetryOfCards] = new JsonArray(cards.Select(c => (JsonNode?)c).ToArray()) };
+        try
+        {
+            if (RetryTell is { } retry) await retry(manager.Team, manager.Name, text, null, extra, ct);
+            else await tell(manager.Team, manager.Name, text, null, ct);
+            return true;
+        }
+        catch (BusRefusal) { return false; }
+    }
+
+    /// <summary>
+    /// What one or more allows are told as: "api.nuget.org is now allowed for Priya; retry what was blocked. It applies
+    /// to runs that start from now on." Allows for the same members at the same scope share one sentence
+    /// ("crl3.digicert.com and ocsp.digicert.com are now allowed for Priya; ..."), and one host at one scope for several
+    /// members names them all ("... for Priya and Bo; ..."), in the order they came.
     /// </summary>
     internal static string AllowedText(IReadOnlyList<AllowNotice> items)
     {
-        var groups = items.GroupBy(i => (Names: i.Names.ToLowerInvariant(), i.Choice, i.Team)).Select(g =>
+        // Each host at a scope with every member it was allowed for, then the hosts of the same members together.
+        var perHost = items.GroupBy(i => (Host: i.Host.ToLowerInvariant(), i.Choice, i.Team))
+            .Select(g => g.First() with { Names = JoinAnd(g.Select(i => i.Names).Distinct(StringComparer.OrdinalIgnoreCase).ToList()) });
+        var groups = perHost.GroupBy(i => (Names: i.Names.ToLowerInvariant(), i.Choice, i.Team)).Select(g =>
         {
             var hosts = g.Select(i => i.Host).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var it = hosts.Count == 1 ? "it" : "them";
@@ -639,6 +730,64 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         });
         var many = items.Select(i => i.Host).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1;
         return $"{string.Join(" ", groups)} {(many ? "They apply" : "It applies")} to runs that start from now on.";
+    }
+
+    // ------------------------------------------------------------------ the member's open work
+
+    /// <summary>
+    /// Where the member works now, or null: first its card not in Done in one of <paramref name="deliverables"/> (the
+    /// asks' own) or a run going there; then a run going (state running) in any deliverable; then its newest card not
+    /// in Done. Only a deliverable that has not ended (completed, closed or expired) counts.
+    /// </summary>
+    private OpenWork? OpenWorkOf(Who who, IReadOnlyList<long> deliverables)
+    {
+        foreach (var d in deliverables)
+        {
+            if (!DeliverableOpen(d)) continue;
+            if (OpenCardIn(who, d) is { } card) return new OpenWork(d, card);
+            if (RunningIn(who.MemberId).Contains(d)) return new OpenWork(d, null);
+        }
+        foreach (var d in RunningIn(who.MemberId))
+            if (DeliverableOpen(d)) return new OpenWork(d, OpenCardIn(who, d));
+        using var c = _asks.Open();
+        using var cmd = c.Command("SELECT id, deliverable FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE " +
+                                  "AND lane <> 'done' AND deliverable IS NOT NULL ORDER BY updated_at DESC, id DESC;", ("$t", who.Team), ("$m", who.Name));
+        using var r = cmd.ExecuteReader();
+        var open = new List<(long Card, long Deliverable)>();
+        while (r.Read()) open.Add((r.GetInt64(0), r.GetInt64(1)));
+        return open.Where(o => DeliverableOpen(o.Deliverable)).Select(o => new OpenWork(o.Deliverable, o.Card)).FirstOrDefault();
+    }
+
+    private long? OpenCardIn(Who who, long deliverable) =>
+        _asks.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $d AND lane <> 'done' " +
+                     "ORDER BY id DESC LIMIT 1;", ("$t", who.Team), ("$m", who.Name), ("$d", deliverable)) as long?;
+
+    private List<long> RunningIn(long memberId)
+    {
+        using var c = _asks.Open();
+        using var cmd = c.Command("SELECT correlation_id FROM runs WHERE member_id = $id AND state = 'running' ORDER BY id DESC;", ("$id", memberId));
+        using var r = cmd.ExecuteReader();
+        var list = new List<long>();
+        while (r.Read()) list.Add(r.GetInt64(0));
+        return list;
+    }
+
+    /// <summary>The deliverable exists and has not ended: its newest end (deliverable_heads.last_end) is not newer than its newest instruction.</summary>
+    private bool DeliverableOpen(long deliverable) =>
+        _asks.Scalar("SELECT count(*) FROM deliverable_heads WHERE id = $d AND (last_end IS NULL OR (last_instr IS NOT NULL AND last_instr > last_end));",
+            ("$d", deliverable)) is > 0L;
+
+    private long? CorrelationOf(long seq) => _asks.Scalar("SELECT correlation_id FROM messages WHERE seq = $s;", ("$s", seq)) as long?;
+
+    /// <summary>The card whose work was blocked: the member's newest card in one of the asks' deliverables, else its newest card.</summary>
+    private long? BlockedCardOf(Who who, IReadOnlyList<long> deliverables)
+    {
+        foreach (var d in deliverables)
+            if (_asks.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $d ORDER BY id DESC LIMIT 1;",
+                    ("$t", who.Team), ("$m", who.Name), ("$d", d)) is long card)
+                return card;
+        return _asks.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE ORDER BY updated_at DESC, id DESC LIMIT 1;",
+            ("$t", who.Team), ("$m", who.Name)) as long?;
     }
 
     private static string JoinAnd(IReadOnlyList<string> parts) =>
@@ -655,11 +804,13 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     }
 
     /// <summary>The member who asked, by its id (0041); by name only for an older ask without one. Null when it has left the team.</summary>
-    private Who? Asker(NetworkAskRow ask)
+    private Who? Asker(NetworkAskRow ask) => ask.MemberId is { } id ? MemberById(id, ask.TeamId) : Find(ask.Team, ask.MemberName);
+
+    /// <summary>The member of this id on this team; null when it has left the team.</summary>
+    private Who? MemberById(long id, long teamId)
     {
-        if (ask.MemberId is not { } id) return Find(ask.Team, ask.MemberName);
         using var c = _asks.Open();
-        using var cmd = c.Command("SELECT m.id, t.id, t.name, m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE m.id = $id AND t.id = $t;", ("$id", id), ("$t", ask.TeamId));
+        using var cmd = c.Command("SELECT m.id, t.id, t.name, m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE m.id = $id AND t.id = $t;", ("$id", id), ("$t", teamId));
         using var r = cmd.ExecuteReader();
         return r.Read() ? new Who(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3)) : null;
     }
