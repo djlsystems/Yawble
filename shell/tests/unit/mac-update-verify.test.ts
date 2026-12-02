@@ -1,4 +1,5 @@
-import type { Stats } from 'node:fs';
+import { readFileSync, type Stats } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkMacFiles, HelperInBundle, macInstallProblem, macUpdatePlan, type MacInstaller } from '../../src/main/mac-update';
 
@@ -166,5 +167,72 @@ describe('macOS updates.installer paths, bypass inputs', () => {
     expect(accepted({ ...good, staged: staged + '/' }, stagedLink)).not.toBeNull();
     const targetLink = fakeFs({ ...soundDisk(), ...evil, '/Applications/Yawble.app': { link: '/tmp/evil.app' } });
     expect(accepted({ ...good, target: '/Applications/Yawble.app/' }, targetLink)).not.toBeNull();
+  });
+});
+
+// A trailing slash (or "//", "/.", "/./" ending) is refused on each path before any disk
+// check, with the disk sound or the path a link; the plan hands checkMacFiles exactly the accepted paths.
+describe('macOS updates.installer: path endings refused, plan.files only', () => {
+  const evil = withParents({ '/tmp/evil.app': { kind: 'dir' }, '/tmp/evil.app/Contents': { kind: 'dir' }, '/tmp/evil.app/Contents/Resources': { kind: 'dir' }, [`/tmp/evil.app/${HelperInBundle}`]: { kind: 'file' }, '/tmp/evil.sh': { kind: 'file' } });
+  const disks: Record<string, () => Record<string, Node>> = {
+    sound: soundDisk,
+    'staged linked': () => ({ ...soundDisk(), ...evil, [staged]: { link: '/tmp/evil.app' } }),
+    'target linked': () => ({ ...soundDisk(), ...evil, '/Applications/Yawble.app': { link: '/tmp/evil.app' } }),
+    'helper linked': () => ({ ...soundDisk(), ...evil, [helper]: { link: '/tmp/evil.sh' } }),
+  };
+  const endings = ['/', '//', '///', '/.', '/./', '/..', '/../'];
+
+  for (const key of ['staged', 'target', 'helper'] as const) {
+    for (const ending of endings) {
+      for (const [name, disk] of Object.entries(disks)) {
+        it(`refuses ${key} ending in "${ending}" (${name} disk) before the disk is looked at`, () => {
+          const answer = { ...good, [key]: good[key] + ending };
+          let looked = false;
+          const lstat = fakeFs(disk());
+          const spy = (p: string) => { looked = true; return lstat(p); };
+          expect(accepted(answer, spy)).toMatch(new RegExp(`plain absolute path as ${key}`));
+          expect(looked).toBe(false);
+          expect(() => macUpdatePlan(answer, dataDir, home, '/tmp/yawble-update-1', [1])).toThrow(new RegExp(`plain absolute path as ${key}`));
+        });
+      }
+    }
+  }
+
+  it('a linked staged bundle, target or helper without a trailing slash is still refused on disk', () => {
+    expect(accepted(good, fakeFs(disks['staged linked']()))).toMatch(/staged bundle .* is a link/);
+    expect(accepted(good, fakeFs(disks['target linked']()))).toMatch(/installed bundle .* is a link/);
+    expect(accepted(good, fakeFs(disks['helper linked']()))).toMatch(/helper .* is a link/);
+  });
+
+  it('the plan.files checkMacFiles gets are exactly the accepted staged, target and helper (home Applications too)', () => {
+    const plan = macUpdatePlan(good, dataDir, home, '/tmp/yawble-update-1', [1]);
+    expect(plan.files).toEqual({ staged, target: '/Applications/Yawble.app', helper });
+    const homeTarget = `${home}/Applications/Yawble.app`;
+    const plan2 = macUpdatePlan({ ...good, target: homeTarget }, dataDir + '//', home + '//', '/tmp/yawble-update-1', [1]);
+    expect(plan2.files).toEqual({ staged, target: homeTarget, helper });
+    expect(plan2.args.slice(1, 3)).toEqual([staged, homeTarget]);
+    expect(plan2.script).toBe(helper);
+  });
+
+  it.each([
+    '/applications/Yawble.app', '/APPLICATIONS/Yawble.app', `${home}/applications/Yawble.app`, '/users/dana/Applications/Yawble.app',
+    '/Applications/Utilities/Yawble.app', '/Applications//Yawble.app', '/Applications/./Yawble.app', `${home}/Downloads/Yawble.app`,
+    '/Volumes/x/Yawble.app', '/tmp/Yawble.app',
+  ])('refuses the target %s', (target) => {
+    expect(macInstallProblem({ ...good, target }, dataDir, home)).not.toBeNull();
+  });
+
+  it('index.ts gives checkMacFiles the plan.files, never the core\'s raw answer', () => {
+    const src = readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'index.ts'), 'utf8');
+    const calls = src.match(/checkMacFiles\([^)]*\)/g) ?? [];
+    expect(calls).toEqual(['checkMacFiles(plan.files)']);
+    expect(src.indexOf('macUpdatePlan(answer')).toBeLessThan(src.indexOf('checkMacFiles(plan.files)'));
+    expect(src.indexOf('checkMacFiles(plan.files)')).toBeLessThan(src.indexOf('copyUpdateScript(plan)'));
+  });
+
+  it('an app genuinely in /Applications or ~/Applications is still accepted, paths and disk', () => {
+    const homeTarget = `${home}/Applications/Yawble.app`;
+    expect(accepted(good, fakeFs(soundDisk()))).toBeNull();
+    expect(accepted({ ...good, target: homeTarget }, fakeFs({ ...soundDisk(), ...withParents({ [homeTarget]: { kind: 'dir' } }) }))).toBeNull();
   });
 });

@@ -411,7 +411,7 @@ public class NoSignInInRunVerifyTests
     /// A member that ran on Antigravity and now runs on Codex (its agent changed): the Google sign-in written for the
     /// earlier run must not be in the Codex run's home.
     /// </summary>
-    [Fact(Skip = "known fault: the antigravity-oauth-token written for an Antigravity run stays in the member's home, so a later run of that member on another CLI (agent changed in Settings) has the Google sign-in; un-skip when fixed")]
+    [Fact]
     public async Task Antigravity_AMemberNowOnAnotherCli_DoesNotFindTheEarlierRunsGoogleSignInInItsHome()
     {
         var before = SignInCatalog.Store;
