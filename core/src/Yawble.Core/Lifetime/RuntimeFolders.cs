@@ -105,7 +105,7 @@ public sealed partial class RuntimeFolders(Func<string, bool> socketAnswers, Fun
         return RemoveOwn(dir);
     }
 
-    private static bool IsSymlink(string path) => new FileInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint);
+    private static bool IsSymlink(string path) => Ops.PathLinks.IsLink(path);
 
     /// <summary>The real probe: a Unix socket answers when a connect to it succeeds.</summary>
     public static bool UnixSocketAnswers(string path)
