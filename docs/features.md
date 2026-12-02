@@ -204,6 +204,13 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - The other CLIs: their own sign-in on this computer.
 - Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. One case puts
   your sign-in inside a member's own folder, where its agent can read it: every Antigravity run.
+- Each agent's card in Settings > Agents says where its sign-in is during its runs, and its Command line dialog says it
+  for each run kind:
+  - **sign-in held by Yawble**: Claude Code, Grok, GitHub Copilot, and Codex (headless runs and terminal sessions). The
+    run has only its run token; the gateway adds your sign-in to each model request.
+  - **sign-in copied into the run**: Antigravity (Windows). Signed in with a Google account, it talks to Google over TLS,
+    which the gateway cannot hold. At each launch the app reads its sign-in from Windows Credential Manager, refuses the
+    run if that is empty or not JSON, and writes it into the member's own folder; nothing is copied back after the run.
 - Claude Code on macOS keeps its sign-in in the login Keychain item "Claude Code-credentials". The app's gateway reads
   it there with macOS's own `security` tool, the same tool Claude Code uses to keep the item, so macOS shows no
   Keychain prompt. The gateway keeps the token in memory and reads the item again only shortly before the token

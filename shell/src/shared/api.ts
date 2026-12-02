@@ -375,11 +375,15 @@ export interface CommandLines {
   /** The custom agent's name, or the built-in's id. */
   agent?: string;
   model: { model: string; source: 'member' | 'agent' | 'settings' | 'cli' | string; label: string }; // label shown as the core says it
+  /** Where the agent's model sign-in is during its runs: "held" (by the gateway) or "copied" (into the run; "copied" when
+   *  either run kind is). An older core sends none. */
+  signInMode?: 'held' | 'copied' | string;
   headless: CommandLineKind;
   interactive: CommandLineKind;
 }
-/** One run kind's command line: the whole argv, env NAMES, and (from the same core builder) the launcher tokens and built-in groups. */
-export interface CommandLineKind { argv: string[]; env: string[]; launch?: string[]; groups?: ArgGroup[] }
+/** One run kind's command line: the whole argv, env NAMES, and (from the same core builder) the launcher tokens and built-in
+ *  groups; signInMode is this kind's own. */
+export interface CommandLineKind { argv: string[]; env: string[]; launch?: string[]; groups?: ArgGroup[]; signInMode?: 'held' | 'copied' | string }
 /** One built-in argument (flag + value): locked = the app depends on it (reason says why); tail = it carries the prompt and stays last;
  *  removed = the customization described removes it. Per-run values are placeholders (<prompt>, <session id>, <workspace>/…). */
 export interface ArgGroup { tokens: string[]; locked: boolean; tail: boolean; removed: boolean; reason?: string | null }
