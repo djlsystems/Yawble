@@ -43,6 +43,8 @@ export const AgentsDialog = page(() => import('./components/AgentsDialog.vue'));
 export const SkillsDialog = page(() => import('./components/SkillsDialog.vue'));
 export const GlobalPolicyDialog = page(() => import('./components/GlobalPolicyDialog.vue'));
 export const IntegrationsPanel = page(() => import('./components/IntegrationsPanel.vue'));
+/** A team's mailboxes and their send policy (Team settings > Integrations). */
+export const TeamMailboxes = page(() => import('./components/TeamMailboxes.vue'));
 /** The Cloud Link, as a Settings section and as the title bar's dialog. */
 export const LinkPanel = page(() => import('./components/LinkDialog.vue'));
 export const LinkDialog = dialog(() => import('./components/LinkDialog.vue'));

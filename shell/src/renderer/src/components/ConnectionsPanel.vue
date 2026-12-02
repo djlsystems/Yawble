@@ -164,6 +164,7 @@ onBeforeUnmount(() => off?.());
               <span class="muted">Scripts can read this mailbox on</span>
               <label v-for="t in teams" :key="t.id" class="check"><input type="checkbox" :checked="mailboxOn(c, t.id)" :disabled="busy !== null"
                 :data-test="`connection-mailbox-${c.id}-team-${t.id}`" @change="setMailboxTeam(c, t.id, ($event.target as HTMLInputElement).checked)" /> {{ t.name }}</label>
+              <span class="muted" :data-test="`connection-mailbox-${c.id}-send-hint`">Who a team may send to: the team's settings, Integrations.</span>
             </div>
             <div class="small" data-test="connection-usedby">
               <template v-if="c.usedBy.length">Used by {{ c.usedBy.join(', ') }}</template>

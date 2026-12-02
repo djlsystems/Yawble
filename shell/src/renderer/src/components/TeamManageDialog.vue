@@ -14,7 +14,7 @@ import RepoPullRequestsField from './RepoPullRequestsField.vue';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
-import { IntegrationDialog } from '../lazy';
+import { IntegrationDialog, TeamMailboxes } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
 import TeamFolders from './TeamFolders.vue';
 import TeamScripts from './TeamScripts.vue';
@@ -508,6 +508,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
         </div>
         <button :data-test="`team-int-edit-${i.name}`" @click="editingInt = i">Edit</button>
       </div>
+      <TeamMailboxes :team-id="team.id" :team-name="team.name" :api="api" />
       <IntegrationDialog v-if="editingInt" :api="api" :kind="editingInt.kind" :website="!!editingInt.website" :name="editingInt.name" :teams="[team]" :initial-scope="team.id" @close="intClosed" @saved="loadIntegrations" />
     </section>
 
