@@ -525,8 +525,15 @@ public static class HostTools
 /// <summary>The command line shown for an agent: one per run kind (see <see cref="SandboxLauncher.DescribeAsync"/>).</summary>
 /// <param name="HeadlessGroups">The headless line in parts (launcher tokens and built-in groups), for the agent editor.</param>
 /// <param name="InteractiveGroups">The interactive line in parts.</param>
+/// <param name="HeadlessMode">The credential mode a headless run of this agent uses (the launch's own choice).</param>
+/// <param name="InteractiveMode">The credential mode a terminal session uses.</param>
 public sealed record AgentCommandLines(CommandLineDescription Headless, CommandLineDescription Interactive,
-    CommandLineGroups HeadlessGroups, CommandLineGroups InteractiveGroups);
+    CommandLineGroups HeadlessGroups, CommandLineGroups InteractiveGroups, CredentialMode HeadlessMode, CredentialMode InteractiveMode)
+{
+    /// <summary>The agent's sign-in mode for the UI: "copied" when any run kind has the sign-in inside, else "held".</summary>
+    public string SignInMode => AgentPresets.SignInMode(HeadlessMode) == AgentPresets.SignInCopied || AgentPresets.SignInMode(InteractiveMode) == AgentPresets.SignInCopied
+        ? AgentPresets.SignInCopied : AgentPresets.SignInHeld;
+}
 
 /// <summary>A member as the launcher needs it: its policy id and its CLI preset.</summary>
 /// <param name="TeamEnv">The team's environment variables (0016), given to the run under the app's own.</param>
@@ -672,9 +679,8 @@ public sealed class SandboxLauncher(
             AgentCli.Grok => CredentialMode.GrokLogin,
             var other => AgentPresets.HostSignInMode(other),
         };
-        // Codex's TUI requires an HTTPS ChatGPT backend, which the gateway's plain-HTTP
-        // codex.yawble.internal is not: an interactive session keeps the host sign-in; headless runs stay gateway-held.
-        if (mode == CredentialMode.CodexGatewaySignIn && kind == RunKind.Interactive) return CredentialMode.CodexHostSignIn;
+        // Both run kinds of Codex are gateway-held: its terminal UI reads the same config.toml as exec (chatgpt_base_url and
+        // the model provider on plain-HTTP codex.yawble.internal, no WebSockets) and needs no HTTPS backend.
         // macOS: Claude's sign-in is in the login Keychain, which no sandbox is given; only the gateway-held mode exists there.
         if (mode == CredentialMode.ClaudeHostSignIn && host.Os == TargetOs.MacOS) return CredentialMode.ClaudeGatewaySignIn;
         return mode;
@@ -710,7 +716,8 @@ public sealed class SandboxLauncher(
             AgentPresets.Describe(headless, headlessMode, RunKind.Headless, m, custom),
             AgentPresets.Describe(interactive, interactiveMode, RunKind.Interactive, m, custom),
             AgentPresets.DescribeGroups(headless, headlessMode, RunKind.Headless, m, custom),
-            AgentPresets.DescribeGroups(interactive, interactiveMode, RunKind.Interactive, m, custom));
+            AgentPresets.DescribeGroups(interactive, interactiveMode, RunKind.Interactive, m, custom),
+            headlessMode, interactiveMode);
     }
 
     public RunRegistry Registry => registry;

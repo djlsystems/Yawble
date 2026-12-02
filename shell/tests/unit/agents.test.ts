@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
 import type { DetectedCli, YawbleApi } from '../../src/shared/api';
 import { isUiMethod } from '../../src/shared/methods';
@@ -299,5 +299,57 @@ describe('agents screen: after Install', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("agents screen: where each agent's sign-in is", () => {
+  const builtIn = (name: string) => ({ id: 0, name, baseCli: name, custom: false, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] });
+  const antigravity: DetectedCli = { ...claude, cliId: 'antigravity', executablePath: 'C:/agy/agy.exe', launcherPath: 'C:/agy/agy.exe' };
+  const described = (cli: string, mode?: string) => ({
+    cli, model: { model: '', source: 'cli', label: "The CLI's default" }, ...(mode ? { signInMode: mode } : {}),
+    headless: { argv: [cli], env: [], ...(mode ? { signInMode: mode } : {}) }, interactive: { argv: [cli], env: [], ...(mode ? { signInMode: mode } : {}) },
+  });
+
+  it('shows "sign-in held by Yawble" and "sign-in copied into the run" (with why, for Antigravity) from agents.commandLine', async () => {
+    const { api, calls } = fakeApi({
+      'agentProfiles.list': () => [builtIn('claude'), builtIn('antigravity'), { ...builtIn('my-agy'), id: 7, custom: true, baseCli: 'antigravity' }],
+      'agents.detect': () => [claude, antigravity],
+      'agents.commandLine': (p) => described(p.cli, p.cli === 'antigravity' ? 'copied' : 'held'),
+    });
+    const w = mount(AgentsDialog, { props: { api } });
+    await vi.waitFor(() => expect(w.find('[data-test=agent-cli-antigravity] [data-test=tile-signin-mode]').exists()).toBe(true));
+
+    const held = w.get('[data-test=agent-cli-claude] [data-test=tile-signin-mode]');
+    expect(held.text()).toBe('sign-in held by Yawble');
+    expect(held.attributes('data-mode')).toBe('held');
+    const copied = w.get('[data-test=agent-cli-antigravity] [data-test=tile-signin-mode]').text();
+    expect(copied).toBe('sign-in copied into the run (its Google account sign-in talks to Google over TLS, which the gateway cannot hold)');
+    // A custom agent shows its base CLI's mode; the built-ins are each described once, by CLI id.
+    expect(w.get('[data-test=agent-custom-my-agy] [data-test=tile-signin-mode]').text()).toBe(copied);
+    expect(calls.filter((c) => c.method === 'agents.commandLine').map((c) => c.params)).toEqual([{ cli: 'claude' }, { cli: 'antigravity' }]);
+
+    // The Command line dialog shows both run kinds, each with its own mode.
+    await w.get('[data-test=agent-cli-claude] [data-test=tile-cmd]').trigger('click');
+    await vi.waitFor(() => expect(w.find('[data-test=cmd-headless-signin]').exists()).toBe(true));
+    expect(w.get('[data-test=cmd-headless-signin]').text()).toBe('sign-in held by Yawble');
+    expect(w.get('[data-test=cmd-interactive-signin]').text()).toBe('sign-in held by Yawble');
+  });
+
+  it('shows no sign-in line, and no error, when the core sends no signInMode or the call fails', async () => {
+    const { api } = fakeApi({
+      'agentProfiles.list': () => [builtIn('claude'), builtIn('grok')],
+      'agents.detect': () => [claude, { ...claude, cliId: 'grok' }],
+      'agents.commandLine': (p) => { if (p.cli === 'grok') throw new Error('describe failed'); return described(p.cli); },
+    });
+    const w = mount(AgentsDialog, { props: { api } });
+    await vi.waitFor(() => expect(w.find('[data-test=agent-cli-claude] [data-test=tile-default-model]').exists()).toBe(true));
+    await flushPromises();
+    expect(w.find('[data-test=tile-signin-mode]').exists()).toBe(false);
+    expect(w.find('[data-test=agents-error]').exists()).toBe(false);
+
+    await w.get('[data-test=agent-cli-claude] [data-test=tile-cmd]').trigger('click');
+    await vi.waitFor(() => expect(w.find('[data-test=cmd-headless]').exists()).toBe(true));
+    expect(w.find('[data-test=cmd-headless-signin]').exists()).toBe(false);
+    expect(w.find('[data-test=cmd-interactive-signin]').exists()).toBe(false);
   });
 });
