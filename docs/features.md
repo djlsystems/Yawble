@@ -335,8 +335,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     its progress and result in the item and the **Approvals** log, like winget on Windows.
   - Closing the password window (pkexec exit code 126) or not being authorized (127) installs nothing: the item stays
     open and says so in plain words, with **Install** again; it is not reported as a package failure.
-  - Afterwards the app looks for the program again where a run's PATH looks (`/usr/local/bin`, `/usr/bin`, `/bin`,
-    which every sandbox reads). Found: every open request for that tool closes and each Manager is told
+  - Afterwards the app looks for the program again where every sandbox reads it (`/usr/bin`, `/bin`; `/usr/local/bin`
+    is on a run's PATH, but the sandbox does not mount `/usr/local`, so only a Node.js there counts, see Scripts). Found: every open request for that tool closes and each Manager is told
     "<tool> is installed; retry what was blocked". Not found: the item stays open with the package manager's output
     and **Try again**. A program found only under your home folder (such as `~/.dotnet/dotnet`) is not one a run can
     use: the item says the sandbox cannot see it.
@@ -1007,9 +1007,11 @@ the part that needs judgment.
 Scripts need Node.js 22 or later; the app does not ship it. A run is refused with "Scripts need Node.js 22 or later"
 when none is found, or with the version it found when that is older. Where the app looks, and what a run may read:
 - **Windows**: the folder of the first `node.exe` on PATH, on the run's PATH and read-only.
-- **Linux**: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` first (every run reads these; nothing is
-  granted; it may really be `nodejs` or `node-22` behind a `node` link there, while a `node` link there that goes into
-  the home is granted like a per-user install). Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
+- **Linux**: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` first. In `/usr/bin` or `/bin` nothing is granted
+  (every run reads these; it may really be `nodejs` or `node-22` behind a `node` link there). The sandbox does not mount
+  `/usr/local`, so a `/usr/local/bin/node` is granted as that file and `/usr/local/lib/node_modules` (never `/usr/local`),
+  and a `node` link in `/usr/local/bin` to a differently named program is skipped. A `node` link in a system folder that
+  goes into the home is granted like a per-user install. Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
   nvm (`~/.nvm/versions/node/*/bin`), Volta (`~/.volta/tools/image/node/*/bin`; its `~/.volta/bin` shim is skipped)
   and fnm (`node-versions/*/installation/bin` under `$FNM_DIR`, `~/.local/share/fnm` or `~/.fnm`), newest version first, after
   links. Its real `bin` folder goes on the run's PATH and its own install folder is granted read-only (for example

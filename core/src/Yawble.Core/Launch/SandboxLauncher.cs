@@ -57,8 +57,18 @@ public static class HostTools
     /// <summary>The developer tools a member may run, by program name, in PATH order on the sandbox.</summary>
     public static IReadOnlyList<string> WindowsTools { get; } = ["git", "dotnet", "node", "python"];
 
-    /// <summary>Linux: the system folders at the end of every run's PATH (SandboxRequestCompiler), which each sandbox reads: where a tool a run can use is.</summary>
+    /// <summary>
+    /// Linux: the system folders at the end of every run's PATH (SandboxRequestCompiler). The sandbox reads only
+    /// <see cref="LinuxSandboxReads"/> of them by itself: /usr/local is not in its read-only baseline (microsoft/mxc
+    /// bubblewrap-backend.md, 1.0.1 and 1.1.0), so a program there is seen only when granted.
+    /// </summary>
     public static IReadOnlyList<string> LinuxRunPath { get; } = ["/usr/local/bin", "/usr/bin", "/bin"];
+
+    /// <summary>Linux: the folders of <see cref="LinuxRunPath"/> every sandbox reads without a grant (its baseline binds /usr/bin and /bin).</summary>
+    public static IReadOnlyList<string> LinuxSandboxReads { get; } = ["/usr/bin", "/bin"];
+
+    /// <summary>Linux: the system folder on every run's PATH that no sandbox reads by itself (<see cref="LinuxRunPath"/>).</summary>
+    private const string LinuxLocalBin = "/usr/local/bin";
 
     /// <summary>
     /// Windows: for each of <see cref="WindowsTools"/>, the folder of the first such program on the core's PATH: git
@@ -382,8 +392,10 @@ public static class HostTools
     /// node-22, see <see cref="IsNodeName"/>) and reports 22 or later; when none does, the first one found at all, so the
     /// launch says which old version it is (<see cref="Scripts.NodeProgram.TooOldMessage"/>).
     /// <list type="bullet">
-    /// <item>Really in a system folder (<see cref="LinuxRunPath"/>, after links): nothing, as every run's PATH has it and
+    /// <item>Really in /usr/bin or /bin (<see cref="LinuxSandboxReads"/>, after links): nothing, as every run's PATH has it and
     /// every sandbox reads it. A link in a system folder that goes into the home is not system: it is granted as below.</item>
+    /// <item>Really /usr/local/bin/node: on every run's PATH, but the sandbox does not mount /usr/local, so the program file
+    /// and /usr/local/lib/node_modules (when there) are granted read-only. A link there is skipped (it is not inside).</item>
     /// <item>Elsewhere, real program &lt;prefix&gt;/bin/node: &lt;prefix&gt; read-only (~/.local/node,
     /// ~/.nvm/versions/node/v22.11.0, an fnm installation folder), and its real bin folder on PATH.</item>
     /// <item>When &lt;prefix&gt; is a folder that holds more than this Node.js (~/.local, /opt, /usr/local, an nvm, Volta or fnm
@@ -429,11 +441,21 @@ public static class HostTools
             // Only where the program really is counts: a system folder's link into the home is granted like any home node.
             var system = LinuxRunPath.Contains(folder, StringComparer.Ordinal);
             HostToolSet set;
-            if (system)
+            if (system && folder == LinuxLocalBin)
+            {
+                // On every run's PATH, but no sandbox mounts /usr/local (a nodejs.org tarball unpacked there, make install):
+                // the program file itself and /usr/local/lib/node_modules, read-only, never /usr/local. Only a real file
+                // called node: a link there (node -> node-22) is not in the sandbox, so node would not be found by name.
+                if (name != "node") continue;
+                var modules = "/usr/local/lib/node_modules";
+                set = new HostToolSet([], folderExists(modules) ? [real, modules] : [real]);
+            }
+            else if (system)
             {
                 if (!IsNodeName(name)) continue; // a shim (snap), not node itself
-                // nodejs or node-22 is run as node only through a link called node in a system folder.
-                if (name != "node" && !LinuxRunPath.Contains(dir, StringComparer.Ordinal)) continue;
+                // nodejs or node-22 is run as node only through a link called node in a folder the sandbox reads
+                // (a link in /usr/local/bin is not there inside).
+                if (name != "node" && !LinuxSandboxReads.Contains(dir, StringComparer.Ordinal)) continue;
                 set = new HostToolSet([], []);
             }
             else

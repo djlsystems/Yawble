@@ -6,7 +6,12 @@ export interface SandboxInfo {
   sdkVersion: string;
   nativeVersion: string;
   requestContract: string;
+  /** The request's telemetry setting: off turns off only the sandbox's optional events, not its Required ones. */
   telemetryEnabled: boolean;
+  /** What the sandbox sends whatever telemetryEnabled says, in words (an older core sends none). */
+  sends?: string;
+  /** The sandbox's Required Windows diagnostic events (an older core sends none). */
+  requiredTelemetryEvents?: string[];
 }
 
 /** The core's startup probe: what this host still needs before an agent can start (Linux: AppArmor, bwrap). */
