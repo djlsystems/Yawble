@@ -23,7 +23,7 @@ public static class ReleaseSignature
     /// </summary>
     public static readonly IReadOnlyList<string> PinnedKeys =
     [
-        // The Linux release key (P-256), held offline from the account that publishes releases.
+        // The release key (P-256) for SHA256SUMS-linux and SHA256SUMS-mac, held offline from the account that publishes releases.
         "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwdLWJ4t1SlTVny+zzVSr1QnMyah/hVCMho+tzh1ApgVTHHsIeDuKhW0M/MefQPJlGqhLtPsETFbwNOZ+h0wIQg==",
     ];
 
