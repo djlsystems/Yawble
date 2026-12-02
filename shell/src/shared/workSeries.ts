@@ -1,4 +1,4 @@
-// The core's stats.workSeries contract (card 944): work over time, bucketed, for the work chart (the Deliverables page
+// The core's stats.workSeries contract (core Stats/WorkSeries.cs): work over time, bucketed, for the work chart (the Deliverables page
 // and, through the <yawble-work-chart> widget, the cloud's workgroup and org pages).
 //   { filter, bucket, from, to, tz? } -> { buckets: [{ start, deliverables: { open, completed, closed }, agentMs, scriptMs }] }
 // filter: the same object deliverables.list takes (without its limit). Buckets start at local midnight in tz (week:
