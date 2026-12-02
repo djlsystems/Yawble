@@ -6,12 +6,13 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chosenFolderVariables, dataFolders, keepDataFlag, nsisInclude, runningImages } from '../nsis-include.mjs';
+import { chosenFolderVariables, dataFolders, keepDataFlag, loadWindowsBuilds, nsisInclude, runningImages, windowsVersionKey } from '../nsis-include.mjs';
 import { macros, run } from './fake-nsis.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..');
-const text = nsisInclude({ buildVersion: '2026.11.14.3' });
+const windowsBuilds = loadWindowsBuilds(repo);
+const text = nsisInclude({ buildVersion: '2026.11.14.3', windowsBuilds });
 const uninstall = (fake = {}) => run(text, 'customUnInstall', fake);
 const app = 'C:\\Users\\ana\\AppData\\Local\\Yawble';
 const companion = 'C:\\Users\\ana\\AppData\\Roaming\\yawble-companion';
@@ -152,12 +153,12 @@ test('the running check is for this user, and for both the window and the core',
 test('customInstall still writes the build version as DisplayVersion', () => {
   const r = run(text, 'customInstall');
   assert.deepEqual(r.details, ['reg SHELL_CONTEXT ${UNINSTALL_REGISTRY_KEY} DisplayVersion 2026.11.14.3']);
-  assert.ok(!nsisInclude({ buildVersion: '2026.11.14.3+dev.abc"x' }).includes('abc"x'));
+  assert.ok(!nsisInclude({ buildVersion: '2026.11.14.3+dev.abc"x', windowsBuilds }).includes('abc"x'));
 });
 
 test('the include is CRLF, its macros close, and it defines only electron-builder hooks and its own helper', () => {
   assert.ok(!/[^\r]\n/.test(text));
-  assert.deepEqual([...macros(text).keys()], ['customInstall', '_yawbleOverlaps', 'customUnInstall']);
+  assert.deepEqual([...macros(text).keys()], ['customInit', 'customInstall', '_yawbleOverlaps', 'customUnInstall']);
 });
 
 test('the folders are where the app and the companion keep them', () => {
@@ -174,7 +175,102 @@ test('the folders are where the app and the companion keep them', () => {
 test('build.mjs writes this include and keeps electron-builder\'s own app-data removal off', () => {
   const build = readFileSync(path.join(repo, 'packaging', 'build.mjs'), 'utf8');
   assert.match(build, /import\('\.\/nsis-include\.mjs'\)/);
-  assert.match(build, /writeFileSync\(nsisInclude, nsisIncludeText\(\{ buildVersion \}\)\)/);
+  assert.match(build, /writeFileSync\(nsisInclude, nsisIncludeText\(\{ buildVersion, windowsBuilds: loadWindowsBuilds\(repo\) \}\)\)/);
   assert.match(build, /include: nsisInclude,/);
   assert.match(build, /deleteAppDataOnUninstall: false,/);
+});
+
+// ------------------------------------------------------------------ Windows version (customInit)
+
+const key = `HKLM\\${windowsVersionKey}`;
+// Fake build values only: the real registry is never read.
+const install = (build, ubr, fake = {}) =>
+  run(text, 'customInit', {
+    ...fake,
+    registry: {
+      ...(build === undefined ? {} : { [`${key}\\CurrentBuild`]: String(build) }),
+      ...(ubr === undefined ? {} : { [`${key}\\UBR`]: ubr }),
+    },
+  });
+
+test('the table is microsoft/mxc v1.1.0 os-version-support.md\'s Process Isolation column', () => {
+  assert.deepEqual(windowsBuilds, [
+    { release: '24H2', build: 26100, ubr: 9278 },
+    { release: '25H2', build: 26200, ubr: 9278 },
+    { release: '26H2', build: 26300, ubr: 9550 },
+    { release: '26H1', build: 28000, ubr: 2804 },
+  ]);
+  const table = JSON.parse(readFileSync(path.join(repo, 'windows-builds.json'), 'utf8'));
+  assert.equal(table.sandboxRelease, '1.1.0');
+  assert.ok(table.source.endsWith('microsoft/mxc/blob/v1.1.0/docs/backends/process-container/os-version-support.md'));
+});
+
+for (const line of [
+  { release: '24H2', build: 26100, ubr: 9278 },
+  { release: '25H2', build: 26200, ubr: 9278 },
+  { release: '26H2', build: 26300, ubr: 9550 },
+  { release: '26H1', build: 28000, ubr: 2804 },
+]) {
+  test(`${line.release}: below ${line.build}.${line.ubr} stops with its own numbers, interactive and silent`, () => {
+    const r = install(line.build, line.ubr - 1, { answers: ['IDOK'] });
+    assert.deepEqual(r.prompts, [
+      `Yawble needs Windows 11 ${line.release} build ${line.build}.${line.ubr} or later; this PC has build ${line.build}.${line.ubr - 1}. Run Windows Update, then install again.`,
+    ]);
+    assert.notEqual(r.aborted, null);
+    const s = install(line.build, 0, { silent: true });
+    assert.deepEqual(s.prompts, []);
+    assert.notEqual(s.aborted, null, 'a silent install stops too');
+  });
+
+  test(`${line.release}: at and above ${line.build}.${line.ubr} installs`, () => {
+    for (const ubr of [line.ubr, line.ubr + 1, line.ubr + 5000]) {
+      const r = install(line.build, ubr);
+      assert.equal(r.aborted, null, `${line.build}.${ubr}`);
+      assert.deepEqual(r.prompts, []);
+    }
+  });
+}
+
+test('a build under the lowest line (23H2, Windows 10) stops, naming 24H2', () => {
+  for (const [build, ubr] of [[22631, 9999], [19045, 5000], [26099, 99999]]) {
+    const r = install(build, ubr, { answers: ['IDOK'] });
+    assert.deepEqual(r.prompts, [
+      `Yawble needs Windows 11 24H2 build 26100.9278 or later; this PC has build ${build}.${ubr}. Run Windows Update, then install again.`,
+    ]);
+    assert.notEqual(r.aborted, null);
+  }
+});
+
+test('a release line the table does not list, above the lowest, is newer and installs whatever its UBR', () => {
+  for (const build of [26120, 26250, 27000, 28001, 29500]) {
+    const r = install(build, 1);
+    assert.equal(r.aborted, null, String(build));
+    assert.deepEqual(r.prompts, []);
+  }
+});
+
+test('an unreadable CurrentBuild or UBR does not stop the install (the app checks again)', () => {
+  for (const [build, ubr] of [[undefined, 1], [26100, undefined], [undefined, undefined]]) {
+    const r = install(build, ubr);
+    assert.equal(r.aborted, null);
+    assert.deepEqual(r.prompts, []);
+  }
+});
+
+test('it reads CurrentBuild and UBR from HKLM in the 64-bit view and puts the view back', () => {
+  const r = install(26200, 9278, { regView: '32' });
+  assert.deepEqual(r.registry, [
+    { where: `${key}\\CurrentBuild`, view: '64' },
+    { where: `${key}\\UBR`, view: '64' },
+  ]);
+  assert.equal(windowsVersionKey, 'SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion');
+  const macro = macros(text).get('customInit');
+  assert.ok(macro.indexOf('SetRegView lastused') > macro.findIndex((l) => l.startsWith('ReadRegDWORD')));
+});
+
+test('the include is built from the table: another table gives other numbers', () => {
+  const other = nsisInclude({ buildVersion: '1', windowsBuilds: [{ release: '27H2', build: 30000, ubr: 100 }] });
+  const r = run(other, 'customInit', { answers: ['IDOK'], registry: { [`${key}\\CurrentBuild`]: '30000', [`${key}\\UBR`]: 99 } });
+  assert.match(r.prompts[0], /needs Windows 11 27H2 build 30000\.100 or later; this PC has build 30000\.99\./);
+  assert.throws(() => nsisInclude({ buildVersion: '1' }), /windowsBuilds/);
 });

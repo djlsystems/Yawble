@@ -56,6 +56,8 @@ public sealed class DoctorHostSystem(
         return new SandboxState(launcherProblem, state, detail ?? (state == "done" ? null : problem is null ? null : problem), gatewayProblem);
     }
 
+    public Sandboxing.WindowsBuild? WindowsBuild() => Sandboxing.WindowsBuildCheck.ReadThisPc();
+
     public LinkState Link()
     {
         var s = linkStatus();

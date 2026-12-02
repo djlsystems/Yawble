@@ -23,6 +23,13 @@ public interface ISandboxBackend
 
     /// <summary>An interactive run on a sandbox-owned PTY (SpawnWithPty): one output stream, one input stream.</summary>
     ISandboxProcess SpawnWithPty(string requestJson, PtySize size);
+
+    /// <summary>
+    /// True when the process is the sandbox's executor (wxc-exec), which refuses a request by writing a structured
+    /// error line to its stderr and exiting (<see cref="Sandboxing.SandboxDiagnostics"/>); false when the sandbox
+    /// refuses at spawn with a status (the in-process library).
+    /// </summary>
+    bool ExecutorReportsOnStderr => false;
 }
 
 /// <summary>
@@ -56,8 +63,14 @@ public interface ISandboxProcess : IDisposable
     void Resize(PtySize size);
 }
 
-/// <summary>Raised when the sandbox refuses or cannot start a sandbox. Status is the MXC_STATUS_* value.</summary>
-public sealed class SandboxStartException(int status, string message) : Exception(message)
+/// <summary>
+/// Raised when the sandbox refuses or cannot start a sandbox. Status is the MXC_STATUS_* value. Refusal is the
+/// sandbox's own coded answer; null when the core itself could not start it (a missing wxc-exec.exe, a granted path
+/// missing on the host), so a refusal code never stands for the core's own problem.
+/// </summary>
+public sealed class SandboxStartException(int status, string message, Sandboxing.SandboxRefusal? refusal = null) : Exception(message)
 {
     public int Status { get; } = status;
+
+    public Sandboxing.SandboxRefusal? Refusal { get; } = refusal;
 }
