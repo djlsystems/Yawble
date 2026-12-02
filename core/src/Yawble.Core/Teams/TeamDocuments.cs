@@ -163,17 +163,9 @@ public sealed class TeamDocuments(TeamRepos repos)
         var root = Root(team);
         var target = Resolve(root, path, mustExist: true);
         if (PathsEqual(target, root)) throw new DocumentsException("not_allowed", "the documents folder itself cannot be deleted");
-        if (Directory.Exists(target))
-        {
-            foreach (var f in Ops.FolderWalk.Files(target).Select(x => x.FullName))
-                File.SetAttributes(f, File.GetAttributes(f) & ~FileAttributes.ReadOnly);
-            Directory.Delete(target, recursive: true);
-        }
-        else
-        {
-            File.SetAttributes(target, File.GetAttributes(target) & ~FileAttributes.ReadOnly);
-            File.Delete(target);
-        }
+        // Never through the file's attributes: a hard link in the documents shares them with a file outside.
+        if (Directory.Exists(target)) Ops.TreeRemoval.Delete(target);
+        else Ops.TreeRemoval.DeleteFile(target);
     }
 
     // ------------------------------------------------------------------ path safety
