@@ -159,17 +159,36 @@ public sealed partial class BusEngine
             };
         }, ct);
 
-    /// <summary>Makes the planned team: its Manager, its hire list, then its members (team_create in the change log).</summary>
+    /// <summary>
+    /// Makes the planned team: its Manager, its hire list, then its members (team_create in the change log). All or
+    /// nothing: when anything after the team's row throws (a member refused, the hire list, a cancel) the half-made team
+    /// is deleted again and the exception goes on, so a caller that never got the team's id has nothing to clean up in
+    /// the database (backlog.dispatchNew, teams.create).
+    /// </summary>
     public async Task<long> CreatePlannedTeamAsync(string name, NewTeamPlan plan, string? repoPath, CancellationToken ct = default)
     {
-        var teamId = await CreateTeamAsync(name, plan.ManagerName, plan.ManagerCli, repoPath, ct);
-        if (plan.HireList.Count > 0) await WithGate(() => _store.InTransaction(() => { _store.SetHireList(teamId, plan.HireList); return true; }), ct);
-        for (var i = 0; i < plan.Members.Count; i++)
+        var teamId = await CreateTeamRowAsync(name, plan.ManagerName, plan.ManagerCli, repoPath, ct);
+        try
         {
-            var (memberName, cli) = plan.Members[i];
-            var role = i < plan.MemberRoles.Count ? plan.MemberRoles[i] : null;
-            if (role is null) await AddMemberAsync(teamId, memberName, cli, ct, Agents.Profiles.AgentChangeLog.HowTeamCreate);
-            else await AddMemberAsRoleAsync(teamId, memberName, cli, role, ct);
+            await RecordRepoAtCreationAsync(teamId, name, repoPath, ct);
+            if (plan.HireList.Count > 0) await WithGate(() => _store.InTransaction(() => { _store.SetHireList(teamId, plan.HireList); return true; }), ct);
+            for (var i = 0; i < plan.Members.Count; i++)
+            {
+                var (memberName, cli) = plan.Members[i];
+                var role = i < plan.MemberRoles.Count ? plan.MemberRoles[i] : null;
+                if (role is null) await AddMemberAsync(teamId, memberName, cli, ct, Agents.Profiles.AgentChangeLog.HowTeamCreate);
+                else await AddMemberAsRoleAsync(teamId, memberName, cli, role, ct);
+            }
+        }
+        catch (Exception e)
+        {
+            Log($"team {name.Trim()}: not made whole ({e.Message}); deleting it again");
+            try
+            {
+                foreach (var left in await DeleteTeamAsync(name.Trim(), CancellationToken.None)) Log($"team {name.Trim()}: left on disk: {left}");
+            }
+            catch (Exception d) { Log($"team {name.Trim()}: the half-made team could not be deleted ({d.Message}); delete it by hand"); }
+            throw;
         }
         return teamId;
     }

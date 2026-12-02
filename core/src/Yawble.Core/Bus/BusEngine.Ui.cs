@@ -71,6 +71,14 @@ public sealed partial class BusEngine
 {
     public async Task<long> CreateTeamAsync(string name, string managerName, string managerCli, string? repoPath, CancellationToken ct = default)
     {
+        var id = await CreateTeamRowAsync(name, managerName, managerCli, repoPath, ct);
+        await RecordRepoAtCreationAsync(id, name, repoPath, ct);
+        return id;
+    }
+
+    /// <summary>The team's row, its Manager and its picked folder, in one transaction (the first part of <see cref="CreateTeamAsync(string, string, string, string?, CancellationToken)"/>).</summary>
+    private async Task<long> CreateTeamRowAsync(string name, string managerName, string managerCli, string? repoPath, CancellationToken ct)
+    {
         MemberRow? manager = null;
         var id = await WithGate(() => _store.InTransaction(() =>
         {
@@ -84,10 +92,16 @@ public sealed partial class BusEngine
             return team;
         }), ct);
         LogFirstAgent(manager!, Agents.Profiles.AgentChangeLog.HowTeamCreate);
-        // A team given a folder (picked, or cloned from an address) knows its main repository from now on, not only after
-        // its first run. Outside the bus gate (git runs); a failure leaves it to the first run, as before.
-        if (!string.IsNullOrWhiteSpace(repoPath) && Repos is { } repos) await repos.RecordAtCreationAsync(id, name.Trim(), ct);
         return id;
+    }
+
+    /// <summary>
+    /// A team given a folder (picked, or cloned from an address) knows its main repository from now on, not only after
+    /// its first run. Outside the bus gate (git runs); a failure leaves it to the first run, as before.
+    /// </summary>
+    private async Task RecordRepoAtCreationAsync(long teamId, string name, string? repoPath, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(repoPath) && Repos is { } repos) await repos.RecordAtCreationAsync(teamId, name.Trim(), ct);
     }
 
     /// <summary>Adds a member. <paramref name="how"/> is what its first agent_changes row says (team_create when it comes
