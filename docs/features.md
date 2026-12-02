@@ -202,9 +202,15 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - Claude Code: the app's switch, a Claude subscription, or an Anthropic API key.
   - Grok: the app's switch, your Grok login, or an xAI API key.
   - The other CLIs: their own sign-in on this computer.
-- Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. Two cases put
-  your sign-in inside a member's own folder, where its agent can read it: a Codex terminal session, and every
-  Antigravity run.
+- Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. One case puts
+  your sign-in inside a member's own folder, where its agent can read it: every Antigravity run.
+- Each agent's card in Settings > Agents says where its sign-in is during its runs, and its Command line dialog says it
+  for each run kind:
+  - **sign-in held by Yawble**: Claude Code, Grok, GitHub Copilot, and Codex (headless runs and terminal sessions). The
+    run has only its run token; the gateway adds your sign-in to each model request.
+  - **sign-in copied into the run**: Antigravity (Windows). Signed in with a Google account, it talks to Google over TLS,
+    which the gateway cannot hold. At each launch the app reads its sign-in from Windows Credential Manager, refuses the
+    run if that is empty or not JSON, and writes it into the member's own folder; nothing is copied back after the run.
 - Claude Code on macOS keeps its sign-in in the login Keychain item "Claude Code-credentials". The app's gateway reads
   it there with macOS's own `security` tool, the same tool Claude Code uses to keep the item, so macOS shows no
   Keychain prompt. The gateway keeps the token in memory and reads the item again only shortly before the token
@@ -237,8 +243,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 
 - Every agent run, Concierge turn and guardrail check runs in its own sandbox.
 - Each run has its own gateway on this computer. It is the run's only network path, and it adds the real credential
-  to model requests outside the sandbox. The sandbox holds no model credential, except in a Codex terminal session
-  and an Antigravity run, which get a copy of your sign-in to that CLI.
+  to model requests outside the sandbox. The sandbox holds no model credential, except in an Antigravity run, which
+  gets a copy of your sign-in to that CLI.
 - The run gets a random run token. It works only for that run and stops when the run ends.
 - Network: model and team traffic go through the gateway. Other hosts are reachable only if allowed; every refusal
   is logged.

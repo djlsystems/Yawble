@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { linkParts } from '../links';
-import { installable } from '../agentClis';
+import { installable, signInModeLabel } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import type { AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/api';
@@ -32,6 +32,8 @@ const props = withDefaults(defineProps<{
   starting?: 'terminal' | 'test' | null;
   /** Update was clicked and the core is opening the CLI's update terminal: that button shows a spinner. */
   updating?: boolean;
+  /** agents.commandLine's signInMode for this agent ("held" or "copied"); none (an older core, or not loaded): no line. */
+  signInMode?: string | null;
 }>(), { mayTerminal: true, mayInstall: true, mayChange: true });
 const emit = defineEmits<{ terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: [] }>();
 
@@ -40,6 +42,7 @@ const found = computed(() => !!props.detected?.found);
 const terminalOk = computed(() => props.mayTerminal);
 const installOk = computed(() => props.mayInstall);
 const changeOk = computed(() => props.mayChange);
+const signInMode = computed(() => signInModeLabel(props.signInMode, props.cliId));
 </script>
 
 <template>
@@ -86,6 +89,7 @@ const changeOk = computed(() => props.mayChange);
       <div v-if="found && !custom && detected?.signIn?.detail" :class="detected.signIn.status === 'signed-in' ? 'muted' : 'warn'"
         :data-status="detected.signIn.status" data-test="cli-signin">{{ detected.signIn.detail }}</div>
       <div v-else-if="detected && !found" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
+      <div v-if="signInMode" class="muted" :data-mode="props.signInMode" data-test="tile-signin-mode">{{ signInMode }}</div>
       <div v-if="loading" class="muted faint" data-test="tile-default-model-loading" aria-label="Loading the default model">Default model: …</div>
       <div v-else class="muted" data-test="tile-default-model">Default model: {{ defaultModel || "the CLI's default" }}</div>
       <ul v-if="detected?.problems.length" class="problems" data-test="cli-problems">
