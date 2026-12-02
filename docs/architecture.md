@@ -241,6 +241,9 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     the run), for GitHub Copilot (the token in `COPILOT_GITHUB_TOKEN`) and for Codex (a copy of `auth.json` in the
     member's Codex home, written back when the run refreshed it and only after checks on its shape and account:
     `SignInCopy`). The app's wiring (`HostSignInModes`) never selects them.
+  - `agents.commandLine` says which applies to an agent: `signInMode` is `held` (the gateway holds the sign-in) or
+    `copied` (the sign-in is inside the run), for the agent and for each run kind (`headless.signInMode`,
+    `interactive.signInMode`).
 
 - **Per-run gateway.** Each run gets its own gateway on `127.0.0.1:<ephemeral>`, handed to the sandbox as its only
   network proxy, and a random run token (`YAWBLE_RUN_TOKEN`, also every CLI's credential placeholder). The token
