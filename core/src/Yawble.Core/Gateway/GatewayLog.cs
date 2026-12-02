@@ -32,6 +32,9 @@ public static class GatewayEventKinds
 
     /// <summary>A client ended the TLS handshake with the gateway's stand-in certificate (it pins certificates, or does not trust the CA).</summary>
     public const string ReadWebHandshake = "read-web-handshake";
+
+    /// <summary>A certificate check (OCSP/CRL) to a built-in host forwarded over plain http (CertCheckHosts): not a refusal.</summary>
+    public const string CertCheck = "cert-check";
 }
 
 /// <summary>One host's Read the web requests for a team (<see cref="GatewayLog.ReadWebHosts"/>).</summary>
@@ -99,6 +102,9 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
 
     /// <summary>The run's connection-limit row per cap (its detail), which a repeat counts on: a flood is one row, not one per connection.</summary>
     private readonly Dictionary<(long, string), long> _limitRefused = [];
+
+    /// <summary>The run's certificate-check row per host and status, which a repeat counts on.</summary>
+    private readonly Dictionary<(long, string), long> _certChecks = [];
 
     /// <summary>
     /// Runs and model vhosts whose successful forward is written, with no credential problem or rate limit there since
@@ -177,6 +183,19 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
                 if (_limitRefused.TryGetValue(key, out var id) && Increment(id)) return;
                 if (_limitRefused.Count > 10_000) _limitRefused.Clear();
                 _limitRefused[key] = Insert(e);
+            }
+            return;
+        }
+
+        if (e.Kind == GatewayEventKinds.CertCheck && e.RunId is { } checkRun)
+        {
+            // Certificate checks come with every new https site: one row per run, host and status, its count raised.
+            var key = (checkRun, $"{(e.Vhost ?? "").ToLowerInvariant()} {e.Status}");
+            lock (_lock)
+            {
+                if (_certChecks.TryGetValue(key, out var id) && Increment(id)) return;
+                if (_certChecks.Count > 10_000) _certChecks.Clear();
+                _certChecks[key] = Insert(e);
             }
             return;
         }

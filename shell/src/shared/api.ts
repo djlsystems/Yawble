@@ -836,6 +836,13 @@ export interface NetworkAsk {
   domain?: string | null;
   /** The domain allow that may be offered ("*.digicert.com"); null or absent when only the host may be allowed. */
   domainPattern?: string | null;
+  /**
+   * What the ask came from (core 0080): "c:<card id>" or "d:<deliverable>". One member's waiting asks with the same group
+   * are one item in Needs you, whatever their domains; null or absent: grouped by domain.
+   */
+  group?: string | null;
+  /** The card the ask came from; null or absent when not known. */
+  card?: number | null;
 }
 /** policy.checkHosts {hosts}: each entry as the core's floor rule judges it (FloorRules.HostProblem); problem null means accepted. */
 export interface HostProblem { host: string; problem: string | null }
@@ -1427,6 +1434,11 @@ export interface BoardCard {
   lease?: { state: 'holding' | 'waiting'; what: string | null; position: number | null };
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
   time?: ItemTime | null;
+  /**
+   * The deliverables that retried this card after the person allowed a host and nothing of its member was open
+   * (board_card_retries, 0079), oldest first. A retry deliverable makes no card of its own. Older cores: absent.
+   */
+  retries?: { deliverable: number; at: string }[] | null;
 }
 export interface BoardTrailLine { id: number; at: string; source: string; kind: string; text: string }
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }

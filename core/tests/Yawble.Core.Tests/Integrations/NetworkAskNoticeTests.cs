@@ -12,7 +12,7 @@ namespace Yawble.Core.Tests.Integrations;
 
 /// <summary>
 /// Merged "now allowed" notices: allows told to one team's Manager within the notice window
-/// (5 s) become one wake listing every host; allows further apart are told apart. Fakes only: a temporary database,
+/// (30 s) become one wake (here no member has open work, so the Manager is the receiver) listing every host; allows further apart are told apart. Fakes only: a temporary database,
 /// a fake clock whose timers fire only when the test moves it, and a recording tell.
 /// </summary>
 public sealed class NetworkAskNoticeTests : IDisposable
@@ -73,11 +73,11 @@ public sealed class NetworkAskNoticeTests : IDisposable
     }
 
     [Fact]
-    public void TheWindowIsFiveSeconds_ByDefault()
+    public void TheWindowIsThirtySeconds_ByDefault()
     {
         var asks = new NetworkAskService(_db.ConnectionString, new StoreNetworkPolicy(_policies, (_, _) => throw new InvalidOperationException(), _ => throw new InvalidOperationException()),
             (_, _, _, _, _) => Task.CompletedTask);
-        Assert.Equal(TimeSpan.FromSeconds(5), asks.NoticeWindow);
+        Assert.Equal(TimeSpan.FromSeconds(30), asks.NoticeWindow);
     }
 
     [Fact]
@@ -90,7 +90,7 @@ public sealed class NetworkAskNoticeTests : IDisposable
         await AllowAsync("Alpha/Priya", "crl4.digicert.com");
         Assert.Empty(_told); // the window is still open
 
-        _time.Advance(TimeSpan.FromSeconds(3)); // 5 s after the first
+        _time.Advance(TimeSpan.FromSeconds(28)); // 30 s after the first
 
         var told = Assert.Single(_told);
         Assert.Equal(("Alpha", "Manager"), (told.Team, told.Member));
@@ -101,15 +101,15 @@ public sealed class NetworkAskNoticeTests : IDisposable
     }
 
     [Fact]
-    public async Task TwoAllowsTenSecondsApart_AreToldApart()
+    public async Task TwoAllowsFortySecondsApart_AreToldApart()
     {
         await AllowAsync("Alpha/Priya", "api.nuget.org");
-        _time.Advance(TimeSpan.FromSeconds(10));
+        _time.Advance(TimeSpan.FromSeconds(40));
         Assert.Equal("api.nuget.org is now allowed for Priya; retry what was blocked. It applies to runs that start from now on.", Assert.Single(_told).Text);
 
         await AllowAsync("Alpha/Priya", "crl3.digicert.com");
         Assert.Single(_told);
-        _time.Advance(TimeSpan.FromSeconds(5));
+        _time.Advance(TimeSpan.FromSeconds(30));
 
         Assert.Equal(2, _told.Count);
         Assert.Equal("crl3.digicert.com is now allowed for Priya; retry what was blocked. It applies to runs that start from now on.", _told[1].Text);
@@ -122,7 +122,7 @@ public sealed class NetworkAskNoticeTests : IDisposable
         await AllowAsync("Alpha/Bo", "registry.npmjs.org");
         await AllowAsync("Alpha/Priya", "crl3.digicert.com");
         await AllowAsync("Alpha/Bo", "pypi.org", NetworkAskChoices.Team);
-        _time.Advance(TimeSpan.FromSeconds(5));
+        _time.Advance(TimeSpan.FromSeconds(30));
 
         var told = Assert.Single(_told);
         Assert.Equal("api.nuget.org and crl3.digicert.com are now allowed for Priya; retry what was blocked. " +
@@ -135,15 +135,15 @@ public sealed class NetworkAskNoticeTests : IDisposable
     public async Task EachTeamsManager_HasItsOwnWindow()
     {
         await AllowAsync("Alpha/Priya", "api.nuget.org");
-        _time.Advance(TimeSpan.FromSeconds(3));
+        _time.Advance(TimeSpan.FromSeconds(20));
         await AllowAsync("Beta/Wren", "pypi.org");
-        _time.Advance(TimeSpan.FromSeconds(2)); // Alpha's window ends; Beta's is open for 3 s more
+        _time.Advance(TimeSpan.FromSeconds(10)); // Alpha's window ends; Beta's is open for 20 s more
 
         var alpha = Assert.Single(_told);
         Assert.Equal(("Alpha", "Manager"), (alpha.Team, alpha.Member));
         Assert.StartsWith("api.nuget.org is now allowed for Priya;", alpha.Text);
 
-        _time.Advance(TimeSpan.FromSeconds(3));
+        _time.Advance(TimeSpan.FromSeconds(20));
         Assert.Equal(2, _told.Count);
         Assert.Equal(("Beta", "Manager"), (_told[1].Team, _told[1].Member));
         Assert.StartsWith("pypi.org is now allowed for Wren;", _told[1].Text);
@@ -156,7 +156,7 @@ public sealed class NetworkAskNoticeTests : IDisposable
         await AllowAsync("Alpha/Priya", "pypi.org", NetworkAskChoices.Everywhere);
         Assert.Empty(_told);
 
-        _time.Advance(TimeSpan.FromSeconds(5));
+        _time.Advance(TimeSpan.FromSeconds(30));
 
         Assert.Equal(2, _told.Count);
         Assert.Contains(_told, t => t is { Team: "Alpha", Member: "Manager" } && t.Text.StartsWith("pypi.org is now allowed for Priya; retry what was blocked. The person allowed it for every agent on this computer.", StringComparison.Ordinal));
@@ -171,8 +171,9 @@ public sealed class NetworkAskNoticeTests : IDisposable
         _asks.RequestFromAgent(priya, "crl3.digicert.com", "NuGet's signature revocation check", deliverable: 40, causation: 41);
         var id = _asks.Asks().Single(a => a.Host == "crl3.digicert.com").Id;
         await _asks.AnswerAsync(id, NetworkAskChoices.Agent, null, Ct);
-        _time.Advance(TimeSpan.FromSeconds(5));
+        _time.Advance(TimeSpan.FromSeconds(30));
 
+        // No card is known for Priya: the plain note, in the first ask's deliverable.
         Assert.Equal(41, Assert.Single(_told).Causation);
     }
 

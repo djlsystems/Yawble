@@ -261,6 +261,22 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   was refused: the method and a short path, without its query), how many times it was refused since when, and what a
   package registry is for (api.nuget.org: NuGet; registry.npmjs.org: npm; pypi.org and files.pythonhosted.org: pip).
   The strip is one scrolling box at most half the window high (40% on a phone), so the view below stays usable.
+  - **One item per card**: a member's waiting requests from the same card (or, with no card, the same deliverable)
+    are one item, whatever their domains: "For card 12: api.nuget.org, registry.npmjs.org (2 hosts)". This
+    covers the refusals of the member's run going, its `request_host` calls and the card's named hosts. Two cards'
+    requests are never one item, even under one domain. A refusal with no run going is grouped by domain as above.
+  - **One answer for the item**: Allow (for the agent, the team or everywhere) allows every host the item lists, and
+    Deny denies each of them and tells the member once. Only the hosts the item listed when you clicked are answered:
+    a host that arrives after is its own answer. Each host's decision is stored on its own, as for a single request.
+    The domain allow is offered only when every host of the item is under one domain.
+  - **Several hosts in one request**: `request_host` takes a list (`hosts`), up to 50 hosts in one call, and they
+    are one item. Each entry is read as a host name: case and a trailing dot are normalised, a URL is read as its host
+    (https://x.com/a is x.com), a repeat counts once, an empty entry is skipped; a port, a path without a scheme, an IP
+    address, a private or vendor name is refused with its reason and not asked. More than 50 refuses the whole call.
+    A host already allowed for the member, or denied for it in the last 24 hours, is not asked again.
+  - **Hosts named on a card**: the Manager can list the hosts a card's work needs (`board` plan or edit with
+    `hosts`, checked the same way; edit replaces the list). When the Manager tells a member that card, the hosts not
+    already allowed for that member are asked at once, in one item, before the member's run is refused them.
   - **Answer all**: with two or more items waiting, a bar above them answers every item at once: **Allow all for
     their agents**, **Allow all for their teams**, **Allow all everywhere** or **Deny all**. The first click says what
     it will do; **Confirm** sends it. Each item is answered as its own buttons would with the host choice (never the
@@ -283,12 +299,24 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     listing all of them.
   Only the host or the domain allow you chose is added, only after your click, through the same checks as a policy
   change; it applies from the member's next run. A later refusal of a host the domain allow covers is not asked about:
-  the agent is told the host is allowed from its next run. After an allow the team's Manager is told "<host> is now allowed for <member>; retry what was
-  blocked"; allows within 5 s of each other reach it as one message listing every host ("crl3.digicert.com and
-  ocsp.digicert.com are now allowed for Priya; ..."), so it runs once. A domain allow is one message too, naming the
-  pattern and every member whose requests it closed ("*.digicert.com is now allowed for Priya and Bo; ..."). A member whose own override narrows the host list also gets the host in its loosen block for an everywhere
-  answer; a team's list is added after the override, so it reaches that member as it is. The Manager is told only once
-  the member's effective hosts include it. If the policy store refuses the change, the item stays and shows why: in a
+  the agent is told the host is allowed from its next run.
+  - **Retry in place:** after an allow, each member whose request it closed is told "<host> is now allowed for
+    <member>; retry what was blocked" itself, inside the work it already has open: its card not in Done in the
+    request's deliverable, a run going, or its newest card not in Done, in a deliverable not ended. No new deliverable
+    is started for it. Only when nothing of that member is open is the team's Manager told: in the request's
+    deliverable while it is open, else in one new deliverable that retries the blocked card ("This retries card N.").
+    A member removed from the team since it asked is told nothing.
+  - **30 s batching:** allows reaching one receiver (a member, or the Manager when nothing is open) within 30 seconds
+    of each other are one message listing every host ("crl3.digicert.com and ocsp.digicert.com are now allowed for
+    Priya; ..."), so it runs once. Who receives it is looked up again when the 30 seconds end. A domain allow is one
+    message too, naming the pattern and every member whose requests it closed ("*.digicert.com is now allowed for
+    Priya and Bo; ...").
+  - **Retry chip:** a deliverable started to retry a card makes no card of its own. The original card gets a "retry"
+    line in its trail and, on the board, a small chip "Retried in deliverable N" ("Retried in deliverables N and M"
+    for more than one).
+  A member whose own override narrows the host list also gets the host in its loosen block for an everywhere
+  answer; a team's list is added after the override, so it reaches that member as it is. The allow notice is sent only
+  once the member's effective hosts include it. If the policy store refuses the change, the item stays and shows why: in a
   remote view, a call the Cloud Link refuses says to answer it in the window, and any other failure shows its own
   error. **Allow for this team** is one write, checked against every member's run first, so a refusal changes nothing.
   - **The team's allow list** (see Sandbox and policy): a member's policy shows each team host as
@@ -303,6 +331,19 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     told to use the https:// address: plain http is refused even once the host is allowed. Only a refused plain-http
     request to a real outside host carries this note. A gateway virtual host (`*.yawble.internal`), a model vendor or
     sign-in host, and an https refusal (CONNECT or `https://` absolute-form) never do.
+  - **Certificate checks:** the one exception to "only https". A built-in list of certificate-revocation (OCSP and
+    CRL) hosts of the major certificate authorities (Let's Encrypt, DigiCert, Amazon Trust, GlobalSign, Google Trust
+    Services, Sectigo, Comodo, Entrust, IdenTrust, Microsoft) is reachable from every run without an ask: a plain-http
+    absolute-form GET or POST on port 80 to a listed host is forwarded, and for `*.microsoft.com` only under `/pki/`.
+    Names are compared after IDN and case normalisation, by label boundary; user info, a trailing dot, a Host header
+    naming another host, another port, CONNECT and other methods are handled as for any host. Each forward is a
+    counted `cert-check` row in the gateway log, never a refusal. The list is read with `network.certCheckHosts`.
+    A certificate check is never a network ask: it adds nothing to Needs you or to the Monitor's "need you" count.
+  - **Certificate-check list in Settings:** Settings > Network shows the list read-only: each host's pattern (an exact
+    name, or `*.suffix` for any name under it), its certificate authority, and "only /pki/" where a path limit applies,
+    with plain http on port 80, GET or POST. It states the known gap: `oneocsp.microsoft.com` is not listed, so its
+    checks (outside `/pki/`) are refused like any other plain-http request. When the list cannot be read, it says so in one line instead of
+    showing an empty list.
   - **Limit:** at most five different hosts wait per member at once, counted by host even when they are one grouped
     item. A repeat of a host already waiting only counts up.
   - **Domain allows in the policy editors:** the global allowed hosts (Settings > Guardrails) and a member's Loosen…
@@ -646,6 +687,28 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - The Deliverables dialog and a team tile's deliverables show each deliverable's item label as the same link, and a
     deliverable node's panel on the Monitor names its backlog item.
   - Time only: no tokens or cost.
+- **Work statistics** (the core's `stats.workSeries`, read only): the deliverables, agent time and script time of the
+  Deliverables page's filter, per period, for a chart.
+  - Asked with `{ filter, bucket, from, to, tz }`. **filter** is exactly what `deliverables.list` takes (team, text,
+    state, goal, retros), read by the same code: the series counts exactly the deliverables the list shows, without the
+    list's row cap. **bucket** is `day`, `week`, `month`, `quarter` or `year`; left out, the range picks it (a day up to
+    30 days, a week up to about six months, a month up to two years, else a quarter). **from** and **to** are a date
+    (`2026-11-01`: that day; as **to**, the whole day) or an ISO time with its offset. **tz** is an IANA zone
+    (`Europe/London`); left out, this computer's. On Windows the core finds IANA zones through a table it carries
+    (`core/src/Yawble.Core/Stats/iana-windows-zones.tsv`), since it runs without ICU.
+  - Each bucket starts at local midnight in that zone (a week on Monday, a quarter on 1 January, April, July or
+    October) and is given as a UTC instant, so computers asked with the same zone return the same starts and the cloud
+    adds them up per start. A DST day is 23 or 25 hours. Periods with nothing in them are there, as zeros.
+  - Per bucket: **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or ended
+    in; in the bucket it ended in by how it ended (closed also counts expired), before that as open. **agentMs**: its
+    agents' runs (a run across a boundary is split, one still running counts up to now; a script's member and
+    interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split and up to now; a run a
+    tell started counts with the deliverable it ran in (when the filter keeps it), any other with its team (when the
+    filter's team, or all teams, includes it).
+  - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
+  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (off until you turn it on). It is a read
+    group: while it is on, a Visitor reads the statistics too, as a Visitor reads the Deliverables page; off, every
+    viewer is told to turn it on on the computer. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's
   size and when it was last modified.
   - Every member reads and writes it as plain files.
@@ -1471,6 +1534,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Teams | **Default agents** for new teams (the Manager's name and agent, and optional members, each ticked **On new teams** or offered as a one-click add), and **Member names**: the list new members' first names come from, with **Generate** for a country |
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit |
+| Network | The built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http, read-only (see Network approvals) |
 | Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
 | Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |

@@ -21,6 +21,8 @@ namespace Yawble.Core.Launch;
 /// (<see cref="RunTempFolder"/>); read from the system when null. <paramref name="RunTempOwner"/> is this core, written in
 /// the owner marker beside each run's folder so another app instance's sweep keeps it. <paramref name="ToolsNow"/>, when
 /// set, is read at every launch in place of both: its PATH folders and its read-only grants (<see cref="HostTools.DetectSet"/>).
+/// <paramref name="WindowsBuildNow"/> (Windows): this PC's build, read before every launch; a build below
+/// <see cref="WindowsBuildCheck"/>'s table ends the launch before the sandbox is called, with the build it needs. Null: no check.
 /// </summary>
 public sealed record LaunchHost(
     TargetOs Os,
@@ -35,7 +37,8 @@ public sealed record LaunchHost(
     Func<string, string?>? RealPath = null,
     string? UserTempDir = null,
     RunTempOwner? RunTempOwner = null,
-    Func<HostToolSet>? ToolsNow = null);
+    Func<HostToolSet>? ToolsNow = null,
+    Func<WindowsBuild?>? WindowsBuildNow = null);
 
 /// <summary>
 /// The host tools a run gets: the folders on its PATH (<see cref="RunLayout.HostToolFolders"/>) and what it may read of
@@ -606,6 +609,12 @@ public sealed record LaunchOutcome(
     /// <summary>A probe launch's own output (<see cref="LaunchRequest.Probe"/>); null for an agent run.</summary>
     public LaunchProbeOutput? ProbeOutput { get; init; }
 
+    /// <summary>
+    /// The sandbox's own coded refusal or failure, when it gave one: from the in-process library's status at spawn,
+    /// or from wxc-exec's structured error line on stderr (sandbox 1.1.0). Switch on its Code; null otherwise.
+    /// </summary>
+    public Yawble.Core.Sandboxing.SandboxRefusal? Refusal { get; init; }
+
     public IReadOnlyDictionary<string, object?> Details() => new Dictionary<string, object?>
     {
         ["runKey"] = RunKey,
@@ -617,6 +626,7 @@ public sealed record LaunchOutcome(
         ["durationMs"] = Exit is null ? null : (long)Exit.Duration.TotalMilliseconds,
         ["guardrails"] = Guardrails.Select(g => new Dictionary<string, string> { ["kind"] = g.Kind, ["path"] = g.Path, ["action"] = g.Action }).ToList(),
         ["retryAfter"] = RateLimitedUntil?.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        ["sandboxRefusal"] = Refusal?.WireCode,
     };
 }
 
@@ -771,6 +781,12 @@ public sealed class SandboxLauncher(
         records.Started(runKey, request.Bus?.RunId, member.Team, member.Name, cliName, kindName, backend.Name);
 
         LaunchOutcome Fail(string reason) => Finish(runKey, RunEnd.StartFailed, reason, null, []);
+
+        // Windows: a build the sandbox's table says is too old (it refuses every run there) stops here, saying which build
+        // it needs, for agent runs, scripts and the guardrail check alike.
+        if (host.Os == TargetOs.Windows && host.WindowsBuildNow?.Invoke() is { } windowsBuild
+            && WindowsBuildCheck.Check(windowsBuild) is { Supported: false, Message: { } tooOld })
+            return Fail(tooOld);
 
         // A probe never uses the model credential (it makes no model call), so it runs under the default mode when the
         // person has not set one up yet, and says so; an agent run cannot start without one.
@@ -1017,7 +1033,7 @@ public sealed class SandboxLauncher(
                 }
                 catch (SandboxStartException ex)
                 {
-                    return Finish(runKey, RunEnd.StartFailed, ex.Message, null, guardrails);
+                    return Finish(runKey, RunEnd.StartFailed, ExplainRefusal(ex.Refusal) ?? ex.Message, null, guardrails, ex.Refusal);
                 }
 
                 using (process)
@@ -1066,10 +1082,19 @@ public sealed class SandboxLauncher(
                     guardrails.AddRange(PostRunChecks.Run(layout, mode, token));
                     var verdict = gateway.Verdict();
                     var end = exit.End;
+                    // wxc-exec refuses a request with a structured error line on stderr and its code's exit code; it
+                    // shares stderr with the workload, so only the last such line that agrees with the exit code counts.
+                    var refusal = end == RunEnd.Failed && backend.ExecutorReportsOnStderr
+                        ? Yawble.Core.Sandboxing.SandboxDiagnostics.ExecutorRefusal((errors ?? output).Snapshot(), exit.ExitCode)
+                        : null;
+                    // A code refused before launch means the agent never started: the run did not start, as on the
+                    // in-process route. backend_error can come from an accepted run, so that run stays failed.
+                    if (refusal is not null && refusal.Code.RefusedBeforeLaunch()) end = RunEnd.StartFailed;
                     // grok -p exits 0 on a revoked credential: the gateway's log decides, not the exit code.
-                    if (end is RunEnd.Completed or RunEnd.Failed && verdict.CredentialRejected) end = RunEnd.Credential;
-                    var outcome = Finish(runKey, end, ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason), exit, guardrails)
-                        with { RateLimitedUntil = end == RunEnd.Failed ? verdict.RateLimitedUntil : null };
+                    if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && verdict.CredentialRejected) end = RunEnd.Credential;
+                    var reason = ExplainRefusal(refusal) ?? refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason);
+                    var outcome = Finish(runKey, end, reason, exit, guardrails, refusal)
+                        with { RateLimitedUntil = end == RunEnd.Failed && refusal is null ? verdict.RateLimitedUntil : null };
                     return probeContext is null ? outcome : outcome with
                     {
                         ProbeOutput = new LaunchProbeOutput(runNumber, mode, credentialReady,
@@ -1102,10 +1127,22 @@ public sealed class SandboxLauncher(
         }
     }
 
-    private LaunchOutcome Finish(string runKey, RunEnd end, string? reason, SupervisedExit? exit, IReadOnlyList<GuardrailEvent> guardrails)
+    /// <summary>
+    /// Windows: the plain message for a sandbox refusal that says this host cannot run it
+    /// (<see cref="WindowsBuildCheck.ExplainRefusal(SandboxRefusal?, WindowsBuild?, IReadOnlyList{WindowsReleaseLine}?)"/>),
+    /// with this PC's build read now (<see cref="LaunchHost.WindowsBuildNow"/>, null when it cannot be read). Null for any
+    /// other code, no refusal (the app's own problem), another OS, or a host without the build check: today's reason stays.
+    /// </summary>
+    private string? ExplainRefusal(SandboxRefusal? refusal) =>
+        host.Os == TargetOs.Windows && host.WindowsBuildNow is { } buildNow && WindowsBuildCheck.IsHostRefusal(refusal)
+            ? WindowsBuildCheck.ExplainRefusal(refusal, buildNow())
+            : null;
+
+    private LaunchOutcome Finish(string runKey, RunEnd end, string? reason, SupervisedExit? exit, IReadOnlyList<GuardrailEvent> guardrails,
+        Yawble.Core.Sandboxing.SandboxRefusal? refusal = null)
     {
         records.Ended(runKey, end, exit, reason, guardrails);
-        return new LaunchOutcome(runKey, end, reason, exit, guardrails);
+        return new LaunchOutcome(runKey, end, reason, exit, guardrails) { Refusal = refusal };
     }
 
     private static string? ReasonFor(RunEnd end, SupervisedExit exit, ComputeLimits limits, string? credentialReason = null)

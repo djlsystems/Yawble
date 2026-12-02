@@ -54,7 +54,7 @@ public class IpcServerTests
         var info = (await client.CallAsync("core.getInfo", null, Ct))!["result"]!;
 
         Assert.Equal(CoreInfo.Version, info["version"]!.GetValue<string>());
-        Assert.Equal("1.0.1", info["sandbox"]!["sdkVersion"]!.GetValue<string>());
+        Assert.Equal("1.1.0", info["sandbox"]!["sdkVersion"]!.GetValue<string>());
         Assert.Equal("1.0.0", info["sandbox"]!["requestContract"]!.GetValue<string>());
         Assert.False(info["sandbox"]!["telemetryEnabled"]!.GetValue<bool>());
         Assert.Equal("0001_baseline", info["schema"]![0]!.GetValue<string>());

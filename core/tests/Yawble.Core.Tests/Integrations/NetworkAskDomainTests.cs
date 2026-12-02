@@ -126,7 +126,7 @@ public sealed class NetworkAskDomainTests : IDisposable
         Assert.Empty(_policies.TeamHosts(_alpha));
         Assert.Empty(_policies.GetGlobal().Network.AllowHosts);
 
-        _time.Advance(TimeSpan.FromSeconds(5));
+        _time.Advance(TimeSpan.FromSeconds(30));
         var told = Assert.Single(_told);
         Assert.Equal(("Alpha", "Manager"), (told.Team, told.Member));
         Assert.StartsWith("*.digicert.com is now allowed for Priya; retry what was blocked.", told.Text);
@@ -144,7 +144,7 @@ public sealed class NetworkAskDomainTests : IDisposable
         Assert.Empty(Loosen(_priya)); // a team answer never writes a loosen block
         Assert.Empty(_policies.GetGlobal().Network.AllowHosts);
 
-        _time.Advance(TimeSpan.FromSeconds(5));
+        _time.Advance(TimeSpan.FromSeconds(30));
         var told = Assert.Single(_told);
         Assert.Equal("*.digicert.com is now allowed for Priya and Bo; retry what was blocked. The person allowed it for every member of Alpha. " +
                      "It applies to runs that start from now on.", told.Text);
@@ -159,7 +159,7 @@ public sealed class NetworkAskDomainTests : IDisposable
         Assert.Equal(["Alpha/Priya api.nuget.org"], Waiting());
         Assert.Equal(["*.digicert.com"], _policies.GetGlobal().Network.AllowHosts);
 
-        _time.Advance(TimeSpan.FromSeconds(5));
+        _time.Advance(TimeSpan.FromSeconds(30));
         Assert.Equal(2, _told.Count);
         Assert.Contains(_told, t => t is { Team: "Alpha" } && t.Text.StartsWith("*.digicert.com is now allowed for Priya and Bo;", StringComparison.Ordinal));
         Assert.Contains(_told, t => t is { Team: "Beta" } && t.Text.StartsWith("*.digicert.com is now allowed for Wren;", StringComparison.Ordinal));
@@ -212,7 +212,7 @@ public sealed class NetworkAskDomainTests : IDisposable
         Assert.Equal(["Alpha/Priya api.nuget.org"], Waiting());
         Assert.Equal(["crl3.digicert.com", "ocsp.digicert.com", "crl4.digicert.com"], Loosen(_priya));
         Assert.Empty(_told);
-        _time.Advance(TimeSpan.FromSeconds(5));
+        _time.Advance(TimeSpan.FromSeconds(30));
         var told = Assert.Single(_told); // the Manager alone: the core tells no member of an allow
         Assert.Equal(("Alpha", "Manager"), (told.Team, told.Member));
         Assert.Equal("crl3.digicert.com, ocsp.digicert.com and crl4.digicert.com are now allowed for Priya; retry what was blocked. " +
@@ -229,7 +229,7 @@ public sealed class NetworkAskDomainTests : IDisposable
         Assert.Empty(Waiting());
         Assert.Equal(["*.digicert.com", "digicert.com"], Loosen(_priya));
         Assert.Equal("*.digicert.com, digicert.com", r["allowed"]!.GetValue<string>());
-        _time.Advance(TimeSpan.FromSeconds(5));
+        _time.Advance(TimeSpan.FromSeconds(30));
         Assert.StartsWith("*.digicert.com and digicert.com are now allowed for Priya;", Assert.Single(_told).Text);
     }
 
@@ -350,7 +350,7 @@ public sealed class NetworkAskDomainTests : IDisposable
         Assert.Equal("bad_params", e.Code);
         Assert.Equal(4, _asks.Asks().Count);
         Assert.True(NothingWritten());
-        _time.Advance(TimeSpan.FromSeconds(10));
+        _time.Advance(TimeSpan.FromSeconds(30));
         Assert.Empty(_told);
     }
 
@@ -403,7 +403,7 @@ public sealed class NetworkAskDomainTests : IDisposable
     {
         var ids = new[] { Ask("Alpha/Priya", "crl3.digicert.com"), Ask("Alpha/Priya", "ocsp.digicert.com"), Ask("Alpha/Priya", "crl4.digicert.com") };
         var r = await _asks.AnswerGroupAsync(ids[0], ids, NetworkAskChoices.Deny, null, false, Ct);
-        _time.Advance(TimeSpan.FromSeconds(10));
+        _time.Advance(TimeSpan.FromSeconds(30));
 
         var told = Assert.Single(_told);
         Assert.Equal(("Alpha", "Priya"), (told.Team, told.Member));
@@ -428,7 +428,7 @@ public sealed class NetworkAskDomainTests : IDisposable
 
         await _asks.AnswerGroupAsync(priya[0], priya, NetworkAskChoices.Deny, "not needed", false, Ct);
         await _asks.AnswerGroupAsync(bo[0], bo, NetworkAskChoices.Deny, null, false, Ct);
-        _time.Advance(TimeSpan.FromSeconds(10));
+        _time.Advance(TimeSpan.FromSeconds(30));
 
         Assert.Equal(2, _told.Count);
         var p = Assert.Single(_told, t => t.Member == "Priya").Text;
@@ -459,7 +459,7 @@ public sealed class NetworkAskDomainTests : IDisposable
         var bo = new[] { Ask("Alpha/Bo", "crl4.digicert.com"), Ask("Alpha/Bo", "cacerts.digicert.com") };
         await _asks.AnswerGroupAsync(priya[0], priya, NetworkAskChoices.Deny, null, false, Ct);
         await _asks.AnswerGroupAsync(bo[0], bo, NetworkAskChoices.Deny, null, false, Ct);
-        _time.Advance(TimeSpan.FromSeconds(10));
+        _time.Advance(TimeSpan.FromSeconds(30));
         Assert.Equal(2, _told.Count);
 
         foreach (var host in new[] { "crl3.digicert.com", "ocsp.digicert.com" })
@@ -492,7 +492,7 @@ public sealed class NetworkAskDomainTests : IDisposable
         Assert.Single(_told);
 
         var r = await _asks.AnswerGroupAsync(ids[0], ids, NetworkAskChoices.Deny, null, false, Ct);
-        _time.Advance(TimeSpan.FromSeconds(10));
+        _time.Advance(TimeSpan.FromSeconds(30));
 
         Assert.Equal(2, _told.Count);
         var group = _told[1].Text;
@@ -510,7 +510,7 @@ public sealed class NetworkAskDomainTests : IDisposable
         {
             ["id"] = ids[0], ["ids"] = new JsonArray(ids[0], ids[1], ids[2]), ["choice"] = NetworkAskChoices.Deny, ["note"] = "  use the cache  ",
         }, Ct);
-        _time.Advance(TimeSpan.FromSeconds(10));
+        _time.Advance(TimeSpan.FromSeconds(30));
 
         var told = Assert.Single(_told);
         Assert.Equal("The person denied network access to crl3.digicert.com, ocsp.digicert.com and crl4.digicert.com " +
