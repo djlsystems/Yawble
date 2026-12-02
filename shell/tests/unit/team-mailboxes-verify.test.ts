@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import TeamMailboxes from '../../src/renderer/src/components/TeamMailboxes.vue';
 import { emailRule, type EmailSendPolicy, type YawbleApi } from '../../src/shared/api';
 
-// Verify of the shell's side of a mailbox's send policy (B201): emailRule (the port of the core's MailSend.Rule) against the bypass
+// Verify of the shell's side of a mailbox's send policy: emailRule (the port of the core's MailSend.Rule) against the bypass
 // inputs, and Team settings > Integrations asking the core nothing for a rule or a cap it would refuse. The core checks every value
 // again (EmailSendVerifyTests); a rule the shell lets by and the core refuses is shown as the core's refusal.
 const NOT_ONE = "is not an address (name@example.com) or a domain (@example.com): ";
