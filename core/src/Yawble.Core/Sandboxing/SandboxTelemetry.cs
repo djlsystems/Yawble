@@ -21,6 +21,16 @@ public static class SandboxTelemetry
         "the outcome, exit code, duration, failure category or error category, the lifecycle phase, the learning-mode " +
         "setting, and for a process that exited, the sandbox's own identity for it and its process id";
 
+    /// <summary>
+    /// The sandbox's own names for the fields it fills in itself (telemetry.md; docs/architecture.md has them per event).
+    /// The repository's name check allows exactly these, so a new one is added here and there together.
+    /// </summary>
+    public static IReadOnlyList<string> FieldNames { get; } =
+    [
+        "mxc.session_id", "mxc.sandbox_kind", "mxc.backend", "mxc.capture_denials", "mxc.outcome", "mxc.exit_code",
+        "mxc.duration_ms", "mxc.failure_reason", "mxc.phase", "mxc.error_type",
+    ];
+
     /// <summary>What they never carry (telemetry.md: "Data inventory", "ETW privacy and collection contract").</summary>
     public const string NeverSent =
         "no command lines, environment values, file paths, user names, credentials, program output or error text";
