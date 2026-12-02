@@ -176,6 +176,18 @@ native library.
   who exists only in sssd or LDAP has no passwd entry inside (`id -un` prints the number). The launcher writes no
   passwd file: the request can only grant a host path at its own place or mask it, and `passwd: sss` would reopen a
   host route through sssd's socket. `HOME` is set, git takes its identity from config, and nothing inside logs in.
+- **Dangling links in the deny list (Linux and macOS).** Sandbox release 1.1.0 refuses to start when a denied path is a
+  dangling link or a link loop (1.0.1 masked it), so a broken `~/.ssh` or `~/.claude` dotfile link would stop every run.
+  Before the request is built, every denied path (implicit and policy) is walked on the host with an lstat-like look,
+  following a link in any component as realpath(3) does (`DeniedLinks`, called from `SandboxRequestCompiler`; the
+  launcher and the policy dry run give it the real disk, tests a fake). A real folder or file, also one reached through
+  valid links, is kept as given, and so is a plain missing path (1.1.0 allows missing trailing names). A path that
+  runs through a dangling link is denied as its would-be target, the real folder the links lead to plus the missing
+  names, so that place stays denied if it appears during the run; a dangling link never turns into an open door. Only
+  a loop (more than 40 links) or a link that cannot be read is left out, as no form of it exists to deny. Each path
+  rewritten or left out is named in the launcher's log with the reason, and the invariants accept an implicit denial
+  only in its listed form. A link mended later is denied as given from the next launch on. Windows is unchanged.
+  `LinuxResolverMasks.Present` still leaves out a missing or dangling resolver path on its own.
 - **macOS run temp folder.** Each macOS run gets its own folder, `<DARWIN_USER_TEMP_DIR>yr-<8 hex>` (the hex is from
   the SHA-256 of the run id). It is granted read-write to that run only, which also lets a Unix socket bind in it.
   `TMPDIR` points at it and `TMPPREFIX` is `<folder>/zsh`; `CLAUDE_CODE_TMPDIR` stays the member's `tmp/`. The point is

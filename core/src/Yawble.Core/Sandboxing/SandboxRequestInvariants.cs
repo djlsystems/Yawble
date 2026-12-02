@@ -20,7 +20,7 @@ public static class SandboxRequestInvariants
 
     public static IReadOnlyList<string> Check(CompiledRun compiled, RunSpec run, Func<string, string>? canonicalize = null)
     {
-        var problems = new List<string>(CheckRequest(compiled.Request, run, canonicalize));
+        var problems = new List<string>(CheckRequest(compiled.Request, run, canonicalize, compiled.DeniedChanges));
 
         // Credential invariants outside the request.
         // The preset's own vendor hosts (Codex, Copilot) are exempt: only that CLI's runs get them, and no policy can.
@@ -60,7 +60,10 @@ public static class SandboxRequestInvariants
             yield return "Claude seed: skipDangerousModePermissionPrompt must be true";
     }
 
-    public static IReadOnlyList<string> CheckRequest(JsonObject request, RunSpec run, Func<string, string>? canonicalize = null)
+    /// <param name="deniedChanges">The compiler's <see cref="CompiledRun.DeniedChanges"/>: an implicit denial it rewrote
+    /// must be carried in its rewritten form, one it left out need not be carried.</param>
+    public static IReadOnlyList<string> CheckRequest(JsonObject request, RunSpec run, Func<string, string>? canonicalize = null,
+        IReadOnlyList<DeniedPathChange>? deniedChanges = null)
     {
         var problems = new List<string>();
         var l = run.Layout;
@@ -119,8 +122,13 @@ public static class SandboxRequestInvariants
                     if (n is null || !SandboxRequestCompiler.MacMachLookups.Contains(n, StringComparer.Ordinal))
                         Fail($"seatbelt.extraMachLookups: {n ?? "(not a name)"} is not one of the certificate and group-lookup services");
                 // SecurityServer serves any keychain whose file the run can read: the login keychain's folder must be denied.
+                // A dangling ~/Library/Keychains counts in its rewritten form (DeniedLinks); one left out (a loop) does not.
+                var kp = new PolicyPaths(os, l.Home, canonicalize);
+                var keychains = new PolicyPaths(os, l.Home).Combine(l.Home, "Library", "Keychains");
+                var keychainForms = new List<string> { keychains };
+                keychainForms.AddRange((deniedChanges ?? []).Where(c => c.Emitted is not null && (kp.Same(c.Given, keychains) || kp.Same(c.Given, kp.Resolve(keychains) ?? keychains))).Select(c => c.Emitted!));
                 if (names.Contains("com.apple.SecurityServer")
-                    && !((request["filesystem"]?["deniedPaths"] as JsonArray)?.Select(x => Str(x) ?? "") ?? []).Any(d => new PolicyPaths(os, l.Home, canonicalize).Same(d, new PolicyPaths(os, l.Home).Combine(l.Home, "Library", "Keychains"))))
+                    && !((request["filesystem"]?["deniedPaths"] as JsonArray)?.Select(x => Str(x) ?? "") ?? []).Any(d => keychainForms.Any(k => kp.Same(d, k))))
                     Fail("seatbelt.extraMachLookups names com.apple.SecurityServer, so ~/Library/Keychains must be in deniedPaths");
             }
             foreach (var key in sb.Select(p => p.Key))
@@ -216,9 +224,23 @@ public static class SandboxRequestInvariants
         var rw = List("readwritePaths");
         var denied = List("deniedPaths");
         var appRoot = R(l.AppDataRoot);
+        // Linux and macOS: an implicit denial that is a dangling link is carried as its would-be target, a loop is left
+        // out (DeniedLinks); the compiler lists each such change. Windows never has one.
+        var changes = deniedChanges ?? [];
+        if (os == TargetOs.Windows && changes.Count > 0) Fail("a denied path is never rewritten or left out on Windows");
         foreach (var implicitDeny in l.ImplicitDenied.Select(R))
         {
-            if (!denied.Any(d => paths.Same(d, implicitDeny))) Fail($"deniedPaths must contain the implicit denial '{implicitDeny}'");
+            var change = changes.FirstOrDefault(c => paths.Same(c.Given, implicitDeny));
+            if (change is null)
+            {
+                if (!denied.Any(d => paths.Same(d, implicitDeny))) Fail($"deniedPaths must contain the implicit denial '{implicitDeny}'");
+            }
+            else if (change.Emitted is { } emitted)
+            {
+                if (!denied.Any(d => paths.Same(d, emitted))) Fail($"deniedPaths must contain '{emitted}', the dangling implicit denial '{implicitDeny}''s target");
+                foreach (var g in ro.Concat(rw))
+                    if (paths.Overlaps(g, emitted)) Fail($"grant '{g}' overlaps '{emitted}', the implicitly denied '{implicitDeny}''s target");
+            }
             foreach (var g in ro.Concat(rw))
                 if (paths.Overlaps(g, implicitDeny)) Fail($"grant '{g}' overlaps the implicitly denied '{implicitDeny}'");
         }
