@@ -278,23 +278,65 @@ public sealed partial class TeamRepos
         return ok && !u.StartsWith('-');
     }
 
-    /// <summary>Clones an address to a folder with the person's own git (no prompt). Returns the folder.</summary>
+    /// <summary>Tests only: stands in for <c>git clone -- url target</c> (git's local transport cannot run in a sandbox).</summary>
+    internal Func<string, string, CancellationToken, Task<GitResult>>? CloneSeam { get; init; }
+
+    /// <summary>
+    /// Clones an address to a folder with the person's own git (no prompt). Returns the folder. A clone that fails or is
+    /// cancelled leaves nothing: what it wrote goes, and the folder too unless it was there (empty) before.
+    /// </summary>
     private async Task<string> CloneFromAddressAsync(string team, string url, string target, CancellationToken ct)
     {
         var u = (url ?? "").Trim();
         if (!IsAddress(u)) throw new ArgumentException(NotAnAddress);
-        if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
+        var wasThere = Directory.Exists(target);
+        if (wasThere && Directory.EnumerateFileSystemEntries(target).Any())
             throw new ArgumentException($"{target} is already there; pick it as the team's folder instead, or remove it first");
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        var r = await new PersonGitPush(TimeSpan.FromMinutes(10)).RunAsync(Path.GetDirectoryName(target)!, ["clone", "--", u, target], ct);
+        GitResult r;
+        try
+        {
+            r = CloneSeam is { } seam
+                ? await seam(u, target, ct)
+                : await new PersonGitPush(TimeSpan.FromMinutes(10)).RunAsync(Path.GetDirectoryName(target)!, ["clone", "--", u, target], ct);
+        }
+        catch (Exception)
+        {
+            RemoveCloneQuietly(target, wasThere);
+            throw;
+        }
         if (r.ExitCode != 0)
         {
-            try { if (Directory.Exists(target)) Directory.Delete(target, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            RemoveCloneQuietly(target, wasThere);
             throw new ArgumentException("git could not clone it: " + PersonGitPush.Redact(string.Join(' ', r.Stderr, r.Stdout).Trim()) +
                 " (if it needs a sign-in, clone it once in your own terminal so git remembers it, then try again)");
         }
         _log?.Invoke($"team {team}: cloned {PersonGitPush.Redact(u)} to {target}");
         return target;
+    }
+
+    /// <summary>
+    /// Removes a clone this app made at <paramref name="target"/>, quietly (a failure is logged). With
+    /// <paramref name="keepFolder"/> (the folder was there, empty, before the clone) only what is inside it goes.
+    /// </summary>
+    private void RemoveCloneQuietly(string target, bool keepFolder)
+    {
+        var left = new List<string>();
+        if (!keepFolder) DeleteTreeQuietly(target, left);
+        else if (Directory.Exists(target))
+        {
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(target)) DeleteTreeQuietly(dir, left);
+                foreach (var file in Directory.EnumerateFiles(target))
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                    File.Delete(file);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{target}: {e.Message}"); }
+        }
+        foreach (var l in left) _log?.Invoke($"could not remove a clone that was not finished: {l}");
     }
 
     /// <summary>Records a picked folder as the team's repository (the caller holds the team's lock).</summary>
