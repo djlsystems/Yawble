@@ -22,6 +22,8 @@ public class UiRouteTests
     /// </summary>
     private const string Pinned = """
         app.overview: read
+        app.setTeamTiles: change
+        app.teamTiles: read
         bus.answer: change
         bus.closeDeliverable: change
         bus.decisions: read

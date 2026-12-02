@@ -25,7 +25,16 @@ internal sealed class OverviewRoutes(BusEngine bus)
     internal void Register(RouteTable routes)
     {
         routes.Read("app.overview", async (p, ct) => await OverviewAsync(ct));
+        // The Teams list's tile size, kept on this computer so the window and the cloud's remote view (whose opaque
+        // origin keeps no localStorage) show the same: { size: { w, h } | null }. { w, h } keeps a size, { reset: true }
+        // forgets it; both answer what is kept now.
+        routes.Read("app.teamTiles", async (p, ct) => TeamTiles(await bus.TeamTilesAsync(ct)));
+        routes.Change("app.setTeamTiles", async (p, ct) =>
+            TeamTiles(await bus.SetTeamTilesAsync(p.Flag("reset") ? null : new TeamTileSize(p.Int("w"), p.Int("h")), ct)));
     }
+
+    private static JsonObject TeamTiles(TeamTileSize? s) =>
+        new() { ["size"] = s is null ? null : new JsonObject { ["w"] = s.W, ["h"] = s.H } };
 
     private async Task<JsonNode?> OverviewAsync(CancellationToken ct)
     {
