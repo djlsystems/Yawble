@@ -792,7 +792,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
       clones of archived teams are not counted: they are checked and fetched before the member's next run. After that, a clone gets a line only when its state changes. A branch whose work does not merge
       cleanly is a warning. A failed push names the branch, git's exit code and the remote. A failed periodic check
       names the check and the error. When the Cloud Link connection ends, the line gives the exception, how long the
-      connection lasted, which connection it was and the delay before the next one.
+      connection lasted, which connection it was and the delay before the next one. When the cloud site closes the
+      connection because it is restarting (a deploy), the line says so; the app reconnects after 1 to 3 s and keeps
+      trying every 1 to 3 s while the new site starts (20 tries), then backs off as usual (1 s doubling to 30 s).
 - Filters: team, member, each log's own columns, a date range, and free text across every column. The Member filter
   picks a member (that member's entries only), a team as a whole (its members' entries and the team's own), or, in All
   activity, `app` (the app's own entries only); picking one clears the others. In Diagnostics the team and member
