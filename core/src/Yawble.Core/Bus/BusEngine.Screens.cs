@@ -48,6 +48,10 @@ public sealed partial class BusEngine
     public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit, Func<long, bool>? include, bool retros, CancellationToken ct) =>
         Screens.DeliverablesPageAsync(teamId, q, state, limit, include, retros, ct);
 
+    public Task<WorkSeriesPage> WorkSeriesAsync(long? teamId, string? q, string? state, Func<long, bool>? include, bool retros,
+        DateTimeOffset from, DateTimeOffset to, string? bucket, TimeZoneInfo zone, CancellationToken ct) =>
+        Screens.WorkSeriesAsync(teamId, q, state, include, retros, from, to, bucket, zone, ct);
+
     public Task<DeliverableRow?> DeliverableRowAsync(long deliverable, CancellationToken ct = default) => Screens.DeliverableRowAsync(deliverable, ct);
 
     public Task<LeaseSnapshot> LeaseSnapshotAsync(CancellationToken ct = default) => Screens.LeaseSnapshotAsync(ct);

@@ -1,0 +1,64 @@
+/* The work chart (WorkChart.vue). Global in the window (every class is wc-); inside the shadow root in the
+   <yawble-work-chart> widget, where the theme's variables are inherited from the page. Each colour has a fallback
+   for a page without the theme. */
+.wc {
+  --wc-deliverables: var(--accent, #2457c5);
+  --wc-agent: var(--state-decision, #7a4fc4);
+  --wc-script: var(--state-blocked, #b26a00);
+  position: relative; display: block; min-width: 0; font-size: 12.5px; color: var(--ink, #1d2330);
+}
+:host { display: block; }
+.wc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; }
+.wc-grow { flex: 1; }
+.wc-legend, .wc-buckets { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.wc button { font: inherit; font-size: 12px; cursor: pointer; color: var(--ink-soft, #3d4555); background: transparent;
+  border: 1px solid var(--line, #e2e5eb); border-radius: 6px; padding: 3px 8px; display: inline-flex; align-items: center; gap: 6px; }
+.wc button:hover { border-color: var(--accent, #2457c5); color: var(--ink, #1d2330); }
+.wc button:focus-visible, .wc-svg:focus-visible { outline: 2px solid var(--accent, #2457c5); outline-offset: 2px; }
+.wc-key.wc-off { opacity: .5; text-decoration: line-through; }
+.wc-bucket.wc-on { background: color-mix(in srgb, var(--accent, #2457c5) 12%, transparent); border-color: var(--accent, #2457c5); color: var(--accent, #2457c5); font-weight: 600; }
+.wc-swatch { width: 26px; height: 10px; overflow: visible; }
+.wc-plot { position: relative; }
+.wc-svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.wc-grid line { stroke: var(--line-soft, #ebedf1); stroke-width: 1; }
+.wc-grid line.wc-base { stroke: var(--line, #e2e5eb); }
+.wc-axis text { fill: var(--muted, #6b7384); font-size: 11px; font-variant-numeric: tabular-nums; }
+.wc-cross { stroke: var(--line-strong, #b9c2d3); stroke-width: 1; }
+.wc-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.wc-mark { stroke: var(--surface, #fff); stroke-width: 1.5; }
+.wc-mark-at { stroke-width: 2; }
+.wc-deliverables .wc-line, .wc-key.wc-deliverables .wc-line { stroke: var(--wc-deliverables); }
+.wc-agent .wc-line, .wc-key.wc-agent .wc-line { stroke: var(--wc-agent); }
+.wc-script .wc-line, .wc-key.wc-script .wc-line { stroke: var(--wc-script); }
+.wc-deliverables .wc-mark { fill: var(--wc-deliverables); }
+.wc-agent .wc-mark { fill: var(--wc-agent); }
+.wc-script .wc-mark { fill: var(--wc-script); }
+.wc-tip { position: absolute; top: 4px; z-index: 2; max-width: min(320px, 80%); pointer-events: none; padding: 7px 9px; border-radius: 6px;
+  background: var(--surface, #fff); color: var(--ink, #1d2330); border: 1px solid var(--line, #e2e5eb); box-shadow: 0 4px 14px rgb(0 0 0 / .14); font-size: 12px; line-height: 1.45; }
+.wc-tip strong { display: block; margin-bottom: 2px; }
+.wc-tip-row { display: flex; align-items: center; gap: 6px; }
+.wc-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.wc-dot.wc-deliverables { background: var(--wc-deliverables); }
+.wc-dot.wc-agent { background: var(--wc-agent); border-radius: 1px; }
+.wc-dot.wc-script { background: var(--wc-script); clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
+.wc-tip-parts { margin: 4px 0 0; padding: 4px 0 0; list-style: none; border-top: 1px solid var(--line-soft, #ebedf1); color: var(--ink-soft, #3d4555); }
+.wc-part { font-weight: 600; margin-right: 4px; }
+.wc-empty { margin: 0; padding: 28px 0; text-align: center; color: var(--muted, #6b7384); }
+.wc-table-wrap { overflow-x: auto; max-height: 260px; overflow-y: auto; }
+.wc-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.wc-table th, .wc-table td { padding: 4px 8px; border-bottom: 1px solid var(--line-soft, #ebedf1); text-align: right; white-space: nowrap; }
+.wc-table thead th { position: sticky; top: 0; background: var(--surface, #fff); color: var(--muted, #6b7384); font-weight: 600; font-size: 11.5px; }
+.wc-table th[scope=row], .wc-table thead th:first-child { text-align: left; font-weight: 500; }
+.wc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wc-foot { margin: 4px 0 0; font-size: 12px; color: var(--muted, #6b7384); }
+/* A phone: 44 px tap targets, the period buttons on their own row. */
+@media (max-width: 759.98px) {
+  .wc button { min-height: 44px; box-sizing: border-box; }
+  .wc-bar .wc-grow { display: none; }
+  .wc-buckets { flex: 1 1 100%; }
+  .wc-bucket { flex: 1 1 0; justify-content: center; padding: 3px 4px; }
+}
+@media (forced-colors: active) {
+  .wc-line { stroke: CanvasText !important; }
+  .wc-mark { fill: CanvasText !important; }
+}

@@ -86,6 +86,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "git.commitRange", "git.mergePreview", "git.mergeDiff", "git.deletePreview",
         // The Deliverables page's list of every team's deliverables, and one deliverable in full.
         "deliverables.list", "deliverables.get",
+        // Work statistics over the same filter (counts and times per period).
+        "stats.workSeries",
         // A team's hire list as Team settings > Hiring shows it (teams.setHireList is audited).
         "teams.hireList",
         // What Make main would change (teams.makeMain is audited).

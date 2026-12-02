@@ -101,6 +101,8 @@ public static class RemoteAccess
             "bus.decisions", "bus.deliverables",
             // The Deliverables page: every team's deliverables, and one in full (its spec only when the viewer may read the backlog; ShapeResult).
             "deliverables.list", "deliverables.get",
+            // Work statistics over deliverables.list's filter: under "Work statistics" (GroupOf), a read group a Visitor may read while it is on.
+            "stats.workSeries",
             // The Goals page (saving, deleting and assigning goals are changes).
             "goals.list",
             "policy.getGlobal", "policy.getMember", "policy.previewLoosen", "policy.teamHosts", "policy.checkHosts", "policy.teamFolders",
@@ -263,14 +265,16 @@ public static class RemoteAccess
     /// <summary>Null when the call is allowed for a viewer with this access; otherwise the reason, as the remote person reads it.</summary>
     /// <param name="access"><see cref="Full"/> or <see cref="Read"/> (<see cref="AccessOf"/>): a read-only viewer's change call gets
     /// <see cref="ReadOnlyRefusal"/>, whatever else would refuse it; a read goes on to the checks every viewer has. A read
-    /// that needs a group (an agent's terminal sessions, the logs' prune preview) is for a full viewer only, allowed or not.</param>
+    /// that needs a group (an agent's terminal sessions, the logs' prune preview) is for a full viewer only, allowed or not,
+    /// except a read group's (<see cref="CloudAllows.ReadGroups"/>: work statistics), which a Visitor reads while it is on.</param>
     public static string? Refusal(string method, JsonObject? parameters, CloudAllows allows, string access, Func<string, bool>? isIntegration = null,
         Func<string, bool>? isRemoteMcp = null, bool showCode = true)
     {
         if (access != Read) return Refusal(method, parameters, allows, isIntegration, isRemoteMcp, showCode);
         if (!Reads(method, parameters)) return ReadOnlyRefusal;
         var refusal = Refusal(method, parameters, allows, isIntegration, isRemoteMcp, showCode);
-        return refusal is null && GroupOf(method, parameters, isRemoteMcp, isIntegration) is { } group && allows.Has(group) ? ReadOnlyRefusal : refusal;
+        return refusal is null && GroupOf(method, parameters, isRemoteMcp, isIntegration) is { } group && allows.Has(group) && !CloudAllows.ReadGroups.Contains(group)
+            ? ReadOnlyRefusal : refusal;
     }
 
     /// <summary>Null when the call is allowed; otherwise the reason, as the remote person reads it.</summary>
@@ -313,6 +317,8 @@ public static class RemoteAccess
     public static CloudGroup? GroupOf(string method, JsonObject? parameters, Func<string, bool>? isRemoteMcp = null, Func<string, bool>? isIntegration = null)
     {
         if (method == "companion.decideAction") return CloudGroup.ConciergeActions;
+        // Work statistics: off until the person at this computer turns them on for cloud viewers.
+        if (method.StartsWith("stats.", StringComparison.Ordinal)) return CloudGroup.WorkStats;
         // Model credentials are typed into the app's credential store.
         if (method.StartsWith("credentials.", StringComparison.Ordinal) && method != "credentials.status" && method != "credentials.setMode")
             return CloudGroup.Credentials;
