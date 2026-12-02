@@ -339,8 +339,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     its progress and result in the item and the **Approvals** log, like winget on Windows.
   - Closing the password window (pkexec exit code 126) or not being authorized (127) installs nothing: the item stays
     open and says so in plain words, with **Install** again; it is not reported as a package failure.
-  - Afterwards the app looks for the program again where every sandbox reads it (`/usr/bin`, `/bin`; `/usr/local/bin`
-    is on a run's PATH, but the sandbox does not mount `/usr/local`, so only a Node.js there counts, see Scripts). Found: every open request for that tool closes and each Manager is told
+  - Afterwards the app looks for the program again where a run's PATH looks (`/usr/local/bin`, `/usr/bin`, `/bin`,
+    which every sandbox reads). Found: every open request for that tool closes and each Manager is told
     "<tool> is installed; retry what was blocked". Not found: the item stays open with the package manager's output
     and **Try again**. A program found only under your home folder (such as `~/.dotnet/dotnet`) is not one a run can
     use: the item says the sandbox cannot see it.
@@ -622,6 +622,15 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     you type, the matches highlighted), and the status chips **Open**, **Needs you**, **Done**, **Closed/Expired** and
     **All**, each with its count. A summary line ("5 open · 1 needs you · 12 completed today") with a tiny sparkline of
     today's starts and completions per hour. The filters are remembered and kept in the page's address.
+  - **Work over time**: a chart below the filters, of the deliverables the filters show (the core's
+    `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Three lines: **Deliverables**
+    per period (left axis; the tooltip splits them into completed, open and closed), **Agent work hours** and **Script
+    run time** (a shared right axis, in hours). The lines differ by dash and marker as well as colour; each legend item
+    hides or shows its line; **Show as table** lists the values; the arrow keys step through the periods. A range
+    (last 7 days to last 5 years, remembered) and a period switch **Day / Week / Month / Quarter / Year** (Day up to 30
+    days, Week up to about 6 months, Month up to 2 years, else Quarter, until you pick one; your pick is remembered for
+    the page). Periods are in this computer's time zone. A core without the method shows no chart. The same chart is
+    the cloud's `<yawble-work-chart>` widget ([work-chart-widget.md](work-chart-widget.md)).
   - **Columns**: **Status** (an icon and a word: Running, Needs you, Waiting (for a slot, the lease or a wake-up),
     Idle (its tooltip counts down to its expiry), Stopped, Completed, Closed, Expired; a deliverable someone is working
     breathes gently, and holds still when the system asks for reduced motion); **Deliverable** (#id and the clean title: a dispatched item's own
@@ -646,6 +655,28 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - The Deliverables dialog and a team tile's deliverables show each deliverable's item label as the same link, and a
     deliverable node's panel on the Monitor names its backlog item.
   - Time only: no tokens or cost.
+- **Work statistics** (the core's `stats.workSeries`, read only): the deliverables, agent time and script time of the
+  Deliverables page's filter, per period, for a chart.
+  - Asked with `{ filter, bucket, from, to, tz }`. **filter** is exactly what `deliverables.list` takes (team, text,
+    state, goal, retros), read by the same code: the series counts exactly the deliverables the list shows, without the
+    list's row cap. **bucket** is `day`, `week`, `month`, `quarter` or `year`; left out, the range picks it (a day up to
+    30 days, a week up to about six months, a month up to two years, else a quarter). **from** and **to** are a date
+    (`2026-11-01`: that day; as **to**, the whole day) or an ISO time with its offset. **tz** is an IANA zone
+    (`Europe/London`); left out, this computer's. On Windows the core finds IANA zones through a table it carries
+    (`core/src/Yawble.Core/Stats/iana-windows-zones.tsv`), since it runs without ICU.
+  - Each bucket starts at local midnight in that zone (a week on Monday, a quarter on 1 January, April, July or
+    October) and is given as a UTC instant, so computers asked with the same zone return the same starts and the cloud
+    adds them up per start. A DST day is 23 or 25 hours. Periods with nothing in them are there, as zeros.
+  - Per bucket: **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or ended
+    in; in the bucket it ended in by how it ended (closed also counts expired), before that as open. **agentMs**: its
+    agents' runs (a run across a boundary is split, one still running counts up to now; a script's member and
+    interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split and up to now; a run a
+    tell started counts with the deliverable it ran in (when the filter keeps it), any other with its team (when the
+    filter's team, or all teams, includes it).
+  - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
+  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (off until you turn it on). It is a read
+    group: while it is on, a Visitor reads the statistics too, as a Visitor reads the Deliverables page; off, every
+    viewer is told to turn it on on the computer. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's
   size and when it was last modified.
   - Every member reads and writes it as plain files.
@@ -1011,11 +1042,9 @@ the part that needs judgment.
 Scripts need Node.js 22 or later; the app does not ship it. A run is refused with "Scripts need Node.js 22 or later"
 when none is found, or with the version it found when that is older. Where the app looks, and what a run may read:
 - **Windows**: the folder of the first `node.exe` on PATH, on the run's PATH and read-only.
-- **Linux**: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` first. In `/usr/bin` or `/bin` nothing is granted
-  (every run reads these; it may really be `nodejs` or `node-22` behind a `node` link there). The sandbox does not mount
-  `/usr/local`, so a `/usr/local/bin/node` is granted as that file and `/usr/local/lib/node_modules` (never `/usr/local`),
-  and a `node` link in `/usr/local/bin` to a differently named program is skipped. A `node` link in a system folder that
-  goes into the home is granted like a per-user install. Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
+- **Linux**: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` first (every run reads these; nothing is
+  granted; it may really be `nodejs` or `node-22` behind a `node` link there, while a `node` link there that goes into
+  the home is granted like a per-user install). Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
   nvm (`~/.nvm/versions/node/*/bin`), Volta (`~/.volta/tools/image/node/*/bin`; its `~/.volta/bin` shim is skipped)
   and fnm (`node-versions/*/installation/bin` under `$FNM_DIR`, `~/.local/share/fnm` or `~/.fnm`), newest version first, after
   links. Its real `bin` folder goes on the run's PATH and its own install folder is granted read-only (for example

@@ -9,7 +9,7 @@ const base: LinkStatus = {
   instanceId: null, instanceName: null, org: null, workgroup: null, allowHostTerminals: false, viewers: [], error: null,
 };
 
-const NONE: CloudAllows = { hostPrograms: false, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false };
+const NONE: CloudAllows = { hostPrograms: false, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false, workStats: false };
 
 function fake() {
   const calls: { method: string; params: any }[] = [];
@@ -132,8 +132,8 @@ describe('the Cloud Link dialog: what people may do from the browser', () => {
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
     const labels = w.findAll('label.check.group').map((l) => l.text());
-    expect(labels.map((t) => t.split(' ').slice(0, 2).join(' '))).toEqual(['Host terminals', 'Concierge actions', 'Installs and', 'Credentials, connections', 'Backups and', 'Logs clean-up', 'Agent terminals']);
-    for (const g of ['hostPrograms', 'conciergeActions', 'installs', 'credentials', 'backups', 'logs', 'agentTerminals']) expect(box(w, g).checked, g).toBe(false);
+    expect(labels.map((t) => t.split(' ').slice(0, 2).join(' '))).toEqual(['Host terminals', 'Concierge actions', 'Installs and', 'Credentials, connections', 'Backups and', 'Logs clean-up', 'Agent terminals', 'Work statistics']);
+    for (const g of ['hostPrograms', 'conciergeActions', 'installs', 'credentials', 'backups', 'logs', 'agentTerminals', 'workStats']) expect(box(w, g).checked, g).toBe(false);
     expect(w.get('[data-test=link-allow-credentials-text]').text()).toContain('Secret values are never written to the audit log or any other log.');
     expect(w.get('[data-test=link-allow-installs-text]').text()).toContain("Windows may ask for an administrator's permission");
     expect(w.get('[data-test=link-allow-who]').text()).toContain("everyone with full access in this computer's workgroup (its Owners and Members), not only you");
@@ -158,14 +158,46 @@ describe('the Cloud Link dialog: what people may do from the browser', () => {
     await w.get('[data-test=link-allow-all]').setValue(true);
     await flushPromises();
     expect(f.calls.filter((c) => c.method === 'link.setAllows').at(-1)!.params).toEqual({
-      hostPrograms: true, conciergeActions: true, installs: true, credentials: true, backups: true, logs: true, agentTerminals: true });
+      hostPrograms: true, conciergeActions: true, installs: true, credentials: true, backups: true, logs: true, agentTerminals: true, workStats: true });
     expect(box(w, 'all').checked).toBe(true);
     expect(box(w, 'agentTerminals').checked).toBe(true);
+    expect(box(w, 'workStats').checked).toBe(true);
 
     await w.get('[data-test=link-allow-all]').setValue(false);
     await flushPromises();
     expect(box(w, 'hostPrograms').checked).toBe(false);
+    expect(box(w, 'workStats').checked).toBe(false);
     expect(box(w, 'all').checked).toBe(false);
+  });
+
+  it('offers Work statistics, off by default, says what the cloud may read, and turns it on alone', async () => {
+    const f = fake();
+    f.push(attached);
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(box(w, 'workStats').checked).toBe(false);
+    expect(w.get('[data-test=link-allow-workStats]').element.closest('label')!.textContent).toContain('Work statistics');
+    const text = w.get('[data-test=link-allow-workStats-text]').text();
+    expect(text).toContain('deliverables were open, completed and closed');
+    expect(text).toContain('agent and script hours');
+    expect(text).toContain('Nothing else');
+    expect(text).toContain('read-only access may see it too');
+    await w.get('[data-test=link-allow-workStats]').setValue(true);
+    await flushPromises();
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ workStats: true }]);
+    expect(box(w, 'workStats').checked).toBe(true);
+    expect(box(w, 'all').indeterminate).toBe(true);
+  });
+
+  it('takes Work statistics as off unless link.status says exactly workStats: true', async () => {
+    for (const given of [{ WorkStats: true }, { workStats: 'true' }, { workStats: 1 }, {}]) {
+      const f = fake();
+      f.push({ ...attached, allows: { ...NONE, workStats: undefined, ...given } as unknown as CloudAllows });
+      const w = mount(LinkDialog, { props: { api: f.api } });
+      await flushPromises();
+      expect(box(w, 'workStats').checked, JSON.stringify(given)).toBe(false);
+      w.unmount();
+    }
   });
 
   it('reads an older core that says only whether host terminals are allowed', async () => {

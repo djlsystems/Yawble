@@ -26,16 +26,18 @@ public sealed record LinkSettings(
     bool AllowCredentials = false,
     bool AllowBackups = false,
     bool AllowLogs = false,
-    bool AllowAgentTerminals = false)
+    bool AllowAgentTerminals = false,
+    bool AllowWorkStats = false)
 {
     /// <summary>The groups these settings allow for cloud viewers.</summary>
-    public CloudAllows Allows => new(AllowHostTerminals, AllowConciergeActions, AllowInstalls, AllowCredentials, AllowBackups, AllowLogs, AllowAgentTerminals);
+    public CloudAllows Allows => new(AllowHostTerminals, AllowConciergeActions, AllowInstalls, AllowCredentials, AllowBackups, AllowLogs, AllowAgentTerminals, AllowWorkStats);
 
     /// <summary>These settings with the groups set as <paramref name="allows"/> says.</summary>
     public LinkSettings WithAllows(CloudAllows allows) => this with
     {
         AllowHostTerminals = allows.HostPrograms, AllowConciergeActions = allows.ConciergeActions, AllowInstalls = allows.Installs,
         AllowCredentials = allows.Credentials, AllowBackups = allows.Backups, AllowLogs = allows.Logs, AllowAgentTerminals = allows.AgentTerminals,
+        AllowWorkStats = allows.WorkStats,
     };
 }
 
@@ -692,9 +694,9 @@ public sealed class CloudLink : IAsyncDisposable
                 // The remote view learns its access from the app info it already asks for (the window never sees this field).
                 if (method == "core.getInfo" && result is JsonObject info) info["remoteAccess"] = access;
                 // The remote view learns which groups are allowed here from the overview it already reads (cloudAllows):
-                // a Visitor's are all off, since a Visitor only reads.
+                // a Visitor's are all off but the read groups that are on (CloudAllows.ReadGroups), since a Visitor only reads.
                 if (method == "app.overview" && result is JsonObject overview)
-                    overview["cloudAllows"] = (access == RemoteAccess.Full ? allows : CloudAllows.None).ToJson();
+                    overview["cloudAllows"] = (access == RemoteAccess.Full ? allows : allows.ForVisitor()).ToJson();
                 RemoteAccess.ShapeResult(method, result, showCode, access, allows);
                 reply["result"] = result;
             }
