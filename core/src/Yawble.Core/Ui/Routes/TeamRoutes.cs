@@ -22,6 +22,10 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
     {
         routes.Read("teams.list", async (p, ct) => S(await bus.TeamsAsync(ct)));
         routes.Change("teams.create", async (p, ct) => await CreateTeamAsync(p, ct));
+        // The New team dialog's Repositories list: each checked as teams.create checks it, and the suggestions. Changes:
+        // they use the person's own git and gh sign-in, so a Cloud Link Visitor may not (RemoteAccess).
+        routes.Change("teams.checkRepos", async (p, ct) => await CheckReposAsync(p, ct));
+        routes.Change("teams.githubRepos", async (p, ct) => await GitHubReposAsync(ct));
         // Settings > Teams: the default agents for new teams, the member-name list and its country.
         routes.Read("teams.defaults", async (p, ct) => S(await bus.TeamDefaultsAsync(ct)));
         routes.Change("teams.setDefaults", async (p, ct) => S(await SetTeamDefaultsAsync(p, ct)));
@@ -75,7 +79,11 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
 
     /// <summary>
     /// teams.create {name, managerName?, managerCli?, members?: [{name, cli, model?, role?}], hireList?: [{role, agent, model}],
-    /// repoPath? | repoUrl?}. What is not given comes from Settings > Teams (the saved Manager, the member rows ticked "On new
+    /// repos?: [{url} | {path}], noRepo?} -> {teamId, main, added}. The repositories: the first is the main one, the rest are
+    /// added (writable); repoUrl or repoPath alone still work as a one-item list. Neither a repository nor noRepo is refused
+    /// (<see cref="Teams.NewTeamRepos.NoneGiven"/>); noRepo makes the app's own empty repository at the first run. Every
+    /// repository is checked first (teams.checkRepos) and any refusal makes nothing; a failure after that takes back what
+    /// was made. What is not given comes from Settings > Teams (the saved Manager, the member rows ticked "On new
     /// teams", the default hire list); a member name that is a job word alone gets a first name from the member-name list,
     /// or the team is refused before anything is made. A member row's role names it (when it has no name), gives its agent
     /// (when it has none) and its standing job.
@@ -88,19 +96,120 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             : null;
         var roles = p["members"] is JsonArray withRoles ? withRoles.Select(n => new RpcArgs(n).OptStr("role")).ToList() : null;
         var plan = await bus.PlanNewTeamAsync(p.OptStr("managerName"), p.OptStr("managerCli"), members, ct, roles, HireRows(p["hireList"]));
-        var repoPath = p.OptStr("repoPath");
-        if (p.OptStr("repoUrl") is { Length: > 0 } url)
+        var team = name.Trim();
+        if ((await bus.TeamsAsync(ct)).Any(t => string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
+            throw new RpcException("exists", $"a team named {team} already exists");
+        var list = RepoList(p);
+        var noRepo = p.Flag("noRepo");
+        if (list.Count == 0 && !noRepo) throw new RpcException("no_repo", Teams.NewTeamRepos.NoneGiven);
+        if (list.Count > 0 && noRepo) throw new RpcException("bad_params", "give repositories or choose No repository, not both");
+
+        // Every repository is checked before anything is made: a refusal leaves no team, no folder and no clone.
+        var checks = await Teams.NewTeamRepos.CheckAsync(list, team, bus.Repos, ct);
+        var refused = list.Zip(checks).Where(x => !x.Second.Ok).Select(x => x.Second.Reason!).ToList();
+        if (refused.Count > 0) throw new RpcException("repo_refused", string.Join("; ", refused));
+        var repos = bus.Repos;
+        if (repos is null && (list.Any(r => r.Url is not null) || list.Count > 1 || checks.Any(c => c.Empty)))
+            throw new RpcException("unavailable", "cloning and adding repositories need the app's data folder");
+
+        var made = new List<string>();   // clones this call made
+        var inited = new List<string>(); // .git folders this call made in empty folders
+        long? teamId = null;
+        var added = new JsonArray();
+        try
         {
-            // A repository from a URL: cloned first (with the person's git), then used like a folder they picked.
-            if ((await bus.TeamsAsync(ct)).Any(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
-                throw new RpcException("exists", $"a team named {name.Trim()} already exists");
-            var repos = bus.Repos ?? throw new RpcException("unavailable", "cloning needs the app's data folder");
-            try { repoPath = await repos.CloneForTeamAsync(name.Trim(), url, ct); }
-            catch (ArgumentException e) { throw new RpcException("clone_failed", e.Message); }
+            string? repoPath = null;
+            if (list.FirstOrDefault() is { } main)
+            {
+                if (main.Url is { } url) made.Add(repoPath = await repos!.CloneForTeamAsync(team, url, ct));
+                else
+                {
+                    repoPath = main.Path;
+                    if (checks[0].Empty) { await repos!.InitEmptyFolderAsync(team, Path.GetFullPath(main.Path!), ct); inited.Add(Path.Combine(Path.GetFullPath(main.Path!), ".git")); }
+                }
+            }
+            teamId = await bus.CreatePlannedTeamAsync(name, plan, repoPath, ct);
+            for (var i = 1; i < list.Count; i++)
+            {
+                var r = list[i];
+                if (r.Path is { } folder && checks[i].Empty)
+                {
+                    await repos!.InitEmptyFolderAsync(team, Path.GetFullPath(folder), ct);
+                    inited.Add(Path.Combine(Path.GetFullPath(folder), ".git"));
+                }
+                var extra = await repos!.AddExtraAsync(teamId.Value, team, Teams.NewTeamRepos.NameOf(r), r.Path, r.Url, writable: true, ct);
+                if (r.Url is not null) made.Add(extra.Path);
+                added.Add(extra.Name);
+            }
         }
-        var teamId = await bus.CreatePlannedTeamAsync(name, plan, repoPath, ct);
-        await SetNewTeamModelsAsync(teamId, plan, p, ct);
-        return new JsonObject { ["teamId"] = teamId };
+        catch (Exception e) when (e is not OperationCanceledException || teamId is not null || made.Count > 0 || inited.Count > 0)
+        {
+            // Not made whole: what this call made goes again, so the person can fix the list and try once more.
+            if (teamId is not null) { try { await bus.DeleteTeamAsync(team, CancellationToken.None); } catch (Exception) { /* left for the person: logged by the delete */ } }
+            var left = new List<string>();
+            foreach (var folder in made.Concat(inited)) Teams.TeamRepos.RemoveMade(folder, left);
+            if (e is ArgumentException or InvalidOperationException) throw new RpcException("clone_failed", e.Message);
+            throw;
+        }
+        await SetNewTeamModelsAsync(teamId.Value, plan, p, ct);
+        return new JsonObject
+        {
+            ["teamId"] = teamId.Value,
+            ["main"] = list.FirstOrDefault()?.Text,
+            ["added"] = added,
+        };
+    }
+
+    /// <summary>teams.create's and teams.checkRepos's repository list (repos, or the older repoUrl / repoPath as one item).</summary>
+    private static IReadOnlyList<Teams.NewTeamRepo> RepoList(RpcArgs p)
+    {
+        try { return Teams.NewTeamRepos.Parse(p["repos"], p.OptStr("repoPath"), p.OptStr("repoUrl")); }
+        catch (ArgumentException e) { throw new RpcException("bad_params", e.Message); }
+    }
+
+    /// <summary>teams.checkRepos {repos, name?} -> {results: [{ok, reason?}]}: each repository checked as teams.create checks it, nothing made.</summary>
+    private async Task<JsonNode?> CheckReposAsync(RpcArgs p, CancellationToken ct) =>
+        Teams.NewTeamRepos.Json(await Teams.NewTeamRepos.CheckAsync(RepoList(p), p.OptStr("name"), bus.Repos, ct));
+
+    /// <summary>The person's CLIs on this computer (gh for teams.githubRepos). Tests set a fake.</summary>
+    public Teams.HostCliRunner HostCli { get; set; } = Teams.PullRequestProviders.RunOnHostAsync;
+
+    /// <summary>
+    /// teams.githubRepos -> {github: [{nameWithOwner, url}], recent: [address]}: the person's GitHub repositories from
+    /// their own gh (<c>gh repo list</c>; [] when gh is missing or signed out), and the addresses the teams already use
+    /// (their main repositories' origins and their added repositories' addresses).
+    /// </summary>
+    private async Task<JsonNode?> GitHubReposAsync(CancellationToken ct)
+    {
+        var github = new JsonArray();
+        var r = await HostCli("gh", Path.GetTempPath(), ["repo", "list", "--json", "nameWithOwner,url", "--limit", "200"], ct);
+        if (r.ExitCode == 0)
+        {
+            JsonNode? parsed = null;
+            try { parsed = JsonNode.Parse(r.Stdout); } catch (System.Text.Json.JsonException) { }
+            foreach (var item in parsed as JsonArray ?? [])
+                if (item?["nameWithOwner"] is JsonValue n && n.TryGetValue<string>(out var nwo) && item["url"] is JsonValue u && u.TryGetValue<string>(out var url))
+                    github.Add(new JsonObject { ["nameWithOwner"] = nwo, ["url"] = url });
+        }
+        var recent = new List<string>();
+        if (bus.Repos is { } repos)
+        {
+            foreach (var t in await bus.TeamsAsync(ct))
+            {
+                // The main repository: the one in use, or (before the team's first run) the folder or clone it was made with.
+                if ((repos.RepoOf(t.Id)?.Path ?? t.RepoPath) is { } main && Directory.Exists(main))
+                {
+                    var origin = await repos.Git.TryRunAsync(main, ["remote", "get-url", "origin"], ct);
+                    if (origin.ExitCode == 0 && Teams.TeamRepos.IsAddress(origin.Stdout.Trim())) recent.Add(Teams.PersonGitPush.Redact(origin.Stdout.Trim()));
+                }
+                recent.AddRange(repos.ExtrasOf(t.Id).Select(e => e.Source).OfType<string>());
+            }
+        }
+        return new JsonObject
+        {
+            ["github"] = github,
+            ["recent"] = new JsonArray(recent.Distinct(StringComparer.OrdinalIgnoreCase).Select(a => (JsonNode?)a).ToArray()),
+        };
     }
 
     /// <summary>

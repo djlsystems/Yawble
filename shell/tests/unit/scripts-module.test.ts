@@ -2,8 +2,8 @@
 import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import net, { type AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 // The Yawble module a script imports (core/src/Yawble.Core/Scripts/Module/yawble/index.js), run against a stand-in for
 // the run's gateway: an HTTP server on this process's loopback that answers the module's JSON-RPC calls. Nothing
@@ -14,6 +14,24 @@ let answer: (c: Call) => unknown = () => ({});
 let server: http.Server;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let yawble: any;
+let refusal: string | undefined;
+
+/** The refusal message when a connection to this listener's port is refused with EACCES; any other error throws. */
+function loopbackRefusal(port: number): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, '127.0.0.1');
+    socket.once('connect', () => { socket.destroy(); resolve(undefined); });
+    socket.once('error', (e: NodeJS.ErrnoException) => {
+      socket.destroy();
+      if (e.code === 'EACCES') resolve(e.message);
+      else reject(e);
+    });
+  });
+}
+
+beforeEach((ctx) => {
+  if (refusal) ctx.skip(`this computer refuses a connection to the loopback (an agent's sandbox), so the module cannot reach this test's stand-in gateway: ${refusal}`);
+});
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -31,7 +49,13 @@ beforeAll(async () => {
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  process.env.HTTP_PROXY = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const port = (server.address() as AddressInfo).port;
+  // Where this process is refused a loopback connection ("connect EACCES", an agent's sandbox) the module cannot reach
+  // the stand-in, so every test is skipped with the reason (as ScriptDebugNodeTests in the core does). Any other error
+  // fails the file; on a computer that allows the connection every test runs.
+  refusal = await loopbackRefusal(port);
+  if (refusal) return;
+  process.env.HTTP_PROXY = `http://127.0.0.1:${port}`;
   process.env.YAWBLE_RUN_TOKEN = 'run-token-1';
   process.env.YAWBLE_SCRIPT_DATA = '/data/of/the/script';
   answer = (c) => {

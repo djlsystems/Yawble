@@ -91,10 +91,33 @@ export class DataFolderInUseError extends Error {
 }
 
 /**
+ * The core's environment. A packaged app never passes test switches on: YAWBLE_RUNNER and every YAWBLE_FAKE_* variable
+ * are dropped. A development run (the shell e2e, scripts/run-dev.cmd) keeps them so the fake runners still work.
+ * The per-launch IPC token and the telemetry opt-out are always set.
+ */
+export function coreEnv(base: NodeJS.ProcessEnv, packaged: boolean, token: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (packaged && isTestSwitch(key)) continue;
+    env[key] = value;
+  }
+  env.YAWBLE_IPC_TOKEN = token;
+  env.DOTNET_CLI_TELEMETRY_OPTOUT = '1';
+  return env;
+}
+
+function isTestSwitch(key: string): boolean {
+  // Windows environment names are case-insensitive.
+  const upper = key.toUpperCase();
+  return upper === 'YAWBLE_RUNNER' || upper.startsWith('YAWBLE_FAKE_');
+}
+
+/**
  * Starts the core sidecar and resolves once it prints its READY line. Before that it prints YAWBLE-STARTING once it holds the
  * data folder (onStarting): until then it may still exit refused (DataFolderInUseError), so the shell opens no window yet.
+ * A packaged app (packaged: Electron's app.isPackaged) starts it without test switches (coreEnv).
  */
-export function startCore(launch: CoreLaunch, opts: { dataDir: string; installDir?: string; timeoutMs?: number; onStarting?: () => void }): Promise<RunningCore> {
+export function startCore(launch: CoreLaunch, opts: { dataDir: string; installDir?: string; packaged?: boolean; timeoutMs?: number; onStarting?: () => void }): Promise<RunningCore> {
   const token = randomBytes(32).toString('hex');
   const address = newIpcAddress();
   const args = [...launch.args, '--ipc', address, '--data-dir', opts.dataDir];
@@ -102,7 +125,7 @@ export function startCore(launch: CoreLaunch, opts: { dataDir: string; installDi
   const child = spawn(launch.command, args, {
     // stdin stays open: the core exits when it closes, so it never outlives the shell.
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, YAWBLE_IPC_TOKEN: token, DOTNET_CLI_TELEMETRY_OPTOUT: '1' },
+    env: coreEnv(process.env, opts.packaged ?? false, token),
     windowsHide: true,
   });
   const tail = new StderrTail();

@@ -58,9 +58,14 @@ public sealed class UiRpcTests : IAsyncLifetime
     private async Task<RpcException> Refused(string method, object? args = null) =>
         await Assert.ThrowsAsync<RpcException>(() => Call(method, args));
 
+    /// <summary>The mixed team's repository: a git folder of the test's own.</summary>
+    private string PaymentsRepo => Path.Combine(_db.Dir, "src", "payments");
+
     private async Task<long> CreateMixedTeam(string name = "payments")
     {
-        var r = await Call("teams.create", new { name, managerCli = "claude", repoPath = "/home/pat/src/payments", members = Array.Empty<object>() });
+        Directory.CreateDirectory(PaymentsRepo);
+        Teams.AgentGit.Host(PaymentsRepo, "init", "-q");
+        var r = await Call("teams.create", new { name, managerCli = "claude", repoPath = PaymentsRepo, members = Array.Empty<object>() });
         var teamId = r!["teamId"]!.GetValue<long>();
         // One-word names: added as typed (in teams.create a name with no space is a job word and gets a first name from the list).
         await Call("members.add", new { teamId, name = "Ada", cli = "claude" });
@@ -94,7 +99,7 @@ public sealed class UiRpcTests : IAsyncLifetime
     {
         var teamId = (await Call("teams.create", new
         {
-            name = "models", managerCli = "claude", managerModel = "sonnet",
+            noRepo = true, name = "models", managerCli = "claude", managerModel = "sonnet",
             members = new object[] { new { name = "Ada Lovelace", cli = "claude", model = "haiku" }, new { name = "Ben Okafor", cli = "grok" } },
         }))!["teamId"]!.GetValue<long>();
         var agents = await Agents(teamId);
@@ -105,11 +110,11 @@ public sealed class UiRpcTests : IAsyncLifetime
     public async Task TwoTeamsOneMixed_AddAndRemoveAgents()
     {
         var mixed = await CreateMixedTeam();
-        var plain = (await Call("teams.create", new { name = "docs", managerCli = "grok", members = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var plain = (await Call("teams.create", new { noRepo = true, name = "docs", managerCli = "grok", members = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
 
         var teams = (await Call("teams.list"))!.AsArray();
         Assert.Equal(["payments", "docs"], teams.Select(t => t!["name"]!.GetValue<string>()));
-        Assert.Equal("/home/pat/src/payments", teams[0]!["repoPath"]!.GetValue<string>());
+        Assert.Equal(PaymentsRepo, teams[0]!["repoPath"]!.GetValue<string>());
 
         var agents = await Agents(mixed);
         Assert.Equal(["Manager", "Ada", "Ben"], agents.Select(a => a!["member"]!["name"]!.GetValue<string>()));
@@ -126,7 +131,7 @@ public sealed class UiRpcTests : IAsyncLifetime
         await Call("members.remove", new { memberId = IdOf(await Agents(plain), "Cleo") });
         Assert.Single(await Agents(plain));
         Assert.Equal("not_allowed", (await Refused("members.remove", new { memberId = IdOf(await Agents(plain), "Manager") })).Code);
-        Assert.Equal("exists", (await Refused("teams.create", new { name = "Payments" })).Code);
+        Assert.Equal("exists", (await Refused("teams.create", new { noRepo = true, name = "Payments" })).Code);
     }
 
     [Fact]

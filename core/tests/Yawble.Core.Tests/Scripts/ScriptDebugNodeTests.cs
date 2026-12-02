@@ -14,7 +14,8 @@ namespace Yawble.Core.Tests.Scripts;
 /// The debug helper for real: the person's Node.js runs the module's debug entry on a small script, outside any
 /// sandbox, and its helper thread talks to a real <see cref="ScriptBus"/> and <see cref="ScriptDebugSession"/> through
 /// an HTTP listener of this test on the loopback (the stand-in for the run's gateway). The test is the person: it
-/// waits for each pause and gives the commands. Skipped when no Node.js of the least version is on PATH. The scripts
+/// waits for each pause and gives the commands. Skipped when no Node.js of the least version is on PATH, and a run that
+/// calls the app is skipped where Node.js is refused a loopback connection ("connect EACCES", an agent's sandbox). The scripts
 /// touch nothing outside their temporary folder.
 /// </summary>
 [Trait("Speed", "Slow")]
@@ -74,14 +75,53 @@ public sealed class ScriptDebugNodeTests : IDisposable
     }
 
     /// <summary>The Node.js on PATH; the test is skipped without one of the least version scripts need.</summary>
-    private static string Node()
+    private static string Node(bool reachesTheApp = true)
     {
         var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
         var found = new NodeProgram().Find(os, folders);
         if (found is null) Assert.Skip("Node.js is not on PATH");
         if (found.Version < NodeProgram.Minimum) Assert.Skip($"Node.js {found.Version} on PATH is older than {NodeProgram.Minimum}");
+        if (reachesTheApp && LoopbackRefused(found.Path) is { } refusal)
+            Assert.Skip($"this computer refuses Node.js a connection to the loopback (an agent's sandbox), so the run cannot reach this test's stand-in gateway: {refusal}");
         return found.Path;
+    }
+
+    private static readonly object LoopbackLock = new();
+    private static readonly Dictionary<string, string?> LoopbackChecked = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The refusal ("connect EACCES 127.0.0.1:...") when this Node.js may not connect to a listener of this test on the
+    /// loopback; null when it connects, or when it fails for any other reason (the test then runs and says why).
+    /// </summary>
+    private static string? LoopbackRefused(string node)
+    {
+        lock (LoopbackLock)
+        {
+            if (LoopbackChecked.TryGetValue(node, out var known)) return known;
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            string? refusal = null;
+            try
+            {
+                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                var accept = listener.AcceptTcpClientAsync(Ct).AsTask();
+                var info = new ProcessStartInfo(node) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+                info.ArgumentList.Add("-e");
+                info.ArgumentList.Add($"require('net').connect({port}, '127.0.0.1').on('connect', function () {{ this.end(); }}).on('error', (e) => {{ console.error(e.message); process.exitCode = 1; }});");
+                info.Environment.Remove("NODE_OPTIONS");
+                using var probe = Process.Start(info)!;
+                var error = probe.StandardError.ReadToEndAsync(Ct);
+                _ = probe.StandardOutput.ReadToEndAsync(Ct);
+                if (!probe.WaitForExit(Soon)) { try { probe.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } }
+                var text = error.Wait(Soon) ? error.Result.Trim() : "";
+                if (!accept.IsCompletedSuccessfully && text.Contains("connect EACCES 127.0.0.1", StringComparison.Ordinal)) refusal = text;
+                if (accept.IsCompletedSuccessfully) accept.Result.Dispose();
+            }
+            finally { listener.Stop(); }
+            LoopbackChecked[node] = refusal;
+            return refusal;
+        }
     }
 
     /// <summary>One Debug run of a script in the temporary folder: its session, its bus behind a loopback listener, and its process.</summary>
@@ -370,7 +410,7 @@ public sealed class ScriptDebugNodeTests : IDisposable
     [Fact]
     public async Task TheDebugEntry_RefusesToRunTheScriptWithoutBreakpoints_WhenItWasNotStartedAsADebugRun()
     {
-        var node = Node();
+        var node = Node(reachesTheApp: false); // refused before it calls the app: runs where the loopback is refused too
         using var run = Start(node, "main.js", "console.log('ran anyway');\n", debugEnv: false);
         Assert.Equal(1, await run.ExitAsync());
         Assert.Contains("this Debug run cannot hold breakpoints: it was not started as a Debug run", run.Output);

@@ -502,16 +502,40 @@ public sealed class ConciergeTools(
 
     private async Task<string> CreateAsync(RpcArgs args, CancellationToken ct)
     {
+        var repos = new JsonArray();
+        foreach (var item in RepoItems(args))
+            repos.Add(new JsonObject { [Teams.TeamRepos.IsAddress(item) ? "url" : "path"] = item });
         var p = new JsonObject
         {
             ["name"] = args.Text("name", trim: false),
-            ["repoPath"] = args.OptText("repo_path", trim: false),
-            ["repoUrl"] = args.OptText("repo_url", trim: false),
             // No Manager name, agent or members given: the person's defaults (Settings > Teams) apply.
             ["managerCli"] = args.OptText("manager_cli", trim: false),
         };
+        if (repos.Count > 0) p["repos"] = repos;
+        else if (args.Flag("no_repo", fromText: true)) p["noRepo"] = true;
         var r = await ui("teams.create", p, ct);
-        return $"ok: created team {p["name"]} (id {r?["teamId"]}) with its Manager and the person's default members. Tell its Manager what to do with tell; the Manager hires any others.";
+        var added = (r?["added"] as JsonArray ?? []).Select(a => a?.ToString()).OfType<string>().ToList();
+        var made = r?["main"]?.ToString() is { Length: > 0 } main
+            ? $"main repository {main}" + (added.Count > 0 ? $", and added {string.Join(", ", added)}" : "")
+            : "no repository (the app makes an empty one at the first run)";
+        return $"ok: created team {p["name"]} (id {r?["teamId"]}) with its Manager and the person's default members; {made}. " +
+               "Tell its Manager what to do with tell; the Manager hires any others.";
+    }
+
+    /// <summary>team_create's repositories: repos (one per line or comma separated, the first is the main one), else repo_url or repo_path.</summary>
+    internal static IReadOnlyList<string> RepoItems(RpcArgs args)
+    {
+        var list = args["repos"] switch
+        {
+            JsonArray a => a.Select(x => x?.ToString().Trim() ?? "").ToList(),
+            JsonValue v when v.TryGetValue<string>(out var s) => s.Split([',', '\n']).Select(x => x.Trim()).ToList(),
+            _ => [],
+        };
+        list = list.Where(x => x.Length > 0).ToList();
+        if (list.Count > 0) return list;
+        if (args.OptText("repo_url") is { Length: > 0 } url) return [url];
+        if (args.OptText("repo_path") is { Length: > 0 } path) return [path];
+        return [];
     }
 
     private async Task<string> ReposAsync(TeamSummary team, CancellationToken ct)
@@ -651,11 +675,15 @@ public sealed class ConciergeTools(
             ("answer", "string", "The answer, as the person gave it.", true),
             ("images", "string", ImagesParameter, false)),
         Tool("team_create", "Create a team with a Manager, when the person asks for one. It starts with the person's default Manager and default " +
-                            "members (Settings > Teams). If it should work on more than one repository, add the others " +
-                            "with team_repo_add (read_only for reference-only ones) before telling its Manager the work. Then give its Manager work with tell.",
+                            "members (Settings > Teams). Give its repositories in repos (the first is its main one, the others are added, writable), " +
+                            "or no_repo when the person says the team does not work on code; with neither it is refused, so ask the person which. " +
+                            "Every repository is checked first and a refusal makes nothing. Add read-only references afterwards with team_repo_add (read_only). " +
+                            "Then give its Manager work with tell.",
             ("name", "string", "A short name for the team.", true),
-            ("repo_path", "string", "The repository folder on this computer the team works on (optional).", false),
-            ("repo_url", "string", "Or a repository's address to clone, on any git host (https://git.example.com/owner/repo.git); the team's branches are pushed back there.", false),
+            ("repos", "string", "The repositories, one per line or comma separated: addresses to clone with the person's own git (https://git.example.com/owner/repo.git or git@git.example.com:owner/repo.git; the team's branches are pushed back there) or folders on this computer (a git repository or an empty folder). The first is the main one.", false),
+            ("no_repo", "boolean", "true for a team that does not work on code: the app makes an empty repository for it.", false),
+            ("repo_path", "string", "Older form of repos: one repository folder on this computer.", false),
+            ("repo_url", "string", "Older form of repos: one repository address to clone.", false),
             ("manager_cli", "string", "The Manager's agent CLI: claude, grok, codex, copilot or antigravity (default: the person's default Manager's).", false)),
         Tool("team_repos", "A team's repositories: its main one and any others, writable or read-only references.",
             ("team", "string", "The team's name.", true)),

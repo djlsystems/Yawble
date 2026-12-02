@@ -226,10 +226,14 @@ public sealed class HostWritesTests : IDisposable
         var theirs = Path.Combine(_outside, "auth.json");
         File.WriteAllText(theirs, "the person's own");
         var behind = TestLinks.FolderLinkOrStandIn(Path.Combine(_root, ".tool"), _outside);
+        // Where the file system refuses a link, the stand-in folder is what is "behind" it: put the file there, so the
+        // refused delete has a real file it would otherwise have removed.
+        if (!string.Equals(behind, _outside, StringComparison.OrdinalIgnoreCase))
+            File.WriteAllText(Path.Combine(behind, "auth.json"), "the person's own");
 
         Assert.Throws<HostWriteRefusedException>(() => HostWrites.Delete(_root, Path.Combine(_root, ".tool", "auth.json")));
         Assert.Throws<HostWriteRefusedException>(() => HostWrites.Exists(_root, Path.Combine(_root, ".tool", "auth.json")));
-        Assert.True(File.Exists(Path.Combine(behind, "auth.json")));
+        Assert.Equal("the person's own", File.ReadAllText(Path.Combine(behind, "auth.json")));
 
         var plain = Path.Combine(_root, "plain.json");
         File.WriteAllText(plain, "x");

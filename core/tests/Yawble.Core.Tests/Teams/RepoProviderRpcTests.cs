@@ -286,6 +286,39 @@ public sealed class RepoProviderRpcTests : IAsyncLifetime
         Assert.False(RemoteAccess.Kinds.ContainsKey("git_web_link"));
     }
 
+    [Fact]
+    public async Task MakeMain_ThroughTheDispatcher_HidesTheUnusedAppMadeMain_PreviewsAndSwitches()
+    {
+        Git("init", "-q", "-b", "main");
+        Git("commit", "-q", "--allow-empty", "-m", "first");
+        var teamId = await _bus.CreateTeamAsync("web", "Manager", "claude", null, Ct);
+        await _bus.Repos!.EnsureTeamRepoAsync(teamId, "web", Ct); // the app makes the main repository
+        Assert.False((await Call("teams.repos", new JsonObject { ["teamId"] = teamId }))["main"]!["hidden"]!.GetValue<bool>());
+        await Call("teams.addRepo", new JsonObject { ["teamId"] = teamId, ["name"] = "site", ["path"] = _work });
+        Assert.True((await Call("teams.repos", new JsonObject { ["teamId"] = teamId }))["main"]!["hidden"]!.GetValue<bool>());
+
+        var preview = await Call("teams.makeMainPreview", new JsonObject { ["teamId"] = teamId, ["name"] = "site" });
+        var lines = preview["lines"]!.AsArray().Select(l => l!.GetValue<string>()).ToList();
+        Assert.Contains(lines, l => l.StartsWith("site (", StringComparison.Ordinal) && l.Contains("becomes the main repository", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.EndsWith("it is removed.", StringComparison.Ordinal));
+        var unknown = await Assert.ThrowsAsync<RpcException>(() => _rpc.DispatchAsync("teams.makeMain", new JsonObject { ["teamId"] = teamId, ["name"] = "nope" }, Ct));
+        Assert.Equal("invalid", unknown.Code);
+
+        var done = await Call("teams.makeMain", new JsonObject { ["teamId"] = teamId, ["name"] = "site" });
+        Assert.Equal("site", done["main"]!.GetValue<string>());
+        Assert.True(done["oldRemoved"]!.GetValue<bool>());
+        Assert.Null(done["oldName"]);
+        var after = await Call("teams.repos", new JsonObject { ["teamId"] = teamId });
+        Assert.Equal(Path.GetFullPath(_work), after["main"]!["path"]!.GetValue<string>());
+        Assert.False(after["main"]!["hidden"]!.GetValue<bool>());
+        Assert.Empty(after["extras"]!.AsArray());
+
+        Assert.True(AuditLog.IsReadOnly("teams.makeMainPreview"));
+        Assert.False(AuditLog.IsReadOnly("teams.makeMain"));
+        Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["teams.makeMainPreview"]);
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["teams.makeMain"]);
+    }
+
     private string Git(params string[] args) => GitIn(_work, args);
 
     private string GitIn(string dir, params string[] args)

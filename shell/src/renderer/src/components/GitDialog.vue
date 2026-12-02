@@ -39,19 +39,31 @@ const confirming = ref(false);
 
 // Which repository: the main one ('') or a writable extra by name. Read-only references have no team branch.
 const repo = ref('');
-const choices = ref<{ name: string; label: string }[]>([]);
+const allChoices = ref<{ name: string; label: string }[]>([]);
 const mainName = ref<string | null>(null);
+// The main repository is the empty one the app made while the team works in an added repository (teams.repos
+// main.hidden): the dialog opens on the added one, and shows the empty one only behind its button.
+const mainHidden = ref(false);
+const showEmptyMain = ref(false);
+const choices = computed(() => (mainHidden.value && !showEmptyMain.value ? allChoices.value.filter((c) => c.name !== '') : allChoices.value));
+function showEmpty() {
+  showEmptyMain.value = true;
+  pick('');
+}
 // Tidy… (every branch of the team's repositories in one plan; TidyPanel).
 const tidying = ref(false);
 // Each repository's provider (teams.repos), for the "Open on …" text and the pull request line.
 const providers = ref<Record<string, RepoProviderInfo>>({});
 async function loadChoices() {
   try {
-    const r: { main: ({ name: string | null } & RepoProviderInfo) | null; extras: ({ name: string; writable: boolean } & RepoProviderInfo)[] } = await api.call('teams.repos', { teamId: props.team.id });
+    const r: { main: ({ name: string | null; hidden?: boolean } & RepoProviderInfo) | null; extras: ({ name: string; writable: boolean } & RepoProviderInfo)[] } = await api.call('teams.repos', { teamId: props.team.id });
     mainName.value = r.main?.name ?? null;
-    choices.value = [{ name: '', label: r.main?.name ?? 'main' }, ...r.extras.filter((e) => e.writable).map((e) => ({ name: e.name, label: e.name }))];
+    const writable = r.extras.filter((e) => e.writable);
+    allChoices.value = [{ name: '', label: r.main?.name ?? 'main' }, ...writable.map((e) => ({ name: e.name, label: e.name }))];
     providers.value = { ...(r.main ? { '': r.main } : {}), ...Object.fromEntries(r.extras.map((e) => [e.name, e])) };
-  } catch { choices.value = []; }
+    mainHidden.value = !!r.main?.hidden && writable.length > 0;
+    if (mainHidden.value && !showEmptyMain.value && repo.value === '') repo.value = writable[0].name;
+  } catch { allChoices.value = []; }
 }
 const providerInfo = computed<RepoProviderInfo | null>(() => providers.value[repo.value] ?? null);
 const openOn = computed(() => openOnText(effectiveProvider(providerInfo.value)));
@@ -373,7 +385,8 @@ async function confirmDelete() {
 // Every new status (open, refresh, fetch, merge, sync, another repository) asks for its links again.
 watch(status, (s) => { links.value = {}; if (s) void loadLinks(s); });
 
-onMounted(() => { void loadChoices(); void load(); });
+// The repositories first: an unused app-made main makes the dialog open on the added repository.
+onMounted(async () => { await loadChoices(); void load(); });
 </script>
 
 <template>
@@ -381,6 +394,10 @@ onMounted(() => { void loadChoices(); void load(); });
     <nav v-if="choices.length > 1" class="repos" data-test="git-repos">
       <button v-for="c in choices" :key="c.name" :class="{ on: repo === c.name }" :data-test="`git-repo-${c.name || 'main'}`" @click="pick(c.name)">{{ c.label }}</button>
     </nav>
+    <p v-if="mainHidden && !showEmptyMain" class="muted small" data-test="git-empty-main-note">
+      The team works in {{ allChoices.length > 1 ? allChoices[1].label : 'its added repository' }}; the main repository is the empty one the app made.
+      <button class="link" data-test="git-show-empty-main" @click="showEmpty">Show the empty app-made repository</button>
+    </p>
     <p v-if="error" class="error" data-test="git-error">{{ error }}</p>
     <LoadingNote v-if="!status && !error" text="Reading the repository…" />
 

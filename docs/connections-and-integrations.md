@@ -29,6 +29,20 @@ Everything here is in **Settings > Integrations**, which has four tabs: **CLIs**
 
 - The app knows `gh` (GitHub CLI), `git` and `az` (Azure CLI) well. Each comes with default rules: read-only
   commands allowed, changes asking first, a few destructive commands off.
+- `az` prints secrets in the clear from many reads (app settings, container environment variables, deployment
+  outputs), so its defaults are narrower: a named list of reads that print no setting values runs (`group list`,
+  `group show`, `resource list`, `acr list`, `acr repository list`, `account show`, `account list`, `version`
+  and logs), every other `list` and `show` asks first, and `delete` is off. The reads that print values are floors
+  (see [Rules](#rules)). In any JSON `az` prints, the values under the keys `appSettings`, `env`,
+  `environmentVariables`, `secrets`, `outputs` and `connectionStrings` are replaced by `[redacted]`, whatever their
+  shape, before the agent or the call log sees them. Only the `name`, `type` and `secretRef` of an entry in a list
+  of `{name, value}` are kept; in a map every entry's value is replaced, whatever its key. Output in another format
+  (`-o table`, `-o tsv`) only gets the token redaction every CLI gets.
+- That redaction looks for JSON anywhere in the output, also after lines that are not JSON (`WARNING: ...`,
+  `[INFO] ...`): from each `{` or `[` it reads on, and where that fails before anything was read it keeps the text up
+  to the next `{` or `[` as it is and tries again there. Text with no JSON in it comes back as it is. It fails
+  closed: once a name, a value or a whole `{}` or `[]` was read, where the JSON cannot be read further (Python's
+  `NaN`, a stray word), everything from that point on is replaced by `[redacted]`.
 - Any other CLI can be added by name with **+ Add CLI**. It starts with help and version allowed and everything else
   asking first.
 - System and destructive programs can never be added: `shutdown`, `format`, `diskpart`, `reg`, `del`, `rm`,
@@ -344,6 +358,16 @@ Rules are checked in this order:
    read. The check is by word: `token`, `secret`, `password`, `credential`, `apikey`, `oauth`, `cookie`, `kubeconfig`,
    `api key`, `list keys`, `get-access-token` and more. Known CLIs add their own (`gh auth token`, `gh secret`,
    `az keyvault secret show`, `git config` and others). Floors are never loosened.
+   `az`'s floors also refuse every read that prints setting values: anything with `appsettings`, `connection-string`
+   or `secret` in it, a `config` show or list (`webapp config show`, `functionapp config appsettings list`),
+   `containerapp show` and `containerapp list` (both print the template with its environment variable values),
+   `deployment ... show` and `deployment ... list` at every scope (they print the deployment's outputs), and any
+   `env list`, and `--debug` anywhere in the call (it prints the response bodies as `DEBUG:` lines, which are not
+   JSON, so the value redaction cannot blank them). A floor holds whatever the order of the arguments: options before
+   the command (`az --only-show-errors containerapp show`, `az -o json deployment group show`) are skipped when it is
+   matched. A lone `--` among them is skipped like an option for az, gh and every other CLI (az runs
+   `az -- containerapp show`, so it is still refused). Only for git does a lone `--` end the options: git refuses a
+   `--` before its command, so what follows it are paths, and `git --no-pager log -- config` is not refused.
 2. **The team's rules.**
 3. **The rules for every team.**
 4. **The CLI's defaults.**
