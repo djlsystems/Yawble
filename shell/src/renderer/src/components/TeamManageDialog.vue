@@ -16,6 +16,7 @@ import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import { IntegrationDialog } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
+import TeamReadWeb from './TeamReadWeb.vue';
 import TeamFolders from './TeamFolders.vue';
 import TeamScripts from './TeamScripts.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -476,6 +477,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
 
     <section v-else-if="tab === 'network'" class="pane" data-test="team-network">
       <div class="block"><TeamNetworkAllows :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
+      <div class="block"><TeamReadWeb :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
       <div v-if="!ready.localhost || localhost" class="block" data-test="team-localhost">
         <h4>Localhost</h4>
         <LoadingNote v-if="!ready.localhost" text="Loading…" />

@@ -506,6 +506,62 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - Agents write the team's documents as files, so a write there is not refused. A documents folder over 10,000
     files, 2 GB, or with a file over 25 MB gets one line in Logs > Audit (`bus.documentsLimit`).
 
+### Read the web
+
+**Read the web** is a per-team setting on the team's **Network** tab, off by default. With it on, the team's runs read
+public https sites that are not on their allowlist, without a network request for each one.
+
+- **What it allows.** A run's https connection to a host off its allowlist is read by the run's gateway instead of
+  refused. Inside it:
+  - only `GET` and `HEAD` pass, exactly as written, with no body and no method-override header (`X-HTTP-Method-Override`,
+    `X-HTTP-Method`, `X-Method-Override`);
+  - an address may be at most 2048 bytes, and the `Host` must be the host the connection was opened for;
+  - a response may be at most 20 MB, and a run may read at most 200 MB in all;
+  - the gateway follows no redirect itself: the agent's next request is a new connection, checked again;
+  - a site whose certificate this computer's trusted roots do not accept is refused.
+  Any other method, or a request that breaks one of these rules, is refused (403), and the person gets one network
+  request per host and run in **Needs you**, as for any refused host.
+- **Private addresses.** The gateway looks the name up once and checks every address: loopback, private, link-local
+  (169.254.169.254), CGNAT, ULA, multicast, reserved, and the IPv4-mapped and translated forms of those are refused.
+  It connects only to the addresses it checked.
+- **What it logs.** Each request is a row in the gateway log (Logs > Network, kind `read-web`, or `read-web-denied`
+  for a refused one): the run, the member, the method, the full address with secret-looking query values masked, the
+  status and the bytes passed back.
+- **A GET can carry data out in its address.** Its path and query reach the site, and any site can be read. When the
+  team works in a repository of yours (its main one is not the app's own empty one, or it has an added one), has
+  environment variables, or a Connection reaches its work (through an API, MCP server, mailbox or host task offered to
+  the team), turning it on shows a warning that names them. The person must tick "I understand a GET can carry this
+  team's data out in its address" before **Turn on** works. The core refuses an unconfirmed turn-on for such a team
+  too (`confirm_needed`). A team with none of these turns it on after the same list of what it allows. Turning it off
+  takes effect at once, with no confirmation.
+- **Sites this team read.** The **Network** tab lists each host the team's runs read through it, with the number of
+  requests and the bytes.
+- **Passthrough hosts.** A client that pins its certificates cannot read through the app's certificate. A host the
+  person lists under **Passthrough hosts** is a plain tunnel for that team instead: not read, not held to GET and HEAD,
+  and not logged per request. A host is added only by the person, never by an agent. It is read like a network
+  request's host: case and a trailing dot are normalised, and a URL is read as its host. A port, a path or a trailing
+  slash without a scheme, an IP address, an empty text, more than one host, or a private, vendor or app host is
+  refused, and nothing changes.
+- **The certificate.** The gateway answers these connections with a certificate for the host, signed by this
+  computer's Read the web CA. The CA is made on first use and kept in the credential store. Its key never enters a
+  run. Only the runs of a team with Read the web on trust it, through files and variables the app gives each run:
+  `.yawble/read-web-ca.pem` and `.yawble/read-web-bundle.pem` (the system's roots and the CA) in the member's home,
+  `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` (the bundle), `NODE_EXTRA_CA_CERTS` (the CA), and
+  git's `http.sslCAInfo` (with `http.schannelUseSSLCAInfo` on Windows). So curl, git, Node.js and npm, and
+  Python and other OpenSSL programs (also .NET on Linux) read these sites. No certificate store of this computer is
+  changed. Programs that use only the system's certificate store, .NET and PowerShell on Windows, and .NET on macOS,
+  are not given the CA, so they cannot read these sites (their connection fails; it is not read).
+- **Who may change it.** Turning it on or off, and adding or removing a passthrough host, are in the audit log with
+  who did it and from where (the window or a Cloud Link viewer). They are full-access changes: a Cloud Link Visitor
+  sees the setting and the lists and cannot change them, and the core refuses a Visitor's change.
+- **The Monitor.** The Monitor's activity list shows each run's requests to one host as one line ("docs.example.com:
+  12 reads, 1.5 MB", with how many were refused). The line's counts grow while the run reads; it is never one line
+  per request.
+- The RPCs: `teams.readWeb` (`{ teamId }` reads; `{ teamId, on, confirm? }` sets; `on` and `confirm` must be true
+  or false), `teams.addReadWebPassthrough` and `teams.removeReadWebPassthrough` (`{ teamId, host }`),
+  `teams.readWebSites` (`{ teamId }`) and `monitor.readWeb` (`{ sinceMinutes?, limit? }`, grouped per run and host,
+  at most four hours back).
+
 ## Concierge
 
 - The Concierge is a chat with an agent that knows every team on this computer and acts for you.

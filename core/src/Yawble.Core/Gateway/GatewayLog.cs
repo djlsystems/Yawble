@@ -37,8 +37,11 @@ public static class GatewayEventKinds
     public const string CertCheck = "cert-check";
 }
 
-/// <summary>One host's Read the web requests for a team (<see cref="GatewayLog.ReadWebHosts"/>).</summary>
+/// <summary>One host's Read the web requests for a team (<see cref="GatewayLog.ReadWebHosts(string, DateTimeOffset?)"/>).</summary>
 public sealed record ReadWebHostTotal(string Host, long Requests, long Bytes);
+
+/// <summary>One run's Read the web requests to one host (<see cref="GatewayLog.ReadWebGroups"/>): Member is "Team/Name".</summary>
+public sealed record ReadWebGroup(long RunId, string Member, string Host, long Requests, long Refused, long Bytes, string FirstAt, string LastAt);
 
 /// <summary>One decision of a run's gateway. Never carries a credential: tokens are logged as "Bearer &lt;redacted&gt;".</summary>
 public sealed record GatewayEvent(
@@ -360,7 +363,13 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
     public IReadOnlyList<ReadWebHostTotal> ReadWebHosts(string team, DateTimeOffset? since = null)
     {
         using var connection = Storage.Db.OpenLog(connectionString);
-        using var cmd = connection.CreateCommand();
+        return ReadWebHosts(connection.CreateCommand, team, since);
+    }
+
+    /// <inheritdoc cref="ReadWebHosts(string, DateTimeOffset?)"/>
+    public static IReadOnlyList<ReadWebHostTotal> ReadWebHosts(Func<SqliteCommand> newCommand, string team, DateTimeOffset? since = null)
+    {
+        using var cmd = newCommand();
         cmd.CommandText = """
             SELECT vhost, SUM(count), COALESCE(SUM(bytes), 0) FROM gateway_events
             WHERE kind = $kind AND vhost IS NOT NULL AND lower(substr(member, 1, length($team) + 1)) = lower($team || '/')
@@ -371,6 +380,36 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
         using var reader = cmd.ExecuteReader();
         var list = new List<ReadWebHostTotal>();
         while (reader.Read()) list.Add(new ReadWebHostTotal(reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2)));
+        return list;
+    }
+
+    /// <summary>
+    /// Every run's Read the web requests from <paramref name="since"/>, one group per run and host (never a row per
+    /// request): how many were read and refused, the bytes passed back, the first and last time. The Monitor's activity
+    /// list shows each group as one line. Oldest group (by its last request) first; at most <paramref name="limit"/>, the newest.
+    /// </summary>
+    public static IReadOnlyList<ReadWebGroup> ReadWebGroups(Func<SqliteCommand> newCommand, DateTimeOffset since, int limit)
+    {
+        using var cmd = newCommand();
+        cmd.CommandText = """
+            SELECT run_id, member, lower(vhost),
+                   SUM(CASE WHEN kind = $read THEN count ELSE 0 END), SUM(CASE WHEN kind = $denied THEN count ELSE 0 END),
+                   COALESCE(SUM(bytes), 0), MIN(at), MAX(at), MAX(id)
+            FROM gateway_events
+            WHERE kind IN ($read, $denied) AND vhost IS NOT NULL AND run_id IS NOT NULL AND member IS NOT NULL AND at >= $since
+            GROUP BY run_id, member, lower(vhost)
+            ORDER BY MAX(id) DESC LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$read", GatewayEventKinds.ReadWeb);
+        cmd.Parameters.AddWithValue("$denied", GatewayEventKinds.ReadWebDenied);
+        cmd.Parameters.AddWithValue("$since", since.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 2000));
+        using var reader = cmd.ExecuteReader();
+        var list = new List<ReadWebGroup>();
+        while (reader.Read())
+            list.Add(new ReadWebGroup(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3), reader.GetInt64(4),
+                reader.GetInt64(5), reader.GetString(6), reader.GetString(7)));
+        list.Reverse();
         return list;
     }
 
