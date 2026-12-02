@@ -39,9 +39,14 @@ public sealed record LaunchHost(
 
 /// <summary>
 /// The host tools a run gets: the folders on its PATH (<see cref="RunLayout.HostToolFolders"/>) and what it may read of
-/// them (<see cref="RunLayout.HostToolGrants"/>; folders or single files).
+/// them (<see cref="RunLayout.HostToolGrants"/>; folders or single files), and the links it must read as links
+/// (<see cref="RunLayout.HostToolLinks"/>: macOS Homebrew's &lt;prefix&gt;/opt/&lt;formula&gt;, granted as the link itself, never resolved).
 /// </summary>
-public sealed record HostToolSet(IReadOnlyList<string> PathFolders, IReadOnlyList<string> ReadOnly);
+public sealed record HostToolSet(IReadOnlyList<string> PathFolders, IReadOnlyList<string> ReadOnly, IReadOnlyList<string>? Links = null)
+{
+    /// <summary>The links granted as themselves (empty when none).</summary>
+    public IReadOnlyList<string> Links { get; init; } = Links ?? [];
+}
 
 /// <summary>Host tools every run gets on PATH, read-only (<see cref="RunLayout.HostToolFolders"/>).</summary>
 public static class HostTools
@@ -116,7 +121,11 @@ public static class HostTools
     /// <item>node from Homebrew (real program &lt;prefix&gt;/Cellar/&lt;formula&gt;/&lt;version&gt;/bin/node): that keg, read-only, and
     /// the keg of each library it loads from the same Homebrew prefix (libuv, openssl@3, icu4c, ... through
     /// &lt;prefix&gt;/opt links: <paramref name="libraries"/>, read from the program's load commands), so node starts under
-    /// the sandbox. Its real bin folder is on PATH.</item>
+    /// the sandbox. Its real bin folder is on PATH. Seatbelt also needs to read each &lt;prefix&gt;/opt/&lt;formula&gt; link a load
+    /// command goes through: each such link is in <see cref="HostToolSet.Links"/>, granted as the link itself (never
+    /// &lt;prefix&gt;/opt, never resolved). With an openssl keg (openssl@3, openssl@1.1, openssl) among the kegs: its config
+    /// folder &lt;prefix&gt;/etc/&lt;formula&gt;, and the real folder its cert.pem link (and a certs link) leads to when that is
+    /// inside the prefix and deeper than &lt;prefix&gt;/etc (a standard install: &lt;prefix&gt;/etc/ca-certificates).</item>
     /// <item>node from the nodejs.org installer or any other prefix (real program &lt;prefix&gt;/bin/node): the program file
     /// itself and &lt;prefix&gt;/lib/node_modules when it is there, read-only. Its bin folder is on PATH unless it already is
     /// (<see cref="MacRunPath"/>: /usr/local/bin), so the folder is never granted.</item>
@@ -145,6 +154,7 @@ public static class HostTools
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal).ToList();
         var path = new List<string>();
         var grants = new List<string>();
+        var links = new List<string>();
         void Add(List<string> list, string item) { if (!list.Contains(item, StringComparer.Ordinal)) list.Add(item); }
         foreach (var tool in MacTools)
         {
@@ -161,26 +171,32 @@ public static class HostTools
                     Add(grants, folder);
                     break;
                 }
-                if (NodeGrants(real, folder, realPath, folderExists, libraries) is not { } node || !node.All(Safe)) continue;
+                if (NodeGrants(real, folder, exists, realPath, folderExists, libraries) is not { } node
+                    || !node.Grants.Concat(node.Links).All(Safe)) continue;
                 if (!MacRunPath.Contains(folder, StringComparer.Ordinal)) Add(path, folder);
-                foreach (var g in node) Add(grants, g);
+                foreach (var g in node.Grants) Add(grants, g);
+                foreach (var g in node.Links) Add(links, g);
                 break;
             }
         }
-        return new HostToolSet(path, grants);
+        return new HostToolSet(path, grants, links);
     }
 
     /// <summary>
-    /// The read-only grants a node at <paramref name="real"/> (no link) needs: a Homebrew keg and its library kegs, or the
+    /// The read-only grants a node at <paramref name="real"/> (no link) needs: a Homebrew keg, its library kegs, the
+    /// &lt;prefix&gt;/opt/&lt;formula&gt; links they are loaded through (<c>Links</c>) and OpenSSL's config and CA folders; or the
     /// program file and its prefix's lib/node_modules. Null when it is not a plain &lt;prefix&gt;/bin/node.
     /// </summary>
-    private static List<string>? NodeGrants(string real, string bin, Func<string, string?> realPath, Func<string, bool> folderExists,
-        Func<string, IReadOnlyList<string>> libraries)
+    private static (List<string> Grants, List<string> Links)? NodeGrants(string real, string bin, Func<string, bool> exists,
+        Func<string, string?> realPath, Func<string, bool> folderExists, Func<string, IReadOnlyList<string>> libraries)
     {
         if (Keg(real) is { } keg)
         {
             var brew = keg.Prefix;
             var grants = new List<string> { keg.Folder };
+            var links = new List<string>();
+            var openssl = new List<string>();
+            void Add(List<string> list, string item) { if (!list.Contains(item, StringComparer.Ordinal)) list.Add(item); }
             // The libraries it loads from the same Homebrew prefix, and theirs (openssl's libssl loads its libcrypto).
             var seen = new HashSet<string>(StringComparer.Ordinal) { real };
             var queue = new Queue<string>([real]);
@@ -191,16 +207,58 @@ public static class HostTools
                     if (!lib.StartsWith(brew + "/", StringComparison.Ordinal)) continue; // the system's own, or @rpath inside the keg
                     var libReal = (realPath(lib) ?? lib).Replace('\\', '/');
                     if (Keg(libReal) is not { } libKeg || libKeg.Prefix != brew) continue;
-                    if (!grants.Contains(libKeg.Folder, StringComparer.Ordinal)) grants.Add(libKeg.Folder);
+                    Add(grants, libKeg.Folder);
+                    // dyld reads the link itself (<prefix>/opt/<formula>) on its way to the keg: Seatbelt checks the link.
+                    if (OptLink(brew, lib) is { } link) Add(links, link);
+                    var formula = libKeg.Folder[(brew.Length + "/Cellar/".Length)..].Split('/')[0];
+                    if (formula == "openssl" || formula.StartsWith("openssl@", StringComparison.Ordinal)) Add(openssl, formula);
                     if (seen.Add(libReal)) queue.Enqueue(libReal);
                 }
             }
-            return grants;
+            // OpenSSL reads <prefix>/etc/<formula>/openssl.cnf, and its CA store through the cert.pem (and certs) links there.
+            foreach (var formula in openssl)
+            {
+                var etc = brew + "/etc/" + formula;
+                if (!folderExists(etc)) continue;
+                Add(grants, etc);
+                foreach (var (entry, isFile) in new[] { (etc + "/cert.pem", true), (etc + "/certs", false) })
+                {
+                    if (!(isFile ? exists(entry) : folderExists(entry))) continue;
+                    if (realPath(entry)?.Replace('\\', '/') is not { } target || target == entry) continue; // not a link: inside etc already
+                    var folder = isFile ? Parent(target) : target.TrimEnd('/');
+                    if (folder is not null && CaFolderInPrefix(brew, folder, etc)) Add(grants, folder);
+                }
+            }
+            return (grants, links);
         }
         if (!bin.EndsWith("/bin", StringComparison.Ordinal)) return null;
         var prefix = bin.Length == 4 ? "" : bin[..^4];
         var modules = prefix + "/lib/node_modules";
-        return folderExists(modules) ? [real, modules] : [real];
+        return (folderExists(modules) ? [real, modules] : [real], []);
+    }
+
+    /// <summary>&lt;prefix&gt;/opt/&lt;formula&gt; for an install name &lt;prefix&gt;/opt/&lt;formula&gt;/..., else null.</summary>
+    private static string? OptLink(string brew, string lib)
+    {
+        var opt = brew + "/opt/";
+        if (!lib.StartsWith(opt, StringComparison.Ordinal)) return null;
+        var parts = lib[opt.Length..].Split('/');
+        if (parts.Length < 2 || parts[0] is "" or "." or "..") return null;
+        return opt + parts[0];
+    }
+
+    /// <summary>
+    /// A CA folder OpenSSL's links lead to may be granted only inside the Homebrew prefix, at least two levels below it
+    /// (&lt;prefix&gt;/etc/ca-certificates), never &lt;prefix&gt;/etc, &lt;prefix&gt;/opt, &lt;prefix&gt;/Cellar or the prefix itself, and never
+    /// the config folder (already granted), inside it or above it.
+    /// </summary>
+    private static bool CaFolderInPrefix(string brew, string folder, string etc)
+    {
+        if (!folder.StartsWith(brew + "/", StringComparison.Ordinal)) return false;
+        var parts = folder[(brew.Length + 1)..].Split('/');
+        if (parts.Length < 2 || parts.Any(p => p is "" or "." or "..")) return false;
+        if (parts[0] is "opt" or "Cellar") return false; // a keg or a link: never as a CA folder
+        return !(etc + "/").StartsWith(folder + "/", StringComparison.Ordinal) && !(folder + "/").StartsWith(etc + "/", StringComparison.Ordinal);
     }
 
     /// <summary>&lt;prefix&gt;/Cellar/&lt;formula&gt;/&lt;version&gt; holding <paramref name="real"/>, and that Homebrew prefix; null when it is in no keg.</summary>
@@ -750,6 +808,7 @@ public sealed class SandboxLauncher(
                 {
                     HostToolFolders = tools?.PathFolders ?? host.ToolFoldersNow?.Invoke() ?? host.ToolFolders ?? [],
                     HostToolGrants = tools?.ReadOnly,
+                    HostToolLinks = tools?.Links ?? [],
                     // Looked at every launch: a resolver started or stopped on the host since the last run counts.
                     ResolverMasks = host.Os == TargetOs.Linux ? LinuxResolverMasks.Present(host.RealPath ?? LinuxResolverMasks.RealPath) : [],
                 };
