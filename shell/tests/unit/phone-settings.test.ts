@@ -95,6 +95,10 @@ const answers: Record<string, (p: any) => unknown> = {
   'ops.keepDaily': () => ({ keepDaily: 7 }),
   'companion.list': () => ({ devices: [] }),
   'concierge.defaults': () => ({ defaultAgent: null }),
+  'network.certCheckHosts': () => ({ port: 80, methods: ['GET', 'POST'], hosts: [
+    { pattern: '*.lencr.org', authority: "Let's Encrypt", pathPrefix: null },
+    { pattern: '*.microsoft.com', authority: 'Microsoft', pathPrefix: '/pki/' },
+  ] }),
   'teams.defaults': () => ({ manager: { name: 'Manager', cli: 'claude' }, members: [{ name: 'Developer', cli: 'claude', onNewTeams: true }],
     memberNames: ['Amara', 'Tomas'], country: 'en-US', countries: [{ code: 'en-US', label: 'United States (US English)' }], usedCount: 0 }),
 };
@@ -118,7 +122,7 @@ function fakeApi(): YawbleApi {
 const Sections: { tab: SettingsTab; open: string }[] = [
   { tab: 'general', open: 'open-general' }, { tab: 'agents', open: 'open-agents' }, { tab: 'concierge', open: 'open-concierge' },
   { tab: 'teams', open: 'open-teams' }, { tab: 'skills', open: 'open-skills' },
-  { tab: 'globalPolicy', open: 'open-global-policy' }, { tab: 'integrations', open: 'open-integrations' }, { tab: 'link', open: 'open-link' },
+  { tab: 'globalPolicy', open: 'open-global-policy' }, { tab: 'network', open: 'open-network' }, { tab: 'integrations', open: 'open-integrations' }, { tab: 'link', open: 'open-link' },
   { tab: 'health', open: 'open-health' }, { tab: 'companion', open: 'open-companion' }, { tab: 'system', open: 'open-system' },
 ];
 const Phones = [{ name: 'portrait 375 x 501', width: 375, height: 501 }, { name: 'landscape 667 x 263', width: 667, height: 263 }];
