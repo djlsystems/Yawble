@@ -4,11 +4,12 @@ using System.Text;
 namespace Yawble.Core.Launch;
 
 /// <summary>
-/// The handle-based (streaming) C ABI of the native mxc_ffi in Microsoft.Mxc.Sdk 1.0.1: mxc_spawn_json,
-/// mxc_spawn_pty_json, try_wait, kill, kill_for_timeout, the stream accessors and free. The 1.0.1 managed SDK
+/// The handle-based (streaming) C ABI of the native mxc_ffi in Microsoft.Mxc.Sdk: mxc_spawn_json,
+/// mxc_spawn_pty_json, try_wait, kill, kill_for_timeout, the stream accessors and free. The typed managed SDK
 /// does not expose exact-JSON spawning, so the core binds the exports directly, as <see cref="Sandboxing.NativeSandbox"/>
-/// does for mxc_run_json. Signatures mirror src/ffi/mxc_ffi/src/streaming.rs and pty.rs at v1.0.1; every
-/// export used here is present in runtimes/linux-x64/native/libmxc_ffi.so of the 1.0.1 package.
+/// does for mxc_run_json. Signatures mirror src/ffi/mxc_ffi/src/streaming.rs, pty.rs and error_detail.rs, unchanged
+/// from v1.0.1 to v1.1.0 (1.1.0 only adds mxc_spawn_extended_json, not used here). A refusal is read from its
+/// MXC_STATUS_* value (<see cref="Sandboxing.SandboxRefusalCodes.FromStatus"/>), never from its message.
 /// </summary>
 internal static partial class SandboxStreamingAbi
 {
@@ -76,12 +77,24 @@ internal static partial class SandboxStreamingAbi
 
     internal static byte[] Utf8Z(string s) => Encoding.UTF8.GetBytes(s + "\0");
 
-    internal static string Describe(int status, ref ErrorDetail error)
+    /// <summary>The refusal as an exception: its text, and the sandbox's code from the status (never from the text).</summary>
+    internal static Yawble.Core.Launch.SandboxStartException Refused(int status, ref ErrorDetail error)
     {
         var message = Marshal.PtrToStringUTF8(error.Message);
+        var operation = Marshal.PtrToStringUTF8(error.Operation);
+        var nativeCode = Marshal.PtrToStringUTF8(error.NativeCode);
         var remediation = Marshal.PtrToStringUTF8(error.Remediation);
         ErrorDetailFree(ref error);
-        var text = $"the sandbox refused the request (status {status})";
+        return new SandboxStartException(status, Describe(status, message, remediation),
+            Sandboxing.SandboxRefusal.FromStatus(status, message, operation, nativeCode, remediation));
+    }
+
+    internal static string Describe(int status, string? message, string? remediation)
+    {
+        var code = Sandboxing.SandboxRefusalCodes.FromStatus(status);
+        var text = code == Sandboxing.SandboxRefusalCode.Unknown
+            ? $"the sandbox refused the request (status {status})"
+            : $"the sandbox refused the request (status {status}, {Sandboxing.SandboxRefusalCodes.Wire(code)})";
         if (!string.IsNullOrWhiteSpace(message)) text += ": " + message;
         if (!string.IsNullOrWhiteSpace(remediation)) text += " (" + remediation + ")";
         return text;
@@ -125,7 +138,7 @@ public sealed class NativeSandboxBackend : ISandboxBackend
             var s = SandboxStreamingAbi.SpawnJson(SandboxStreamingAbi.Utf8Z(requestJson), 0, out var h, ref error);
             return (s, h);
         });
-        if (status != 0 || handle == IntPtr.Zero) throw new SandboxStartException(status, SandboxStreamingAbi.Describe(status, ref error));
+        if (status != 0 || handle == IntPtr.Zero) throw SandboxStreamingAbi.Refused(status, ref error);
         SandboxStreamingAbi.ErrorDetailFree(ref error);
         var process = new NativeSandboxProcess(handle, pty: false);
         // The headless CLI gets an empty, closed stdin: claude -p and grok -p must never wait on it.
@@ -142,7 +155,7 @@ public sealed class NativeSandboxBackend : ISandboxBackend
             var s = SandboxStreamingAbi.SpawnPtyJson(SandboxStreamingAbi.Utf8Z(requestJson), 0, size.Rows, size.Cols, out var h, ref error);
             return (s, h);
         });
-        if (status != 0 || handle == IntPtr.Zero) throw new SandboxStartException(status, SandboxStreamingAbi.Describe(status, ref error));
+        if (status != 0 || handle == IntPtr.Zero) throw SandboxStreamingAbi.Refused(status, ref error);
         SandboxStreamingAbi.ErrorDetailFree(ref error);
         return new NativeSandboxProcess(handle, pty: true);
     }

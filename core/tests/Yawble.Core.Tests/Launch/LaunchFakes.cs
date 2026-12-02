@@ -96,6 +96,9 @@ internal sealed class ScriptedBackend : ISandboxBackend
     public bool IgnoreKill { get; set; }
     public SandboxStartException? Refuse { get; set; }
 
+    /// <summary>Acts as wxc-exec: a structured error line in its output, with the code's exit code, is the sandbox's refusal.</summary>
+    public bool ExecutorReportsOnStderr { get; set; }
+
     /// <summary>What each sandbox writes to its stdout (read by the supervisor's pump, into the transcript).</summary>
     public string? Stdout { get; set; }
     public List<FakeProcess> Spawned { get; } = [];

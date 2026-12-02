@@ -116,8 +116,9 @@ function compile(all, name) {
 
 /**
  * Runs the macro `name` of `text`. fake: { params, env, silent, updated, installMode, running: Set of image names
- * (or a function of the attempt number), answers: [] (MessageBox answers, in order), cwd, fullPathFails }.
- * Returns { removed, prompts, aborted, sleeps, details, exec }.
+ * (or a function of the attempt number), answers: [] (MessageBox answers, in order), cwd, fullPathFails,
+ * registry: { 'HKLM\\<key>\\<value>': string or integer }, regView }.
+ * Returns { removed, prompts, aborted, sleeps, details, exec, registry (each read: where, view) }.
  */
 export function run(text, name, fake = {}) {
   const all = macros(text);
@@ -130,8 +131,12 @@ export function run(text, name, fake = {}) {
   let errors = false;
   const stack = [];
   const answers = [...(fake.answers ?? [])];
-  const result = { removed: [], prompts: [], aborted: null, sleeps: 0, details: [], exec: [] };
+  const result = { removed: [], prompts: [], aborted: null, sleeps: 0, details: [], exec: [], registry: [] };
   let finds = 0;
+  // A 64-bit installer's .onInit has already set the 64-bit view (electron-builder's check64BitAndSetRegView) unless
+  // the fake says otherwise; the include sets it itself, so either way it reads the 64-bit view.
+  let regView = fake.regView ?? 'default';
+  let lastRegView = regView;
 
   const expand = (s) =>
     s.replace(/\$\{NSIS_MAX_STRLEN\}/g, '8192')
@@ -203,6 +208,25 @@ export function run(text, name, fake = {}) {
         break;
       }
       case 'SetShellVarContext': context = a[0]; break;
+      case 'SetRegView':
+        if (a[0] === 'lastused') { regView = lastRegView; break; }
+        if (a[0] !== '64' && a[0] !== '32' && a[0] !== 'default') throw new Error(`SetRegView ${a[0]}`);
+        lastRegView = regView;
+        regView = a[0];
+        break;
+      case 'ReadRegStr': case 'ReadRegDWORD': {
+        // Only HKLM in the 64-bit view, as a 64-bit Windows keeps CurrentBuild and UBR; a value the fake lacks is an
+        // error and "" (as NSIS gives). fake.registry: { 'HKLM\\<key>\\<value>': value }.
+        if (a[1] !== 'HKLM') throw new Error(`${cmd} outside HKLM: ${a[1]}`);
+        const where = `${a[1]}\\${expand(a[2])}\\${expand(a[3])}`;
+        result.registry.push({ where, view: regView });
+        const v = regView === '64' ? (fake.registry ?? {})[where] : undefined;
+        if (v === undefined) errors = true;
+        else if (cmd === 'ReadRegDWORD' && !Number.isInteger(v)) throw new Error(`${where} is not a DWORD in the fake`);
+        else if (cmd === 'ReadRegStr' && typeof v !== 'string') throw new Error(`${where} is not a string in the fake`);
+        vars[reg(a[0])] = v === undefined ? '' : String(v);
+        break;
+      }
       case 'System::Call': {
         const m = /^kernel32::GetFullPathNameW\(w (R?[0-9]), i \$\{NSIS_MAX_STRLEN\}, w \.r([0-9]), i 0\) i \.r([0-9])$/.exec(a[0]);
         if (!m) throw new Error(`unknown System::Call ${a[0]}`);

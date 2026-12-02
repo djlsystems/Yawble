@@ -1,0 +1,11 @@
+{
+  "$comment": "The Windows 11 builds the sandbox's ProcessContainer (Process Isolation) needs, per release line: CurrentBuild and the minimum UBR. Taken from microsoft/mxc docs/backends/process-container/os-version-support.md at the sandboxRelease tag. One table for the installer (packaging/nsis-include.mjs), the core (Sandboxing/WindowsBuildCheck.cs, embedded) and docs/deploying.md; their tests read this file. A build below the lowest line is too old; a line not listed above it is a newer release and passes (the sandbox's own refusal then decides).",
+  "sandboxRelease": "1.1.0",
+  "source": "https://github.com/microsoft/mxc/blob/v1.1.0/docs/backends/process-container/os-version-support.md",
+  "lines": [
+    { "release": "24H2", "build": 26100, "ubr": 9278 },
+    { "release": "25H2", "build": 26200, "ubr": 9278 },
+    { "release": "26H2", "build": 26300, "ubr": 9550 },
+    { "release": "26H1", "build": 28000, "ubr": 2804 }
+  ]
+}
