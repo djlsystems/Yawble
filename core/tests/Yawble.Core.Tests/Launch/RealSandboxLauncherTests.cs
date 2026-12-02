@@ -488,6 +488,24 @@ public class RealSandboxMacNodeTests
         var sslDir = brew + "/etc/openssl@3";
         var hasSslDir = File.Exists(sslDir + "/openssl.cnf");
 
+        // Detection first, so a detection fault fails here with the grants, not later as a dyld "Library not loaded".
+        var detected = $"node {node}; read-only grants [{string.Join(", ", tools.ReadOnly)}]; links [{string.Join(", ", tools.Links)}]; " +
+            $"libraries [{string.Join(", ", MachO.Dylibs(node))}]";
+        Assert.True(tools.Links.Count > 0, "no <prefix>/opt/<formula> link detected for a Homebrew node: " + detected);
+        foreach (var link in tools.Links)
+        {
+            Assert.True(link.StartsWith(brew + "/opt/", StringComparison.Ordinal), $"link {link} is not under {brew}/opt: " + detected);
+            var keg = RealPath(link)?.Replace('\\', '/').TrimEnd('/');
+            Assert.True(keg is not null && tools.ReadOnly.Contains(keg, StringComparer.Ordinal), $"the keg of {link} ({keg ?? "not a link"}) is not granted: " + detected);
+        }
+        foreach (var formula in new[] { "libuv", "openssl" })
+            Assert.True(tools.ReadOnly.Any(g => g.StartsWith($"{brew}/Cellar/{formula}", StringComparison.Ordinal))
+                && tools.Links.Any(l => l.StartsWith($"{brew}/opt/{formula}", StringComparison.Ordinal)),
+                $"{formula}: its keg ({brew}/Cellar/{formula}...) and its opt link ({brew}/opt/{formula}...) must both be granted: " + detected);
+        var readonlyPaths = ReadonlyPaths(tools, home);
+        foreach (var link in tools.Links)
+            Assert.True(readonlyPaths.Contains(link, StringComparer.Ordinal), $"link {link} not sent as the link itself: [{string.Join(", ", readonlyPaths)}]");
+
         // The run's own folder: cwd, HOME and TMPDIR, the only read/write grant (canonical, as the compiler sends it).
         var work = Directory.ResolveLinkTarget(app, true)?.FullName ?? app;
         work = Path.Combine(work, "w");
@@ -509,7 +527,7 @@ public class RealSandboxMacNodeTests
             },
             ["filesystem"] = new JsonObject
             {
-                ["readonlyPaths"] = new JsonArray(tools.ReadOnly.Select(g => (JsonNode?)g).ToArray()),
+                ["readonlyPaths"] = new JsonArray(readonlyPaths.Select(g => (JsonNode?)g).ToArray()),
                 ["readwritePaths"] = new JsonArray(work),
                 ["deniedPaths"] = new JsonArray(),
             },
@@ -549,7 +567,7 @@ public class RealSandboxMacNodeTests
             if (exit is null) p.Kill();
             var output = stdout.Wait(TimeSpan.FromSeconds(10)) ? stdout.Result : "(stdout not closed)";
             var errors = stderr.Wait(TimeSpan.FromSeconds(10)) ? stderr.Result : "(stderr not closed)";
-            var what = $"{node} with read-only grants [{string.Join(", ", tools.ReadOnly)}], OpenSSL folder {(hasSslDir ? sslDir : "(none on the host)")}: " +
+            var what = $"{node} with read-only paths [{string.Join(", ", readonlyPaths)}], OpenSSL folder {(hasSslDir ? sslDir : "(none on the host)")}: " +
                 $"exit {(exit is { } x ? x.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) : "none in 60 s")}\nstdout: {output}\nstderr: {errors}";
             RealSandbox.Report("mac node: " + what);
 
@@ -568,6 +586,22 @@ public class RealSandboxMacNodeTests
             Assert.DoesNotContain("fopen", errors, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("OpenSSL configuration error", errors, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>
+    /// readonlyPaths as SandboxRequestCompiler sends them on macOS: the grants (RunLayout.HostToolGrants), then each
+    /// RunLayout.HostToolLinks entry lexically normalised and never canonicalised (the link itself, not its keg), once.
+    /// </summary>
+    private static List<string> ReadonlyPaths(HostToolSet tools, string home)
+    {
+        var paths = new PolicyPaths(TargetOs.MacOS, home);
+        var list = tools.ReadOnly.ToList();
+        foreach (var link in tools.Links)
+        {
+            var n = paths.Normalize(link) ?? throw new ArgumentException("not an absolute macOS path: " + link);
+            if (!list.Any(p => paths.Same(p, n))) list.Add(n);
+        }
+        return list;
     }
 
     /// <summary>The folders the core looks in on macOS (HostTools.MacCandidateFolders): PATH, /etc/paths, /etc/paths.d/*, then the known folders.</summary>
