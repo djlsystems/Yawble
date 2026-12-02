@@ -61,6 +61,10 @@ usePoll(() => (checking.value ? undefined : load()), props.pollMs ?? 5000, { imm
       Yawble {{ status.current }}. <span :class="{ error: status.state === 'error' }">{{ line(status) }}</span>
       <a v-if="status.available" :href="status.notesUrl" target="_blank" rel="noopener">What's new</a>
     </p>
+    <p v-if="status && !status.managed && !status.canInstall && status.installProblem" data-test="updates-install-problem">
+      This copy cannot update itself: {{ status.installProblem }}.
+      <a :href="status.notesUrl" target="_blank" rel="noopener">Release page</a>
+    </p>
     <label v-if="status && !status.managed" class="check">
       <input type="checkbox" :checked="status.auto" :disabled="!may" data-test="updates-auto" @change="setAuto(($event.target as HTMLInputElement).checked)" />
       <span>

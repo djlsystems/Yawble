@@ -65,6 +65,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     {
         // The Monitor's wall and its code map, each polled about once a second.
         "monitor.snapshot", "monitor.codeEvents",
+        // The Teams list's tile size as kept (app.setTeamTiles is audited).
+        "app.teamTiles",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.

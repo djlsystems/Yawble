@@ -1,3 +1,4 @@
+﻿using System.Globalization;
 using System.Text;
 
 namespace Yawble.Core.Gateway;
@@ -98,13 +99,15 @@ public static class HttpWire
             while (true)
             {
                 var sizeLine = await ReadLineAsync(s, ct);
-                var size = Convert.ToInt64(sizeLine.Split(';')[0].Trim(), 16);
+                var sizeText = sizeLine.Split(';')[0].Trim();
+                if (!long.TryParse(sizeText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var size) || size < 0)
+                    throw new WireException(400, "malformed chunk size");
                 if (size == 0)
                 {
                     while ((await ReadLineAsync(s, ct)).Length > 0) { } // trailers
                     return body.ToArray();
                 }
-                if (body.Length + size > max) throw new WireException(413, "request body too large");
+                if (size > max - body.Length) throw new WireException(413, "request body too large");
                 var chunk = new byte[size];
                 await s.ReadExactlyAsync(chunk, ct);
                 body.Write(chunk);
