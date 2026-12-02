@@ -67,11 +67,12 @@ const soundDisk = () => withParents({
   '/Applications/Yawble.app': { kind: 'dir' },
 });
 
-/** What index.ts does before it copies and runs anything: the plan (paths), then the files on disk as handed over. */
+/** What index.ts does before it copies and runs anything: the plan (paths), then the plan's accepted files on disk. */
 function accepted(answer: unknown, lstat: (p: string) => Stats): string | null {
-  try { macUpdatePlan(answer, dataDir, home, '/private/var/folders/xy/T/yawble-update-Ab3xQ9', [501, 777]); }
+  let plan;
+  try { plan = macUpdatePlan(answer, dataDir, home, '/private/var/folders/xy/T/yawble-update-Ab3xQ9', [501, 777]); }
   catch (e) { return (e as Error).message; }
-  return checkMacFiles(answer as MacInstaller, lstat);
+  return checkMacFiles(plan.files, lstat) ?? checkMacFiles(answer as MacInstaller, lstat);
 }
 
 describe('macOS updates.installer paths, bypass inputs', () => {
@@ -135,10 +136,13 @@ describe('macOS updates.installer paths, bypass inputs', () => {
     }
   });
 
-  it('the plan hands the helper cleaned paths only (no trailing slash reaches apply-update.sh)', () => {
-    const plan = macUpdatePlan({ ...good, staged: staged + '/', target: '/Applications/Yawble.app///', helper }, dataDir, home, '/tmp/yawble-update-1', [1]);
+  it('no trailing slash reaches apply-update.sh or checkMacFiles: refused in the answer, the plan hands over only the accepted paths', () => {
+    expect(() => macUpdatePlan({ ...good, staged: staged + '/' }, dataDir, home, '/tmp/yawble-update-1', [1])).toThrow(/plain absolute path as staged/);
+    expect(() => macUpdatePlan({ ...good, target: '/Applications/Yawble.app///' }, dataDir, home, '/tmp/yawble-update-1', [1])).toThrow(/plain absolute path as target/);
+    const plan = macUpdatePlan(good, dataDir + '/', home + '/', '/tmp/yawble-update-1', [1]);
     expect(plan.args.slice(1, 3)).toEqual([staged, '/Applications/Yawble.app']);
     expect(plan.script).toBe(helper);
+    expect(plan.files).toEqual({ staged, target: '/Applications/Yawble.app', helper });
   });
 
   it('refuses a staged bundle, target or helper that is a link (given without a trailing slash)', () => {
@@ -153,12 +157,10 @@ describe('macOS updates.installer paths, bypass inputs', () => {
     expect(accepted({ ...good, helper: helper + '/' }, fakeFs({ ...soundDisk(), ...evil, [helper]: { link: '/tmp/evil.sh' } }))).not.toBeNull();
   });
 
-  // OPEN FAULT: macInstallProblem/macUpdatePlan strip a trailing slash, but index.ts passes the core's raw
-  // answer to checkMacFiles. lstat("<link>/") follows the link (POSIX), so a staged bundle or target that is a link
-  // passes the link check when its path ends in "/"; copyUpdateScript then copies <staged>/Contents/Resources/
-  // apply-update-mac.sh through the link, i.e. a script from outside the verified bundle is what runs.
-  // Skipped so the suite stays green; remove .skip once fixed (e.g. check the cleaned paths, or refuse a trailing slash).
-  it.skip('OPEN FAULT: refuses a linked staged bundle or target given with a trailing slash', () => {
+  // lstat("<link>/") follows the link (POSIX), so a staged bundle or target that is a link would pass the link check
+  // if its path ended in "/", and copyUpdateScript would copy a helper from outside the verified bundle. A trailing
+  // slash is refused outright, and index.ts gives checkMacFiles the plan's accepted paths (plan.files), never the answer.
+  it('refuses a linked staged bundle or target given with a trailing slash', () => {
     const evil = withParents({ '/tmp/evil.app': { kind: 'dir' }, '/tmp/evil.app/Contents': { kind: 'dir' }, '/tmp/evil.app/Contents/Resources': { kind: 'dir' }, [`/tmp/evil.app/${HelperInBundle}`]: { kind: 'file' } });
     const stagedLink = fakeFs({ ...soundDisk(), ...evil, [staged]: { link: '/tmp/evil.app' } });
     expect(accepted({ ...good, staged: staged + '/' }, stagedLink)).not.toBeNull();
