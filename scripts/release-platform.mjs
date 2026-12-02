@@ -20,9 +20,11 @@
 //   4. macOS: node packaging/build.mjs --rid osx-arm64 --sign, signed with the keychain's Developer ID identity and
 //      notarized with the App Store Connect API key in ~/.config/yawble-release/notary.json
 //      ({ "key": "<path to AuthKey_XXXX.p8>", "keyId": "...", "issuer": "..." }, or { "profile": "<keychain profile>" }).
-//      Linux: node packaging/build.mjs --rid linux-x64, then SHA256SUMS-linux signed with the Linux release key
-//      (~/.config/yawble-release/linux-signing.pem) and the signature checked against the key the app pins
-//      (core/src/Yawble.Core/Updates/ReleaseSignature.cs) before anything is uploaded;
+//      Linux: node packaging/build.mjs --rid linux-x64. Then, on both, the checksum list (SHA256SUMS-mac or
+//      SHA256SUMS-linux) signed with the release key (~/.config/yawble-release/release-signing.pem, or its first name
+//      linux-signing.pem) into <list>.sig, and that file checked against the key the app pins
+//      (core/src/Yawble.Core/Updates/ReleaseSignature.cs) before anything is uploaded: a .sig that does not verify, or
+//      any of the platform's files missing, uploads nothing;
 //   5. checks every file against its checksum list, then starts the built app the way a person would get it (Linux:
 //      unpacked from the tarball; macOS: the signed Yawble.app): packaging/smoke-installed.mjs must see its window
 //      with the bundled core (a display is needed: on Linux without one it runs under xvfb-run, and with neither it
@@ -46,9 +48,9 @@ export const TagPattern = /^v\d{4}\.\d{2}\.\d{2}\.\d+$/;
 export const Platforms = {
   mac: {
     os: 'darwin', rid: 'osx-arm64', sign: true,
-    files: (v) => [`Yawble-${v}-mac-arm64.dmg`, `Yawble-${v}-mac-arm64.zip`, 'SHA256SUMS-mac'],
+    files: (v) => [`Yawble-${v}-mac-arm64.dmg`, `Yawble-${v}-mac-arm64.zip`, 'SHA256SUMS-mac', 'SHA256SUMS-mac.sig'],
     sums: 'SHA256SUMS-mac',
-    owns: (name) => name === 'SHA256SUMS-mac' || /-mac-[a-z0-9]+\.(dmg|zip)$/.test(name),
+    owns: (name) => name === 'SHA256SUMS-mac' || name === 'SHA256SUMS-mac.sig' || /-mac-[a-z0-9]+\.(dmg|zip)$/.test(name),
   },
   linux: {
     os: 'linux', rid: 'linux-x64', sign: false,
@@ -107,10 +109,10 @@ export function checkSums(text, dir) {
   return problems;
 }
 
-/** The Linux release signature: ECDSA P-256 with SHA-256 over the checksum file's bytes, DER, one line of base64. */
+/** The release signature (SHA256SUMS-linux and SHA256SUMS-mac): ECDSA P-256 with SHA-256 over the checksum file's bytes, DER, one line of base64. */
 export function signSums(sumsBytes, privateKeyPem) {
   const key = createPrivateKey(privateKeyPem);
-  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('the Linux release key must be an EC P-256 private key');
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('the release key must be an EC P-256 private key');
   return cryptoSign('sha256', sumsBytes, { key, dsaEncoding: 'der' }).toString('base64');
 }
 
@@ -167,7 +169,7 @@ function parseArgs(argv) {
  * The run. `cmd(program, args, { cwd, env, capture })` runs a program and returns { status, stdout }: the real one
  * spawns it; tests give a fake. `home` is where ~/.config/yawble-release and the default build folder are.
  */
-export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync } = {}) {
+export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null } = {}) {
   const o = parseArgs(argv);
   const p = Platforms[o.platform];
   if (platform !== p.os) throw new Error(`the ${o.platform} files are built on ${p.os}; this is ${platform}`);
@@ -181,7 +183,7 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     return r.stdout ?? '';
   };
 
-  if (o.checkSetup) return await checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh });
+  if (o.checkSetup) return await checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh, pinned });
 
   // 1-2. Which release, and what it already has.
   let target;
@@ -202,9 +204,8 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
 
   // Settings this platform needs, checked before the long build.
   const buildEnv = { ...childEnv };
-  let linuxKey = null;
   if (o.platform === 'mac') Object.assign(buildEnv, notaryEnv(readNotary(config)));
-  else linuxKey = readLinuxKey(config);
+  const releaseKey = readReleaseKey(config);
 
   // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
   if (o.platform === 'mac') await checkCodesign(cmd, childEnv);
@@ -243,13 +244,15 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     if (cmd('node', buildArgs, { cwd: dir, env: buildEnv }).status !== 0) throw new Error(`node ${buildArgs.join(' ')} failed`);
     const out = path.join(dir, 'artifacts', 'installers', p.rid);
     const want = p.files(target.version);
-    if (o.platform === 'linux') {
-      const sums = readFileSync(path.join(out, p.sums));
-      const sig = signSums(sums, linuxKey);
-      const keys = pinnedKeysFrom(readFileSync(path.join(dir, 'core', 'src', 'Yawble.Core', 'Updates', 'ReleaseSignature.cs'), 'utf8'));
-      if (!signatureValid(sums, sig, keys)) throw new Error('the signature of SHA256SUMS-linux does not verify with the key the app pins: wrong linux-signing.pem?');
-      writeFileSync(path.join(out, 'SHA256SUMS-linux.sig'), sig + '\n');
-    }
+    // The checksum list's signature (both platforms, the same release key): checked against the key the app pins at
+    // this tag before it is written, and the written file read back and checked again before anything is uploaded.
+    const sumsFile = path.join(out, p.sums);
+    if (!existsSync(sumsFile)) throw new Error(`the build did not make ${p.sums} (it made ${readdirSync(out).join(', ')})`);
+    const sums = readFileSync(sumsFile);
+    const keys = pinnedKeysFrom(readFileSync(path.join(dir, 'core', 'src', 'Yawble.Core', 'Updates', 'ReleaseSignature.cs'), 'utf8'));
+    const sig = signSums(sums, releaseKey);
+    if (!signatureValid(sums, sig, keys)) throw new Error(`the signature of ${p.sums} does not verify with the key the app pins: wrong ${path.basename(releaseKeyFile(config))}?`);
+    writeFileSync(path.join(out, `${p.sums}.sig`), sig + '\n');
     const files = want.map((n) => path.join(out, n));
     const missing = files.filter((f) => !existsSync(f));
     if (missing.length) throw new Error(`the build did not make ${missing.map((f) => path.basename(f)).join(', ')} (it made ${readdirSync(out).join(', ')})`);
@@ -262,6 +265,11 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     // 6. Upload, once more only if nothing of this platform arrived meanwhile, and check what the release lists.
     const now = assetState(o.platform, target.version, assetsOf().map((a) => a.name));
     if (now.state !== 'none') return result(log, now.state === 'done' ? 0 : 3, `${target.tag} got ${o.platform} files while this built (${now.present.join(', ')}): nothing uploaded`);
+    // Last, on the files as they are now: every one there, and the .sig a signature of the list by the pinned key.
+    const gone = files.filter((f) => !existsSync(f));
+    if (gone.length) throw new Error(`${gone.map((f) => path.basename(f)).join(', ')} went missing: nothing uploaded`);
+    const sigProblem = sumsSignatureProblem(out, p.sums, keys);
+    if (sigProblem) throw new Error(`${sigProblem}: nothing uploaded`);
     gh(['release', 'upload', target.tag, ...files, '--repo', Repo], { capture: false });
     const listed = new Map(assetsOf().map((a) => [a.name, a.size]));
     const wrong = files.filter((f) => listed.get(path.basename(f)) !== statSync(f).size);
@@ -291,10 +299,33 @@ function notaryEnv(n) {
   return n.key ? { YAWBLE_NOTARY_KEY: n.key, YAWBLE_NOTARY_KEY_ID: n.keyId, YAWBLE_NOTARY_ISSUER: n.issuer } : { YAWBLE_NOTARY_PROFILE: n.profile };
 }
 
-function readLinuxKey(config) {
-  const file = path.join(config, 'linux-signing.pem');
-  if (!existsSync(file)) throw new Error(`no ${file}: the Linux release key signs SHA256SUMS-linux`);
+/**
+ * The release key's file: release-signing.pem, or linux-signing.pem (its first name, when only Linux was signed). The
+ * same EC P-256 key signs SHA256SUMS-linux and SHA256SUMS-mac; the app pins its public key (ReleaseSignature.cs).
+ */
+export function releaseKeyFile(config, exists = existsSync) {
+  const preferred = path.join(config, 'release-signing.pem');
+  const legacy = path.join(config, 'linux-signing.pem');
+  return exists(preferred) || !exists(legacy) ? preferred : legacy;
+}
+
+function readReleaseKey(config) {
+  const file = releaseKeyFile(config);
+  if (!existsSync(file)) throw new Error(`no ${file} (or linux-signing.pem): the release key signs SHA256SUMS-linux and SHA256SUMS-mac`);
   return readFileSync(file, 'utf8');
+}
+
+/**
+ * Why `<sums>.sig` in `dir` is not a valid signature of `<sums>` by a pinned key, or null: either file missing, or a
+ * signature that does not verify. Checked on the files as written, just before the upload.
+ */
+export function sumsSignatureProblem(dir, sumsName, pinnedKeys) {
+  const sumsFile = path.join(dir, sumsName);
+  const sigFile = `${sumsFile}.sig`;
+  if (!existsSync(sumsFile)) return `there is no ${sumsName}`;
+  if (!existsSync(sigFile)) return `there is no ${sumsName}.sig`;
+  if (!signatureValid(readFileSync(sumsFile), readFileSync(sigFile, 'utf8'), pinnedKeys)) return `${sumsName}.sig does not verify with the key the app pins`;
+  return null;
 }
 
 /** Signs a scratch file with the Developer ID identity within a minute; a keychain prompt or no identity throws. */
@@ -309,7 +340,7 @@ async function checkCodesign(cmd, env) {
 }
 
 /** --check-setup: every check of this computer's setup, each line ok or the problem; nothing is built or uploaded. */
-async function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh }) {
+async function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh, pinned }) {
   const problems = [];
   const check = async (what, fn) => {
     try { const said = await fn(); log(`ok    ${what}${said ? `: ${said}` : ''}`); }
@@ -340,14 +371,15 @@ async function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh 
       return 'yes';
     });
     await check('codesign uses the Developer ID key without a prompt', async () => { await checkCodesign(cmd, childEnv); return 'yes'; });
-  } else {
-    await check('the Linux release key signs, verified with the key the app pins', () => {
-      const pem = readLinuxKey(config);
-      const bytes = Buffer.from(`check ${new Date().toISOString()}\n`);
-      const cs = fileURLToPath(new URL('../core/src/Yawble.Core/Updates/ReleaseSignature.cs', import.meta.url));
-      if (!signatureValid(bytes, signSums(bytes, pem), pinnedKeysFrom(readFileSync(cs, 'utf8')))) throw new Error('its signature does not verify with the pinned key');
-      return 'yes';
-    });
+  }
+  await check('the release key signs, verified with the key the app pins', () => {
+    const pem = readReleaseKey(config);
+    const bytes = Buffer.from(`check ${new Date().toISOString()}\n`);
+    const cs = fileURLToPath(new URL('../core/src/Yawble.Core/Updates/ReleaseSignature.cs', import.meta.url));
+    if (!signatureValid(bytes, signSums(bytes, pem), pinned ?? pinnedKeysFrom(readFileSync(cs, 'utf8')))) throw new Error('its signature does not verify with the pinned key');
+    return path.basename(releaseKeyFile(config));
+  });
+  if (o.platform === 'linux') {
     await check('a display for the smoke check (xvfb-run)', async () => {
       if ((await cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 })).status === 0) return 'xvfb-run';
       if (childEnv.DISPLAY || childEnv.WAYLAND_DISPLAY) return 'a display, but a host task gets none: install xvfb-run';

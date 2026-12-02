@@ -87,7 +87,8 @@ public static class RemoteAccess
     internal static readonly IReadOnlyDictionary<string, Kind> Kinds = Table(
         reads:
         [
-            "app.overview", "app.version", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
+            // app.teamTiles: the Teams list's tile size as kept (keeping one, app.setTeamTiles, is a change).
+            "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
             "teams.list", "teams.agents", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
@@ -156,6 +157,8 @@ public static class RemoteAccess
         readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost"],
         changes:
         [
+            // Keeping the Teams list's tile size on this computer (the same for the window and every viewer).
+            "app.setTeamTiles",
             // The New team dialog's repository checks and suggestions use the person's own git and gh sign-in: a full viewer's.
             "teams.checkRepos",
             "teams.githubRepos",

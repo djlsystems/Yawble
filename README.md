@@ -22,7 +22,7 @@
 Yawble is a desktop app that runs teams of AI coding agents on your own computer. You describe the work; a Manager
 agent splits it between member agents, each member works on its own branch of your repository, and you review and
 merge the result. Every agent run happens inside its own sandbox, with no access to your other files or the open network; your
-model credentials stay outside it (a Codex terminal session and Antigravity runs get a copy of that CLI's sign-in).
+model credentials stay outside it (Antigravity runs get a copy of that CLI's sign-in).
 
 Yawble is agent-agnostic. Each member of a team picks its own agent CLI and model, so different agents work side by
 side in one team: Claude Code, Codex, Grok, GitHub Copilot and Antigravity, as you already installed them. Yawble does
@@ -34,14 +34,21 @@ not ship, pin or update them; it finds the ones you installed and runs them from
 - **Concierge.** A chat that sees the whole app: it answers questions, recommends, and makes changes when you ask.
 - **Kanban board, backlog and documents.** Track the work, dispatch backlog items to a team, and share documents with it.
 - **Integrations.** Give agents your own CLIs, MCP servers, APIs and website logins as tools, under approval rules.
+- **Scripts.** Steps that repeat become a script: a small JavaScript program that runs them the same way every time,
+  a deterministic workflow. It runs in its team's sandbox, can ask an agent for the parts that need judgment, calls
+  the team's integrations under the same rules, and runs on a trigger (an interval, a schedule, a folder change, an
+  integration's watch), when one of the team's agents runs it or a message is sent to it, or when you press Run.
+- **Triggers.** Start an agent or a script on an interval, a cron schedule, once at a set time, when files change, or
+  when an integration's watch sees a new item.
 - **Guardrails.** A per-member policy (files, network hosts, timeouts) and a guardrail check that tests the sandbox
   from the inside.
 
 ## Requirements
 
-- **Windows 11** 24H2 or later, with the August 2026 update or later. Apple silicon **macOS 15** and **Linux** with
-  bubblewrap 0.5+ and slirp4netns build and run from source.
+- **Windows 11** 24H2 or later, with the August 2026 update or later; Apple silicon **macOS 15** or later; or
+  **Linux** (x64) with bubblewrap 0.5+ and slirp4netns.
 - At least one agent CLI, installed and signed in the vendor's way.
+- For scripts only: Node.js 22 or later, your own install (the app does not ship it).
 - `git` 2.38 or later. Yawble runs your own git and does not ship one. When git is missing or too old the window
   says so; on Windows its **Install Git** button installs Git for Windows through winget (for everyone on the
   computer, so Windows asks for permission).
@@ -51,14 +58,20 @@ not ship, pin or update them; it finds the ones you installed and runs them from
 
 ## Install
 
-Signed installers are published on this repository's
-[Releases](https://github.com/djlsystems/Yawble/releases) page: `Yawble-Setup-<version>-x64.exe`, with `SHA256SUMS`
-listing its checksum. It installs for you only (no administrator rights needed) or, if you choose, for everyone who
-uses the computer. Organizations deploying it silently, with their own update policy: see
-[Deploying Yawble in an organization](docs/deploying.md).
+Each release on this repository's [Releases](https://github.com/djlsystems/Yawble/releases) page, and
+[yawble.ai/download](https://yawble.ai/download), has:
+- **Windows:** `Yawble-Setup-<version>-x64.exe`, signed, with `SHA256SUMS` listing its checksum. It installs for you
+  only (no administrator rights needed) or, if you choose, for everyone who uses the computer. Organizations deploying
+  it silently, with their own update policy: see [Deploying Yawble in an organization](docs/deploying.md).
+- **macOS:** `Yawble-<version>-mac-arm64.dmg` (and a `.zip`), signed and notarized, with `SHA256SUMS-mac` and its signature `SHA256SUMS-mac.sig`;
+  drag Yawble to Applications, where it can update itself.
+- **Linux:** `yawble-<version>-linux-x64.tar.gz`, with `SHA256SUMS-linux` and its signature `SHA256SUMS-linux.sig`;
+  unpack it and run its `install.sh`.
 
-The app checks GitHub Releases for newer versions (Settings > General > Updates) and offers **Restart to update** once
-a newer installer is downloaded and its hash and signature check out.
+The app checks GitHub Releases for newer versions (Settings > General > Updates). On Windows, macOS and Linux it offers
+**Restart to update** once the newer release's file is downloaded and its checksum and signature check out. On macOS
+that needs the app in Applications (or ~/Applications) in a folder you can write to; elsewhere it links to the release
+page.
 
 The app keeps its data in `%LOCALAPPDATA%\Yawble` on Windows, `~/Library/Application Support/Yawble` on macOS and
 `~/.local/share/yawble` on Linux.

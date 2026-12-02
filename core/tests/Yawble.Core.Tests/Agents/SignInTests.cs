@@ -226,9 +226,9 @@ public class SignInTests
         const string file = "/home/alice/.codex/auth.json";
         var codex = SignInCatalog.Codex(new FakeHost(TargetOs.Linux, "/home/alice").File(file, "{}").Host());
         Assert.Equal(SignInStatus.SignedIn, codex.Status);
-        Assert.Contains("agents never see it, and your own codex renews it.", codex.Detail);
-        Assert.EndsWith(SignInCatalog.CodexTerminalCopy, codex.Detail);
-        Assert.Contains("A terminal session is different: it gets a copy of this sign-in", codex.Detail);
+        // Every Codex run (the terminal session too) is held by the gateway: nothing says a copy goes inside.
+        Assert.EndsWith("agents never see it, and your own codex renews it.", codex.Detail);
+        Assert.DoesNotContain("copy", codex.Detail);
 
         var none = new Dictionary<string, string>();
         // Held by the gateway (GitHub Copilot): never inside, and nothing is said about a renewal.

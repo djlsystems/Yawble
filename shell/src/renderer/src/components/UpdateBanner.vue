@@ -40,6 +40,8 @@ const show = computed(() => {
   return packaged.value !== false && ['available', 'downloading', 'ready', 'error'].includes(s.state);
 });
 /** An all-users install and this person cannot update it: their administrator does. */
+/** Why this copy cannot install updates itself (the core's installProblem): the release page is offered instead. */
+const installProblem = computed(() => (status.value && !status.value.canInstall && status.value.installProblem) || null);
 const adminOnly = computed(() => !!info.value?.allUsers && !info.value.admin);
 const percent = computed(() => (status.value && status.value.size > 0 ? Math.min(100, Math.round((status.value.downloaded / status.value.size) * 100)) : null));
 
@@ -97,7 +99,10 @@ defineExpose({ checkNow, refresh });
 
 <template>
   <div v-if="show" class="update-banner" role="status" data-test="update-banner" :data-state="status!.state">
-    <template v-if="api.remote">
+    <template v-if="installProblem">
+      <span class="text" data-test="update-install-problem">Yawble {{ status!.latest }} is available, but this copy cannot update itself: {{ installProblem }}.</span>
+    </template>
+    <template v-else-if="api.remote">
       <span class="text">Yawble {{ status!.latest }} is available. The app restarts on the computer to install it.</span>
       <button v-if="status!.canInstall && status!.state === 'available'" type="button" :disabled="busy === 'download' || !cloudAllowed(api, 'installs')"
         data-test="update-download" @click="download"><BusyLabel :busy="busy === 'download'" text="Downloading…">Download</BusyLabel></button>
@@ -106,7 +111,7 @@ defineExpose({ checkNow, refresh });
     <template v-else-if="adminOnly">
       <span class="text" data-test="update-admin-only">Yawble {{ status!.latest }} is available. It is installed for everyone on this computer, so your administrator installs updates.</span>
     </template>
-    <template v-else-if="status!.state === 'ready'">
+    <template v-else-if="status!.state === 'ready' && status!.canInstall">
       <span class="text">Yawble {{ status!.latest }} is ready to install. The app restarts to update<template v-if="info?.allUsers">; it is installed for everyone on this computer, so Windows asks for administrator permission</template>.</span>
       <button type="button" class="primary" :disabled="busy === 'install'" data-test="update-install" @click="install()">
         <BusyLabel :busy="busy === 'install'" text="Restarting…">Restart to update</BusyLabel>
@@ -121,7 +126,8 @@ defineExpose({ checkNow, refresh });
         <BusyLabel :busy="busy === 'download'" text="Downloading…">Download</BusyLabel>
       </button>
     </template>
-    <a :href="status!.notesUrl" target="_blank" rel="noopener" data-test="update-notes">What's new</a>
+    <a v-if="installProblem" :href="status!.notesUrl" target="_blank" rel="noopener" data-test="update-release-page">Get it from the release page</a>
+    <a v-else :href="status!.notesUrl" target="_blank" rel="noopener" data-test="update-notes">What's new</a>
     <button v-if="!api.remote" type="button" class="mini" data-test="update-later" @click="hide">Later</button>
     <span v-if="confirm" class="confirm" data-test="update-confirm">
       <template v-if="confirm.agents">{{ confirm.agents }} agent{{ confirm.agents === 1 ? ' is' : 's are' }} working; updating stops {{ confirm.agents === 1 ? 'it' : 'them' }} now. </template>
