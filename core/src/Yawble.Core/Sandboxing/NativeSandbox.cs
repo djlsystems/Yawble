@@ -8,7 +8,7 @@ namespace Yawble.Core.Sandboxing;
 /// Microsoft.Mxc.Sdk package. The released 1.0.1 managed SDK exposes only the typed V1 API (it has no
 /// V1.Dev RunJson/ValidateProcessJson), but the native export mxc_run_json is there, and it is the parser
 /// wxc-exec.exe also uses for our compiled requests.
-/// Layouts mirror microsoft/mxc src/ffi/mxc_ffi/src/lib.rs and error_detail.rs at v1.0.1.
+/// Layouts mirror microsoft/mxc src/ffi/mxc_ffi/src/lib.rs and error_detail.rs, unchanged from v1.0.1 to v1.1.0.
 /// </summary>
 public static partial class NativeSandbox
 {
@@ -71,7 +71,7 @@ public static partial class NativeSandbox
     /// </summary>
     public static ProbeOutcome ProbeRequestJson(string json)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("mxc_probe_request_json_with_error exists only in Windows builds of mxc_ffi 1.0.1");
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("mxc_probe_request_json_with_error exists only in Windows builds of mxc_ffi");
         var bytes = Encoding.UTF8.GetBytes(json + "\0");
         var error = default(ErrorDetail);
         var status = ProbeRequestJsonNative(bytes, out var output, ref error);

@@ -222,6 +222,14 @@ public sealed partial class RunGateway : IAsyncDisposable
         var keepAlive = head.KeepAlive;
         var path = pathAndQuery.Split('?')[0];
 
+        // A certificate check (OCSP/CRL) to a built-in host, plain http GET or POST on port 80: forwarded for every run,
+        // with no refusal, network ask or Needs you entry. Anything else to those hosts is handled as below.
+        if (CertCheckHosts.Find(head.Method, head.Target, head.Headers, body.Length) is { } certCheck)
+        {
+            await CertCheckAsync(s, head, certCheck, body, ct);
+            return false;
+        }
+
         if (vhost.Equals(Vhosts.Bus, StringComparison.OrdinalIgnoreCase))
         {
             await BusAsync(s, head, path, body, keepAlive, ct);
@@ -568,6 +576,144 @@ public sealed partial class RunGateway : IAsyncDisposable
             return;
         }
         await HttpWire.RespondJsonAsync(s, reply.Status, HttpWire.Reason(reply.Status), reply.Json, keepAlive, ct);
+    }
+
+    // ------------------------------------------------------------------ certificate checks (OCSP/CRL)
+
+    /// <summary>The request headers a certificate check takes upstream; every other one (cookies, credentials, proxy headers) stays here.</summary>
+    private static readonly string[] CertCheckHeaders =
+        ["Accept", "Accept-Encoding", "Cache-Control", "Content-Type", "If-Modified-Since", "If-None-Match", "Pragma", "User-Agent"];
+
+    /// <summary>Response headers not passed back: the gateway closes the connection after a certificate check.</summary>
+    private static readonly HashSet<string> CertCheckDroppedResponse = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Connection", "Keep-Alive", "Proxy-Connection", "Proxy-Authenticate", "Upgrade", "Trailer",
+    };
+
+    /// <summary>How long a certificate check may take, from the dial to the last byte of the response.</summary>
+    private static readonly TimeSpan CertCheckTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Forwards one certificate check to the host's port 80 (the name the list matched, resolved here; never a loopback,
+    /// private or link-local address) with "Connection: close", and passes the response back as sent, then closes the
+    /// client's connection. Logged as <see cref="GatewayEventKinds.CertCheck"/>, never as a refusal; no network ask.
+    /// </summary>
+    private async Task CertCheckAsync(Stream s, WireRequest head, CertCheckHosts.Match check, byte[] body, CancellationToken ct)
+    {
+        var target = Redact(check.PathAndQuery);
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timer.CancelAfter(CertCheckTimeout);
+        async Task Fail(string why)
+        {
+            Write(GatewayEventKinds.UpstreamError, false, check.Host, head.Method, target, 502, "certificate check: " + why);
+            await HttpWire.RespondJsonAsync(s, 502, "Bad Gateway", Error($"the certificate check at {check.Host} could not be reached"), false, ct);
+        }
+
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await Dialer.ResolveAsync(check.Host, timer.Token);
+        }
+        catch (Exception e) when (e is SocketException or OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            await Fail("name did not resolve");
+            return;
+        }
+        if (addresses.Length == 0 || (!_host.Options.AllowPrivateConnectTargets && addresses.Any(IsPrivate)))
+        {
+            await Fail("host resolves to a loopback, private or link-local address");
+            return;
+        }
+
+        Stream up;
+        try
+        {
+            using var connect = CancellationTokenSource.CreateLinkedTokenSource(timer.Token);
+            connect.CancelAfter(_host.Options.ConnectTimeout);
+            up = await Dialer.ConnectAsync(addresses, CertCheckHosts.Port, connect.Token);
+        }
+        catch (Exception e) when (e is SocketException or IOException or OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            await Fail("could not connect");
+            return;
+        }
+        await using var _ = up;
+
+        int status;
+        try
+        {
+            var sb = new StringBuilder();
+            sb.Append(head.Method).Append(' ').Append(check.PathAndQuery).Append(" HTTP/1.1\r\n");
+            sb.Append("Host: ").Append(check.Host).Append("\r\n");
+            foreach (var name in CertCheckHeaders)
+                if (head.Header(name) is { } value && value.IndexOfAny(['\r', '\n']) < 0) sb.Append(name).Append(": ").Append(value).Append("\r\n");
+            if (body.Length > 0 || head.Method == "POST") sb.Append("Content-Length: ").Append(body.Length).Append("\r\n");
+            sb.Append("Connection: close\r\n\r\n");
+            await HttpWire.WriteAsync(up, sb.ToString(), timer.Token);
+            if (body.Length > 0) await up.WriteAsync(body, timer.Token);
+            await up.FlushAsync(timer.Token);
+
+            var (responseHead, statusCode) = await ReadResponseHeadAsync(up, timer.Token);
+            status = statusCode;
+            Write(GatewayEventKinds.CertCheck, false, check.Host, head.Method, target, status,
+                $"certificate check (OCSP/CRL), {check.Entry.Authority}: built-in list, plain http port 80");
+            await HttpWire.WriteAsync(s, responseHead, ct);
+            var buffer = new byte[16 * 1024];
+            long total = 0;
+            int n;
+            while ((n = await up.ReadAsync(buffer, timer.Token)) > 0)
+            {
+                total += n;
+                if (total > CertCheckHosts.MaxResponseBytes) break;
+                await s.WriteAsync(buffer.AsMemory(0, n), ct);
+            }
+            await s.FlushAsync(ct);
+        }
+        catch (WireException e)
+        {
+            await Fail(e.Message);
+        }
+        catch (Exception e) when (e is IOException or SocketException or OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            // Mid-response: the client sees the connection close.
+            Write(GatewayEventKinds.UpstreamError, false, check.Host, head.Method, target, null, "certificate check: " + e.Message);
+        }
+    }
+
+    /// <summary>The upstream's status line and headers, rewritten for the client (Connection: close), and the status.</summary>
+    private static async Task<(string Head, int Status)> ReadResponseHeadAsync(Stream up, CancellationToken ct)
+    {
+        var buffer = new MemoryStream();
+        var one = new byte[1];
+        while (true)
+        {
+            if (await up.ReadAsync(one, ct) == 0) throw new WireException(502, "connection closed inside the response head");
+            buffer.WriteByte(one[0]);
+            var len = buffer.Length;
+            if (len >= 4)
+            {
+                var b = buffer.GetBuffer();
+                if (b[len - 4] == '\r' && b[len - 3] == '\n' && b[len - 2] == '\r' && b[len - 1] == '\n') break;
+            }
+            if (len > HttpWire.MaxHeadBytes) throw new WireException(502, "response head too large");
+        }
+        var lines = Encoding.Latin1.GetString(buffer.GetBuffer(), 0, (int)buffer.Length - 4).Split("\r\n");
+        var start = lines[0].Split(' ', 3);
+        if (start.Length < 2 || !start[0].StartsWith("HTTP/1.", StringComparison.Ordinal)
+            || !int.TryParse(start[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var status)
+            || status is < 100 or > 599)
+            throw new WireException(502, "malformed response status line");
+        var sb = new StringBuilder();
+        sb.Append("HTTP/1.1 ").Append(status).Append(' ').Append(start.Length > 2 ? start[2] : HttpWire.Reason(status)).Append("\r\n");
+        foreach (var line in lines.Skip(1))
+        {
+            var colon = line.IndexOf(':');
+            if (colon <= 0) throw new WireException(502, "malformed response header line");
+            if (CertCheckDroppedResponse.Contains(line[..colon].Trim())) continue;
+            sb.Append(line).Append("\r\n");
+        }
+        sb.Append("Connection: close\r\n\r\n");
+        return (sb.ToString(), status);
     }
 
     // ------------------------------------------------------------------ CONNECT

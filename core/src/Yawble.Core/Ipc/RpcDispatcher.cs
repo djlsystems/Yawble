@@ -128,6 +128,9 @@ public sealed class RpcDispatcher(
             "link.setAllows" => Task.FromResult<JsonNode?>(Then(() => Link().SetAllows(parameters))),
             "link.setShowCode" => Task.FromResult<JsonNode?>(Then(() => Link().SetShowCode(parameters?["show"]?.GetValue<bool>() ?? true))),
             "runs.stop" => StopRunAsync(parameters, ct),
+            // Settings > Network: the built-in certificate-check (OCSP/CRL) hosts every run reaches over plain http, read-only
+            // (Gateway/CertCheckHosts.cs). Before the network asks, which take every other network. method.
+            "network.certCheckHosts" => Task.FromResult<JsonNode?>(Yawble.Core.Gateway.CertCheckHosts.ToJson()),
             // A file on its way in, in pieces (Uploads/UploadRpc.cs).
             _ when uploads is not null && Uploads.UploadRpc.Handles(method) => uploads.DispatchAsync(method, parameters, ct),
             // The cloud org dashboard's summary of this computer, and its live changes (Link/OrgSummaryService.cs).

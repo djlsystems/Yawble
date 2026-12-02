@@ -89,6 +89,8 @@ public static class RemoteAccess
         [
             // app.teamTiles: the Teams list's tile size as kept (keeping one, app.setTeamTiles, is a change).
             "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
+            // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
+            "monitor.readWeb", "teams.readWebSites",
             "teams.list", "teams.agents", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
@@ -101,6 +103,8 @@ public static class RemoteAccess
             "bus.decisions", "bus.deliverables",
             // The Deliverables page: every team's deliverables, and one in full (its spec only when the viewer may read the backlog; ShapeResult).
             "deliverables.list", "deliverables.get",
+            // Work statistics over deliverables.list's filter: under "Work statistics" (GroupOf), a read group a Visitor may read while it is on.
+            "stats.workSeries",
             // The Goals page (saving, deleting and assigning goals are changes).
             "goals.list",
             "policy.getGlobal", "policy.getMember", "policy.previewLoosen", "policy.teamHosts", "policy.checkHosts", "policy.teamFolders",
@@ -138,7 +142,7 @@ public static class RemoteAccess
             "ops.doctor",
             // The Concierge's requests for approval, and how one ended (companion.list shows a cloud viewer only those).
             "companion.list", "companion.actionStatus",
-            "network.asks",
+            "network.asks", "network.certCheckHosts",
             "tools.catalog", "tools.asks",
             "folder.asks",
             "logs.query", "logs.sources", "logs.values", "logs.who", "logs.prunePreview",
@@ -153,8 +157,8 @@ public static class RemoteAccess
             // Scripts: the list, a script's files and versions, runs and their output (changing, saving and running are changes).
             .. Ui.ScriptsRpc.Reads,
         ],
-        // teams.localhost ("Allow localhost (macOS)") is read by any viewer and set only by a full one.
-        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost"],
+        // teams.localhost ("Allow localhost (macOS)") and teams.readWeb ("Read the web") are read by any viewer and set only by a full one.
+        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.readWeb"],
         changes:
         [
             // Keeping the Teams list's tile size on this computer (the same for the window and every viewer).
@@ -165,6 +169,8 @@ public static class RemoteAccess
             "teams.create", "teams.pause", "teams.resume", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
+            // A Read the web passthrough host (a plain tunnel for a client that pins its certificates): added and removed by a full viewer only.
+            "teams.addReadWebPassthrough", "teams.removeReadWebPassthrough",
             "teams.setDefaults", "teams.generateNames", "concierge.setDefaults",
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
@@ -263,14 +269,16 @@ public static class RemoteAccess
     /// <summary>Null when the call is allowed for a viewer with this access; otherwise the reason, as the remote person reads it.</summary>
     /// <param name="access"><see cref="Full"/> or <see cref="Read"/> (<see cref="AccessOf"/>): a read-only viewer's change call gets
     /// <see cref="ReadOnlyRefusal"/>, whatever else would refuse it; a read goes on to the checks every viewer has. A read
-    /// that needs a group (an agent's terminal sessions, the logs' prune preview) is for a full viewer only, allowed or not.</param>
+    /// that needs a group (an agent's terminal sessions, the logs' prune preview) is for a full viewer only, allowed or not,
+    /// except a read group's (<see cref="CloudAllows.ReadGroups"/>: work statistics), which a Visitor reads while it is on.</param>
     public static string? Refusal(string method, JsonObject? parameters, CloudAllows allows, string access, Func<string, bool>? isIntegration = null,
         Func<string, bool>? isRemoteMcp = null, bool showCode = true)
     {
         if (access != Read) return Refusal(method, parameters, allows, isIntegration, isRemoteMcp, showCode);
         if (!Reads(method, parameters)) return ReadOnlyRefusal;
         var refusal = Refusal(method, parameters, allows, isIntegration, isRemoteMcp, showCode);
-        return refusal is null && GroupOf(method, parameters, isRemoteMcp, isIntegration) is { } group && allows.Has(group) ? ReadOnlyRefusal : refusal;
+        return refusal is null && GroupOf(method, parameters, isRemoteMcp, isIntegration) is { } group && allows.Has(group) && !CloudAllows.ReadGroups.Contains(group)
+            ? ReadOnlyRefusal : refusal;
     }
 
     /// <summary>Null when the call is allowed; otherwise the reason, as the remote person reads it.</summary>
@@ -313,6 +321,8 @@ public static class RemoteAccess
     public static CloudGroup? GroupOf(string method, JsonObject? parameters, Func<string, bool>? isRemoteMcp = null, Func<string, bool>? isIntegration = null)
     {
         if (method == "companion.decideAction") return CloudGroup.ConciergeActions;
+        // Work statistics: off until the person at this computer turns them on for cloud viewers.
+        if (method.StartsWith("stats.", StringComparison.Ordinal)) return CloudGroup.WorkStats;
         // Model credentials are typed into the app's credential store.
         if (method.StartsWith("credentials.", StringComparison.Ordinal) && method != "credentials.status" && method != "credentials.setMode")
             return CloudGroup.Credentials;

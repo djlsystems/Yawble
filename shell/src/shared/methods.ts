@@ -236,9 +236,11 @@ export const CORE_METHODS = {
   'monitor.messages': m<{ after?: number; limit?: number }, any>(),
   'monitor.snapshot': m<None, unknown>(),
   'monitor.steps': m<{ after?: number; sinceMinutes?: number; limit?: number }, any>(),
+  'monitor.readWeb': m<{ sinceMinutes?: number; limit?: number }, { groups: import('./api').ReadWebGroup[] }>(),
 
   'network.answer': m<Loose, NetworkAnswer>(),
   'network.asks': m<Loose, NetworkAsk[]>(),
+  'network.certCheckHosts': m<None, { port: number; methods: string[]; hosts: { pattern: string; authority: string; pathPrefix: string | null }[] }>(),
 
   'ops.backupNow': m<Loose, BackupItem>(),
   'ops.backups': m<Loose, BackupItem[]>(),
@@ -340,6 +342,10 @@ export const CORE_METHODS = {
   'teams.hireList': m<Loose, TeamHireRow[]>(),
   'teams.lessons': m<{ teamId: number }, TeamLessons>(),
   'teams.localhost': m<Loose, { on: boolean }>(),
+  'teams.readWeb': m<{ teamId: number; on?: boolean; confirm?: boolean }, import('./api').ReadWebState>(),
+  'teams.readWebSites': m<{ teamId: number }, { sites: import('./api').ReadWebSite[] }>(),
+  'teams.addReadWebPassthrough': m<{ teamId: number; host: string }, import('./api').ReadWebState>(),
+  'teams.removeReadWebPassthrough': m<{ teamId: number; host: string }, import('./api').ReadWebState>(),
   'teams.pause': m<{ teamId: number }, any>(),
   'teams.push': m<Loose, any>(),
   'teams.quiet': m<{ teamId: number }, TeamQuiet>(),

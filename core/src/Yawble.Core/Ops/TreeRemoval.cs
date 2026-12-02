@@ -9,8 +9,9 @@ namespace Yawble.Core.Ops;
 /// <item>a link anywhere in the tree (a file or folder symbolic link, a junction, one whose kind or reparse tag cannot be
 /// read) is removed itself and never entered: on Windows a folder link with a non-recursive delete, as
 /// <see cref="HostWrites"/> removes one;</item>
-/// <item>a plain file has its ReadOnly attribute cleared (git's objects are read-only) and is deleted; a link's
-/// attributes are never changed;</item>
+/// <item>a plain file is deleted without changing its attributes or mode (a hard link shares them with a file outside the
+/// tree): on Windows a read-only one (git's objects) through a handle that ignores ReadOnly; a link's attributes are never
+/// changed either;</item>
 /// <item>a link at the root asked for is neither entered nor removed: it is reported as left.</item>
 /// </list>
 /// Never <c>Directory.Delete(recursive: true)</c>, which on Windows unmounts a junction through the path behind it and
@@ -83,8 +84,7 @@ public static class TreeRemoval
                 }
                 else
                 {
-                    if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(entry, attributes & ~FileAttributes.ReadOnly);
-                    File.Delete(entry);
+                    RemoveFile(entry, attributes, left);
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -93,6 +93,77 @@ public static class TreeRemoval
             }
         }
     }
+
+    /// <summary>
+    /// Deletes one file by name, as the tree removal deletes each file: a link itself (never followed), a read-only file
+    /// without ever changing its attributes (see <see cref="RemoveFile"/>). Throws an IOException naming what was left.
+    /// </summary>
+    public static void DeleteFile(string path)
+    {
+        var full = Path.GetFullPath(path);
+        if (PathLinks.IsLink(full))
+        {
+            RemoveLink(full);
+            return;
+        }
+        var left = new List<string>();
+        RemoveFile(full, File.GetAttributes(full), left);
+        if (left.Count > 0) throw new IOException(string.Join("; ", left));
+    }
+
+    /// <summary>
+    /// Removes a plain file's name. Attributes and modes belong to the FILE, shared by every name it has: a hard link inside
+    /// the tree is a plain file here, and clearing its ReadOnly (POSIX: adding u+w) would change the file outside too. So:
+    /// <list type="bullet">
+    /// <item>outside Windows nothing is ever changed: unlink needs write on the folder, not the file;</item>
+    /// <item>a file that is not read-only: File.Delete;</item>
+    /// <item>a read-only file on Windows: deleted through a handle with FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    /// its attribute never touched, whatever its link count (checking the count first is a race);</item>
+    /// <item>only where that is unsupported (FAT, old Windows): with one name its ReadOnly is cleared and it is deleted;
+    /// with more it is left as it is and reported, and the folder holding it stays.</item>
+    /// </list>
+    /// </summary>
+    private static void RemoveFile(string path, FileAttributes attributes, List<string> left)
+    {
+        var ops = Files.Value ?? FileOps.Real;
+        if (!ops.Windows || (attributes & FileAttributes.ReadOnly) == 0)
+        {
+            ops.DeleteFile(path);
+            return;
+        }
+        var result = ops.DisposeIgnoringReadOnly(path);
+        if (result.Deleted) return;
+        if (result.LinkCount == 1)
+        {
+            ops.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            ops.DeleteFile(path);
+            return;
+        }
+        left.Add($"{path}: is read-only and has {result.LinkCount} names (hard links), and this file system cannot delete it without clearing the read-only attribute every name shares: left as it is");
+    }
+
+    /// <summary>What <see cref="FileOps.DisposeIgnoringReadOnly"/> did: deleted, or unsupported and the file's link count read on the same handle.</summary>
+    internal readonly record struct DisposeResult(bool Deleted, int LinkCount);
+
+    /// <summary>The file calls a removal makes; tests swap them (a fake POSIX, the unsupported fallback, a link count) through <see cref="Files"/>.</summary>
+    internal sealed class FileOps
+    {
+        public required bool Windows { get; init; }
+        public required Action<string> DeleteFile { get; init; }
+        public required Action<string, FileAttributes> SetAttributes { get; init; }
+        public required Func<string, DisposeResult> DisposeIgnoringReadOnly { get; init; }
+
+        public static readonly FileOps Real = new()
+        {
+            Windows = OperatingSystem.IsWindows(),
+            DeleteFile = File.Delete,
+            SetAttributes = File.SetAttributes,
+            DisposeIgnoringReadOnly = WindowsDelete.IgnoringReadOnly,
+        };
+    }
+
+    /// <summary>Tests only: the file calls in this async context.</summary>
+    internal static readonly AsyncLocal<FileOps?> Files = new();
 
     /// <summary>
     /// Removes a link itself, never what it points at. A folder link on Windows goes with a non-recursive delete

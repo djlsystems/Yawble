@@ -490,6 +490,31 @@ export const TEAM_LOCALHOST = 'teams.localhost';
 export const TEAM_LOCALHOST_LABEL = 'Allow localhost (macOS)';
 /** The warning shown with the toggle, word for word. */
 export const TEAM_LOCALHOST_WARNING = "Agents on this team can open local ports and connect to any service listening on this Mac's localhost (your dev servers, local databases). Needed for classic `dotnet test` (VSTest) and some other test runners. While it is on, a server an agent starts on `0.0.0.0` can be reached from other machines on your network unless the macOS firewall blocks it. Keep the macOS firewall on. Outbound traffic still goes only through the gateway.";
+/**
+ * A team's "Read the web" (teams.readWeb: { teamId, on?, confirm? } -> ReadWebState); off by default. Turning it on for a
+ * team whose runs hold a repository, a variable or a Connection needs confirm: true (else the core answers
+ * confirm_needed and nothing changes). Setting it, and adding or removing a passthrough host, is a full-access change.
+ */
+export const TEAM_READ_WEB = 'teams.readWeb';
+export const TEAM_READ_WEB_SITES = 'teams.readWebSites';
+export const TEAM_READ_WEB_ADD_PASSTHROUGH = 'teams.addReadWebPassthrough';
+export const TEAM_READ_WEB_REMOVE_PASSTHROUGH = 'teams.removeReadWebPassthrough';
+export const MONITOR_READ_WEB = 'monitor.readWeb';
+export const TEAM_READ_WEB_LABEL = 'Read the web';
+/** What the core holds for a team's Read the web (TeamRoutes.ReadWebJson). */
+export interface ReadWebState {
+  on: boolean;
+  passthrough: string[];
+  risks: { repository: boolean; variables: string[]; connections: string[]; any: boolean };
+  limits: { methods: string[]; maxUrlBytes: number; maxResponseBytes: number; maxRunBytes: number };
+}
+/** One host a team's runs read through Read the web (teams.readWebSites). */
+export interface ReadWebSite { host: string; requests: number; bytes: number }
+/** One run's Read the web requests to one host (monitor.readWeb): one Monitor activity line, never one per request. */
+export interface ReadWebGroup {
+  key: string; run: number; team: string; member: string; host: string;
+  requests: number; refused: number; bytes: number; firstAt: string; lastAt: string;
+}
 /** The time a deliverable's row shows: its recorded end once ended (an expired one: its last activity), else its last entry. */
 export function deliverableTime(w: Pick<DeliverableSummary, 'state' | 'lastAt' | 'endedAt'>): string {
   return w.state !== 'open' && w.endedAt ? w.endedAt : w.lastAt;
@@ -836,6 +861,13 @@ export interface NetworkAsk {
   domain?: string | null;
   /** The domain allow that may be offered ("*.digicert.com"); null or absent when only the host may be allowed. */
   domainPattern?: string | null;
+  /**
+   * What the ask came from (core 0080): "c:<card id>" or "d:<deliverable>". One member's waiting asks with the same group
+   * are one item in Needs you, whatever their domains; null or absent: grouped by domain.
+   */
+  group?: string | null;
+  /** The card the ask came from; null or absent when not known. */
+  card?: number | null;
 }
 /** policy.checkHosts {hosts}: each entry as the core's floor rule judges it (FloorRules.HostProblem); problem null means accepted. */
 export interface HostProblem { host: string; problem: string | null }
@@ -1427,6 +1459,11 @@ export interface BoardCard {
   lease?: { state: 'holding' | 'waiting'; what: string | null; position: number | null };
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
   time?: ItemTime | null;
+  /**
+   * The deliverables that retried this card after the person allowed a host and nothing of its member was open
+   * (board_card_retries, 0079), oldest first. A retry deliverable makes no card of its own. Older cores: absent.
+   */
+  retries?: { deliverable: number; at: string }[] | null;
 }
 export interface BoardTrailLine { id: number; at: string; source: string; kind: string; text: string }
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }

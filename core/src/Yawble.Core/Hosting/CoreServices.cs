@@ -419,6 +419,8 @@ public sealed class CoreServices : IAsyncDisposable
             (team, member, text, causation, ct) => Bus.PersonTellAsync(team, member, text, causation, ct))
         {
             Resolve = (host, ct) => System.Net.Dns.GetHostAddressesAsync(host, ct),
+            // A retry deliverable for the Manager carries retryOfCards in its first instruction's payload.
+            RetryTell = (team, member, text, causation, extra, ct) => Bus.PersonTellAsync(team, member, text, causation, ct, extra),
         };
         BindNetworkAsksToBusAndGateway();
         // Host tool asks: a tool from the app's catalog an agent asked for (request_tool) waits for the person in Needs you; Install

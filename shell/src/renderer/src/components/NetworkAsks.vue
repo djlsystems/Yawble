@@ -9,8 +9,8 @@ import { usePhone } from '../phone';
 import { groupAsks } from '../networkAskGroups';
 
 /**
- * The waiting network asks in Needs you (network.asks): one card per team, member and registrable domain
- * (networkAskGroups.ts). Refreshed on network.asksChanged and on a poll. banner: the window-wide strip above every
+ * The waiting network asks in Needs you (network.asks): one card per team, member and card (or deliverable), else per
+ * registrable domain (networkAskGroups.ts). Refreshed on network.asksChanged and on a poll. banner: the window-wide strip above every
  * view; otherwise a plain list (the Board's Needs You lane), filtered by team and member.
  */
 const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string }>();
@@ -32,7 +32,13 @@ async function load() {
   try {
     do {
       again = false;
-      try { asks.value = await props.api.call('network.asks', {}); ok = true; }
+      // Only real asks waiting for the person, as the Monitor counts them: pending rows of network.asks. Anything else
+      // (a decided ask, a gateway row such as a certificate check, a reply that is not a list) is no item and no count.
+      try {
+        const r: unknown = await props.api.call('network.asks', {});
+        asks.value = Array.isArray(r) ? (r as NetworkAsk[]).filter((a) => !!a && typeof a === 'object' && a.state === 'pending') : [];
+        ok = true;
+      }
       catch { asks.value = []; ok = false; } // an older core, or a remote view that may not read them: nothing to show
     } while (again);
   } finally { loading = false; }
