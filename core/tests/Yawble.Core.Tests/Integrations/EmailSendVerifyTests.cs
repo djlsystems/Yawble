@@ -15,7 +15,7 @@ using Yawble.Core.Tests.Scripts;
 namespace Yawble.Core.Tests.Integrations;
 
 /// <summary>
-/// Verify of a mailbox's send policy (B201), against the fake SMTP server in memory (placeholder credentials only): the Done-when
+/// Verify of a mailbox's send policy, against the fake SMTP server in memory (placeholder credentials only): the Done-when
 /// through a Gmail-like connection (an allowed address sends with no approval, anyone else is refused with the reason, ask first waits,
 /// the daily and per-run caps hold also for sends waiting in ask mode, the audit rows and the ask carry no body, a Test run sends nothing
 /// and says "would send to", a caller that is not a script goes through the same policy), and the bypass inputs on the rule and on a
