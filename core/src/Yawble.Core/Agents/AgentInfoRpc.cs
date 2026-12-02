@@ -15,7 +15,10 @@ namespace Yawble.Core.Agents;
 /// The argv is the launched one with &lt;prompt&gt;, &lt;session id&gt;, &lt;workspace&gt;/.yawble/mcp.json placeholders. Each kind also has
 /// launch[] (the executable / launcher tokens) and groups[] ({tokens[], locked, tail, removed, reason}: the built-in arguments,
 /// from the same AgentPresets.BuiltIn the launch uses). A draft (an agent being edited) is {cli, model?, argsBefore?, argsAfter?,
-/// removedArgs?}: with any of the three lists, the base CLI is described with those changes (validated first: bad_params).</item>
+/// removedArgs?}: with any of the three lists, the base CLI is described with those changes (validated first: bad_params).
+/// signInMode is where the agent's model sign-in is during its runs: "held" (the gateway holds it; the run has a run token or
+/// placeholder only) or "copied" (the sign-in itself is inside the run); each kind has its own signInMode too, and the
+/// top-level one is "copied" when either kind is.</item>
 /// <item><c>agents.models</c> {cli, refresh?} -> {models[], source, items: [{model, from, fromLabel}]}: the union of the CLI's own listing
 /// (from "cli", "the CLI"), the person's CLI settings (from "settings", "your Codex settings"), the models this CLI's runs used over the
 /// last 90 days (from "runs", "your runs") and the built-in list (from "builtin", "built-in"), in that order, each model once.
@@ -79,8 +82,9 @@ public sealed class AgentInfoRpc(
                     ["cli"] = cli.Id(),
                     ["agent"] = agent,
                     ["model"] = Model(resolved, cli),
-                    ["headless"] = Lines(lines.Headless, lines.HeadlessGroups),
-                    ["interactive"] = Lines(lines.Interactive, lines.InteractiveGroups),
+                    ["signInMode"] = lines.SignInMode,
+                    ["headless"] = Lines(lines.Headless, lines.HeadlessGroups, lines.HeadlessMode),
+                    ["interactive"] = Lines(lines.Interactive, lines.InteractiveGroups, lines.InteractiveMode),
                 };
             }
             case "agents.models":
@@ -256,8 +260,9 @@ public sealed class AgentInfoRpc(
         _ => throw new RpcException("bad_params", $"'{key}' is a list of strings"),
     };
 
-    private static JsonObject Lines(CommandLineDescription d, CommandLineGroups g) => new()
+    private static JsonObject Lines(CommandLineDescription d, CommandLineGroups g, CredentialMode mode) => new()
     {
+        ["signInMode"] = AgentPresets.SignInMode(mode),
         ["argv"] = new JsonArray(d.Argv.Select(a => (JsonNode?)a).ToArray()),
         ["env"] = new JsonArray(d.EnvNames.Select(a => (JsonNode?)a).ToArray()),
         ["launch"] = new JsonArray(g.Launch.Select(a => (JsonNode?)a).ToArray()),

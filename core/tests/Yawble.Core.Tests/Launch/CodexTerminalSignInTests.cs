@@ -101,6 +101,7 @@ public class CodexTerminalSignInTests
 
         Assert.Equal(RunKind.Interactive, spec.Kind);
         Assert.Equal(CredentialMode.CodexGatewaySignIn, spec.Credential);
+        Assert.Equal(AgentPresets.SignInHeld, AgentPresets.SignInMode(spec.Credential));
         // The sandbox saw the placeholder only: the run token in the person's sign-in shape.
         AssertNoHostToken(inside, "the member's auth.json");
         Assert.True(CodexHostSession.IsPlaceholderOnly(inside!, spec.RunToken));
