@@ -15,7 +15,7 @@ public sealed record GatewayAddress(Uri Proxy, Uri BusEndpoint, string RunToken)
         var token = env("YAWBLE_RUN_TOKEN");
         error = proxy is null ? "no HTTP_PROXY in the environment: the bridge only runs inside a sandbox with a gateway"
             : string.IsNullOrEmpty(token) ? "no YAWBLE_RUN_TOKEN in the environment"
-            : !Uri.TryCreate(proxy, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttp ? $"HTTP_PROXY is not an http:// URL: {proxy}"
+            : !Uri.TryCreate(proxy, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttp ? "HTTP_PROXY is not an http:// URL" // never echoed: it may carry the run token
             : null;
         return error is null ? new GatewayAddress(new Uri(proxy!), new Uri(BusUrl), token!) : null;
     }

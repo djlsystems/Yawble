@@ -182,6 +182,13 @@ public sealed record RunGatewaySpec(
     public bool Quiet { get; init; }
 
     /// <summary>
+    /// A CONNECT must present this run's token in Proxy-Authorization (the proxy URL's password, RunGateway.ProxyUrlFor),
+    /// or it is refused 407 and logged. On by default. Off only where the sandbox cannot carry the token in its proxy URL
+    /// and itself ties the run to this gateway's port (Linux: SandboxRequestCompiler.ProxyCarriesToken).
+    /// </summary>
+    public bool ConnectNeedsToken { get; init; } = true;
+
+    /// <summary>
     /// Told while a model request is forwarded: when it goes out and as its answer streams back. The run's time
     /// accounting counts it as the agent working (RunActivity.Saw), so a run that talks to the model is never Stalled.
     /// </summary>
