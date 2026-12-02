@@ -7,6 +7,7 @@ import path from 'node:path';
 import { realpathSync, rmSync, statSync } from 'node:fs';
 import { documentPath, inside, runsWhenOpened } from './open-document';
 import { copyUpdateScript, linuxUpdatePlan, privateUpdateFolder } from './linux-update';
+import { checkMacFiles, macUpdatePlan, type MacInstaller } from './mac-update';
 import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine, surviveClosedOutput } from './diagnostic-log';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
 import { userDataFolder } from './app-folder';
@@ -463,12 +464,23 @@ app.whenReady().then(async () => {
     };
   });
   // Restart to update: the core hands over the downloaded installer it has just verified again (hash and publisher's
-  // signature; on Linux the tarball's hash and layout, see linux-update.ts); it runs silently over this install, in the scope it was installed in (an all-users install asks Windows
+  // signature; on Linux the tarball's hash and layout, see linux-update.ts; on macOS the staged bundle, see mac-update.ts); it runs silently over this install, in the scope it was installed in (an all-users install asks Windows
   // for administrator permission itself), and starts the app again (--force-run).
   ipcMain.handle(Channels.installUpdate, async () => {
     if (!app.isPackaged) throw new Error('a development run updates from its source, not from a release');
-    const { path: installer } = (await (await requireClient()).call('updates.installer')) as { path: string };
-    if (process.platform === 'linux') {
+    const answer = (await (await requireClient()).call('updates.installer')) as { path: string };
+    const installer = answer.path;
+    if (process.platform === 'darwin') {
+      // macOS: the core has staged and verified the new Yawble.app; a copy of its helper (outside every bundle, in a new
+      // folder only this user can enter) swaps it in once the app and the core have exited (mac-update.ts).
+      const plan = macUpdatePlan(answer, dataDir, os.homedir(), privateUpdateFolder(os.tmpdir()), [process.pid, core?.child.pid ?? 0]);
+      const onDisk = checkMacFiles(answer as MacInstaller);
+      if (onDisk) throw new Error(`cannot install this update: ${onDisk}`);
+      copyUpdateScript(plan);
+      report(`updating: stopping the core, then running ${plan.program} ${plan.args.join(' ')}`);
+      core?.child.stdin?.end(); // the core exits on stdin EOF; the helper waits for it
+      spawn(plan.program, plan.args, { detached: true, stdio: 'ignore', env: plan.env }).unref();
+    } else if (process.platform === 'linux') {
       // Linux: a copy of the install's apply-update.sh replaces the install from the tarball once the app has quit.
       // The copy runs from a new folder only this user can enter, so nobody else can plant or change it.
       const plan = linuxUpdatePlan(app.getPath('exe'), installer, privateUpdateFolder(os.tmpdir()), dataDir);

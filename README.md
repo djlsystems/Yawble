@@ -63,7 +63,8 @@ Each release on this repository's [Releases](https://github.com/djlsystems/Yawbl
 - **Windows:** `Yawble-Setup-<version>-x64.exe`, signed, with `SHA256SUMS` listing its checksum. It installs for you
   only (no administrator rights needed) or, if you choose, for everyone who uses the computer. Organizations deploying
   it silently, with their own update policy: see [Deploying Yawble in an organization](docs/deploying.md).
-- **macOS:** `Yawble-<version>-mac-arm64.dmg` (and a `.zip`), signed and notarized, with `SHA256SUMS-mac`.
+- **macOS:** `Yawble-<version>-mac-arm64.dmg` (and a `.zip`), signed and notarized, with `SHA256SUMS-mac` and its signature `SHA256SUMS-mac.sig`;
+  drag Yawble to Applications, where it can update itself.
 - **Linux:** `yawble-<version>-linux-x64.tar.gz`, with `SHA256SUMS-linux` and its signature `SHA256SUMS-linux.sig`;
   unpack it and run its `install.sh`.
 
