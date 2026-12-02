@@ -62,7 +62,7 @@ public sealed class NewTeamReposTests
             var work = Path.Combine(Db.Dir, "work-" + name);
             var bare = Path.Combine(Db.Dir, "host", name + ".git");
             Directory.CreateDirectory(work);
-            AgentGit.Host(Db.Dir, "init", "-q", "--bare", bare);
+            AgentGit.Host(Db.Dir, "init", "-q", "--bare", "-b", "main", bare);
             AgentGit.Host(work, "init", "-q", "-b", "main");
             File.WriteAllText(Path.Combine(work, "README.md"), "# " + name + "\n");
             AgentGit.Host(work, "add", "README.md");

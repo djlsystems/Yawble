@@ -97,7 +97,7 @@ public sealed record RunLayout
     /// <summary>Always read-only: exactly the CLI's install folders, the app's own helpers and the role text, and the
     /// host's sign-in files for this CLI whose access is read-only (exact files, never their folder).</summary>
     public IReadOnlyList<string> ImplicitReadonly =>
-        [.. CliInstall.ReadOnlyFolders, .. HostToolFolders, AppBinDir, RoleTextDir, .. CliInstall.SignInReadOnly, .. (SharedRepo is null ? [] : new[] { SharedRepo }), .. ExtraSharedPaths, .. ReferencePaths];
+        [.. CliInstall.ReadOnlyFolders, .. (HostToolGrants ?? HostToolFolders), AppBinDir, RoleTextDir, .. CliInstall.SignInReadOnly, .. (SharedRepo is null ? [] : new[] { SharedRepo }), .. ExtraSharedPaths, .. ReferencePaths];
 
     /// <summary>The member's team folder (&lt;root&gt;/teams/&lt;team&gt;); never granted itself.</summary>
     public string TeamRoot { get; init; } = "";
@@ -116,6 +116,14 @@ public sealed record RunLayout
     /// host's git.exe; on Linux and macOS git is in the system folders already). Set by the launcher; empty otherwise.
     /// </summary>
     public IReadOnlyList<string> HostToolFolders { get; init; } = [];
+
+    /// <summary>
+    /// What a run may read of the host tools, read-only, when it is not exactly <see cref="HostToolFolders"/>: macOS grants
+    /// a Homebrew Node.js's keg (and its libraries' kegs) with only its bin folder on PATH, and a nodejs.org Node.js as the
+    /// single file /usr/local/bin/node and /usr/local/lib/node_modules (<see cref="Launch.HostTools.DetectMacTools"/>).
+    /// Null: <see cref="HostToolFolders"/> is the grant list too. Set by the launcher.
+    /// </summary>
+    public IReadOnlyList<string>? HostToolGrants { get; init; }
 
     /// <summary>
     /// Linux: the <see cref="LinuxResolverMasks"/> present on this host (set by the launcher, which looks at the host);

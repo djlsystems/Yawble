@@ -54,7 +54,7 @@ internal sealed class LaunchKit : IAsyncDisposable
         TempDb? db = null, IRunGatewayFactory? gateways = null, IRunTranscripts? transcripts = null, ISandboxBackend? realBackend = null,
         double speed = Speed, IReadOnlyList<string>? allowHosts = null, Func<IAgentRunner, LaunchHost, string, IAgentRunner>? wrapRunner = null,
         ICliDetector? clis = null, Func<string, string?>? realPath = null, Func<int, RunTree?>? runTrees = null,
-        Yawble.Core.Agents.ICliModelSettings? cliSettings = null)
+        Yawble.Core.Agents.ICliModelSettings? cliSettings = null, Func<string, LaunchHost, LaunchHost>? hostWith = null)
     {
         var ownsDb = db is null;
         db ??= new TempDb();
@@ -66,6 +66,8 @@ internal sealed class LaunchKit : IAsyncDisposable
         clis ??= TestClis.StandIns(root, Path.Combine(root, "home"));
         var host = new LaunchHost(TargetOsExtensions.Host, Path.Combine(root, "home"), Path.Combine(root, "app"), Path.Combine(root, "install"),
             clis, HostPathCanonicalizer.Canonicalize, RealPath: realPath);
+        // A test's own host facts (the host tools), given the kit's root.
+        if (hostWith is not null) host = hostWith(root, host);
         // As LaunchWiring wires the real core: canonical paths, so a symlinked temp root (macOS /var) behaves as in the app.
         var policies = new PolicyStore(db.ConnectionString, canonicalize: HostPathCanonicalizer.Canonicalize);
         policies.SaveGlobal(GlobalPolicy.Default with

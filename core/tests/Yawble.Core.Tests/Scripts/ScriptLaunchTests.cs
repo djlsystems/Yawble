@@ -112,6 +112,17 @@ public sealed class ScriptLaunchTests : IDisposable
     }
 
     [Fact]
+    public async Task ANode20FromAMacsUsrLocalBin_IsRefusedWithTheTooOldMessage()
+    {
+        await using var kit = await LaunchKit.StartAsync();
+        var node = new NodeProgram(p => p == "/usr/local/bin/node", _ => new Version(20, 18, 1));
+        var found = node.Find(TargetOs.MacOS, []); // macOS: the system folders every run reads are searched too
+        var old = await kit.Launcher.RunAsync(Request(new ScriptLaunch(_exported, "main.js", new FakeNode(found!.Path, found.Version), _ => { })), Ct);
+        Assert.Equal((RunEnd.StartFailed, NodeProgram.TooOldMessage(new Version(20, 18, 1))), (old.End, old.Reason));
+        Assert.Empty(kit.Backend.Requests);
+    }
+
+    [Fact]
     public async Task AScriptRunIsNotCutAtTheMembersWallClockLimit()
     {
         // The member's limit is 60 s (1 s at the kit's clock speed); the script goes on for longer.
