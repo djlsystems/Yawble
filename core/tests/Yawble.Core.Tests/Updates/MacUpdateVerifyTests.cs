@@ -323,13 +323,10 @@ public sealed class MacUpdateVerifyTests : IDisposable
     }
 
     /// <summary>
-    /// OPEN FAULT: ~/Applications is itself a link to ~/Downloads. The app's real place is ~/Downloads, which
-    /// the card says gets the release page; the core instead accepts it (realPath(~/Applications) is in the allowed list)
-    /// and hands target=/Users/someone/Downloads/Yawble.app, which the shell (mac-update.ts) then refuses as "not
-    /// directly in /Applications or ~/Applications" only after the download, at Restart to update.
-    /// Skipped so the suite stays green; remove the Skip once fixed.
+    /// ~/Applications is itself a link to ~/Downloads. The app's real place is ~/Downloads, which gets the release page
+    /// (before the download), not a target the shell would refuse only at Restart to update.
     /// </summary>
-    [Fact(Skip = "open fault: ~/Applications linked to ~/Downloads is offered Restart to update; the shell refuses the target")]
+    [Fact]
     public void HomeApplicationsLinkedToDownloads_GetsTheReleasePage()
     {
         static string? Real(string p) => p switch
@@ -340,6 +337,6 @@ public sealed class MacUpdateVerifyTests : IDisposable
         };
         var a = MacSelfUpdate.Target("/Users/someone/Applications/Yawble.app" + CoreIn, Home, Real, _ => true, _ => false);
         Assert.Null(a.App);
-        Assert.NotNull(a.Problem);
+        Assert.Contains("not in Applications", a.Problem);
     }
 }

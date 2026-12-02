@@ -7,7 +7,7 @@ import path from 'node:path';
 import { realpathSync, rmSync, statSync } from 'node:fs';
 import { documentPath, inside, runsWhenOpened } from './open-document';
 import { copyUpdateScript, linuxUpdatePlan, privateUpdateFolder } from './linux-update';
-import { checkMacFiles, macUpdatePlan, type MacInstaller } from './mac-update';
+import { checkMacFiles, macUpdatePlan } from './mac-update';
 import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine, surviveClosedOutput } from './diagnostic-log';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
 import { userDataFolder } from './app-folder';
@@ -474,7 +474,7 @@ app.whenReady().then(async () => {
       // macOS: the core has staged and verified the new Yawble.app; a copy of its helper (outside every bundle, in a new
       // folder only this user can enter) swaps it in once the app and the core have exited (mac-update.ts).
       const plan = macUpdatePlan(answer, dataDir, os.homedir(), privateUpdateFolder(os.tmpdir()), [process.pid, core?.child.pid ?? 0]);
-      const onDisk = checkMacFiles(answer as MacInstaller);
+      const onDisk = checkMacFiles(plan.files);
       if (onDisk) throw new Error(`cannot install this update: ${onDisk}`);
       copyUpdateScript(plan);
       report(`updating: stopping the core, then running ${plan.program} ${plan.args.join(' ')}`);
