@@ -141,16 +141,8 @@ public static class HostTools
     {
         folderExists ??= Directory.Exists;
         libraries ??= MachO.Dylibs;
-        var root = appDataRoot.TrimEnd('/') + "/";
-        var profile = home.TrimEnd('/');
-        bool Safe(string grant)
-        {
-            if (grant.Length == 0 || grant == "/" || !grant.StartsWith('/')) return false;
-            var g = grant.TrimEnd('/') + "/";
-            if (g == profile + "/" || (profile + "/").StartsWith(g, StringComparison.Ordinal)) return false; // the home or above it
-            if (g.StartsWith(root, StringComparison.Ordinal) || root.StartsWith(g, StringComparison.Ordinal)) return false; // the app's root
-            return true;
-        }
+        var (profiles, roots) = Guarded(appDataRoot, home, realPath);
+        bool Safe(string grant) => SafeGrant(grant, profiles, roots);
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal).ToList();
         var path = new List<string>();
         var grants = new List<string>();
@@ -164,7 +156,7 @@ public static class HostTools
                 if (!exists(program)) continue;
                 var real = (realPath(program) ?? program).Replace('\\', '/');
                 var folder = Parent(real);
-                if (folder is null || folder == "/" || folder == profile || !Safe(folder)) continue;
+                if (folder is null || folder == "/" || profiles.Contains(folder) || !Safe(folder)) continue;
                 if (tool != "node")
                 {
                     Add(path, folder);
@@ -271,6 +263,34 @@ public static class HostTools
         return (real[..at], real[..at] + "/Cellar/" + parts[0] + "/" + parts[1]);
     }
 
+    /// <summary>
+    /// The home and the app's root (ending in '/') as given and after links: realPath gives a program's path after every
+    /// link, so a home under a linked folder (/home a link to /var/home) is kept out in both forms.
+    /// </summary>
+    private static (List<string> Profiles, List<string> Roots) Guarded(string appDataRoot, string home, Func<string, string?> realPath)
+    {
+        static List<string> Forms(string path, Func<string, string?> realPath)
+        {
+            var given = path.TrimEnd('/');
+            var forms = new List<string> { given };
+            if (given.Length > 0 && realPath(given)?.Replace('\\', '/').TrimEnd('/') is { Length: > 0 } real && real != given) forms.Add(real);
+            return forms;
+        }
+        return (Forms(home, realPath), Forms(appDataRoot, realPath).Select(r => r + "/").ToList());
+    }
+
+    /// <summary>A grant is an absolute path, never the root, the home or anything holding it, or inside or holding the app's root.</summary>
+    private static bool SafeGrant(string grant, List<string> profiles, List<string> roots)
+    {
+        if (grant.Length == 0 || grant == "/" || !grant.StartsWith('/')) return false;
+        var g = grant.TrimEnd('/') + "/";
+        foreach (var profile in profiles)
+            if (g == profile + "/" || (profile + "/").StartsWith(g, StringComparison.Ordinal)) return false; // the home or above it
+        foreach (var root in roots)
+            if (g.StartsWith(root, StringComparison.Ordinal) || root.StartsWith(g, StringComparison.Ordinal)) return false; // the app's root
+        return true;
+    }
+
     private static string? Parent(string path)
     {
         var at = path.LastIndexOf('/');
@@ -374,25 +394,21 @@ public static class HostTools
         Func<string, bool> exists, Func<string, string?> realPath, Func<string, Version?> version, Func<string, bool>? folderExists = null)
     {
         folderExists ??= Directory.Exists;
-        var root = appDataRoot.TrimEnd('/') + "/";
-        var profile = home.TrimEnd('/');
-        bool Safe(string grant)
-        {
-            if (grant.Length == 0 || grant == "/" || !grant.StartsWith('/')) return false;
-            var g = grant.TrimEnd('/') + "/";
-            if (g == profile + "/" || (profile + "/").StartsWith(g, StringComparison.Ordinal)) return false; // the home or above it
-            if (g.StartsWith(root, StringComparison.Ordinal) || root.StartsWith(g, StringComparison.Ordinal)) return false; // the app's root
-            return true;
-        }
-        // Folders that hold more than one Node.js or other programs: never granted whole.
+        var (profiles, roots) = Guarded(appDataRoot, home, realPath);
+        bool Safe(string grant) => SafeGrant(grant, profiles, roots);
+        // Folders that hold more than one Node.js or other programs: never granted whole. The home's are listed as given
+        // and after links (/home a link to /var/home), as realPath gives a program's path after every link.
         var shared = new HashSet<string>(StringComparer.Ordinal)
         {
             "/usr", "/usr/local", "/opt", "/home", "/root", "/snap", "/var", "/etc", "/tmp", "/nix", "/srv", "/mnt", "/media",
-            profile + "/.local", profile + "/.local/share", profile + "/.local/share/fnm", profile + "/.local/share/fnm/node-versions",
-            profile + "/.nvm", profile + "/.nvm/versions", profile + "/.nvm/versions/node",
-            profile + "/.volta", profile + "/.volta/tools", profile + "/.volta/tools/image", profile + "/.volta/tools/image/node",
-            profile + "/.fnm", profile + "/.fnm/node-versions", profile + "/.config", profile + "/.cache",
         };
+        foreach (var profile in profiles)
+            shared.UnionWith([
+                profile + "/.local", profile + "/.local/share", profile + "/.local/share/fnm", profile + "/.local/share/fnm/node-versions",
+                profile + "/.nvm", profile + "/.nvm/versions", profile + "/.nvm/versions/node",
+                profile + "/.volta", profile + "/.volta/tools", profile + "/.volta/tools/image", profile + "/.volta/tools/image/node",
+                profile + "/.fnm", profile + "/.fnm/node-versions", profile + "/.config", profile + "/.cache",
+            ]);
         bool IsShared(string prefix) => shared.Contains(prefix) || prefix.EndsWith("/node-versions", StringComparison.Ordinal);
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal);
         HostToolSet? first = null;
@@ -465,9 +481,29 @@ public static class HostTools
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
-    /// <summary>The path after every link, or null when it is no link or cannot be followed.</summary>
-    private static string? RealPath(string path)
+    /// <summary>
+    /// The path after every link in any of its components (realpath(3) on macOS and Linux), or null when no link is on
+    /// the way or it cannot be followed. See <see cref="LinkedPath"/>.
+    /// </summary>
+    internal static string? RealPath(string path) => LinkedPath(path, UnixRealPath.Resolve, OperatingSystem.IsWindows());
+
+    /// <summary>
+    /// What the tool detection's realPath gives: <paramref name="resolve"/>'s whole-path answer (realpath(3)), so a real
+    /// file reached through a linked folder (/opt/homebrew/opt/libuv/lib/libuv.1.dylib, where only opt/libuv is a link)
+    /// gives its keg path; null when that is the path itself (no link anywhere) or it cannot be resolved. On Windows,
+    /// or when libc cannot be loaded, the last component's link target only (null when it is no link).
+    /// </summary>
+    internal static string? LinkedPath(string path, Func<string, string?> resolve, bool windows)
     {
+        if (!windows)
+        {
+            try
+            {
+                var resolved = resolve(path);
+                return resolved is null || resolved == path ? null : resolved;
+            }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+        }
         try { return File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
