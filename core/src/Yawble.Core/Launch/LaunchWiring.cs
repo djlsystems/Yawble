@@ -116,7 +116,11 @@ public sealed class LaunchWiring : IAsyncDisposable
         var claudeHost = ClaudeHostSession.ForThisHost(env, () => Agents.HostCli.Path(clis, "claude"), log);
         var gatewayHost = new GatewayHost(new GatewayCredentials(credentials, personsGrok, keeper, claudeHost: claudeHost,
             codexHost: new CodexHostSession(CodexHostSession.DefaultAuthFile(env), () => Agents.HostCli.Path(clis, "codex"), log)), new GatewayLog(connectionString),
-            new RunTokenRegistry());
+            new RunTokenRegistry())
+        {
+            // Read the web's CA: made on first use, its key in the credential store (ReadWebCa).
+            ReadWebCa = new ReadWebCa(credentials.Store),
+        };
         ISandboxBackend backend = OperatingSystem.IsWindows()
             ? new WxcExecBackend(Path.Combine(AppContext.BaseDirectory, "wxc-exec.exe"), Path.Combine(data, "requests"))
             : new NativeSandboxBackend();
@@ -140,7 +144,7 @@ public sealed class LaunchWiring : IAsyncDisposable
         var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(connectionString, envVault: new Teams.TeamEnvVault(credentials.Store, log)),
             new PolicyStore(connectionString, canonicalize: HostPathCanonicalizer.Canonicalize),
             // Each CLI's own sign-in on this host; the app's credential store is not a source for runs.
-            new HostSignInModes(), new GatewayRunFactory(gatewayHost), backend,
+            new HostSignInModes(), new GatewayRunFactory(gatewayHost, new ReadWebSetting(connectionString), log: log), backend,
             new RunRecordStore(connectionString), registry,
             transcripts: new StoreTranscripts(new TranscriptStore(data, connectionString)), agentDefaults: agentDefaults,
             log: log, cliSettings: modelSettings);
