@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Yawble.Core.Ops;
 
 namespace Yawble.Core.Sandboxing;
 
@@ -88,7 +89,7 @@ public static partial class RunTempFolder
         try
         {
             var info = new FileInfo(markerPath);
-            if (!info.Exists || info.LinkTarget is not null || info.Length > 256) return null;
+            if (!info.Exists || PathLinks.IsLink(markerPath) || info.Length > 256) return null;
             return RunTempOwner.Parse(File.ReadAllText(markerPath));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -132,7 +133,7 @@ public static partial class RunTempFolder
                 if (!IsRunFolderName(name)) continue;
                 var dir = new DirectoryInfo(entry);
                 // Only a real folder of that name: a link is never followed out of the temp folder, a file is left alone.
-                if (!dir.Exists || dir.LinkTarget is not null || isLive(name)) continue;
+                if (!dir.Exists || PathLinks.IsLink(entry) || isLive(name)) continue;
                 if (!ShouldRemove(dir, ReadMarker(MarkerPath(entry)), self, ownerAlive, now)) continue;
                 if (Remove(entry)) removed.Add(name);
             }
@@ -168,7 +169,7 @@ public static partial class RunTempFolder
         try
         {
             var info = new FileInfo(markerPath);
-            if (info.Exists || info.LinkTarget is not null) info.Delete();
+            if (info.Exists || PathLinks.IsLink(markerPath)) info.Delete();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }

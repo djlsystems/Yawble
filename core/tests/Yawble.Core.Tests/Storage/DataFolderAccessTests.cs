@@ -3,6 +3,7 @@ using Yawble.Core.Companion;
 using Yawble.Core.Ipc;
 using Yawble.Core.Logs;
 using Yawble.Core.Storage;
+using Yawble.Core.Tests.Ops;
 using Xunit;
 
 // The mode checks run only on Linux and macOS (each POSIX test skips on Windows first).
@@ -238,6 +239,70 @@ public sealed class DataFolderAccessTests : IDisposable
         File.WriteAllText(Path.Combine(data, "yawble.db"), "");
         Assert.Equal(0, DataFolderAccess.Secure(data, null, _ => throw new InvalidOperationException("nothing to say")));
         Assert.False(UserOnlyFile.Tighten(data));
+    }
+
+    // Links seen through PathLinks.SeenWithReparseTag (every platform): a symbolic link, a junction and an unreadable tag
+    // are never followed or changed; a cloud placeholder or deduplicated file or folder is tightened like a plain one.
+
+    [Fact]
+    public void TheWalkNeverEntersOrChangesAnEntrySeenAsALink_ButTightensACloudOrDedupOne()
+    {
+        var data = Path.Combine(_root, "walk");
+        Directory.CreateDirectory(Path.Combine(data, "plain"));
+        File.WriteAllText(Path.Combine(data, "plain", "inside.txt"), "");
+        foreach (var kind in ReparseTagSeam.Names)
+        {
+            Directory.CreateDirectory(Path.Combine(data, kind));
+            File.WriteAllText(Path.Combine(data, kind, "inside.txt"), "");
+            File.WriteAllText(Path.Combine(data, "plain", kind), ""); // a file of that kind
+        }
+
+        var seen = new List<string>();
+        using (ReparseTagSeam.ByName())
+            DataFolderAccess.Walk(data, [], p => { seen.Add(Path.GetRelativePath(data, p).Replace('\\', '/')); return false; });
+
+        var expected = new List<string> { ".", "plain", "plain/inside.txt" };
+        foreach (var kind in ReparseTagSeam.Plain) expected.AddRange([kind, kind + "/inside.txt", "plain/" + kind]);
+        Assert.Equal(expected.Order(StringComparer.Ordinal), seen.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void TightenLeavesAPathSeenAsALinkOrMissingAsItIs_ButNotACloudOrDedupOne()
+    {
+        var dir = Path.Combine(_root, "tighten");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "plain"), "");
+        foreach (var kind in ReparseTagSeam.Names)
+        {
+            Directory.CreateDirectory(Path.Combine(dir, kind));
+            File.WriteAllText(Path.Combine(dir, kind, kind), ""); // a file of that kind too
+        }
+        using (ReparseTagSeam.ByName())
+        {
+            Assert.False(UserOnlyFile.LeftAsIs(Path.Combine(dir, "plain")));
+            Assert.True(UserOnlyFile.LeftAsIs(Path.Combine(dir, "missing")));
+            foreach (var kind in ReparseTagSeam.Names)
+            {
+                var link = ReparseTagSeam.Links.Contains(kind);
+                Assert.Equal(link, UserOnlyFile.LeftAsIs(Path.Combine(dir, kind)));
+                Assert.Equal(link, UserOnlyFile.LeftAsIs(Path.Combine(dir, kind, kind)));
+            }
+        }
+    }
+
+    [Fact]
+    public void OnPosix_TightenNeverChangesAPathSeenAsALink()
+    {
+        SkipOnWindows();
+        var link = Make("symlink", Rw | Wide);
+        var cloud = Make("cloud", Rw | Wide);
+        using (ReparseTagSeam.ByName())
+        {
+            Assert.False(UserOnlyFile.Tighten(link));
+            Assert.True(UserOnlyFile.Tighten(cloud));
+        }
+        Assert.Equal(Rw | Wide, Mode(link));
+        Assert.Equal(Rw, Mode(cloud));
     }
 
     private sealed class FixedClock : TimeProvider

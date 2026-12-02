@@ -58,7 +58,7 @@ public sealed class ConfirmationBook(TimeProvider? clock = null)
     public static readonly TimeSpan Life = TimeSpan.FromMinutes(10);
     public enum Outcome { Ok, Unknown, SameTurn, Changed, OtherConversation, NotThePerson, Remote }
 
-    private sealed record Pending(string Tool, string Key, ConciergeTurn Turn, DateTimeOffset Expires, string Plan = "", string Arguments = "");
+    private sealed record Pending(string Tool, string Key, ConciergeTurn Turn, DateTimeOffset Expires, string Plan = "", string Arguments = "", string? Scope = null);
     private readonly ConcurrentDictionary<string, Pending> _pending = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -70,12 +70,14 @@ public sealed class ConfirmationBook(TimeProvider? clock = null)
 
     /// <param name="plan">The exact list shown to the person for this token (kept so a caller can show it again).</param>
     /// <param name="arguments">The call's identifying arguments, as text (never a secret value), for <see cref="PendingIn"/>.</param>
-    public string Issue(ConciergeTurn turn, string tool, string key, string? plan = null, string? arguments = null)
+    /// <param name="scope">What the list is about (<see cref="ScopeOf"/>: its team and repository), so a changed list voids only the
+    /// earlier lists of the same scope (<see cref="RedeemPending"/>).</param>
+    public string Issue(ConciergeTurn turn, string tool, string key, string? plan = null, string? arguments = null, string? scope = null)
     {
         var now = _clock.GetUtcNow();
         foreach (var old in _pending.Where(p => p.Value.Expires <= now).Select(p => p.Key).ToList()) _pending.TryRemove(old, out _);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
-        _pending[token] = new Pending(tool, key, turn, now + Life, plan ?? "", arguments ?? "");
+        _pending[token] = new Pending(tool, key, turn, now + Life, plan ?? "", arguments ?? "", scope);
         return token;
     }
 
@@ -93,10 +95,13 @@ public sealed class ConfirmationBook(TimeProvider? clock = null)
     /// A call without a (known) token: the pending entry of this conversation for the same tool and the same list
     /// (<paramref name="key"/>), redeemed under the rules of <see cref="Redeem"/>. Answers the entry's token too (for SameTurn,
     /// NotThePerson and Remote, where it is kept, so the same list is shown with the same token). With no entry for this list,
-    /// the entries of this tool from EARLIER turns of the conversation are void (their list is no longer the one asked for:
-    /// Changed); those of this very turn are kept (one call per repository in one turn makes several lists).
+    /// the entries of this tool from EARLIER turns of the conversation for the same <paramref name="scope"/> (the same team and
+    /// repository, <see cref="ScopeOf"/>) are void (their list is no longer the one asked for: Changed). Those of this very turn
+    /// are kept (one call per repository in one turn makes several lists), and so are those for another repository or team: their
+    /// list did not change, so the person's yes on it still stands. A tool whose arguments name no repository has its team as its
+    /// scope. A null scope (a caller that knows none), or an entry issued without one, voids as before: every earlier entry of the tool.
     /// </summary>
-    public (Outcome Outcome, string? Token) RedeemPending(ConciergeTurn turn, string tool, string key)
+    public (Outcome Outcome, string? Token) RedeemPending(ConciergeTurn turn, string tool, string key, string? scope = null)
     {
         if (turn.ConversationId.Length == 0) return (Outcome.Unknown, null);
         var now = _clock.GetUtcNow();
@@ -106,11 +111,23 @@ public sealed class ConfirmationBook(TimeProvider? clock = null)
         if (mine.Where(p => p.Value.Key == key).OrderByDescending(p => p.Value.Turn.Seq).Select(p => (KeyValuePair<string, Pending>?)p).FirstOrDefault() is not { } match)
         {
             var changed = false;
-            foreach (var old in mine.Where(p => !ReferenceEquals(p.Value.Turn, turn) && p.Value.Turn.Seq < turn.Seq))
+            foreach (var old in mine.Where(p => !ReferenceEquals(p.Value.Turn, turn) && p.Value.Turn.Seq < turn.Seq && SameScope(p.Value.Scope, scope)))
                 changed |= _pending.TryRemove(old.Key, out _);
             return (changed ? Outcome.Changed : Outcome.Unknown, null);
         }
         return (Redeem(turn, tool, key, match.Key), match.Key);
+    }
+
+    private static bool SameScope(string? entry, string? call) => entry is null || call is null || entry == call;
+
+    /// <summary>
+    /// The scope of a call for <see cref="RedeemPending"/>: its team and repository, as the tools resolve them (the team's name
+    /// trimmed and in any case, the repository "main" when none is named).
+    /// </summary>
+    public static string ScopeOf(string? team, string? repo)
+    {
+        static string Norm(string? s, string fallback) => string.IsNullOrWhiteSpace(s) ? fallback : s.Trim().ToLowerInvariant();
+        return $"team={Norm(team, "")}\nrepo={Norm(repo, "main")}";
     }
 
     /// <summary>The tokens issued in <paramref name="turn"/> (that very turn) that are still pending and not expired.</summary>
@@ -444,7 +461,8 @@ public sealed class ConciergeActions(
     {
         if (empty) return "nothing to do:\n" + plan;
         key = Hash(key);
-        string Issue() => _book.Issue(_turn, tool, key, plan, ArgumentsText(args.Object!));
+        var scope = ConfirmationBook.ScopeOf(args.OptText("team", trim: false), args.OptText("repo", trim: false));
+        string Issue() => _book.Issue(_turn, tool, key, plan, ArgumentsText(args.Object!), scope);
         string Shown(string tool, string plan, string token, string? why) => Show(tool, args, plan, key, token, why);
         if (_turn.Approved is { } approved)
         {
@@ -475,7 +493,7 @@ public sealed class ConciergeActions(
         }
         // No token, or one the book does not know (an agent may lose a tool's answer between turns): the book remembers the
         // request, so the same list in this conversation is found by itself, under the same rules as its token.
-        var (outcome, pending) = _book.RedeemPending(_turn, tool, key);
+        var (outcome, pending) = _book.RedeemPending(_turn, tool, key, scope);
         switch (outcome)
         {
             case ConfirmationBook.Outcome.Ok:

@@ -479,8 +479,7 @@ public sealed partial class TeamRepos
     private async Task<IReadOnlyList<GitFinding>> ScrubCloneAsync(string clonePath, string label, CancellationToken ct)
     {
         var findings = new List<GitFinding>();
-        var gitDir = Path.Combine(clonePath, ".git");
-        if (!Directory.Exists(gitDir) || new DirectoryInfo(gitDir).LinkTarget is not null) return findings;
+        if (GitDirToScrub(clonePath) is not { } gitDir) return findings;
         var config = Path.Combine(gitDir, "config");
         if (File.Exists(config)) findings.AddRange(await ScrubConfigAsync(config, label + " .git/config", ownClone: true, ct));
         foreach (var name in new[] { "alternates", "http-alternates" })
@@ -493,6 +492,16 @@ public sealed partial class TeamRepos
             }
         }
         return findings;
+    }
+
+    /// <summary>
+    /// The clone's .git folder the post-run check scrubs; null when there is none or it is a link (never followed). A
+    /// .git whose kind or reparse tag cannot be read counts as a link; a cloud or deduplicated folder is a plain one.
+    /// </summary>
+    internal static string? GitDirToScrub(string clonePath)
+    {
+        var gitDir = Path.Combine(clonePath, ".git");
+        return Directory.Exists(gitDir) && !Ops.PathLinks.IsLink(gitDir) ? gitDir : null;
     }
 
     private static readonly string[] ForbiddenSections = ["remote", "credential", "url", "http", "include", "includeif"];
@@ -576,18 +585,11 @@ public sealed partial class TeamRepos
         return null;
     }
 
-    /// <summary>A symbolic link, a junction, or any other reparse point.</summary>
-    private static bool IsLink(FileSystemInfo info)
-    {
-        try
-        {
-            return info.Exists && (info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return true; // cannot tell: treat as a link
-        }
-    }
+    /// <summary>
+    /// A symbolic link, a junction, or any other reparse point that is not a plain cloud, deduplicated or compressed file
+    /// or folder (<see cref="Ops.PathLinks.IsLink(string)"/>); one whose kind or reparse tag cannot be read counts as a link.
+    /// </summary>
+    private static bool IsLink(FileSystemInfo info) => Ops.PathLinks.IsLink(info.FullName);
 
     /// <summary>
     /// For every fetch or ls-remote from a member clone: upload-pack takes the given path as the repository exactly, and
@@ -1255,10 +1257,14 @@ public sealed partial class TeamRepos
         File.Delete(file);
     }
 
-    private static void ClearReadOnly(string file)
+    /// <summary>
+    /// Takes ReadOnly off <paramref name="file"/> when it is set; a link (one whose kind or reparse tag cannot be read
+    /// included) is left as it is, so its target is never changed. A cloud or deduplicated file is a plain file.
+    /// </summary>
+    internal static void ClearReadOnly(string file)
     {
         var info = new FileInfo(file);
-        if (info.Exists && info.LinkTarget is null && info.Attributes.HasFlag(FileAttributes.ReadOnly))
+        if (info.Exists && !Ops.PathLinks.IsLink(file) && info.Attributes.HasFlag(FileAttributes.ReadOnly))
             info.Attributes &= ~FileAttributes.ReadOnly;
     }
 
