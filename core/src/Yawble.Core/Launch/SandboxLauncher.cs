@@ -599,6 +599,12 @@ public sealed record LaunchOutcome(
     /// <summary>A probe launch's own output (<see cref="LaunchRequest.Probe"/>); null for an agent run.</summary>
     public LaunchProbeOutput? ProbeOutput { get; init; }
 
+    /// <summary>
+    /// The sandbox's own coded refusal or failure, when it gave one: from the in-process library's status at spawn,
+    /// or from wxc-exec's structured error line on stderr (sandbox 1.1.0). Switch on its Code; null otherwise.
+    /// </summary>
+    public Yawble.Core.Sandboxing.SandboxRefusal? Refusal { get; init; }
+
     public IReadOnlyDictionary<string, object?> Details() => new Dictionary<string, object?>
     {
         ["runKey"] = RunKey,
@@ -610,6 +616,7 @@ public sealed record LaunchOutcome(
         ["durationMs"] = Exit is null ? null : (long)Exit.Duration.TotalMilliseconds,
         ["guardrails"] = Guardrails.Select(g => new Dictionary<string, string> { ["kind"] = g.Kind, ["path"] = g.Path, ["action"] = g.Action }).ToList(),
         ["retryAfter"] = RateLimitedUntil?.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        ["sandboxRefusal"] = Refusal?.WireCode,
     };
 }
 
@@ -997,7 +1004,7 @@ public sealed class SandboxLauncher(
                 }
                 catch (SandboxStartException ex)
                 {
-                    return Finish(runKey, RunEnd.StartFailed, ex.Message, null, guardrails);
+                    return Finish(runKey, RunEnd.StartFailed, ex.Message, null, guardrails, ex.Refusal);
                 }
 
                 using (process)
@@ -1046,10 +1053,19 @@ public sealed class SandboxLauncher(
                     guardrails.AddRange(PostRunChecks.Run(layout, mode, token));
                     var verdict = gateway.Verdict();
                     var end = exit.End;
+                    // wxc-exec refuses a request with a structured error line on stderr and its code's exit code; it
+                    // shares stderr with the workload, so only the last such line that agrees with the exit code counts.
+                    var refusal = end == RunEnd.Failed && backend.ExecutorReportsOnStderr
+                        ? Yawble.Core.Sandboxing.SandboxDiagnostics.ExecutorRefusal((errors ?? output).Snapshot(), exit.ExitCode)
+                        : null;
+                    // A code refused before launch means the agent never started: the run did not start, as on the
+                    // in-process route. backend_error can come from an accepted run, so that run stays failed.
+                    if (refusal is not null && refusal.Code.RefusedBeforeLaunch()) end = RunEnd.StartFailed;
                     // grok -p exits 0 on a revoked credential: the gateway's log decides, not the exit code.
-                    if (end is RunEnd.Completed or RunEnd.Failed && verdict.CredentialRejected) end = RunEnd.Credential;
-                    var outcome = Finish(runKey, end, ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason), exit, guardrails)
-                        with { RateLimitedUntil = end == RunEnd.Failed ? verdict.RateLimitedUntil : null };
+                    if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && verdict.CredentialRejected) end = RunEnd.Credential;
+                    var reason = refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason);
+                    var outcome = Finish(runKey, end, reason, exit, guardrails, refusal)
+                        with { RateLimitedUntil = end == RunEnd.Failed && refusal is null ? verdict.RateLimitedUntil : null };
                     return probeContext is null ? outcome : outcome with
                     {
                         ProbeOutput = new LaunchProbeOutput(runNumber, mode, credentialReady,
@@ -1077,10 +1093,11 @@ public sealed class SandboxLauncher(
         }
     }
 
-    private LaunchOutcome Finish(string runKey, RunEnd end, string? reason, SupervisedExit? exit, IReadOnlyList<GuardrailEvent> guardrails)
+    private LaunchOutcome Finish(string runKey, RunEnd end, string? reason, SupervisedExit? exit, IReadOnlyList<GuardrailEvent> guardrails,
+        Yawble.Core.Sandboxing.SandboxRefusal? refusal = null)
     {
         records.Ended(runKey, end, exit, reason, guardrails);
-        return new LaunchOutcome(runKey, end, reason, exit, guardrails);
+        return new LaunchOutcome(runKey, end, reason, exit, guardrails) { Refusal = refusal };
     }
 
     private static string? ReasonFor(RunEnd end, SupervisedExit exit, ComputeLimits limits, string? credentialReason = null)

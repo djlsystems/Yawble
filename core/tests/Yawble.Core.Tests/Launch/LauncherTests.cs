@@ -424,6 +424,64 @@ public class LauncherTests
         Assert.True(kit.Gateways.Started.Single(g => g.Run.Member == "dev1").Disposed);
     }
 
+    private const string PsecRefusal =
+        """{"error":{"code":"backend_unavailable","message":"ProcessContainer requires native PSEC support on this host"}}""";
+
+    /// <summary>wxc-exec (sandbox 1.1.0) refuses a host with a structured error line on stderr and exit code -1.</summary>
+    [Fact]
+    public async Task TheExecutorsStructuredRefusalIsAStartFailureWithItsCode()
+    {
+        await using var kit = await LaunchKit.StartAsync();
+        kit.Backend.ExecutorReportsOnStderr = true;
+        kit.Backend.Stdout = "some prose\n" + PsecRefusal + "\n";
+        kit.Backend.Script = async (_, p) => { await Task.Delay(200); p.Exit(-1); };
+        await kit.Bus.PersonTellAsync("alpha", "dev1", "anything", ct: Ct);
+        var outcome = await kit.OutcomeAsync("dev1");
+        Assert.Equal(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.Equal("the sandbox refused the run (backend_unavailable): ProcessContainer requires native PSEC support on this host",
+            Payload.Field(outcome, "reason"));
+    }
+
+    [Fact]
+    public async Task TheLaunchOutcomeCarriesTheRefusalCodeFromEitherRoute()
+    {
+        await using var kit = await LaunchKit.StartAsync();
+        kit.Backend.ExecutorReportsOnStderr = true;
+        kit.Backend.Stdout = PsecRefusal + "\n";
+        kit.Backend.Script = async (_, p) => { await Task.Delay(200); p.Exit(-1); };
+        var executor = await kit.Launcher.RunAsync(new LaunchRequest("alpha", "dev1", RunKind.Headless, "hi", null), Ct);
+        Assert.Equal(RunEnd.StartFailed, executor.End);
+        Assert.Equal(Yawble.Core.Sandboxing.SandboxRefusalCode.BackendUnavailable, executor.Refusal?.Code);
+        Assert.Equal("backend_unavailable", executor.Details()["sandboxRefusal"]);
+
+        kit.Backend.Refuse = new SandboxStartException(4, "the sandbox refused the request (status 4, backend_unavailable): no bwrap",
+            Yawble.Core.Sandboxing.SandboxRefusal.FromStatus(4, "no bwrap"));
+        var library = await kit.Launcher.RunAsync(new LaunchRequest("alpha", "dev1", RunKind.Headless, "hi", null), Ct);
+        Assert.Equal(RunEnd.StartFailed, library.End);
+        Assert.Equal(Yawble.Core.Sandboxing.SandboxRefusalCode.BackendUnavailable, library.Refusal?.Code);
+
+        kit.Backend.Refuse = new SandboxStartException(4, "wxc-exec.exe is missing at C:\\x");
+        var own = await kit.Launcher.RunAsync(new LaunchRequest("alpha", "dev1", RunKind.Headless, "hi", null), Ct);
+        Assert.Equal(RunEnd.StartFailed, own.End);
+        Assert.Null(own.Refusal);
+        Assert.Null(own.Details()["sandboxRefusal"]);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]   // backend_unavailable exits -1, so a line before exit code 1 is the workload's
+    [InlineData(false, -1)] // the in-process library refuses with a status, never on stderr
+    public async Task AnErrorLineTheExecutorDidNotSendLeavesTheRunFailed(bool executor, int exitCode)
+    {
+        await using var kit = await LaunchKit.StartAsync();
+        kit.Backend.ExecutorReportsOnStderr = executor;
+        kit.Backend.Stdout = PsecRefusal + "\n";
+        kit.Backend.Script = async (_, p) => { await Task.Delay(200); p.Exit(exitCode); };
+        await kit.Bus.PersonTellAsync("alpha", "dev1", "anything", ct: Ct);
+        var outcome = await kit.OutcomeAsync("dev1");
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.Equal($"the agent CLI exited with code {exitCode}", Payload.Field(outcome, "reason"));
+    }
+
     [Fact]
     public async Task ACoreStopKillsTheSandboxAndLeavesTheRunToBeReportedInterrupted()
     {

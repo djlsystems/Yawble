@@ -47,7 +47,7 @@ for (let i = 0; i < argv.length; i++) {
 }
 const supported = ['linux-x64', 'linux-arm64', 'win-x64', 'win-arm64', 'osx-arm64'];
 if (!supported.includes(rid)) {
-  throw new Error(`${rid} is not packaged: ${rid === 'osx-x64' ? 'Microsoft.Mxc.Sdk 1.0.1 ships no osx-x64 native library' : `use one of ${supported.join(', ')}`}`);
+  throw new Error(`${rid} is not packaged: ${rid === 'osx-x64' ? 'Microsoft.Mxc.Sdk ships no osx-x64 native library (checked in 1.1.0)' : `use one of ${supported.join(', ')}`}`);
 }
 if (rid.split('-')[0] !== hostRid.split('-')[0]) throw new Error(`build ${rid} on its own OS (this is ${hostRid})`);
 const os = rid.split('-')[0];
