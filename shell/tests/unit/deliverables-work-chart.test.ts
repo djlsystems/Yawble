@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The work chart on the Deliverables page against a FAKE core (stats.workSeries as card 944 gives it): asked with the
+// The work chart on the Deliverables page against a FAKE core (stats.workSeries as the core gives it): asked with the
 // list's exact filter, the range, the bucket and this computer's zone; asked again when a filter changes (no reload);
 // the bucket the range gets by default and the one remembered for the page; a core without the method shows no chart
 // and no error. Fakes only.
@@ -9,6 +9,8 @@ import type { DeliverableCounts, DeliverableRow, DeliverablesListAnswer, TeamSum
 import type { WorkBucket } from '../../src/shared/workSeries';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import { rememberBucket } from '../../src/renderer/src/charts/workChart';
+import { applyCloudAllows, cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 
 const NOW = Date.parse('2026-11-19T10:00:00Z');
 const counts: DeliverableCounts = { all: 1, open: 1, needsYou: 0, done: 0, closed: 0, running: 0, waiting: 0, idle: 1, stopped: 0, completed: 0, expired: 0, completedToday: 0 };
@@ -55,7 +57,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); cloudAllows.value = null; applyRemoteAccess('full'); });
 
 describe('the work chart on the Deliverables page', () => {
   it('asks stats.workSeries with the list\'s filter, the range, the default bucket and this computer\'s zone, and draws it', async () => {
@@ -156,5 +158,38 @@ describe('the work chart on the Deliverables page', () => {
     await (w.vm as unknown as { $: { setupState: { load: () => Promise<void> } } }).$.setupState.load();
     await flushPromises();
     expect(countOf(f, 'stats.workSeries')).toBe(1);
+  });
+
+  it('in a remote view (a Visitor too) only while Work statistics is on: off, it is not asked and the page says where to turn it on', async () => {
+    applyRemoteAccess('read');
+    const f = fake();
+    (f.api as unknown as { remote: boolean }).remote = true;
+    const w = await page(f);
+    expect(countOf(f, 'stats.workSeries')).toBe(0);
+    expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(false);
+    expect(w.get('[data-test=only-on-computer][data-group=workStats]').text()).toBe(onlyOnComputerText('workStats'));
+    expect(w.findAll('[data-test=deliverables-row]')).toHaveLength(1);
+
+    // Turned on at the computer: the next overview says so (a Visitor's shows the on read groups), and the chart is asked at once.
+    applyCloudAllows({ cloudAllows: { hostPrograms: false, workStats: true } });
+    await flushPromises();
+    expect(countOf(f, 'stats.workSeries')).toBe(1);
+    expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
+    expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
+
+    // And off again: the chart goes, the line comes back.
+    applyCloudAllows({ cloudAllows: { workStats: false } });
+    await flushPromises();
+    expect(countOf(f, 'stats.workSeries')).toBe(1);
+    expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(false);
+    expect(w.find('[data-test=only-on-computer][data-group=workStats]').exists()).toBe(true);
+  });
+
+  it('the desktop window draws it whatever the Cloud Link groups say', async () => {
+    applyCloudAllows({ cloudAllows: { workStats: false } });
+    const f = fake();
+    const w = await page(f);
+    expect(countOf(f, 'stats.workSeries')).toBe(1);
+    expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
   });
 });
