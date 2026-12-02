@@ -31,7 +31,7 @@ public sealed class NodeProgram : INodeProgram
     public static string TooOldMessage(Version found) =>
         $"Scripts need Node.js {Minimum.Major} or later; this computer has {found}. Get a newer one from {DownloadUrl}";
 
-    private readonly ConcurrentDictionary<string, (DateTime Stamp, Version? Version)> _versions = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, (DateTime Stamp, Version? Version)> Versions = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<string, bool> _exists;
     private readonly Func<string, Version?> _version;
 
@@ -49,9 +49,10 @@ public sealed class NodeProgram : INodeProgram
     }
 
     /// <summary>
-    /// Where a run's node is looked for: the run's host tool folders, then on Linux and macOS the system folders at the end
-    /// of every run's PATH (<see cref="HostTools.LinuxRunPath"/>, <see cref="HostTools.MacRunPath"/>: a nodejs.org Node.js
-    /// in /usr/local/bin).
+    /// Where a run's node is looked for: the run's host tool folders (on Linux a per-user Node.js's real bin folder when no
+    /// system one is 22 or later, <see cref="HostTools.DetectLinuxTools"/>), then on Linux and macOS the system folders at
+    /// the end of every run's PATH (<see cref="HostTools.LinuxRunPath"/>, <see cref="HostTools.MacRunPath"/>: a nodejs.org
+    /// Node.js in /usr/local/bin).
     /// </summary>
     public static IReadOnlyList<string> SearchFolders(TargetOs os, IReadOnlyList<string> toolFolders) => os switch
     {
@@ -71,13 +72,18 @@ public sealed class NodeProgram : INodeProgram
         return null;
     }
 
-    /// <summary>The version a node program reports, remembered until the file changes.</summary>
-    private Version? VersionOf(string path)
+    /// <summary>
+    /// The version a node program reports (<c>node --version</c>), remembered until the file changes; null when it is
+    /// not there or answers nothing a version (Linux's host tool detection, <see cref="HostTools.DetectLinuxTools"/>, asks it too).
+    /// </summary>
+    public static Version? VersionOf(string path)
     {
-        var stamp = File.GetLastWriteTimeUtc(path);
-        if (_versions.TryGetValue(path, out var known) && known.Stamp == stamp) return known.Version;
+        DateTime stamp;
+        try { stamp = File.GetLastWriteTimeUtc(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+        if (Versions.TryGetValue(path, out var known) && known.Stamp == stamp) return known.Version;
         var version = Ask(path);
-        _versions[path] = (stamp, version);
+        Versions[path] = (stamp, version);
         return version;
     }
 

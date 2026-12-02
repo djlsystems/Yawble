@@ -211,6 +211,19 @@ The script `scripts/release-watcher` (import it on the Scripts page, enable it o
 trigger of 5 minutes asks GitHub's API for the releases (allow `api.github.com` for the team), and when the newest one
 has none of the platform's files it runs the host task named in its `task` setting, with `platform` set to `mac` or
 `linux`. It tries a release at most `maxAttempts` times (3); three failed runs in a row put a question in Needs you.
+The watcher itself is a script, so it runs on Node.js 22 or later inside the team's sandbox (see
+[Scripts](features.md#scripts) for where the app looks for it):
+- Linux: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` is used first and needs no grant. Without one of 22
+  or later, the app looks on its own PATH, then in `~/.local/bin`, `~/.local/node/bin`, nvm's
+  `~/.nvm/versions/node/*/bin`, Volta's `~/.volta/tools/image/node/*/bin` and fnm's `node-versions/*/installation/bin`
+  (`$FNM_DIR`, `~/.local/share/fnm`), newest version first, following links. The run gets that Node.js's real `bin`
+  folder on its PATH and only its own install folder read-only (`~/.local/node`, `~/.nvm/versions/node/v22.11.0`),
+  never the home folder, `~/.local` or `~/.nvm`. A Node.js unpacked straight into `~/.local` is granted as the single
+  file `~/.local/bin/node` and `~/.local/lib/node_modules`.
+- macOS: the app's PATH, `/etc/paths`, `/etc/paths.d` and `/opt/homebrew/bin`, `/usr/local/bin`. A Homebrew Node.js gets
+  its keg and the kegs of the libraries it loads read-only; a nodejs.org one the single file `/usr/local/bin/node` and
+  `/usr/local/lib/node_modules`.
+The host task (`release-platform.mjs`) runs outside the sandbox with the `node` named in its Program field.
 A try by hand: `node scripts/release-platform.mjs --platform linux --dry-run` says what it would do and changes nothing.
 `--check-setup` checks the computer itself, with no release needed and nothing built or uploaded: gh signed in, git,
 Node.js 22, npm and .NET found on the PATH a host task gets, and on macOS that notarytool signs in with notary.json and
