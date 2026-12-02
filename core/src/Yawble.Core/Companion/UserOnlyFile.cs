@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Yawble.Core.Ops;
 
 namespace Yawble.Core.Companion;
 
@@ -118,9 +119,7 @@ public static class UserOnlyFile
         if (OperatingSystem.IsWindows()) return false;
         try
         {
-            var info = new FileInfo(path);
-            if (info.LinkTarget is not null) return false;
-            if (!info.Exists && !Directory.Exists(path)) return false;
+            if (LeftAsIs(path)) return false;
             var mode = File.GetUnixFileMode(path);
             if ((mode & GroupOrOther) == 0) return false;
             File.SetUnixFileMode(path, mode & ~GroupOrOther);
@@ -131,6 +130,13 @@ public static class UserOnlyFile
             return false; // not this user's (EPERM), or gone meanwhile
         }
     }
+
+    /// <summary>
+    /// Whether <see cref="Tighten"/> leaves <paramref name="path"/> as it is before reading its mode: nothing is there, or it is a
+    /// link (<see cref="PathLinks.IsLink(string)"/>: one whose kind cannot be read counts as a link, a cloud or deduplicated
+    /// file does not).
+    /// </summary>
+    internal static bool LeftAsIs(string path) => PathLinks.IsLink(path) || (!File.Exists(path) && !Directory.Exists(path));
 
     /// <summary>Creates <paramref name="dir"/> (and missing parents) 0700 on POSIX; an existing one is left as it is. Windows: an ordinary folder.</summary>
     public static void CreatePrivateDirectory(string dir)

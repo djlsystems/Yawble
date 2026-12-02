@@ -9,6 +9,8 @@
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <!-- PathLinks (linked below, for UserOnlyFile.Tighten) reads a reparse tag with FindFirstFileW into a fixed-size struct. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <!-- The core's own protocol, discovery and user-only file code, compiled in (BCL only): one definition, both ends. -->
@@ -16,6 +18,7 @@
     <Compile Include="../../src/Yawble.Core/Companion/CompanionProtocol.cs" Link="Linked/CompanionProtocol.cs" />
     <Compile Include="../../src/Yawble.Core/Companion/ControlDiscovery.cs" Link="Linked/ControlDiscovery.cs" />
     <Compile Include="../../src/Yawble.Core/Companion/UserOnlyFile.cs" Link="Linked/UserOnlyFile.cs" />
+    <Compile Include="../../src/Yawble.Core/Ops/PathLinks.cs" Link="Linked/PathLinks.cs" />
   </ItemGroup>
   <!-- The same build version as the core (yawble version): core/BuildVersion.targets. -->
   <Import Project="../../BuildVersion.targets" />
