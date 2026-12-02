@@ -1013,7 +1013,7 @@ public sealed class SandboxLauncher(
                 }
                 catch (SandboxStartException ex)
                 {
-                    return Finish(runKey, RunEnd.StartFailed, ex.Message, null, guardrails, ex.Refusal);
+                    return Finish(runKey, RunEnd.StartFailed, ExplainRefusal(ex.Refusal) ?? ex.Message, null, guardrails, ex.Refusal);
                 }
 
                 using (process)
@@ -1072,7 +1072,7 @@ public sealed class SandboxLauncher(
                     if (refusal is not null && refusal.Code.RefusedBeforeLaunch()) end = RunEnd.StartFailed;
                     // grok -p exits 0 on a revoked credential: the gateway's log decides, not the exit code.
                     if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && verdict.CredentialRejected) end = RunEnd.Credential;
-                    var reason = refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason);
+                    var reason = ExplainRefusal(refusal) ?? refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason);
                     var outcome = Finish(runKey, end, reason, exit, guardrails, refusal)
                         with { RateLimitedUntil = end == RunEnd.Failed && refusal is null ? verdict.RateLimitedUntil : null };
                     return probeContext is null ? outcome : outcome with
@@ -1101,6 +1101,17 @@ public sealed class SandboxLauncher(
             return null; // a transcript is a record, not a reason to refuse the run
         }
     }
+
+    /// <summary>
+    /// Windows: the plain message for a sandbox refusal that says this host cannot run it
+    /// (<see cref="WindowsBuildCheck.ExplainRefusal(SandboxRefusal?, WindowsBuild?, IReadOnlyList{WindowsReleaseLine}?)"/>),
+    /// with this PC's build read now (<see cref="LaunchHost.WindowsBuildNow"/>, null when it cannot be read). Null for any
+    /// other code, no refusal (the app's own problem), another OS, or a host without the build check: today's reason stays.
+    /// </summary>
+    private string? ExplainRefusal(SandboxRefusal? refusal) =>
+        host.Os == TargetOs.Windows && host.WindowsBuildNow is { } buildNow && WindowsBuildCheck.IsHostRefusal(refusal)
+            ? WindowsBuildCheck.ExplainRefusal(refusal, buildNow())
+            : null;
 
     private LaunchOutcome Finish(string runKey, RunEnd end, string? reason, SupervisedExit? exit, IReadOnlyList<GuardrailEvent> guardrails,
         Yawble.Core.Sandboxing.SandboxRefusal? refusal = null)

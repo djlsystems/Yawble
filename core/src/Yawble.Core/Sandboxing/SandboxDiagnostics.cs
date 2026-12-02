@@ -62,7 +62,8 @@ public static class SandboxDiagnostics
         var warnings = new List<string>();
         foreach (var raw in (text ?? "").Split('\n'))
         {
-            var line = StripTerminalCodes(raw).Trim();
+            // A byte-order mark (the start of a UTF-8 stream decoded as is) is not whitespace to Trim.
+            var line = StripTerminalCodes(raw).Trim().TrimStart('\uFEFF').Trim();
             if (line.Length < 2 || line[0] != '{' || line[^1] != '}') continue;
             if (TryError(line) is { } error) errors.Add(error);
             else if (TryWarning(line) is { } warning) warnings.Add(warning);

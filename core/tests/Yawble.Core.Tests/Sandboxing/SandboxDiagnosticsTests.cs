@@ -101,6 +101,26 @@ public class SandboxDiagnosticsTests
         Assert.Empty(lines.Warnings);
     }
 
+    [Theory]
+    [InlineData("\uFEFF")]            // a byte-order mark at the start of the stream
+    [InlineData("  \uFEFF ")]         // after whitespace
+    [InlineData("\u001b[0m\uFEFF")]   // after a terminal reset
+    public void AByteOrderMarkBeforeTheLineIsSkipped(string before)
+    {
+        var error = Assert.Single(SandboxDiagnostics.Parse(before + Unavailable + "\n").Errors);
+        Assert.Equal(SandboxRefusalCode.BackendUnavailable, error.Code);
+        Assert.Equal(SandboxRefusalCode.BackendUnavailable, SandboxDiagnostics.ExecutorRefusal(before + Unavailable, -1)?.Code);
+    }
+
+    [Fact]
+    public void AWarningLineBeforeTheErrorLineLeavesItTheExecutors()
+    {
+        var output = "WARNING: proxy support on Windows is best-effort\n[INFO] starting\n" + Unavailable + "\n";
+        Assert.Equal(SandboxRefusalCode.BackendUnavailable, SandboxDiagnostics.ExecutorRefusal(output, -1)?.Code);
+        // On the same line as the prose, it is prose.
+        Assert.Null(SandboxDiagnostics.ExecutorRefusal("WARNING: " + Unavailable, -1));
+    }
+
     [Fact]
     public void AnUnknownCodeKeepsItsWireString()
     {
