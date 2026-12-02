@@ -90,6 +90,7 @@ public class AuditClassificationTests
         "integrations.apiSave",
         "integrations.approve",
         "integrations.emailEnable",
+        "integrations.emailPolicySet",
         "integrations.emailRemove",
         "integrations.emailSave",
         "integrations.connectionRemove",
