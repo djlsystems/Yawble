@@ -17,8 +17,11 @@ public sealed record CliRule(string Pattern, string Decision, string Layer, long
 /// <param name="LoginArgs">The arguments of the CLI's own sign-in, run in a terminal window the person opens (never by an agent); null: none known.</param>
 /// <param name="HelpFlag">How the CLI prints its help (never one that opens a browser: git --help does, on Windows).</param>
 /// <param name="ArgsFloor">A floor a pattern cannot say: given the arguments, what in them is never run (shown as the rule), or null. It wins over every rule, as <paramref name="Floors"/> do.</param>
+/// <param name="DashDashEndsOptions">Whether a lone "--" among the leading options ends them for the floors (what follows are paths, never the command).
+/// True only for a CLI that itself refuses a "--" before its command (git); see <see cref="CliRules.FloorLines"/>.</param>
 public sealed record CliEntry(string Name, string Label, string Description, string[] StatusArgs, string[] Floors, (string Pattern, string Decision)[] Preset,
-    IReadOnlyDictionary<string, string>? Env = null, string HelpFlag = "--help", string[]? LoginArgs = null, Func<IReadOnlyList<string>, string?>? ArgsFloor = null);
+    IReadOnlyDictionary<string, string>? Env = null, string HelpFlag = "--help", string[]? LoginArgs = null, Func<IReadOnlyList<string>, string?>? ArgsFloor = null,
+    bool DashDashEndsOptions = false);
 
 /// <summary>
 /// The rules of a call: floors first (deny, never loosened), then the team's
@@ -35,8 +38,9 @@ public static class CliRules
         if (CredentialFloor.Check(args) is { } word) return (Decisions.Deny, new CliRule(CredentialFloor.Reason(word), Decisions.Deny, "floor"));
         if (entry is not null)
         {
+            var lines = FloorLines(args, entry.DashDashEndsOptions).ToList();
             foreach (var floor in entry.Floors)
-                if (Matches(floor, line)) return (Decisions.Deny, new CliRule(floor, Decisions.Deny, "floor"));
+                if (lines.Any(l => Matches(floor, l))) return (Decisions.Deny, new CliRule(floor, Decisions.Deny, "floor"));
             if (entry.ArgsFloor?.Invoke(args) is { } never) return (Decisions.Deny, new CliRule(never, Decisions.Deny, "floor"));
         }
         foreach (var layer in new[] { team, global, (IReadOnlyList<CliRule>)(entry?.Preset.Select(p => new CliRule(p.Pattern, p.Decision, "preset")).ToList() ?? []) })
@@ -67,6 +71,31 @@ public static class CliRules
     }
 
     public static string Join(IReadOnlyList<string> args) => string.Join(' ', args.Select(a => a.Trim()).Where(a => a.Length > 0));
+
+    /// <summary>
+    /// The lines a floor is matched against: the whole line, and the line without each run of leading options, so a global
+    /// option before the command ("az --only-show-errors containerapp show", "az -o json deployment group show") cannot slip
+    /// past an anchored floor. An option may or may not take a value ("--output json", "--debug"): both readings are tried, so
+    /// a floor errs on the safe side. It stops at a second word that is not an option (an option takes one value at most).
+    /// A lone "--" depends on the CLI (<paramref name="dashDashEndsOptions"/>). git refuses a "--" before its command
+    /// ("unknown option", exit 129), so for git a "--" only comes after the command and what follows are paths: reading
+    /// stops there ("git --no-pager log -- config" is a log, not git config). Every other CLI (az, gh, the default) reads the
+    /// "--" as one more leading option and skips it: az's argparse runs "az -- containerapp show", which must meet the floors.
+    /// </summary>
+    public static IEnumerable<string> FloorLines(IReadOnlyList<string> args, bool dashDashEndsOptions = false)
+    {
+        var words = args.Select(a => (a ?? "").Trim()).Where(a => a.Length > 0).ToList();
+        yield return string.Join(' ', words);
+        for (var i = 0; i < words.Count; i++)
+        {
+            if (dashDashEndsOptions && words[i] == "--") yield break;
+            // a leading option, or the one word right after one (which may be its value)
+            var option = words[i].StartsWith('-');
+            var value = !option && i > 0 && words[i - 1].StartsWith('-') && !words[i - 1].Contains('=');
+            if (!option && !value) yield break;
+            yield return string.Join(' ', words.Skip(i + 1));
+        }
+    }
 
     /// <summary>
     /// Whether a pattern matches a line. A trailing " *" means "these words, alone or followed by more": "pr lock *" matches "pr lock" and
@@ -224,15 +253,49 @@ public static class CliCatalog
                 ("bisect*", Decisions.Deny), ("init*", Decisions.Deny), ("clone*", Decisions.Deny), ("archive*", Decisions.Deny),
             ],
             Env: new Dictionary<string, string> { ["GIT_TERMINAL_PROMPT"] = "0", ["GIT_PAGER"] = "cat", ["PAGER"] = "cat", ["GCM_INTERACTIVE"] = "never" },
-            HelpFlag: "-h", ArgsFloor: GitFloor.Check),
-        new("az", "Azure CLI", "Azure resources with your own Azure sign-in: list and show, deployments and logs.",
+            HelpFlag: "-h", ArgsFloor: GitFloor.Check, DashDashEndsOptions: true),
+        // az prints secrets in the clear from many reads (app settings, container env, deployment outputs), so only reads
+        // that carry none run by themselves; every other list and show asks, and the reads that print values are floors.
+        // CliRunner.RedactValues also blanks those values in any JSON az prints.
+        new("az", "Azure CLI", "Azure resources with your own Azure sign-in: resource groups, resources, registries, the account and logs; other reads ask.",
             ["account", "show", "--output", "json"],
-            Floors: ["account get-access-token*", "*keys list*", "*list-keys*", "*keyvault secret show*", "*keyvault secret download*", "*credential*",
-                     "*show-connection-string*", "*list-publishing-*", "login*", "logout*", "account clear*", "*secret list*"],
+            Floors:
+            [
+                "account get-access-token*", "*keys list*", "*list-keys*", "*keyvault secret show*", "*keyvault secret download*", "*credential*",
+                "*show-connection-string*", "*list-publishing-*", "login*", "logout*", "account clear*", "*secret list*",
+                // app settings of a web or function app, under config or not, in any form: their values are secrets
+                "*appsettings*",
+                // a web or function app's config shows and lists (webapp config show, functionapp config ... list): settings and connection strings
+                "* config *show*",
+                "* config *list*",
+                // connection strings, whatever command prints them
+                "*connection-string*",
+                // a container app as a whole: show and list both print its template, environment variable values included
+                "containerapp show*",
+                "containerapp list*",
+                // a deployment's show and list print properties.outputs, at every scope (group, sub, mg, tenant, and the older deployment show)
+                "deployment * show*",
+                "deployment * list*",
+                "deployment show*",
+                "deployment list*",
+                // environment lists (containerapp env list and the like)
+                "*env list*",
+                // any command about secrets (keyvault secret, containerapp secret, ...)
+                "*secret*",
+                // --debug prints the HTTP response bodies to stderr as "DEBUG: ..." lines, which are not JSON, so the value
+                // redaction never sees them: anywhere in the line, whatever the command
+                "*--debug*",
+            ],
             Preset:
             [
-                ("* list*", Decisions.Allow), ("* show*", Decisions.Allow), ("account show*", Decisions.Allow), ("version*", Decisions.Allow),
-                ("* logs*", Decisions.Allow), ("* delete*", Decisions.Deny),
+                // reads that print no setting values: these run
+                ("group list*", Decisions.Allow), ("group show*", Decisions.Allow), ("resource list*", Decisions.Allow),
+                ("acr list*", Decisions.Allow), ("acr repository list*", Decisions.Allow),
+                ("account show*", Decisions.Allow), ("account list*", Decisions.Allow), ("version*", Decisions.Allow),
+                ("* logs*", Decisions.Allow), ("* logs show*", Decisions.Allow),
+                // every other read may print a value: it asks (a named read above is more specific, so it wins)
+                ("* list*", Decisions.Ask), ("* show*", Decisions.Ask),
+                ("* delete*", Decisions.Deny),
                 // the built-in tools on an Azure DevOps repository (az repos): reading the team branch's PRs runs, opening one asks
                 ("pr_status*", Decisions.Allow), ("pr_open*", Decisions.Ask),
             ],

@@ -3,6 +3,8 @@ using Yawble.Core.Bus;
 
 namespace Yawble.Core.Ui;
 
+// Compiled into Debug and test builds only: a Release core has no TestRunners/ folder (Yawble.Core.csproj).
+
 /// <summary>
 /// The credential service's stand-in for unit tests (the app runs Ui/ModelCredentials.cs). It keeps no credential at all: a "set" checks the
 /// shape of the input and records only that one is present and when. Nothing it holds can leak, so the screens
@@ -168,8 +170,8 @@ public sealed class FakeHostTerminals(TerminalHub hub, TimeSpan? step = null) : 
 }
 
 /// <summary>
-/// Open interactive CLI's stand-in when the launcher is off (the UI tests' fake-pty core, or a machine with no sandbox
-/// backend): a line-echo "TUI" on the member's channel. It launches no CLI and no sandbox. With the bus it still
+/// Open interactive CLI's stand-in when the launcher is off in a Debug core (the UI tests' fake-pty core, or a machine
+/// with no sandbox backend; a Release core refuses instead, Ui/UnavailableInteractiveSessions.cs): a line-echo "TUI" on the member's channel. It launches no CLI and no sandbox. With the bus it still
 /// takes a global run slot like the real one: it waits in the one FIFO queue, holds the slot
 /// while open, and gives it back on Stop or when the window's session is stopped. Without a bus it takes none.
 /// </summary>

@@ -4,6 +4,7 @@ import type { AgentCard, GitProvider, IntegrationInfo, RepoProviderInfo, RepoPul
 import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, TEAMS_SET_REPO_PULL_REQUESTS, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/api';
 import { TEAM_LOCALHOST, TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/api';
 import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/api';
+import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW, type MakeMainResult } from '../../../shared/api';
 import HireListEditor from './HireListEditor.vue';
 import { useAgentModels } from '../agentModels';
 import { useAgentOptions } from '../agentOptions';
@@ -197,6 +198,21 @@ const addRepo = () => {
   });
 };
 const removeRepo = (name: string) => act('teams.removeRepo', { name }, () => { repoNote.value = `Removed ${name}; its folder on this computer is kept.`; void loadRepos(); });
+// Make main: an added writable repository becomes the main one. Asked first, with what it changes (teams.makeMainPreview).
+const makingMain = ref<{ name: string; lines: string[] } | null>(null);
+const askMakeMain = (name: string) => work.run('act', async () => {
+  error.value = null;
+  repoNote.value = null;
+  try { makingMain.value = { name, lines: (await api.call(TEAMS_MAKE_MAIN_PREVIEW, { teamId: props.team.id, name })).lines }; }
+  catch (e) { makingMain.value = null; error.value = errorText(e); }
+}, TEAMS_MAKE_MAIN_PREVIEW);
+const makeMain = (name: string) => act(TEAMS_MAKE_MAIN, { name }, (r: MakeMainResult) => {
+  makingMain.value = null;
+  repoNote.value = `${r.main} is the main repository now. ` + (r.oldRemoved
+    ? 'The empty repository the app made is removed.'
+    : `The old main repository is the added repository ${r.oldName}.`) + ' Members work in it from their next run.';
+  void loadRepos();
+});
 
 // ---- standing approvals ("Always approve for this team" on a question)
 interface Approval { id: number; text: string; createdAt: string; createdBy: string | null }
@@ -408,7 +424,16 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
             @save="saveProvider(r.name, $event)" />
           <RepoPullRequestsField v-if="r.writable" :info="r" :base-branch="r.baseBranch" :test-id="`repo-${r.name}`" :busy="busy"
             @save="savePullRequests(r.name, $event)" />
+          <div v-if="makingMain?.name === r.name" class="make-main" :data-test="`repo-make-main-preview-${r.name}`">
+            <p class="small">Make {{ r.name }} the team's main repository?</p>
+            <ul class="small"><li v-for="(l, i) in makingMain.lines" :key="i">{{ l }}</li></ul>
+            <div class="buttons">
+              <button class="primary" :data-test="`repo-make-main-confirm-${r.name}`" :disabled="busy" @click="makeMain(r.name)"><BusyLabel :busy="doing(TEAMS_MAKE_MAIN)" text="Switching…">Make main</BusyLabel></button>
+              <button :data-test="`repo-make-main-cancel-${r.name}`" :disabled="busy" @click="makingMain = null">Cancel</button>
+            </div>
+          </div>
         </div>
+        <button v-if="r.writable" class="link" :data-test="`repo-make-main-${r.name}`" :disabled="busy" @click="askMakeMain(r.name)"><BusyLabel :busy="doing(TEAMS_MAKE_MAIN_PREVIEW)" text="Reading…">Make main</BusyLabel></button>
         <button class="link" :data-test="`repo-remove-${r.name}`" :disabled="busy" @click="removeRepo(r.name)"><BusyLabel :busy="doing('teams.removeRepo')" text="Removing…">Remove</BusyLabel></button>
       </div>
       <div class="block">

@@ -18,6 +18,7 @@
 // itself never disables it.
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -119,6 +120,8 @@ try {
   if (existsSync(path.join(info.resourcesPath, 'toolchain'))) throw new Error('the installed app still ships a toolchain folder; agent CLIs are the person\'s own');
   const off = /the sandbox launcher is off: [^\n]*/.exec(coreLog);
   if (off) throw new Error(`the installed core cannot launch agents: ${off[0]}`);
+  // The installed core is a Release build: it has no test runners, so the test switches are ignored and said to be.
+  console.log(`installed core ignores the test switches: ${await installedCoreIgnoresTestSwitches(info.resourcesPath)}`);
   if (shot) {
     await new Promise((r) => setTimeout(r, 1_000));
     await window.screenshot({ path: shot, timeout: 10_000 }).catch((e) => console.log(`screenshot skipped: ${e.message}`));
@@ -140,3 +143,46 @@ try {
 }
 console.log(ok ? 'installed app: OK' : 'installed app: FAILED');
 process.exit(ok ? 0 : 1);
+
+/**
+ * Starts the installed core by itself (resources/core, its install folder resources/ as the app gives it) on a data folder of this run, with YAWBLE_RUNNER=fake-complete and
+ * YAWBLE_FAKE_RUN_TICKS=0, and checks it says it ignores both and that its launcher (the real runner) is on. Then it
+ * closes the core's input, which stops it. Returns the line it said.
+ */
+async function installedCoreIgnoresTestSwitches(resources) {
+  const core = path.join(resources, 'core', process.platform === 'win32' ? 'yawble-core.exe' : 'yawble-core');
+  if (!existsSync(core)) throw new Error(`the installed app has no core at ${core}`);
+  const data = path.join(appRoot, 'switches', 'data');
+  const id = randomBytes(4).toString('hex');
+  const address = process.platform === 'win32' ? `\\\\.\\pipe\\yawble-smoke-${id}` : path.join(appRoot, `yawble-smoke-${id}.sock`);
+  const coreEnv = { ...env, YAWBLE_DATA_DIR: data, YAWBLE_IPC_TOKEN: randomBytes(24).toString('hex'), YAWBLE_RUNNER: 'fake-complete', YAWBLE_FAKE_RUN_TICKS: '0', YAWBLE_CREDENTIAL_STORE: 'file' };
+  const expected = ['YAWBLE_RUNNER=fake-complete is ignored: this build has no test runners', 'YAWBLE_FAKE_RUN_TICKS=0 is ignored: this build has no test runners'];
+  const started = spawn(core, ['--ipc', address, '--data-dir', data, '--install-dir', resources], { env: coreEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+  let said = '';
+  let out = '';
+  try {
+    // The core prints YAWBLE-READY on its output once every service is made: by then it has said what it ignores and
+    // whether its launcher is on.
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`the installed core was not ready within 60 s:\n${said}`)), 60_000);
+      started.stderr.on('data', (d) => { said += d.toString(); });
+      started.stdout.on('data', (d) => {
+        out += d.toString();
+        if (out.includes('YAWBLE-READY')) { clearTimeout(timer); resolve(); }
+      });
+      started.once('error', (e) => { clearTimeout(timer); reject(e); });
+      started.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the installed core ended (exit ${code}) before it was ready:\n${said}`)); });
+    });
+    await new Promise((r) => setTimeout(r, 500)); // the last error-stream lines before READY
+    const missing = expected.filter((line) => !said.split(/\r?\n/).includes(line));
+    if (missing.length > 0) throw new Error(`the installed core did not say: ${missing.join(' / ')}\n${said}`);
+    const launcherOff = /the sandbox launcher is off: [^\n]*/.exec(said);
+    if (launcherOff) throw new Error(`the installed core given YAWBLE_RUNNER=fake-complete has no real runner: ${launcherOff[0]}`);
+    return expected.join(' / ');
+  } finally {
+    const ended = new Promise((resolve) => { if (started.exitCode !== null) resolve(); else started.once('exit', resolve); });
+    started.stdin.end();
+    await Promise.race([ended, new Promise((r) => setTimeout(r, 15_000))]);
+    if (started.exitCode === null) started.kill();
+  }
+}

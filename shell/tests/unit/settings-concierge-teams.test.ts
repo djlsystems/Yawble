@@ -284,6 +284,7 @@ describe('New Team dialog defaults', () => {
     await w.find('[data-test=member-name-2]').setValue('Writer');
     await w.find('[data-test=team-name]').setValue('alpha');
     await w.find('[data-test=manager-name]').setValue('Chief');
+    await w.find('[data-test=team-no-repo]').setValue(true); // a team with no code: the explicit choice
     await w.find('[data-test=create-team]').trigger('click');
     await flushPromises();
     expect(of('teams.create')[0].params).toMatchObject({
@@ -315,6 +316,7 @@ describe('New Team dialog defaults', () => {
     await w.find('[data-test=member-cli-1]').setValue('claude'); // a new agent: back to its default
     await flushPromises();
     expect(q<HTMLSelectElement>('member-model-1')!.value).toBe('');
+    await w.find('[data-test=team-no-repo]').setValue(true); // a team with no code: the explicit choice
     await w.find('[data-test=create-team]').trigger('click');
     await flushPromises();
     const sent = of('teams.create')[0].params;

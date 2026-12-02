@@ -113,7 +113,7 @@ public sealed partial class DiscoverService
         var id = IntegrationId(name) ?? throw new ArgumentException($"{name} is not set up yet");
         if (teamId is { } t && !_store.TeamExists(t)) throw new ArgumentException($"no team {t}");
         var entry = CliCatalog.Of(name) ?? CliCatalog.Generic(name);
-        var nodes = _store.Commands(id).ToDictionary(n => n.Path, StringComparer.Ordinal);
+        var nodes = Rows(id, name).ToDictionary(n => n.Path, StringComparer.Ordinal);
         var plan = PlanChoices(choices, teamId, nodes.ToDictionary(n => n.Key, n => (n.Value.HasChildren, n.Value.Class)),
             path => CliRules.Decide(path.Split(' '), entry, [], []) is { Decision: Decisions.Deny, Rule.Layer: "floor" });
         var rules = _store.Rules(id);

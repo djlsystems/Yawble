@@ -4,7 +4,8 @@ namespace Yawble.Core.Ui;
 
 // The contracts the screens are built against. The credential screens are wired to the credential service
 // (Ui/ModelCredentials.cs, Ui/HostPaneTerminals.cs); runs and Open interactive CLI to the launcher
-// (Ui/LaunchTerminals.cs). The fakes in Ui/Fakes.cs remain for YAWBLE_RUNNER=fake-pty (the UI e2e) and unit tests.
+// (Ui/LaunchTerminals.cs). The fakes in TestRunners/Fakes.cs remain for YAWBLE_RUNNER=fake-pty (the UI e2e) and unit tests,
+// in Debug and test builds only (a Release core has none).
 
 /// <summary>When a stored credential is in use and how fresh it is. Never a value, a prefix or a hash.</summary>
 public sealed record SecretStatus(

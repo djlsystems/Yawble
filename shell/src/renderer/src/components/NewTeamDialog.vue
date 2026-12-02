@@ -10,7 +10,7 @@ import AgentModelPicker from './AgentModelPicker.vue';
 import HireListEditor from './HireListEditor.vue';
 import { useAgentModels } from '../agentModels';
 
-// Team creation: the repository, the Manager and the members, each with its agent CLI. It starts from the saved
+// Team creation: the repositories, the Manager and the members, each with its agent CLI. It starts from the saved
 // defaults (Settings > Teams, teams.defaults): the Manager's name and agent, the rows ticked "On new teams" in the
 // member list, and the other rows offered as one-click "+ <name>" buttons under it, and the default hire list (who the
 // Manager may hire). Each member row may take a role, which fills its agent and model. Everything stays editable.
@@ -19,7 +19,37 @@ const emit = defineEmits<{ close: []; created: [teamId: number] }>();
 const api = resolveApi(props.api);
 const agentOptions = useAgentOptions(api);
 
-const form = reactive({ name: '', source: 'folder' as 'folder' | 'url', repoPath: '', repoUrl: '', managerName: 'Manager', managerCli: 'claude' as AgentCliId, managerModel: '' });
+const form = reactive({ name: '', managerName: 'Manager', managerCli: 'claude' as AgentCliId, managerModel: '' });
+
+// ---- Repositories: one list, the first is the team's main one, the others are added (writable). Each is an address
+// (cloned with the person's own git) or a folder on this computer; GitHub repositories (the person's gh) and the
+// addresses teams already use are suggested. "No repository" is its own explicit choice. Create team checks the list
+// first (teams.checkRepos) and shows each refusal on its row; nothing is made until all pass.
+type RepoRow = { text: string; reason: string | null };
+const repos = reactive<RepoRow[]>([]);
+const entry = ref('');
+const noRepo = ref(false);
+const suggestions = ref<{ value: string; label: string }[]>([]);
+const shownSuggestions = computed(() => suggestions.value.filter((s) => !repos.some((r) => r.text === s.value)));
+/** An address git clones (https://…, ssh://…, file://…, git@host:owner/repo); anything else is a folder. */
+function isAddress(text: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^[\w.-]+@[\w.-]+:\S+$/.test(text);
+}
+function addEntry() {
+  const text = entry.value.trim();
+  if (text && !repos.some((r) => r.text === text)) repos.push({ text, reason: null });
+  entry.value = '';
+}
+const repoPayload = () => repos.map((r) => (isAddress(r.text) ? { url: r.text } : { path: r.text }));
+onMounted(async () => {
+  try {
+    const r = await api.call('teams.githubRepos');
+    const seen = new Set<string>();
+    const all = [...(r.github ?? []).map((g) => ({ value: g.url, label: g.nameWithOwner })),
+      ...(r.recent ?? []).map((a) => ({ value: a, label: 'used by a team' }))];
+    suggestions.value = all.filter((s) => s.value && !seen.has(s.value) && seen.add(s.value));
+  } catch { /* gh missing or an older core: no suggestions */ }
+});
 /** model '' = the agent's default model (Settings > Agents); role '' = none. */
 const members = reactive<{ name: string; cli: AgentCliId; model: string; role: string }[]>([]);
 
@@ -79,18 +109,25 @@ const busy = ref(false);
 
 async function pick() {
   const folder = await api.pickFolder();
-  if (folder) form.repoPath = folder;
+  if (folder && !repos.some((r) => r.text === folder)) repos.push({ text: folder, reason: null });
 }
 
 async function create() {
   if (busy.value) return;
   error.value = null;
+  if (!noRepo.value) addEntry(); // an address typed but not yet added counts
+  if (!noRepo.value && repos.length === 0) { error.value = 'Add a repository or choose No repository.'; return; }
   busy.value = true;
   try {
+    if (!noRepo.value) {
+      for (const r of repos) r.reason = null;
+      const { results } = await api.call('teams.checkRepos', { name: form.name.trim(), repos: repoPayload() });
+      results.forEach((c, i) => { if (repos[i]) repos[i].reason = c.ok ? null : (c.reason ?? 'refused'); });
+      if (results.some((c) => !c.ok)) { error.value = 'Fix or remove the repositories marked below, then create the team.'; return; }
+    }
     const r = await api.call('teams.create', {
       name: form.name.trim(), managerName: form.managerName.trim() || 'Manager',
-      repoPath: form.source === 'folder' ? form.repoPath.trim() || null : null,
-      repoUrl: form.source === 'url' ? form.repoUrl.trim() || null : null,
+      ...(noRepo.value ? { noRepo: true } : { repos: repoPayload() }),
       managerCli: form.managerCli, ...(form.managerModel ? { managerModel: form.managerModel } : {}),
       members: members.filter((m) => m.name.trim()).map((m) => ({ name: m.name.trim(), cli: m.cli, ...(m.model ? { model: m.model } : {}), ...(m.role ? { role: m.role } : {}) })),
       hireList: hireList.map((h) => ({ role: h.role, agent: h.agent, model: h.model ?? null })),
@@ -108,19 +145,34 @@ async function create() {
   <Modal title="New team" @close="emit('close')">
     <p v-if="error" class="error" data-test="team-error">{{ error }}</p>
     <label>Team name <input v-model="form.name" data-test="team-name" placeholder="payments-refactor" /></label>
-    <div class="row sources">
-      <label class="check"><input v-model="form.source" type="radio" value="folder" data-test="team-source-folder" /> A folder on this computer</label>
-      <label class="check"><input v-model="form.source" type="radio" value="url" data-test="team-source-url" /> Clone from an address</label>
-    </div>
-    <label v-if="form.source === 'folder'">Repository
-      <span class="row"><input v-model="form.repoPath" class="grow" data-test="team-repo" placeholder="a folder on this machine (blank: the app makes one)" />
-        <button v-if="!api.remote" type="button" data-test="team-repo-pick" @click="pick">Choose…</button></span>
-    </label>
-    <template v-else>
-      <label>Repository address <input v-model="form.repoUrl" data-test="team-repo-url" placeholder="https://git.example.com/owner/repo.git" /></label>
-      <p class="muted small">Cloned with your own git sign-in (clone it once in your terminal first if it is private). The team's branches are
-        pushed back there after each run; merging to main stays yours.</p>
+    <h3>Repositories</h3>
+    <template v-if="!noRepo">
+      <ul v-if="repos.length" class="repos" data-test="team-repos">
+        <li v-for="(r, i) in repos" :key="r.text" class="repo" :data-test="`team-repo-row-${i}`">
+          <span class="row">
+            <span v-if="i === 0" class="chip" data-test="team-repo-main">Main</span>
+            <span class="grow text" :title="r.text">{{ r.text }}</span>
+            <button type="button" class="icon danger" title="Remove" :data-test="`team-repo-remove-${i}`" @click="repos.splice(i, 1)">✕</button>
+          </span>
+          <span v-if="r.reason" class="error small" :data-test="`team-repo-reason-${i}`">{{ r.reason }}</span>
+        </li>
+      </ul>
+      <span class="row add">
+        <input v-model="entry" class="grow" list="team-repo-suggestions" aria-label="Repository address or folder" data-test="team-repo"
+          :placeholder="repos.length ? 'another repository (added beside the main one)' : 'https://github.com/owner/repo or a folder on this computer'"
+          @keydown.enter.prevent="addEntry" />
+        <datalist id="team-repo-suggestions" data-test="team-repo-suggestions">
+          <option v-for="s in shownSuggestions" :key="s.value" :value="s.value">{{ s.label }}</option>
+        </datalist>
+        <button type="button" data-test="team-repo-add" :disabled="!entry.trim()" @click="addEntry">Add</button>
+        <button v-if="!api.remote" type="button" data-test="team-repo-pick" @click="pick">Choose folder…</button>
+      </span>
+      <p class="muted small">The first is the team's main repository; add more for a team that works on several. Addresses are cloned with your
+        own git sign-in (clone a private one once in your terminal first), and the team's branches are pushed back there after each run;
+        merging to main stays yours.</p>
     </template>
+    <label class="check"><input v-model="noRepo" type="checkbox" data-test="team-no-repo" /> No repository</label>
+    <p class="muted small">for teams that don't work on code: the app makes an empty one</p>
     <h3>Agents</h3>
     <div class="agent row">
       <input v-model="form.managerName" data-test="manager-name" />
@@ -164,6 +216,10 @@ h3 { font-size: 13px; margin: 8px 0 6px; }
 .agent .model :deep(select) { min-width: 150px; }
 .agent .model :deep(input) { width: 150px; }
 .actions { margin-top: 14px; }
-.sources { gap: 16px; margin: 4px 0; }
+.check { flex-direction: row; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--ink); }
+.repos { list-style: none; margin: 0 0 6px; padding: 0; }
+.repo { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.repo .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.add { gap: 6px; }
 .offers { gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
 </style>

@@ -219,6 +219,7 @@ describe('New team: role picker and who the Manager may hire', () => {
     await flushPromises();
     await w.get('[data-test=member-model-0]').setValue('haiku');
     await w.get('[data-test=team-name]').setValue('alpha');
+    await w.get('[data-test=team-no-repo]').setValue(true); // a team with no code: the explicit choice
     await w.get('[data-test=create-team]').trigger('click');
     await flushPromises();
     expect(of('teams.create')[0].params.members).toEqual([{ name: 'Tester', cli: 'claude', model: 'haiku', role: 'Tester' }]);
@@ -236,6 +237,7 @@ describe('New team: role picker and who the Manager may hire', () => {
     expect(val(w, 'new-hire-agent-1')).toBe('claude');
     expect(val(w, 'new-hire-model-1')).toBe('sonnet');
     await w.get('[data-test=team-name]').setValue('alpha');
+    await w.get('[data-test=team-no-repo]').setValue(true); // a team with no code: the explicit choice
     await w.get('[data-test=create-team]').trigger('click');
     await flushPromises();
     expect(of('teams.create')[0].params.hireList).toEqual([
@@ -249,6 +251,7 @@ describe('New team: role picker and who the Manager may hire', () => {
     const { w, of } = await dialog({ 'teams.defaults': () => defaults({ hireList: [] }) });
     expect(w.get('[data-test=new-hire-empty]').text()).toContain('the Manager may hire any agent');
     await w.get('[data-test=team-name]').setValue('alpha');
+    await w.get('[data-test=team-no-repo]').setValue(true); // a team with no code: the explicit choice
     await w.get('[data-test=create-team]').trigger('click');
     await flushPromises();
     expect(of('teams.create')[0].params.hireList).toEqual([]);
@@ -261,6 +264,7 @@ describe('New team: role picker and who the Manager may hire', () => {
     expect(w.find('[data-test=member-role-0]').exists()).toBe(false);
     await w.get('[data-test=member-name-0]').setValue('Developer');
     await w.get('[data-test=team-name]').setValue('alpha');
+    await w.get('[data-test=team-no-repo]').setValue(true); // a team with no code: the explicit choice
     await w.get('[data-test=create-team]').trigger('click');
     await flushPromises();
     expect(of('teams.create')[0].params.members).toEqual([{ name: 'Developer', cli: 'claude' }]);
