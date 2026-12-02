@@ -209,6 +209,10 @@ public static class SignInCatalog
     /// (agy's auth.NewCLITokenStorage). The launcher reads the entry on the host at each launch and
     /// writes it there, in the member's own home; agy refreshes the access token itself (Google's refresh tokens do not
     /// rotate, so nothing is copied back).
+    /// The gateway cannot hold this sign-in as it does the others: signed in with a Google account, agy talks to Google's
+    /// Code Assist and Vertex hosts over TLS by CONNECT (the gateway sees host names only), its documented endpoint
+    /// override (GOOGLE_GEMINI_BASE_URL) applies only to the Gemini API-key provider, and it reads its sign-in only from
+    /// the OS keyring or this file, so a placeholder there would be sent to Google as it is.
     /// </summary>
     public static CliSignIn Antigravity(DetectionHost h)
     {
