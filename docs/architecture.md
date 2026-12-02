@@ -232,6 +232,10 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     reads the entry at each launch and writes it to the member's `home/.gemini/antigravity-cli/antigravity-oauth-token`,
     where the CLI reads it. It holds the real tokens, the agent can read it, and it is not removed after the run. On
     Linux and macOS Antigravity and GitHub Copilot keep the sign-in in the system keychain and their runs are refused.
+    The gateway cannot hold it: with the person's Google sign-in, `agy` talks to Google's Code Assist and Vertex hosts
+    over TLS by `CONNECT` (the gateway sees host names only), and its documented endpoint override
+    (`GOOGLE_GEMINI_BASE_URL`) applies only to the Gemini API-key provider (`modelProvider: "gemini"` with
+    `GEMINI_API_KEY`), not to the signed-in account. Its sign-in is read only from the OS keyring or that file.
   - The compiler also knows host sign-in modes for Claude Code and Grok (the host's `.credentials.json` or `auth.json`
     granted read-only as that one file, never its folder: a folder grant would also show files the host writes during
     the run), for GitHub Copilot (the token in `COPILOT_GITHUB_TOKEN`) and for Codex (a copy of `auth.json` in the
