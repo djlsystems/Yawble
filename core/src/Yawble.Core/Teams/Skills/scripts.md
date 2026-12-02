@@ -129,6 +129,13 @@ const reply = await tell('ImageDetector', `Describe the photo ${file}`, {
 if (reply.confidence < settings.threshold) log('low confidence, left in place:', file);
 ```
 
+A tell's attachments (`options.attach`) are full paths of files the script can read, at most 20 files of 100 MB each;
+otherwise the tell fails with the reason and nothing is sent. The files are copied (the originals stay) into the told
+team's documents, `attachments\<time>-<name>` (another team's documents for `tell({ team })`), and the instruction
+names each copy. Copying is all or nothing: if one file cannot be copied, or the tell itself is refused, the copies
+already made are deleted and nothing is sent. HEIC/HEIF photos (`.heic`, `.heif`, `.hif`) are copied as they are, not
+converted to JPEG; the instruction says so, since an agent's image tools may not open them.
+
 A web API action is called under the team's rule for it. Allowed, it is sent at once. One that asks first waits for the
 person's approval in Needs you, as an agent's call does: approved, the call returns its result; declined, it throws
 with the person's note. The wait does not count toward the script's timeout. An action that is off throws at once.
@@ -202,6 +209,8 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
 - "the code concierge is working on …" (from `script_write`): a turn of the script's code concierge is changing its
   working files; wait for it to end, or ask the person to stop it, then write again.
 - "… is not in a folder this script can read": the attachment is outside the team's documents and the granted folders.
+- "tell attaches 21 files; the most is 20" or "… is larger than 100 MB, the most tell attaches": send fewer or
+  smaller files (split them over several tells, or name a folder in the text); nothing was sent.
 - "declined: the person declined …": an API action that asks first was declined; nothing was sent. Do not work
   around it.
 - A run whose output ends with "… waits for the person's approval in Needs you" is not stuck: it goes on when the
