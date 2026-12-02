@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import type { CommandLines, DetectedCli, YawbleApi } from '../../../shared/api';
 import { errorText, resolveApi } from '../api';
+import { signInModeLabel } from '../agentClis';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 
@@ -29,10 +30,12 @@ onMounted(async () => {
         <p class="muted small">Model: {{ lines.model.label }}</p>
         <div class="kind" data-test="cmd-headless"><b>Headless run</b>
           <code class="mono">{{ lines.headless.argv.join(' ') }}</code>
-          <span class="muted small">environment variables set (names only): {{ lines.headless.env.join(', ') || 'none' }}</span></div>
+          <span class="muted small">environment variables set (names only): {{ lines.headless.env.join(', ') || 'none' }}</span>
+          <span v-if="signInModeLabel(lines.headless.signInMode, detected?.cliId ?? cli)" class="muted small" data-test="cmd-headless-signin">{{ signInModeLabel(lines.headless.signInMode, detected?.cliId ?? cli) }}</span></div>
         <div class="kind" data-test="cmd-interactive"><b>Interactive run</b>
           <code class="mono">{{ lines.interactive.argv.join(' ') }}</code>
-          <span class="muted small">environment variables set (names only): {{ lines.interactive.env.join(', ') || 'none' }}</span></div>
+          <span class="muted small">environment variables set (names only): {{ lines.interactive.env.join(', ') || 'none' }}</span>
+          <span v-if="signInModeLabel(lines.interactive.signInMode, detected?.cliId ?? cli)" class="muted small" data-test="cmd-interactive-signin">{{ signInModeLabel(lines.interactive.signInMode, detected?.cliId ?? cli) }}</span></div>
       </template>
       <section class="sandbox" data-test="cmd-sandbox">
         <b>What the sandbox gets</b>

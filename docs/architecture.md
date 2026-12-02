@@ -230,7 +230,10 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     placeholder at the next launch.
   - **Antigravity (Windows):** its sign-in is in Windows Credential Manager, which a sandbox cannot read. The launcher
     reads the entry at each launch and writes it to the member's `home/.gemini/antigravity-cli/antigravity-oauth-token`,
-    where the CLI reads it. It holds the real tokens, the agent can read it, and it is not removed after the run. On
+    where the CLI reads it. It holds the real tokens, the agent can read it, and it is not removed after the run. The
+    only check is on the entry read: a run whose entry is empty or not JSON text (not starting with `{`) is refused
+    (`SandboxLauncher`). Nothing is copied back: `agy` refreshes the access token in that file itself and Google's
+    refresh tokens do not rotate, so the credential store is never written from a run. On
     Linux and macOS Antigravity and GitHub Copilot keep the sign-in in the system keychain and their runs are refused.
     The gateway cannot hold it: with the person's Google sign-in, `agy` talks to Google's Code Assist and Vertex hosts
     over TLS by `CONNECT` (the gateway sees host names only), and its documented endpoint override
@@ -243,7 +246,9 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     `SignInCopy`). The app's wiring (`HostSignInModes`) never selects them.
   - `agents.commandLine` says which applies to an agent: `signInMode` is `held` (the gateway holds the sign-in) or
     `copied` (the sign-in is inside the run), for the agent and for each run kind (`headless.signInMode`,
-    `interactive.signInMode`).
+    `interactive.signInMode`). Settings > Agents shows the agent's on its card (`sign-in held by Yawble` or `sign-in
+    copied into the run`, for Antigravity with why) and each run kind's in its Command line dialog; a core that sends no
+    `signInMode` shows neither.
 
 - **Per-run gateway.** Each run gets its own gateway on `127.0.0.1:<ephemeral>`, handed to the sandbox as its only
   network proxy, and a random run token (`YAWBLE_RUN_TOKEN`, also every CLI's credential placeholder). The token
