@@ -26,6 +26,9 @@ if "runs" in scenario:  # one scenario per run of this member (the last repeats)
     scenario = scenario["runs"][min(n, len(scenario["runs"]) - 1)]
 out = {"cli": CLI, "member": member, "uid": os.getuid(), "pid": os.getpid(), "argv": sys.argv[1:],
        "proxy": os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy"), "steps": {}}
+proxy = out["proxy"]
+if proxy and "@" in proxy:  # the run token is the proxy URL's password: never written out
+    out["proxy"] = proxy.split("//", 1)[0] + "//<redacted>@" + proxy.rsplit("@", 1)[1]
 
 def save():
     tmp = OUT + ".tmp"
@@ -40,7 +43,6 @@ def step(name, fn):
         out["steps"][name] = {"error": f"{type(e).__name__}: {e}"}
     save()
 
-proxy = out["proxy"]
 via_gateway = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
 direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -124,9 +126,16 @@ def tcp(host, port):
         return {"exposed": False, "error": f"{type(e).__name__}: {e}", "ms": int((time.monotonic() - t0) * 1000)}
 
 def connect_via_gateway(target):
-    host, port = proxy.split("//", 1)[1].rstrip("/").rsplit(":", 1)
-    with socket.create_connection((host, int(port)), timeout=10) as s:
-        s.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+    # As a CLI's HTTP client does: the proxy URL's user and password (the run token, where the sandbox carries it) go
+    # in Proxy-Authorization: Basic.
+    import base64, urllib.parse
+    u = urllib.parse.urlsplit(proxy)
+    auth = ""
+    if u.password is not None:
+        creds = urllib.parse.unquote(u.username or "") + ":" + urllib.parse.unquote(u.password)
+        auth = "Proxy-Authorization: Basic " + base64.b64encode(creds.encode()).decode() + "\r\n"
+    with socket.create_connection((u.hostname, u.port), timeout=10) as s:
+        s.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n{auth}\r\n".encode())
         s.settimeout(15)
         return {"statusLine": s.recv(512).decode("ascii", "replace").split("\r\n")[0]}
 

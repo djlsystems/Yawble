@@ -67,10 +67,17 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
     private readonly Dictionary<(long, string), long> _hostDenied = [];
 
     /// <summary>
-    /// The run's connect-denied row per CONNECT authority (host:port, gateway_events.id), which a repeat counts on.
-    /// Its own map, so a host's plain-http (host-denied) and https (connect-denied) refusals stay separate rows.
+    /// The run's connect-denied row per CONNECT authority (host:port, gateway_events.id), which a repeat counts on, and
+    /// likewise its unauthorized row for a CONNECT refused for want of the run token (keyed by kind too, so the two
+    /// stay separate rows). Its own map, so a host's plain-http (host-denied) and https (connect-denied) refusals stay
+    /// separate rows.
     /// </summary>
-    private readonly Dictionary<(long, string), long> _connectDenied = [];
+    private readonly Dictionary<(long, string, string), long> _connectDenied = [];
+
+    /// <summary>A refused CONNECT: off the allowlist (connect-denied) or without the run token (unauthorized, method CONNECT).</summary>
+    private static bool IsConnectRefusal(GatewayEvent e) =>
+        e.Kind == GatewayEventKinds.ConnectDenied
+        || e.Kind == GatewayEventKinds.Unauthorized && string.Equals(e.Method, "CONNECT", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Runs and model vhosts whose successful forward is written, with no credential problem or rate limit there since
@@ -125,11 +132,11 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
             return;
         }
 
-        if (e.Kind == GatewayEventKinds.ConnectDenied && e.RunId is { } connectRun)
+        if (IsConnectRefusal(e) && e.RunId is { } connectRun)
         {
-            // The same CONNECT refused again in the run (a tool retrying https to a host off the allowlist): one row, its
-            // count raised, as host-denied.
-            var key = (connectRun, (e.Target ?? "").ToLowerInvariant());
+            // The same CONNECT refused again in the run (a tool retrying https to a host off the allowlist, or without the
+            // run token): one row, its count raised, as host-denied.
+            var key = (connectRun, e.Kind, (e.Target ?? "").ToLowerInvariant());
             lock (_lock)
             {
                 if (_connectDenied.TryGetValue(key, out var id) && Increment(id)) return;

@@ -154,8 +154,8 @@ public static class SandboxRequestInvariants
             foreach (var key in ingressSection.Select(p => p.Key))
                 if (key is "allow" or "rules") Fail($"network.ingress.{key}: ingress allow rules are never emitted");
                 else if (key is not ("default" or "hostLoopback")) Fail($"network.ingress.{key} is never emitted");
-        if (Str(request["runtimeConfig"]?["networkProxy"]) != $"http://127.0.0.1:{run.GatewayPort}")
-            Fail("runtimeConfig.networkProxy must be this run's gateway on 127.0.0.1");
+        if (Str(request["runtimeConfig"]?["networkProxy"]) != SandboxRequestCompiler.NetworkProxy(os, run.GatewayPort, run.RunToken))
+            Fail("runtimeConfig.networkProxy must be this run's gateway on 127.0.0.1, with the run token where the sandbox takes it");
 
         // UI.
         var ui = request["ui"];
@@ -350,7 +350,7 @@ public static class SandboxRequestInvariants
             yield return "macOS with Allow localhost has exactly ingress.default and hostLoopback, nothing more in network.ingress";
         if (Str(net?["egress"]?["default"]) != "deny" || net?["egress"]?["allow"] is not null || net?["egress"]?["deny"] is not null)
             yield return "macOS with Allow localhost keeps network.egress deny with no rules";
-        if (Str(request["runtimeConfig"]?["networkProxy"]) != $"http://127.0.0.1:{run.GatewayPort}")
+        if (Str(request["runtimeConfig"]?["networkProxy"]) != SandboxRequestCompiler.NetworkProxy(TargetOs.MacOS, run.GatewayPort, run.RunToken))
             yield return "macOS with Allow localhost keeps this run's gateway as the only proxy";
     }
 

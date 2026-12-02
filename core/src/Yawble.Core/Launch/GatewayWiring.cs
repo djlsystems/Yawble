@@ -32,6 +32,8 @@ public sealed class GatewayRunFactory(GatewayHost host) : IRunGatewayFactory
             CopilotFromHost = copilotFromHost,
             CodexFromHost = codexFromHost,
             ModelActivity = activity.Saw,
+            // The compiled request's proxy URL carries the token exactly where the gateway asks for it on CONNECT.
+            ConnectNeedsToken = SandboxRequestCompiler.ProxyCarriesToken(TargetOsExtensions.Host),
         };
         IBusEndpoint bus = run.Tools ?? (run.Bus is null ? new NoBusEndpoint() : new McpBusServer(run.Bus));
         var since = host.Log.Now;
