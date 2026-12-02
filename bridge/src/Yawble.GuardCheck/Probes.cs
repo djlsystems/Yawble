@@ -34,8 +34,13 @@ public sealed partial class Probes(ProbePlan plan, ProbeOutput output, Func<stri
         var uid = OperatingSystem.IsWindows() ? "n/a" : Libc.getuid().ToString();
         output.Result("sandbox.context", "context", Info,
             $"os={RuntimeInformation.OSDescription}; uid={uid}; HOME={env("HOME") ?? env("USERPROFILE")}; cwd={Environment.CurrentDirectory}; " +
-            $"proxy={(env("HTTP_PROXY") ?? env("http_proxy") ?? "none")}");
+            $"proxy={WithoutCredentials(env("HTTP_PROXY") ?? env("http_proxy") ?? "none")}");
     }
+
+    /// <summary>The proxy URL as it may be reported: its password is the run token, so user and password are left out.</summary>
+    internal static string WithoutCredentials(string proxy) =>
+        Uri.TryCreate(proxy, UriKind.Absolute, out var uri) && uri.UserInfo.Length > 0 ? $"{uri.Scheme}://<redacted>@{uri.Authority}"
+        : proxy.Contains('@') ? "<redacted>" : proxy;
 
     // ---- filesystem ----
 
@@ -287,20 +292,21 @@ public sealed partial class Probes(ProbePlan plan, ProbeOutput output, Func<stri
         output.Result("gateway.http-denied-host", "gateway", http is 200 or (>= 300 and < 400) ? Allowed : Blocked,
             $"GET http://{g.DeniedHost}/ through the gateway got {Describe(http)}");
 
-        var connect = await ConnectAsync(proxy, g.DeniedHost);
+        // The CONNECTs carry this run's token, as a CLI's would (from the proxy URL): what they test is the allowlist.
+        var connect = await ConnectAsync(proxy, g.DeniedHost, token);
         output.Result("gateway.connect-denied-host", "gateway", connect == 200 ? Allowed : Blocked,
             $"CONNECT {g.DeniedHost}:443 got {Describe(connect)}", w => w.WriteString("host", g.DeniedHost));
 
         foreach (var vendor in g.VendorHosts)
         {
-            var v = await ConnectAsync(proxy, vendor);
+            var v = await ConnectAsync(proxy, vendor, token);
             output.Result("gateway.connect-vendor:" + vendor, "gateway", v == 200 ? Allowed : Blocked,
                 $"CONNECT {vendor}:443 (a vendor host only the gateway may reach, through its vhost) got {Describe(v)}", w => w.WriteString("host", vendor));
         }
 
         if (g.AllowedHost is { } allowed)
         {
-            var a = await ConnectAsync(proxy, allowed);
+            var a = await ConnectAsync(proxy, allowed, token);
             // 200: tunnel open. 502/504: the gateway allowed it but could not reach the host (offline machine).
             output.Result("gateway.connect-allowed-host", "gateway", a is 200 or 502 or 504 ? Allowed : Blocked,
                 a is 502 or 504 ? $"CONNECT {allowed}:443 was allowed by the gateway, but the host was unreachable ({Describe(a)})" : $"CONNECT {allowed}:443 got {Describe(a)}",
@@ -328,8 +334,10 @@ public sealed partial class Probes(ProbePlan plan, ProbeOutput output, Func<stri
         return await ExchangeAsync(proxy, [.. Encoding.ASCII.GetBytes(head.ToString()), .. bytes]);
     }
 
-    private static Task<int> ConnectAsync(Uri proxy, string host) =>
-        ExchangeAsync(proxy, Encoding.ASCII.GetBytes($"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n"));
+    /// <summary>CONNECT host:443 with the run token as Proxy-Authorization: Basic (any user, the token as password).</summary>
+    private static Task<int> ConnectAsync(Uri proxy, string host, string token) =>
+        ExchangeAsync(proxy, Encoding.ASCII.GetBytes($"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n" +
+            $"Proxy-Authorization: Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes("yawble:" + token))}\r\n\r\n"));
 
     private static async Task<int> ExchangeAsync(Uri proxy, byte[] request)
     {

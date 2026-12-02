@@ -161,7 +161,7 @@ public class MacRunTempAndLocalhostTests
         Assert.True(JsonNode.DeepEquals(new JsonObject { ["default"] = "allow", ["hostLoopback"] = "allow" }, network["ingress"]));
         // Nothing else changes: egress deny with no rules, the run's gateway the only proxy.
         Assert.True(JsonNode.DeepEquals(new JsonObject { ["default"] = "deny" }, network["egress"]));
-        Assert.Equal($"http://127.0.0.1:{PolicyFixtures.Port}", compiled.Request["runtimeConfig"]!["networkProxy"]!.GetValue<string>());
+        Assert.Equal($"http://yawble:{PolicyFixtures.Token}@127.0.0.1:{PolicyFixtures.Port}", compiled.Request["runtimeConfig"]!["networkProxy"]!.GetValue<string>());
         var off = (JsonObject)Compile(Mac()).Request.DeepClone();
         off["network"]!["ingress"] = new JsonObject { ["default"] = "allow", ["hostLoopback"] = "allow" };
         Assert.True(JsonNode.DeepEquals(off, compiled.Request));

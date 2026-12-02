@@ -208,7 +208,8 @@ public class LauncherTests
         // The sandbox's only credential is the run token, which is also its bus identity.
         Assert.Equal(gateway.RunToken, env["CLAUDE_CODE_OAUTH_TOKEN"]);
         Assert.Equal(gateway.RunToken, env["YAWBLE_RUN_TOKEN"]);
-        Assert.Equal($"http://127.0.0.1:{gateway.Port}", seen!["runtimeConfig"]!["networkProxy"]!.GetValue<string>());
+        // The proxy URL carries the run token as its password where the sandbox takes it (not on Linux).
+        Assert.Equal(SandboxRequestCompiler.NetworkProxy(TargetOsExtensions.Host, gateway.Port, gateway.RunToken), seen!["runtimeConfig"]!["networkProxy"]!.GetValue<string>());
         Assert.Equal(120_000, seen["process"]!["timeout"]!.GetValue<long>());
         Assert.Equal("1", env["CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL"]);
         Assert.Equal("1", env["DISABLE_AUTOUPDATER"]);
