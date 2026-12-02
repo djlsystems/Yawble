@@ -166,6 +166,19 @@ public static class AgentPresets
     public static bool IsGatewayHeld(CredentialMode mode) => mode is CredentialMode.ClaudeGatewaySignIn or CredentialMode.GrokGatewaySignIn
         or CredentialMode.CopilotGatewaySignIn or CredentialMode.CodexGatewaySignIn;
 
+    /// <summary>Where a run's model sign-in is (<see cref="SignInMode"/>): outside the sandbox, at the gateway.</summary>
+    public const string SignInHeld = "held";
+
+    /// <summary>Where a run's model sign-in is (<see cref="SignInMode"/>): inside the run (a copy, a granted file or a variable).</summary>
+    public const string SignInCopied = "copied";
+
+    /// <summary>
+    /// "held" when the gateway holds the credential and the sandbox has only the run token or a placeholder (every gateway-held
+    /// mode, and the app's own setup-token, API-key and Grok-login modes, which the gateway swaps in); "copied" when the
+    /// sign-in itself is inside the run (the host sign-in modes: a copy in the member's folder, a granted file or a variable).
+    /// </summary>
+    public static string SignInMode(CredentialMode mode) => IsHostSignIn(mode) ? SignInCopied : SignInHeld;
+
     /// <summary>The host sign-in mode for a CLI (what every run uses; most are held by the gateway).</summary>
     public static CredentialMode HostSignInMode(AgentCli cli) => cli switch
     {

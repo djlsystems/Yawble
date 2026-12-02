@@ -267,9 +267,32 @@ internal static class ProxyClient
         return new NetworkStream(client.Client, ownsSocket: true);
     }
 
-    /// <summary>Sends raw bytes to the gateway and returns the response's status line (for CONNECT and odd forms).</summary>
-    public static async Task<(string StatusLine, Stream Stream, IDisposable Client)> RawAsync(RunGateway gateway, string request)
+    /// <summary>
+    /// The Proxy-Authorization header line (with its CRLF) a CLI's HTTP client sends on CONNECT from a proxy URL's user
+    /// and password, decoded as clients decode them; empty when the URL has none (a Linux request's proxy).
+    /// </summary>
+    public static string ProxyAuthorizationLine(Uri proxy)
     {
+        if (proxy.UserInfo.Length == 0) return "";
+        var colon = proxy.UserInfo.IndexOf(':');
+        var user = Uri.UnescapeDataString(colon < 0 ? proxy.UserInfo : proxy.UserInfo[..colon]);
+        var password = colon < 0 ? "" : Uri.UnescapeDataString(proxy.UserInfo[(colon + 1)..]);
+        return $"Proxy-Authorization: Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes(user + ":" + password))}\r\n";
+    }
+
+    /// <summary>
+    /// Sends raw bytes to the gateway and returns the response's status line (for CONNECT and odd forms). A CONNECT
+    /// without a Proxy-Authorization of its own gets this run's token from <see cref="RunGateway.ProxyUrl"/>, as a CLI
+    /// sends it, unless <paramref name="runToken"/> is false (the tests of the token itself).
+    /// </summary>
+    public static async Task<(string StatusLine, Stream Stream, IDisposable Client)> RawAsync(RunGateway gateway, string request, bool runToken = true)
+    {
+        if (runToken && request.StartsWith("CONNECT ", StringComparison.Ordinal)
+            && !request.Contains("Proxy-Authorization:", StringComparison.OrdinalIgnoreCase))
+        {
+            var endOfLine = request.IndexOf("\r\n", StringComparison.Ordinal) + 2;
+            request = request[..endOfLine] + ProxyAuthorizationLine(gateway.ProxyUrl) + request[endOfLine..];
+        }
         var stream = await ConnectAsync(gateway.Port);
         var client = stream;
         await stream.WriteAsync(Encoding.ASCII.GetBytes(request));

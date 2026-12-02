@@ -183,7 +183,7 @@ public static partial class SandboxRequestCompiler
             ["commandLine"] = CommandLine.Join(os, argv),
             ["cwd"] = R(l.ClonePath),
             // Always explicit: an omitted env gives Windows the user-profile env, and the sandbox strips and
-            // re-injects the proxy variables itself, so none are set here.
+            // re-injects the proxy variables itself (from runtimeConfig.networkProxy, token included), so none are set here.
             ["env"] = new JsonArray(env.OrderBy(e => e.Key, StringComparer.Ordinal).Select(e => (JsonNode?)$"{e.Key}={e.Value}").ToArray()),
             ["timeout"] = (long)policy.Compute.WallTimeoutSec * 1000,
         };
@@ -206,7 +206,7 @@ public static partial class SandboxRequestCompiler
                 ? new JsonObject { ["default"] = "allow", ["hostLoopback"] = "allow" }
                 : new JsonObject { ["default"] = "deny", ["hostLoopback"] = "deny" },
         };
-        request["runtimeConfig"] = new JsonObject { ["networkProxy"] = $"http://127.0.0.1:{run.GatewayPort}" };
+        request["runtimeConfig"] = new JsonObject { ["networkProxy"] = NetworkProxy(os, run.GatewayPort, run.RunToken) };
         // Windows keeps Win32k (ui.disable false): with it off, every program that imports USER32 (git, grok,
         // PowerShell) dies with STATUS_DLL_INIT_FAILED. Every other UI limit is then
         // explicit and strict in processContainer.ui. Linux and macOS: the UI stays disabled.
@@ -252,6 +252,25 @@ public static partial class SandboxRequestCompiler
             throw new InvalidOperationException("compiler invariant violated: " + string.Join("; ", problems));
         return compiled;
     }
+
+    /// <summary>
+    /// Whether the sandbox on <paramref name="os"/> takes the run token in runtimeConfig.networkProxy, and so whether the
+    /// run's gateway asks for it on CONNECT (RunGatewaySpec.ConnectNeedsToken). The sandbox strips the proxy variables
+    /// from process.env and sets HTTP_PROXY, HTTPS_PROXY and ALL_PROXY (both cases) from networkProxy itself, so the URL
+    /// is the only way the token reaches a client's Proxy-Authorization.
+    /// Windows (ProcessContainer) and macOS (Seatbelt): yes. Their loopback is open to the sandbox (Windows'
+    /// identity-less proxy needs hostLoopback allow; macOS with the team's Allow localhost), so another run's gateway
+    /// port is reachable from inside and only the token ties a CONNECT to its run.
+    /// Linux (Bubblewrap): no. Sandbox release 1.0.1 refuses a networkProxy that carries credentials (it would pass it to
+    /// bwrap as a --setenv argument, readable by every local user in /proc/&lt;pid&gt;/cmdline), and the run's network
+    /// namespace (slirp4netns, the proxy-only firewall) reaches only this run's gateway port: the port is the binding there
+    /// (GuardrailCheck's net.host-loopback and net.host-loopback-slirp attempts check it).
+    /// </summary>
+    public static bool ProxyCarriesToken(TargetOs os) => os != TargetOs.Linux;
+
+    /// <summary>runtimeConfig.networkProxy: the run's gateway on 127.0.0.1, with the run token as password where the sandbox takes it.</summary>
+    public static string NetworkProxy(TargetOs os, int port, string runToken) =>
+        ProxyCarriesToken(os) ? Gateway.RunGateway.ProxyUrlFor(port, runToken) : $"http://127.0.0.1:{port}";
 
     /// <summary>The strict Windows UI limits that go with ui.disable false (microsoft/mxc UIPolicy_Schema.md).</summary>
     public static JsonObject WindowsUiLimits() => new()

@@ -5,7 +5,7 @@ import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import { useBusy } from '../busy';
 import { memberCounts, teamState } from '../teamState';
-import { availableWidth, renderedWidth, tileSize } from '../teamTileSize';
+import { availableWidth, renderedWidth, syncTileSize, tileSize } from '../teamTileSize';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import AlertMark from './AlertMark.vue';
@@ -63,6 +63,10 @@ function measure() {
   availableWidth.value = w && w > 0 ? w : Infinity;
 }
 let observer: ResizeObserver | null = null;
+// The tile size is kept on the computer (teamTileSize.ts): read it each time the list is shown, which is what makes it
+// survive a reload and a return to the page in the cloud's remote view, where the screens keep no localStorage.
+onMounted(() => { void syncTileSize(props.api); });
+watch(() => props.api, (api) => void syncTileSize(api));
 onMounted(() => {
   measure();
   void fit();

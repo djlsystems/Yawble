@@ -37,11 +37,19 @@ internal static class InMemoryNetwork
     /// <summary>
     /// The client handler a CLI's HTTP client is in the tests: <paramref name="proxy"/> as its HTTP proxy, and the
     /// connection to it in memory when an in-memory gateway holds that port (a real socket otherwise: the opt-in
-    /// real-loopback tests).
+    /// real-loopback tests). The URL's user and password become the proxy's credentials, as .NET's HTTP_PROXY reading
+    /// makes them (sent after the gateway's 407 Basic challenge).
     /// </summary>
     public static SocketsHttpHandler ProxyHandler(Uri proxy)
     {
-        var handler = new SocketsHttpHandler { Proxy = new WebProxy(proxy), UseProxy = true, UseCookies = false };
+        var webProxy = new WebProxy(new UriBuilder(proxy) { UserName = "", Password = "" }.Uri);
+        if (proxy.UserInfo.Length > 0)
+        {
+            var colon = proxy.UserInfo.IndexOf(':');
+            webProxy.Credentials = new NetworkCredential(Uri.UnescapeDataString(colon < 0 ? proxy.UserInfo : proxy.UserInfo[..colon]),
+                colon < 0 ? "" : Uri.UnescapeDataString(proxy.UserInfo[(colon + 1)..]));
+        }
+        var handler = new SocketsHttpHandler { Proxy = webProxy, UseProxy = true, UseCookies = false };
         if (IsListening(proxy.Port))
             handler.ConnectCallback = async (context, ct) => await ConnectAsync(context.DnsEndPoint.Port, ct);
         return handler;
