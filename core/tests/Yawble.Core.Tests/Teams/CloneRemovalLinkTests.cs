@@ -197,12 +197,22 @@ public sealed class CloneRemovalLinkTests : IDisposable
             lock (_links) _links.Add(link);
         };
         FailInsert();
+        var setAttributes = new List<string>();
+        Yawble.Core.Ops.TreeRemoval.Files.Value = new Yawble.Core.Ops.TreeRemoval.FileOps
+        {
+            Windows = Yawble.Core.Ops.TreeRemoval.FileOps.Real.Windows,
+            DeleteFile = Yawble.Core.Ops.TreeRemoval.FileOps.Real.DeleteFile,
+            SetAttributes = (p, _) => { lock (setAttributes) setAttributes.Add(p); },
+            DisposeIgnoringReadOnly = Yawble.Core.Ops.TreeRemoval.FileOps.Real.DisposeIgnoringReadOnly,
+        };
 
-        await Assert.ThrowsAsync<SqliteException>(AddAsync);
+        try { await Assert.ThrowsAsync<SqliteException>(AddAsync); }
+        finally { Yawble.Core.Ops.TreeRemoval.Files.Value = null; }
 
-        // A real file link is deleted itself; this stand-in is a read-only plain file, which Windows does not delete
-        // unless its attribute is cleared, and a link's attribute is never cleared: there it must stay.
-        if (OperatingSystem.IsWindows()) Assert.True(File.Exists(link), "the link's read-only attribute was cleared to delete it");
+        // A read-only link is removed itself through the handle delete that ignores ReadOnly (this stand-in is a read-only
+        // plain file seen as a link): its attribute is never cleared to delete it.
+        Assert.Empty(setAttributes);
+        if (OperatingSystem.IsWindows()) Assert.False(File.Exists(link), "the read-only link was left: the handle delete was not used");
         if (File.Exists(link))
         {
             Assert.True(File.GetAttributes(link).HasFlag(FileAttributes.ReadOnly), "the read-only attribute of a link was cleared");

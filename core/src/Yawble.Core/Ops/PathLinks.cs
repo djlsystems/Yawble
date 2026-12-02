@@ -40,10 +40,17 @@ internal static partial class PathLinks
     internal static readonly AsyncLocal<Func<string, uint?>?> SeenWithReparseTag = new();
 
     /// <summary>Whether the file or folder at <paramref name="path"/> is itself a link or junction (a dangling one too).</summary>
-    public static bool IsLink(string path)
+    public static bool IsLink(string path) => IsLink(path, path);
+
+    /// <summary>
+    /// As <see cref="IsLink(string)"/>, the file system asked with <paramref name="native"/> (the same name in a form the
+    /// caller built, such as a <c>\\?\</c> path that keeps a trailing dot or space) and the test seams with <paramref name="path"/>.
+    /// </summary>
+    internal static bool IsLink(string path, string native)
     {
         if (SeenAsLink.Value?.Invoke(path) == true) return true;
         if (SeenTag(path) is { } seen) return seen;
+        path = native;
         FileAttributes attributes;
         try { attributes = File.GetAttributes(path); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
