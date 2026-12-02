@@ -27,7 +27,7 @@ public sealed class UpdateRpc(UpdateService updates)
                 "updates.check" => await updates.CheckAsync(download: updates.Auto(), ct).ConfigureAwait(false),
                 "updates.download" => await updates.DownloadAsync(ct).ConfigureAwait(false),
                 "updates.setAuto" => SetAuto(p),
-                "updates.installer" => new JsonObject { ["path"] = updates.InstallerToRun() },
+                "updates.installer" => updates.Installer(),
                 _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
             };
         }
