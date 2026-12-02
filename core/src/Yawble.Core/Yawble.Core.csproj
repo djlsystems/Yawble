@@ -27,6 +27,8 @@
     <EmbeddedResource Include="Policy/public_suffix_list.dat" LogicalName="Yawble.Core.Policy.public_suffix_list.dat" />
     <!-- The Windows builds the sandbox needs, per release line (Sandboxing/WindowsBuildCheck.cs); the installer reads the same file. -->
     <EmbeddedResource Include="../../../windows-builds.json" LogicalName="Yawble.Core.windows-builds.json" />
+    <!-- IANA time zone id -> Windows id, for stats.workSeries' tz on Windows (Stats/IanaZones.cs): the core runs without ICU. -->
+    <EmbeddedResource Include="Stats/iana-windows-zones.tsv" LogicalName="Yawble.Core.Stats.iana-windows-zones.tsv" />
     <Content Include="../../../sandbox.lock.json" Link="sandbox.lock.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The test runners and stand-ins (TestRunners/: YAWBLE_RUNNER=fake-hang, fake-complete, fake-pty, YAWBLE_FAKE_RUN_TICKS)

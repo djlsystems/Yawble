@@ -283,12 +283,24 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     listing all of them.
   Only the host or the domain allow you chose is added, only after your click, through the same checks as a policy
   change; it applies from the member's next run. A later refusal of a host the domain allow covers is not asked about:
-  the agent is told the host is allowed from its next run. After an allow the team's Manager is told "<host> is now allowed for <member>; retry what was
-  blocked"; allows within 5 s of each other reach it as one message listing every host ("crl3.digicert.com and
-  ocsp.digicert.com are now allowed for Priya; ..."), so it runs once. A domain allow is one message too, naming the
-  pattern and every member whose requests it closed ("*.digicert.com is now allowed for Priya and Bo; ..."). A member whose own override narrows the host list also gets the host in its loosen block for an everywhere
-  answer; a team's list is added after the override, so it reaches that member as it is. The Manager is told only once
-  the member's effective hosts include it. If the policy store refuses the change, the item stays and shows why: in a
+  the agent is told the host is allowed from its next run.
+  - **Retry in place:** after an allow, each member whose request it closed is told "<host> is now allowed for
+    <member>; retry what was blocked" itself, inside the work it already has open: its card not in Done in the
+    request's deliverable, a run going, or its newest card not in Done, in a deliverable not ended. No new deliverable
+    is started for it. Only when nothing of that member is open is the team's Manager told: in the request's
+    deliverable while it is open, else in one new deliverable that retries the blocked card ("This retries card N.").
+    A member removed from the team since it asked is told nothing.
+  - **30 s batching:** allows reaching one receiver (a member, or the Manager when nothing is open) within 30 seconds
+    of each other are one message listing every host ("crl3.digicert.com and ocsp.digicert.com are now allowed for
+    Priya; ..."), so it runs once. Who receives it is looked up again when the 30 seconds end. A domain allow is one
+    message too, naming the pattern and every member whose requests it closed ("*.digicert.com is now allowed for
+    Priya and Bo; ...").
+  - **Retry chip:** a deliverable started to retry a card makes no card of its own. The original card gets a "retry"
+    line in its trail and, on the board, a small chip "Retried in deliverable N" ("Retried in deliverables N and M"
+    for more than one).
+  A member whose own override narrows the host list also gets the host in its loosen block for an everywhere
+  answer; a team's list is added after the override, so it reaches that member as it is. The allow notice is sent only
+  once the member's effective hosts include it. If the policy store refuses the change, the item stays and shows why: in a
   remote view, a call the Cloud Link refuses says to answer it in the window, and any other failure shows its own
   error. **Allow for this team** is one write, checked against every member's run first, so a refusal changes nothing.
   - **The team's allow list** (see Sandbox and policy): a member's policy shows each team host as
@@ -303,6 +315,19 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     told to use the https:// address: plain http is refused even once the host is allowed. Only a refused plain-http
     request to a real outside host carries this note. A gateway virtual host (`*.yawble.internal`), a model vendor or
     sign-in host, and an https refusal (CONNECT or `https://` absolute-form) never do.
+  - **Certificate checks:** the one exception to "only https". A built-in list of certificate-revocation (OCSP and
+    CRL) hosts of the major certificate authorities (Let's Encrypt, DigiCert, Amazon Trust, GlobalSign, Google Trust
+    Services, Sectigo, Comodo, Entrust, IdenTrust, Microsoft) is reachable from every run without an ask: a plain-http
+    absolute-form GET or POST on port 80 to a listed host is forwarded, and for `*.microsoft.com` only under `/pki/`.
+    Names are compared after IDN and case normalisation, by label boundary; user info, a trailing dot, a Host header
+    naming another host, another port, CONNECT and other methods are handled as for any host. Each forward is a
+    counted `cert-check` row in the gateway log, never a refusal. The list is read with `network.certCheckHosts`.
+    A certificate check is never a network ask: it adds nothing to Needs you or to the Monitor's "need you" count.
+  - **Certificate-check list in Settings:** Settings > Network shows the list read-only: each host's pattern (an exact
+    name, or `*.suffix` for any name under it), its certificate authority, and "only /pki/" where a path limit applies,
+    with plain http on port 80, GET or POST. It states the known gap: `oneocsp.microsoft.com` is not listed, so its
+    checks (outside `/pki/`) are refused like any other plain-http request. When the list cannot be read, it says so in one line instead of
+    showing an empty list.
   - **Limit:** at most five different hosts wait per member at once, counted by host even when they are one grouped
     item. A repeat of a host already waiting only counts up.
   - **Domain allows in the policy editors:** the global allowed hosts (Settings > Guardrails) and a member's Loosen…
@@ -622,6 +647,15 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     you type, the matches highlighted), and the status chips **Open**, **Needs you**, **Done**, **Closed/Expired** and
     **All**, each with its count. A summary line ("5 open · 1 needs you · 12 completed today") with a tiny sparkline of
     today's starts and completions per hour. The filters are remembered and kept in the page's address.
+  - **Work over time**: a chart below the filters, of the deliverables the filters show (the core's
+    `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Three lines: **Deliverables**
+    per period (left axis; the tooltip splits them into completed, open and closed), **Agent work hours** and **Script
+    run time** (a shared right axis, in hours). The lines differ by dash and marker as well as colour; each legend item
+    hides or shows its line; **Show as table** lists the values; the arrow keys step through the periods. A range
+    (last 7 days to last 5 years, remembered) and a period switch **Day / Week / Month / Quarter / Year** (Day up to 30
+    days, Week up to about 6 months, Month up to 2 years, else Quarter, until you pick one; your pick is remembered for
+    the page). Periods are in this computer's time zone. A core without the method shows no chart. The same chart is
+    the cloud's `<yawble-work-chart>` widget ([work-chart-widget.md](work-chart-widget.md)).
   - **Columns**: **Status** (an icon and a word: Running, Needs you, Waiting (for a slot, the lease or a wake-up),
     Idle (its tooltip counts down to its expiry), Stopped, Completed, Closed, Expired; a deliverable someone is working
     breathes gently, and holds still when the system asks for reduced motion); **Deliverable** (#id and the clean title: a dispatched item's own
@@ -646,6 +680,28 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - The Deliverables dialog and a team tile's deliverables show each deliverable's item label as the same link, and a
     deliverable node's panel on the Monitor names its backlog item.
   - Time only: no tokens or cost.
+- **Work statistics** (the core's `stats.workSeries`, read only): the deliverables, agent time and script time of the
+  Deliverables page's filter, per period, for a chart.
+  - Asked with `{ filter, bucket, from, to, tz }`. **filter** is exactly what `deliverables.list` takes (team, text,
+    state, goal, retros), read by the same code: the series counts exactly the deliverables the list shows, without the
+    list's row cap. **bucket** is `day`, `week`, `month`, `quarter` or `year`; left out, the range picks it (a day up to
+    30 days, a week up to about six months, a month up to two years, else a quarter). **from** and **to** are a date
+    (`2026-11-01`: that day; as **to**, the whole day) or an ISO time with its offset. **tz** is an IANA zone
+    (`Europe/London`); left out, this computer's. On Windows the core finds IANA zones through a table it carries
+    (`core/src/Yawble.Core/Stats/iana-windows-zones.tsv`), since it runs without ICU.
+  - Each bucket starts at local midnight in that zone (a week on Monday, a quarter on 1 January, April, July or
+    October) and is given as a UTC instant, so computers asked with the same zone return the same starts and the cloud
+    adds them up per start. A DST day is 23 or 25 hours. Periods with nothing in them are there, as zeros.
+  - Per bucket: **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or ended
+    in; in the bucket it ended in by how it ended (closed also counts expired), before that as open. **agentMs**: its
+    agents' runs (a run across a boundary is split, one still running counts up to now; a script's member and
+    interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split and up to now; a run a
+    tell started counts with the deliverable it ran in (when the filter keeps it), any other with its team (when the
+    filter's team, or all teams, includes it).
+  - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
+  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (off until you turn it on). It is a read
+    group: while it is on, a Visitor reads the statistics too, as a Visitor reads the Deliverables page; off, every
+    viewer is told to turn it on on the computer. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's
   size and when it was last modified.
   - Every member reads and writes it as plain files.
@@ -792,7 +848,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
       clones of archived teams are not counted: they are checked and fetched before the member's next run. After that, a clone gets a line only when its state changes. A branch whose work does not merge
       cleanly is a warning. A failed push names the branch, git's exit code and the remote. A failed periodic check
       names the check and the error. When the Cloud Link connection ends, the line gives the exception, how long the
-      connection lasted, which connection it was and the delay before the next one.
+      connection lasted, which connection it was and the delay before the next one. When the cloud site closes the
+      connection because it is restarting (a deploy), the line says so; the app reconnects after 1 to 3 s and keeps
+      trying every 1 to 3 s while the new site starts (20 tries), then backs off as usual (1 s doubling to 30 s).
 - Filters: team, member, each log's own columns, a date range, and free text across every column. The Member filter
   picks a member (that member's entries only), a team as a whole (its members' entries and the team's own), or, in All
   activity, `app` (the app's own entries only); picking one clears the others. In Diagnostics the team and member
@@ -1473,6 +1531,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Teams | **Default agents** for new teams (the Manager's name and agent, and optional members, each ticked **On new teams** or offered as a one-click add), and **Member names**: the list new members' first names come from, with **Generate** for a country |
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit |
+| Network | The built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http, read-only (see Network approvals) |
 | Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
 | Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
