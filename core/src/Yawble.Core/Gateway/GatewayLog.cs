@@ -23,7 +23,19 @@ public static class GatewayEventKinds
 
     /// <summary>A connection refused (503, closed) because the run's or every run's cap on open connections was reached.</summary>
     public const string ConnectionLimit = "connection-limit";
+
+    /// <summary>A request read through Read the web (GET/HEAD over the gateway's TLS interception): full URL (masked), status, bytes.</summary>
+    public const string ReadWeb = "read-web";
+
+    /// <summary>A request inside a Read the web tunnel refused (another method, a body, a long URL, a bad certificate upstream, the cap).</summary>
+    public const string ReadWebDenied = "read-web-denied";
+
+    /// <summary>A client ended the TLS handshake with the gateway's stand-in certificate (it pins certificates, or does not trust the CA).</summary>
+    public const string ReadWebHandshake = "read-web-handshake";
 }
+
+/// <summary>One host's Read the web requests for a team (<see cref="GatewayLog.ReadWebHosts"/>).</summary>
+public sealed record ReadWebHostTotal(string Host, long Requests, long Bytes);
 
 /// <summary>One decision of a run's gateway. Never carries a credential: tokens are logged as "Bearer &lt;redacted&gt;".</summary>
 public sealed record GatewayEvent(
@@ -40,6 +52,9 @@ public sealed record GatewayEvent(
 {
     /// <summary>How many times it happened: a host (plain http) or CONNECT (https) denied again in the same run adds to its first row (gateway_events.count).</summary>
     public int Count { get; init; } = 1;
+
+    /// <summary>The response bytes a Read the web request passed back (gateway_events.bytes, 0081); null for other rows.</summary>
+    public long? Bytes { get; init; }
 }
 
 /// <summary>
@@ -235,8 +250,8 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
         {
             using var connection = Storage.Db.OpenLog(connectionString);
             id = (long)connection.Scalar("""
-                INSERT INTO gateway_events (run_id, member, at, kind, guardrail, vhost, method, target, status, detail, count)
-                VALUES ($run, $member, $at, $kind, $guardrail, $vhost, $method, $target, $status, $detail, $count);
+                INSERT INTO gateway_events (run_id, member, at, kind, guardrail, vhost, method, target, status, detail, count, bytes)
+                VALUES ($run, $member, $at, $kind, $guardrail, $vhost, $method, $target, $status, $detail, $count, $bytes);
                 SELECT last_insert_rowid();
                 """,
                 ("$run", e.RunId),
@@ -249,7 +264,8 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
                 ("$target", Truncate(e.Target, 2048)),
                 ("$status", e.Status),
                 ("$detail", Truncate(e.Detail, 4096)),
-                ("$count", e.Count))!;
+                ("$count", e.Count),
+                ("$bytes", e.Bytes))!;
         }
         Written?.Invoke(e);
         return id;
@@ -296,7 +312,7 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
     {
         using var connection = Storage.Db.OpenLog(connectionString);
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT run_id, member, at, kind, guardrail, vhost, method, target, status, detail, count FROM gateway_events"
+        cmd.CommandText = "SELECT run_id, member, at, kind, guardrail, vhost, method, target, status, detail, count, bytes FROM gateway_events"
             + (runId is null ? "" : " WHERE run_id = $run") + " ORDER BY id;";
         if (runId is not null) cmd.Parameters.AddWithValue("$run", runId);
         using var reader = cmd.ExecuteReader();
@@ -313,8 +329,29 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
                 reader.StringOrNull(6),
                 reader.StringOrNull(7),
                 reader.IsDBNull(8) ? null : reader.GetInt32(8),
-                reader.StringOrNull(9)) { Count = reader.GetInt32(10) });
+                reader.StringOrNull(9)) { Count = reader.GetInt32(10), Bytes = reader.LongOrNull(11) });
         }
+        return list;
+    }
+
+    /// <summary>
+    /// A team's Read the web requests grouped by host: how many and how many response bytes, the most bytes first
+    /// (from <paramref name="since"/> when given). The team is the part of gateway_events.member before its '/'.
+    /// </summary>
+    public IReadOnlyList<ReadWebHostTotal> ReadWebHosts(string team, DateTimeOffset? since = null)
+    {
+        using var connection = Storage.Db.OpenLog(connectionString);
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT vhost, SUM(count), COALESCE(SUM(bytes), 0) FROM gateway_events
+            WHERE kind = $kind AND vhost IS NOT NULL AND lower(substr(member, 1, length($team) + 1)) = lower($team || '/')
+            """ + (since is null ? "" : " AND at >= $since") + " GROUP BY lower(vhost) ORDER BY 3 DESC, 2 DESC, 1;";
+        cmd.Parameters.AddWithValue("$kind", GatewayEventKinds.ReadWeb);
+        cmd.Parameters.AddWithValue("$team", team);
+        if (since is { } s) cmd.Parameters.AddWithValue("$since", s.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        using var reader = cmd.ExecuteReader();
+        var list = new List<ReadWebHostTotal>();
+        while (reader.Read()) list.Add(new ReadWebHostTotal(reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2)));
         return list;
     }
 

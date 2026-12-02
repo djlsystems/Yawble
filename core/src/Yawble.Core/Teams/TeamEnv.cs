@@ -24,6 +24,8 @@ public static partial class TeamEnv
         "HOME", "PATH", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "SYSTEMROOT", "WINDIR",
         "SYSTEMDRIVE", "PROGRAMDATA", "ALLUSERSPROFILE", "PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "LANG",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "UseSharedCompilation",
+        // Read the web's per-run trust (SandboxRequestCompiler.ReadWebEnvironment; GIT_CONFIG_* is under GIT_ above).
+        "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
     };
 
     public static bool Reserved(string name) =>
