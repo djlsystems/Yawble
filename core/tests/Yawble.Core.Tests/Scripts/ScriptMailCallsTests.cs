@@ -183,7 +183,7 @@ public sealed class ScriptMailCallsTests : IAsyncLifetime
     public async Task AnOperationAMailboxLacks_ABadArgument_AndAMailFailureAreTheCallsError()
     {
         var run = Run(_alpha);
-        Assert.Equal("refused: Sales inbox has no operation 'send' (a mailbox has list, get, search, thread, markRead, move)", await Refused(run, "Sales inbox", "send"));
+        Assert.Equal("refused: Sales inbox has no operation 'reply' (a mailbox has list, get, search, thread, markRead, move, send)", await Refused(run, "Sales inbox", "reply"));
         Assert.Equal("Sales inbox list: 'folder' is required", await Refused(run, "Sales inbox", "list"));
         Assert.Equal("Sales inbox list: no argument 'foldr' (it takes folder, since, unreadOnly, max, after)", await Refused(run, "Sales inbox", "list", new JsonObject { ["foldr"] = "INBOX" }));
         Assert.Equal("Sales inbox list: 'max' is not a whole number", await Refused(run, "Sales inbox", "list", new JsonObject { ["folder"] = "INBOX", ["max"] = 2.5 }));

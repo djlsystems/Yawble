@@ -39,8 +39,8 @@ public sealed class MailException(MailFailure failure, string message, Exception
 
 /// <summary>
 /// The mail-client seam: opens an authenticated IMAP or SMTP session for an email Connection. The app's own is
-/// <see cref="MailKitClientFactory"/>; the Email integration's actions (list, get, search, thread, markRead, move; send later) are written
-/// against these sessions. Opening never sends mail.
+/// <see cref="MailKitClientFactory"/>; the Email integration's actions (list, get, search, thread, markRead, move over IMAP; send over SMTP,
+/// <see cref="MailSend"/>) are written against these sessions. Opening never sends mail.
 /// </summary>
 public interface IMailClientFactory
 {
@@ -64,7 +64,7 @@ public interface IImapSession : IAsyncDisposable
     Task<IReadOnlyList<string>> ListFoldersAsync(CancellationToken ct);
 }
 
-/// <summary>An authenticated SMTP session; the Connection test opens one to check the sign-in and nothing sends mail. Disposing quits.</summary>
+/// <summary>An authenticated SMTP session: the Connection test opens one to check the sign-in (and sends nothing); a mailbox's send sends one message on it. Disposing quits.</summary>
 public interface ISmtpSession : IAsyncDisposable
 {
     ISmtpClient Client { get; }
