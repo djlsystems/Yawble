@@ -153,18 +153,23 @@ native library.
   install folders, the app's `bin/` and `roles/`. Denied: `data/`, the database, credentials, `grok-home/`, every
   other member and team, the CLI's own config and credential folders, and on macOS `~/.ssh` and `~/Library/Keychains`.
 - **Request compiler.** A pure function emits a create-and-run request with explicit containment, an explicit
-  environment, egress deny with the run's gateway as the only network proxy, UI off, clipboard none, and telemetry
-  off. On Windows it forbids DACL mutation; on macOS keychain access is off, and the only extra Mach services a run
+  environment, egress deny with the run's gateway as the only network proxy, UI off, clipboard none, and the request's
+  telemetry off (`telemetry.enabled: false`), which turns off the sandbox's optional events only: its four Required
+  Windows events are sent anyway (below, "What the sandbox sends"). On Windows it forbids DACL mutation; on macOS keychain access is off, and the only extra Mach services a run
   may reach are `com.apple.SecurityServer` and `com.apple.trustd.agent` (TLS certificate checks) and
   `com.apple.system.opendirectoryd.libinfo` (user and group lookups). SecurityServer serves only keychains whose files
   the run can read, and `~/Library/Keychains` is always denied (the invariants require it), so no login-keychain item
   reaches a run; the data-protection keychain service stays closed.
-- **Linux name lookups.** The sandbox binds `/run/systemd/resolve`, `/run/NetworkManager` and `/run/resolvconf`
-  read-only so that a symlinked `/etc/resolv.conf` resolves. A read-only bind does not stop a connect on a socket, and
-  with `hosts: ... resolve` in `nsswitch.conf` a lookup asks systemd-resolved over its socket, which answers from the
-  host without the gateway seeing it. The system bus, Avahi's socket and nscd's socket are the same kind of path.
-  Every such path that is on the host is an implicit denial in every Linux request (`LinuxResolverMasks`), which the
-  sandbox turns into a mask: an empty tmpfs over a folder, `/dev/null` over a file. With `/etc/nsswitch.conf` masked,
+- **Linux name lookups.** Sandbox release 1.0.1 binds `/run/systemd/resolve`, `/run/NetworkManager` and
+  `/run/resolvconf` read-only so that a symlinked `/etc/resolv.conf` resolves. A read-only bind does not stop a connect
+  on a socket, and with `hosts: ... resolve` in `nsswitch.conf` a lookup asks systemd-resolved over its socket, which
+  answers from the host without the gateway seeing it. The system bus, Avahi's socket and nscd's socket are the same
+  kind of path. Release 1.1.0 no longer binds those folders: it copies the resolver file into a private read-only
+  folder, recreates only the links to it, and keeps the host's resolver sockets (`io.systemd.Resolve` included) out in
+  every network mode. Yawble keeps its masks under 1.1.0 too: they still hold if a team grant ever reaches `/run`, and the
+  `nsswitch.conf` mask keeps glibc from loading any lookup module. Every such path that is on the host is an implicit
+  denial in every Linux request (`LinuxResolverMasks`), which the sandbox turns into a mask: an empty tmpfs over a
+  folder, `/dev/null` over a file (1.1.0 makes a folder mask read-only too). With `/etc/nsswitch.conf` masked,
   glibc uses its built-in `hosts: dns files` and loads no lookup module; with `/etc/resolv.conf` masked it asks
   `127.0.0.1:53`, the sandbox's own loopback. Plain DNS to any nameserver is closed by the proxy-only firewall, and the
   guardrail check proves it. One cost: with `nsswitch.conf` empty, users are looked up in `/etc/passwd` only, so a user
@@ -184,6 +189,15 @@ native library.
   core's own and its run is not live, when its owner's process is gone (pid not running, or running with another start
   time), or when it has no readable marker and is more than 24 hours old. It keeps another live core's folders, removes
   a marker whose folder is gone, and never follows a link. The dotnet wrapper and the MSBuild variables are unchanged.
+- **Claude's shell tools on Windows.** A Windows Claude run uses the PowerShell tool only. Git Bash cannot start in a
+  ProcessContainer (msys-2.0.dll fails with 0xC0000142, which the Bash tool showed as 66), so the seeded
+  `settings.json` denies the Bash tool (`permissions.deny: ["Bash"]`, `defaultMode` stays `bypassPermissions`).
+  `CLAUDE_CODE_DISABLE_WINDOWS_SHELL_LAUNCHER=1` makes Claude Code start PowerShell directly: its `cmd.exe` wrapper
+  crashed in the container (0xC0000005), so every call reported "Exit code 5". `PSModulePath` is set to the two
+  system module folders (`C:\Program Files\WindowsPowerShell\Modules`, `C:\Windows\System32\WindowsPowerShell\v1.0\Modules`).
+  If it is not set, Windows PowerShell adds the relative `WindowsPowerShell\Modules` first, because the container's
+  Documents folder does not resolve, and a cloned repo's own module could load. A team variable cannot set it in any
+  case, and the invariants refuse any other value. Linux, macOS and the other CLIs are unchanged.
 - **Allow localhost (macOS).** The request input has `AllowLocalhost`, set from the team's setting. The setting is off
   by default and set per team; turning it on or off is in the audit log, and a Cloud Link Visitor cannot set it (the
   core refuses the change).
@@ -210,6 +224,27 @@ native library.
 pre-release, when `sandbox.lock.json`, `Directory.Packages.props` and the restored SDK disagree, or when the sandbox
 no longer accepts a contract-1.0.0 request with telemetry off. Two malformed control requests must be refused, or the
 gate fails because the check could no longer tell the difference.
+
+### What the sandbox sends
+
+Telemetry off in the request is not "the sandbox sends nothing". On Windows, the sandbox (release 1.1.0: the
+`Microsoft.MXC` provider in `wxc-exec.exe` and the SDK's native library) sends Microsoft four Required diagnostic events
+for every request of a supported contract, 1.0.0 included: `MXC.ExecutionStart`, `MXC.ExecutionEnd`, `MXC.Error` and
+`MXC.ProcessExited`. The request's `telemetry.enabled: false`, consent and administrative policy do not stop them;
+Windows' own diagnostic-data setting does not govern them either. Off turns off only the optional events.
+
+| Event | When | Fields |
+|---|---|---|
+| all four | every event | the sandbox's version and channel (`Version`, `Channel`), `IsDebugging`, `UTCReplace_AppSessionGuid` (a random per-session id supplied by Windows' collector), `mxc.session_id` (a random id for one sandbox lifecycle), and the privacy product, data category and tags |
+| `MXC.ExecutionStart` | an invocation began (before the program starts) | `mxc.sandbox_kind`, `mxc.backend`, `mxc.capture_denials` (learning mode), `mxc.outcome` = `started`, `mxc.exit_code` and `mxc.duration_ms` = 0, empty `mxc.failure_reason`, `mxc.phase`, `__TlgCV__` (correlation vector) |
+| `MXC.ExecutionEnd` | the run ended, or failed before it could start | the same fields with the outcome (`success` or `failure`), exit code, duration in ms and failure category |
+| `MXC.Error` | an execution error | `mxc.sandbox_kind`, `mxc.backend`, `mxc.error_type` (`config_error`, `policy_error`, `process_error`, `timeout`, `init_error`, `internal_error`, `cancelled`, `unknown`), `mxc.exit_code`, `mxc.phase`, `__TlgCV__` |
+| `MXC.ProcessExited` | the sandboxed program exited on its own | the sandbox's identity for it (an opaque id, or `redacted`), its process id and its exit code |
+
+They never carry command lines, environment values, file paths, user names, credentials, program output or error
+text. On Linux (Bubblewrap) and macOS (Seatbelt) the sandbox sends no telemetry. The System panel shows this in one
+sentence beside the request contract (`SandboxTelemetry.Summary`, through `core.getInfo`'s `sandbox.sends`). Source:
+microsoft/mxc v1.1.0 `docs/development/architecture/telemetry.md` and the v1.1.0 release notes.
 
 ## Gateway, credentials and bridge
 

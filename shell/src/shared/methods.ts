@@ -13,7 +13,7 @@ import type {
   CompanionActionStatus, CompanionList, CompanionStatus, ConciergeDefaults, ConciergeWatch, Connection,
   ConnectionAttention, Conversation, ConversationSummary, CredentialStatus, Decision, DeletePreview,
   DeliverableDetail, DeliverableSummary, DeliverablesListAnswer, DetectedCli, DiscoverChecklistData, DiscoverJobData,
-  DocFile, DocList, DoctorCheck, EmailIntegration, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
+  DocFile, DocList, DoctorCheck, EmailIntegration, EmailSendPolicy, EmailSendPolicySet, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
   GitStatus, GlobalPolicyDoc, Goal, GoalAssignAnswer, GoalDeleteAnswer, GoalsListAnswer, GuardrailState, HostProblem,
   HostTaskInfo, IntegrationAsk, IntegrationInfo, LinkStatus, LogPage, LogPrunePreview, LogSourceInfo, LogWho,
   McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult,
@@ -22,6 +22,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './api';
+import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
 export interface Method<P, R> { readonly params?: P; readonly result?: R }
@@ -187,6 +188,8 @@ export const CORE_METHODS = {
   'integrations.discoverStatus': m<Loose, DiscoverJobData>(),
   'integrations.emailEnable': m<Loose, any>(),
   'integrations.emailList': m<Loose, EmailIntegration[]>(),
+  'integrations.emailPolicy': m<{ name: string; teamId: number }, EmailSendPolicy>(),
+  'integrations.emailPolicySet': m<EmailSendPolicySet, EmailSendPolicy>(),
   'integrations.emailSave': m<Loose, EmailIntegration>(),
   'integrations.enable': m<Loose, any>(),
   'integrations.list': m<Loose, { integrations: IntegrationInfo[] }>(),
@@ -315,6 +318,8 @@ export const CORE_METHODS = {
   'skills.save': m<Loose, Skill>(),
   'skills.conciergeLessons': m<None, TeamLessons>(),
   'skills.versions': m<{ teamId: number | null; name: string }, SkillVersion[]>(),
+
+  'stats.workSeries': m<WorkSeriesParams, WorkSeriesAnswer>(),
 
   'tasks.asks': m<Loose, IntegrationAsk[]>(),
   'tasks.cancel': m<Loose, any>(),

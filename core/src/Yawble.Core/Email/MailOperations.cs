@@ -13,9 +13,10 @@ public sealed record MailOperation(string Name, bool Changes, IReadOnlyList<Mail
 
 /// <summary>
 /// The operations a mailbox integration has (pinned in docs/connections-and-integrations.md): list, get, search and
-/// thread read; markRead and move change. There is no send, reply or delete. Each takes its arguments by name as a JSON
+/// thread read; markRead, move and send change. There is no reply or delete. Each takes its arguments by name as a JSON
 /// object and gives plain JSON: list gives { messages, cursorReset }, get, markRead and move give one message, search
-/// and thread give a list of messages.
+/// and thread give a list of messages, send gives { sent, to, cc, subject, messageId }. send goes over the Connection's SMTP
+/// under the team's send policy (<see cref="MailSend"/>); it is not run by <see cref="RunAsync"/>.
 /// </summary>
 public static partial class MailOperations
 {
@@ -25,11 +26,15 @@ public static partial class MailOperations
     public const string Thread = "thread";
     public const string MarkRead = "markRead";
     public const string Move = "move";
+    public const string Send = "send";
 
     public const string Text = "string";
     public const string Bool = "boolean";
     public const string Whole = "integer";
     public const string Instant = "date-time";
+
+    /// <summary>One text, or a list of texts (each one bare address or one full file path; a list in one text is refused later).</summary>
+    public const string Texts = "string-list";
 
     public static readonly IReadOnlyList<MailOperation> All =
     [
@@ -65,6 +70,15 @@ public static partial class MailOperations
             new("id", Text, true, "The message's id."),
             new("folder", Text, true, "The folder to move it to (Gmail: the label)."),
         ]),
+        new(Send, true,
+        [
+            new("to", Texts, true, "One bare address (name@example.com) or a list of them. Each must be allowed by the team's send policy."),
+            new("cc", Texts, false, "Copies: one bare address or a list; each allowed like to."),
+            new("subject", Text, true, "One line, no line breaks."),
+            new("text", Text, true, "The plain-text body."),
+            new("html", Text, false, "An HTML body besides the text."),
+            new("attach", Texts, false, "Full paths of files in the team's documents or a folder granted to the script or team, within the size cap."),
+        ]),
     ];
 
     public static MailOperation? Find(string name) => All.FirstOrDefault(o => o.Name == name);
@@ -95,6 +109,10 @@ public static partial class MailOperations
                     throw new ArgumentException($"'{a.Name}' is not a whole number");
                 case Text or Instant when kind != JsonValueKind.String:
                     throw new ArgumentException($"'{a.Name}' is not text");
+                case Texts when kind == JsonValueKind.String:
+                    break;
+                case Texts when value is not JsonArray list || list.Any(i => i?.GetValueKind() != JsonValueKind.String):
+                    throw new ArgumentException($"'{a.Name}' is not text or a list of texts");
                 case Text when a.Required && value.GetValue<string>().Trim().Length == 0:
                     throw new ArgumentException($"'{a.Name}' is empty");
                 case Instant:
@@ -114,6 +132,7 @@ public static partial class MailOperations
         Thread => Many(await m.ThreadAsync(TextOf(a, "threadId")!, ct)),
         MarkRead => (await m.MarkReadAsync(TextOf(a, "id")!, TextOf(a, "folder"), ct)).ToJson(),
         Move => (await m.MoveAsync(TextOf(a, "id")!, TextOf(a, "folder")!, null, ct)).ToJson(),
+        Send => throw new ArgumentException("send goes over SMTP under the team's send policy, not on the IMAP mailbox"),
         _ => throw new ArgumentException($"no operation '{Clip(operation.Name)}'"),
     };
 

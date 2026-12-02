@@ -28,7 +28,8 @@ test('window shows core version and getAvailableBackends() over IPC', async () =
     await window.locator('[data-test=open-system]').click();
     const version = window.locator('[data-test=core-version]');
     await expect(version).toHaveText(/^\d+\.\d+\.\d+/, { timeout: 60_000 });
-    await expect(window.locator('[data-test=sandbox-contract]')).toContainText('1.0.0 · telemetry off');
+    await expect(window.locator('[data-test=sandbox-contract]')).toContainText('1.0.0 · optional telemetry off');
+    await expect(window.locator('[data-test=sandbox-sends]')).toContainText('MXC.ExecutionStart, MXC.ExecutionEnd, MXC.Error, MXC.ProcessExited');
     await expect(window.locator('[data-test=sandbox-sdk]')).toContainText('1.1.0');
     // The core that answered holds the test's own data folder (its lock file is there), not the person's.
     expect(existsSync(path.join(dataDir, 'core.lock')), 'the core locked the temp data folder').toBe(true);

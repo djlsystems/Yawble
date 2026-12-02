@@ -380,8 +380,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     its progress and result in the item and the **Approvals** log, like winget on Windows.
   - Closing the password window (pkexec exit code 126) or not being authorized (127) installs nothing: the item stays
     open and says so in plain words, with **Install** again; it is not reported as a package failure.
-  - Afterwards the app looks for the program again where a run's PATH looks (`/usr/local/bin`, `/usr/bin`, `/bin`,
-    which every sandbox reads). Found: every open request for that tool closes and each Manager is told
+  - Afterwards the app looks for the program again where every sandbox reads it (`/usr/bin`, `/bin`; `/usr/local/bin`
+    is on a run's PATH, but the sandbox does not mount `/usr/local`, so only a Node.js there counts, see Scripts). Found: every open request for that tool closes and each Manager is told
     "<tool> is installed; retry what was blocked". Not found: the item stays open with the package manager's output
     and **Try again**. A program found only under your home folder (such as `~/.dotnet/dotnet`) is not one a run can
     use: the item says the sandbox cannot see it.
@@ -719,6 +719,15 @@ public https sites that are not on their allowlist, without a network request fo
     you type, the matches highlighted), and the status chips **Open**, **Needs you**, **Done**, **Closed/Expired** and
     **All**, each with its count. A summary line ("5 open · 1 needs you · 12 completed today") with a tiny sparkline of
     today's starts and completions per hour. The filters are remembered and kept in the page's address.
+  - **Work over time**: a chart below the filters, of the deliverables the filters show (the core's
+    `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Three lines: **Deliverables**
+    per period (left axis; the tooltip splits them into completed, open and closed), **Agent work hours** and **Script
+    run time** (a shared right axis, in hours). The lines differ by dash and marker as well as colour; each legend item
+    hides or shows its line; **Show as table** lists the values; the arrow keys step through the periods. A range
+    (last 7 days to last 5 years, remembered) and a period switch **Day / Week / Month / Quarter / Year** (Day up to 30
+    days, Week up to about 6 months, Month up to 2 years, else Quarter, until you pick one; your pick is remembered for
+    the page). Periods are in this computer's time zone. A core without the method shows no chart. The same chart is
+    the cloud's `<yawble-work-chart>` widget ([work-chart-widget.md](work-chart-widget.md)).
   - **Columns**: **Status** (an icon and a word: Running, Needs you, Waiting (for a slot, the lease or a wake-up),
     Idle (its tooltip counts down to its expiry), Stopped, Completed, Closed, Expired; a deliverable someone is working
     breathes gently, and holds still when the system asks for reduced motion); **Deliverable** (#id and the clean title: a dispatched item's own
@@ -911,7 +920,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
       clones of archived teams are not counted: they are checked and fetched before the member's next run. After that, a clone gets a line only when its state changes. A branch whose work does not merge
       cleanly is a warning. A failed push names the branch, git's exit code and the remote. A failed periodic check
       names the check and the error. When the Cloud Link connection ends, the line gives the exception, how long the
-      connection lasted, which connection it was and the delay before the next one.
+      connection lasted, which connection it was and the delay before the next one. When the cloud site closes the
+      connection because it is restarting (a deploy), the line says so; the app reconnects after 1 to 3 s and keeps
+      trying every 1 to 3 s while the new site starts (20 tries), then backs off as usual (1 s doubling to 30 s).
 - Filters: team, member, each log's own columns, a date range, and free text across every column. The Member filter
   picks a member (that member's entries only), a team as a whole (its members' entries and the team's own), or, in All
   activity, `app` (the app's own entries only); picking one clears the others. In Diagnostics the team and member
@@ -1130,9 +1141,11 @@ the part that needs judgment.
 Scripts need Node.js 22 or later; the app does not ship it. A run is refused with "Scripts need Node.js 22 or later"
 when none is found, or with the version it found when that is older. Where the app looks, and what a run may read:
 - **Windows**: the folder of the first `node.exe` on PATH, on the run's PATH and read-only.
-- **Linux**: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` first (every run reads these; nothing is
-  granted; it may really be `nodejs` or `node-22` behind a `node` link there, while a `node` link there that goes into
-  the home is granted like a per-user install). Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
+- **Linux**: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` first. In `/usr/bin` or `/bin` nothing is granted
+  (every run reads these; it may really be `nodejs` or `node-22` behind a `node` link there). The sandbox does not mount
+  `/usr/local`, so a `/usr/local/bin/node` is granted as that file and `/usr/local/lib/node_modules` (never `/usr/local`),
+  and a `node` link in `/usr/local/bin` to a differently named program is skipped. A `node` link in a system folder that
+  goes into the home is granted like a per-user install. Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
   nvm (`~/.nvm/versions/node/*/bin`), Volta (`~/.volta/tools/image/node/*/bin`; its `~/.volta/bin` shim is skipped)
   and fnm (`node-versions/*/installation/bin` under `$FNM_DIR`, `~/.local/share/fnm` or `~/.fnm`), newest version first, after
   links. Its real `bin` folder goes on the run's PATH and its own install folder is granted read-only (for example

@@ -92,6 +92,7 @@ try {
     coreVersion: await version.textContent(),
     sdk: await window.locator('[data-test=sandbox-sdk]').textContent(),
     contract: await window.locator('[data-test=sandbox-contract]').textContent(),
+    sends: await window.locator('[data-test=sandbox-sends]').textContent(),
     backends: await window.locator('[data-test=backends-json]').textContent(),
     hostChecks,
     guardrail,
@@ -101,7 +102,9 @@ try {
   // The title names the open page: "Yawble", or "<page> · Yawble".
   if (!/(^| · )Yawble$/.test(info.title)) throw new Error(`window title is ${info.title}`);
   if (!/^\d+\.\d+\.\d+/.test(info.coreVersion ?? '')) throw new Error(`no core version in the window: ${info.coreVersion}`);
-  if (!info.contract?.includes('1.0.0 · telemetry off')) throw new Error(`unexpected sandbox contract line: ${info.contract}`);
+  if (!info.contract?.includes('1.0.0 · optional telemetry off')) throw new Error(`unexpected sandbox contract line: ${info.contract}`);
+  if (!info.sends?.includes('MXC.ExecutionStart, MXC.ExecutionEnd, MXC.Error, MXC.ProcessExited'))
+    throw new Error(`the System panel does not say what the sandbox sends: ${info.sends}`);
   if (hostReady && info.hostChecks.length > 0) throw new Error(`the startup probe says this host is not ready: ${info.hostChecks.join(' | ')}`);
   const bridge = path.join(info.resourcesPath, 'bin', process.platform === 'win32' ? 'yawble-bridge.exe' : 'yawble-bridge');
   if (!existsSync(bridge)) throw new Error(`the installed app has no bridge at ${bridge}`);

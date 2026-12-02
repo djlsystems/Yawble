@@ -318,7 +318,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'scripts.integrations': () => [],
   'app.overview': () => ({ ...(alerts ? { alerts } : {}), slots: { running: 1, limit: 4, queued: 1 }, teams: teamList(), needsYou: 4, networkAsks: 1, toolAsks: 1, heavy: { limit: 1, holders: [{ team: 'payments', member: 'DeveloperAda', what: 'full test suite', since: iso(2) }], queue: [] },
     // As the core tells a cloud viewer: the Cloud Link groups the person allows (here host terminals and programs only).
-    cloudAllows: { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false } }),
+    cloudAllows: { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false, workStats: false } }),
   'ops.backups': () => [],
   'ops.keepDaily': () => ({ keepDaily: 7 }),
   'ops.restoreStatus': () => ({ pending: null, last: null }),
