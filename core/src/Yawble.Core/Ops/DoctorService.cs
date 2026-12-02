@@ -158,15 +158,28 @@ public sealed class DoctorService(
 
     private DoctorCheck Sandbox()
     {
+        // Windows: the build against windows-builds.json, first; too old fails the check whatever else is in order (the
+        // sandbox refuses to start every run on it). The app's first Doctor run, at start-up, shows it in "Needs You".
+        var windows = system.WindowsBuild() is { } build ? Sandboxing.WindowsBuildCheck.Check(build) : null;
+        var windowsPart = windows switch
+        {
+            null => null,
+            { Supported: false } v => v.Message!,
+            { Needed: { } line } v => $"Windows build {v.Current} (the sandbox needs {line.Needs} or later)",
+            { } v => $"Windows build {v.Current} (a release newer than the sandbox's list)",
+        };
         var s = system.Sandbox();
         if (s.LauncherProblem is not null)
-            return new DoctorCheck("sandbox", "Sandbox", DoctorStatus.Fail, $"the sandbox launcher is not available: {s.LauncherProblem}");
-        var status = DoctorStatus.Ok;
-        var parts = new List<string> { "sandbox launcher available" };
+            return new DoctorCheck("sandbox", "Sandbox", DoctorStatus.Fail,
+                (windows is { Supported: false } ? windowsPart + "; " : "") + $"the sandbox launcher is not available: {s.LauncherProblem}");
+        var status = windows is { Supported: false } ? DoctorStatus.Fail : DoctorStatus.Ok;
+        var parts = new List<string>();
+        if (windowsPart is not null) parts.Add(windowsPart);
+        parts.Add("sandbox launcher available");
         switch (s.GuardrailState)
         {
             case "done": parts.Add("last guardrail check passed" + (s.GuardrailDetail is null ? "" : $" ({s.GuardrailDetail})")); break;
-            case "failed": status = DoctorStatus.Warn; parts.Add($"last guardrail check failed: {s.GuardrailDetail}"); break;
+            case "failed": status = DoctorStatus.Worst(status, DoctorStatus.Warn); parts.Add($"last guardrail check failed: {s.GuardrailDetail}"); break;
             default: parts.Add("guardrail check not run yet"); break;
         }
         if (s.GatewayProblem is null) parts.Add("gateway answered a test request");
