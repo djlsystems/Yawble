@@ -85,9 +85,6 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
     /// <summary>The run's connection-limit row per cap (its detail), which a repeat counts on: a flood is one row, not one per connection.</summary>
     private readonly Dictionary<(long, string), long> _limitRefused = [];
 
-    /// <summary>The run's connection-limit row per cap (its detail), which a repeat counts on: a flood is one row, not one per connection.</summary>
-    private readonly Dictionary<(long, string), long> _limitRefused = [];
-
     /// <summary>
     /// Runs and model vhosts whose successful forward is written, with no credential problem or rate limit there since
     /// (which a later success must answer). Absent: the next 2xx forward on it is written.
