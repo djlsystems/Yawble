@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -152,9 +152,11 @@ describe('macOS Restart to update: the files on disk', () => {
 
 // ---- the helper itself, on a fake bundle ----
 
-/** A POSIX shell that really runs here, or null (Windows without one: the swap tests are skipped). */
+/** A POSIX shell that really runs here, or null (Windows without one: the swap tests are skipped). On Windows it is Git's
+ * own bash (usr/bin), given by its full path: Git's bin/bash.exe is a launcher that puts /usr/bin ahead of the PATH it is
+ * given (so the real ps and mv would win over the fakes), and a bare "bash" can be WSL's, which sees none of these paths. */
 function findShell(): string | null {
-  const candidates = process.platform === 'win32' ? ['bash', 'C:/Program Files/Git/bin/bash.exe'] : ['/bin/bash', 'bash', '/bin/sh'];
+  const candidates = process.platform === 'win32' ? ['C:/Program Files/Git/usr/bin/bash.exe'] : ['/bin/bash', 'bash', '/bin/sh'];
   for (const c of candidates) {
     const r = spawnSync(c, ['-c', 'echo ok'], { encoding: 'utf8', timeout: 20_000 });
     if (r.status === 0 && r.stdout.trim() === 'ok') return c;
@@ -202,9 +204,13 @@ describe.skipIf(!shell)('the macOS helper (apply-update.sh) on a fake bundle', (
     return p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_m, d: string) => `/${d.toLowerCase()}`);
   }
   function runHelper(extra: string[] = [], env: Record<string, string> = {}) {
+    // Windows names the variable Path: a second PATH beside it is not the one the shell gets, so the fakes would not be
+    // found. Every spelling is dropped and one PATH given, the fakes first (Git Bash's own tools after them on Windows).
+    const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+    const rest = process.platform === 'win32' ? '/usr/bin:/bin' : (process.env.PATH ?? '');
     const r = spawnSync(shell!, [toSh(helperScript), toSh(staged), toSh(target), toSh(log), ...extra], {
       encoding: 'utf8', timeout: 60_000,
-      env: { ...process.env, PATH: `${toSh(fakes)}:${process.env.PATH ?? ''}`.replace(/;/g, ':'), YAWBLE_UPDATE_WAIT: '2', ...env },
+      env: { ...base, PATH: `${toSh(fakes)}:${rest}`, YAWBLE_UPDATE_WAIT: '2', ...env },
     });
     return { status: r.status, log: existsSync(log) ? readFileSync(log, 'utf8') : '', calls: readFileSync(record, 'utf8') };
   }
@@ -224,10 +230,13 @@ describe.skipIf(!shell)('the macOS helper (apply-update.sh) on a fake bundle', (
     expect(r.log).toMatch(/installed; started/);
   });
 
-  it('changes nothing while the app or the core still runs', () => {
+  // Git Bash on Windows keeps no process table shared between bashes started apart, so kill -0 there never sees the pid.
+  it.skipIf(process.platform === 'win32')('changes nothing while the app or the core still runs', async () => {
     fake('open'); fake('xattr'); fake('ps');
-    const sleeper = spawnSync(shell!, ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' });
-    const pid = sleeper.stdout.trim();
+    // A process the test holds (exec keeps the shell's own pid): a sleep sent to the background of a shell that then
+    // exits does not outlive it on Windows' Git Bash.
+    const sleeper = spawn(shell!, ['-c', 'echo $$; exec sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const pid = await new Promise<string>((resolve) => sleeper.stdout!.once('data', (b) => resolve(String(b).trim())));
     try {
       const r = runHelper([pid]);
       expect(r.status).toBe(1);
@@ -236,7 +245,7 @@ describe.skipIf(!shell)('the macOS helper (apply-update.sh) on a fake bundle', (
       expect(existsSync(staged)).toBe(true);
       expect(r.calls).not.toMatch(/^(open|xattr) /m);
       expect(leftovers()).toEqual([]);
-    } finally { spawnSync(shell!, ['-c', `kill ${pid} 2>/dev/null`]); }
+    } finally { sleeper.kill(); spawnSync(shell!, ['-c', `kill ${pid} 2>/dev/null`]); }
   });
 
   it('changes nothing while a process runs from the installed bundle', () => {
