@@ -183,8 +183,12 @@ native library.
   launcher and the policy dry run give it the real disk, tests a fake). A real folder or file, also one reached through
   valid links, is kept as given, and so is a plain missing path (1.1.0 allows missing trailing names). A path that
   runs through a dangling link is denied as its would-be target, the real folder the links lead to plus the missing
-  names, so that place stays denied if it appears during the run; a dangling link never turns into an open door. Only
-  a loop (more than 40 links) or a link that cannot be read is left out, as no form of it exists to deny. Each path
+  names (a trailing slash given is kept), so that place stays denied if it appears during the run; a dangling link
+  never turns into an open door. Names are taken one at a time as realpath(3) takes them, never collapsed by text:
+  `.` stays, `..` goes to the parent of the real folder reached (at `/` it stays `/`). A `..` after a missing name
+  (`~/.ssh -> gone/..`) has no would-be form, as the OS stops at the missing name: that path is left out, like a loop
+  (more than 40 links) or a link that cannot be read. A rewrite is never `/`, the home, the app root or a grant, and
+  every path the request carries is absolute and normal (no `.`, `..` or `//`; checked by the invariants). Each path
   rewritten or left out is named in the launcher's log with the reason, and the invariants accept an implicit denial
   only in its listed form. A link mended later is denied as given from the next launch on. Windows is unchanged.
   `LinuxResolverMasks.Present` still leaves out a missing or dangling resolver path on its own.

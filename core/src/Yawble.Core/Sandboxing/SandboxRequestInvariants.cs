@@ -228,6 +228,20 @@ public static class SandboxRequestInvariants
         // out (DeniedLinks); the compiler lists each such change. Windows never has one.
         var changes = deniedChanges ?? [];
         if (os == TargetOs.Windows && changes.Count > 0) Fail("a denied path is never rewritten or left out on Windows");
+        // Linux and macOS: Seatbelt and Landlock match literal paths, so every path the request carries is absolute and
+        // normal (no ".", no "..", no "//"); a rewritten denial is never the root, the home, the app root or a grant.
+        if (os != TargetOs.Windows)
+        {
+            foreach (var (key, list) in new[] { ("deniedPaths", denied), ("readonlyPaths", ro), ("readwritePaths", rw) })
+                foreach (var p in list.Where(p => !DeniedLinks.IsNormal(p)))
+                    Fail($"filesystem.{key}: '{p}' is not an absolute normal path (no '.', '..' or '//')");
+            static string Bare(string p) => p.Length > 1 ? p.TrimEnd('/') : p;
+            var never = new List<string> { "/", R(l.Home), appRoot };
+            never.AddRange(ro.Concat(rw));
+            foreach (var c in changes.Where(c => c.Emitted is not null))
+                if (never.Any(n => paths.Same(Bare(c.Emitted!), Bare(n))))
+                    Fail($"denied path '{c.Given}' is rewritten to '{c.Emitted}', which is never denied (the root, the home, the app root or a grant)");
+        }
         foreach (var implicitDeny in l.ImplicitDenied.Select(R))
         {
             var change = changes.FirstOrDefault(c => paths.Same(c.Given, implicitDeny));

@@ -213,7 +213,11 @@ public class DeniedLinkTests
     {
         var disk = AliceHome().Folder("/home/alice/real").Link("/home/alice/.ssh", "dotfiles/ssh");
         // lstat("<link>/") would follow the link: the walk looks at the link itself and still finds it dangling.
-        Assert.Equal(("/home/alice/dotfiles/ssh", "a dangling link"), DeniedLinks.Check("/home/alice/.ssh/", disk.Lstat));
+        // The trailing slash is kept on the rewritten path too, as on a kept one.
+        Assert.Equal(("/home/alice/dotfiles/ssh/", "a dangling link"), DeniedLinks.Check("/home/alice/.ssh/", disk.Lstat));
+        disk.Link("/home/alice/.vault", "/vault/ssh");
+        Assert.Equal(("/vault/ssh/", "a dangling link"), DeniedLinks.Check("/home/alice/.vault/", disk.Lstat));
+        Assert.Equal(("/vault/ssh", "a dangling link"), DeniedLinks.Check("/home/alice/.vault", disk.Lstat));
         Assert.Equal(("/home/alice/real/", (string?)null), DeniedLinks.Check("/home/alice/real/", disk.Lstat));
         Assert.Equal(("/home/alice/gone/", (string?)null), DeniedLinks.Check("/home/alice/gone/", disk.Lstat));
         var (kept, _) = DeniedLinks.Apply(["/home/alice/real/"], disk.Lstat, new PolicyPaths(TargetOs.Linux, "/home/alice"));
@@ -225,6 +229,129 @@ public class DeniedLinkTests
         var denied = Denied(Compile(TargetOs.Linux, disk, global));
         Assert.Contains("/home/alice/dotfiles/gnupg", denied);
         Assert.DoesNotContain(denied, d => d.StartsWith("/home/alice/.gnupg", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("gone/..")]
+    [InlineData("gone/../..")]
+    [InlineData("/gone/..")]
+    [InlineData("gone/../src/proj")]
+    [InlineData("gone/../.local/share/yawble")]
+    [InlineData("gone/../../../../x")]
+    public void ADotDotAfterAMissingNameIsLeftOutNeverCollapsedByText(string target)
+    {
+        // ~/.ssh -> gone/.. with gone missing: collapsed by text it reaches a real folder (the home, /, a project, the app's
+        // folder), but to the OS it is a dangling link (ENOENT at gone). No form of it exists to deny: left out and logged.
+        var disk = AliceHome().Folder("/home/alice/src/proj").Link("/home/alice/.ssh", target);
+        Assert.Null(disk.Real("/home/alice/.ssh"));
+        var (emitted, why) = DeniedLinks.Check("/home/alice/.ssh", disk.Lstat);
+        Assert.Null(emitted);
+        Assert.StartsWith("a missing folder followed by ..", why);
+        Assert.DoesNotContain("climbs above the root", why);
+
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription);
+        var compiled = Compile(TargetOs.Linux, disk);
+        var denied = Denied(compiled);
+        Assert.DoesNotContain("/home/alice/.ssh", denied);
+        Assert.DoesNotContain("/", denied);
+        Assert.DoesNotContain("/home/alice", denied);
+        Assert.DoesNotContain("/home/alice/src/proj", denied);
+        Assert.DoesNotContain("/home/alice/.local/share/yawble", denied);
+        Assert.DoesNotContain("/x", denied);
+        var change = Assert.Single(compiled.DeniedChanges);
+        Assert.Equal("/home/alice/.ssh", change.Given);
+        Assert.Null(change.Emitted);
+        Assert.StartsWith("denied path /home/alice/.ssh is a missing folder followed by ..", change.Describe());
+        Assert.All(denied, d => Assert.True(DeniedLinks.IsNormal(d), d));
+        Assert.Empty(SandboxRequestInvariants.Check(compiled, run));
+    }
+
+    [Theory]
+    [InlineData("gone/./x", "/home/alice/gone/x")]
+    [InlineData("gone/.", "/home/alice/gone")]
+    [InlineData("./gone/./keys/.", "/home/alice/gone/keys")]
+    public void ADotInADanglingTargetIsNeverEmitted(string target, string wouldBe)
+    {
+        var disk = AliceHome().Link("/home/alice/.ssh", target);
+        Assert.Equal((wouldBe, "a dangling link"), DeniedLinks.Check("/home/alice/.ssh", disk.Lstat));
+        Assert.Equal((wouldBe + "/", "a dangling link"), DeniedLinks.Check("/home/alice/.ssh/", disk.Lstat));
+
+        var compiled = Compile(TargetOs.Linux, disk);
+        var denied = Denied(compiled);
+        Assert.Contains(wouldBe, denied);
+        Assert.All(denied, d => Assert.True(DeniedLinks.IsNormal(d), d));
+        Assert.Empty(SandboxRequestInvariants.Check(compiled, PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription)));
+    }
+
+    [Fact]
+    public void ADotDotAtTheRootStaysAtTheRoot()
+    {
+        // Through real folders, as the OS does: /home/alice/../../../../../x is /x.
+        var disk = AliceHome().Link("/home/alice/.ssh", "../../../../../x").Link("/home/alice/.aws", "/../../aws");
+        Assert.Null(disk.Real("/home/alice/.ssh"));
+        Assert.Equal(("/x", "a dangling link"), DeniedLinks.Check("/home/alice/.ssh", disk.Lstat));
+        Assert.Equal(("/aws", "a dangling link"), DeniedLinks.Check("/home/alice/.aws", disk.Lstat));
+        // A real /x is then reached: the link is valid and kept as given.
+        disk.Folder("/x");
+        Assert.Equal("/x", disk.Real("/home/alice/.ssh"));
+        Assert.Equal(("/home/alice/.ssh", (string?)null), DeniedLinks.Check("/home/alice/.ssh", disk.Lstat));
+
+        // Through a missing name, the missing-folder rule applies, never "climbs above the root".
+        disk.Link("/home/alice/.gnupg", "gone/../../../../x");
+        var (emitted, why) = DeniedLinks.Check("/home/alice/.gnupg", disk.Lstat);
+        Assert.Null(emitted);
+        Assert.StartsWith("a missing folder followed by ..", why);
+    }
+
+    [Fact]
+    public void AGivenPathNotInNormalFormIsEmittedNormal()
+    {
+        var disk = AliceHome().Folder("/home/alice/real").Link("/home/alice/.ssh", "dotfiles");
+        Assert.Equal(("/home/alice/real", "a path not in normal form"), DeniedLinks.Check("/home/alice/dotfiles/../real", disk.Lstat));
+        Assert.Equal(("/home/alice/real/", "a path not in normal form"), DeniedLinks.Check("/home/alice/./real//", disk.Lstat));
+        // ".." after a link goes to the link's REAL parent: ~/.ssh/.. is /home/alice (dotfiles' parent), never collapsed by text.
+        Assert.Equal(("/home/alice/missing", "a path not in normal form"), DeniedLinks.Check("/home/alice/.ssh/../missing", disk.Lstat));
+        Assert.Equal(((string?)null, "a path not in normal form that resolves to the root"), DeniedLinks.Check("/home/../..", disk.Lstat));
+        Assert.Null(DeniedLinks.Check("/home/alice/gone/../real", disk.Lstat).Emitted);
+    }
+
+    [Fact]
+    public void ARewriteIsNeverTheRootTheHomeTheAppRootOrAGrant()
+    {
+        var paths = new PolicyPaths(TargetOs.Linux, "/home/alice");
+        // A rewrite that would deny a grant (a missing grant folder): left out, logged.
+        var disk = AliceHome().Link("/home/alice/.ssh", "/srv/grant");
+        var (denied, changes) = DeniedLinks.Apply(["/home/alice/.ssh", "/home/alice/.aws/"], disk.Lstat, paths, ["/srv/grant", "/home/alice/.aws"]);
+        Assert.DoesNotContain(denied, d => d.StartsWith("/srv", StringComparison.Ordinal));
+        var change = Assert.Single(changes, c => c.Given == "/home/alice/.ssh");
+        Assert.Null(change.Emitted);
+        Assert.Contains("never denied", change.Why);
+        // A kept path is never touched by this rule.
+        Assert.Contains("/home/alice/.aws/", denied);
+    }
+
+    [Fact]
+    public void TheInvariantsRefuseAnEmittedPathThatIsNotNormal()
+    {
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription);
+        var compiled = Compile(TargetOs.Linux, AliceHome());
+        Assert.Empty(SandboxRequestInvariants.Check(compiled, run));
+        foreach (var bad in new[] { "/home/alice/./x", "/home/alice/../x", "/home//alice/x", "/home/alice/x/.", "/home/alice/x/..", "home/alice/x", "//x" })
+            foreach (var key in new[] { "deniedPaths", "readonlyPaths", "readwritePaths" })
+            {
+                var request = (JsonObject)compiled.Request.DeepClone();
+                request["filesystem"]![key]!.AsArray().Add(bad);
+                Assert.Contains(SandboxRequestInvariants.CheckRequest(request, run, null, compiled.DeniedChanges),
+                    p => p.Contains($"filesystem.{key}: '{bad}' is not an absolute normal path", StringComparison.Ordinal));
+            }
+        // One trailing slash is normal.
+        Assert.True(DeniedLinks.IsNormal("/home/alice/x/"));
+        Assert.True(DeniedLinks.IsNormal("/"));
+
+        // A listed rewrite to the root, the home or the app root: refused.
+        foreach (var target in new[] { "/", "/home/alice", "/home/alice/" })
+            Assert.Contains(SandboxRequestInvariants.CheckRequest(compiled.Request, run, null, [new DeniedPathChange("/home/alice/.ssh", target, "a dangling link")]),
+                p => p.Contains($"rewritten to '{target}', which is never denied", StringComparison.Ordinal));
     }
 
     [Fact]
