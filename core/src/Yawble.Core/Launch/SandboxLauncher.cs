@@ -1005,8 +1005,13 @@ public sealed class SandboxLauncher(
                     if (probe is null && layout.CliInstall.SignInCopies.Count > 0)
                         signInCopy = await SignInCopy.PrepareAsync(layout, _clock, log is null ? null : line => log($"{runKey}: {line}"), ct);
                     // Antigravity: the person's sign-in where agy reads it when the OS store is denied (the member's own home).
+                    // It is removed when the run ends (the finally below).
                     if (antigravitySignIn is not null)
                         Ops.HostWrites.WriteAllText(layout.Workspace, AgentPresets.AntigravityTokenFile(layout), antigravitySignIn);
+                    // Any other CLI: a copy an earlier Antigravity run of this member left (a crash, the app closed mid-run)
+                    // goes before this run starts; a run that would find it is not started.
+                    if (mode != CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
+                        throw new InvalidOperationException(left + ", so this run is not started");
                     var submitted = compiled.Request;
                     if (probe is not null)
                     {
@@ -1116,6 +1121,11 @@ public sealed class SandboxLauncher(
         finally
         {
             if (runTemp is not null) RunTempFolder.Remove(runTemp);
+            // Antigravity: the copy of the person's Google sign-in goes however the run ends (done, failed, stopped,
+            // cancelled, or a start that failed after the write); one that cannot be removed is logged, and the next run
+            // of this member on another CLI is not started while it is there.
+            if (mode == CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
+                log?.Invoke($"{runKey}: {left}");
         }
     }
 
