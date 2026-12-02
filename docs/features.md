@@ -211,6 +211,10 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - **sign-in copied into the run**: Antigravity (Windows). Signed in with a Google account, it talks to Google over TLS,
     which the gateway cannot hold. At each launch the app reads its sign-in from Windows Credential Manager, refuses the
     run if that is empty or not JSON, and writes it into the member's own folder; nothing is copied back after the run.
+    The copy is removed when the run ends (done, failed, stopped or a start that failed), and again before any run of
+    that member on another CLI, so a member whose agent you change never finds it. A link there is removed itself, never
+    what it points at. If the copy cannot be removed, the app logs it and does not start the member's run on another
+    CLI until it is gone.
 - Claude Code on macOS keeps its sign-in in the login Keychain item "Claude Code-credentials". The app's gateway reads
   it there with macOS's own `security` tool, the same tool Claude Code uses to keep the item, so macOS shows no
   Keychain prompt. The gateway keeps the token in memory and reads the item again only shortly before the token
@@ -1395,7 +1399,15 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   Update line says why. This is checked again just before **Restart to update** hands the bundle over. It works when
   Yawble runs from `/Applications` or `~/Applications` (by its real place) and you may change that folder. Run from the
   mounted dmg or another volume, from `~/Downloads` or another folder, or from an Applications folder you may not
-  change, the app says why and gives a link to the release page.
+  change, the app says why ("this copy cannot update itself: ...", in the Update line at the top of the window and in
+  Settings > General, Updates) and gives a link to the release page instead of Download and Restart to update.
+  **Restart to update** first checks what the core hands over (the staged bundle exactly
+  `<data>/updates/mac-staging/Yawble.app`, its own `Contents/Resources/apply-update-mac.sh`, which is a file and not a
+  link, and the installed `Yawble.app` directly in `/Applications` or `~/Applications`), copies that helper into a new
+  temporary folder only you can open, stops the core and quits. The helper waits until the app and the core have exited
+  (60 s at most, else nothing changes), moves the installed `Yawble.app` aside, moves the new one in, removes
+  `com.apple.quarantine` from the new bundle only, and starts it with `open -n`; if moving it in or starting it fails,
+  the old bundle is put back and started. It writes what it did to `<data>/logs/update.log`.
 - An older version of Yawble does not open data that a newer version has changed. It says so, changes nothing and
   does not start; install the newest version to continue.
 

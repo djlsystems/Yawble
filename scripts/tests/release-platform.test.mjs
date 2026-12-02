@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  assetState, buildPath, checkSums, compareTags, pickRelease, pinnedKeysFrom, run, signatureValid, signSums, spawnCmd, sumsText,
+  assetState, buildPath, checkSums, compareTags, pickRelease, pinnedKeysFrom, releaseKeyFile, run, signatureValid, signSums, spawnCmd, sumsSignatureProblem, sumsText,
 } from '../release-platform.mjs';
 
 const rel = (tagName, publishedAt, extra = {}) => ({ tagName, publishedAt, isDraft: false, isPrerelease: false, ...extra });
@@ -26,8 +26,9 @@ test("what a release already has of a platform's files", () => {
   const v = '2026.12.01.2';
   const win = ['SHA256SUMS', `Yawble-Setup-${v}-x64.exe`];
   assert.equal(assetState('mac', v, win).state, 'none');
-  assert.equal(assetState('mac', v, [...win, `Yawble-${v}-mac-arm64.dmg`, `Yawble-${v}-mac-arm64.zip`, 'SHA256SUMS-mac']).state, 'done');
-  assert.deepEqual(assetState('mac', v, [...win, `Yawble-${v}-mac-arm64.dmg`]).missing, [`Yawble-${v}-mac-arm64.zip`, 'SHA256SUMS-mac']);
+  assert.equal(assetState('mac', v, [...win, `Yawble-${v}-mac-arm64.dmg`, `Yawble-${v}-mac-arm64.zip`, 'SHA256SUMS-mac']).state, 'partial'); // no .sig: Macs would not be offered it
+  assert.equal(assetState('mac', v, [...win, `Yawble-${v}-mac-arm64.dmg`, `Yawble-${v}-mac-arm64.zip`, 'SHA256SUMS-mac', 'SHA256SUMS-mac.sig']).state, 'done');
+  assert.deepEqual(assetState('mac', v, [...win, `Yawble-${v}-mac-arm64.dmg`]).missing, [`Yawble-${v}-mac-arm64.zip`, 'SHA256SUMS-mac', 'SHA256SUMS-mac.sig']);
   assert.equal(assetState('mac', v, [...win, `Yawble-${v}-mac-arm64.dmg`]).state, 'partial');
   assert.equal(assetState('linux', v, [...win, `yawble-${v}-linux-x64.tar.gz`, 'SHA256SUMS-linux']).state, 'partial'); // no .sig: Linux users would be stranded
   assert.equal(assetState('linux', v, [...win, `yawble-${v}-linux-x64.tar.gz`, 'SHA256SUMS-linux', 'SHA256SUMS-linux.sig']).state, 'done');
@@ -73,7 +74,7 @@ test('the pinned keys are read from ReleaseSignature.cs', () => {
 
 /** A fake world: a release with files, and fake gh / git / npm / node (build.mjs) that act on temp folders. */
 function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.12.01.2-x64.exe'], onMain = true, buildMakes = null,
-  smokeOk = true, xvfb = true, asNode = 'app', codesign = 'ok', nodeVersion = 'v22.22.0' } = {}) {
+  smokeOk = true, xvfb = true, asNode = 'app', codesign = 'ok', nodeVersion = 'v22.22.0', onSmoke = null } = {}) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'rp-home-'));
   const config = path.join(home, '.config', 'yawble-release');
   mkdirSync(config, { recursive: true });
@@ -105,7 +106,7 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
       if (asNode === 'bad-option') return { status: 9, stdout: `${program}: bad option: --user-data-dir=/tmp/x` };
       return { status: 124, stdout: '', timedOut: true }; // the app started and was stopped after 20 s
     }
-    if (program === 'node' && args[0]?.endsWith('smoke-installed.mjs')) state.smokeEnv = opts.env;
+    if (program === 'node' && args[0]?.endsWith('smoke-installed.mjs')) { state.smokeEnv = opts.env; onSmoke?.(state.out); }
     if (program === 'node' && args[0]?.endsWith('smoke-installed.mjs')) return { status: smokeOk ? 0 : 1, stdout: '' };
     if (program === 'gh') {
       if (args[0] === 'auth') return { status: 0, stdout: 'Logged in' };
@@ -134,6 +135,7 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
     if (program === 'node') {
       const out = path.join(cwd, 'artifacts', 'installers', platform === 'linux' ? 'linux-x64' : 'osx-arm64');
       mkdirSync(out, { recursive: true });
+      state.out = out;
       const names = buildMakes ?? (platform === 'linux' ? [`yawble-${v}-linux-x64.tar.gz`] : [`Yawble-${v}-mac-arm64.dmg`, `Yawble-${v}-mac-arm64.zip`]);
       if (platform !== 'linux') {
         mkdirSync(path.join(out, 'mac-arm64', 'Yawble.app', 'Contents', 'MacOS'), { recursive: true });
@@ -146,9 +148,10 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
     throw new Error(`unexpected program ${program}`);
   };
   const lines = [];
-  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9' }, log: (l) => lines.push(l), nodeDir: '/opt/node/bin' };
+  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9' }, log: (l) => lines.push(l), nodeDir: '/opt/node/bin', pinned: [spki] };
   const done = () => rmSync(home, { recursive: true, force: true });
-  return { home, config, privateKey, state, opts, lines, done, v };
+  const key = (name = 'linux-signing.pem') => writeFileSync(path.join(config, name), privateKey.export({ format: 'pem', type: 'pkcs8' }));
+  return { home, config, privateKey, spki, state, opts, lines, done, v, key };
 }
 
 test('Linux: builds at the tag in its own clone, signs SHA256SUMS-linux with the pinned key, uploads all three', async () => {
@@ -212,7 +215,16 @@ test('partial files, a tag not on main, a held lock and a dry run change nothing
   } finally { dry.done(); }
 });
 
-test('macOS: notarizes with the API key from notary.json, builds with --sign, uploads dmg, zip and SHA256SUMS-mac', async () => {
+/** A Mac world with notary.json set up. */
+function macWorld(opts = {}) {
+  const w = world({ platform: 'mac', ...opts });
+  const p8 = path.join(w.config, 'AuthKey_TEST.p8');
+  writeFileSync(p8, 'fake key');
+  writeFileSync(path.join(w.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
+  return Object.assign(w, { p8 });
+}
+
+test('macOS: notarizes with the API key from notary.json, builds with --sign, uploads dmg, zip, SHA256SUMS-mac and its .sig', async () => {
   const w = world({ platform: 'mac' });
   try {
     await assert.rejects(run(['--platform', 'mac'], w.opts), /notary\.json/); // no key set up yet: refused before any build
@@ -220,11 +232,16 @@ test('macOS: notarizes with the API key from notary.json, builds with --sign, up
     const p8 = path.join(w.config, 'AuthKey_TEST.p8');
     writeFileSync(p8, 'fake key');
     writeFileSync(path.join(w.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
+    await assert.rejects(run(['--platform', 'mac'], w.opts), /release-signing\.pem/); // no release key: refused before any build
+    assert.ok(!w.state.calls.some((c) => c.startsWith('node ')));
+    w.key('release-signing.pem');
     let seenEnv = null;
     const cmd = w.opts.cmd;
     const opts = { ...w.opts, cmd: (program, args, o) => { if (program === 'node' && args[0] === 'packaging/build.mjs') seenEnv = o.env; return cmd(program, args, o); } };
     assert.equal(await run(['--platform', 'mac'], opts), 0);
-    assert.deepEqual(w.state.uploads.sort(), ['SHA256SUMS-mac', `Yawble-${w.v}-mac-arm64.dmg`, `Yawble-${w.v}-mac-arm64.zip`]);
+    assert.deepEqual(w.state.uploads.sort(), ['SHA256SUMS-mac', 'SHA256SUMS-mac.sig', `Yawble-${w.v}-mac-arm64.dmg`, `Yawble-${w.v}-mac-arm64.zip`]);
+    const out = w.state.out;
+    assert.equal(signatureValid(readFileSync(path.join(out, 'SHA256SUMS-mac')), readFileSync(path.join(out, 'SHA256SUMS-mac.sig'), 'utf8'), [w.spki]), true);
     assert.ok(w.state.calls.includes('node packaging/build.mjs --rid osx-arm64 --sign'));
     assert.equal(seenEnv.YAWBLE_NOTARY_KEY, p8);
     assert.equal(seenEnv.YAWBLE_NOTARY_KEY_ID, 'KEYID');
@@ -233,6 +250,66 @@ test('macOS: notarizes with the API key from notary.json, builds with --sign, up
     assert.ok(w.state.calls.some((c) => c.startsWith('codesign --force --sign Developer ID Application')));
     assert.ok(w.state.calls.some((c) => c.includes('smoke-installed.mjs') && c.endsWith(path.join('Yawble.app', 'Contents', 'MacOS', 'Yawble'))));
   } finally { w.done(); }
+});
+
+test('macOS: a release key the app does not pin, a .sig that stops verifying, or a missing file: nothing is uploaded', async () => {
+  // A key the app does not pin: refused when it signs, before the smoke check.
+  const stranger = macWorld();
+  try {
+    writeFileSync(path.join(stranger.config, 'release-signing.pem'), generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'pem', type: 'pkcs8' }));
+    await assert.rejects(run(['--platform', 'mac'], stranger.opts), /signature of SHA256SUMS-mac does not verify with the key the app pins: wrong release-signing\.pem/);
+    assert.deepEqual(stranger.state.uploads, []);
+    assert.equal(existsSync(path.join(stranger.state.out, 'SHA256SUMS-mac.sig')), false);
+  } finally { stranger.done(); }
+
+  // The .sig (or the list) changed after it was written: checked again on the files just before the upload.
+  for (const [what, change] of [
+    ['a .sig of other bytes', (out) => writeFileSync(path.join(out, 'SHA256SUMS-mac.sig'), signSums(Buffer.from('other'), stranger.privateKey.export({ format: 'pem', type: 'pkcs8' })))],
+    ['a .sig that is not base64 DER', (out) => writeFileSync(path.join(out, 'SHA256SUMS-mac.sig'), 'not a signature\n')],
+    ['the list changed after signing', (out) => writeFileSync(path.join(out, 'SHA256SUMS-mac'), readFileSync(path.join(out, 'SHA256SUMS-mac'), 'utf8') + '\n')],
+  ]) {
+    const w = macWorld({ onSmoke: change });
+    try {
+      w.key('release-signing.pem');
+      await assert.rejects(run(['--platform', 'mac'], w.opts), /SHA256SUMS-mac\.sig does not verify with the key the app pins: nothing uploaded/, what);
+      assert.deepEqual(w.state.uploads, [], what);
+    } finally { w.done(); }
+  }
+
+  // Any of the files missing: the zip or the list from the build, or the .sig gone before the upload.
+  for (const [what, opts, why] of [
+    ['no zip', { buildMakes: ['Yawble-2026.12.01.2-mac-arm64.dmg'] }, /did not make Yawble-2026\.12\.01\.2-mac-arm64\.zip/],
+    ['no .sig', { onSmoke: (out) => rmSync(path.join(out, 'SHA256SUMS-mac.sig')) }, /SHA256SUMS-mac\.sig went missing: nothing uploaded/],
+    ['no list', { onSmoke: (out) => rmSync(path.join(out, 'SHA256SUMS-mac')) }, /SHA256SUMS-mac went missing: nothing uploaded/],
+  ]) {
+    const w = macWorld(opts);
+    try {
+      w.key('release-signing.pem');
+      await assert.rejects(run(['--platform', 'mac'], w.opts), why, what);
+      assert.deepEqual(w.state.uploads, [], what);
+    } finally { w.done(); }
+  }
+});
+
+test('the release key: release-signing.pem, else its first name linux-signing.pem; the .sig checked on the files', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'rp-key-'));
+  try {
+    assert.equal(path.basename(releaseKeyFile(dir)), 'release-signing.pem'); // neither: the name to put it under
+    writeFileSync(path.join(dir, 'linux-signing.pem'), 'x');
+    assert.equal(path.basename(releaseKeyFile(dir)), 'linux-signing.pem');
+    writeFileSync(path.join(dir, 'release-signing.pem'), 'x');
+    assert.equal(path.basename(releaseKeyFile(dir)), 'release-signing.pem');
+
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const pinned = [publicKey.export({ format: 'der', type: 'spki' }).toString('base64')];
+    assert.equal(sumsSignatureProblem(dir, 'SHA256SUMS-mac', pinned), 'there is no SHA256SUMS-mac');
+    writeFileSync(path.join(dir, 'SHA256SUMS-mac'), 'abc  Yawble-1-mac-arm64.zip\n');
+    assert.equal(sumsSignatureProblem(dir, 'SHA256SUMS-mac', pinned), 'there is no SHA256SUMS-mac.sig');
+    writeFileSync(path.join(dir, 'SHA256SUMS-mac.sig'), signSums(readFileSync(path.join(dir, 'SHA256SUMS-mac')), privateKey.export({ format: 'pem', type: 'pkcs8' })) + '\n');
+    assert.equal(sumsSignatureProblem(dir, 'SHA256SUMS-mac', pinned), null);
+    const other = [generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ format: 'der', type: 'spki' }).toString('base64')];
+    assert.match(sumsSignatureProblem(dir, 'SHA256SUMS-mac', other), /does not verify with the key the app pins/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the wrong computer is refused before anything', async () => {
@@ -292,6 +369,7 @@ test('a failed smoke check, no display, or an app that acts as Node: nothing is 
 test('macOS: a Developer ID key that waits on a keychain prompt fails at once, before the build', async () => {
   const w = world({ platform: 'mac', codesign: 'hang' });
   try {
+    w.key();
     const p8 = path.join(w.config, 'AuthKey_TEST.p8');
     writeFileSync(p8, 'fake key');
     writeFileSync(path.join(w.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
@@ -304,13 +382,14 @@ test('--check-setup checks the computer without a release, and builds or uploads
   const linux = world();
   try {
     assert.equal(await run(['--platform', 'linux', '--check-setup'], linux.opts), 7); // no key yet
-    assert.ok(linux.lines.some((l) => l.startsWith('FAIL  the Linux release key signs')));
+    assert.ok(linux.lines.some((l) => l.startsWith('FAIL  the release key signs')));
     assert.ok(linux.lines.some((l) => l === 'ok    a display for the smoke check (xvfb-run): xvfb-run'));
     assert.ok(!linux.state.calls.some((c) => c.startsWith('git clone') || c.startsWith('gh release upload') || c.includes('build.mjs')));
   } finally { linux.done(); }
 
   const mac = world({ platform: 'mac', codesign: 'hang', nodeVersion: 'v20.11.0' });
   try {
+    mac.key();
     const p8 = path.join(mac.config, 'AuthKey_TEST.p8');
     writeFileSync(p8, 'fake key');
     writeFileSync(path.join(mac.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
@@ -325,6 +404,7 @@ test('--check-setup checks the computer without a release, and builds or uploads
 
   const ready = world({ platform: 'mac' });
   try {
+    ready.key('release-signing.pem');
     const p8 = path.join(ready.config, 'AuthKey_TEST.p8');
     writeFileSync(p8, 'fake key');
     writeFileSync(path.join(ready.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
