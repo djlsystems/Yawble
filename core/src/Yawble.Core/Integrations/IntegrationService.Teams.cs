@@ -30,7 +30,7 @@ public sealed partial class IntegrationService
             "DELETE FROM api_rules WHERE team_id = $t;",
             "DELETE FROM api_teams WHERE team_id = $t;",
             "DELETE FROM email_integration_teams WHERE team_id = $t;",
-            // A mailbox's send policy for the team and the team's sends counted against the caps (0079).
+            // A mailbox's send policy for the team and the team's sends counted against the caps (0082).
             "DELETE FROM email_send_policies WHERE team_id = $t;",
             "DELETE FROM email_sends WHERE team_id = $t;",
             "DELETE FROM watches WHERE team_id = $t;",
