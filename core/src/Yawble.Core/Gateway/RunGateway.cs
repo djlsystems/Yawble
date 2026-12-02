@@ -36,6 +36,7 @@ public sealed class RunGateway : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly List<Task> _connections = [];
     private readonly Lock _lock = new();
+    private readonly GatewayConnectionLimits.RunSlots _slots;
     private Task? _accept;
 
     private RunGateway(GatewayHost host, RunGatewaySpec spec, RunToken token, IBusEndpoint bus)
@@ -45,7 +46,11 @@ public sealed class RunGateway : IAsyncDisposable
         _bus = bus;
         Token = token;
         _listener = host.Options.Listener?.Invoke() ?? new LoopbackGatewayListener();
+        _slots = host.Connections.ForRun();
     }
+
+    /// <summary>Connections this run's gateway holds open now (each holds a slot until it closes).</summary>
+    internal int OpenConnections => _slots.Open;
 
     public RunToken Token { get; }
 
@@ -102,12 +107,46 @@ public sealed class RunGateway : IAsyncDisposable
             {
                 continue;
             }
-            var task = Task.Run(() => ServeAsync(client));
+            if (_slots.TryTake(out var full) is not { } slot)
+            {
+                _ = Task.Run(() => RefuseFullAsync(client, full));
+                continue;
+            }
+            var task = Task.Run(async () =>
+            {
+                // The slot is given back however the connection ends, an exception in the gateway included.
+                using (slot) await ServeAsync(client);
+            });
             lock (_lock)
             {
                 _connections.RemoveAll(t => t.IsCompleted);
                 _connections.Add(task);
             }
+        }
+    }
+
+    /// <summary>
+    /// A connection over the run's or the total cap: logged (one row per run and cap, counted), answered 503 without
+    /// reading the request, and closed. Bounded in time, so a client that never reads cannot hold it open.
+    /// </summary>
+    private async Task RefuseFullAsync(Stream client, GatewayConnectionLimits.Full full)
+    {
+        await using var stream = client;
+        var limits = _host.Connections;
+        var why = full == GatewayConnectionLimits.Full.Run
+            ? $"too many open connections for this run (at most {limits.MaxPerRun})"
+            : $"too many open connections through the gateway across all runs (at most {limits.MaxTotal})";
+        try
+        {
+            Write(GatewayEventKinds.ConnectionLimit, false, null, null, null, 503, why);
+            using var timer = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            timer.CancelAfter(TimeSpan.FromSeconds(2));
+            await HttpWire.RespondAsync(stream, 503, HttpWire.Reason(503), "application/json",
+                Encoding.UTF8.GetBytes(Error($"{why}: close some connections or retry shortly")), false, timer.Token, [new("Retry-After", "1")]);
+        }
+        catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException
+                                      or Microsoft.Data.Sqlite.SqliteException)
+        {
         }
     }
 
@@ -122,7 +161,10 @@ public sealed class RunGateway : IAsyncDisposable
                 WireRequest? head;
                 try
                 {
-                    head = await HttpWire.ReadHeadAsync(stream, ct);
+                    // Every head, the first and each next one on a kept-alive connection, must arrive in time: a client
+                    // that connects and sends nothing, or a byte at a time, cannot hold its slot open. Only the head is
+                    // timed; a tunnel or a streamed body after it runs on the run's own token.
+                    head = await HttpWire.ReadHeadAsync(stream, _host.Options.RequestHeadTimeout, ct);
                 }
                 catch (WireException e)
                 {

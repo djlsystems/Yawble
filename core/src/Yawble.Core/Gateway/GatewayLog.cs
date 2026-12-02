@@ -20,6 +20,9 @@ public static class GatewayEventKinds
 
     /// <summary>The model API said "too many requests" (429): detail is when it said to come back (ISO 8601, UTC).</summary>
     public const string RateLimited = "rate-limited";
+
+    /// <summary>A connection refused (503, closed) because the run's or every run's cap on open connections was reached.</summary>
+    public const string ConnectionLimit = "connection-limit";
 }
 
 /// <summary>One decision of a run's gateway. Never carries a credential: tokens are logged as "Bearer &lt;redacted&gt;".</summary>
@@ -78,6 +81,9 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
     private static bool IsConnectRefusal(GatewayEvent e) =>
         e.Kind == GatewayEventKinds.ConnectDenied
         || e.Kind == GatewayEventKinds.Unauthorized && string.Equals(e.Method, "CONNECT", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The run's connection-limit row per cap (its detail), which a repeat counts on: a flood is one row, not one per connection.</summary>
+    private readonly Dictionary<(long, string), long> _limitRefused = [];
 
     /// <summary>
     /// Runs and model vhosts whose successful forward is written, with no credential problem or rate limit there since
@@ -142,6 +148,20 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
                 if (_connectDenied.TryGetValue(key, out var id) && Increment(id)) return;
                 if (_connectDenied.Count > 10_000) _connectDenied.Clear();
                 _connectDenied[key] = Insert(e);
+            }
+            return;
+        }
+
+        if (e.Kind == GatewayEventKinds.ConnectionLimit && e.RunId is { } limitRun)
+        {
+            // Connections refused at the cap come in floods (a tool opening sockets in a loop): one row per run and
+            // cap, its count raised, as host-denied.
+            var key = (limitRun, e.Detail ?? "");
+            lock (_lock)
+            {
+                if (_limitRefused.TryGetValue(key, out var id) && Increment(id)) return;
+                if (_limitRefused.Count > 10_000) _limitRefused.Clear();
+                _limitRefused[key] = Insert(e);
             }
             return;
         }

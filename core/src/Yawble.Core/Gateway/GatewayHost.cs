@@ -97,6 +97,29 @@ public sealed class GatewayHostOptions
 
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// The most connections one run's gateway holds open at once; one more is answered 503 and closed. A busy agent
+    /// stays far below it: npm opens at most 15 sockets per registry (its maxsockets), NuGet 16 to 64 requests per
+    /// source, pip and git a handful, a CLI its few long-lived model streams and the bus; even several restores run in
+    /// parallel in one run come to a few dozen. Idle kept-alive connections do not pile up either: each is closed
+    /// <see cref="RequestHeadTimeout"/> after its last request. Below <see cref="MaxConnections"/>, so one run alone
+    /// cannot take every connection and the other runs are still served.
+    /// </summary>
+    public int MaxConnectionsPerRun { get; init; } = 256;
+
+    /// <summary>
+    /// The most connections every run's gateway together holds open at once (four runs at their own cap). A CONNECT
+    /// tunnel holds two sockets, so this keeps the app well inside the open-file limits of every platform it runs on.
+    /// </summary>
+    public int MaxConnections { get; init; } = 1024;
+
+    /// <summary>
+    /// How long a connection has to send a request's line and headers, all of them (not per byte), counted afresh
+    /// for each request on a kept-alive connection; when it runs out the connection is closed. Only the head is
+    /// timed: a CONNECT tunnel or a long streamed body after it is never cut off by this.
+    /// </summary>
+    public TimeSpan RequestHeadTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
     // Transport seams. Production leaves all three null: a TCP listener on 127.0.0.1, a SocketsHttpHandler to the
     // vendors, and DNS + TCP for CONNECT. The tests put the same gateway on in-memory streams, so they bind no port.
 
@@ -222,7 +245,11 @@ public sealed class GatewayHost : IDisposable
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(60),
         });
         Upstream.Timeout = Timeout.InfiniteTimeSpan; // model streams run for minutes; the run's own limits stop them
+        Connections = new GatewayConnectionLimits(Options.MaxConnectionsPerRun, Options.MaxConnections);
     }
+
+    /// <summary>The connections every run's gateway holds open (the total cap, and each run's own count under it).</summary>
+    public GatewayConnectionLimits Connections { get; }
 
     public IGatewayCredentials Credentials { get; }
     public GatewayLog Log { get; }
