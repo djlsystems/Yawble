@@ -170,4 +170,54 @@ public sealed class HostToolsRealPathVerifyTests
 
         NeverWhole(set, "/data/local/share/keyrings/login.keyring", "/home/a/.local");
     }
+
+    /// <summary>
+    /// The shared list after links: a shared folder (~/.nvm, nvm's versions/node, Volta's image folder, /usr/local,
+    /// ~/.config, ~/.local) linked to a broad folder (the root, the home, /data): a node right in it (prefix = the shared
+    /// folder) never grants the target, the home or the root; a version folder below it is still granted as itself.
+    /// </summary>
+    [Theory]
+    [InlineData("/home/a/.nvm", "/")]
+    [InlineData("/home/a/.nvm", "/home/a")]
+    [InlineData("/home/a/.nvm", "/data")]
+    [InlineData("/home/a/.nvm/versions/node", "/")]
+    [InlineData("/home/a/.nvm/versions/node", "/home/a")]
+    [InlineData("/home/a/.nvm/versions/node", "/data")]
+    [InlineData("/home/a/.volta/tools/image/node", "/")]
+    [InlineData("/home/a/.volta/tools/image/node", "/home/a")]
+    [InlineData("/home/a/.volta/tools/image/node", "/data")]
+    [InlineData("/usr/local", "/")]
+    [InlineData("/usr/local", "/home/a")]
+    [InlineData("/usr/local", "/data")]
+    [InlineData("/home/a/.config", "/")]
+    [InlineData("/home/a/.config", "/home/a")]
+    [InlineData("/home/a/.config", "/data")]
+    [InlineData("/home/a/.local", "/home/a")]
+    [InlineData("/home/a/.local", "/data")]
+    public void Linux_ASharedFolderLinkedToABroadFolder_NeverGrantsIt(string shared, string target)
+    {
+        var inTarget = target == "/" ? "" : target;
+        var links = new Dictionary<string, string> { [shared] = target };
+        string[] real = [inTarget + "/bin/node", inTarget + "/v22/bin/node", inTarget + "/secret.txt", "/home/a/.local/share/yawble"];
+
+        NeverWhole(Linux(links, real, shared + "/bin"), "/", "/home/a", target, inTarget + "/secret.txt", shared);
+        var version = Linux(links, real, shared + "/v22/bin");
+        NeverWhole(version, "/", "/home/a", target, inTarget + "/secret.txt", shared);
+        // The version folder under it is a Node.js's own prefix: still granted, by its real path (unless that is the app's root).
+        if (target != "/home/a" || shared != "/home/a/.local")
+            Assert.Equal([inTarget + "/v22"], version.ReadOnly);
+    }
+
+    /// <summary>A Node.js whose own prefix is a link (~/.local/node, an nvm version, /opt/n) is granted as its real prefix.</summary>
+    [Fact]
+    public void Linux_ANodeWhosePrefixIsALink_IsStillGranted()
+    {
+        Assert.Equal(["/data/node"], Linux(new() { ["/home/a/.local/node"] = "/data/node" }, ["/data/node/bin/node"],
+            "/home/a/.local/node/bin").ReadOnly);
+        Assert.Equal(["/data/v22"], Linux(new() { ["/home/a/.nvm/versions/node/v22"] = "/data/v22" }, ["/data/v22/bin/node"],
+            "/home/a/.nvm/versions/node/v22/bin").ReadOnly);
+        Assert.Equal(["/data/nvm/versions/node/v22"], Linux(new() { ["/home/a/.nvm"] = "/data/nvm" },
+            ["/data/nvm/versions/node/v22/bin/node"], "/home/a/.nvm/versions/node/v22/bin").ReadOnly);
+        Assert.Equal(["/data/n"], Linux(new() { ["/opt/n"] = "/data/n" }, ["/data/n/bin/node"], "/opt/n/bin").ReadOnly);
+    }
 }
