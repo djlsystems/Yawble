@@ -6,7 +6,12 @@ export interface SandboxInfo {
   sdkVersion: string;
   nativeVersion: string;
   requestContract: string;
+  /** The request's telemetry setting: off turns off only the sandbox's optional events, not its Required ones. */
   telemetryEnabled: boolean;
+  /** What the sandbox sends whatever telemetryEnabled says, in words (an older core sends none). */
+  sends?: string;
+  /** The sandbox's Required Windows diagnostic events (an older core sends none). */
+  requiredTelemetryEvents?: string[];
 }
 
 /** The core's startup probe: what this host still needs before an agent can start (Linux: AppArmor, bwrap). */
@@ -772,8 +777,11 @@ export interface TeamAlert { kind: string; title: string; team: string | null; t
  * A group of things the desktop window can do that a cloud viewer may do only when the person at the computer turns it on
  * (Settings › Cloud Link; core Link/CloudAllows.cs). Labels: renderer cloudAllows.ts.
  */
-export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'credentials' | 'backups' | 'logs' | 'agentTerminals';
-/** Which groups are on (link.status allows; app.overview cloudAllows for a cloud viewer). */
+export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'credentials' | 'backups' | 'logs' | 'agentTerminals' | 'workStats';
+/**
+ * Which groups are on (link.status allows; app.overview cloudAllows for a cloud viewer: a Visitor's shows the read groups
+ * that are on, every other group as off).
+ */
 export type CloudAllows = Record<CloudGroup, boolean>;
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
@@ -1427,6 +1435,11 @@ export interface BoardCard {
   lease?: { state: 'holding' | 'waiting'; what: string | null; position: number | null };
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
   time?: ItemTime | null;
+  /**
+   * The deliverables that retried this card after the person allowed a host and nothing of its member was open
+   * (board_card_retries, 0079), oldest first. A retry deliverable makes no card of its own. Older cores: absent.
+   */
+  retries?: { deliverable: number; at: string }[] | null;
 }
 export interface BoardTrailLine { id: number; at: string; source: string; kind: string; text: string }
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }

@@ -22,6 +22,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './api';
+import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
 export interface Method<P, R> { readonly params?: P; readonly result?: R }
@@ -239,6 +240,7 @@ export const CORE_METHODS = {
 
   'network.answer': m<Loose, NetworkAnswer>(),
   'network.asks': m<Loose, NetworkAsk[]>(),
+  'network.certCheckHosts': m<None, { port: number; methods: string[]; hosts: { pattern: string; authority: string; pathPrefix: string | null }[] }>(),
 
   'ops.backupNow': m<Loose, BackupItem>(),
   'ops.backups': m<Loose, BackupItem[]>(),
@@ -313,6 +315,8 @@ export const CORE_METHODS = {
   'skills.save': m<Loose, Skill>(),
   'skills.conciergeLessons': m<None, TeamLessons>(),
   'skills.versions': m<{ teamId: number | null; name: string }, SkillVersion[]>(),
+
+  'stats.workSeries': m<WorkSeriesParams, WorkSeriesAnswer>(),
 
   'tasks.asks': m<Loose, IntegrationAsk[]>(),
   'tasks.cancel': m<Loose, any>(),

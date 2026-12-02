@@ -38,7 +38,8 @@ public static class Lanes
 /// <list type="bullet">
 /// <item>An instruction to a member makes its card for that deliverable, or puts new work on it (back to queued, To Do).
 ///   An instruction naming a planned card (tell's <c>card</c>) claims it for the member. A note to the Manager about a
-///   card or a backlog item (payload <c>about</c> / <c>item</c>) makes no card.</item>
+///   card or a backlog item (payload <c>about</c> / <c>item</c>) makes no card. Nor does a retry (payload
+///   <c>retryOfCards</c>): it is recorded on the cards it retries (BoardStore.AddRetry).</item>
 /// <item>A member's reports move its card: progress to In Progress, blocked / a question / a failed run to Needs You,
 ///   a finished run or a hand-back to Done. A louder status (failed, blocked, needs a decision) is not overwritten by a
 ///   quieter one until new work arrives. A card a person or the Manager placed keeps its lane, except for a give-up.
@@ -170,6 +171,7 @@ public sealed class BoardProjector(BoardStore store)
         var text = Text(p, "text") ?? "";
         var from = Who(m.Source);
         if (p?["about"] is not null || p?["item"] is not null) return; // a note to the Manager about a card or an item
+        if (Retry(m, p, team, text, from)) return;
         if (p?["card"] is JsonValue v && v.TryGetValue<long>(out var claimed) && store.Card(claimed) is { } planned
             && string.Equals(planned.Team, team, StringComparison.OrdinalIgnoreCase))
         {
@@ -201,6 +203,26 @@ public sealed class BoardProjector(BoardStore store)
         var item = store.ItemDispatchedAs(m.CorrelationId);
         var fresh = store.AddCard(team, member, item?.Label, Title(text), text, "queued", Lanes.Todo, m.CorrelationId, _at);
         store.AddTrail(fresh.Id, from, "told", text, _at);
+    }
+
+    /// <summary>
+    /// A retry of blocked work (payload <c>retryOfCards</c>, Integrations/NetworkAsks.cs): a host the person allowed once
+    /// nothing was open for the member starts a deliverable for the Manager. It makes no card of its own: each named card
+    /// of the team records it as a retry (its deliverable) with a trail line. False when none of the cards is the team's
+    /// (deleted since): then it is an ordinary instruction.
+    /// </summary>
+    private bool Retry(Message m, JsonObject? p, string team, string text, string from)
+    {
+        if (p?["retryOfCards"] is not JsonArray ids) return false;
+        var cards = ids.OfType<JsonValue>().Select(v => v.TryGetValue<long>(out var id) ? store.Card(id) : null)
+            .Where(c => c is not null && string.Equals(c.Team, team, StringComparison.OrdinalIgnoreCase)).Select(c => c!).DistinctBy(c => c.Id).ToList();
+        if (cards.Count == 0) return false;
+        foreach (var card in cards)
+        {
+            store.AddRetry(card.Id, m.CorrelationId, _at);
+            store.AddTrail(card.Id, from, "retry", $"Retried in deliverable {m.CorrelationId}: {text}", _at);
+        }
+        return true;
     }
 
     private void Report(CardRow card, string sender, string status, string? text, string kind, bool giveUp)

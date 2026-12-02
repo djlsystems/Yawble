@@ -114,6 +114,47 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
     /// <remarks><paramref name="retros"/>: false leaves out the Managers' retrospectives, from the rows and the counts; counts["retros"] says how many.</remarks>
     internal DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include, bool retros = true)
     {
+        var read = Match(store, view, teamId, q, state, only, include, retros);
+        var (now, byTeam, pending, threads, wakes, counts, matching, retroOf) =
+            (read.Now, read.ByTeam, read.Pending, read.Threads, read.Wakes, read.Counts, read.Matching, read.RetroOf);
+        var shown = matching.Where((c, i) => i < limit || !c.Head.Ended).ToList();
+
+        // 6. The rows: the ended ones' threads, everyone's time, and the summaries.
+        var missing = shown.Where(c => !threads.ContainsKey(c.Head.Id)).Select(c => c.Head.Id).ToList();
+        foreach (var (k, v) in store.Threads(missing)) threads[k] = v;
+        var shownThreads = shown.ToDictionary(c => c.Head.Id, c => threads.GetValueOrDefault(c.Head.Id) ?? []);
+        var times = TimesOf(store, view, shownThreads, now);
+        var rows = new List<DeliverableRow>();
+        foreach (var c in shown)
+        {
+            var manager = byTeam.GetValueOrDefault(c.Team.Id)?.FirstOrDefault(m => m.Role == MemberRole.Manager);
+            var owner = c.Owner ?? manager;
+            var summary = PageSummary(store, view, c, owner, shownThreads[c.Head.Id], byTeam.GetValueOrDefault(c.Team.Id) ?? [], pending,
+                wakes.GetValueOrDefault(c.Head.Id), times.GetValueOrDefault(c.Head.Id));
+            if (retroOf.TryGetValue(c.Head.Id, out var looksBack)) summary = summary with { RetroOf = looksBack };
+            rows.Add(new DeliverableRow(summary, c.Team.Name, c.Team.Id, owner?.Id, c.Status, c.WaitingFor, c.Working, c.Item,
+                [.. c.Members.OrderBy(m => m.State switch { "running" => 0, "lease" => 1, _ => 2 }).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)]));
+        }
+        return new DeliverablesPage(rows, counts, shown.Count < matching.Count, now);
+    }
+
+    /// <summary>
+    /// Every deliverable the page's filters keep (the same filters, in the same order, as <see cref="ReadPage"/>), without
+    /// the page's row cap and without its rows' summaries: stats.workSeries counts exactly what the list shows.
+    /// </summary>
+    internal IReadOnlyList<MatchedDeliverable> MatchAll(BusStore store, EngineView view, long? teamId, string? q, string? state, Func<long, bool>? include, bool retros)
+    {
+        var read = Match(store, view, teamId, q, state, only: null, include, retros);
+        return [.. read.Matching.Select(c => new MatchedDeliverable(c.Head, c.Team.Id, c.Status))];
+    }
+
+    private sealed record Matched(DateTimeOffset Now, Dictionary<long, IReadOnlyList<MemberRef>> ByTeam, IReadOnlyList<BusStore.PendingRow> Pending,
+        Dictionary<long, IReadOnlyList<Message>> Threads, IReadOnlyDictionary<long, int> Wakes, Dictionary<string, int> Counts, List<Candidate> Matching,
+        Dictionary<long, long> RetroOf);
+
+    /// <summary>Steps 1 to 5 of the page: which deliverables, their filters, statuses and the chips' counts.</summary>
+    private Matched Match(BusStore store, EngineView view, long? teamId, string? q, string? state, long? only, Func<long, bool>? include, bool retros)
+    {
         var now = store.Clock.GetUtcNow();
         var teams = store.Teams();
         if (teamId is { } tid && teams.All(t => t.Id != tid)) throw new BusRefusal("no_such_team", $"there is no team {tid}");
@@ -204,25 +245,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         foreach (var s in new[] { DeliverableStatuses.Running, DeliverableStatuses.Waiting, DeliverableStatuses.Idle, DeliverableStatuses.Stopped, DeliverableStatuses.Completed, DeliverableStatuses.Expired })
             counts[s] = candidates.Count(c => c.Status == s);
         var matching = candidates.Where(c => StateFilterMatches(state, c.Status)).ToList(); // heads are newest activity first
-        var shown = matching.Where((c, i) => i < limit || !c.Head.Ended).ToList();
-
-        // 6. The rows: the ended ones' threads, everyone's time, and the summaries.
-        var missing = shown.Where(c => !threads.ContainsKey(c.Head.Id)).Select(c => c.Head.Id).ToList();
-        foreach (var (k, v) in store.Threads(missing)) threads[k] = v;
-        var shownThreads = shown.ToDictionary(c => c.Head.Id, c => threads.GetValueOrDefault(c.Head.Id) ?? []);
-        var times = TimesOf(store, view, shownThreads, now);
-        var rows = new List<DeliverableRow>();
-        foreach (var c in shown)
-        {
-            var manager = byTeam.GetValueOrDefault(c.Team.Id)?.FirstOrDefault(m => m.Role == MemberRole.Manager);
-            var owner = c.Owner ?? manager;
-            var summary = PageSummary(store, view, c, owner, shownThreads[c.Head.Id], byTeam.GetValueOrDefault(c.Team.Id) ?? [], pending,
-                wakes.GetValueOrDefault(c.Head.Id), times.GetValueOrDefault(c.Head.Id));
-            if (retroOf.TryGetValue(c.Head.Id, out var looksBack)) summary = summary with { RetroOf = looksBack };
-            rows.Add(new DeliverableRow(summary, c.Team.Name, c.Team.Id, owner?.Id, c.Status, c.WaitingFor, c.Working, c.Item,
-                [.. c.Members.OrderBy(m => m.State switch { "running" => 0, "lease" => 1, _ => 2 }).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)]));
-        }
-        return new DeliverablesPage(rows, counts, shown.Count < matching.Count, now);
+        return new Matched(now, byTeam, pending, threads, wakes, counts, matching, retroOf);
     }
 
     /// <summary>DeliverableSummary from what <see cref="ReadPage"/> read (as <c>Summary</c> computes it, without a query of its own).</summary>

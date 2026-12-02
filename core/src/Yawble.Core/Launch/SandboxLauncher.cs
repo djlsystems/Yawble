@@ -21,6 +21,8 @@ namespace Yawble.Core.Launch;
 /// (<see cref="RunTempFolder"/>); read from the system when null. <paramref name="RunTempOwner"/> is this core, written in
 /// the owner marker beside each run's folder so another app instance's sweep keeps it. <paramref name="ToolsNow"/>, when
 /// set, is read at every launch in place of both: its PATH folders and its read-only grants (<see cref="HostTools.DetectSet"/>).
+/// <paramref name="WindowsBuildNow"/> (Windows): this PC's build, read before every launch; a build below
+/// <see cref="WindowsBuildCheck"/>'s table ends the launch before the sandbox is called, with the build it needs. Null: no check.
 /// </summary>
 public sealed record LaunchHost(
     TargetOs Os,
@@ -35,7 +37,8 @@ public sealed record LaunchHost(
     Func<string, string?>? RealPath = null,
     string? UserTempDir = null,
     RunTempOwner? RunTempOwner = null,
-    Func<HostToolSet>? ToolsNow = null);
+    Func<HostToolSet>? ToolsNow = null,
+    Func<WindowsBuild?>? WindowsBuildNow = null);
 
 /// <summary>
 /// The host tools a run gets: the folders on its PATH (<see cref="RunLayout.HostToolFolders"/>) and what it may read of
@@ -54,8 +57,18 @@ public static class HostTools
     /// <summary>The developer tools a member may run, by program name, in PATH order on the sandbox.</summary>
     public static IReadOnlyList<string> WindowsTools { get; } = ["git", "dotnet", "node", "python"];
 
-    /// <summary>Linux: the system folders at the end of every run's PATH (SandboxRequestCompiler), which each sandbox reads: where a tool a run can use is.</summary>
+    /// <summary>
+    /// Linux: the system folders at the end of every run's PATH (SandboxRequestCompiler). The sandbox reads only
+    /// <see cref="LinuxSandboxReads"/> of them by itself: /usr/local is not in its read-only baseline (microsoft/mxc
+    /// bubblewrap-backend.md, 1.0.1 and 1.1.0), so a program there is seen only when granted.
+    /// </summary>
     public static IReadOnlyList<string> LinuxRunPath { get; } = ["/usr/local/bin", "/usr/bin", "/bin"];
+
+    /// <summary>Linux: the folders of <see cref="LinuxRunPath"/> every sandbox reads without a grant (its baseline binds /usr/bin and /bin).</summary>
+    public static IReadOnlyList<string> LinuxSandboxReads { get; } = ["/usr/bin", "/bin"];
+
+    /// <summary>Linux: the system folder on every run's PATH that no sandbox reads by itself (<see cref="LinuxRunPath"/>).</summary>
+    private const string LinuxLocalBin = "/usr/local/bin";
 
     /// <summary>
     /// Windows: for each of <see cref="WindowsTools"/>, the folder of the first such program on the core's PATH: git
@@ -379,8 +392,11 @@ public static class HostTools
     /// node-22, see <see cref="IsNodeName"/>) and reports 22 or later; when none does, the first one found at all, so the
     /// launch says which old version it is (<see cref="Scripts.NodeProgram.TooOldMessage"/>).
     /// <list type="bullet">
-    /// <item>Really in a system folder (<see cref="LinuxRunPath"/>, after links): nothing, as every run's PATH has it and
+    /// <item>Really in /usr/bin or /bin (<see cref="LinuxSandboxReads"/>, after links): nothing, as every run's PATH has it and
     /// every sandbox reads it. A link in a system folder that goes into the home is not system: it is granted as below.</item>
+    /// <item>Really /usr/local/bin/node: on every run's PATH, but the sandbox does not mount /usr/local, so the program file
+    /// and /usr/local/lib/node_modules (when there, by its real path, and only while that is still inside /usr/local and
+    /// no shared folder, the home or the app's root) are granted read-only. A link there is skipped (it is not inside).</item>
     /// <item>Elsewhere, real program &lt;prefix&gt;/bin/node: &lt;prefix&gt; read-only (~/.local/node,
     /// ~/.nvm/versions/node/v22.11.0, an fnm installation folder), and its real bin folder on PATH.</item>
     /// <item>When &lt;prefix&gt; is a folder that holds more than this Node.js (~/.local, /opt, /usr/local, an nvm, Volta or fnm
@@ -414,6 +430,26 @@ public static class HostTools
         foreach (var folder in shared.ToList())
             if (realPath(folder)?.Replace('\\', '/').TrimEnd('/') is { Length: > 0 } real && real != folder) shared.Add(real);
         bool IsShared(string prefix) => shared.Contains(prefix) || prefix.EndsWith("/node-versions", StringComparison.Ordinal);
+        // /usr/local as given and after links: a modules folder is granted only by its real path, and only while that is
+        // still at least two levels inside /usr/local (never /usr/local, /usr/local/lib or another folder of programs).
+        var usrLocal = new List<string> { "/usr/local" };
+        if (TryReal("/usr/local") is { } realLocal && realLocal != "/usr/local") usrLocal.Add(realLocal);
+        string? TryReal(string path)
+        {
+            try
+            {
+                var r = (realPath(path) ?? path).Replace('\\', '/');
+                return r.Length > 1 ? r.TrimEnd('/') : r;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; } // a loop, unreadable
+        }
+        string? UsrLocalModules(string given)
+        {
+            if (TryReal(given) is not { } real || !Safe(given) || !Safe(real) || IsShared(given) || IsShared(real)) return null;
+            foreach (var local in usrLocal)
+                if (real.StartsWith(local + "/", StringComparison.Ordinal) && real[(local.Length + 1)..].Contains('/')) return real;
+            return null;
+        }
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal);
         HostToolSet? first = null;
         foreach (var dir in dirs)
@@ -426,11 +462,24 @@ public static class HostTools
             // Only where the program really is counts: a system folder's link into the home is granted like any home node.
             var system = LinuxRunPath.Contains(folder, StringComparer.Ordinal);
             HostToolSet set;
-            if (system)
+            if (system && folder == LinuxLocalBin)
+            {
+                // On every run's PATH, but no sandbox mounts /usr/local (a nodejs.org tarball unpacked there, make install):
+                // the program file itself and /usr/local/lib/node_modules, read-only, never /usr/local. Only a real file
+                // called node: a link there (node -> node-22) is not in the sandbox, so node would not be found by name.
+                if (name != "node") continue;
+                const string modules = "/usr/local/lib/node_modules";
+                var grants = new List<string> { real };
+                if (UsrLocalModules(modules) is { } realModules && folderExists(realModules)) grants.Add(realModules);
+                if (!grants.All(Safe)) continue;
+                set = new HostToolSet([], grants);
+            }
+            else if (system)
             {
                 if (!IsNodeName(name)) continue; // a shim (snap), not node itself
-                // nodejs or node-22 is run as node only through a link called node in a system folder.
-                if (name != "node" && !LinuxRunPath.Contains(dir, StringComparer.Ordinal)) continue;
+                // nodejs or node-22 is run as node only through a link called node in a folder the sandbox reads
+                // (a link in /usr/local/bin is not there inside).
+                if (name != "node" && !LinuxSandboxReads.Contains(dir, StringComparer.Ordinal)) continue;
                 set = new HostToolSet([], []);
             }
             else
@@ -606,6 +655,12 @@ public sealed record LaunchOutcome(
     /// <summary>A probe launch's own output (<see cref="LaunchRequest.Probe"/>); null for an agent run.</summary>
     public LaunchProbeOutput? ProbeOutput { get; init; }
 
+    /// <summary>
+    /// The sandbox's own coded refusal or failure, when it gave one: from the in-process library's status at spawn,
+    /// or from wxc-exec's structured error line on stderr (sandbox 1.1.0). Switch on its Code; null otherwise.
+    /// </summary>
+    public Yawble.Core.Sandboxing.SandboxRefusal? Refusal { get; init; }
+
     public IReadOnlyDictionary<string, object?> Details() => new Dictionary<string, object?>
     {
         ["runKey"] = RunKey,
@@ -617,6 +672,7 @@ public sealed record LaunchOutcome(
         ["durationMs"] = Exit is null ? null : (long)Exit.Duration.TotalMilliseconds,
         ["guardrails"] = Guardrails.Select(g => new Dictionary<string, string> { ["kind"] = g.Kind, ["path"] = g.Path, ["action"] = g.Action }).ToList(),
         ["retryAfter"] = RateLimitedUntil?.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        ["sandboxRefusal"] = Refusal?.WireCode,
     };
 }
 
@@ -771,6 +827,12 @@ public sealed class SandboxLauncher(
         records.Started(runKey, request.Bus?.RunId, member.Team, member.Name, cliName, kindName, backend.Name);
 
         LaunchOutcome Fail(string reason) => Finish(runKey, RunEnd.StartFailed, reason, null, []);
+
+        // Windows: a build the sandbox's table says is too old (it refuses every run there) stops here, saying which build
+        // it needs, for agent runs, scripts and the guardrail check alike.
+        if (host.Os == TargetOs.Windows && host.WindowsBuildNow?.Invoke() is { } windowsBuild
+            && WindowsBuildCheck.Check(windowsBuild) is { Supported: false, Message: { } tooOld })
+            return Fail(tooOld);
 
         // A probe never uses the model credential (it makes no model call), so it runs under the default mode when the
         // person has not set one up yet, and says so; an agent run cannot start without one.
@@ -1009,7 +1071,7 @@ public sealed class SandboxLauncher(
                 }
                 catch (SandboxStartException ex)
                 {
-                    return Finish(runKey, RunEnd.StartFailed, ex.Message, null, guardrails);
+                    return Finish(runKey, RunEnd.StartFailed, ExplainRefusal(ex.Refusal) ?? ex.Message, null, guardrails, ex.Refusal);
                 }
 
                 using (process)
@@ -1058,10 +1120,19 @@ public sealed class SandboxLauncher(
                     guardrails.AddRange(PostRunChecks.Run(layout, mode, token));
                     var verdict = gateway.Verdict();
                     var end = exit.End;
+                    // wxc-exec refuses a request with a structured error line on stderr and its code's exit code; it
+                    // shares stderr with the workload, so only the last such line that agrees with the exit code counts.
+                    var refusal = end == RunEnd.Failed && backend.ExecutorReportsOnStderr
+                        ? Yawble.Core.Sandboxing.SandboxDiagnostics.ExecutorRefusal((errors ?? output).Snapshot(), exit.ExitCode)
+                        : null;
+                    // A code refused before launch means the agent never started: the run did not start, as on the
+                    // in-process route. backend_error can come from an accepted run, so that run stays failed.
+                    if (refusal is not null && refusal.Code.RefusedBeforeLaunch()) end = RunEnd.StartFailed;
                     // grok -p exits 0 on a revoked credential: the gateway's log decides, not the exit code.
-                    if (end is RunEnd.Completed or RunEnd.Failed && verdict.CredentialRejected) end = RunEnd.Credential;
-                    var outcome = Finish(runKey, end, ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason), exit, guardrails)
-                        with { RateLimitedUntil = end == RunEnd.Failed ? verdict.RateLimitedUntil : null };
+                    if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && verdict.CredentialRejected) end = RunEnd.Credential;
+                    var reason = ExplainRefusal(refusal) ?? refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason);
+                    var outcome = Finish(runKey, end, reason, exit, guardrails, refusal)
+                        with { RateLimitedUntil = end == RunEnd.Failed && refusal is null ? verdict.RateLimitedUntil : null };
                     return probeContext is null ? outcome : outcome with
                     {
                         ProbeOutput = new LaunchProbeOutput(runNumber, mode, credentialReady,
@@ -1094,10 +1165,22 @@ public sealed class SandboxLauncher(
         }
     }
 
-    private LaunchOutcome Finish(string runKey, RunEnd end, string? reason, SupervisedExit? exit, IReadOnlyList<GuardrailEvent> guardrails)
+    /// <summary>
+    /// Windows: the plain message for a sandbox refusal that says this host cannot run it
+    /// (<see cref="WindowsBuildCheck.ExplainRefusal(SandboxRefusal?, WindowsBuild?, IReadOnlyList{WindowsReleaseLine}?)"/>),
+    /// with this PC's build read now (<see cref="LaunchHost.WindowsBuildNow"/>, null when it cannot be read). Null for any
+    /// other code, no refusal (the app's own problem), another OS, or a host without the build check: today's reason stays.
+    /// </summary>
+    private string? ExplainRefusal(SandboxRefusal? refusal) =>
+        host.Os == TargetOs.Windows && host.WindowsBuildNow is { } buildNow && WindowsBuildCheck.IsHostRefusal(refusal)
+            ? WindowsBuildCheck.ExplainRefusal(refusal, buildNow())
+            : null;
+
+    private LaunchOutcome Finish(string runKey, RunEnd end, string? reason, SupervisedExit? exit, IReadOnlyList<GuardrailEvent> guardrails,
+        Yawble.Core.Sandboxing.SandboxRefusal? refusal = null)
     {
         records.Ended(runKey, end, exit, reason, guardrails);
-        return new LaunchOutcome(runKey, end, reason, exit, guardrails);
+        return new LaunchOutcome(runKey, end, reason, exit, guardrails) { Refusal = refusal };
     }
 
     private static string? ReasonFor(RunEnd end, SupervisedExit exit, ComputeLimits limits, string? credentialReason = null)
