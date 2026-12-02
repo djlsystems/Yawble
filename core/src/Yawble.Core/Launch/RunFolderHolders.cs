@@ -165,13 +165,7 @@ internal sealed class LibprocPaths : IProcessPaths
         return files;
     }
 
-    public string RealPath(string path)
-    {
-        var resolved = realpath(path, IntPtr.Zero);
-        if (resolved == IntPtr.Zero) return path;
-        try { return Marshal.PtrToStringUTF8(resolved) ?? path; }
-        finally { free(resolved); }
-    }
+    public string RealPath(string path) => UnixRealPath.Resolve(path) ?? path;
 
     private static string? CString(byte[] buffer, int offset, int max)
     {
@@ -188,6 +182,24 @@ internal sealed class LibprocPaths : IProcessPaths
 
     [DllImport("libproc", SetLastError = true)]
     private static extern int proc_pidfdinfo(int pid, int fd, int flavor, byte[] buffer, int bufferSize);
+}
+
+/// <summary>realpath(3) on macOS and Linux: the path with every link in every component followed, "." and ".." removed.</summary>
+internal static class UnixRealPath
+{
+    /// <summary>
+    /// The resolved path; null when it cannot be resolved (missing, a dangling link or a loop, not readable). Never calls
+    /// libc on Windows (null there). Throws <see cref="DllNotFoundException"/> / <see cref="EntryPointNotFoundException"/>
+    /// when libc cannot be loaded.
+    /// </summary>
+    public static string? Resolve(string path)
+    {
+        if (OperatingSystem.IsWindows() || string.IsNullOrEmpty(path)) return null;
+        var resolved = realpath(path, IntPtr.Zero);
+        if (resolved == IntPtr.Zero) return null;
+        try { return Marshal.PtrToStringUTF8(resolved); }
+        finally { free(resolved); }
+    }
 
     [DllImport("libc", SetLastError = true)]
     private static extern IntPtr realpath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr resolved);

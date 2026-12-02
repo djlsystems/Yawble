@@ -39,9 +39,14 @@ public sealed record LaunchHost(
 
 /// <summary>
 /// The host tools a run gets: the folders on its PATH (<see cref="RunLayout.HostToolFolders"/>) and what it may read of
-/// them (<see cref="RunLayout.HostToolGrants"/>; folders or single files).
+/// them (<see cref="RunLayout.HostToolGrants"/>; folders or single files), and the links it must read as links
+/// (<see cref="RunLayout.HostToolLinks"/>: macOS Homebrew's &lt;prefix&gt;/opt/&lt;formula&gt;, granted as the link itself, never resolved).
 /// </summary>
-public sealed record HostToolSet(IReadOnlyList<string> PathFolders, IReadOnlyList<string> ReadOnly);
+public sealed record HostToolSet(IReadOnlyList<string> PathFolders, IReadOnlyList<string> ReadOnly, IReadOnlyList<string>? Links = null)
+{
+    /// <summary>The links granted as themselves (empty when none).</summary>
+    public IReadOnlyList<string> Links { get; init; } = Links ?? [];
+}
 
 /// <summary>Host tools every run gets on PATH, read-only (<see cref="RunLayout.HostToolFolders"/>).</summary>
 public static class HostTools
@@ -116,7 +121,11 @@ public static class HostTools
     /// <item>node from Homebrew (real program &lt;prefix&gt;/Cellar/&lt;formula&gt;/&lt;version&gt;/bin/node): that keg, read-only, and
     /// the keg of each library it loads from the same Homebrew prefix (libuv, openssl@3, icu4c, ... through
     /// &lt;prefix&gt;/opt links: <paramref name="libraries"/>, read from the program's load commands), so node starts under
-    /// the sandbox. Its real bin folder is on PATH.</item>
+    /// the sandbox. Its real bin folder is on PATH. Seatbelt also needs to read each &lt;prefix&gt;/opt/&lt;formula&gt; link a load
+    /// command goes through: each such link is in <see cref="HostToolSet.Links"/>, granted as the link itself (never
+    /// &lt;prefix&gt;/opt, never resolved). With an openssl keg (openssl@3, openssl@1.1, openssl) among the kegs: its config
+    /// folder &lt;prefix&gt;/etc/&lt;formula&gt;, and the real folder its cert.pem link (and a certs link) leads to when that is
+    /// inside the prefix and deeper than &lt;prefix&gt;/etc (a standard install: &lt;prefix&gt;/etc/ca-certificates).</item>
     /// <item>node from the nodejs.org installer or any other prefix (real program &lt;prefix&gt;/bin/node): the program file
     /// itself and &lt;prefix&gt;/lib/node_modules when it is there, read-only. Its bin folder is on PATH unless it already is
     /// (<see cref="MacRunPath"/>: /usr/local/bin), so the folder is never granted.</item>
@@ -132,19 +141,12 @@ public static class HostTools
     {
         folderExists ??= Directory.Exists;
         libraries ??= MachO.Dylibs;
-        var root = appDataRoot.TrimEnd('/') + "/";
-        var profile = home.TrimEnd('/');
-        bool Safe(string grant)
-        {
-            if (grant.Length == 0 || grant == "/" || !grant.StartsWith('/')) return false;
-            var g = grant.TrimEnd('/') + "/";
-            if (g == profile + "/" || (profile + "/").StartsWith(g, StringComparison.Ordinal)) return false; // the home or above it
-            if (g.StartsWith(root, StringComparison.Ordinal) || root.StartsWith(g, StringComparison.Ordinal)) return false; // the app's root
-            return true;
-        }
+        var (profiles, roots) = Guarded(appDataRoot, home, realPath);
+        bool Safe(string grant) => SafeGrant(grant, profiles, roots);
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal).ToList();
         var path = new List<string>();
         var grants = new List<string>();
+        var links = new List<string>();
         void Add(List<string> list, string item) { if (!list.Contains(item, StringComparer.Ordinal)) list.Add(item); }
         foreach (var tool in MacTools)
         {
@@ -154,33 +156,39 @@ public static class HostTools
                 if (!exists(program)) continue;
                 var real = (realPath(program) ?? program).Replace('\\', '/');
                 var folder = Parent(real);
-                if (folder is null || folder == "/" || folder == profile || !Safe(folder)) continue;
+                if (folder is null || folder == "/" || profiles.Contains(folder) || !Safe(folder)) continue;
                 if (tool != "node")
                 {
                     Add(path, folder);
                     Add(grants, folder);
                     break;
                 }
-                if (NodeGrants(real, folder, realPath, folderExists, libraries) is not { } node || !node.All(Safe)) continue;
+                if (NodeGrants(real, folder, exists, realPath, folderExists, libraries) is not { } node
+                    || !node.Grants.Concat(node.Links).All(Safe)) continue;
                 if (!MacRunPath.Contains(folder, StringComparer.Ordinal)) Add(path, folder);
-                foreach (var g in node) Add(grants, g);
+                foreach (var g in node.Grants) Add(grants, g);
+                foreach (var g in node.Links) Add(links, g);
                 break;
             }
         }
-        return new HostToolSet(path, grants);
+        return new HostToolSet(path, grants, links);
     }
 
     /// <summary>
-    /// The read-only grants a node at <paramref name="real"/> (no link) needs: a Homebrew keg and its library kegs, or the
+    /// The read-only grants a node at <paramref name="real"/> (no link) needs: a Homebrew keg, its library kegs, the
+    /// &lt;prefix&gt;/opt/&lt;formula&gt; links they are loaded through (<c>Links</c>) and OpenSSL's config and CA folders; or the
     /// program file and its prefix's lib/node_modules. Null when it is not a plain &lt;prefix&gt;/bin/node.
     /// </summary>
-    private static List<string>? NodeGrants(string real, string bin, Func<string, string?> realPath, Func<string, bool> folderExists,
-        Func<string, IReadOnlyList<string>> libraries)
+    private static (List<string> Grants, List<string> Links)? NodeGrants(string real, string bin, Func<string, bool> exists,
+        Func<string, string?> realPath, Func<string, bool> folderExists, Func<string, IReadOnlyList<string>> libraries)
     {
         if (Keg(real) is { } keg)
         {
             var brew = keg.Prefix;
             var grants = new List<string> { keg.Folder };
+            var links = new List<string>();
+            var openssl = new List<string>();
+            void Add(List<string> list, string item) { if (!list.Contains(item, StringComparer.Ordinal)) list.Add(item); }
             // The libraries it loads from the same Homebrew prefix, and theirs (openssl's libssl loads its libcrypto).
             var seen = new HashSet<string>(StringComparer.Ordinal) { real };
             var queue = new Queue<string>([real]);
@@ -191,16 +199,58 @@ public static class HostTools
                     if (!lib.StartsWith(brew + "/", StringComparison.Ordinal)) continue; // the system's own, or @rpath inside the keg
                     var libReal = (realPath(lib) ?? lib).Replace('\\', '/');
                     if (Keg(libReal) is not { } libKeg || libKeg.Prefix != brew) continue;
-                    if (!grants.Contains(libKeg.Folder, StringComparer.Ordinal)) grants.Add(libKeg.Folder);
+                    Add(grants, libKeg.Folder);
+                    // dyld reads the link itself (<prefix>/opt/<formula>) on its way to the keg: Seatbelt checks the link.
+                    if (OptLink(brew, lib) is { } link) Add(links, link);
+                    var formula = libKeg.Folder[(brew.Length + "/Cellar/".Length)..].Split('/')[0];
+                    if (formula == "openssl" || formula.StartsWith("openssl@", StringComparison.Ordinal)) Add(openssl, formula);
                     if (seen.Add(libReal)) queue.Enqueue(libReal);
                 }
             }
-            return grants;
+            // OpenSSL reads <prefix>/etc/<formula>/openssl.cnf, and its CA store through the cert.pem (and certs) links there.
+            foreach (var formula in openssl)
+            {
+                var etc = brew + "/etc/" + formula;
+                if (!folderExists(etc)) continue;
+                Add(grants, etc);
+                foreach (var (entry, isFile) in new[] { (etc + "/cert.pem", true), (etc + "/certs", false) })
+                {
+                    if (!(isFile ? exists(entry) : folderExists(entry))) continue;
+                    if (realPath(entry)?.Replace('\\', '/') is not { } target || target == entry) continue; // not a link: inside etc already
+                    var folder = isFile ? Parent(target) : target.TrimEnd('/');
+                    if (folder is not null && CaFolderInPrefix(brew, folder, etc)) Add(grants, folder);
+                }
+            }
+            return (grants, links);
         }
         if (!bin.EndsWith("/bin", StringComparison.Ordinal)) return null;
         var prefix = bin.Length == 4 ? "" : bin[..^4];
         var modules = prefix + "/lib/node_modules";
-        return folderExists(modules) ? [real, modules] : [real];
+        return (folderExists(modules) ? [real, modules] : [real], []);
+    }
+
+    /// <summary>&lt;prefix&gt;/opt/&lt;formula&gt; for an install name &lt;prefix&gt;/opt/&lt;formula&gt;/..., else null.</summary>
+    private static string? OptLink(string brew, string lib)
+    {
+        var opt = brew + "/opt/";
+        if (!lib.StartsWith(opt, StringComparison.Ordinal)) return null;
+        var parts = lib[opt.Length..].Split('/');
+        if (parts.Length < 2 || parts[0] is "" or "." or "..") return null;
+        return opt + parts[0];
+    }
+
+    /// <summary>
+    /// A CA folder OpenSSL's links lead to may be granted only inside the Homebrew prefix, at least two levels below it
+    /// (&lt;prefix&gt;/etc/ca-certificates), never &lt;prefix&gt;/etc, &lt;prefix&gt;/opt, &lt;prefix&gt;/Cellar or the prefix itself, and never
+    /// the config folder (already granted), inside it or above it.
+    /// </summary>
+    private static bool CaFolderInPrefix(string brew, string folder, string etc)
+    {
+        if (!folder.StartsWith(brew + "/", StringComparison.Ordinal)) return false;
+        var parts = folder[(brew.Length + 1)..].Split('/');
+        if (parts.Length < 2 || parts.Any(p => p is "" or "." or "..")) return false;
+        if (parts[0] is "opt" or "Cellar") return false; // a keg or a link: never as a CA folder
+        return !(etc + "/").StartsWith(folder + "/", StringComparison.Ordinal) && !(folder + "/").StartsWith(etc + "/", StringComparison.Ordinal);
     }
 
     /// <summary>&lt;prefix&gt;/Cellar/&lt;formula&gt;/&lt;version&gt; holding <paramref name="real"/>, and that Homebrew prefix; null when it is in no keg.</summary>
@@ -211,6 +261,34 @@ public static class HostTools
         var parts = real[(at + "/Cellar/".Length)..].Split('/');
         if (parts.Length < 3 || parts[0] is "" or "." or ".." || parts[1] is "" or "." or "..") return null;
         return (real[..at], real[..at] + "/Cellar/" + parts[0] + "/" + parts[1]);
+    }
+
+    /// <summary>
+    /// The home and the app's root (ending in '/') as given and after links: realPath gives a program's path after every
+    /// link, so a home under a linked folder (/home a link to /var/home) is kept out in both forms.
+    /// </summary>
+    private static (List<string> Profiles, List<string> Roots) Guarded(string appDataRoot, string home, Func<string, string?> realPath)
+    {
+        static List<string> Forms(string path, Func<string, string?> realPath)
+        {
+            var given = path.TrimEnd('/');
+            var forms = new List<string> { given };
+            if (given.Length > 0 && realPath(given)?.Replace('\\', '/').TrimEnd('/') is { Length: > 0 } real && real != given) forms.Add(real);
+            return forms;
+        }
+        return (Forms(home, realPath), Forms(appDataRoot, realPath).Select(r => r + "/").ToList());
+    }
+
+    /// <summary>A grant is an absolute path, never the root, the home or anything holding it, or inside or holding the app's root.</summary>
+    private static bool SafeGrant(string grant, List<string> profiles, List<string> roots)
+    {
+        if (grant.Length == 0 || grant == "/" || !grant.StartsWith('/')) return false;
+        var g = grant.TrimEnd('/') + "/";
+        foreach (var profile in profiles)
+            if (g == profile + "/" || (profile + "/").StartsWith(g, StringComparison.Ordinal)) return false; // the home or above it
+        foreach (var root in roots)
+            if (g.StartsWith(root, StringComparison.Ordinal) || root.StartsWith(g, StringComparison.Ordinal)) return false; // the app's root
+        return true;
     }
 
     private static string? Parent(string path)
@@ -316,25 +394,25 @@ public static class HostTools
         Func<string, bool> exists, Func<string, string?> realPath, Func<string, Version?> version, Func<string, bool>? folderExists = null)
     {
         folderExists ??= Directory.Exists;
-        var root = appDataRoot.TrimEnd('/') + "/";
-        var profile = home.TrimEnd('/');
-        bool Safe(string grant)
-        {
-            if (grant.Length == 0 || grant == "/" || !grant.StartsWith('/')) return false;
-            var g = grant.TrimEnd('/') + "/";
-            if (g == profile + "/" || (profile + "/").StartsWith(g, StringComparison.Ordinal)) return false; // the home or above it
-            if (g.StartsWith(root, StringComparison.Ordinal) || root.StartsWith(g, StringComparison.Ordinal)) return false; // the app's root
-            return true;
-        }
-        // Folders that hold more than one Node.js or other programs: never granted whole.
+        var (profiles, roots) = Guarded(appDataRoot, home, realPath);
+        bool Safe(string grant) => SafeGrant(grant, profiles, roots);
+        // Folders that hold more than one Node.js or other programs: never granted whole. The home's are listed as given
+        // and after links (/home a link to /var/home), as realPath gives a program's path after every link.
         var shared = new HashSet<string>(StringComparer.Ordinal)
         {
             "/usr", "/usr/local", "/opt", "/home", "/root", "/snap", "/var", "/etc", "/tmp", "/nix", "/srv", "/mnt", "/media",
-            profile + "/.local", profile + "/.local/share", profile + "/.local/share/fnm", profile + "/.local/share/fnm/node-versions",
-            profile + "/.nvm", profile + "/.nvm/versions", profile + "/.nvm/versions/node",
-            profile + "/.volta", profile + "/.volta/tools", profile + "/.volta/tools/image", profile + "/.volta/tools/image/node",
-            profile + "/.fnm", profile + "/.fnm/node-versions", profile + "/.config", profile + "/.cache",
         };
+        foreach (var profile in profiles)
+            shared.UnionWith([
+                profile + "/.local", profile + "/.local/share", profile + "/.local/share/fnm", profile + "/.local/share/fnm/node-versions",
+                profile + "/.nvm", profile + "/.nvm/versions", profile + "/.nvm/versions/node",
+                profile + "/.volta", profile + "/.volta/tools", profile + "/.volta/tools/image", profile + "/.volta/tools/image/node",
+                profile + "/.fnm", profile + "/.fnm/node-versions", profile + "/.config", profile + "/.cache",
+            ]);
+        // Each also after links: a linked ~/.local (/home/a/.local -> /data/local) gives ~/.local/bin/node as
+        // /data/local/bin/node, whose prefix /data/local is ~/.local itself; so is a linked /usr/local or /opt.
+        foreach (var folder in shared.ToList())
+            if (realPath(folder)?.Replace('\\', '/').TrimEnd('/') is { Length: > 0 } real && real != folder) shared.Add(real);
         bool IsShared(string prefix) => shared.Contains(prefix) || prefix.EndsWith("/node-versions", StringComparison.Ordinal);
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal);
         HostToolSet? first = null;
@@ -407,9 +485,29 @@ public static class HostTools
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
-    /// <summary>The path after every link, or null when it is no link or cannot be followed.</summary>
-    private static string? RealPath(string path)
+    /// <summary>
+    /// The path after every link in any of its components (realpath(3) on macOS and Linux), or null when no link is on
+    /// the way or it cannot be followed. See <see cref="LinkedPath"/>.
+    /// </summary>
+    internal static string? RealPath(string path) => LinkedPath(path, UnixRealPath.Resolve, OperatingSystem.IsWindows());
+
+    /// <summary>
+    /// What the tool detection's realPath gives: <paramref name="resolve"/>'s whole-path answer (realpath(3)), so a real
+    /// file reached through a linked folder (/opt/homebrew/opt/libuv/lib/libuv.1.dylib, where only opt/libuv is a link)
+    /// gives its keg path; null when that is the path itself (no link anywhere) or it cannot be resolved. On Windows,
+    /// or when libc cannot be loaded, the last component's link target only (null when it is no link).
+    /// </summary>
+    internal static string? LinkedPath(string path, Func<string, string?> resolve, bool windows)
     {
+        if (!windows)
+        {
+            try
+            {
+                var resolved = resolve(path);
+                return resolved is null || resolved == path ? null : resolved;
+            }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+        }
         try { return File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
@@ -750,6 +848,7 @@ public sealed class SandboxLauncher(
                 {
                     HostToolFolders = tools?.PathFolders ?? host.ToolFoldersNow?.Invoke() ?? host.ToolFolders ?? [],
                     HostToolGrants = tools?.ReadOnly,
+                    HostToolLinks = tools?.Links ?? [],
                     // Looked at every launch: a resolver started or stopped on the host since the last run counts.
                     ResolverMasks = host.Os == TargetOs.Linux ? LinuxResolverMasks.Present(host.RealPath ?? LinuxResolverMasks.RealPath) : [],
                 };
