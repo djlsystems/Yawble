@@ -80,9 +80,13 @@ public sealed class HostToolsRealPathTests
     [Fact]
     public void OnWindows_TheResolverIsNeverCalled()
     {
-        var disk = Homebrew();
+        // A path that exists on no real disk: on Windows LinkedPath falls back to the real disk, and a Mac with Homebrew
+        // really has /opt/homebrew/opt/libuv.
+        const string nowhere = "/yawble-no-such-folder/opt/libuv";
+        var disk = new FakeRealpath(new() { [nowhere] = "/yawble-no-such-folder/Cellar/libuv/1.51.0" },
+            ["/yawble-no-such-folder/Cellar/libuv/1.51.0/lib/libuv.1.dylib"]);
 
-        Assert.Null(HostTools.LinkedPath(Brew + "/opt/libuv/lib/libuv.1.dylib", disk.Resolve, windows: true));
+        Assert.Null(HostTools.LinkedPath(nowhere + "/lib/libuv.1.dylib", disk.Resolve, windows: true));
         Assert.Empty(disk.Asked);
     }
 

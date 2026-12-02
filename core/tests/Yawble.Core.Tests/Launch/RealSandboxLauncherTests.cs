@@ -615,12 +615,11 @@ public class RealSandboxMacNodeTests
         foreach (var d in HostTools.MacKnownFolders) yield return d;
     }
 
-    /// <summary>As the core's HostTools.RealPath: the path after every link, or null when it is no link.</summary>
-    private static string? RealPath(string path)
-    {
-        try { return File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-    }
+    /// <summary>
+    /// The core's own HostTools.RealPath (realpath(3)): it follows a link in any component, so a library reached through
+    /// Homebrew's opt/&lt;formula&gt; folder link resolves to its keg. A last-component resolver leaves it unresolved.
+    /// </summary>
+    private static string? RealPath(string path) => HostTools.RealPath(path);
 }
 
 [CollectionDefinition(RealSandboxCollection.Name, DisableParallelization = true)]
