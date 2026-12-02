@@ -21,7 +21,8 @@ public sealed record BusReply(int Status, string? Json);
 ///   model.yawble.internal        → api.anthropic.com, run token swapped for the Claude credential (Bearer or x-api-key);
 ///   grok.yawble.internal         → cli-chat-proxy.grok.com, run token swapped for the host Grok home's session token;
 ///   xai.yawble.internal          → api.x.ai, run token swapped for the xAI API key;
-///   CONNECT host:443          → only hosts on the run's allowHosts, never the vendors' API or sign-in hosts.
+///   CONNECT host:443          → only with the run token in Proxy-Authorization (407 otherwise; see RunGatewaySpec.ConnectNeedsToken),
+///                               and only hosts on the run's allowHosts, never the vendors' API or sign-in hosts.
 /// Model requests are checked against a per-vhost path allowlist, forwarded over TLS with every non-hop header
 /// (anthropic-beta, anthropic-version, x-xai-token-auth, x-grok-client-*) verbatim, and the response — rate-limit
 /// headers included — streams back unbuffered. Every denial is written to the gateway log.
@@ -35,6 +36,7 @@ public sealed class RunGateway : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly List<Task> _connections = [];
     private readonly Lock _lock = new();
+    private readonly GatewayConnectionLimits.RunSlots _slots;
     private Task? _accept;
 
     private RunGateway(GatewayHost host, RunGatewaySpec spec, RunToken token, IBusEndpoint bus)
@@ -44,14 +46,38 @@ public sealed class RunGateway : IAsyncDisposable
         _bus = bus;
         Token = token;
         _listener = host.Options.Listener?.Invoke() ?? new LoopbackGatewayListener();
+        _slots = host.Connections.ForRun();
     }
+
+    /// <summary>Connections this run's gateway holds open now (each holds a slot until it closes).</summary>
+    internal int OpenConnections => _slots.Open;
 
     public RunToken Token { get; }
 
     public int Port => _listener.Port;
 
-    /// <summary>The proxy URL for the sandbox (127.0.0.1; the sandbox rewrites it to 10.0.2.2 inside a Linux sandbox).</summary>
-    public Uri ProxyUrl => new($"http://127.0.0.1:{Port}");
+    /// <summary>
+    /// The proxy URL a client of this gateway is given, with the run token as its password
+    /// (<see cref="ProxyUrlFor"/>): what a CONNECT must present. It carries the token: it goes into an environment or a
+    /// request, never into a log or an error text.
+    /// </summary>
+    public Uri ProxyUrl => new(ProxyUrlFor(Port, Token.Value));
+
+    /// <summary>The user name in the proxy URL. Any user name is accepted; only the password (the run token) is checked.</summary>
+    public const string ProxyUser = "yawble";
+
+    /// <summary>
+    /// http://yawble:&lt;run token&gt;@127.0.0.1:&lt;port&gt;. HTTP clients turn the URL's user and password into
+    /// <c>Proxy-Authorization: Basic</c> on CONNECT (curl, git, Node, npm, Python, Go, Rust's reqwest; .NET after the 407
+    /// challenge). The token is URL-safe (RunTokenRegistry), so it is escaped only for safety and reads back unchanged.
+    /// </summary>
+    public static string ProxyUrlFor(int port, string token) => $"http://{ProxyUser}:{Uri.EscapeDataString(token)}@127.0.0.1:{port}";
+
+    /// <summary>The proxy URL with no credential in it: what may be shown or logged.</summary>
+    public static string WithoutCredentials(string proxyUrl) =>
+        Uri.TryCreate(proxyUrl, UriKind.Absolute, out var uri) && uri.UserInfo.Length > 0
+            ? $"{uri.Scheme}://<redacted>@{uri.Authority}{(uri.AbsolutePath == "/" ? "" : uri.AbsolutePath)}"
+            : proxyUrl.Contains('@') ? "<redacted>" : proxyUrl;
 
     /// <summary>A client connection to this gateway, over its listener (the doctor's self-test).</summary>
     public Task<Stream> OpenClientAsync(CancellationToken ct) => _listener.ConnectAsync(ct);
@@ -81,12 +107,46 @@ public sealed class RunGateway : IAsyncDisposable
             {
                 continue;
             }
-            var task = Task.Run(() => ServeAsync(client));
+            if (_slots.TryTake(out var full) is not { } slot)
+            {
+                _ = Task.Run(() => RefuseFullAsync(client, full));
+                continue;
+            }
+            var task = Task.Run(async () =>
+            {
+                // The slot is given back however the connection ends, an exception in the gateway included.
+                using (slot) await ServeAsync(client);
+            });
             lock (_lock)
             {
                 _connections.RemoveAll(t => t.IsCompleted);
                 _connections.Add(task);
             }
+        }
+    }
+
+    /// <summary>
+    /// A connection over the run's or the total cap: logged (one row per run and cap, counted), answered 503 without
+    /// reading the request, and closed. Bounded in time, so a client that never reads cannot hold it open.
+    /// </summary>
+    private async Task RefuseFullAsync(Stream client, GatewayConnectionLimits.Full full)
+    {
+        await using var stream = client;
+        var limits = _host.Connections;
+        var why = full == GatewayConnectionLimits.Full.Run
+            ? $"too many open connections for this run (at most {limits.MaxPerRun})"
+            : $"too many open connections through the gateway across all runs (at most {limits.MaxTotal})";
+        try
+        {
+            Write(GatewayEventKinds.ConnectionLimit, false, null, null, null, 503, why);
+            using var timer = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            timer.CancelAfter(TimeSpan.FromSeconds(2));
+            await HttpWire.RespondAsync(stream, 503, HttpWire.Reason(503), "application/json",
+                Encoding.UTF8.GetBytes(Error($"{why}: close some connections or retry shortly")), false, timer.Token, [new("Retry-After", "1")]);
+        }
+        catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException
+                                      or Microsoft.Data.Sqlite.SqliteException)
+        {
         }
     }
 
@@ -101,7 +161,10 @@ public sealed class RunGateway : IAsyncDisposable
                 WireRequest? head;
                 try
                 {
-                    head = await HttpWire.ReadHeadAsync(stream, ct);
+                    // Every head, the first and each next one on a kept-alive connection, must arrive in time: a client
+                    // that connects and sends nothing, or a byte at a time, cannot hold its slot open. Only the head is
+                    // timed; a tunnel or a streamed body after it runs on the run's own token.
+                    head = await HttpWire.ReadHeadAsync(stream, _host.Options.RequestHeadTimeout, ct);
                 }
                 catch (WireException e)
                 {
@@ -511,6 +574,19 @@ public sealed class RunGateway : IAsyncDisposable
 
     private async Task ConnectAsync(Stream s, WireRequest head, CancellationToken ct)
     {
+        // The run token first: a CONNECT without it learns nothing of the allowlist, asks the person nothing and dials nothing.
+        if (_spec.ConnectNeedsToken)
+        {
+            var check = _host.Tokens.Check(_spec.RunId, ProxyPresented(head));
+            if (check != TokenCheck.Valid)
+            {
+                Write(GatewayEventKinds.Unauthorized, true, null, "CONNECT", head.Target, 407, $"{check} run token (Proxy-Authorization <redacted>)");
+                await HttpWire.RespondAsync(s, 407, "Proxy Authentication Required", "application/json",
+                    Encoding.UTF8.GetBytes(Error($"CONNECT {head.Target} refused: this run's proxy needs the run token (the proxy URL's password)")), false, ct,
+                    [new("Proxy-Authenticate", $"Basic realm=\"{ProxyUser}\"")]);
+                return;
+            }
+        }
         var (host, port) = SplitAuthority(head.Target);
         async Task Refuse(string why, string? told = null)
         {
@@ -604,6 +680,34 @@ public sealed class RunGateway : IAsyncDisposable
     {
         var auth = head.Header("Authorization");
         return auth is not null && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? auth[7..].Trim() : null;
+    }
+
+    /// <summary>
+    /// The run token a CONNECT presents in Proxy-Authorization: Basic (any user, the token as password; what a client
+    /// sends from the proxy URL's user and password) or Bearer. Never URL-decoded: the client decodes the URL. Null when
+    /// absent or malformed (bad base64, no colon), which the token check reports as Missing.
+    /// </summary>
+    internal static string? ProxyPresented(WireRequest head)
+    {
+        var value = head.Header("Proxy-Authorization")?.Trim();
+        if (value is null) return null;
+        var space = value.IndexOf(' ');
+        if (space <= 0) return null;
+        var scheme = value[..space];
+        var credentials = value[(space + 1)..].Trim();
+        if (scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)) return credentials.Length > 0 ? credentials : null;
+        if (!scheme.Equals("Basic", StringComparison.OrdinalIgnoreCase)) return null;
+        string decoded;
+        try
+        {
+            decoded = Encoding.UTF8.GetString(Convert.FromBase64String(credentials));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+        var colon = decoded.IndexOf(':');
+        return colon < 0 || colon == decoded.Length - 1 ? null : decoded[(colon + 1)..];
     }
 
     private static bool IsCredentialHeader(string name) =>

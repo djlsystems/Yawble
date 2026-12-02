@@ -263,7 +263,9 @@ public class LauncherOnGatewayTests
         {
             var proxy = Proxy(req);
             await using var s = await ProxyClient.ConnectAsync(proxy.Port);
-            await s.WriteAsync(Encoding.ASCII.GetBytes("CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n"));
+            // With the run token from the compiled request's proxy URL, as the CLI's HTTP client sends it.
+            await s.WriteAsync(Encoding.ASCII.GetBytes("CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n"
+                + ProxyClient.ProxyAuthorizationLine(proxy) + "\r\n"));
             var buf = new byte[256];
             var n = await s.ReadAsync(buf);
             statusLine = Encoding.ASCII.GetString(buf, 0, n).Split("\r\n")[0];
