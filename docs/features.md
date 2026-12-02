@@ -1397,7 +1397,15 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   Update line says why. This is checked again just before **Restart to update** hands the bundle over. It works when
   Yawble runs from `/Applications` or `~/Applications` (by its real place) and you may change that folder. Run from the
   mounted dmg or another volume, from `~/Downloads` or another folder, or from an Applications folder you may not
-  change, the app says why and gives a link to the release page.
+  change, the app says why ("this copy cannot update itself: ...", in the Update line at the top of the window and in
+  Settings > General, Updates) and gives a link to the release page instead of Download and Restart to update.
+  **Restart to update** first checks what the core hands over (the staged bundle exactly
+  `<data>/updates/mac-staging/Yawble.app`, its own `Contents/Resources/apply-update-mac.sh`, which is a file and not a
+  link, and the installed `Yawble.app` directly in `/Applications` or `~/Applications`), copies that helper into a new
+  temporary folder only you can open, stops the core and quits. The helper waits until the app and the core have exited
+  (60 s at most, else nothing changes), moves the installed `Yawble.app` aside, moves the new one in, removes
+  `com.apple.quarantine` from the new bundle only, and starts it with `open -n`; if moving it in or starting it fails,
+  the old bundle is put back and started. It writes what it did to `<data>/logs/update.log`.
 - An older version of Yawble does not open data that a newer version has changed. It says so, changes nothing and
   does not start; install the newest version to continue.
 

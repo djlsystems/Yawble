@@ -521,6 +521,35 @@ public sealed class MacUpdateTests : IDisposable
         Assert.Contains("not in Applications", a.Problem);
     }
 
+    [Theory]
+    [InlineData("/Users/someone/Applications", "/Users/someone/Downloads")]
+    [InlineData("/Users/someone/Applications", "/Volumes/Data/Apps")]
+    [InlineData("/Applications", "/Users/someone/Downloads")]
+    [InlineData("/Applications", "/private/tmp/Applications")]
+    public void AnApplicationsFolderThatIsALink_DoesNotCount_ForTheAppsRealPlace(string folder, string realFolder)
+    {
+        string? Real(string p) => p == folder ? realFolder : p.StartsWith(folder + "/", StringComparison.Ordinal) ? realFolder + p[folder.Length..] : null;
+        var a = Where(folder + "/Yawble.app", real: Real);
+        Assert.Null(a.App);
+        Assert.NotNull(a.Problem);
+    }
+
+    [Theory]
+    [InlineData("/Applications/Yawble.app")]
+    [InlineData("/Users/someone/Applications/Yawble.app")]
+    public void AnApplicationsFolderWhoseRealFormIsItself_Counts(string app) =>
+        Assert.Equal(app, Where(app, real: p => p + "/").App);
+
+    [Theory]
+    [InlineData("/applications/Yawble.app")]
+    [InlineData("/Users/someone/applications/Yawble.app")]
+    public void AnApplicationsFolderInAnotherCase_GetsTheReleasePage_AsTheShellRefusesIt(string app)
+    {
+        var a = Where(app);
+        Assert.Null(a.App);
+        Assert.Contains("not in Applications", a.Problem);
+    }
+
     [Fact]
     public void AnUnwritableApplicationsFolder_GetsTheReleasePage()
     {

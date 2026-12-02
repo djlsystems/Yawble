@@ -340,6 +340,8 @@ export interface UpdateStatus {
   managed?: boolean;
   /** The download's publisher signature is checked (Windows); false on Linux, where only its SHA-256 and contents are. */
   checksPublisher?: boolean;
+  /** Why this copy cannot install updates itself (macOS: not in Applications, a dmg, a folder it may not change), or null. */
+  installProblem?: string | null;
 }
 
 /**
