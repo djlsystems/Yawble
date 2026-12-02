@@ -112,8 +112,9 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
     private void Recorded() => TreeRemoval.Files.Value = new TreeRemoval.FileOps
     {
         Windows = TreeRemoval.FileOps.Real.Windows,
-        DeleteFile = p => { lock (_deleted) _deleted.Add(p); File.Delete(p); },
-        SetAttributes = (p, a) => { lock (_setAttributes) _setAttributes.Add(p); File.SetAttributes(p, a); },
+        // Through the real calls (which make the \\?\ form): a plain File.Delete("x\ro.") would reach "x\ro".
+        DeleteFile = p => { lock (_deleted) _deleted.Add(p); TreeRemoval.FileOps.Real.DeleteFile(p); },
+        SetAttributes = (p, a) => { lock (_setAttributes) _setAttributes.Add(p); TreeRemoval.FileOps.Real.SetAttributes(p, a); },
         DisposeIgnoringReadOnly = p => { lock (_disposed) _disposed.Add(p); return TreeRemoval.FileOps.Real.DisposeIgnoringReadOnly(p); },
     };
 
@@ -467,12 +468,13 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
     /// <summary>
     /// "ro." beside "ro" in the tree, both of the same kind (read-only: the handle delete; writable: File.Delete). The seam
     /// refuses every call made with the name "ro" itself, so "ro" can only go if a call for "ro." reached it. Win32 path
-    /// normalisation drops a trailing dot: a call for "ro." must never delete "ro" instead.
+    /// normalisation drops a trailing dot: a call for "ro." must never delete "ro" instead. Fixed: every call is
+    /// made with the \\?\ form, so each name goes by its own call and the root ends empty and is removed.
     /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Finding_ANameEndingInADot_ItsNeighbourWithoutTheDotIsTakenInstead_InsideTheTree(bool readOnly)
+    public void Fixed_ANameEndingInADot_ItsNeighbourWithoutTheDotIsNeverTakenInstead_InsideTheTree(bool readOnly)
     {
         if (!OperatingSystem.IsWindows()) Assert.Skip("trailing dots are a Windows path rule");
         var t = Path.Combine(_root, "clone");
@@ -487,31 +489,43 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
             File.SetAttributes(neighbour, FileAttributes.ReadOnly);
         }
         static bool IsNeighbour(string p) => p.EndsWith(Path.DirectorySeparatorChar + "ro", StringComparison.Ordinal);
+        var calls = new List<string>();
+        var keepNeighbour = true;
         TreeRemoval.Files.Value = new TreeRemoval.FileOps
         {
             Windows = true,
             DeleteFile = p =>
             {
-                if (IsNeighbour(p)) throw new IOException("kept by the test");
-                File.Delete(p);
+                calls.Add(p);
+                if (IsNeighbour(p) && keepNeighbour) throw new IOException("kept by the test");
+                TreeRemoval.FileOps.Real.DeleteFile(p);
             },
             SetAttributes = (p, a) => { _setAttributes.Add(p); File.SetAttributes(p, a); },
             DisposeIgnoringReadOnly = p =>
             {
-                if (IsNeighbour(p)) throw new IOException("cannot delete: kept by the test (error 32)");
+                calls.Add(p);
+                if (IsNeighbour(p) && keepNeighbour) throw new IOException("cannot delete: kept by the test (error 32)");
                 return TreeRemoval.FileOps.Real.DisposeIgnoringReadOnly(p);
             },
         };
 
+        // First the call for "ro" is refused: the call for "ro." must still take "ro." and never "ro".
         var left = Run("remove", t);
 
-        // FINDING (pinned): the call for "ro." deletes "ro" instead, both through the handle delete (WindowsDelete Native:
-        // Path.GetFullPath) and through File.Delete (as before the handle delete existed): Win32 normalisation drops the dot.
-        // "ro." itself stays; the removal still reports the tree's root as not empty, so nothing is silently left, and both
-        // names are inside the tree. When this is fixed (a \\?\ path for every call), flip these two asserts.
-        Assert.False(File.Exists(neighbour), "fixed? 'ro' is no longer taken by the call for 'ro.': flip this pinned finding");
-        Assert.True(File.Exists(dotted));
-        Assert.Contains(left, l => l.Contains(t, StringComparison.OrdinalIgnoreCase));
+        Assert.True(File.Exists(neighbour), "the call for 'ro.' took 'ro' instead");
+        Assert.Equal("outside bytes", File.ReadAllText(neighbour));
+        Assert.False(File.Exists(dotted), "'ro.' was not removed by its own name: " + string.Join(" | ", left));
+        Assert.Contains(left, l => l.Contains(neighbour, StringComparison.OrdinalIgnoreCase) && l.Contains("kept by the test"));
+        Assert.Single(calls, p => p.EndsWith(@"\ro.", StringComparison.Ordinal));
+
+        // Then nothing is refused: both names went, each by its own call, and the root ends empty and is removed.
+        keepNeighbour = false;
+        left = Run("remove", t);
+
+        Assert.Empty(left);
+        Assert.False(File.Exists(neighbour));
+        Assert.False(Directory.Exists(t));
+        Assert.Equal(2, calls.Count(IsNeighbour));
         Assert.Empty(_setAttributes);
     }
 
@@ -561,7 +575,11 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
         AssertOutsideIntact(sibling);
         Assert.Equal("outside bytes", File.ReadAllText(Path.Combine(parent, "beside.txt")));
         Assert.Empty(_setAttributes);
-        Assert.DoesNotContain(listed, d => Same(d, parent));
+        // Compared as listed: Path.GetFullPath would itself turn the tree's own "clone\.. " into the parent.
+        Assert.DoesNotContain(listed, d => string.Equals(Path.TrimEndingDirectorySeparator(d), parent, StringComparison.OrdinalIgnoreCase));
+        Assert.All(listed, d => Assert.StartsWith(t, d, StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(left);
+        Assert.False(Directory.Exists(t));
     }
 
     [Theory]

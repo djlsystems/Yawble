@@ -260,6 +260,34 @@ describe('NetworkAsks', () => {
     w.unmount();
   });
 
+  // Certificate checks (OCSP/CRL to the built-in hosts) are counted "cert-check" gateway rows, never an ask:
+  // should one (or a decided ask) reach the list, Needs you shows no card and counts nothing for it.
+  it('ACertCheckGatewayRowOrADecidedAsk_IsNoCardAndNoCount_OnlyRealAsksCount', async () => {
+    const certRow = { id: 41, at: '2026-12-02T20:00:00Z', runId: 9, kind: 'cert-check', refused: false, vhost: 'ocsp.digicert.com',
+      method: 'POST', path: '/', status: 200, detail: 'certificate check', count: 6, team: 'Alpha', member: 'Alpha/DeveloperInes', memberName: 'DeveloperInes' };
+    let rows: unknown[] = [certRow, { ...certRow, id: 42, state: 'cert-check' }, ask({ id: 43, host: 'crl3.digicert.com', state: 'allowed' as NetworkAsk['state'] }), null, ask({ id: 44 })];
+    const { api, emit } = fakeApi({ 'network.asks': () => rows });
+    const w = mount(NetworkAsks, { props: { api, pollMs: 60_000, banner: true } });
+    await flushPromises();
+    expect(w.findAll('[data-test=network-ask]').map((c) => c.attributes('data-id'))).toEqual(['44']);
+    expect(w.text()).toContain('an agent asks');
+    expect(w.text()).not.toContain('ocsp.digicert.com');
+    expect(w.emitted('count')?.at(-1)).toEqual([1]);
+
+    rows = [certRow];
+    emit('network.asksChanged');
+    await flushPromises();
+    expect(w.find('[data-test=network-asks]').exists()).toBe(false);
+    expect(w.emitted('count')?.at(-1)).toEqual([0]);
+
+    rows = { hosts: ['ocsp.digicert.com'] } as unknown as unknown[]; // not a list: nothing, no crash
+    emit('network.asksChanged');
+    await flushPromises();
+    expect(w.find('[data-test=network-asks]').exists()).toBe(false);
+    expect(w.emitted('count')?.at(-1)).toEqual([0]);
+    w.unmount();
+  });
+
   it('AnOlderCoreWithoutNetworkAsks_ShowsNothing', async () => {
     const { api } = fakeApi({});
     const w = mount(NetworkAsks, { props: { api, pollMs: 60_000, banner: true } });
@@ -351,5 +379,54 @@ describe('grouped asks (one member, one registrable domain)', () => {
     const { api } = fakeApi({});
     const w = mount(NetworkAskCard, { props: { ask: ask({ host: 'someone.github.io', domainPattern }), api } });
     expect(w.find('[data-test=network-ask-target]').exists()).toBe(false);
+  });
+});
+
+describe('grouped asks (one member, one card)', () => {
+  const onCard = (id: number, host: string, card: number, over: Partial<NetworkAsk> = {}) =>
+    ask({ id, host, hint: null, count: 1, group: `c:${card}`, card, reason: 'restore the packages', ...over });
+
+  it('OneCardsAsks_AreOneItem_WhateverTheirDomains_AndTwoCardsNeverMerge', () => {
+    const groups = groupAsks([
+      onCard(1, 'api.nuget.org', 12, { domain: 'nuget.org', domainPattern: '*.nuget.org' }),
+      onCard(2, 'registry.npmjs.org', 12, { domain: 'npmjs.org', domainPattern: '*.npmjs.org' }),
+      onCard(3, 'crl3.digicert.com', 12, { domain: 'digicert.com', domainPattern: '*.digicert.com' }),
+      onCard(4, 'ocsp.digicert.com', 13, { domain: 'digicert.com', domainPattern: '*.digicert.com' }), // another card, same domain
+      ask({ id: 5, host: 'crl4.digicert.com', domain: 'digicert.com', domainPattern: '*.digicert.com' }), // no group: by domain
+      onCard(6, 'pypi.org', 12, { member: 'Alpha/TesterJo', memberName: 'TesterJo' }), // another member
+    ]);
+    expect(groups.map((g) => g.asks.map((a) => a.id))).toEqual([[1, 2, 3], [4], [5], [6]]);
+    expect(groups.map((g) => g.card)).toEqual([12, 13, null, 12]);
+    expect(groups[0].domainPattern).toBeNull(); // three domains: no domain allow
+    expect(groups[1].domainPattern).toBe('*.digicert.com');
+  });
+
+  it('ShowsTheCard_SaysOneAnswerCoversAll_AndAllowSendsOnlyTheListedIds', async () => {
+    let pending = [onCard(1, 'api.nuget.org', 12), onCard(2, 'registry.npmjs.org', 12), onCard(4, 'pypi.org', 13)];
+    const { api, calls } = fakeApi({
+      'network.asks': () => pending,
+      'network.answer': (p) => { pending = pending.filter((a) => !(p.ids ?? [p.id]).includes(a.id)); return answered(p.choice); },
+    });
+    const w = mount(NetworkAsks, { props: { api, pollMs: 60_000 } });
+    await flushPromises();
+    expect(w.findAll('[data-test=network-ask]')).toHaveLength(2);
+    const item = w.get('[data-test=network-ask][data-id="1"]');
+    expect(item.get('[data-test=network-ask-host]').text()).toBe('api.nuget.org, registry.npmjs.org (2 hosts)');
+    expect(item.get('[data-test=network-ask-card]').text()).toBe('for card 12');
+    expect(item.get('[data-test=network-ask-all]').text()).toContain('One answer covers all 2 hosts');
+    expect(item.find('[data-test=network-ask-target]').exists()).toBe(false);
+
+    await item.get('[data-test=network-ask-deny]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'network.answer')?.params).toEqual({ id: 1, choice: 'deny', ids: [1, 2] });
+    expect(w.findAll('[data-test=network-ask]').map((c) => c.attributes('data-id'))).toEqual(['4']);
+    w.unmount();
+  });
+
+  it('ASingleHost_SaysNothingAboutAll', () => {
+    const { api } = fakeApi({});
+    const w = mount(NetworkAskCard, { props: { ask: onCard(1, 'api.nuget.org', 12), api } });
+    expect(w.find('[data-test=network-ask-all]').exists()).toBe(false);
+    expect(w.get('[data-test=network-ask-card]').text()).toBe('for card 12');
   });
 });

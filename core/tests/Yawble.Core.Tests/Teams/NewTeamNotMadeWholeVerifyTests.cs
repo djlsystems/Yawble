@@ -315,7 +315,8 @@ public sealed class NewTeamNotMadeWholeVerifyTests : IAsyncLifetime
     {
         var mainUrl = Origin("svc");
         var extraUrl = Origin("lib");
-        var extraClone = _repos.ExtraClonePathFor("payments", "lib");
+        // Where teams.create clones the extra: its name is the address's last part (persons-origin), not "lib".
+        var extraClone = _repos.ExtraClonePathFor("payments", NewTeamRepos.NameOf(new NewTeamRepo(extraUrl, null)));
         Sql(FailAt(step));
 
         var e = await Assert.ThrowsAnyAsync<Exception>(() => TeamsCreateAsync("payments", Urls(mainUrl, extraUrl)));
@@ -323,6 +324,8 @@ public sealed class NewTeamNotMadeWholeVerifyTests : IAsyncLifetime
 
         await AssertNoTeamAsync("payments");
         Assert.False(Directory.Exists(extraClone), "the extra repository's clone is left at " + extraClone);
+        // The extra was cloned there before its insert failed (not a path nobody uses); a later member fails before it.
+        if (step == "extraRepo") Assert.Contains(_log, l => l.Contains("cloned", StringComparison.Ordinal) && l.Contains(extraClone, StringComparison.OrdinalIgnoreCase));
 
         Heal();
         await TeamsCreateAsync("payments", Urls(mainUrl, extraUrl));
