@@ -261,6 +261,22 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   was refused: the method and a short path, without its query), how many times it was refused since when, and what a
   package registry is for (api.nuget.org: NuGet; registry.npmjs.org: npm; pypi.org and files.pythonhosted.org: pip).
   The strip is one scrolling box at most half the window high (40% on a phone), so the view below stays usable.
+  - **One item per card**: a member's waiting requests from the same card (or, with no card, the same deliverable)
+    are one item, whatever their domains: "For card 12: api.nuget.org, registry.npmjs.org (2 hosts)". This
+    covers the refusals of the member's run going, its `request_host` calls and the card's named hosts. Two cards'
+    requests are never one item, even under one domain. A refusal with no run going is grouped by domain as above.
+  - **One answer for the item**: Allow (for the agent, the team or everywhere) allows every host the item lists, and
+    Deny denies each of them and tells the member once. Only the hosts the item listed when you clicked are answered:
+    a host that arrives after is its own answer. Each host's decision is stored on its own, as for a single request.
+    The domain allow is offered only when every host of the item is under one domain.
+  - **Several hosts in one request**: `request_host` takes a list (`hosts`), up to 50 hosts in one call, and they
+    are one item. Each entry is read as a host name: case and a trailing dot are normalised, a URL is read as its host
+    (https://x.com/a is x.com), a repeat counts once, an empty entry is skipped; a port, a path without a scheme, an IP
+    address, a private or vendor name is refused with its reason and not asked. More than 50 refuses the whole call.
+    A host already allowed for the member, or denied for it in the last 24 hours, is not asked again.
+  - **Hosts named on a card**: the Manager can list the hosts a card's work needs (`board` plan or edit with
+    `hosts`, checked the same way; edit replaces the list). When the Manager tells a member that card, the hosts not
+    already allowed for that member are asked at once, in one item, before the member's run is refused them.
   - **Answer all**: with two or more items waiting, a bar above them answers every item at once: **Allow all for
     their agents**, **Allow all for their teams**, **Allow all everywhere** or **Deny all**. The first click says what
     it will do; **Confirm** sends it. Each item is answered as its own buttons would with the host choice (never the

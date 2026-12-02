@@ -836,6 +836,13 @@ export interface NetworkAsk {
   domain?: string | null;
   /** The domain allow that may be offered ("*.digicert.com"); null or absent when only the host may be allowed. */
   domainPattern?: string | null;
+  /**
+   * What the ask came from (core 0080): "c:<card id>" or "d:<deliverable>". One member's waiting asks with the same group
+   * are one item in Needs you, whatever their domains; null or absent: grouped by domain.
+   */
+  group?: string | null;
+  /** The card the ask came from; null or absent when not known. */
+  card?: number | null;
 }
 /** policy.checkHosts {hosts}: each entry as the core's floor rule judges it (FloorRules.HostProblem); problem null means accepted. */
 export interface HostProblem { host: string; problem: string | null }
