@@ -204,6 +204,12 @@ public static class SandboxRequestInvariants
         if (os == TargetOs.Windows)
             foreach (var required in new[] { "SYSTEMROOT", "LOCALAPPDATA" })
                 if (!env.ContainsKey(required)) Fail($"env {required} is required by ProcessContainer");
+        // PSModulePath (any case) is only ever the system module folders: never a relative entry, nothing under the
+        // home, the app data root or a clone.
+        foreach (var (k, v) in env)
+            if (string.Equals(k, AgentPresets.PowerShellModulePathVariable, StringComparison.OrdinalIgnoreCase)
+                && (os != TargetOs.Windows || k != AgentPresets.PowerShellModulePathVariable || v != AgentPresets.WindowsPowerShellModulePath))
+                Fail($"env {k} must be exactly the system module folders on Windows");
         foreach (var proxy in ProxyVariables)
             if (env.Keys.Any(k => string.Equals(k, proxy, StringComparison.OrdinalIgnoreCase))) Fail($"env {proxy} is never set (the sandbox injects the proxy)");
         if (env.GetValueOrDefault("YAWBLE_RUN_TOKEN") != run.RunToken) Fail("env YAWBLE_RUN_TOKEN must be the run token");
