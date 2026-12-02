@@ -1,6 +1,11 @@
 // The NSIS include packaging/build.mjs hands electron-builder (nsis.include). Pure: it only builds the text, so
 // packaging/tests/nsis-include.test.mjs checks it without makensis or an installer.
 //
+// customInit (.onInit, before anything is installed): Windows' CurrentBuild and UBR against windows-builds.json (the
+// ProcessContainer minimum per release line, microsoft/mxc os-version-support.md). Below its line's minimum, or below
+// the lowest line, the installer says which build Yawble needs and which this PC has, and stops. A release line the
+// table does not list, above the lowest, is newer and passes.
+//
 // customInstall: the uninstall entry's DisplayVersion is the build's version (electron-builder writes package.json's,
 // and yyyy.mm.dd.N is not semver).
 //
@@ -22,6 +27,29 @@
 // Per-machine installs: the uninstaller runs as the account that runs it, so it removes that account's data only.
 // The ${If}/${GetOptions}/${isUpdated}/${Silent} macros and $installMode come from electron-builder's own script,
 // which is included before customUnInstall is inserted.
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
+/** The table of Windows builds the sandbox needs (windows-builds.json at the repository root; the core embeds it too). */
+export function loadWindowsBuilds(repoRoot) {
+  const table = JSON.parse(readFileSync(path.join(repoRoot, 'windows-builds.json'), 'utf8'));
+  const lines = table.lines.map(({ release, build, ubr }) => {
+    if (!/^[0-9]{2}H[12]$/.test(release) || !Number.isInteger(build) || !Number.isInteger(ubr) || build <= 0 || ubr < 0)
+      throw new Error(`windows-builds.json: a line is not a release, a build and a UBR: ${JSON.stringify({ release, build, ubr })}`);
+    return { release, build, ubr };
+  });
+  if (lines.length === 0) throw new Error('windows-builds.json lists no release line');
+  return lines.sort((a, b) => a.build - b.build);
+}
+
+/** Where Windows keeps its build (CurrentBuild, REG_SZ) and update revision (UBR, REG_DWORD), in the 64-bit view. */
+export const windowsVersionKey = 'SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion';
+
+/** "24H2 build 26100.9278": what a line needs, as the message names it. */
+export const needs = (line) => `${line.release} build ${line.build}.${line.ubr}`;
+
+/** The installer's message; $R2 is needs(line), $R0.$R1 this PC's build. Same words as the core's (WindowsBuildCheck.cs). */
+export const tooOldMessage = 'Yawble needs Windows 11 $R2 or later; this PC has build $R0.$R1. Run Windows Update, then install again.';
 
 /** The processes that work on the data folder: the window and the core (the companion runs only from an install). */
 export const runningImages = ['yawble.exe', 'yawble-core.exe'];
@@ -46,8 +74,21 @@ const stillRunning =
   'Yawble is still running ($R3). Quit it (the tray icon, then Quit), then choose Retry.$\\r$\\n$\\r$\\n' +
   'Cancel stops the uninstall: nothing is removed.';
 
-/** The include's text, CRLF. buildVersion is the build's version (scripts/build-version.mjs). */
-export function nsisInclude({ buildVersion }) {
+/**
+ * The include's text, CRLF. buildVersion is the build's version (scripts/build-version.mjs); windowsBuilds the table
+ * (loadWindowsBuilds).
+ */
+export function nsisInclude({ buildVersion, windowsBuilds }) {
+  if (!windowsBuilds?.length) throw new Error('nsisInclude needs the windowsBuilds table (loadWindowsBuilds)');
+  const lowest = windowsBuilds[0];
+  // One branch per release line: that line's build below its UBR is too old. A build under the lowest line is too old
+  // for the lowest line; any other build (a line not in the table) is newer and passes.
+  const lineChecks = windowsBuilds.flatMap((line, i) => [
+    `    \${${i === 0 ? 'If' : 'ElseIf'}} $R0 == "${line.build}"`,
+    `      \${If} $R1 < ${line.ubr}`,
+    `        StrCpy $R2 "${needs(line)}"`,
+    '      ${EndIf}',
+  ]);
   const findImage = (image) => [
     `      nsExec::Exec \`"$SYSDIR\\cmd.exe" /C tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${image}" /FO CSV /NH | "$SYSDIR\\findstr.exe" /B /I /C:"\\"${image}\\""\``,
     '      Pop $R2',
@@ -69,6 +110,30 @@ export function nsisInclude({ buildVersion }) {
     '    ClearErrors',
   ];
   return [
+    '; .onInit: the sandbox needs a Windows 11 build from windows-builds.json; an older one stops before anything is',
+    '; installed (silent too: /SD, exit code 2). An unreadable build or UBR is not refused here: the app checks again.',
+    '!macro customInit',
+    '  StrCpy $R0 ""',
+    '  StrCpy $R1 ""',
+    '  StrCpy $R2 ""',
+    '  SetRegView 64',
+    `  ReadRegStr $R0 HKLM "${windowsVersionKey}" "CurrentBuild"`,
+    `  ReadRegDWORD $R1 HKLM "${windowsVersionKey}" "UBR"`,
+    '  SetRegView lastused',
+    '  ClearErrors',
+    '  ${If} $R0 != ""',
+    '  ${AndIf} $R1 != ""',
+    ...lineChecks,
+    `    \${ElseIf} $R0 < ${lowest.build}`,
+    `      StrCpy $R2 "${needs(lowest)}"`,
+    '    ${EndIf}',
+    '  ${EndIf}',
+    '  ${If} $R2 != ""',
+    `    MessageBox MB_OK|MB_ICONSTOP "${tooOldMessage}" /SD IDOK`,
+    '    Abort',
+    '  ${EndIf}',
+    '!macroend',
+    '',
     '!macro customInstall',
     `  WriteRegStr SHELL_CONTEXT "\${UNINSTALL_REGISTRY_KEY}" "DisplayVersion" "${buildVersion.replace(/[^0-9A-Za-z.+-]/g, '')}"`,
     '!macroend',

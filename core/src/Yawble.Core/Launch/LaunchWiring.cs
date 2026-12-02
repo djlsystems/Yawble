@@ -133,7 +133,11 @@ public sealed class LaunchWiring : IAsyncDisposable
         var host = new LaunchHost(TargetOsExtensions.Host, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             appRoot, Path.GetFullPath(install), clis, HostPathCanonicalizer.Canonicalize,
             // Read at every run: a git or Node.js installed while the app runs is on the next run's PATH.
-            UserTempDir: userTemp, RunTempOwner: runTempOwner, ToolsNow: () => HostTools.DetectSet(appRoot));
+            UserTempDir: userTemp, RunTempOwner: runTempOwner, ToolsNow: () => HostTools.DetectSet(appRoot),
+            WindowsBuildNow: OperatingSystem.IsWindows() ? Sandboxing.WindowsBuildCheck.ReadThisPc : null);
+        if (OperatingSystem.IsWindows() && Sandboxing.WindowsBuildCheck.ReadThisPc() is { } windowsBuild
+            && Sandboxing.WindowsBuildCheck.Check(windowsBuild) is { Supported: false, Message: { } tooOld })
+            log?.Invoke("the sandbox cannot run on this PC: " + tooOld);
         // Paths are canonicalised (symlinks resolved) before they are compared or handed to the sandbox.
         var agentDefaults = new Agents.AgentDefaultsStore(connectionString);
         var modelSettings = Agents.CliModelSettings.ForThisComputer();
