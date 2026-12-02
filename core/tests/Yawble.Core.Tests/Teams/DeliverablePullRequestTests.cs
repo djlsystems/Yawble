@@ -112,6 +112,9 @@ public class DeliverablePullRequestTests
             var recorded = Assert.Single(repos.PullRequestsOf(41));
             Assert.Equal((TeamRepos.MainRepoName, "team/alpha", "trunk", DeliverablePullRequest.Opened, "https://github.com/example/service/pull/12"),
                 (recorded.Repo, recorded.Head, recorded.Base, recorded.State, recorded.Url));
+            // What became of the push rides with the run end, read from git (origin has the team's tip); it is not stored.
+            Assert.Equal(DeliverablePullRequest.Pushed, result.Push);
+            Assert.Null(recorded.Push);
             Assert.Empty(repos.PullRequestsOf(42));
         }
     }
@@ -178,7 +181,11 @@ public class DeliverablePullRequestTests
             Assert.Equal(DeliverablePullRequest.None, result.State);
             Assert.Contains("team/alpha is not on main's origin", result.Reason);
             Assert.Contains("unable to access the origin", result.Reason);
+            Assert.Equal(DeliverablePullRequest.PushFailed, result.Push);
             Assert.Empty(fake.Opened);
+            // The same branch not on origin with a publish that did not fail: not pushed, never "failed".
+            Assert.Equal(DeliverablePullRequest.NotPushed,
+                Assert.Single(await With(f, fake).OpenPullRequestsAsync(manager, 41, "t", "b", TeamPublishReport.Nothing, Ct)).Push);
         }
 
         var (g, manager2, _) = await TeamWithFinishedBranch(work: false);
@@ -201,11 +208,17 @@ public class DeliverablePullRequestTests
             var noProvider = Assert.Single(await With(f, null).OpenPullRequestsAsync(manager, 41, "t", "b", null, Ct));
             Assert.Equal(DeliverablePullRequest.None, noProvider.State);
             Assert.Contains("cannot be opened from here", noProvider.Reason);
+            Assert.Equal(DeliverablePullRequest.Pushed, noProvider.Push);
+
+            f.Repos.SetPushesToOrigin(manager.TeamId, false);
+            Assert.Equal(DeliverablePullRequest.PushOff, Assert.Single(await With(f, null).OpenPullRequestsAsync(manager, 41, "t", "b", null, Ct)).Push);
+            f.Repos.SetPushesToOrigin(manager.TeamId, true);
 
             AgentGit.Host(picked, "remote", "remove", "origin");
             var noOrigin = Assert.Single(await With(f, new FakePullRequests()).OpenPullRequestsAsync(manager, 41, "t", "b", null, Ct));
             Assert.Equal(DeliverablePullRequest.None, noOrigin.State);
             Assert.Contains("no origin", noOrigin.Reason);
+            Assert.Equal(DeliverablePullRequest.NoOrigin, noOrigin.Push);
             // The newer outcome replaces the older one for the same repository.
             Assert.Contains("no origin", Assert.Single(f.Repos.PullRequestsOf(41)).Reason);
         }

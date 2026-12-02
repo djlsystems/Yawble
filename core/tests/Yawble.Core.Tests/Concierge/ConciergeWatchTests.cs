@@ -484,8 +484,8 @@ public class ConciergeWatchTests
         },
     };
 
-    private static object Pr(string repo, string state, string? url = null, string? reason = null) =>
-        new { repo, head = "team/alpha", @base = "main", state, url, reason };
+    private static object Pr(string repo, string state, string? url = null, string? reason = null, string? push = null) =>
+        new { repo, head = "team/alpha", @base = "main", state, url, reason, push };
 
     private static Message Ended(string type, object payload, long correlation = 40) =>
         new(41, type, JsonSerializer.Serialize(payload), "alpha/Manager", correlation, 40, 1, DateTimeOffset.UtcNow);
@@ -512,14 +512,16 @@ public class ConciergeWatchTests
         var opened = ConciergeWatcher.Describe(Ended(MessageTypes.Completed, RunEndWith(
             Pr("main", Yawble.Core.Teams.DeliverablePullRequest.Opened, url: "https://github.com/o/app/pull/7"),
             Pr("site", Yawble.Core.Teams.DeliverablePullRequest.Existing, url: "https://github.com/o/site/pull/3"),
-            Pr("docs", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "team/alpha is not on docs's origin, so no pull request was opened"))), "alpha", declaringEnd: true);
+            Pr("docs", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "team/alpha is not on docs's origin (the push did not go: timeout), so no pull request was opened",
+                push: Yawble.Core.Teams.DeliverablePullRequest.PushFailed))), "alpha", declaringEnd: true);
         Assert.Equal(("done", "**alpha**'s deliverable #40: PR opened: https://github.com/o/app/pull/7; site: PR already open: https://github.com/o/site/pull/3; " +
-                              "docs: branch pushed, no PR yet: team/alpha is not on docs's origin, so no pull request was opened"), opened);
+                              "docs: push failed, no PR: team/alpha is not on docs's origin (the push did not go: timeout), so no pull request was opened"), opened);
 
         Assert.Equal(("done", "**alpha**'s deliverable #40: PR already open: https://github.com/o/app/pull/2"), ConciergeWatcher.Describe(Ended(MessageTypes.Completed,
             RunEndWith(Pr("main", Yawble.Core.Teams.DeliverablePullRequest.Existing, url: "https://github.com/o/app/pull/2"))), "alpha", declaringEnd: true));
         Assert.Equal(("done", "**alpha**'s deliverable #40: branch pushed, no PR yet: the pull request could not be opened: gh: not logged in"), ConciergeWatcher.Describe(
-            Ended(MessageTypes.Completed, RunEndWith(Pr("main", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "the pull request could not be opened: gh: not logged in"))),
+            Ended(MessageTypes.Completed, RunEndWith(Pr("main", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "the pull request could not be opened: gh: not logged in",
+                push: Yawble.Core.Teams.DeliverablePullRequest.Pushed))),
             "alpha", declaringEnd: true));
 
         // No rows (no team repository): nothing is said about a pull request; nor for any other run's end.
@@ -543,6 +545,7 @@ public class ConciergeWatchTests
         rig.Store.Create("c6", "Ship alpha", "claude", null);
         await CallAsync(rig.Tools("c6"), "tell", new JsonObject { ["team"] = "alpha", ["instruction"] = "Ship the login page" });
         var deliverable = rig.Store.ActiveWatches("c6")[0].Deliverable!.Value;
+        await rig.Service.TickAsync(Ct);   // the first poll since the start (no run here is going: a declaration before it with no end would be a lost end)
 
         rig.Post(MessageTypes.Completed, RunEndWith(Pr("main", "opened", url: "https://x/pull/0")), "alpha/dev", deliverable);   // before any declaration: not the one
         rig.Post(MessageTypes.DeliverableCompleted, new { delivered = "login page shipped" }, "alpha/dev", deliverable);
@@ -555,7 +558,8 @@ public class ConciergeWatchTests
         Assert.Single(rig.Store.ActiveWatches("c6"));
         rig.Post(MessageTypes.Completed, RunEndWith(
             Pr("main", Yawble.Core.Teams.DeliverablePullRequest.Opened, url: "https://github.com/o/app/pull/8"),
-            Pr("site", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "team/alpha adds nothing to main on site's origin, so no pull request was opened")), "alpha/dev", deliverable);
+            Pr("site", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "team/alpha adds nothing to main on site's origin, so no pull request was opened",
+                push: Yawble.Core.Teams.DeliverablePullRequest.NotPushed)), "alpha/dev", deliverable);
         rig.Post(MessageTypes.Completed, RunEndWith(Pr("main", "opened", url: "https://x/pull/9")), "alpha/dev", deliverable);   // after the watch ended
         await rig.Service.TickAsync(Ct);
         await rig.Service.TickAsync(Ct);
@@ -564,7 +568,74 @@ public class ConciergeWatchTests
         var updates = rig.Store.Messages("c6").Where(m => m.Role == "update" && m.Kind == "done").Select(m => m.Text).ToList();
         Assert.Equal(["**alpha** finished: login page shipped",
             $"**alpha**'s deliverable #{deliverable}: PR opened: https://github.com/o/app/pull/8; " +
-            "site: branch pushed, no PR yet: team/alpha adds nothing to main on site's origin, so no pull request was opened"], updates);
+            "site: branch not pushed, no PR: team/alpha adds nothing to main on site's origin, so no pull request was opened"], updates);
+    }
+
+    [Fact]
+    public void NoPullRequest_SaysWhatBecameOfThePush_AsTheAppRecordedIt_NeverPushedUnlessItWas()
+    {
+        string Said(string? push) => ConciergeWatcher.Describe(Ended(MessageTypes.Completed, RunEndWith(
+            Pr("main", Yawble.Core.Teams.DeliverablePullRequest.None, reason: "why", push: push))), "alpha", declaringEnd: true)!.Value.Text;
+        Assert.Equal("**alpha**'s deliverable #40: branch pushed, no PR yet: why", Said(Yawble.Core.Teams.DeliverablePullRequest.Pushed));
+        Assert.Equal("**alpha**'s deliverable #40: not pushed (no origin), no PR: why", Said(Yawble.Core.Teams.DeliverablePullRequest.NoOrigin));
+        Assert.Equal("**alpha**'s deliverable #40: not pushed (pushing is off), no PR: why", Said(Yawble.Core.Teams.DeliverablePullRequest.PushOff));
+        Assert.Equal("**alpha**'s deliverable #40: push failed, no PR: why", Said(Yawble.Core.Teams.DeliverablePullRequest.PushFailed));
+        Assert.Equal("**alpha**'s deliverable #40: branch not pushed, no PR: why", Said(Yawble.Core.Teams.DeliverablePullRequest.NotPushed));
+        // A run end from before the push was recorded (or one git could not read) never claims a push.
+        Assert.Equal("**alpha**'s deliverable #40: no PR: why", Said(null));
+        Assert.Equal("**alpha**'s deliverable #40: no PR: why", Said("something new"));
+        // The push outcome changes nothing for an opened, existing or never row.
+        Assert.Equal("**alpha**'s deliverable #40: PR opened: https://x/pull/1", ConciergeWatcher.Describe(Ended(MessageTypes.Completed, RunEndWith(
+            Pr("main", Yawble.Core.Teams.DeliverablePullRequest.Opened, url: "https://x/pull/1", push: Yawble.Core.Teams.DeliverablePullRequest.PushFailed))),
+            "alpha", declaringEnd: true)!.Value.Text);
+    }
+
+    [Fact]
+    public async Task ADeclaringRunWhoseEndNeverCame_EndsItsWatchAtTheNextStart_WithOneUpdate()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Store.Create("c8", "Ship alpha", "claude", null);
+        await CallAsync(rig.Tools("c8"), "tell", new JsonObject { ["team"] = "alpha", ["instruction"] = "Ship the docs" });
+        var deliverable = rig.Store.ActiveWatches("c8")[0].Deliverable!.Value;
+        var before = new ConciergeWatcher(rig.Store, rig.Bus, rig.Clock, (_, _) => Task.FromResult(true));
+        await before.PollAsync(Ct);                                                                   // the process that started the run
+        rig.Post(MessageTypes.DeliverableCompleted, new { delivered = "docs shipped" }, "alpha/dev", deliverable);
+        await before.PollAsync(Ct);
+        Assert.Single(rig.Store.ActiveWatches("c8"));                                                // its run end has not come yet
+        // The app closed during the declaring run: no end was ever posted. The next start finds no run of alpha/dev going.
+        var asked = new List<string>();
+        var next = new ConciergeWatcher(rig.Store, rig.Bus, rig.Clock, (who, _) => { asked.Add(who); return Task.FromResult(false); });
+        var hits = await next.PollAsync(Ct);
+        Assert.Equal(["alpha/dev"], asked);
+        var hit = Assert.Single(hits, h => h.Message.Kind != "failed");                              // the Manager's run fails to start here: not this
+        Assert.Equal(("c8", "done"), (hit.ConversationId, hit.Message.Kind));
+        Assert.Equal($"**alpha**'s deliverable #{deliverable} is finished, but the run that declared it never reported its end " +
+                     "(the app closed during it?), so its pull request is not known.", hit.Message.Text);
+        Assert.Empty(rig.Store.ActiveWatches("c8"));
+        Assert.Empty(await next.PollAsync(Ct));                                                       // posted once
+        Assert.Empty(await new ConciergeWatcher(rig.Store, rig.Bus, rig.Clock, (_, _) => Task.FromResult(false)).PollAsync(Ct)); // and once across starts
+        rig.Post(MessageTypes.Completed, RunEndWith(Pr("main", "opened", url: "https://x/pull/1")), "alpha/dev", deliverable);   // a late end: the watch is over
+        Assert.Empty(await next.PollAsync(Ct));
+        Assert.Equal(2, rig.Store.Messages("c8").Count(m => m.Role == "update" && m.Kind == "done"));
+    }
+
+    [Fact]
+    public async Task ADeclaringRunStillGoingAtTheStart_KeepsItsWatch_UntilItsEnd()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Store.Create("c9", "Ship alpha", "claude", null);
+        await CallAsync(rig.Tools("c9"), "tell", new JsonObject { ["team"] = "alpha", ["instruction"] = "Ship the site" });
+        var deliverable = rig.Store.ActiveWatches("c9")[0].Deliverable!.Value;
+        rig.Post(MessageTypes.DeliverableCompleted, new { delivered = "site shipped" }, "alpha/dev", deliverable);
+        var watcher = new ConciergeWatcher(rig.Store, rig.Bus, rig.Clock, (who, _) => Task.FromResult(who == "alpha/dev"));
+        await watcher.PollAsync(Ct);
+        Assert.Single(rig.Store.ActiveWatches("c9"));                                                // its end will come
+        Assert.Single(rig.Store.Messages("c9"), m => m.Role == "update" && m.Kind == "done");          // only the declaration
+        rig.Post(MessageTypes.Completed, RunEndWith(Pr("main", "opened", url: "https://x/pull/2")), "alpha/dev", deliverable);
+        await watcher.PollAsync(Ct);
+        Assert.Empty(rig.Store.ActiveWatches("c9"));
+        Assert.Equal(["**alpha** finished: site shipped", $"**alpha**'s deliverable #{deliverable}: PR opened: https://x/pull/2"],
+            rig.Store.Messages("c9").Where(m => m.Role == "update" && m.Kind == "done").Select(m => m.Text));
     }
 
     [Fact]
