@@ -31,6 +31,8 @@ const api = resolveApi(props.api);
 const clis = ref<DetectedCli[] | null>(null);
 const profiles = ref<AgentProfileRow[]>([]);
 const versions = ref<Record<string, AgentVersionStatus>>({});
+/** Each built-in CLI's sign-in mode (agents.commandLine's signInMode); a custom agent shows its base CLI's. */
+const signInModes = ref<Record<string, string>>({});
 /** The tiles' version status / default model is still being fetched (agentProfiles.list, then agents.versionStatus). */
 const agentsLoading = ref(true);
 /** What this view may do with the agents (the window all of it; a remote view what the Cloud Link allows). */
@@ -118,11 +120,20 @@ async function loadAgents() {
     return;
   }
   const builtIns = profiles.value.filter((p) => !p.custom).map((p) => p.name);
+  void loadSignInModes(builtIns);
   const found = await Promise.all(builtIns.map((cli) => api.call('agents.versionStatus', { cli }).catch(() => null)));
   const next: Record<string, AgentVersionStatus> = {};
   builtIns.forEach((cli, i) => { if (found[i]) next[cli] = found[i]!; });
   versions.value = next;
   agentsLoading.value = false;
+}
+
+/** The tiles' sign-in line, from the core's own wiring. A failed call or an older core (no signInMode) shows no line. */
+async function loadSignInModes(builtIns: string[]) {
+  const lines = await Promise.all(builtIns.map((cli) => api.call('agents.commandLine', { cli }).catch(() => null)));
+  const next: Record<string, string> = {};
+  builtIns.forEach((cli, i) => { const mode = lines[i]?.signInMode; if (typeof mode === 'string') next[cli] = mode; });
+  signInModes.value = next;
 }
 
 // The live Terminal / Test sessions (agents.testSessions, window only), refreshed on agents.testChanged: a session the
@@ -328,7 +339,7 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); win
     <LoadingNote v-if="!clis && detecting" text="Loading agents (looking for the agent CLIs on this computer)…" />
     <div class="tiles" data-test="agent-tiles">
       <AgentTile v-for="t in tiles" :key="t.key" :data-test="t.dataTest" :title="t.title" :cli-id="t.cliId" :custom="t.custom"
-        :base-title="titleOf(t.cliId)" :detected="t.detected" :version="versions[t.cliId] ?? null" :default-model="t.profile.defaultModel"
+        :base-title="titleOf(t.cliId)" :detected="t.detected" :version="versions[t.cliId] ?? null" :default-model="t.profile.defaultModel" :sign-in-mode="signInModes[t.cliId] ?? null"
         :remote="!!api.remote" :may-terminal="mayTerminal" :may-install="mayInstall" :may-change="mayChange" :loading="agentsLoading" :running="runningFor(t)" :starting="starting?.key === t.key ? starting.kind : null" :updating="updating === t.cliId"
         @open="openSession(runningFor(t)!)" @stop="stopSession(runningFor(t)!)"
         @terminal="session(t, false)" @test="session(t, true)" @command-line="dialog = { kind: 'cmd', tile: t }" @model="dialog = { kind: 'model', tile: t }"
