@@ -459,10 +459,11 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             if (!folder.Ok) throw new RpcException("repo_refused", folder.Reason!);
             if (folder.Empty && bus.Repos is null) throw new RpcException("unavailable", "making a repository in an empty folder needs the app's data folder");
         }
+        var made = new List<string>();   // the clone this call made from repoUrl
         if (repoUrl is not null)
         {
             var repos = bus.Repos ?? throw new RpcException("unavailable", "cloning needs the app's data folder");
-            try { repoPath = await repos.CloneForTeamAsync(team, repoUrl, ct); }
+            try { made.Add(repoPath = await repos.CloneForTeamAsync(team, repoUrl, ct)); }
             catch (ArgumentException e) { throw new RpcException("clone_failed", e.Message); }
         }
         var inited = new List<string>(); // the .git this call made in an empty folder
@@ -470,13 +471,14 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         try
         {
             if (folder is not null) await Teams.NewTeamRepos.InitIfEmptyAsync(team, repoPath!, folder, bus.Repos!, inited, ct);
+            // A team not made whole is deleted again by CreatePlannedTeamAsync itself.
             teamId = await bus.CreatePlannedTeamAsync(team, plan, repoPath, ct);
         }
-        catch (Exception) when (inited.Count > 0)
+        catch (Exception) when (inited.Count > 0 || made.Count > 0)
         {
-            // No team: the folder is left as the person picked it (empty), to pick again.
+            // No team: a clone goes, and a picked folder is left as the person picked it (empty), to pick again.
             var left = new List<string>();
-            foreach (var git in inited) Teams.TeamRepos.RemoveMade(git, left);
+            foreach (var path in made.Concat(inited)) Teams.TeamRepos.RemoveMade(path, left);
             throw;
         }
         return await DispatchItemAsync(id, teamId, again: true, ct);
