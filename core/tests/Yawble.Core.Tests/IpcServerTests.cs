@@ -57,6 +57,17 @@ public class IpcServerTests
         Assert.Equal("1.1.0", info["sandbox"]!["sdkVersion"]!.GetValue<string>());
         Assert.Equal("1.0.0", info["sandbox"]!["requestContract"]!.GetValue<string>());
         Assert.False(info["sandbox"]!["telemetryEnabled"]!.GetValue<bool>());
+        // Telemetry off is the request's setting, not "sends nothing": the four Required Windows events are stated.
+        Assert.Equal(["MXC.ExecutionStart", "MXC.ExecutionEnd", "MXC.Error", "MXC.ProcessExited"],
+            info["sandbox"]!["requiredTelemetryEvents"]!.AsArray().Select(e => e!.GetValue<string>()));
+        var sends = info["sandbox"]!["sends"]!.GetValue<string>();
+        Assert.Equal(Yawble.Core.Sandboxing.SandboxTelemetry.Summary, sends);
+        Assert.StartsWith("On Windows, every sandboxed run sends Microsoft four diagnostic events (MXC.ExecutionStart, MXC.ExecutionEnd, MXC.Error, MXC.ProcessExited), even with the request's telemetry off: ", sends);
+        Assert.Contains("exit code", sends);
+        Assert.Contains("process id", sends);
+        Assert.Contains("no command lines, environment values, file paths, user names, credentials, program output or error text", sends);
+        Assert.EndsWith("On Linux and macOS the sandbox sends no telemetry.", sends);
+        Assert.DoesNotContain("sends nothing", sends);
         Assert.Equal("0001_baseline", info["schema"]![0]!.GetValue<string>());
     }
 

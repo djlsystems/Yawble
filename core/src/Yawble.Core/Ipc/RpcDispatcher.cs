@@ -230,6 +230,9 @@ public sealed class RpcDispatcher(
             ["nativeVersion"] = sandbox.NativeVersion,
             ["requestContract"] = SandboxPin.RequestContract,
             ["telemetryEnabled"] = SandboxPin.TelemetryEnabled,
+            // What the sandbox sends whatever telemetryEnabled says (its four Required Windows events), in words.
+            ["sends"] = SandboxTelemetry.Summary,
+            ["requiredTelemetryEvents"] = new JsonArray(SandboxTelemetry.RequiredEvents.Select(e => (JsonNode?)e).ToArray()),
             // Windows only: the bundled executor the core runs under ConPTY.
             ["wxcExec"] = OperatingSystem.IsWindows() ? WxcExec() : null,
         },
