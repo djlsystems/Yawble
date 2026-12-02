@@ -102,6 +102,7 @@ public class UiRouteTests
         skills.restore: change
         skills.save: change
         skills.versions: read
+        stats.workSeries: read
         teams.addApproval: change
         teams.addRepo: change
         teams.agents: read
