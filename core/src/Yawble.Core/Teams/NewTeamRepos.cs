@@ -115,10 +115,17 @@ public static class NewTeamRepos
         return "url:" + (u.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? u[..^4] : u);
     }
 
+    /// <summary>
+    /// Tests only: stands in for <c>git ls-remote</c> (git's local transport cannot run in a sandbox), with the URL; it
+    /// flows with the async context, so it reaches only the test that sets it.
+    /// </summary>
+    internal static readonly AsyncLocal<Func<string, CancellationToken, Task<NewTeamRepoCheck>>?> ReachSeam = new();
+
     /// <summary>An address answers <c>git ls-remote</c> with the person's own git and sign-in (no prompt).</summary>
     private static async Task<NewTeamRepoCheck> ReachAsync(string url, PersonGitPush? git, CancellationToken ct)
     {
-        var r = await (git ?? new PersonGitPush(ReachTimeout)).RunAsync(System.IO.Path.GetTempPath(), ["ls-remote", "--heads", "--", url], ct);
+        if (ReachSeam.Value is { } seam) return await seam(url, ct);
+        var r =await (git ?? new PersonGitPush(ReachTimeout)).RunAsync(System.IO.Path.GetTempPath(), ["ls-remote", "--heads", "--", url], ct);
         if (r.ExitCode == 0) return new NewTeamRepoCheck(true, null);
         var why = PersonGitPush.Redact(string.Join(' ', r.Stderr, r.Stdout).Trim());
         return Refused($"git could not reach {PersonGitPush.Redact(url)}: {(why.Length > 0 ? why : "no answer")} " +
