@@ -327,8 +327,12 @@ public static class MacSelfUpdate
             return new(null, "the app is on a read-only volume; move Yawble to Applications to update it in the app");
         var parent = app[..app.LastIndexOf('/')];
         var homeApps = home.TrimEnd('/') + "/Applications";
-        var allowed = new[] { "/Applications", homeApps, realPath("/Applications"), realPath(homeApps) }.Where(a => a is not null).Select(a => a!.TrimEnd('/'));
-        if (!allowed.Any(a => string.Equals(a, parent, StringComparison.OrdinalIgnoreCase)))
+        // An Applications folder counts only when its given and real form are the same (not a link, nor under one): a
+        // ~/Applications linked to ~/Downloads must not make ~/Downloads count. The names match exactly, as the shell's
+        // check of the target (mac-update.ts) does, so what the core offers the shell also accepts.
+        bool NotALink(string folder) => realPath(folder) is not { } real || string.Equals(real.TrimEnd('/'), folder, StringComparison.Ordinal);
+        var allowed = new[] { "/Applications", homeApps }.Where(NotALink);
+        if (!allowed.Any(a => string.Equals(a, parent, StringComparison.Ordinal)))
             return new(null, "the app is not in Applications (or Applications in your home folder); move Yawble there to update it in the app");
         if (!writable(parent))
             return new(null, "you may not change the Applications folder the app is in; an administrator updates it");

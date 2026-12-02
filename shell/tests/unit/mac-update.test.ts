@@ -25,7 +25,14 @@ describe('macOS Restart to update: what the core hands over', () => {
   it('accepts the staged bundle in <data>/updates/mac-staging, its own helper, and a target in /Applications or ~/Applications', () => {
     expect(macInstallProblem(good, dataDir, home)).toBeNull();
     expect(macInstallProblem({ ...good, target: '/Users/dana/Applications/Yawble.app' }, dataDir, home)).toBeNull();
-    expect(macInstallProblem({ ...good, target: '/Applications/Yawble.app/' }, dataDir + '/', home + '/')).toBeNull();
+    expect(macInstallProblem(good, dataDir + '/', home + '/')).toBeNull();
+    expect(macInstallProblem({ ...good, target: '/Users/dana/Applications/Yawble.app' }, dataDir + '/', home + '/')).toBeNull();
+  });
+
+  it('refuses a trailing slash on the staged bundle, the target or the helper (lstat would follow a link)', () => {
+    expect(macInstallProblem({ ...good, target: '/Applications/Yawble.app/' }, dataDir, home)).toMatch(/plain absolute path as target/);
+    expect(macInstallProblem({ ...good, staged: staged + '/' }, dataDir, home)).toMatch(/plain absolute path as staged/);
+    expect(macInstallProblem({ ...good, helper: good.helper + '/' }, dataDir, home)).toMatch(/plain absolute path as helper/);
   });
 
   it.each([
