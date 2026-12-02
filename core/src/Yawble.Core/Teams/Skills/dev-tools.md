@@ -85,7 +85,8 @@ When your work needs a host that is refused (NuGet's `api.nuget.org` for `dotnet
 1. Call `request_host` with the exact host name and one line on what it is for ("restore NuGet packages for the xUnit
    test project"). The refusal itself already put the host in the person's Needs you; your reason tells them why.
 2. Then hand back as `blocked` on that host, saying what is waiting for it. A host the person allows is reachable
-   from your next run, not the one that was refused; the Manager is told when it is allowed and has the work retried.
+   from your next run, not the one that was refused; when it is allowed you are told to retry, in the same card (the
+   Manager is told instead once that card is done or its deliverable has ended).
 3. Never retry in a loop, and never try another site, a mirror or another way around the refusal. If the person
    denies it, carry on without it or report that you are blocked.
 

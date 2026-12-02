@@ -551,6 +551,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 var sb = new StringBuilder();
                 sb.AppendLine($"card {card.Id}: {card.Title}");
                 sb.AppendLine($"lane {card.Lane}, {card.Status}, {(card.Member ?? "unassigned")}{(card.Item is null ? "" : $", backlog {card.Item}")}");
+                if (RetriedIn(card.Id) is { } retried) sb.AppendLine($"{retried} (a host the person allowed after it was blocked)");
                 sb.AppendLine();
                 sb.AppendLine(string.IsNullOrWhiteSpace(card.Body) ? "(no description: the instruction you were given is the card)" : card.Body.Trim());
                 var trail = store.Trail(card.Id);
@@ -570,7 +571,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                     var cards = store.Cards(team).Where(c => c.Lane == laneId).ToList();
                     sb.AppendLine($"{label} ({cards.Count})");
                     foreach (var c in cards)
-                        sb.AppendLine($"  card {c.Id}: {c.Title} [{c.Status}] {(c.Member ?? "unassigned")}{(c.Item is null ? "" : $" {c.Item}")}{(c.AwaitingManager ? " (awaiting you)" : "")}");
+                        sb.AppendLine($"  card {c.Id}: {c.Title} [{c.Status}] {(c.Member ?? "unassigned")}{(c.Item is null ? "" : $" {c.Item}")}{(c.AwaitingManager ? " (awaiting you)" : "")}" +
+                                      (RetriedIn(c.Id) is { } retried ? $" ({retried})" : ""));
                 }
                 return sb.ToString().TrimEnd();
             }
@@ -678,6 +680,18 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
 
     // ---------------------------------------------------------------- JSON and plumbing
 
+    /// <summary>"retried in deliverable 12" / "retried in deliverables 12 and 15" for a card with retries (0079); null for none.</summary>
+    private string? RetriedIn(long cardId)
+    {
+        var retries = store.Retries(cardId).Select(r => r.Deliverable.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        return retries.Count switch
+        {
+            0 => null,
+            1 => $"retried in deliverable {retries[0]}",
+            _ => $"retried in deliverables {string.Join(", ", retries.Take(retries.Count - 1))} and {retries[^1]}",
+        };
+    }
+
     private JsonObject CardJson(CardRow c, IReadOnlyList<TeamSummary> teams) => new()
     {
         ["id"] = c.Id, ["team"] = c.Team, ["teamId"] = teams.FirstOrDefault(t => string.Equals(t.Name, c.Team, StringComparison.OrdinalIgnoreCase))?.Id,
@@ -685,6 +699,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         ["placed"] = c.Placed, ["awaitingManager"] = c.AwaitingManager, ["deliverable"] = c.Deliverable,
         ["createdAt"] = c.CreatedAt, ["updatedAt"] = c.UpdatedAt, ["trailCount"] = store.TrailCount(c.Id), ["clearedAt"] = c.ClearedAt,
         ["endedAt"] = c.EndedAt, ["endedHow"] = c.EndedHow,
+        // The deliverables that retry this card's blocked work (0079): [{ deliverable, at }], oldest first; none: [].
+        ["retries"] = new JsonArray([.. store.Retries(c.Id).Select(r => (JsonNode)new JsonObject { ["deliverable"] = r.Deliverable, ["at"] = r.At })]),
     };
 
     private JsonNode Items(IEnumerable<ItemRow> items) => new JsonArray(items.Select(i => (JsonNode)ItemJson(i)).ToArray());
