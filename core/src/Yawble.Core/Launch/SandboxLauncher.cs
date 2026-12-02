@@ -21,6 +21,8 @@ namespace Yawble.Core.Launch;
 /// (<see cref="RunTempFolder"/>); read from the system when null. <paramref name="RunTempOwner"/> is this core, written in
 /// the owner marker beside each run's folder so another app instance's sweep keeps it. <paramref name="ToolsNow"/>, when
 /// set, is read at every launch in place of both: its PATH folders and its read-only grants (<see cref="HostTools.DetectSet"/>).
+/// <paramref name="WindowsBuildNow"/> (Windows): this PC's build, read before every launch; a build below
+/// <see cref="WindowsBuildCheck"/>'s table ends the launch before the sandbox is called, with the build it needs. Null: no check.
 /// </summary>
 public sealed record LaunchHost(
     TargetOs Os,
@@ -35,7 +37,8 @@ public sealed record LaunchHost(
     Func<string, string?>? RealPath = null,
     string? UserTempDir = null,
     RunTempOwner? RunTempOwner = null,
-    Func<HostToolSet>? ToolsNow = null);
+    Func<HostToolSet>? ToolsNow = null,
+    Func<WindowsBuild?>? WindowsBuildNow = null);
 
 /// <summary>
 /// The host tools a run gets: the folders on its PATH (<see cref="RunLayout.HostToolFolders"/>) and what it may read of
@@ -771,6 +774,12 @@ public sealed class SandboxLauncher(
         records.Started(runKey, request.Bus?.RunId, member.Team, member.Name, cliName, kindName, backend.Name);
 
         LaunchOutcome Fail(string reason) => Finish(runKey, RunEnd.StartFailed, reason, null, []);
+
+        // Windows: a build the sandbox's table says is too old (it refuses every run there) stops here, saying which build
+        // it needs, for agent runs, scripts and the guardrail check alike.
+        if (host.Os == TargetOs.Windows && host.WindowsBuildNow?.Invoke() is { } windowsBuild
+            && WindowsBuildCheck.Check(windowsBuild) is { Supported: false, Message: { } tooOld })
+            return Fail(tooOld);
 
         // A probe never uses the model credential (it makes no model call), so it runs under the default mode when the
         // person has not set one up yet, and says so; an agent run cannot start without one.
