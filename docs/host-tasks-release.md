@@ -223,8 +223,12 @@ The watcher itself is a script, so it runs on Node.js 22 or later inside the tea
   never the home folder, `~/.local` or `~/.nvm`. A Node.js unpacked straight into `~/.local` is granted as the single
   file `~/.local/bin/node` and `~/.local/lib/node_modules`.
 - macOS: the app's PATH, `/etc/paths`, `/etc/paths.d` and `/opt/homebrew/bin`, `/usr/local/bin`. A Homebrew Node.js gets
-  its keg and the kegs of the libraries it loads read-only; a nodejs.org one the single file `/usr/local/bin/node` and
-  `/usr/local/lib/node_modules`.
+  its keg and the kegs of the libraries it loads read-only, and each `<prefix>/opt/<formula>` link those libraries are
+  loaded through, as the link itself (`/opt/homebrew/opt/libuv`; never `/opt/homebrew/opt`). With OpenSSL among them it
+  also gets `<prefix>/etc/openssl@3` (openssl.cnf) and the folder its `cert.pem` link leads to inside the prefix
+  (`<prefix>/etc/ca-certificates`), so a fetch to https://api.github.com finds its CA store. Intel Macs: the same under
+  `/usr/local` (`/usr/local/opt`, `/usr/local/Cellar`, `/usr/local/etc`), never `/usr/local` itself. A nodejs.org one
+  gets the single file `/usr/local/bin/node` and `/usr/local/lib/node_modules`.
 The host task (`release-platform.mjs`) runs outside the sandbox with the `node` named in its Program field.
 A try by hand: `node scripts/release-platform.mjs --platform linux --dry-run` says what it would do and changes nothing.
 `--check-setup` checks the computer itself, with no release needed and nothing built or uploaded: gh signed in, git,

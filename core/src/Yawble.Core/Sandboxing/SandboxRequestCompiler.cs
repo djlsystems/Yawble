@@ -149,6 +149,15 @@ public static partial class SandboxRequestCompiler
         var readwrite = Ordered(l.ImplicitReadwrite.Concat(l.SignInReadwrite).Concat(runTemp is null ? [] : [runTemp]).Concat(policy.Readwrite));
         var readonlyPaths = Ordered(l.ImplicitReadonly.Concat(policy.Readonly))
             .Where(p => !readwrite.Any(rw => paths.Same(rw, p))).ToList();
+        // macOS: Homebrew's <prefix>/opt/<formula> links, granted as the links themselves (RunLayout.HostToolLinks): never
+        // canonicalised, which would make each its keg and leave the link Seatbelt checks ungranted.
+        if (os == TargetOs.MacOS)
+            foreach (var link in l.HostToolLinks)
+            {
+                var n = paths.Normalize(link) ?? throw new ArgumentException($"not an absolute {os} path: {link}");
+                if (n == "/") throw new ArgumentException("a host-tool link grant is never the root");
+                if (!readonlyPaths.Any(p => paths.Same(p, n)) && !readwrite.Any(p => paths.Same(p, n))) readonlyPaths.Add(n);
+            }
         var denied = Ordered(l.ImplicitDenied.Concat(policy.Denied));
 
         var env = BaseEnvironment(run, runTemp);
@@ -312,7 +321,8 @@ public static partial class SandboxRequestCompiler
             var system = string.Join(':', l.Os == TargetOs.MacOS ? Launch.HostTools.MacRunPath : Launch.HostTools.LinuxRunPath);
             // macOS: the app's dotnet wrapper first (DotnetShimFolder: MSBuild's worker sockets would go to /tmp, which the
             // sandbox refuses), then the host's .NET SDK folder and Node.js bin folder (HostTools.DetectMacTools; granted read-only
-            // through RunLayout.HostToolGrants: a Homebrew Node.js's whole keg, a nodejs.org one as single files). Linux: a
+            // through RunLayout.HostToolGrants: a Homebrew Node.js's whole keg, its libraries' kegs and OpenSSL's etc folders, plus
+            // its opt links as links through RunLayout.HostToolLinks; a nodejs.org one as single files). Linux: a
             // per-user Node.js's real bin folder when no system one is 22 or later (HostTools.DetectLinuxTools; its prefix,
             // e.g. ~/.local/node, granted read-only), before the system folders.
             string[] shim = l.Os == TargetOs.MacOS ? [new PolicyPaths(l.Os, l.Home).Combine(l.AppBinDir, DotnetShimFolder)] : [];

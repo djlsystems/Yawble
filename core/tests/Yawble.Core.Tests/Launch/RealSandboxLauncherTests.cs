@@ -419,6 +419,176 @@ public class RealSandboxLauncherTests
     }
 }
 
+/// <summary>
+/// macOS, the REAL Seatbelt sandbox: a Homebrew Node.js found the way the core finds it (<see cref="HostTools.DetectMacTools"/>
+/// over the folders the core looks in) starts under the sandbox with only the detected read-only grants, loads OpenSSL's
+/// config and builds a TLS secure context from OpenSSL's CA store. No network call, and no program but that node is
+/// started. Skips, saying why, when this is not macOS, there is no Homebrew node, or the sandbox cannot start here.
+/// On failure the message holds node's stderr (dyld "Library not loaded" or OpenSSL fopen lines name the missing grant).
+/// Run on the Mac: Yawble.Core.Tests -class "Yawble.Core.Tests.Launch.RealSandboxMacNodeTests" (or scripts/test-all.sh).
+/// </summary>
+[Collection(RealSandboxCollection.Name)]
+[Trait("Speed", "Slow")]
+public class RealSandboxMacNodeTests
+{
+    /// <summary>
+    /// Inside the sandbox: OpenSSL's config and CA file read (when the host has Homebrew's OpenSSL folder, passed in
+    /// YAWBLE_CHECK_OPENSSLDIR), a secure context built, and the CA counts. One JSON line on stdout.
+    /// </summary>
+    internal const string Script = """
+        const fs = require('fs'), tls = require('tls'), crypto = require('crypto');
+        const out = { openssl: process.versions.openssl, sharedOpenssl: !!(process.config.variables || {}).node_shared_openssl };
+        const dir = process.env.YAWBLE_CHECK_OPENSSLDIR || '';
+        out.dir = dir;
+        if (dir) {
+          for (const f of ['openssl.cnf', 'cert.pem']) {
+            try { const text = fs.readFileSync(dir + '/' + f, 'utf8'); out[f] = f === 'cert.pem' ? (text.match(/BEGIN CERTIFICATE/g) || []).length : text.length; }
+            catch (e) { out[f] = 'unreadable: ' + e.code; }
+          }
+        }
+        out.sha256 = crypto.createHash('sha256').update('yawble').digest('hex').slice(0, 8);
+        tls.createSecureContext();
+        out.secureContext = true;
+        out.rootCertificates = tls.rootCertificates.length;
+        if (typeof tls.getCACertificates === 'function') out.defaultCas = tls.getCACertificates('default').length;
+        console.log(JSON.stringify(out));
+        """;
+
+    [Fact]
+    public void HomebrewNodeLoadsOpenSslConfigAndCaStoreInTheSandbox()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            Assert.Skip("macOS only: this starts a Homebrew Node.js in the Seatbelt sandbox");
+            return;
+        }
+        var app = Path.Combine(TestTemp.Root, "mac-node-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(app);
+        try
+        {
+            Check(app);
+        }
+        finally
+        {
+            try { Directory.Delete(app, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    private static void Check(string app)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var tools = HostTools.DetectMacTools(app, CandidateFolders(), home, File.Exists, RealPath);
+        var bin = tools.PathFolders.FirstOrDefault(f => f.Contains("/Cellar/", StringComparison.Ordinal) && File.Exists(f + "/node"));
+        if (bin is null)
+            Assert.Skip($"no Homebrew Node.js found (PATH, /etc/paths, /etc/paths.d, {string.Join(", ", HostTools.MacKnownFolders)}); detected PATH folders: [{string.Join(", ", tools.PathFolders)}]");
+        var node = bin + "/node";
+        var brew = node[..node.IndexOf("/Cellar/", StringComparison.Ordinal)];
+        // Homebrew's OpenSSL keeps its config and CA file in <prefix>/etc/openssl@3 (OPENSSLDIR), outside every keg.
+        var sslDir = brew + "/etc/openssl@3";
+        var hasSslDir = File.Exists(sslDir + "/openssl.cnf");
+
+        // The run's own folder: cwd, HOME and TMPDIR, the only read/write grant (canonical, as the compiler sends it).
+        var work = Directory.ResolveLinkTarget(app, true)?.FullName ?? app;
+        work = Path.Combine(work, "w");
+        Directory.CreateDirectory(work);
+        string[] argv = hasSslDir ? [node, "--use-openssl-ca", "--openssl-config=" + sslDir + "/openssl.cnf", "-e", Script] : [node, "--use-openssl-ca", "-e", Script];
+        string[] env = [$"PATH={bin}:{string.Join(':', HostTools.MacRunPath)}", $"HOME={work}", $"TMPDIR={work}", "LANG=C.UTF-8",
+            $"YAWBLE_CHECK_OPENSSLDIR={(hasSslDir ? sslDir : "")}"];
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var request = new JsonObject
+        {
+            ["version"] = SandboxPin.RequestContract,
+            ["containment"] = TargetOs.MacOS.Containment(),
+            ["process"] = new JsonObject
+            {
+                ["commandLine"] = CommandLine.Join(TargetOs.MacOS, argv), ["cwd"] = work, ["timeout"] = 60_000,
+                ["env"] = new JsonArray(env.Select(e => (JsonNode?)e).ToArray()),
+            },
+            ["filesystem"] = new JsonObject
+            {
+                ["readonlyPaths"] = new JsonArray(tools.ReadOnly.Select(g => (JsonNode?)g).ToArray()),
+                ["readwritePaths"] = new JsonArray(work),
+                ["deniedPaths"] = new JsonArray(),
+            },
+            ["network"] = new JsonObject { ["egress"] = new JsonObject { ["default"] = "deny" }, ["ingress"] = new JsonObject { ["default"] = "deny", ["hostLoopback"] = "deny" } },
+            ["runtimeConfig"] = new JsonObject { ["networkProxy"] = $"http://127.0.0.1:{port}" },
+            ["ui"] = new JsonObject { ["disable"] = true, ["clipboard"] = "none", ["injection"] = false },
+            ["seatbelt"] = new JsonObject
+            {
+                ["keychainAccess"] = false,
+                ["extraMachLookups"] = new JsonArray(SandboxRequestCompiler.MacMachLookups.Select(n => (JsonNode?)n).ToArray()),
+            },
+            ["telemetry"] = new JsonObject { ["enabled"] = false },
+        };
+
+        ISandboxProcess p;
+        try
+        {
+            p = new NativeSandboxBackend().Spawn(request.ToJsonString());
+        }
+        catch (SandboxStartException e)
+        {
+            Assert.Skip("the sandbox cannot run here: it refused the request: " + e.Message);
+            return;
+        }
+        catch (DllNotFoundException e)
+        {
+            Assert.Skip("the sandbox cannot run here: libmxc_ffi is not loadable: " + e.Message);
+            return;
+        }
+        using (p)
+        {
+            var stdout = Task.Run(() => p.Output is null ? "" : new StreamReader(p.Output).ReadToEnd());
+            var stderr = Task.Run(() => p.Error is null ? "" : new StreamReader(p.Error).ReadToEnd());
+            var deadline = DateTime.UtcNow.AddSeconds(60);
+            SandboxExit? exit;
+            while ((exit = p.TryWait()) is null && DateTime.UtcNow < deadline) Thread.Sleep(20);
+            if (exit is null) p.Kill();
+            var output = stdout.Wait(TimeSpan.FromSeconds(10)) ? stdout.Result : "(stdout not closed)";
+            var errors = stderr.Wait(TimeSpan.FromSeconds(10)) ? stderr.Result : "(stderr not closed)";
+            var what = $"{node} with read-only grants [{string.Join(", ", tools.ReadOnly)}], OpenSSL folder {(hasSslDir ? sslDir : "(none on the host)")}: " +
+                $"exit {(exit is { } x ? x.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) : "none in 60 s")}\nstdout: {output}\nstderr: {errors}";
+            RealSandbox.Report("mac node: " + what);
+
+            Assert.True(exit is { ExitCode: 0 }, what);
+            var line = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault(l => l.StartsWith('{'));
+            Assert.True(line is not null, what);
+            var o = JsonNode.Parse(line)!.AsObject();
+            Assert.True(o["secureContext"]?.GetValue<bool>() == true, what);
+            Assert.True(o["rootCertificates"]?.GetValue<int>() > 0, what);
+            Assert.True(o["sha256"]?.GetValue<string>() == "55b8899a", "libcrypto's SHA-256 of \"yawble\": " + what); // OpenSSL's libcrypto works
+            if (hasSslDir)
+            {
+                Assert.True(o["openssl.cnf"] is JsonValue cnf && cnf.TryGetValue<int>(out var n) && n > 0, "openssl.cnf not read: " + what);
+                Assert.True(o["cert.pem"] is JsonValue pem && pem.TryGetValue<int>(out var c) && c > 0, "cert.pem (OpenSSL's CA store) not read: " + what);
+            }
+            Assert.DoesNotContain("fopen", errors, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("OpenSSL configuration error", errors, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>The folders the core looks in on macOS (HostTools.MacCandidateFolders): PATH, /etc/paths, /etc/paths.d/*, then the known folders.</summary>
+    private static IEnumerable<string> CandidateFolders()
+    {
+        foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries)) yield return d;
+        if (File.Exists("/etc/paths")) foreach (var d in File.ReadAllLines("/etc/paths")) yield return d;
+        if (Directory.Exists("/etc/paths.d"))
+            foreach (var f in Directory.GetFiles("/etc/paths.d").Order(StringComparer.Ordinal))
+                foreach (var d in File.ReadAllLines(f)) yield return d;
+        foreach (var d in HostTools.MacKnownFolders) yield return d;
+    }
+
+    /// <summary>As the core's HostTools.RealPath: the path after every link, or null when it is no link.</summary>
+    private static string? RealPath(string path)
+    {
+        try { return File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+}
+
 [CollectionDefinition(RealSandboxCollection.Name, DisableParallelization = true)]
 public sealed class RealSandboxCollection
 {
