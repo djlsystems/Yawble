@@ -628,14 +628,16 @@ public sealed class CoreServices : IAsyncDisposable
     /// <summary>The window's dispatcher and the last services it answers with.</summary>
     private void MakeDispatcher()
     {
+        // The pickers' lists: the CLI's own listing, the person's CLI settings, the models runs used, the built-in list.
+        var catalog = new Yawble.Core.Agents.ModelCatalog(
+            new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
+                new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
+                seen: Launch.ModelsSeen),
+            _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database));
+        // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
+        if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.
-        _agentInfoRpc = Launch.Launcher is null ? null : new Yawble.Core.Agents.AgentInfoRpc(Launch.Launcher, AgentDefaults,
-            // The pickers' lists: the CLI's own listing, the person's CLI settings, the models runs used, the built-in list.
-            new Yawble.Core.Agents.ModelCatalog(
-                new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
-                    new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
-                    seen: Launch.ModelsSeen),
-                _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database)), Clis,
+        _agentInfoRpc = Launch.Launcher is null ? null : new Yawble.Core.Agents.AgentInfoRpc(Launch.Launcher, AgentDefaults, catalog, Clis,
             new Yawble.Core.Launch.RunRecordStore(_database), _memberDirectory, new Yawble.Core.Agents.WindowsUpdateTerminal(), AgentResolver, AgentChangeLog);
         // The read-only code browser of members' clones (watched while a member runs or a Code dialog is open on it).
         CodeBrowser = OwnAsync(new Yawble.CodeBrowser.CodeBrowserService(new Yawble.Core.Code.CodeHost(Bus, Runs, Events, Policies)));
