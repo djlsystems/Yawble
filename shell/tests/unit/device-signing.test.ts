@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The remote view's signed calls (remoteApi.ts with deviceEnrol.ts) and its Enrol banner (DeviceEnrolBanner.vue),
-// against documents/cloud-link-signing-design.md: unsigned until device.status says "enrolled", then every call goes
+// as the computer expects them: unsigned until device.status says "enrolled", then every call goes
 // out with `sig` and no outer params; an "unknown key" refusal asks device.status again and falls back to unsigned with
 // the banner; a remote_unsigned refusal shows the banner; Enrol waits for the person's answer on the computer, asking
 // every 3 s for at most 10 minutes.

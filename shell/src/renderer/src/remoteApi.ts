@@ -38,7 +38,7 @@ export const SIGNING_REFUSALS = new Set(['remote_bad_signature', 'remote_unsigne
  * the same growing wait as a closed connection.
  *
  * `signer`, when given and active for a call, signs it: the call goes out as {id, method, sig} with no outer params
- * (the params are sig.p, documents/cloud-link-signing-design.md). Signed calls are signed in the order they are made
+ * (the params travel inside the signature as sig.p). Signed calls are signed in the order they are made
  * and then sent as above; an unsigned call is sent at once as before.
  */
 export function createRemoteApi(socketUrl: string = defaultSocketUrl(), nextUrl?: () => Promise<string | null>, signer?: CallSigner): YawbleApi {

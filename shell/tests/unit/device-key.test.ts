@@ -1,4 +1,4 @@
-// The remote view's device key (deviceKey.ts) against documents/cloud-link-signing-design.md: the kid and fingerprint
+// The remote view's device key (deviceKey.ts): the kid and fingerprint
 // of an SPKI, the key kept in IndexedDB and not extractable, and a call's `sig` that Node's own crypto verifies over
 // exactly the six-line text (IEEE P1363, as .NET's VerifyData with IeeeP1363FixedFieldConcatenation).
 // Fakes only: WebCrypto is Node's globalThis.crypto, IndexedDB is an in-memory fake.

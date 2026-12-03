@@ -51,7 +51,7 @@ function enrol() { void props.device.enrol(name.value); }
 <style scoped>
 .device-enrol { position: fixed; right: 12px; bottom: 12px; z-index: 1001; box-sizing: border-box; width: min(460px, calc(100vw - 24px));
   max-height: calc(100vh - 24px); overflow: auto; padding: 10px 14px; border: 1px solid var(--warn-line-strong); border-radius: 8px;
-  background: var(--warn-bg); color: var(--ink); font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); }
+  background: var(--warn-bg); color: var(--ink); font-size: 13px; box-shadow: 0 4px 16px var(--shadow-menu); }
 .device-enrol p { margin: 4px 0; overflow-wrap: anywhere; }
 .lead { font-weight: 600; color: var(--warn-ink); }
 .bad { color: var(--bad); }

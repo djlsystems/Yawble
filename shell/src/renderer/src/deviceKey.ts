@@ -1,5 +1,4 @@
-// This browser's device key for signed Cloud Link calls (documents/cloud-link-signing-design.md, "Device keys" and
-// "Signing a call"). One non-extractable ECDSA P-256 key per browser origin, kept as a CryptoKeyPair in IndexedDB
+// This browser's device key for signed Cloud Link calls: making and keeping the key, and signing a call with it. One non-extractable ECDSA P-256 key per browser origin, kept as a CryptoKeyPair in IndexedDB
 // (database yawble-device, store keys, key device), so loading the page again uses the same key. The computer knows it
 // by its kid (lowercase hex SHA-256 of the SPKI DER); people compare its fingerprint (the first 8 bytes of that hash,
 // uppercase hex in 4 groups), which the Yawble window on the computer shows too.

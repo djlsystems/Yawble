@@ -2,8 +2,7 @@ import { reactive } from 'vue';
 import { deviceNameProblem, defaultDeviceName, localSigner, type CallSig, type DeviceKey, type DeviceSigner } from './deviceKey';
 import type { CallSigner } from './remoteApi';
 
-// The remote view's device enrolment and signing (documents/cloud-link-signing-design.md, "Signing a call" and
-// "Enrolling a device"). On each connection the view asks the computer device.status for its key: "enrolled" turns
+// The remote view's device enrolment and call signing. On each connection the view asks the computer device.status for its key: "enrolled" turns
 // signing on (every call but device.enroll / device.status goes out with `sig`); anything else leaves calls unsigned
 // and shows the Enrol banner (DeviceEnrolBanner.vue). Enrol sends device.enroll and then asks device.status every 3 s,
 // for at most 10 minutes, until the person approves or denies it in the Yawble window on the computer.
