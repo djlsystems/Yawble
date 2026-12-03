@@ -17,6 +17,7 @@ import path from 'node:path';
 import { createFakeCore, type Access } from './phone/fake-core';
 import { ORIGIN, buildRenderer, builtDir } from './phone/server';
 import { existsSync } from 'node:fs';
+import { warmedUp } from './settle';
 
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
 test.setTimeout(120_000);
@@ -765,10 +766,10 @@ test('performance: a several-hundred-file fixture (4 teams x 150 files, live edi
     for (const t of teams) for (let k = 0; k < 3; k++) feed.step(who(t), 'edit', `src/area${(n + k) % 12}/sub/file${(n * 7 + k) % 150}.ts`, 0, t);
     if (n % 3 === 0) feed.event({ kind: 'commit', team: teams[n % 4]!, member: who(teams[n % 4]!), sha: n.toString(16).padStart(40, '0'), message: `Load commit ${n}`, files: Array.from({ length: 6 }, (_, k) => ({ path: `src/area${k}/sub/file${(n + k) % 150}.ts`, status: 'M' })) });
   }, 700);
-  // A warm-up before the timed window (first paint, the layout's forces). Not the settled attribute: the live load
-  // touches new files all the time, so the maps keep growing and the wall does not come to rest.
-  await page.waitForTimeout(4000);
-  await page.evaluate(() => { (window as any).__perf = []; });
+  // The warm-up before the timed window (first paint, the layout's forces): until frames are drawn at the frame rate.
+  // Not the settled attribute: the live load touches new files all the time, so the maps keep growing and the wall does
+  // not come to rest.
+  await warmedUp(page);
   await page.waitForTimeout(10_000); // a measurement window: the frame rate over 10 s of live load
   const perf: { t: number; s: number; d: number }[] = await page.evaluate(() => (window as any).__perf);
   clearInterval(live);
