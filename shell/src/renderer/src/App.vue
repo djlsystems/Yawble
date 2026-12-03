@@ -16,6 +16,7 @@ import CompanionAsks from './components/CompanionAsks.vue';
 import NetworkAsks from './components/NetworkAsks.vue';
 import ToolAsks from './components/ToolAsks.vue';
 import FolderAsks from './components/FolderAsks.vue';
+import ReleaseChecklists from './components/ReleaseChecklists.vue';
 import ConciergeView from './components/ConciergeView.vue';
 import { discussRequest } from './conciergeDiscuss';
 import MenuBar, { type Menu, type MenuItem as MenuBarItem } from './components/MenuBar.vue';
@@ -623,6 +624,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       <ToolAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" />
       <!-- Folders outside a clone agents asked for: Approve / Deny, in a remote view too; on the Board, its Needs You lane. -->
       <FolderAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" />
+      <!-- A team's release computer that is not set up (its setup check, or the release watcher stopped on it): Check again, in every view. -->
+      <ReleaseChecklists :api="api" :poll-ms="pollMs" />
       </div>
 
       <div class="content">

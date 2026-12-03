@@ -58,6 +58,7 @@ public sealed class UiRpc
         new TerminalRoutes(bus, policies, layouts, machineMemoryMb, credentials, hostTerminals, interactive, terminals, stopSandbox).Register(_routes);
         new SkillRoutes(skills).Register(_routes);
         new TriggerRoutes(bus).Register(_routes);
+        new ReleaseRoutes(bus).Register(_routes);
     }
 
     /// <summary>Every route of the screens' areas (the "scripts." methods are <see cref="ScriptsRpc"/>'s).</summary>
