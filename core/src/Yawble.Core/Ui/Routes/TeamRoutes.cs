@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
@@ -82,19 +83,31 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
 
     /// <summary>
     /// Hire list rows [{role, agent, model|null, count?, ratioOf?, ratioEvery?}] (null when the field is absent). count and
-    /// ratioEvery are whole numbers or null (anything else is bad_params); their ranges and the rest are the bus's
-    /// (bad_hire_list).
+    /// ratioEvery are whole numbers or null, ratioOf is text or null (anything else is bad_params, never read as unset);
+    /// their ranges and the rest are the bus's (bad_hire_list).
     /// </summary>
     private static List<HireListRow>? HireRows(JsonNode? rows) =>
         rows is JsonArray a
             ? a.Select(r => new RpcArgs(r)).Select(r => new HireListRow(r.OptStr("role") ?? "", r.OptStr("agent") ?? "", r.OptStr("model"),
-                HireNumber(r, "count"), r.OptStr("ratioOf"), HireNumber(r, "ratioEvery"))).ToList()
+                HireNumber(r, "count"), HireText(r, "ratioOf"), HireNumber(r, "ratioEvery"))).ToList()
             : null;
 
     private static int? HireNumber(RpcArgs r, string key) =>
         r.Object?[key] is null ? null
         : r.OptLong(key) is { } l ? (int)Math.Clamp(l, int.MinValue, int.MaxValue) // out of range: refused by the bus with the range
-        : throw new RpcException("bad_params", $"a hire list row's {key} must be a whole number");
+        : throw new RpcException("bad_params", $"{HireRowName(r)}'s {key} must be a whole number");
+
+    /// <summary>Missing or JSON null = unset; a string = the value; a number, true/false, an object or an array = bad_params.</summary>
+    private static string? HireText(RpcArgs r, string key) =>
+        r.Object?[key] switch
+        {
+            null => null,
+            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
+            _ => throw new RpcException("bad_params", $"{HireRowName(r)}'s {key} must be text (a role's name)"),
+        };
+
+    private static string HireRowName(RpcArgs r) =>
+        r.OptStr("role") is { } role && !string.IsNullOrWhiteSpace(role) ? $"the {role.Trim()} hire list row" : "a hire list row";
 
     /// <summary>
     /// teams.create {name, managerName?, managerCli?, members?: [{name, cli, model?, role?}], hireList?: [{role, agent, model}],
