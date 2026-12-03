@@ -231,7 +231,7 @@ ask again; pointing a variable at another Connection or field does.
 
 `--check-setup` checks the computer and prints one line per check, `ok    <what>: <said>` or
 `FAIL  <what>: <message>`, each FAIL saying what to do ("Add the Connection Release keys (Mac) with fields key, keyId,
-issuer, githubToken", "At the Mac: answer Always Allow on the keychain prompt for codesign", "Install Xvfb: sudo dnf
+issuer, signingKey, githubToken", "At the Mac: answer Always Allow on the keychain prompt for codesign", "Install Xvfb: sudo dnf
 install xorg-x11-server-Xvfb"). Each secret is reported as found, with its source (the Connection variable or the
 file), or missing, never with its value.
 
