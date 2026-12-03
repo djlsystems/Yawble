@@ -1665,3 +1665,201 @@ export interface McpPasteDraft {
 }
 /** integrations.saveWatch params: id = edit that watch (resets what it has seen); intervalSec defaults to 300, at least 60. */
 export type WatchSaveParams = { teamId: number; name: string; integration: string; args?: string[]; keyField: string; eventName: string; intervalSec?: number; id?: number };
+// ---- link .. updates ----
+// The answers of the link, logs, members, monitor, network, ops, policy, roles, scripts, skills, stats, tasks, teams,
+// terminal, timeline, tools, triggers and updates methods, one section per area, as the core's handlers write them.
+
+// ---- scripts ----
+
+/** A run's status. */
+export type ScriptRunStatus = 'running' | 'succeeded' | 'failed' | 'stopped' | 'timed_out' | 'interrupted' | 'skipped';
+
+/** Why a Debug run paused: a breakpoint, a step, an uncaught error (paused at the throw) or a debugger statement. */
+export type ScriptDebugReason = 'breakpoint' | 'step' | 'error' | 'debugger';
+
+/** Where a Debug run is paused. file: the script's own frame nearest the top (null when none is; line is then 0); error: the uncaught error's text, for 'error'. */
+export interface ScriptDebugPlace { reason: ScriptDebugReason; file: string | null; line: number; error: string | null }
+
+/** A run on the wire (scripts.runs, a script's lastRun, the scripts.runChanged push), with the team it ran as. */
+export interface ScriptRun {
+  id: number; scriptId: number; teamId: number; team: string;
+  /** "person", "tell", "trigger:<id>", "agent:<member>", "concierge", "program:<name>", or "test:..." for a Test run. */
+  startedBy: string;
+  status: ScriptRunStatus; exitCode: number | null; reason: string | null;
+  /** The saved version it ran; null for a run of the working files (working). */
+  commit: string | null;
+  test: boolean; working: boolean; restarts: number; startedAt: string; endedAt: string | null;
+  /** A Debug run: it stops at the script's breakpoints. */
+  debug: boolean;
+  /** Only on a going Debug run that is paused; absent otherwise. */
+  paused?: ScriptDebugPlace;
+}
+
+/** scripts.runGet: a run with its log, the input it was given and the result it gave. */
+export interface ScriptRunDetail extends ScriptRun {
+  log: string;
+  // free-form: the trigger's or caller's input as the run received it
+  input: unknown;
+  // free-form: what the script passed to output()
+  result: unknown;
+}
+
+/** A team's use of a script (the script is enabled on the team): its member for it, its limits, whether its run goes, its last run. */
+export interface ScriptUse {
+  useId: number; teamId: number; team: string; memberId: number; member: string;
+  /** Minutes; null: no timeout. */
+  timeoutMin: number | null;
+  maxTells: number; running: boolean; lastRun: ScriptRun | null;
+}
+
+/** A script (scripts.list, create, import, enable, disable, settings): teams are the teams that use it (none: Unassigned). */
+export interface ScriptSummary {
+  id: number; key: string; name: string; description: string;
+  saved: boolean; savedCommit: string | null; updatedAt: string;
+  teams: ScriptUse[];
+  /** A run of it goes on some team. */
+  running: boolean;
+  /** Its newest run on any team. */
+  lastRun: ScriptRun | null;
+}
+
+/** A file or folder of a script, by its path inside the script's folder ("lib/pipes.js"). */
+export interface ScriptFileEntry { path: string; size: number; folder: boolean }
+
+/** A setting script.json declares; default is absent when none is declared. */
+export interface ScriptSetting { name: string; type: 'string' | 'int' | 'float' | 'bool'; label: string; default?: string | number | boolean }
+
+/** script.json as the core reads it (normalised): input is absent when empty. */
+export interface ScriptManifest {
+  name: string; description: string; main: string; triggers: string[]; input?: string; settings: ScriptSetting[]; integrations: string[];
+}
+
+/** The team's use scripts.get was asked for, with its setting values and whether the script ever ran for real there. */
+export interface ScriptUseDetail extends ScriptUse {
+  // free-form: the setting values as stored, by setting name (their types are the script's own)
+  settings: Record<string, unknown>;
+  ranLive: boolean;
+}
+
+/** scripts.get: the script with its working files. Exactly one of manifest / manifestProblem is present. */
+export interface ScriptDetail extends ScriptSummary {
+  files: ScriptFileEntry[]; unsaved: boolean;
+  /** The team given (teamId), else the script's only team; null when no team is meant. */
+  use: ScriptUseDetail | null;
+  manifest?: ScriptManifest;
+  manifestProblem?: string;
+}
+
+/** Something wrong with a script's files, with where when known (line from 1). */
+export interface ScriptProblem { message: string; file: string | null; line: number | null }
+
+/** A team a Save would leave without integrations script.json names. */
+export interface ScriptBreak { teamId: number; team: string; integrations: string[] }
+
+/** scripts.save: not saved (problems, or teams it would break), or saved (disabled: the teams it was disabled on first). */
+export type ScriptSaveResult =
+  | { saved: false; problems: ScriptProblem[]; breaks: ScriptBreak[] }
+  | { saved: true; commit: string; script: ScriptSummary; disabled: string[] };
+
+/** scripts.duplicate: the new script; saved false with the problems when its files fail the Save checks. */
+export interface ScriptDuplicateResult { script: ScriptSummary; saved: boolean; problems: ScriptProblem[] }
+
+/** A saved version (scripts.history, newest first, at most 100). saverKind: person, cloud, concierge or import. */
+export interface ScriptVersion { commit: string; at: string; saverKind: string; who: string; summary: string }
+
+/** What a new script may start from (scripts.starters; "blank" first). */
+export interface ScriptStarter { id: string; name: string; description: string }
+
+/** An integration a script may name (scripts.integrations). */
+export interface ScriptIntegration { name: string; kind: string }
+
+/** A script as one file: what scripts.import takes (as the object or its JSON text). */
+export interface ScriptFileContent { yawbleScript: number; name?: string; description?: string; files: { path: string; text: string }[] }
+
+/** scripts.export: the saved version as one file; skipped: files left out as not text. */
+export interface ScriptExport { yawbleScript: number; name: string; description: string; fileName: string; files: { path: string; text: string }[]; skipped: string[] }
+
+/** scripts.read: a working file's text and its hash (SHA-256 hex; "" when there is no such file). */
+export interface ScriptReadResult { path: string; text: string; hash: string }
+
+/** scripts.write: the file's hash as now written. Refused with code "changed" when baseHash no longer matches. */
+export interface ScriptWriteResult { ok: true; hash: string }
+
+/** What a file or folder change of a script answers. */
+export interface ScriptOk { ok: true }
+
+/**
+ * scripts.run / scripts.debugStart params: the team it runs as may be left out when exactly one team uses the script.
+ * A type, not an interface: params must stay assignable to a plain record (the remote view's send).
+ */
+export type ScriptRunParams = { id: number; teamId?: number };
+
+/** scripts.run / scripts.debugStart: whether it started, its run, and why not (or why it waits). */
+export interface ScriptRunStart { started: boolean; runId: number | null; reason: string | null }
+
+/** Settings > Scripts: whether a script's tell may go to another team; how many script runs go at once (1 to 16). */
+export interface ScriptAppSettings { tellOtherTeams: boolean; runLimit: number }
+
+/** A Manager's open proposal: a new script (kind 'new'), or that a script that exists (scriptId) be enabled on its team. */
+export interface ScriptProposal {
+  id: number; teamId: number; team: string; name: string; does: string; replaces: string; trigger: string | null;
+  /** The draft files' paths. */
+  files: string[];
+  proposedBy: string; createdAt: string;
+  kind: 'new' | 'enable';
+  /** The script to enable, for kind 'enable'; null otherwise. */
+  scriptId: number | null;
+}
+
+/** scripts.proposalAnswer: script and skipped (draft files left out) only for 'create' / 'enable'. */
+export interface ScriptProposalAnswer { answer: 'create' | 'enable' | 'later' | 'never'; script?: ScriptSummary; skipped?: string[] }
+
+/** A breakpoint: a line (from 1) of a file of the script (path inside its folder, forward slashes). */
+export interface ScriptBreakpoint { path: string; line: number }
+
+/** A move of a paused Debug run (Stop is scripts.stop). */
+export type ScriptDebugMove = 'resume' | 'stepOver' | 'stepInto' | 'stepOut';
+
+/** A group of a frame's variables (local, block, closure, module, ...): ref opens it (scripts.debugProperties). */
+export interface ScriptDebugScope { type: string; name: string | null; ref: string }
+
+/** A frame of the paused stack; own: the script's own code (file is then non-null). */
+export interface ScriptDebugFrame { index: number; function: string; file: string | null; line: number; column: number; own: boolean; scopes: ScriptDebugScope[] }
+
+/** A paused Debug run as scripts.debugState gives it: frames only for the app's own window (absent otherwise). */
+export interface ScriptDebugPaused extends ScriptDebugPlace { since: string; holding: string[]; frames?: ScriptDebugFrame[] }
+
+/** scripts.debugState: the script's going Debug run (runId null: none; teamId is then absent). */
+export interface ScriptDebugState { runId: number | null; teamId?: number | null; paused: ScriptDebugPaused | null }
+
+/** A value of the paused run, cut to size: ref when it can be opened one level further. */
+export interface ScriptDebugValue { type: string; subtype: string | null; text: string; ref: string | null }
+
+/** scripts.debugEvaluate: the value, or the error the expression threw. */
+export type ScriptDebugEvaluation = { value: ScriptDebugValue } | { error: string };
+
+/** scripts.debugProperties: one level of an object or scope; more: how many were left out. */
+export interface ScriptDebugProperties { properties: { name: string; value: ScriptDebugValue }[]; more: number }
+
+/** What one code concierge turn changed in the working files; leftOut: what was not taken, and why (path "" for a note). */
+export interface ScriptCodeChanges { added: string[]; changed: string[]; deleted: string[]; leftOut: { path: string; why: string }[] }
+
+/** One message of a script's chat with its code concierge. state/error/cli/changes/undo are null on the person's messages. */
+export interface ScriptCodeMessage {
+  id: number; role: 'user' | 'assistant'; text: string; at: string;
+  state: 'done' | 'failed' | 'stopped' | null; error: string | null; cli: string | null;
+  tools: ConciergeToolUse[];
+  changes: ScriptCodeChanges | null;
+  /** 'ready': Undo can put the files back as before this turn; 'undone': it did. */
+  undo: 'ready' | 'undone' | null;
+}
+
+/** A code concierge turn (scripts.codeChat's turn; the scripts.codeTurn push, which adds message when it ends). */
+export interface ScriptCodeTurn {
+  scriptId: number; state: 'running' | 'done' | 'failed' | 'stopped'; text: string;
+  tools: ConciergeToolUse[]; error: string | null; cli: string;
+  message?: ScriptCodeMessage;
+}
+
+/** scripts.codeChat: the agent picked for the script's chat and its model ('': the agent's default), the messages, and the turn that runs. */
+export interface ScriptCodeChat { scriptId: number; agent: string; model: string; messages: ScriptCodeMessage[]; turn: ScriptCodeTurn | null }
