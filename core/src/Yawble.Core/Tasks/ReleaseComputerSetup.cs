@@ -41,9 +41,12 @@ public static class ReleaseComputer
     /// <summary>The Connection the programs take their secrets from; never made by the app.</summary>
     public static string ConnectionName(string platform) => platform == Mac ? "Release keys (Mac)" : "Release keys (Linux)";
 
-    /// <summary>The Connection's fields and the variable each arrives in.</summary>
+    /// <summary>
+    /// The Connection's fields and the variable each arrives in. The Mac signs SHA256SUMS-mac with the release key too,
+    /// so its Connection also has signingKey (LINUX_RELEASE_SIGNING_KEY, the same name the Linux one uses).
+    /// </summary>
     public static IReadOnlyList<(string Field, string Variable)> Secrets(string platform) => platform == Mac
-        ? [("key", "APPLE_NOTARY_KEY"), ("keyId", "APPLE_NOTARY_KEY_ID"), ("issuer", "APPLE_NOTARY_ISSUER"), ("githubToken", "GH_TOKEN")]
+        ? [("key", "APPLE_NOTARY_KEY"), ("keyId", "APPLE_NOTARY_KEY_ID"), ("issuer", "APPLE_NOTARY_ISSUER"), ("signingKey", "LINUX_RELEASE_SIGNING_KEY"), ("githubToken", "GH_TOKEN")]
         : [("signingKey", "LINUX_RELEASE_SIGNING_KEY"), ("githubToken", "GH_TOKEN")];
 
     /// <summary>The bindings for a Connection that has every field; empty when it is missing or lacks one.</summary>

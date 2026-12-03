@@ -214,14 +214,17 @@ set the variable wins. Add an **API key or token** Connection in **Settings > In
 | Mac | `Release keys (Mac)` | `key` | `APPLE_NOTARY_KEY` (the `.p8` contents) | the `.p8` named by `key` in `~/.config/yawble-release/notary.json` |
 | Mac | `Release keys (Mac)` | `keyId` | `APPLE_NOTARY_KEY_ID` | `keyId` in `notary.json` |
 | Mac | `Release keys (Mac)` | `issuer` | `APPLE_NOTARY_ISSUER` | `issuer` in `notary.json` |
+| Mac | `Release keys (Mac)` | `signingKey` | `LINUX_RELEASE_SIGNING_KEY` (PEM contents) | `~/.config/yawble-release/release-signing.pem` |
 | Mac | `Release keys (Mac)` | `githubToken` | `GH_TOKEN` | `gh`'s own sign-in |
 | Linux | `Release keys (Linux)` | `signingKey` | `LINUX_RELEASE_SIGNING_KEY` (PEM contents) | `~/.config/yawble-release/release-signing.pem` |
 | Linux | `Release keys (Linux)` | `githubToken` | `GH_TOKEN` | `gh`'s own sign-in |
 
-On the Mac the release key that signs `SHA256SUMS-mac` is read from `release-signing.pem`, or from
-`LINUX_RELEASE_SIGNING_KEY` when the program is given that variable too (**A secret from a Connection**). The `.p8` and
-the PEM from a variable go to a temporary file only you can read, removed when the run ends (success, failure, time
-limit or a stop). No value is ever shown in the output or the log. Replacing a value inside the Connection does not
+The Mac signs `SHA256SUMS-mac` with the same release key as Linux, so the one-request setup binds a `signingKey`
+field of `Release keys (Mac)` to `LINUX_RELEASE_SIGNING_KEY` as well: the Mac Connection has five fields (`key`,
+`keyId`, `issuer`, `signingKey`, `githubToken`), and a Mac Connection without `signingKey` is reported as not holding
+every field, so the setup binds none of them until you add it. Without the variable the key is read from
+`release-signing.pem`. The `.p8` from a variable goes to a temporary folder only you can read, removed when the run
+ends (success, failure, time limit or a stop); the PEM stays in memory. No value is ever shown in the output or the log. Replacing a value inside the Connection does not
 ask again; pointing a variable at another Connection or field does.
 
 ### The checklist in Needs you
