@@ -64,8 +64,8 @@ public sealed record RunSpec
 /// </summary>
 public sealed record ReadWebTrust(string CaPem, string BundlePem);
 
-/// <summary>The compute limits that do not go into the request.</summary>
-public sealed record ComputeLimits(int IdleTimeoutSec, int WallTimeoutSec, int? MemoryMb, int? CpuPercent, int? MaxProcesses);
+/// <summary>The compute limits that do not go into the request. DiskMb: the disk quota the core measures (<see cref="Launch.DiskQuota"/>).</summary>
+public sealed record ComputeLimits(int IdleTimeoutSec, int WallTimeoutSec, int? MemoryMb, int? CpuPercent, int? MaxProcesses, int? DiskMb = null);
 
 /// <summary>The compiler's output: the exact sandbox 1.0.0 request, plus what the core and the gateway enforce.</summary>
 public sealed record CompiledRun(
@@ -94,6 +94,7 @@ public sealed record CompiledRun(
             ["memoryMb"] = Compute.MemoryMb,
             ["cpuPercent"] = Compute.CpuPercent,
             ["maxProcesses"] = Compute.MaxProcesses,
+            ["diskMb"] = Compute.DiskMb,
         },
         ["gateway"] = new JsonObject
         {
@@ -315,7 +316,8 @@ public static partial class SandboxRequestCompiler
 
         var compiled = new CompiledRun(
             request,
-            new ComputeLimits(policy.Compute.IdleTimeoutSec, policy.Compute.WallTimeoutSec, policy.Compute.MemoryMb, policy.Compute.CpuPercent, policy.Compute.MaxProcesses),
+            new ComputeLimits(policy.Compute.IdleTimeoutSec, policy.Compute.WallTimeoutSec, policy.Compute.MemoryMb, policy.Compute.CpuPercent, policy.Compute.MaxProcesses,
+                policy.Compute.DiskMb),
             new GatewayPlan(run.GatewayPort, [.. policy.AllowHosts, .. AgentPresets.PassthroughHosts(run.Credential)],
                 AgentPresets.Vhosts(run.Credential)),
             [.. AgentPresets.Seeds(l, run.Credential), .. ReadWebSeeds(l, run.ReadWeb)],

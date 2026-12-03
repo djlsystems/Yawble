@@ -55,7 +55,7 @@ internal sealed class LaunchKit : IAsyncDisposable
         double speed = Speed, IReadOnlyList<string>? allowHosts = null, Func<IAgentRunner, LaunchHost, string, IAgentRunner>? wrapRunner = null,
         ICliDetector? clis = null, Func<string, string?>? realPath = null, Func<int, RunTree?>? runTrees = null,
         Yawble.Core.Agents.ICliModelSettings? cliSettings = null, Func<string, LaunchHost, LaunchHost>? hostWith = null,
-        Action<string>? log = null)
+        Action<string>? log = null, int? diskMb = null, IDiskMeasurer? diskMeasurer = null)
     {
         var ownsDb = db is null;
         db ??= new TempDb();
@@ -74,7 +74,7 @@ internal sealed class LaunchKit : IAsyncDisposable
         policies.SaveGlobal(GlobalPolicy.Default with
         {
             Network = new NetworkPolicy(allowHosts ?? []),
-            Compute = new ComputePolicy(idleSec, wallSec),
+            Compute = new ComputePolicy(idleSec, wallSec, DiskMb: diskMb),
             App = new AppPolicy(limit, "default"),
         });
         var backend = new ScriptedBackend();
@@ -86,7 +86,7 @@ internal sealed class LaunchKit : IAsyncDisposable
             transcripts: transcripts, agentDefaults: defaults,
             // The scripted backend's pids are not real processes: never the real macOS process table behind them (a real
             // backend keeps the launcher's own default).
-            runTrees: runTrees ?? (realBackend is null ? _ => null : null), cliSettings: cliSettings, log: log);
+            runTrees: runTrees ?? (realBackend is null ? _ => null : null), cliSettings: cliSettings, log: log, diskMeasurer: diskMeasurer);
         // The app wraps the launcher's runner (TeamRepoRunner: the member's clone of the team repository).
         IAgentRunner runner = new SandboxAgentRunner(launcher);
         if (wrapRunner is not null) runner = wrapRunner(runner, host, db.ConnectionString);

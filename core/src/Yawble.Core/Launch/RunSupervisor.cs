@@ -31,7 +31,11 @@ public static class RunEnds
     };
 }
 
-/// <summary>What the supervisor observed. KillLatency: from the kill decision to the sandbox reported gone.</summary>
+/// <summary>
+/// What the supervisor observed. KillLatency: from the kill decision to the sandbox reported gone. Limit: the hard limit
+/// the run was stopped on (the backend's report, or the core's disk quota); such a run ends Failed, and its reason is
+/// <see cref="SandboxLimitHit.Reason"/>.
+/// </summary>
 public sealed record SupervisedExit(
     RunEnd End,
     int? ExitCode,
@@ -41,7 +45,8 @@ public sealed record SupervisedExit(
     bool TreeSurvived,
     bool EndedAfterAnswer = false,
     int LeftBehind = 0,
-    int TreeSignalled = 0);
+    int TreeSignalled = 0,
+    SandboxLimitHit? Limit = null);
 
 public sealed class SupervisorOptions
 {
@@ -59,10 +64,13 @@ public sealed class SupervisorOptions
     /// sandbox is ended and the run counts as completed.
     /// </summary>
     public TimeSpan AfterAnswer { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How often, on the run's clock, the disk quota measures the member's folders while the run runs.</summary>
+    public TimeSpan DiskEvery { get; init; } = DiskQuota.DefaultEvery;
 }
 
 /// <summary>
-/// Supervises one live sandbox: the wall-clock timeout, the idle watchdog, Stop and core shutdown, each of which
+/// Supervises one live sandbox: the wall-clock timeout, the idle watchdog, the disk quota, Stop and core shutdown, each of which
 /// kills through the sandbox handle (the sandbox's kill: on Linux the bwrap PID namespace, never a process-group
 /// kill, which misses processes that left the group). The core's own wall-clock timer runs on every OS, so the
 /// timeout holds where the sandbox does not report timedOut (the wxc-exec route on Windows); the sandbox's
@@ -86,17 +94,20 @@ public sealed class RunSupervisor
     private readonly IRunFolderHolders? _holders;
     private readonly string? _runFolder;
     private readonly Action<string>? _log;
+    private readonly DiskQuota? _disk;
 
     /// <param name="tree">macOS: the run's processes, followed while it runs and ended with it (<see cref="RunTree"/>).</param>
     /// <param name="treeGone">Called once the tree is ended (or the wait for it is up), before the run is reported done: the run's temp folder is removed there.</param>
     /// <param name="holders">macOS backstop: after the tree is reaped, the processes still holding <paramref name="runFolder"/> are adopted into it and reaped too.</param>
     /// <param name="runFolder">The run's yr-* temp folder the backstop looks under.</param>
     /// <param name="log">The core log: one teardown line when a process outlived the reap or was found only by the backstop.</param>
+    /// <param name="disk">The run's disk quota: over it, the run's tree is killed and the run ends with the disk limit; measured once more when the run ends on its own.</param>
     public RunSupervisor(ISandboxProcess process, int wallTimeoutSec, int idleTimeoutSec, RunActivity activity,
         IRunOutput? output, TimeProvider? clock = null, SupervisorOptions? options = null, IRunOutput? errorOutput = null,
         Func<DateTimeOffset?>? answeredAt = null, RunTree? tree = null, Action? treeGone = null,
-        IRunFolderHolders? holders = null, string? runFolder = null, Action<string>? log = null)
+        IRunFolderHolders? holders = null, string? runFolder = null, Action<string>? log = null, DiskQuota? disk = null)
     {
+        _disk = disk;
         _tree = tree;
         _treeGone = treeGone;
         _holders = holders;
@@ -227,8 +238,10 @@ public sealed class RunSupervisor
             var done = _process.TryWait();
             if (done is { } d)
             {
-                var end = d.TimedOut ? RunEnd.Timeout : d.ExitCode == 0 ? RunEnd.Completed : RunEnd.Failed;
-                return new SupervisedExit(end, d.TimedOut ? null : d.ExitCode, d.TimedOut, _clock.GetElapsedTime(started), null, false);
+                // A limit the backend stopped the run on, or (measured now, once) the disk quota passed: the run failed on it.
+                var limit = d.TimedOut ? null : d.Limit ?? _disk?.Final();
+                var end = d.TimedOut ? RunEnd.Timeout : limit is not null ? RunEnd.Failed : d.ExitCode == 0 ? RunEnd.Completed : RunEnd.Failed;
+                return new SupervisedExit(end, d.TimedOut ? null : d.ExitCode, d.TimedOut, _clock.GetElapsedTime(started), null, false, Limit: limit);
             }
 
             var now = _clock.GetUtcNow();
@@ -238,6 +251,7 @@ public sealed class RunSupervisor
             else if (now >= deadline) kill = RunEnd.Timeout;
             else if (_idle != Timeout.InfiniteTimeSpan && now - _activity.Last >= _idle) kill = RunEnd.Idle;
             if (kill is { } reason) return KillAndReap(reason, started);
+            if (_disk?.Check() is { } over) return KillAndReap(RunEnd.Failed, started) with { Limit = over };
             // The CLI gave its final answer but is still running (waiting on a leftover process): its work is done.
             if (_answeredAt?.Invoke() is { } answered && now - answered >= _options.AfterAnswer)
                 return KillAndReap(RunEnd.Completed, started) with { End = RunEnd.Completed, EndedAfterAnswer = true };

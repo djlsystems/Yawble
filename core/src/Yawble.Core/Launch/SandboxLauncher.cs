@@ -677,6 +677,7 @@ public sealed record LaunchOutcome(
         ["guardrails"] = Guardrails.Select(g => new Dictionary<string, string> { ["kind"] = g.Kind, ["path"] = g.Path, ["action"] = g.Action }).ToList(),
         ["retryAfter"] = RateLimitedUntil?.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
         ["sandboxRefusal"] = Refusal?.WireCode,
+        ["limit"] = Exit?.Limit?.Reason,
     };
 }
 
@@ -703,7 +704,8 @@ public sealed class SandboxLauncher(
     Func<int, RunTree?>? runTrees = null,
     IRunFolderHolders? runFolderHolders = null,
     Action<string>? log = null,
-    Agents.ICliModelSettings? cliSettings = null)
+    Agents.ICliModelSettings? cliSettings = null,
+    IDiskMeasurer? diskMeasurer = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -1115,12 +1117,16 @@ public sealed class SandboxLauncher(
                     // waiting (FinalAnswer). Not for a probe (its script is not a CLI) nor an interactive session.
                     var answer = kind == RunKind.Headless && probe is null && FinalAnswer.Detects(member.Cli) ? new FinalAnswer(member.Cli, _clock) : null;
                     if (answer is not null) output.Data += answer.Write;
+                    // The disk quota: the member's folder (its clones, home and temp folder are all under it), not a probe's.
+                    var disk = probe is null && compiled.Compute.DiskMb is { } diskMb
+                        ? new DiskQuota([layout.MemberRoot], diskMb, diskMeasurer, _clock, supervisorOptions?.DiskEvery)
+                        : null;
                     // The run's temp folder goes only once its processes are gone (a live build holds sockets in it), and
                     // before the run is reported done.
                     var supervisor = new RunSupervisor(process, wall, idle, activity, output, _clock, supervisorOptions, errors,
                         answer is null ? null : () => answer.At, TreeFor(process.Id),
                         () => { if (runTemp is not null) RunTempFolder.Remove(runTemp); },
-                        Holders, runTemp, log is null ? null : line => log($"{runKey}: {line}"));
+                        Holders, runTemp, log is null ? null : line => log($"{runKey}: {line}"), disk);
                     var live = new LiveRun(runKey, request.Bus?.RunId, member.Team, member.Name, kind, process, supervisor, output);
                     registry.Add(live);
                     SupervisedExit exit;
@@ -1138,17 +1144,18 @@ public sealed class SandboxLauncher(
                     var end = exit.End;
                     // wxc-exec refuses a request with a structured error line on stderr and its code's exit code; it
                     // shares stderr with the workload, so only the last such line that agrees with the exit code counts.
-                    var refusal = end == RunEnd.Failed && backend.ExecutorReportsOnStderr
+                    // A run stopped on a hard limit (exit.Limit) ends on that limit: never a refusal, a credential or a usage limit.
+                    var refusal = end == RunEnd.Failed && exit.Limit is null && backend.ExecutorReportsOnStderr
                         ? Yawble.Core.Sandboxing.SandboxDiagnostics.ExecutorRefusal((errors ?? output).Snapshot(), exit.ExitCode)
                         : null;
                     // A code refused before launch means the agent never started: the run did not start, as on the
                     // in-process route. backend_error can come from an accepted run, so that run stays failed.
                     if (refusal is not null && refusal.Code.RefusedBeforeLaunch()) end = RunEnd.StartFailed;
                     // grok -p exits 0 on a revoked credential: the gateway's log decides, not the exit code.
-                    if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && verdict.CredentialRejected) end = RunEnd.Credential;
+                    if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && exit.Limit is null && verdict.CredentialRejected) end = RunEnd.Credential;
                     var reason = ExplainRefusal(refusal) ?? refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason);
                     var outcome = Finish(runKey, end, reason, exit, guardrails, refusal)
-                        with { RateLimitedUntil = end == RunEnd.Failed && refusal is null ? verdict.RateLimitedUntil : null };
+                        with { RateLimitedUntil = end == RunEnd.Failed && refusal is null && exit.Limit is null ? verdict.RateLimitedUntil : null };
                     return probeContext is null ? outcome : outcome with
                     {
                         ProbeOutput = new LaunchProbeOutput(runNumber, mode, credentialReady,
@@ -1201,7 +1208,8 @@ public sealed class SandboxLauncher(
 
     private static string? ReasonFor(RunEnd end, SupervisedExit exit, ComputeLimits limits, string? credentialReason = null)
     {
-        var reason = end switch
+        // A hard limit (the backend's, or the disk quota) is the run's end reason, word for word.
+        var reason = exit.Limit is { } limit ? limit.Reason : end switch
         {
             RunEnd.Completed => null,
             RunEnd.Failed => $"the agent CLI exited with code {exit.ExitCode}",
@@ -1212,7 +1220,7 @@ public sealed class SandboxLauncher(
             RunEnd.Credential => credentialReason ?? GatewayVerdict.CredentialReason,
             _ => end.ToString(),
         };
-        if (exit.EndedAfterAnswer)
+        if (exit.EndedAfterAnswer && exit.Limit is null)
             reason = "the agent gave its final answer but did not exit (a leftover process kept it waiting), so its sandbox was ended";
         if (exit.LeftBehind > 0)
             reason = (reason is null ? "" : reason + "; ") + $"{exit.LeftBehind} of the run's processes were still running after SIGTERM and SIGKILL";
