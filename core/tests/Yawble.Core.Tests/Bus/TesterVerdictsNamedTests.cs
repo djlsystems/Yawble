@@ -32,7 +32,7 @@ public class TesterVerdictsNamedTests
     {
         var named = TesterVerdicts.Named(
             "Checked both cards.\r\n" +
-            "**FAIL**: card 900001 the list is empty (item 1 / verify card 900002)\n" +
+            "**FAIL**: card 1039 the list is empty (item 1 / verify card 1050)\n" +
             "- PASS: card 7 a bullet is stripped before the verdict\n" +
             "  passed card #11 all good  \n" +
             "PASS with no card named\n" +
@@ -42,7 +42,7 @@ public class TesterVerdictsNamedTests
         Assert.Equal(
             new[]
             {
-                new NamedVerdict(900001, TesterVerdicts.Fail, "**FAIL**: card 900001 the list is empty (item 1 / verify card 900002)"),
+                new NamedVerdict(1039, TesterVerdicts.Fail, "**FAIL**: card 1039 the list is empty (item 1 / verify card 1050)"),
                 new NamedVerdict(7, TesterVerdicts.Pass, "- PASS: card 7 a bullet is stripped before the verdict"),
                 new NamedVerdict(11, TesterVerdicts.Pass, "passed card #11 all good"),
                 new NamedVerdict(6, TesterVerdicts.Fail, "FAILED: scorecard 5 and card 6"),

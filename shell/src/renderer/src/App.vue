@@ -13,20 +13,25 @@ import type { YawbleApi } from '../../shared/ipc';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
+import CompanionAsks from './components/CompanionAsks.vue';
 import DeviceApprovalDialog from './components/DeviceApprovalDialog.vue';
-import NeedsYouBanners from './components/NeedsYouBanners.vue';
+import NetworkAsks from './components/NetworkAsks.vue';
+import ToolAsks from './components/ToolAsks.vue';
+import FolderAsks from './components/FolderAsks.vue';
 import ReleaseChecklists from './components/ReleaseChecklists.vue';
 import ConciergeView from './components/ConciergeView.vue';
 import { discussRequest } from './conciergeDiscuss';
-import MenuBar from './components/MenuBar.vue';
+import MenuBar, { type Menu, type MenuItem as MenuBarItem } from './components/MenuBar.vue';
 import { terminalPane } from './terminalPane';
 import { openMemberTerminal, registerTeamPage } from './memberTerminal';
-import { backlogRequest, openDeliverablesPage, deliverablesRequest } from './deliverables/page';
+import { backlogRequest, isDeliverablesHash, openDeliverablesPage, deliverablesRequest } from './deliverables/page';
 import { DELIVERABLES_GET, DELIVERABLES_LIST } from '../../shared/coreTypes';
-import Sidebar from './components/Sidebar.vue';
+import Sidebar, { type View } from './components/Sidebar.vue';
+import type { SettingsTab } from './components/SettingsView.vue';
 import Icon from './components/Icon.vue';
 import LoadingNote from './components/LoadingNote.vue';
 import GitBanner from './components/GitBanner.vue';
+import { scriptRequest } from './scripts/scripts';
 import UpdateBanner from './components/UpdateBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
@@ -47,8 +52,6 @@ import { isEmbed, startEmbedBridge, type EmbedNavState } from './embed';
 import { readOnly } from './remoteAccess';
 import { applyCloudAllows } from './cloudAllows';
 import EmbedRenameDialog from './components/EmbedRenameDialog.vue';
-import { useNavigation } from './useNavigation';
-import { useShortcuts } from './useShortcuts';
 
 // The main window: the sidebar (New chat, the places, the teams, the Concierge chats) and one place at a time. The
 // Concierge is home: a chat with an agent that knows every team. The same screens run in a browser through the
@@ -59,16 +62,28 @@ const api = resolveApi(props.api);
  *  sidebar from yawble.nav and sends yawble.navigate / yawble.theme back (embed.ts, the bridge started below). */
 const embed = isEmbed();
 
+// ---- where the person is ----
+// A fresh start opens a new message to the Concierge. The screen the person is on is kept in sessionStorage, which a
+// reload of the window (Ctrl+R) keeps and a new start of the app clears; only the sidebar's state lasts across starts.
+interface Place { view: View; conversationId: string | null; teamId: number | null; collapsed: boolean }
+const read = (s: () => Storage): Partial<Place> => { try { return JSON.parse(s().getItem('yawble.place') ?? '{}'); } catch { return {}; } };
+const kept = read(() => localStorage);
+const saved = read(() => sessionStorage);
+// A #deliverables hash (a link to the Deliverables page) opens that page.
+const view = ref<View>(typeof location !== 'undefined' && isDeliverablesHash(location.hash) ? 'deliverables' : saved.view ?? 'concierge');
+const prefTab = ref<SettingsTab>('general');
+const conversationId = ref<string | null>(saved.view ? saved.conversationId ?? null : null);
+const selected = ref<number | null>(saved.view ? saved.teamId ?? null : null);
+const collapsed = ref(kept.collapsed ?? false);
+watch([view, conversationId, selected, collapsed], () => {
+  const place = { view: view.value, conversationId: conversationId.value, teamId: selected.value, collapsed: collapsed.value };
+  try { sessionStorage.setItem('yawble.place', JSON.stringify(place)); } catch { /* storage blocked: a reload starts at home */ }
+  try { localStorage.setItem('yawble.place', JSON.stringify({ collapsed: collapsed.value })); } catch { /* likewise */ }
+});
+
 // ---- the phone layout (phone.ts): below 760 px wide the sidebar is a drawer, opened by the top bar's menu button
 // and closed by a tap on the scrim, Escape, or going anywhere. The folded rail is a desktop thing: a phone never shows it.
 const phone = usePhone();
-
-// ---- where the person is (useNavigation.ts) ----
-const {
-  view, prefTab, conversationId, selected, collapsed, settingsLanding, settingsKey, integrationsTab, focusTeamId,
-  newChat, openConversation, openTeam, askAbout, go, menu, openConnections,
-} = useNavigation(api, phone);
-
 const drawerOpen = ref(false);
 let releaseDrawerEscape: (() => void) | null = null;
 watch(drawerOpen, (open) => {
@@ -77,6 +92,9 @@ watch(drawerOpen, (open) => {
 });
 watch(phone, (p) => { if (!p) drawerOpen.value = false; });
 watch([view, conversationId, selected], () => { drawerOpen.value = false; });
+/** Settings opened from the gear at the top right starts at its list of sections on a phone (a new key: a fresh list each time). */
+const settingsLanding = ref(true);
+const settingsKey = ref(0);
 
 const overview = ref<Overview | null>(null);
 const conversations = ref<ConversationSummary[]>([]);
@@ -95,6 +113,8 @@ const link = ref<LinkStatus | null>(null);
 const settingsFor = ref<number | null>(null);
 const settingsTab = ref<'general' | 'policy' | 'guardrails'>('general');
 const teamView = ref<InstanceType<typeof TeamView> | null>(null);
+// The team a new chat starts with in focus: the one the person last looked at (or none).
+const focusTeamId = ref<number | null>(null);
 const offs: (() => void)[] = [];
 
 // The desktop window draws its own title bar: the top bar is where the window is dragged, and it leaves room for the
@@ -191,6 +211,23 @@ async function loadAgents() {
   } catch { customAgents.value = []; /* an older core: built-ins only */ }
 }
 
+function newChat() {
+  view.value = 'concierge';
+  conversationId.value = null;
+  // Read again: the default may have been changed elsewhere (another window, the remote view).
+  void loadConciergeDefault(api);
+}
+
+function openConversation(id: string) {
+  view.value = 'concierge';
+  conversationId.value = id;
+}
+
+function openTeam(id: number) {
+  view.value = 'teams';
+  selected.value = id;
+  focusTeamId.value = id;
+}
 /** What waits for the person (the title bar's bell), and how many per team (the bell on a team's row and tile). */
 const alerts = computed(() => alertsOf(overview.value));
 const teamAlerts = computed(() => alertCounts(alerts.value));
@@ -217,6 +254,13 @@ function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number)
   else openTeam(id);
 }
 
+// The Deliverables page opened from elsewhere (the Monitor's deliverable nodes, the board's button, a team's "All deliverables",
+// the phone drawer, a Backlog item's "deliverable #N", a #deliverable= link), and the Backlog opened at an item (an Item
+// link). The page / the Backlog take the request as a prop.
+watch(deliverablesRequest, (r) => { if (!r) return; view.value = 'deliverables'; });
+watch(backlogRequest, (r) => { if (!r) return; view.value = 'backlog'; });
+// A script's tile on its team's page: the Scripts page opens with that script.
+watch(scriptRequest, (r) => { if (!r) return; view.value = 'scripts'; });
 /** The sidebar's Deliverables badge: how many are open, across the teams (an older core without deliverables.list: none). */
 const openDeliverables = ref<number | null>(null);
 async function loadOpenDeliverables() {
@@ -286,6 +330,11 @@ watch(discussRequest, (r) => {
   else newChat();
 });
 
+function askAbout(teamId: number) {
+  focusTeamId.value = teamId;
+  newChat();
+}
+
 async function rename(id: string, t: string) {
   try { await api.call('concierge.rename', { id, title: t }); } catch (e) { error.value = errorText(e); }
   void loadConversations();
@@ -303,8 +352,34 @@ async function remove(id: string) {
   } finally { removingChat.value = null; }
 }
 
+/** A place in the sidebar. Teams always opens the list of teams, not the team last looked at. */
+function go(place: View) {
+  // A place chosen here opens as it was left, not at what a link last asked for.
+  deliverablesRequest.value = null;
+  backlogRequest.value = null;
+  if (place === 'settings') { settingsLanding.value = true; if (phone.value) settingsKey.value++; }
+  view.value = place;
+  if (place === 'teams') selected.value = null;
+}
+
+/** Opens Settings at a tab (the hint "Settings → Agents", a member's link to the global guardrails). */
+function menu(item: SettingsTab) {
+  // File > Settings opens the list of sections on a phone; a link to one section (Agents, About) opens that section.
+  settingsLanding.value = item === 'general';
+  prefTab.value = item;
+  integrationsTab.value = null;
+  view.value = 'settings';
+}
 // Team settings' "Lessons" link opens Settings at Skills, where the linked skill is selected (SkillsDialog).
 watch(skillLink, (l) => { if (l) { manageTeam.value = null; menu('skills'); } });
+/** Which Integrations tab Settings opens at (Needs You's "reconnect" link opens Connections). */
+const integrationsTab = ref<'cli' | 'api' | 'mcp' | 'connections' | null>(null);
+function openConnections() {
+  settingsLanding.value = false;
+  prefTab.value = 'integrations';
+  integrationsTab.value = 'connections';
+  view.value = 'settings';
+}
 
 function created(teamId: number) {
   dialog.value = null;
@@ -366,16 +441,107 @@ watch(gitRequest, (r) => {
   const t = r ? allTeams.value.find((x) => x.name === r.team) : null;
   if (t && (view.value !== 'teams' || selected.value !== t.id)) openTeam(t.id);
 });
-onBeforeUnmount(() => { for (const off of offs) off(); window.removeEventListener('focus', loadAgentsOnFocus); window.removeEventListener('hashchange', openFromHash); });
+onBeforeUnmount(() => { for (const off of offs) off(); window.removeEventListener('keydown', shortcut); window.removeEventListener('focus', loadAgentsOnFocus); window.removeEventListener('hashchange', openFromHash); });
 
 // The window's own title (taskbar, Alt+Tab) follows the place; the page shows its own heading.
 watch(title, (t) => { document.title = t ? `${t} · Yawble` : 'Yawble'; }, { immediate: true });
 
-// ---- the menu bar (File, Edit, View, Help) and its shortcuts (useShortcuts.ts)
-const { menus, command, menuInDrawer, drawerMenu } = useShortcuts({
-  api, embed, phone, collapsed, drawerOpen,
-  actions: { newChat, newTeam: () => { dialog.value = 'newTeam'; }, go, menu, checkUpdates: () => { void updateBanner.value?.checkNow(); } },
-});
+// ---- the menu bar (File, Edit, View, Help) and its shortcuts
+const desktop = typeof api.windowCommand === 'function';
+const isMac = api.platform === 'darwin';
+const mod = isMac ? '⌘' : 'Ctrl+';
+const menus = computed<Menu[]>(() => [
+  { label: 'File', items: [
+    { id: 'newChat', label: 'New chat', keys: `${mod}N` },
+    { id: 'newTeam', label: 'New team…' },
+    { separator: true },
+    { id: 'settings', label: 'Settings', keys: `${mod},` },
+    ...(desktop ? [{ separator: true } as const, { id: 'quit', label: isMac ? 'Quit Yawble' : 'Exit', keys: isMac ? '⌘Q' : undefined }] : []),
+  ] },
+  ...(desktop ? [{ label: 'Edit', items: [
+    { id: 'undo', label: 'Undo', keys: `${mod}Z` }, { id: 'redo', label: 'Redo', keys: isMac ? '⇧⌘Z' : 'Ctrl+Y' },
+    { separator: true } as const,
+    { id: 'cut', label: 'Cut', keys: `${mod}X` }, { id: 'copy', label: 'Copy', keys: `${mod}C` }, { id: 'paste', label: 'Paste', keys: `${mod}V` },
+    { id: 'selectAll', label: 'Select all', keys: `${mod}A` },
+  ] }] : []),
+  { label: 'View', items: [
+    // No Terminal here: a member's terminal is in its pane on the team page, and Settings > Agents opens its Terminal /
+    // Test sessions in the right-hand pane itself (terminalPane.ts showChannelTerminal).
+    // Embedded: the cloud page has the sidebar and the theme, so neither is offered here.
+    ...(embed ? [] : [
+      { id: 'sidebar', label: 'Sidebar', keys: `${mod}B`, checked: !collapsed.value },
+      { separator: true } as const,
+      // The theme (theme.ts): the three modes as a radio, and the title-bar button's flip as a command.
+      { id: 'theme:system', label: 'Theme: Use system setting', radio: true, checked: theme.state.mode === 'system' },
+      { id: 'theme:light', label: 'Theme: Light', radio: true, checked: theme.state.mode === 'light' },
+      { id: 'theme:dark', label: 'Theme: Dark', radio: true, checked: theme.state.mode === 'dark' },
+      { id: 'toggleTheme', label: 'Toggle theme' },
+    ]),
+    { separator: true },
+    { id: 'go:concierge', label: 'Concierge' }, { id: 'go:teams', label: 'Teams' }, { id: 'go:goals', label: 'Goals' }, { id: 'go:deliverables', label: 'Deliverables' }, { id: 'go:backlog', label: 'Backlog' },
+    { id: 'go:board', label: 'Kanban board' }, { id: 'go:scripts', label: 'Scripts' }, { id: 'go:documents', label: 'Documents' }, { id: 'go:monitor', label: 'Monitor' }, { id: 'go:logs', label: 'Logs' },
+    ...(desktop ? [
+      { separator: true } as const,
+      { id: 'zoomIn', label: 'Zoom in', keys: `${mod}=` }, { id: 'zoomOut', label: 'Zoom out', keys: `${mod}-` }, { id: 'zoomReset', label: 'Actual size', keys: `${mod}0` },
+      // Developer tools is not on the menu; Ctrl+Shift+I / ⌥⌘I still opens them (shortcut below), for diagnosing.
+      { separator: true } as const,
+      { id: 'reload', label: 'Reload', keys: `${mod}R` },
+    ] : []),
+  ] },
+  { label: 'Help', items: [
+    { id: 'checkUpdates', label: 'Check for updates' },
+    { id: 'about', label: 'About Yawble' },
+    { id: 'go:settings-agents', label: 'Agents and sign-ins' },
+  ] },
+]);
+
+function command(id: string) {
+  // Embedded: no sidebar to fold or open (Ctrl+B) and no theme of its own (the cloud's yawble.theme sets it).
+  if (embed && (id === 'sidebar' || id === 'toggleTheme' || id.startsWith('theme:'))) return;
+  if (id !== 'sidebar') drawerOpen.value = false;
+  if (id.startsWith('go:')) {
+    const place = id.slice(3);
+    if (place === 'settings-agents') { menu('agents'); return; }
+    go(place as View);
+    return;
+  }
+  switch (id) {
+    case 'newChat': newChat(); break;
+    case 'newTeam': dialog.value = 'newTeam'; break;
+    case 'settings': menu('general'); break;
+    case 'sidebar': if (phone.value) drawerOpen.value = !drawerOpen.value; else collapsed.value = !collapsed.value; break;
+    case 'about': menu('system'); break;
+    case 'checkUpdates': void updateBanner.value?.checkNow(); break;
+    case 'theme:system': theme.setMode('system'); break;
+    case 'theme:light': theme.setMode('light'); break;
+    case 'theme:dark': theme.setMode('dark'); break;
+    case 'toggleTheme': theme.toggle(); break;
+    default: if (api.windowCommand) api.windowCommand(id as Parameters<NonNullable<typeof api.windowCommand>>[0]);
+  }
+}
+
+// A remote view on a phone has no menu bar (no room, and most of it is the desktop window's): what a viewer needs from
+// it (the theme and Help) is at the bottom of the drawer instead. New chat, New team, Logs and the places are in
+// the drawer already, and Settings is the gear in the top bar.
+const menuInDrawer = computed(() => phone.value && !!api.remote);
+const DRAWER_COMMANDS = ['theme:system', 'theme:light', 'theme:dark', 'checkUpdates', 'about', 'go:settings-agents'];
+const drawerMenu = computed<MenuBarItem[]>(() => (menuInDrawer.value
+  ? menus.value.flatMap((m) => m.items).filter((i): i is MenuBarItem => !i.separator && DRAWER_COMMANDS.includes(i.id))
+  : []));
+
+/** The window's own shortcuts (the menu's); typing in a field keeps its own Ctrl+Z/C/V/A. */
+function shortcut(e: KeyboardEvent) {
+  const m = isMac ? e.metaKey : e.ctrlKey;
+  if (!m || e.altKey) return;
+  const k = e.key.toLowerCase();
+  const map: Record<string, string> = { b: 'sidebar', n: 'newChat', ',': 'settings', '=': 'zoomIn', '+': 'zoomIn', '-': 'zoomOut', '0': 'zoomReset', r: 'reload' };
+  let id = e.shiftKey ? (k === 'i' ? 'devtools' : null) : map[k] ?? null;
+  if (id && !desktop && ['zoomIn', 'zoomOut', 'zoomReset', 'reload', 'devtools'].includes(id)) id = null; // the browser's own
+  if (!id) return;
+  e.preventDefault();
+  command(id);
+}
+window.addEventListener('keydown', shortcut);
 
 // ---- Embedded in the cloud page. The bridge publishes what the sidebar would draw (yawble.ready, then yawble.nav
 // on load and on every change) and follows the parent's yawble.navigate through the sidebar's own handlers below, and its
@@ -453,9 +619,15 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       <HostChecksBanner :api="api" />
       <GitBanner :api="api" />
       <UpdateBanner ref="updateBanner" :api="api" />
+      <CompanionAsks :api="api" :poll-ms="pollMs" />
       <!-- A browser asking to enrol its key for signed Cloud Link calls: approved in the window only. -->
       <DeviceApprovalDialog v-if="!api.remote" :api="api" />
-      <NeedsYouBanners :api="api" :poll-ms="pollMs" :on-board="view === 'board'" />
+      <!-- Hosts agents were refused, waiting for the person (in a remote view too); the Board shows them in its Needs You lane instead. -->
+      <NetworkAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" />
+      <!-- Developer tools agents asked for (request_tool): Install in the window only, Not now anywhere; on the Board, its Needs You lane. -->
+      <ToolAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" />
+      <!-- Folders outside a clone agents asked for: Approve / Deny, in a remote view too; on the Board, its Needs You lane. -->
+      <FolderAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" />
       <!-- A team's release computer that is not set up (its setup check, or the release watcher stopped on it): Check again, in every view. -->
       <ReleaseChecklists :api="api" :poll-ms="pollMs" />
       </div>

@@ -29,28 +29,19 @@ public class MultiCardHandbackVerifyTests
         public readonly TempDb Db = db;
         public readonly BoardStore Store = store;
         public readonly long Id = id;
-        /// <summary>Each deliverable's messages, as the bus keeps them; the projector reads a tester's hand-back over them.</summary>
-        public readonly Dictionary<long, List<Message>> Threads = new() { [id] = [] };
-        public List<Message> Thread => Threads[Id];
+        public readonly List<Message> Thread = [];
 
         public void Apply(Message m)
         {
-            if (!Threads.TryGetValue(m.CorrelationId, out var thread)) Threads[m.CorrelationId] = thread = [];
-            thread.Add(m);
+            Thread.Add(m);
             p.Apply(m);
         }
 
-        public IReadOnlySet<long> CardsOf(long deliverable) =>
-            TesterVerdicts.CardsOf(Store.CardsOfDeliverable(deliverable).Select(c => c.Id), Threads.GetValueOrDefault(deliverable) ?? []);
-
-        public IReadOnlySet<long> Cards => CardsOf(Id);
+        public IReadOnlySet<long> Cards => TesterVerdicts.CardsOf(Store.CardsOfDeliverable(Id).Select(c => c.Id), Thread);
 
         public long[] CompletionFails() => TesterVerdicts.Outstanding(Thread, Team, Testers, Cards).Select(f => f.Card).ToArray();
 
         public IReadOnlyList<OutstandingFail> Outstanding() => TesterVerdicts.Outstanding(Thread, Team, Testers, Cards);
-
-        public IReadOnlyList<RecordedVerdict> Recorded(long deliverable) =>
-            TesterVerdicts.Recorded(Threads.GetValueOrDefault(deliverable) ?? [], Team, Testers, CardsOf(deliverable));
 
         public List<string> DigestVerdicts()
         {
@@ -72,10 +63,7 @@ public class MultiCardHandbackVerifyTests
     {
         var db = new TempDb();
         var store = new BoardStore(db.ConnectionString, new ManualClock(At("09:00")));
-        var p = new BoardProjector(store) { TestersOf = t => t == Team ? Testers : new HashSet<string>() };
-        var d = new Deliverable(db, store, p, id);
-        p.ThreadOf = w => d.Threads.TryGetValue(w, out var t) ? t : null;
-        return d;
+        return new Deliverable(db, store, new BoardProjector(store) { TestersOf = t => t == Team ? Testers : new HashSet<string>() }, id);
     }
 
     private long Plan(Deliverable d, string title)
@@ -265,11 +253,10 @@ public class MultiCardHandbackVerifyTests
 
     // ---------------------------------------------------------------- the told card: board vs completion check
 
-    private static int HandbackMarkers(Deliverable d, long card) => d.Store.Timeline(card).Count(l => l.Marker == TimeMarkers.Handback);
-
     /// <summary>
-    /// The tester is told the newer card first and the older card second. The hand-back goes on the card told last (the
-    /// older one), as the completion check reads it: its "handed back" line, its time marker, and no note on the newer card.
+    /// The tester is told the newer card first and the older card second. The board's run card is the member's newest card in
+    /// the deliverable (BoardStore.CardOf) while the completion check's told card is the latest tell; this checks where a
+    /// plain verdict and a named one land on each side.
     /// </summary>
     [Fact]
     public void ToldTwoCardsInReverseIdOrder_TheBoardAndTheCompletionCheckPutTheVerdictOnTheSameCard()
@@ -289,109 +276,24 @@ public class MultiCardHandbackVerifyTests
 
         // The completion check: the FAIL is on the card told last (the older one).
         Assert.Equal([older], d.CompletionFails());
-        Assert.Equal(older, d.Outstanding().Single().ToldCard);
-        // The board: the hand-back is on that same card, which counts as tested; the newer card keeps its PASS only.
-        var olderTrail = d.Trail(older);
-        var handed = Assert.Single(olderTrail, t => t.Kind == "handed back");
-        Assert.Equal(("TesterKofi", "FAIL\n\nthe list is empty"), (handed.Source, handed.Text));
-        Assert.DoesNotContain(olderTrail, t => t.Kind == TesterRule.VerdictKind || TesterRule.IsNoVerdictNote(t));
+        // The board: the FAIL is a verdict line on that same card, which counts as tested; the newer card keeps its PASS.
+        Assert.Single(d.Trail(older), t => t.Kind == TesterRule.VerdictKind && t.Text.StartsWith("FAIL from TesterKofi", StringComparison.Ordinal));
         Assert.Null(d.Untested(older));
         Assert.Null(d.Untested(newer));
-        Assert.Equal(Lanes.Done, d.Card(older).Lane);
-        var newerTrail = d.Trail(newer);
-        Assert.Single(newerTrail, t => t.Kind == "handed back");
-        Assert.DoesNotContain(newerTrail, t => t.Kind == TesterRule.VerdictKind || TesterRule.IsNoVerdictNote(t));
-        Assert.Equal((1, 1), (HandbackMarkers(d, newer), HandbackMarkers(d, older)));
         Assert.Equal([$"- card {newer}: PASS, from TesterKofi's hand-back: «PASS»", $"- card {older}: FAIL, from TesterKofi's hand-back: «FAIL»"],
             d.DigestVerdicts());
+        // Where the board writes the hand-back itself: on the newest card (BoardStore.CardOf), with the no-verdict note.
+        var newerTrail = d.Trail(newer);
+        Assert.Equal(2, newerTrail.Count(t => t.Kind == "handed back"));
+        Assert.DoesNotContain(d.Trail(older), t => t.Kind == "handed back");
+        Assert.Contains(newerTrail, t => TesterRule.IsNoVerdictNote(t) && t.Text.EndsWith($"to card {older}.", StringComparison.Ordinal));
 
-        // A named PASS for the older card later: both sides clear it, and it lands on the older card again.
+        // A named PASS for the older card later: both sides clear it.
         d.Apply(Tell("TesterKofi", "verify the list again", d.Id, At("11:30"), older));
         d.Apply(Handback($"PASS: card {older} the list fills", d.Id, At("12:00")));
         Assert.Empty(d.CompletionFails());
-        Assert.Equal($"PASS: card {older} the list fills", d.Trail(older).Last(t => t.Kind == "handed back").Text);
-        Assert.Single(d.Trail(newer), t => t.Kind == "handed back");
-        Assert.Equal((1, 2), (HandbackMarkers(d, newer), HandbackMarkers(d, older)));
+        Assert.StartsWith("PASS from TesterKofi", d.Trail(older).Last(t => t.Kind == TesterRule.VerdictKind).Text);
         AssertLiveEqualsRebuilt(d, older, newer);
-    }
-
-    /// <summary>
-    /// A card told to the tester in one deliverable is claimed by another deliverable before the tester hands back in the
-    /// first. The completion check of the first deliverable reads the hand-back on that card (told in its thread); the
-    /// board puts it there too, with its marker, and the second deliverable records nothing from it.
-    /// </summary>
-    [Fact]
-    public void ACardReClaimedByAnotherDeliverable_BeforeTheTestersHandBack_TheBoardAndTheCompletionCheckBothRecordIt()
-    {
-        using var d = Open(85);
-        const long later = 86;
-        var verify = Plan(d, "Verify the export");
-        var other = Plan(d, "Verify the import");
-        d.Apply(Tell("TesterKofi", "verify the export", d.Id, At("10:00"), verify));
-        d.Apply(Tell("DeveloperAda", "fix the export", later, At("10:30"), verify));
-        Assert.Equal(later, d.Card(verify).Deliverable);
-        Assert.DoesNotContain(verify, d.Store.CardsOfDeliverable(d.Id).Select(c => c.Id));
-
-        d.Apply(Handback("FAIL\n\nthe export is empty", d.Id, At("11:00")));
-        d.Apply(RunEnded(d.Id, At("11:01")));
-
-        var recorded = Assert.Single(d.Recorded(d.Id));
-        Assert.Equal((verify, TesterVerdicts.Fail, verify), (recorded.Card, recorded.Verdict, recorded.ToldCard));
-        Assert.Equal([verify], d.CompletionFails());
-        Assert.Empty(d.Recorded(later));
-        var handed = Assert.Single(d.Trail(verify), t => t.Kind == "handed back");
-        Assert.Equal(("TesterKofi", "FAIL\n\nthe export is empty"), (handed.Source, handed.Text));
-        Assert.DoesNotContain(d.Trail(verify), TesterRule.IsNoVerdictNote);
-        Assert.Null(d.Untested(verify));
-        Assert.Equal(1, HandbackMarkers(d, verify));
-        Assert.DoesNotContain(d.Store.LooseTimeline(d.Id), l => l.Marker == TimeMarkers.Handback);
-        Assert.DoesNotContain(d.Trail(other), t => t.Kind is "handed back" or TesterRule.VerdictKind);
-
-        // A later named PASS for it in the first deliverable, the card still claimed by the second: it is one of the first
-        // deliverable's cards on both sides (told in its thread), so the PASS clears the FAIL there and lands on the card.
-        d.Apply(Handback($"- PASS: card {verify} the export has rows", d.Id, At("12:30")));
-        Assert.Equal(later, d.Card(verify).Deliverable);
-        Assert.Contains(verify, d.Cards);
-        Assert.Empty(d.CompletionFails());
-        Assert.Equal(TesterVerdicts.Pass, d.Recorded(d.Id).Last().Verdict);
-        Assert.Equal(2, d.Trail(verify).Count(t => t.Kind == "handed back"));
-        Assert.DoesNotContain(d.Trail(verify), TesterRule.IsNoVerdictNote);
-        Assert.Null(d.Untested(verify));
-        AssertLiveEqualsRebuilt(d, verify);
-    }
-
-    /// <summary>
-    /// A hand-back whose only verdict line names a card outside the deliverable ("- FAIL: card 99999"): the completion check
-    /// records nothing, and the board notes that the run's card got no verdict, so it does not count as tested.
-    /// </summary>
-    [Fact]
-    public void AVerdictLineNamingOnlyACardOutsideTheDeliverable_IsNoTestOfTheRunsCard_OnTheBoardOrInTheCompletionCheck()
-    {
-        using var d = Open(87);
-        var dev = Plan(d, "Fix it");
-        var verify = Plan(d, "Verify it");
-        d.Apply(Tell("DeveloperAda", "fix it", d.Id, At("10:00"), dev));
-        d.Apply(Tell("TesterKofi", "verify it", d.Id, At("10:30"), verify));
-        var devTrail = d.Trail(dev).Count;
-        d.Apply(Handback("Checked.\n- FAIL: card 99999 the list is empty", d.Id, At("11:00")));
-        d.Apply(RunEnded(d.Id, At("11:01")));
-
-        Assert.Empty(d.Recorded(d.Id));
-        Assert.Empty(d.CompletionFails());
-        Assert.Empty(d.DigestVerdicts());
-        var trail = d.Trail(verify);
-        var handed = trail.ToList().FindIndex(t => t.Kind == "handed back");
-        Assert.Equal($"{TesterRule.NoVerdictPrefix}TesterKofi's hand-back: its verdict names only card 99999, not a card of this deliverable.", trail[handed + 1].Text);
-        Assert.True(TesterRule.IsNoVerdictNote(trail[handed + 1]));
-        Assert.Equal("TesterKofi", d.Untested(verify));
-        Assert.NotEqual(Lanes.Done, d.Card(verify).Lane);
-        Assert.Equal(devTrail, d.Trail(dev).Count);
-
-        // A later hand-back with a verdict for the run's card tests it, on both sides.
-        d.Apply(Tell("TesterKofi", "verify it again", d.Id, At("11:30"), verify));
-        d.Apply(Handback("PASS\n\nthe list fills", d.Id, At("12:00")));
-        Assert.Equal((verify, TesterVerdicts.Pass), (d.Recorded(d.Id).Single().Card, d.Recorded(d.Id).Single().Verdict));
-        Assert.Null(d.Untested(verify));
     }
 
     // ---------------------------------------------------------------- the engine: a later PASS lets the declaration through

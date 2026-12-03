@@ -226,7 +226,7 @@ describe('the first content row is near the top on a phone', () => {
 
     it(`Backlog at ${at}: only the compact header row is above the first item`, async () => {
       const w = await backlog(frame.width);
-      const st = new Styles('board/BacklogView.vue', 'board/BacklogList.vue');
+      const st = new Styles('board/BacklogView.vue');
       const { top, above } = topOf(w.get('[data-test=backlog-row]').element, w.get('[data-test=backlog-view]').element, st);
       expect(above).toEqual(['backlog-phone-head']);
       expect(top, `first item at ${top}`).toBeLessThanOrEqual(frame === Portrait ? PortraitTarget : frame.height - Row);
@@ -294,7 +294,7 @@ describe('the first content row is near the top on a phone', () => {
 
 describe('one scroller per page on a phone', () => {
   const pages: Record<string, { files: string[]; root: string[] }> = {
-    Backlog: { files: ['board/BacklogView.vue', 'board/BacklogList.vue', 'board/BacklogItemDetail.vue'], root: ['.backlog-place'] },
+    Backlog: { files: ['board/BacklogView.vue'], root: ['.backlog-place'] },
     Team: { files: ['components/TeamView.vue', 'components/TeamSyncBanner.vue', 'components/MemberPane.vue', 'components/MemberActivity.vue'], root: [] },
     Documents: { files: ['components/DocumentsView.vue', 'components/DocumentsBrowser.vue'], root: ['.docs-place'] },
   };
@@ -355,7 +355,7 @@ describe('no sideways overflow on a phone', () => {
 
   it('Backlog: the selection bar wraps its buttons within 375 px; each checkbox and button is a 44 px target', async () => {
     const w = await backlog(Portrait.width);
-    const st = new Styles('board/BacklogView.vue', 'board/BacklogList.vue', 'board/BacklogBulkBar.vue');
+    const st = new Styles('board/BacklogView.vue', 'board/BacklogBulkBar.vue');
     const pk = w.get('[data-test=backlog-row] td.pk').element;
     expect(st.value(pk, 'width')).toBe('44px');
     expect(st.value(pk, 'height')).toBe('44px');

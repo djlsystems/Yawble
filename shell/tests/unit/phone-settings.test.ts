@@ -286,7 +286,7 @@ describe('the 16 px / 44 px phone rule beats the scoped field sizes of other scr
   const cases: [string, string, 'input' | 'select' | 'textarea', string, string?][] = [
     ['BacklogView.vue', 'head', 'select', '13px'], // the team filter
     ['BacklogView.vue', 'head', 'input', '13px', 'search'], // the search
-    ['BacklogDispatch.vue', 'dispatch', 'input', '13px'],
+    ['BacklogView.vue', 'dispatch', 'input', '13px'],
     ['BacklogView.vue', 'phone-sort', 'select', '13px'], // Sort by
     ['BacklogView.vue', 'itemform', 'textarea', '12.5px'],
     ['TeamView.vue', 'remember', 'input', '13px'],
