@@ -1811,6 +1811,11 @@ export interface PolicyGlobalInput {
   app?: { maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null } | null;
 }
 
+// ---- skills ----
+
+/** skills.save: adds or replaces a custom skill by name in its scope (teamId null or absent: every team). roles: manager, member or any. */
+export type SkillSaveParams = { name: string; description: string; body: string; roles?: string[]; teamId?: number | null };
+
 // ---- scripts ----
 
 /** A run's status. */
