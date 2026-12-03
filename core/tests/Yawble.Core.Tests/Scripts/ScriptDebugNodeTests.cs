@@ -52,6 +52,7 @@ public sealed class ScriptDebugNodeTests : IDisposable
     private readonly TempDb _db = new();
     private readonly ScriptStore _store;
     private readonly ScriptUse _script;
+    private readonly long _team;
     private readonly string _folder = Directory.CreateTempSubdirectory("yawble-debug-node-").FullName;
     private readonly List<Process> _started = [];
 
@@ -59,8 +60,8 @@ public sealed class ScriptDebugNodeTests : IDisposable
     {
         _store = new ScriptStore(_db.ConnectionString);
         Yawble.Core.Tests.Scripts.ScriptTestKit.OffsetUseIds(_db);
-        var team = ScriptTestKit.Team(_db, "ops");
-        _script = ScriptTestKit.Enabled(_store, team, "sorter", "Sorter", "", ScriptTestKit.Member(_db, team, "Sorter"));
+        _team = ScriptTestKit.Team(_db, "ops");
+        _script = ScriptTestKit.Enabled(_store, _team, "sorter", "Sorter", "", ScriptTestKit.Member(_db, _team, "Sorter"));
     }
 
     public void Dispose()
@@ -153,6 +154,9 @@ public sealed class ScriptDebugNodeTests : IDisposable
             }
         }
 
+        /// <summary>How many changes of the run (a pause, going on) have come in and not been waited for.</summary>
+        public int Unseen { get { lock (_changes) return _changes.Count; } }
+
         /// <summary>Gives a move and waits for the pause it leads to.</summary>
         public async Task<ScriptPause> MoveAsync(string move)
         {
@@ -174,17 +178,22 @@ public sealed class ScriptDebugNodeTests : IDisposable
         }
     }
 
-    private Run Start(string node, string main, string? mainText = null, bool debugEnv = true, params ScriptBreakpoint[] breakpoints)
-    {
-        File.WriteAllText(Path.Combine(_folder, "main.js"), (mainText ?? Main).ReplaceLineEndings("\n"));
-        Directory.CreateDirectory(Path.Combine(_folder, "lib"));
-        File.WriteAllText(Path.Combine(_folder, "lib", "math.js"), Math.ReplaceLineEndings("\n"));
-        ScriptLaunch.WriteModule(Path.Combine(_folder, "node_modules", "yawble"));
+    private Run Start(string node, string main, string? mainText = null, bool debugEnv = true, params ScriptBreakpoint[] breakpoints) =>
+        StartIn(_folder, _script, node, main, mainText, debugEnv, breakpoints);
 
-        var runId = _store.StartRun(_script.Id, "person", null, null, test: false, working: true, debug: true);
+    /// <summary>One Debug run of <paramref name="script"/> in its own run folder.</summary>
+    private Run StartIn(string folder, ScriptUse script, string node, string main, string? mainText, bool debugEnv, params ScriptBreakpoint[] breakpoints)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "main.js"), (mainText ?? Main).ReplaceLineEndings("\n"));
+        Directory.CreateDirectory(Path.Combine(folder, "lib"));
+        File.WriteAllText(Path.Combine(folder, "lib", "math.js"), Math.ReplaceLineEndings("\n"));
+        ScriptLaunch.WriteModule(Path.Combine(folder, "node_modules", "yawble"));
+
+        var runId = _store.StartRun(script.Id, "person", null, null, test: false, working: true, debug: true);
         var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        var session = new ScriptDebugSession(runId, _script.Id, breakpoints, new FakeWaits(), TimeProvider.System, () => { });
-        var bus = new ScriptBus(new ScriptRunContext(runId, _script, new JsonObject { ["kind"] = "person" }, [], Test: false), _store, calls: null, new FakeWaits(), stop.Token, session)
+        var session = new ScriptDebugSession(runId, script.Id, breakpoints, new FakeWaits(), TimeProvider.System, () => { });
+        var bus = new ScriptBus(new ScriptRunContext(runId, script, new JsonObject { ["kind"] = "person" }, [], Test: false), _store, calls: null, new FakeWaits(), stop.Token, session)
             { PollWait = TimeSpan.FromSeconds(2) };
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -192,14 +201,14 @@ public sealed class ScriptDebugNodeTests : IDisposable
 
         var info = new ProcessStartInfo(node)
         {
-            WorkingDirectory = _folder, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
+            WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
         };
-        info.ArgumentList.Add(Path.Combine(_folder, "node_modules", "yawble", ScriptLaunch.DebugEntry));
+        info.ArgumentList.Add(Path.Combine(folder, "node_modules", "yawble", ScriptLaunch.DebugEntry));
         foreach (var name in new[] { "NODE_OPTIONS", "HTTPS_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy" }) info.Environment.Remove(name);
         info.Environment["HTTP_PROXY"] = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
         info.Environment["YAWBLE_RUN_TOKEN"] = Token;
         info.Environment["YAWBLE_SCRIPT"] = "1";
-        info.Environment["YAWBLE_SCRIPT_DATA"] = _folder;
+        info.Environment["YAWBLE_SCRIPT_DATA"] = folder;
         if (debugEnv) (info.Environment["YAWBLE_SCRIPT_DEBUG"], info.Environment["YAWBLE_SCRIPT_MAIN"]) = ("1", main);
         else { info.Environment.Remove("YAWBLE_SCRIPT_DEBUG"); info.Environment.Remove("YAWBLE_SCRIPT_MAIN"); }
 
@@ -344,6 +353,65 @@ public sealed class ScriptDebugNodeTests : IDisposable
         Assert.Contains("main.js:14", run.Output);
         Assert.Contains("result 41\n", run.Output);
         Assert.DoesNotContain("debugger", run.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task TwoDebugRunsAtOnce_EachStopsAtItsOwnBreakpoint_SteppingOneLeavesTheOtherWhereItIs_AndBothRunToTheirEnd()
+    {
+        var node = Node();
+        var other = ScriptTestKit.Enabled(_store, _team, "counter", "Counter", "", ScriptTestKit.Member(_db, _team, "Counter"));
+        const string first = """
+            let a = 1;
+            a = a + 1;
+            a = a + 1;
+            console.log('a is', a);
+            """;
+        const string second = """
+            let b = 10;
+            b = b * 2;
+            b = b * 2;
+            console.log('b is', b);
+            """;
+        using var one = StartIn(Path.Combine(_folder, "one"), _script, node, "main.js", first, true, new ScriptBreakpoint("main.js", 2));
+        using var two = StartIn(Path.Combine(_folder, "two"), other, node, "main.js", second, true, new ScriptBreakpoint("main.js", 3));
+
+        // Each stops at its own breakpoint, with its own values.
+        var pausedOne = await one.NextPauseAsync();
+        var pausedTwo = await two.NextPauseAsync();
+        Assert.Equal(("breakpoint", "main.js", 2), (pausedOne.Reason, pausedOne.File, pausedOne.Line));
+        Assert.Equal(("breakpoint", "main.js", 3), (pausedTwo.Reason, pausedTwo.File, pausedTwo.Line));
+        Assert.Equal("1", (await one.Session.EvaluateAsync(0, "a", Ct))["value"]!["text"]!.GetValue<string>());
+        Assert.Equal("20", (await two.Session.EvaluateAsync(0, "b", Ct))["value"]!["text"]!.GetValue<string>());
+
+        // Stepping the first twice leaves the second where it is: still paused at its line, its value unchanged.
+        pausedOne = await one.MoveAsync("stepOver");
+        Assert.Equal(("step", 3), (pausedOne.Reason, pausedOne.Line));
+        pausedOne = await one.MoveAsync("stepOver");
+        Assert.Equal(("step", 4), (pausedOne.Reason, pausedOne.Line));
+        Assert.Equal("3", (await one.Session.EvaluateAsync(0, "a", Ct))["value"]!["text"]!.GetValue<string>());
+        Assert.Equal(0, two.Unseen);
+        Assert.Equal(("breakpoint", 3), (two.Session.Paused!.Reason, two.Session.Paused.Line));
+        Assert.Equal("20", (await two.Session.EvaluateAsync(0, "b", Ct))["value"]!["text"]!.GetValue<string>());
+        Assert.False(two.Process.HasExited);
+
+        // Stepping the second leaves the first where it is.
+        pausedTwo = await two.MoveAsync("stepOver");
+        Assert.Equal(("step", 4), (pausedTwo.Reason, pausedTwo.Line));
+        Assert.Equal("40", (await two.Session.EvaluateAsync(0, "b", Ct))["value"]!["text"]!.GetValue<string>());
+        Assert.Equal(0, one.Unseen);
+        Assert.Equal(("step", 4), (one.Session.Paused!.Reason, one.Session.Paused.Line));
+        Assert.Equal("3", (await one.Session.EvaluateAsync(0, "a", Ct))["value"]!["text"]!.GetValue<string>());
+        Assert.Equal("", one.Output);
+        Assert.Equal("", two.Output);
+
+        // Both run to their end, each with its own output.
+        await two.Session.CommandAsync("resume", null, Ct);
+        Assert.Equal(0, await two.ExitAsync());
+        Assert.False(one.Process.HasExited);
+        await one.Session.CommandAsync("resume", null, Ct);
+        Assert.Equal(0, await one.ExitAsync());
+        Assert.Equal("a is 3\n", one.Output);
+        Assert.Equal("b is 40\n", two.Output);
     }
 
     [Fact]

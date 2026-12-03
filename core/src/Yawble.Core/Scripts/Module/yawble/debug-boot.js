@@ -43,6 +43,29 @@ process.on('exit', () => {
   Atomics.wait(ending, 0, 1, 500);
 });
 
+// An error the script's main flow does not catch ends here, in this file's import of the main file. Node.js awaits
+// this file under a handler of its own, so whether the inspector ever sees such an error as uncaught depends on the
+// version (Node.js 26 fails the run from that handler without throwing it again in JavaScript, so it never does). So
+// it is rejected once more here, on every version, with
+// nothing to catch it, from a Node.js callback (a pause whose frames are all this module's is never sent): the
+// inspector says it is uncaught, and the helper pauses on it, showing it as it was at the throw. A handler is added
+// once that is done, so the rejection is not a failure of its own, and the error goes on to Node.js, which fails the
+// run with it as it always does.
+function showUncaught(error) {
+  return new Promise((resolve) => process.nextTick(() => {
+    const shown = Promise.reject(error);
+    queueMicrotask(() => {
+      shown.catch(() => {});
+      resolve();
+    });
+  }));
+}
+
 const entry = path.join(root, process.env.YAWBLE_SCRIPT_MAIN);
 process.argv[1] = entry;
-await import(pathToFileURL(entry).href);
+try {
+  await import(pathToFileURL(entry).href);
+} catch (error) {
+  await showUncaught(error);
+  throw error;
+}
