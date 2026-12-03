@@ -444,10 +444,10 @@ export const CORE_METHODS = {
   'triggers.runNow': m<{ id: number }, TriggerFire>(),
   'triggers.save': m<TriggerSaveParams, Trigger>(),
 
-  'updates.check': m<Loose, UpdateStatus>(),
-  'updates.download': m<Loose, UpdateStatus>(),
-  'updates.setAuto': m<Loose, UpdateStatus>(),
-  'updates.status': m<Loose, UpdateStatus>(),
+  'updates.check': m<None, UpdateStatus>(),
+  'updates.download': m<None, UpdateStatus>(),
+  'updates.setAuto': m<{ on: boolean }, UpdateStatus>(),
+  'updates.status': m<None, UpdateStatus>(),
 } as const;
 
 /** The name of a core method a window may call. */
