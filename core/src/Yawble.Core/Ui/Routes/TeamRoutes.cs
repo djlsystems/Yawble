@@ -80,11 +80,21 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             ?? throw new RpcException("no_such_team", $"there is no team {name}");
     }
 
-    /// <summary>Hire list rows [{role, agent, model|null}] (null when the field is absent).</summary>
+    /// <summary>
+    /// Hire list rows [{role, agent, model|null, count?, ratioOf?, ratioEvery?}] (null when the field is absent). count and
+    /// ratioEvery are whole numbers or null (anything else is bad_params); their ranges and the rest are the bus's
+    /// (bad_hire_list).
+    /// </summary>
     private static List<HireListRow>? HireRows(JsonNode? rows) =>
         rows is JsonArray a
-            ? a.Select(r => new RpcArgs(r)).Select(r => new HireListRow(r.OptStr("role") ?? "", r.OptStr("agent") ?? "", r.OptStr("model"))).ToList()
+            ? a.Select(r => new RpcArgs(r)).Select(r => new HireListRow(r.OptStr("role") ?? "", r.OptStr("agent") ?? "", r.OptStr("model"),
+                HireNumber(r, "count"), r.OptStr("ratioOf"), HireNumber(r, "ratioEvery"))).ToList()
             : null;
+
+    private static int? HireNumber(RpcArgs r, string key) =>
+        r.Object?[key] is null ? null
+        : r.OptLong(key) is { } l ? (int)Math.Clamp(l, int.MinValue, int.MaxValue) // out of range: refused by the bus with the range
+        : throw new RpcException("bad_params", $"a hire list row's {key} must be a whole number");
 
     /// <summary>
     /// teams.create {name, managerName?, managerCli?, members?: [{name, cli, model?, role?}], hireList?: [{role, agent, model}],
