@@ -16,7 +16,8 @@ interface Pending {
  */
 export interface CallSigner {
   active(method: string): boolean;
-  sign(method: string, params: Record<string, unknown>): Promise<CallSig>;
+  /** The call's `sig`, or null: this call goes out unsigned (the signer timed out or refused). */
+  sign(method: string, params: Record<string, unknown>): Promise<CallSig | null>;
   refused(code: string, message: string, method: string): void;
 }
 
@@ -119,12 +120,15 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl(), nextUrl?
     });
   // Signing is asynchronous: each signed call waits for the one before it, so calls leave in the order they were made.
   let signing: Promise<unknown> = Promise.resolve();
+  const unsigned = <T>(method: string, params?: Record<string, unknown>): Promise<T> =>
+    post<T>(method, { params: params ? JSON.parse(JSON.stringify(params)) : null });
   const send = <T>(method: string, params?: Record<string, unknown>): Promise<T> => {
-    if (!signer?.active(method)) return post<T>(method, { params: params ? JSON.parse(JSON.stringify(params)) : null });
+    if (!signer?.active(method)) return unsigned<T>(method, params);
     const signed = signing.then(() => signer.sign(method, params ?? {}));
     signing = signed.catch(() => undefined);
     return signed.then(
-      (sig) => post<T>(method, { sig }),
+      // No sig (the site's page timed out or refused): this call goes out unsigned; the computer decides by its mode.
+      (sig) => (sig ? post<T>(method, { sig }) : unsigned<T>(method, params)),
       (e: unknown) => { throw new Error(`This call could not be signed: ${e instanceof Error ? e.message : String(e)}`); });
   };
   const chunked = createChunkedCall(send);

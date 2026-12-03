@@ -156,12 +156,37 @@ export async function signCall(key: DeviceKey, instanceId: string, method: strin
   return { v: 1, kid: key.kid, nonce, ts, p, s: base64url(s) };
 }
 
+// ------------------------------------------------------------------------------------------------ signers
+
+/**
+ * What signs this view's calls: the key's publicKey / kid / fingerprint (device.enroll and device.status use them) and
+ * `sign`, which gives a call's `sig`, or null when this call cannot be signed now (it then goes out unsigned). Two
+ * kinds: the local IndexedDB key (localSigner) and, in the cloud site's frame, the site's page (parentSigner.ts).
+ */
+export interface DeviceSigner {
+  publicKey: string;
+  kid: string;
+  fingerprint: string;
+  sign(method: string, params: Record<string, unknown>): Promise<CallSig | null>;
+}
+
+/** The local key as signer, for calls to the computer `instanceId`. */
+export function localSigner(key: DeviceKey, instanceId: string, subtle?: SubtleCrypto): DeviceSigner {
+  return {
+    publicKey: key.publicKey,
+    kid: key.kid,
+    fingerprint: key.fingerprint,
+    sign: (method, params) => signCall(key, instanceId, method, params, { subtle }),
+  };
+}
+
 // ------------------------------------------------------------------------------------------------ the page
 
 /**
  * The computer this view shows, as the cloud serves it: /i/<instance id>/ui/remote.html. The desktop rebuilds the
  * signed text with its own id, so a wrong one here only makes the call fail its check. Null for any other address
- * (the plain remote view next to the desktop): calls there are not signed.
+ * (the plain remote view next to the desktop): calls there are not signed. Used only for the local key: in the cloud
+ * site's frame the site's page signs with its own instance id (parentSigner.ts).
  */
 export function instanceIdFromPath(pathname: string): string | null {
   const m = /^\/i\/([^/]+)\/ui\//.exec(pathname);

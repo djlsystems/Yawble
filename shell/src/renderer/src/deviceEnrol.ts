@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { deviceNameProblem, defaultDeviceName, signCall, type CallSig, type DeviceKey } from './deviceKey';
+import { deviceNameProblem, defaultDeviceName, localSigner, type CallSig, type DeviceKey, type DeviceSigner } from './deviceKey';
 import type { CallSigner } from './remoteApi';
 
 // The remote view's device enrolment and signing (documents/cloud-link-signing-design.md, "Signing a call" and
@@ -7,6 +7,9 @@ import type { CallSigner } from './remoteApi';
 // signing on (every call but device.enroll / device.status goes out with `sig`); anything else leaves calls unsigned
 // and shows the Enrol banner (DeviceEnrolBanner.vue). Enrol sends device.enroll and then asks device.status every 3 s,
 // for at most 10 minutes, until the person approves or denies it in the Yawble window on the computer.
+//
+// The key is a DeviceSigner: the local IndexedDB key, or in the cloud site's frame the site's page (parentSigner.ts);
+// the view enrols and signs the same way with either. A call the signer cannot sign now goes out unsigned.
 //
 // device.enroll and device.status are raw calls on the remote socket (not in shared/methods.ts), always unsigned.
 
@@ -50,8 +53,15 @@ export interface DeviceView {
 type RawCall = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
 export interface DeviceSigningOptions {
-  instanceId: string | null;
-  loadKey: () => Promise<DeviceKey>;
+  /** The local key's computer (instanceIdFromPath); null: the view does not know it (no-instance). */
+  instanceId?: string | null;
+  /** The local key (loadDeviceKey); a rejection means no key storage (no-storage). */
+  loadKey?: () => Promise<DeviceKey>;
+  /**
+   * The signer, when given, instead of instanceId + loadKey (parentSigner.ts chooseSigner); null: no-instance. A
+   * rejection (no IndexedDB, or the site's page gave no key) means unsigned (no-storage).
+   */
+  loadSigner?: (() => Promise<DeviceSigner>) | null;
   computer?: string | null;
   userAgent?: string;
   /** Date.now by default. */
@@ -86,14 +96,20 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     deviceName: defaultDeviceName(opts.userAgent), message: null,
   });
   let raw: RawCall | null = null;
-  let key: DeviceKey | null = null;
-  let keyLoad: Promise<DeviceKey | null> | null = null;
+  let key: DeviceSigner | null = null;
+  let keyLoad: Promise<DeviceSigner | null> | null = null;
   let poll: ReturnType<typeof setTimeout> | null = null;
   // A newer check or enrolment makes an older one's answers stale.
   let round = 0;
 
-  const loadKey = (): Promise<DeviceKey | null> => {
-    keyLoad ??= opts.loadKey().then(
+  const { instanceId: localId, loadKey: localKey } = opts;
+  const source: (() => Promise<DeviceSigner>) | null = opts.loadSigner !== undefined ? opts.loadSigner
+    : localId && localKey ? () => localKey().then((k) => localSigner(k, localId, opts.subtle))
+    : null;
+
+  const loadKey = (): Promise<DeviceSigner | null> => {
+    if (!source) return Promise.resolve(null);
+    keyLoad ??= source().then(
       (k) => { key = k; view.fingerprint = k.fingerprint; return k; },
       () => null);
     return keyLoad;
@@ -139,7 +155,7 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
   const check = async (): Promise<void> => {
     const mine = ++round;
     stopPoll();
-    if (!opts.instanceId) { set('no-instance', false); return; }
+    if (!source) { set('no-instance', false); return; }
     const k = await loadKey();
     if (mine !== round) return;
     if (!k) { set('no-storage', false); return; }
@@ -159,12 +175,13 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
   const enrol = async (name: string): Promise<void> => {
     const problem = deviceNameProblem(name);
     if (problem) { view.message = problem; return; }
+    if (!source) return;
     const mine = ++round;
     stopPoll();
     const k = await loadKey();
     if (mine !== round) return;
     if (!k) { set('no-storage', true); return; }
-    if (!raw || !opts.instanceId) return;
+    if (!raw) return;
     view.deviceName = name.trim();
     set('enrolling', true);
     let answer: unknown;
@@ -180,8 +197,8 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
   };
 
   const signer: CallSigner = {
-    active: (method) => view.phase === 'enrolled' && !!key && !!opts.instanceId && !UNSIGNED_METHODS.has(method),
-    sign: (method, params): Promise<CallSig> => signCall(key!, opts.instanceId!, method, params, { subtle: opts.subtle }),
+    active: (method) => view.phase === 'enrolled' && !!key && !UNSIGNED_METHODS.has(method),
+    sign: (method, params): Promise<CallSig | null> => (key ? key.sign(method, params) : Promise.resolve(null)),
     refused: (code, message) => {
       if (code === 'remote_bad_signature' && /unknown key/i.test(message)) {
         // The computer no longer knows this key (removed): unsigned from now on, then ask where it stands.
