@@ -147,7 +147,7 @@ public static partial class SandboxRequestCompiler
         GlobalPolicy global, PolicyPatch? overridePatch, PolicyPatch? loosen, RunSpec run,
         Func<string, string>? canonicalize = null, long? machineMemoryMb = null)
     {
-        var merged = PolicyMerger.Merge(global, overridePatch, loosen, run.Layout, canonicalize, machineMemoryMb);
+        var merged = PolicyMerger.Merge(global, overridePatch, loosen, run.Layout, canonicalize, machineMemoryMb, deniedLstat: run.DeniedLstat);
         if (merged.Violations.Count > 0) throw new PolicyException(merged.Violations);
         return Compile(merged.Policy, run, canonicalize);
     }

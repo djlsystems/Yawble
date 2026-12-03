@@ -94,10 +94,11 @@ export async function startDebugger({ post, on, rpc, rootUrl, toUrl, sleep = (ms
   // An uncaught error and where it was thrown.
   //
   // Node.js runs every module under a handler of its own that passes the error on, so at the throw the inspector
-  // expects an error of the script's main flow to be caught, and says it is uncaught only later, inside Node.js, when
-  // the script's frames are gone. So the helper pauses on every error, keeps what the throw looked like (the script's
-  // frames and their variables, held so they can still be opened) and lets the script go on at once. An error the
-  // script catches is never shown. One that turns out uncaught is shown as it was at the throw.
+  // expects an error of the script's main flow to be caught, and says it is uncaught only later, when the script's
+  // frames are gone (debug-boot.js rejects it once more, from a Node.js callback, so this happens on every version of
+  // Node.js). So the helper pauses on every error, keeps what the throw looked like (the script's frames and their
+  // variables, held so they can still be opened) and lets the script go on at once. An error the script catches is
+  // never shown. One that turns out uncaught is shown once, as it was at the throw.
   const KEPT = 'yawble-thrown';
   const KEPT_FRAMES = 6, KEPT_NAMES = 200;
   const isName = /^[\p{ID_Start}$_][\p{ID_Continue}$‌‍]*$/u;
