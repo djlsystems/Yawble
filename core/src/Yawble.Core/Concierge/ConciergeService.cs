@@ -413,15 +413,16 @@ public sealed class ConciergeService
             var scope = new ConciergeTurn(id, byPerson, actsRemote, carriesOn);
             var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
             var lessons = new Skills.SkillCatalog(_store.ConnectionString).ConciergeRetrosNow();
-            tools.LessonsSeen = lessons.Version;
             var notes = _store.NotesNow();
             var notesLimit = _store.NotesLimit();
             var lessonsLimit = _store.LessonsLimit();
-            // A turn whose prompt carries the notes whole may write them; one that saw only part must read them first.
-            tools.NotesSeen = ConciergePrompt.NotesWhole(notes.Text, notesLimit) ? notes.Version : null;
-            var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, notes.Text, _store.Messages(id), _clock.GetLocalNow(),
+            var built = ConciergePrompt.BuildTurn(await tools.TeamListAsync(ct), focus, notes.Text, _store.Messages(id), _clock.GetLocalNow(),
                 review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn,
                 waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro, notesLimit: notesLimit, lessonsLimit: lessonsLimit);
+            // A turn whose prompt carries the notes (the lessons) whole may write them; one that saw only part must read them first.
+            tools.NotesSeen = built.NotesWhole ? notes.Version : null;
+            tools.LessonsSeen = built.LessonsWhole ? lessons.Version : null;
+            var prompt = built.Text;
             Publish(TurnJson(turn, "running", null));
             _ = Task.Run(() => RunTurnAsync(turn, prompt, tools, carriesOn));
         }
