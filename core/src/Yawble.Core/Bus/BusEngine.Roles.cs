@@ -1,14 +1,25 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using static Yawble.Core.Bus.HiringRules;
 
 namespace Yawble.Core.Bus;
 
-/// <summary>A row of a team's hire list as Team settings shows it: the role, its job, and the agent and model a hire of it runs with.</summary>
-public sealed record HireListEntry(string Role, string Job, string Agent, string? Model);
+/// <summary>
+/// A row of a team's hire list as Team settings shows it: the role, its job, and the agent and model a hire of it runs
+/// with; its count or ratio (0083, see <see cref="HireListRow"/>) only when set.
+/// </summary>
+public sealed record HireListEntry(string Role, string Job, string Agent, string? Model,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Count = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RatioOf = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RatioEvery = null);
 
-/// <summary>A row of the hiring tool: a role the Manager may hire, its description, agent and model, and whether the agent can run now.</summary>
-public sealed record HiringRow(string Role, string Description, string Agent, string? Model, bool Ready, string Detail);
+/// <summary>
+/// A row of the hiring tool: a role the Manager may hire, its description, agent and model, whether the agent can run
+/// now, and the row's setting ("count: 2", "1 per 3 Developer"; left out when the row has none).
+/// </summary>
+public sealed record HiringRow(string Role, string Description, string Agent, string? Model, bool Ready, string Detail,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Setting = null);
 
 /// <summary>What the hiring tool offers: the team's hire list with each agent's readiness, and every agent's readiness.</summary>
 public sealed record HiringOffer(IReadOnlyList<HiringRow> HireList, IReadOnlyList<AgentChoice> Agents);
@@ -65,7 +76,7 @@ public sealed partial class BusEngine
         {
             if (_store.Team(teamId) is null) throw new BusRefusal("no_such_team", $"there is no team {teamId}");
             return (IReadOnlyList<HireListEntry>)_store.HireList(teamId)
-                .Select(r => new HireListEntry(r.Role, _store.Role(r.Role)?.Job ?? "", r.Agent, r.Model)).ToList();
+                .Select(r => new HireListEntry(r.Role, _store.Role(r.Role)?.Job ?? "", r.Agent, r.Model, r.Count, r.RatioOf, r.RatioEvery)).ToList();
         }, ct);
 
     /// <summary>Replaces the team's hire list (Team settings > Hiring); an empty list opens hiring to any agent again.</summary>
@@ -90,7 +101,7 @@ public sealed partial class BusEngine
         return new HiringOffer(rows.Select(x =>
         {
             var ready = agents.FirstOrDefault(a => string.Equals(a.Cli, x.Row.Agent, StringComparison.OrdinalIgnoreCase));
-            return new HiringRow(x.Row.Role, x.Job, x.Row.Agent, x.Row.Model, ready?.Ready ?? false, ready?.Detail ?? "not an agent on this computer");
+            return new HiringRow(x.Row.Role, x.Job, x.Row.Agent, x.Row.Model, ready?.Ready ?? false, ready?.Detail ?? "not an agent on this computer", x.Row.Setting);
         }).ToList(), agents);
     }
 }

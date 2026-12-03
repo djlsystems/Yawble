@@ -213,12 +213,17 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
     private static string Woken(DateTimeOffset due) =>
         $"ok: you will be woken at {due:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";
 
-    /// <summary>status: the roster, then the computer's run slots (how many members can run at once: the limit on parallel work).</summary>
+    /// <summary>
+    /// status: the roster, then {"bottleneck": the team's bottleneck line or null} (Teams.Bottleneck), then the computer's
+    /// run slots (how many members can run at once: the limit on parallel work).
+    /// </summary>
     private async Task<string> StatusTextAsync(CancellationToken ct)
     {
-        var roster = JsonSerializer.Serialize(await run.StatusAsync(ct), RpcJson);
+        var members = await run.StatusAsync(ct);
+        var roster = JsonSerializer.Serialize(members, RpcJson);
+        var bottleneck = JsonSerializer.Serialize(new { bottleneck = Teams.Bottleneck.Line(members) }, RpcJson);
         var slots = await run.Engine.RunSlotsAsync(ct);
-        return roster + Environment.NewLine + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.";
+        return roster + Environment.NewLine + bottleneck + Environment.NewLine + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.";
     }
 
     /// <summary>
@@ -232,7 +237,10 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             {
                 hireList = offer.HireList,
                 rule = "Hire only these roles: hire with role (and name only to give a first name). The agent, model and job are the row's; " +
-                       "a different cli or job is refused. Hire only rows whose agent is ready.",
+                       "a different cli or job is refused. Hire only rows whose agent is ready." +
+                       (offer.HireList.Any(r => r.Setting is not null)
+                           ? " A row's setting is how many of it the person wants: \"count: N\" is N of that role; \"1 per N <Role>\" is one for every N busy members of that role."
+                           : ""),
             }, RpcJson);
 
     private static string Hired(MemberRow m) =>

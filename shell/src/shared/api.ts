@@ -327,10 +327,15 @@ export interface TeamDefaults {
  *  job becomes the hire's standing instructions; agent and model are the suggestion (model null: the agent's default). */
 export interface RoleRow { name: string; job: string; agent: string; model: string | null }
 
-/** A row of a hire list (who the Manager may hire): a role, its agent and model (null: the agent's default). */
-export interface HireRow { role: string; agent: string; model: string | null }
+/** A row of a hire list (who the Manager may hire): a role, its agent and model (null: the agent's default), and
+ *  optionally how many: count (1-20) of the role, or one per ratioEvery (1-10) busy members of ratioOf (another role on
+ *  the same list). Count and ratio are exclusive; absent: no setting (and an older core sends none). */
+export interface HireRow {
+  role: string; agent: string; model: string | null;
+  count?: number | null; ratioOf?: string | null; ratioEvery?: number | null;
+}
 
-/** teams.hireList: a team's rows (role, agent, model) with the role's job. There is no count or maximum per role. */
+/** teams.hireList: a team's rows (role, agent, model and the setting when it has one) with the role's job. */
 export interface TeamHireRow extends HireRow { job: string }
 
 /** teams.setDefaults: what was saved, and the member-name lines that were not (with why). */
@@ -468,6 +473,8 @@ export interface ItemTime {
   rebuilt: boolean;
   /** Adds up to overallMs exactly. */
   breakdown: { category: TimeCategory; ms: number }[];
+  /** A deliverable: the member its Waiting on a teammate time waited on most, and for how long; absent when nothing waited. */
+  mostWaitedOn?: { member: string; ms: number } | null;
 }
 export type TimelineMarkerKind = 'planned' | 'started' | 'reopen' | 'handback' | 'decision-asked' | 'decision-answered' | 'watchdog-end' | 'expired';
 /** One stretch of one category; end null (or absent) while it is still going. */
@@ -850,6 +857,14 @@ export interface HostTaskInfo {
   /** Whether the person set it up or allowed it on the computer (a cloud viewer runs it otherwise only under "Host terminals and programs"). */
   confirmed?: boolean;
 }
+/**
+ * tasks.alwaysAllow's answer: what an entry's Always allow covers (lines: in the person's words), whether it is on now,
+ * and whether what would run changed since the cover was shown (then nothing was stored). key is confirmed back.
+ */
+export interface AlwaysAllowAnswer {
+  on: boolean; changed?: boolean; key?: string;
+  covers?: { lines: string[]; command: string; commit: string | null; scripts: string[]; files: string[]; secrets: { env: string; connection: string; field: string }[] };
+}
 export interface TaskPreview {
   problem: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; commandLineOnly: boolean;
 }
@@ -997,6 +1012,22 @@ export interface ToolAsk {
   canInstall: boolean; command: string | null; choices: ToolAskChoice[];
   installer?: 'winget' | 'pkexec' | null; passwordPrompt?: string | null; manualCommand?: string | null; homeOnly?: string | null;
   lastResult?: ToolInstallCode | null;
+}
+/**
+ * One line of a release setup check (teams.releaseChecklists): ok (what, and what it said), fail (what, and the message
+ * as written, for the person to act on), or other (a line the check wrote in no known form, kept as it was in text).
+ * action: updateCheckout on the release script's line (teams.releaseUpdateCheckout), else null.
+ */
+export interface ReleaseCheckLine { state: 'ok' | 'fail' | 'other'; what: string; text: string; action: 'updateCheckout' | null }
+/**
+ * A team's release setup checklist for one platform, in Needs you (teams.releaseChecklists). state: ok (closed: every
+ * line ok), failing, waiting (the check task waits for the person's approval), checking, or not-run (the line says why).
+ * source: check (the check task) or watcher (a release watcher run failed for a setup reason). result: the check's RESULT line.
+ */
+export interface ReleaseChecklist {
+  teamId: number; team: string; platform: 'mac' | 'linux'; state: 'ok' | 'failing' | 'waiting' | 'checking' | 'not-run';
+  lines: ReleaseCheckLine[]; source: 'check' | 'watcher'; result: string | null; runId: number | null; exitCode: number | null;
+  askId: number | null; at: string; open: boolean; task: string;
 }
 /**
  * What an install or Check again came to: installed (the program is found, the asks closed), failed (the installer ran,
@@ -1386,7 +1417,7 @@ export interface CredentialStatus {
   grok: { mode: 'login' | 'apiKey'; login: GrokLoginStatus; apiKey: SecretStatus };
 }
 
-export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; memoryMb: number | null; cpuPercent: number | null; maxProcesses: number | null }
+export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; memoryMb: number | null; cpuPercent: number | null; maxProcesses: number | null; diskMb?: number | null }
 export interface GlobalPolicyDoc {
   filesystem: { grantableRoots: string[]; readonly: string[]; readwrite: string[]; denied: string[] };
   network: { allowHosts: string[] };

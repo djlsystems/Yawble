@@ -9,6 +9,7 @@ import BusyLabel from './BusyLabel.vue';
 import AgentModelPicker from './AgentModelPicker.vue';
 import HireListEditor from './HireListEditor.vue';
 import { useAgentModels } from '../agentModels';
+import { hireRowOf } from '../hireRows';
 
 // Team creation: the repositories, the Manager and the members, each with its agent CLI. It starts from the saved
 // defaults (Settings > Teams, teams.defaults): the Manager's name and agent, the rows ticked "On new teams" in the
@@ -94,7 +95,7 @@ onMounted(async () => {
   if (d.manager?.cli) { if (form.managerCli === 'claude') form.managerCli = d.manager.cli as AgentCliId; memberCli.value = d.manager.cli as AgentCliId; }
   const rows = (d.members ?? []).filter((m) => m.name?.trim());
   members.push(...rows.filter((m) => m.onNewTeams).map((m) => ({ name: m.name, cli: m.cli as AgentCliId, model: '', role: '' })));
-  hireList.push(...(d.hireList ?? []).map((h) => ({ role: h.role, agent: h.agent, model: h.model ?? null })));
+  hireList.push(...(d.hireList ?? []).map(hireRowOf));
   for (const c of new Set([form.managerCli, ...members.map((m) => m.cli)])) void loadModels(c);
   offered.value = rows.filter((m) => !m.onNewTeams);
 });
@@ -130,7 +131,7 @@ async function create() {
       ...(noRepo.value ? { noRepo: true } : { repos: repoPayload() }),
       managerCli: form.managerCli, ...(form.managerModel ? { managerModel: form.managerModel } : {}),
       members: members.filter((m) => m.name.trim()).map((m) => ({ name: m.name.trim(), cli: m.cli, ...(m.model ? { model: m.model } : {}), ...(m.role ? { role: m.role } : {}) })),
-      hireList: hireList.map((h) => ({ role: h.role, agent: h.agent, model: h.model ?? null })),
+      hireList: hireList.map(hireRowOf),
     });
     emit('created', r.teamId);
   } catch (e) {

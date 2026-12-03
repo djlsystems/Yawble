@@ -145,6 +145,12 @@ internal sealed class FakeProcess(RunKind kind) : ISandboxProcess
         lock (_lock) _exit ??= new SandboxExit(code, false);
     }
 
+    /// <summary>Ends as the backend reports it, a hard limit included.</summary>
+    public void ExitWith(SandboxExit exit)
+    {
+        lock (_lock) _exit ??= exit;
+    }
+
     public SandboxExit? TryWait()
     {
         lock (_lock) return _exit;

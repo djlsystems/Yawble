@@ -64,7 +64,9 @@ public sealed partial class BusEngine
             var team = rows.FirstOrDefault()?.Team ?? "";
             var manager = rows.FirstOrDefault(m => m.Role == "manager")?.Name ?? "Manager";
             var testers = rows.Where(Yawble.Core.Board.TesterRule.IsTester).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return new DigestInput(correlation, team, state, thread, runs, [], _lease.LeaseUsesOf(correlation), testers, _store.Clock.GetUtcNow(), manager);
+            var now = _store.Clock.GetUtcNow();
+            return new DigestInput(correlation, team, state, thread, runs, [], _lease.LeaseUsesOf(correlation), testers, now, manager,
+                MostWaitedOnOf(correlation, thread, now), DeliverableCards(correlation, thread));
         }, ct);
         if (bus is null) return null;
 
@@ -87,6 +89,24 @@ public sealed partial class BusEngine
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return r; }
         }).ToList();
         return bus with { Asks = asks, Runs = runs };
+    }
+
+    /// <summary>
+    /// Who the deliverable waited on most, from its time split on the board (null without a board, when nothing waited, or
+    /// when the time cannot be read: the digest still answers). Under the gate.
+    /// </summary>
+    private Board.WaitedOn? MostWaitedOnOf(long correlation, IReadOnlyList<Message> thread, DateTimeOffset now)
+    {
+        if (Board is not { } board || thread.Count == 0) return null;
+        try
+        {
+            return board.Timeline.OfDeliverable(correlation, thread, BusFacts.LiveActivity(now, _store, [.. LiveRuns], r => _lease.ActivityOf(r, now)), now)?.Time.MostWaitedOn;
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or FormatException or ArgumentException)
+        {
+            Log($"deliverable {correlation}: the digest could not read its time: {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary>
