@@ -183,6 +183,12 @@ public static class PolicyMerger
             }
         }
 
+        // A denial that a link (resolved by the canonicaliser, valid or dangling) turns into /, the home, the app root or a
+        // grant refuses the run: denying that place would shut the run out of it, dropping the denial would leave the
+        // linked path open. A denial given as that place itself (no link on the way) is not this rule's.
+        violations.AddRange(LinkedDenialProblems(paths, layout, global, overridePatch, loosen, teamFolders,
+            ro.Concat(rw).Concat(implicitGrants).Concat(layout.SignInReadwrite.Select(p => Must(paths, p)))));
+
         // Floor: no grant may touch an implicit denial or contain the app data root.
         foreach (var g in ro.Concat(rw))
         {
@@ -281,6 +287,58 @@ public static class PolicyMerger
         if (a == "all") return b;
         if (b == "all") return a;
         return "none"; // read vs write, or either with none
+    }
+
+    /// <summary>
+    /// Each denial (implicit, global, override) the canonicaliser turns into /, the home, the app root or a grant through a
+    /// link: a violation naming the denial as given and where it points. The given form is the path expanded and tidied
+    /// without the canonicaliser, each ".." kept (<see cref="PolicyPaths.Expand"/>); a denial whose real form is its text
+    /// collapsed met no link and is not this rule's. A denial given as the place itself (the same given form as the root,
+    /// the home, the app root or a grant as written) is left to the usual rules (a denied grant is dropped).
+    /// </summary>
+    private static IEnumerable<string> LinkedDenialProblems(PolicyPaths paths, RunLayout layout, GlobalPolicy global,
+        PolicyPatch overridePatch, PolicyPatch loosen, IReadOnlyList<TeamFolderGrant>? teamFolders, IEnumerable<string> grants)
+    {
+        // Windows is unchanged (as the deny-list walk, DeniedLinks).
+        if (paths.Os == TargetOs.Windows) yield break;
+        var plain = new PolicyPaths(paths.Os, layout.Home);
+        // The given form is the path as written (~ expanded, //, /./, trailing slash tidied) with each ".." kept: only the
+        // disk knows where a ".." after a link goes (card 1002: ~/l/../proj with l -> ~/src/x is ~/src/proj, not ~/proj).
+        string? Given(string p) => plain.Expand(p);
+        // The same collapsed by text: a path whose real form is this one met no link on the way (x/.. with x a real folder).
+        string? Lexical(string p) => plain.Resolve(p);
+        var places = new List<(string Given, string Real, string What)>
+        {
+            ("/", "/", "the root"),
+            (plain.Home, Must(paths, layout.Home), "the home"),
+        };
+        if (Given(layout.AppDataRoot) is { } app) places.Add((app, Must(paths, layout.AppDataRoot), "the app root"));
+        var grantsGiven = global.Filesystem.Readonly.Concat(global.Filesystem.Readwrite)
+            .Concat(overridePatch.Filesystem?.Readonly ?? []).Concat(overridePatch.Filesystem?.Readwrite ?? [])
+            .Concat(loosen.Filesystem?.Readonly ?? []).Concat(loosen.Filesystem?.Readwrite ?? [])
+            .Concat((teamFolders ?? []).Select(f => f.Path))
+            .Concat(layout.ImplicitReadwrite).Concat(layout.ImplicitReadonly).Concat(layout.SignInReadwrite)
+            .Select(Given).OfType<string>().ToList();
+        var realGrants = grants.Distinct(paths.Comparer).ToList();
+        var denials = layout.ImplicitDenied.Concat(global.Filesystem.Denied).Concat(overridePatch.Filesystem?.Denied ?? []);
+        foreach (var d in denials.Distinct(StringComparer.Ordinal))
+        {
+            // No link on the way (the canonicaliser left it as given): not this rule's.
+            if (Given(d) is not { } given || Lexical(d) is not { } lexical || paths.Resolve(d) is not { } real || paths.Same(lexical, real)) continue;
+            var hit = places.FirstOrDefault(p => paths.Same(real, p.Real));
+            if (hit.What is not null)
+            {
+                if (paths.Same(given, hit.Given)) continue;
+            }
+            else if (realGrants.FirstOrDefault(g => paths.Same(real, g)) is { } grant)
+            {
+                if (grantsGiven.Any(g => paths.Same(given, g))) continue;
+                hit = (grant, grant, "a grant");
+            }
+            else continue;
+            yield return $"filesystem: the denied '{given}' is a link to '{real}' ({hit.What}): denying '{real}' would shut the run out of it and " +
+                $"leaving '{given}' out would leave it open, so the run is not started; mend or remove the link, or take '{given}' out of the deny list";
+        }
     }
 
     private static string Must(PolicyPaths paths, string p) =>

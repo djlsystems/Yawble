@@ -2,7 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import OnlyOnComputer from '../../src/renderer/src/components/OnlyOnComputer.vue';
-import { applyCloudAllows, CLOUD_GROUP_LABEL, CLOUD_GROUPS, cloudAllowed, cloudAllows, cloudBlocked, cloudLine, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { applyCloudAllows, CLOUD_GROUP_LABEL, CLOUD_GROUPS, READ_GROUPS, cloudAllowed, cloudAllows, cloudBlocked, cloudLine, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remoteAccess';
 
 // The Cloud Link groups as a remote view sees them: app.overview's cloudAllows, the one "only on the computer" line, and
@@ -13,7 +13,9 @@ afterEach(() => { cloudAllows.value = null; applyRemoteAccess('full'); });
 describe('the Cloud Link groups in a remote view', () => {
   it('names each group as the Cloud Link settings do, and says the line word for word as the core refuses', () => {
     expect(CLOUD_GROUPS.map((g) => CLOUD_GROUP_LABEL[g])).toEqual(['Host terminals and programs', 'Concierge actions', 'Installs and updates',
-      'Credentials, connections and sign-ins', 'Backups and restore', 'Logs clean-up', 'Agent terminals and Debug runs']);
+      'Credentials, connections and sign-ins', 'Backups and restore', 'Logs clean-up', 'Agent terminals and Debug runs', 'Work statistics']);
+    expect(READ_GROUPS).toEqual(['workStats']);
+    expect(onlyOnComputerText('workStats')).toBe("This can only be done on the computer. Turn on 'Work statistics' in Settings › Cloud Link on the computer to allow it here.");
     expect(onlyOnComputerText('backups')).toBe("This can only be done on the computer. Turn on 'Backups and restore' in Settings › Cloud Link on the computer to allow it here.");
   });
 
@@ -41,6 +43,31 @@ describe('the Cloud Link groups in a remote view', () => {
     applyRemoteAccess('read');
     expect(cloudBlocked({ remote: true }, 'installs')).toBeNull();
     expect(cloudLine('installs')).toBe(READ_ONLY_TITLE);
+  });
+
+  it('takes Work statistics as on only for exactly workStats: true', () => {
+    const remote = { remote: true };
+    for (const given of [{ WorkStats: true }, { workStats: 'true' }, { workStats: 1 }, {}]) {
+      applyCloudAllows({ cloudAllows: given });
+      expect(cloudAllowed(remote, 'workStats'), JSON.stringify(given)).toBe(false);
+    }
+    applyCloudAllows({ cloudAllows: { workStats: true } });
+    expect(cloudAllowed(remote, 'workStats')).toBe(true);
+  });
+
+  it('a Visitor whose overview shows Work statistics on may read it; off, the Visitor gets the line, not the read-only sentence', () => {
+    applyRemoteAccess('read');
+    const remote = { remote: true };
+    // A Visitor's overview: the read groups that are on, every other group off.
+    applyCloudAllows({ cloudAllows: { hostPrograms: false, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false, workStats: true } });
+    expect(cloudAllowed(remote, 'workStats')).toBe(true);
+    expect(cloudBlocked(remote, 'workStats')).toBeNull();
+    expect(cloudBlocked(remote, 'logs')).toBeNull(); // a change group: v-change says read-only instead
+    applyCloudAllows({ cloudAllows: { workStats: false } });
+    expect(cloudAllowed(remote, 'workStats')).toBe(false);
+    expect(cloudBlocked(remote, 'workStats')).toBe(onlyOnComputerText('workStats'));
+    expect(cloudLine('workStats')).toBe(onlyOnComputerText('workStats'));
+    expect(cloudLine('logs')).toBe(READ_ONLY_TITLE);
   });
 
   it('OnlyOnComputer shows the line while the group is off and nothing once it is on', async () => {

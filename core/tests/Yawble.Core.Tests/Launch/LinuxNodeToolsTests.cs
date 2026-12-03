@@ -256,6 +256,65 @@ public sealed class LinuxNodeToolsTests
         Assert.DoesNotContain(shim, disk.Asked);
     }
 
+    // ---- /usr/local/bin is on every run's PATH, but no sandbox mounts /usr/local: its node is granted.
+
+    [Fact]
+    public void ANodeInUsrLocalBin_IsGrantedAsTheProgramFileAndItsNodeModules_NeverUsrLocal_NothingOnPath()
+    {
+        var disk = new Disk().Node("/usr/local/bin/node", "22.11.0").Node(Home + "/.local/node/bin/node", "24.0.0");
+        disk.Folders.Add("/usr/local/lib/node_modules");
+
+        var found = disk.Detect();
+
+        Assert.Empty(found.PathFolders); // /usr/local/bin is on the run's PATH already
+        Assert.Equal(["/usr/local/bin/node", "/usr/local/lib/node_modules"], found.ReadOnly);
+        Assert.Equal(["/usr/local/bin/node"], disk.Asked); // preferred over the home one, as the first system folder
+        AssertNothingBroad(found.ReadOnly);
+        Assert.DoesNotContain("/usr/local/bin", found.ReadOnly);
+        Assert.DoesNotContain("/usr/local/lib", found.ReadOnly);
+    }
+
+    [Fact]
+    public void ANodeInUsrLocalBin_WithoutNodeModules_IsGrantedTheProgramFileAlone()
+    {
+        var found = new Disk().Node("/usr/local/bin/node", "22.11.0").Detect();
+
+        Assert.Empty(found.PathFolders);
+        Assert.Equal(["/usr/local/bin/node"], found.ReadOnly);
+    }
+
+    [Fact]
+    public void AUsrBinLinkToUsrLocalBinNode_IsGrantedTheRealProgram()
+    {
+        var disk = new Disk().Link("/usr/bin/node", "/usr/local/bin/node").Node("/usr/local/bin/node", "22.11.0");
+
+        var found = disk.Detect();
+
+        Assert.Empty(found.PathFolders);
+        Assert.Equal(["/usr/local/bin/node"], found.ReadOnly);
+    }
+
+    [Theory]
+    [InlineData("/usr/local/bin/node-22")] // a link in /usr/local/bin to a differently named node there
+    [InlineData("/usr/bin/nodejs")] // a link in /usr/local/bin to the system's nodejs: no node by that name inside
+    public void ALinkInUsrLocalBinToADifferentlyNamedNode_IsSkipped_AsTheLinkIsNotInTheSandbox(string real)
+    {
+        var disk = new Disk().Link("/usr/local/bin/node", real).Node(real, "22.3.0").Node(Home + "/.local/node/bin/node", "22.11.0");
+
+        var found = disk.Detect("");
+
+        Assert.Equal([Home + "/.local/node/bin"], found.PathFolders);
+        Assert.Equal([Home + "/.local/node"], found.ReadOnly);
+        Assert.DoesNotContain(real, disk.Asked);
+    }
+
+    [Fact]
+    public void TheFoldersEverySandboxReads_AreTheRunPathWithoutUsrLocalBin()
+    {
+        Assert.Equal(["/usr/bin", "/bin"], HostTools.LinuxSandboxReads);
+        Assert.Equal(HostTools.LinuxRunPath.Where(f => f != "/usr/local/bin"), HostTools.LinuxSandboxReads);
+    }
+
     [Fact]
     public void AnFnmInstallationFromFnmDir_IsGrantedAsItsInstallationFolder()
     {

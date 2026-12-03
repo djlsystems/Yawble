@@ -14,8 +14,9 @@ import RepoPullRequestsField from './RepoPullRequestsField.vue';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
-import { IntegrationDialog } from '../lazy';
+import { IntegrationDialog, TeamMailboxes } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
+import TeamReadWeb from './TeamReadWeb.vue';
 import TeamFolders from './TeamFolders.vue';
 import TeamScripts from './TeamScripts.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -476,6 +477,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
 
     <section v-else-if="tab === 'network'" class="pane" data-test="team-network">
       <div class="block"><TeamNetworkAllows :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
+      <div class="block"><TeamReadWeb :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
       <div v-if="!ready.localhost || localhost" class="block" data-test="team-localhost">
         <h4>Localhost</h4>
         <LoadingNote v-if="!ready.localhost" text="Loading…" />
@@ -508,6 +510,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
         </div>
         <button :data-test="`team-int-edit-${i.name}`" @click="editingInt = i">Edit</button>
       </div>
+      <TeamMailboxes :team-id="team.id" :team-name="team.name" :api="api" />
       <IntegrationDialog v-if="editingInt" :api="api" :kind="editingInt.kind" :website="!!editingInt.website" :name="editingInt.name" :teams="[team]" :initial-scope="team.id" @close="intClosed" @saved="loadIntegrations" />
     </section>
 

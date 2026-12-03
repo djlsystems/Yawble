@@ -6,6 +6,8 @@ import { openDeliverablesPage, deliverableItems } from '../deliverables/page';
 import { groupAsks, hostsLabel } from '../networkAskGroups';
 import { FOLDER_ASKS_CHANGED, folderAskMember, pendingFolderAsks, type FolderAsk } from '../folderAsks';
 import { resolveApi } from '../api';
+import { MONITOR_READ_WEB } from '../../../shared/api';
+import { readReadWebGroup } from '../readWeb';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { MemberStateLabel, memberStateOf, type MemberState } from '../faces/faces';
 import {
@@ -464,6 +466,30 @@ async function stepFeed(first: boolean): Promise<StepRow[]> {
 }
 
 /**
+ * Read the web (monitor.readWeb): each run's requests to each host as ONE activity line, its counts updated in place,
+ * never a line per request. Live activity only. Read at the start, while a member runs and once after the last run
+ * ends (nothing reads at rest), beside the tick, never holding it. A core without it (older) leaves the Monitor
+ * without these lines.
+ */
+let readWebOff = false;
+let readWebBusy = false;
+let readWebWasRunning = false;
+function readWebFeed(first: boolean): void {
+  const running = live.counts().running > 0;
+  if (readWebOff || readWebBusy || !(first || running || readWebWasRunning)) return;
+  readWebWasRunning = running;
+  readWebBusy = true;
+  void (async () => {
+    try {
+      const res = await api.call(MONITOR_READ_WEB, { sinceMinutes: MaxWindowMinutes });
+      let grew = false;
+      for (const raw of res?.groups ?? []) { const g = readReadWebGroup(raw); if (g && live.applyReadWeb(g)) grew = true; }
+      if (grew && model === live) activity.value = [...live.activity];
+    } catch { readWebOff = true; } finally { readWebBusy = false; }
+  })();
+}
+
+/**
  * The code feed: the commits, merges, landings and pushes since the newest one taken (from the start of the timeline
  * at first). A fresh one plays live; any joins the timeline and the map. The read is asked for all teams at once; if
  * that is refused it is asked per team, and if that is refused too (a core without it) the map keeps to the steps.
@@ -561,6 +587,7 @@ async function tick(first = false) {
     const fe = await codeFeed(first);
     await deliverableFeed(first, new Set(fr.map((r) => r.team.toLowerCase())));
     if (first) catchUp(live, [...fr].sort((a, b) => timeOf(a) - timeOf(b)), fs, fe);
+    readWebFeed(first);
     // The need-you items new since the last look fly to the You node and sound, once each; those there when the
     // Monitor opens are counted, not flown.
     live.syncNeedYou(performance.now(), !first);

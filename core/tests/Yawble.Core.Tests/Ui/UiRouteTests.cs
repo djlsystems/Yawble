@@ -78,6 +78,7 @@ public class UiRouteTests
         members.update: change
         monitor.codeEvents: read
         monitor.messages: read
+        monitor.readWeb: read
         monitor.snapshot: read
         monitor.steps: read
         policy.addTeamFolder: change
@@ -102,7 +103,9 @@ public class UiRouteTests
         skills.restore: change
         skills.save: change
         skills.versions: read
+        stats.workSeries: read
         teams.addApproval: change
+        teams.addReadWebPassthrough: change
         teams.addRepo: change
         teams.agents: read
         teams.approvals: read
@@ -124,7 +127,10 @@ public class UiRouteTests
         teams.pause: change
         teams.push: read, change with on
         teams.quiet: read
+        teams.readWeb: read, change with on
+        teams.readWebSites: read
         teams.removeApproval: change
+        teams.removeReadWebPassthrough: change
         teams.removeRepo: change
         teams.repos: read
         teams.reset: change
@@ -214,7 +220,7 @@ public class UiRouteTests
     public void ASettingsRoute_ReadsWithoutItsValue_AndChangesWithIt()
     {
         var settings = Routes().Where(r => r.Kind == RouteKind.ReadOrSet).ToList();
-        Assert.Equal(["teams.deliverableExpiry", "teams.localhost", "teams.push", "teams.syncToBase"], settings.Select(r => r.Method).Order(StringComparer.Ordinal));
+        Assert.Equal(["teams.deliverableExpiry", "teams.localhost", "teams.push", "teams.readWeb", "teams.syncToBase"], settings.Select(r => r.Method).Order(StringComparer.Ordinal));
         foreach (var r in settings)
         {
             var bare = new JsonObject { ["teamId"] = 1 };

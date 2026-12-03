@@ -13,6 +13,9 @@ public sealed record WireRequest(string Method, string Target, string Version, I
             .Any(h => h.Value.Split(',').Any(v => v.Trim().Equals(token, StringComparison.OrdinalIgnoreCase)));
 
     public bool KeepAlive => Version == "HTTP/1.1" ? !Has("Connection", "close") : Has("Connection", "keep-alive");
+
+    /// <summary>The method exactly as the client sent it (<see cref="Method"/> is upper-cased): methods are case-sensitive.</summary>
+    public string? RawMethod { get; init; }
 }
 
 public sealed class WireException(int status, string message) : Exception(message)
@@ -87,7 +90,7 @@ public static class HttpWire
             if (colon <= 0) throw new WireException(400, "malformed header line");
             headers.Add(new(line[..colon].Trim(), line[(colon + 1)..].Trim()));
         }
-        return new WireRequest(start[0].ToUpperInvariant(), start[1], start[2], headers);
+        return new WireRequest(start[0].ToUpperInvariant(), start[1], start[2], headers) { RawMethod = start[0] };
     }
 
     /// <summary>Reads the body announced by the head, up to <paramref name="max"/> bytes.</summary>
@@ -159,7 +162,8 @@ public static class HttpWire
     public static string Reason(int status) => status switch
     {
         200 => "OK", 202 => "Accepted", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
-        405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 431 => "Request Header Fields Too Large", 502 => "Bad Gateway",
+        405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 414 => "URI Too Long", 421 => "Misdirected Request",
+        431 => "Request Header Fields Too Large", 502 => "Bad Gateway",
         503 => "Service Unavailable", _ => "Status",
     };
 }
