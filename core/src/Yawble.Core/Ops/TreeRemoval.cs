@@ -95,7 +95,7 @@ public static class TreeRemoval
                 }
                 else
                 {
-                    RemoveFile(entry, attributes, left);
+                    RemoveListedFile(entry, attributes, left);
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -123,6 +123,18 @@ public static class TreeRemoval
     }
 
     /// <summary>
+    /// One plain file of the walk, removed as <see cref="RemoveFile"/> removes it; a refusal of its own calls is reported in
+    /// <paramref name="left"/> as "{entry}: {message}" (what the walk reports for any entry) and the walk goes on with the
+    /// next name, so a refused "ro" never stops "ro." and is never retried by another name. Tests call it with fake
+    /// <see cref="Files"/> for a UNC name the sandbox cannot reach.
+    /// </summary>
+    internal static void RemoveListedFile(string entry, FileAttributes attributes, List<string> left)
+    {
+        try { RemoveFile(entry, attributes, left); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{entry}: {e.Message}"); }
+    }
+
+    /// <summary>
     /// Removes a plain file's name. Attributes and modes belong to the FILE, shared by every name it has: a hard link inside
     /// the tree is a plain file here, and clearing its ReadOnly (POSIX: adding u+w) would change the file outside too. So:
     /// <list type="bullet">
@@ -130,7 +142,9 @@ public static class TreeRemoval
     /// <item>a file that is not read-only: File.Delete;</item>
     /// <item>a read-only file on Windows: deleted through a handle with FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
     /// its attribute never touched, whatever its link count (checking the count first is a race);</item>
-    /// <item>only where that is unsupported (FAT, old Windows): with one name its ReadOnly is cleared and it is deleted;
+    /// <item>only where that is unsupported (FAT, old Windows, and a share reached over SMB: the redirector does not take
+    /// FileDispositionInfoEx, and no other handle route deletes a read-only file there): with one name its
+    /// ReadOnly is cleared on that one name and it is deleted by that name (both calls with its \\?\ or \\?\UNC\ form);
     /// with more it is left as it is and reported, and the folder holding it stays.</item>
     /// </list>
     /// </summary>
