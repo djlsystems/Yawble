@@ -457,10 +457,10 @@ export const CORE_METHODS = {
   // A card's timeline, or a deliverable's (card wins when both are given; neither is refused).
   'timeline.get': m<{ card: number; deliverable?: number } | { deliverable: number; card?: undefined }, Timeline>(),
 
-  'tools.asks': m<Loose, ToolAsk[]>(),
-  'tools.checkAgain': m<Loose, ToolInstallResult>(),
-  'tools.install': m<Loose, ToolInstallResult>(),
-  'tools.notNow': m<Loose, ToolNotNowResult>(),
+  'tools.asks': m<{ all?: boolean; teamId?: number }, ToolAsk[]>(),
+  'tools.checkAgain': m<{ id: number }, ToolInstallResult>(),
+  'tools.install': m<{ id: number }, ToolInstallResult>(),
+  'tools.notNow': m<{ id: number; note?: string }, ToolNotNowResult>(),
 
   'triggers.delete': m<{ id: number }, any>(),
   'triggers.list': m<{ teamId: number }, Trigger[]>(),
