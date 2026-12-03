@@ -3,6 +3,8 @@
 // stats.workSeries buckets: the bucket a range gets by default, the bucket remembered per page, the legend's toggles,
 // the table's values, the lines told apart by dash and marker, the tooltip with a breakdown, the footnote, and the
 // custom element mounting and emitting bucket-change. Fakes only.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { nextTick } from 'vue';
@@ -22,8 +24,21 @@ beforeEach(() => localStorage.clear());
 describe('the bucket a range gets by default', () => {
   const from = new Date('2026-01-01T00:00:00Z');
   const plus = (days: number) => new Date(from.getTime() + days * 86_400_000);
-  it.each([[1, 'day'], [30, 'day'], [31, 'week'], [182, 'week'], [184, 'week'], [185, 'month'], [365, 'month'], [731, 'month'], [732, 'quarter'], [1826, 'quarter']] as const)(
-    '%i days -> %s', (days, want) => expect(defaultBucket(from, plus(days))).toBe(want));
+  it.each([[1, 'day'], [30, 'day'], [31, 'week'], [182, 'week'], [183, 'week'], [183.5, 'month'], [184, 'month'], [185, 'month'], [365, 'month'], [731, 'month'], [732, 'quarter'], [1826, 'quarter']] as const)(
+    '%s days -> %s', (days, want) => expect(defaultBucket(from, plus(days))).toBe(want));
+  it("has the core's edges (WorkSeries.DefaultBucket): the same bucket just at and just past each", () => {
+    const core = readFileSync(join(__dirname, '../../../core/src/Yawble.Core/Stats/WorkSeries.cs'), 'utf8');
+    const m = /return days <= (\d+) \? Day : days <= (\d+) \? Week : days <= (\d+) \? Month : Quarter;/.exec(core);
+    expect(m, 'WorkSeries.DefaultBucket has its one-line form').not.toBeNull();
+    const [day, week, month] = m!.slice(1).map(Number);
+    expect([day, week, month]).toEqual([30, 183, 731]);
+    const sizes = ['day', 'week', 'month', 'quarter'] as const;
+    [day, week, month].forEach((edge, i) => {
+      expect(defaultBucket(from, plus(edge))).toBe(sizes[i]);
+      expect(defaultBucket(from, plus(edge + 0.5))).toBe(sizes[i + 1]);
+      expect(defaultBucket(from, plus(edge + 1))).toBe(sizes[i + 1]);
+    });
+  });
   it('takes ISO strings too, and a bad range is Day', () => {
     expect(defaultBucket('2026-01-01T00:00:00Z', '2026-12-31T00:00:00Z')).toBe('month');
     expect(defaultBucket('not a date', '2026-12-31T00:00:00Z')).toBe('day');
