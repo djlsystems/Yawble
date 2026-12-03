@@ -206,6 +206,19 @@ public static class AgentPresets
         _ => PassthroughHosts(CliOf(mode)),
     };
 
+    /// <summary>
+    /// The hosts a run in this mode never reaches by CONNECT, even when the team's network list or Read the web would let it
+    /// (the gateway refuses them first: <see cref="Gateway.RunGatewaySpec.NeverConnect"/>). Gateway-held Copilot: its
+    /// COPILOT_GITHUB_TOKEN is the placeholder, so a CONNECT to GitHub would hand GitHub the run token and get 401 (on
+    /// which Copilot CLI blocks its non-default MCP servers, the bus among them). Its model traffic goes only through
+    /// copilot.yawble.internal.
+    /// </summary>
+    public static IReadOnlyList<string> NeverConnectHosts(CredentialMode mode) => mode switch
+    {
+        CredentialMode.CopilotGatewaySignIn => ["api.github.com", "github.com", "githubcopilot.com", "*.githubcopilot.com"],
+        _ => [],
+    };
+
     public static IReadOnlyList<string> PassthroughHosts(AgentCli cli) => cli switch
     {
         // Codex: chatgpt.com (the model), auth.openai.com (a sign-in refresh),

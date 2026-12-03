@@ -2,8 +2,8 @@ using System.Globalization;
 
 namespace Yawble.Core.Bus;
 
-/// <summary>An agent's run (run_records) of a deliverable: from its start to its end (null while it runs).</summary>
-public sealed record DeliverableRunSpan(long Deliverable, DateTimeOffset Start, DateTimeOffset? End);
+/// <summary>An agent's run (run_records) of a deliverable by a member: from its start to its end (null while it runs).</summary>
+public sealed record DeliverableRunSpan(long Deliverable, DateTimeOffset Start, DateTimeOffset? End, long Member);
 
 /// <summary>
 /// A script's run (script_runs, Test runs left out) of a team: from its start to its end (null while it runs), and the
@@ -24,14 +24,14 @@ public sealed partial class BusStore
         if (deliverables.Count == 0) return list;
         using var cmd = Command(
             """
-            SELECT b.correlation_id, r.started_at, r.ended_at
+            SELECT b.correlation_id, r.started_at, r.ended_at, b.member_id
             FROM run_records r JOIN runs b ON b.id = r.bus_run_id JOIN members m ON m.id = b.member_id
             WHERE m.kind <> 'script' AND b.correlation_id IN (SELECT value FROM json_each($ids));
             """, ("$ids", Ids(deliverables)));
         using var r = cmd.ExecuteReader();
         while (r.Read())
             if (Instant(r.GetString(1)) is { } start)
-                list.Add(new DeliverableRunSpan(r.GetInt64(0), start, r.IsDBNull(2) ? null : Instant(r.GetString(2)) ?? start));
+                list.Add(new DeliverableRunSpan(r.GetInt64(0), start, r.IsDBNull(2) ? null : Instant(r.GetString(2)) ?? start, r.GetInt64(3)));
         return list;
     }
 

@@ -11,10 +11,17 @@ public sealed class WorkSeriesRefusal(string message) : Exception(message);
 public sealed record SeriesDeliverable(long Id, DateTimeOffset First, DateTimeOffset? End, string? Ended);
 
 /// <summary>A stretch of work: an agent's run or a script's run, from its start to its end (null: still running, counted up to now).</summary>
-public sealed record SeriesSpan(DateTimeOffset Start, DateTimeOffset? End);
+/// <param name="Member">The member whose run it is (an agent's run); null when not known, then the span counts as its own agent.</param>
+public sealed record SeriesSpan(DateTimeOffset Start, DateTimeOffset? End, long? Member = null);
 
-/// <summary>One bucket of the series: its start (a UTC instant), its deliverables by state, and the agent and script time in it.</summary>
-public sealed record SeriesBucket(DateTimeOffset Start, DateTimeOffset End, int Open, int Completed, int Closed, long AgentMs, long ScriptMs);
+/// <summary>
+/// One bucket of the series: its start (a UTC instant), its deliverables by state, the agent and script time in it, and of
+/// the agents' runs in it: the clock time at least one was going (<paramref name="BusyMs"/>, the union of their spans, never
+/// more than the bucket's length), the distinct members that ran (<paramref name="Agents"/>) and the most runs going at one
+/// moment (<paramref name="PeakAgents"/>).
+/// </summary>
+public sealed record SeriesBucket(DateTimeOffset Start, DateTimeOffset End, int Open, int Completed, int Closed, long AgentMs, long ScriptMs,
+    long BusyMs = 0, int Agents = 0, int PeakAgents = 0);
 
 /// <summary>
 /// stats.workSeries' periods and sums. Buckets start at local midnight in the zone (a week on Monday, a month on its 1st, a
@@ -123,7 +130,8 @@ public static class WorkSeries
     /// <summary>
     /// The series: each deliverable in every bucket it was open in or ended in (in the bucket it ended in by its end state,
     /// in the buckets before as open), and the agent and script time in each bucket (a span crossing a boundary is split
-    /// across the buckets; one still running counts up to <paramref name="now"/>).
+    /// across the buckets; one still running counts up to <paramref name="now"/>), and of the agents' runs in each bucket
+    /// the busy time, the distinct members and the most going at once (<see cref="Concurrency"/>).
     /// </summary>
     public static IReadOnlyList<SeriesBucket> Sum(IReadOnlyList<DateTimeOffset> bounds, IEnumerable<SeriesDeliverable> deliverables,
         IEnumerable<SeriesSpan> agentRuns, IEnumerable<SeriesSpan> scriptRuns, DateTimeOffset now)
@@ -148,9 +156,15 @@ public static class WorkSeries
                 else open[i]++;
             }
         }
-        Spread(agentRuns, agent);
+        var agentList = agentRuns as IReadOnlyCollection<SeriesSpan> ?? [.. agentRuns];
+        Spread(agentList, agent);
         Spread(scriptRuns, script);
-        return [.. Enumerable.Range(0, n).Select(i => new SeriesBucket(bounds[i], bounds[i + 1], open[i], completed[i], closed[i], agent[i], script[i]))];
+        return [.. Enumerable.Range(0, n).Select(i =>
+        {
+            var (busy, agents, peak) = Concurrency(agentList, bounds[i], bounds[i + 1], now);
+            // Each span's time is rounded down on its own, so the union is held to the sum as well.
+            return new SeriesBucket(bounds[i], bounds[i + 1], open[i], completed[i], closed[i], agent[i], script[i], Math.Min(busy, agent[i]), agents, peak);
+        })];
 
         void Spread(IEnumerable<SeriesSpan> spans, long[] into)
         {
@@ -165,6 +179,52 @@ public static class WorkSeries
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The runs in one bucket [<paramref name="start"/>, <paramref name="end"/>), each clipped to it (one still running up to
+    /// <paramref name="now"/>; one with no time in the bucket left out): the milliseconds at least one was going (the union of
+    /// the clipped spans, at most the bucket's length), the distinct members, and the most going at one moment (a run ending
+    /// at the instant another starts does not overlap it).
+    /// </summary>
+    internal static (long BusyMs, int Agents, int PeakAgents) Concurrency(IEnumerable<SeriesSpan> spans, DateTimeOffset start, DateTimeOffset end, DateTimeOffset now)
+    {
+        var clipped = new List<(DateTimeOffset A, DateTimeOffset B)>();
+        var members = new HashSet<long>();
+        var unknown = 0;
+        foreach (var s in spans)
+        {
+            var a = s.Start > start ? s.Start : start;
+            var stop = s.End ?? now;
+            var b = stop < end ? stop : end;
+            if (b <= a) continue;
+            clipped.Add((a, b));
+            if (s.Member is { } m) members.Add(m);
+            else unknown++;
+        }
+        if (clipped.Count == 0) return (0, 0, 0);
+
+        clipped.Sort((x, y) => x.A.CompareTo(y.A));
+        var busy = TimeSpan.Zero;
+        var (runA, runB) = clipped[0];
+        foreach (var (a, b) in clipped.Skip(1))
+        {
+            if (a > runB) { busy += runB - runA; (runA, runB) = (a, b); }
+            else if (b > runB) runB = b;
+        }
+        busy += runB - runA;
+
+        // Ends sort before starts at the same instant, so back-to-back runs never count as two at once.
+        var events = clipped.SelectMany(c => new[] { (At: c.A, Step: 1), (At: c.B, Step: -1) })
+            .OrderBy(e => e.At).ThenBy(e => e.Step);
+        int going = 0, peak = 0;
+        foreach (var e in events)
+        {
+            going += e.Step;
+            if (going > peak) peak = going;
+        }
+        var length = (long)(end - start).TotalMilliseconds;
+        return (Math.Min((long)busy.TotalMilliseconds, length), members.Count + unknown, peak);
     }
 
     /// <summary>A bucket's start on the wire: a UTC instant to the second, the same text on every computer.</summary>
