@@ -363,6 +363,8 @@ export interface DeliverableSummary {
    * lists leave retrospectives out unless asked ({ retros: true } on bus.deliverables and deliverables.list).
    */
   retroOf?: number | null;
+  /** The warning on an open deliverable about to expire that waits on the person's answer; null otherwise (older cores: absent). */
+  expiryWarning?: string | null;
   /**
    * bus.deliverables only: the Deliverables page's status (an ended one's: its state) and what a waiting one waits for,
    * so every screen says "Being worked" only while a run is on it. Null for an open one the page lists under another
@@ -1254,6 +1256,8 @@ export interface DecisionOption {
 export interface Decision {
   seq: number; from: string; question: string; deliverable: number; at: string;
   summary?: string | null; options?: DecisionOption[] | null; details?: string | null;
+  /** When the deliverable this question holds open expires, and its warning, when this is the question it waits on; else null. */
+  expiresAt?: string | null; expiryWarning?: string | null;
 }
 
 export interface SecretStatus { connected: boolean; addedAt: string | null; expiresAt: string | null; lastUsedAt: string | null; renewSoon: boolean; problem: string | null }
@@ -1451,3 +1455,24 @@ export interface BacklogDispatch {
   firstStart: string | null; lastEnd: string | null;
 }
 export interface BacklogItemDetail extends BacklogItem { dispatches: BacklogDispatch[] }
+
+
+// ---- bus ----
+
+/** An image attached to a message (concierge.send, bus.tellManager, bus.answer): base64 (a data: prefix is cut), or the id uploads.begin gave. */
+export interface MessageImage { name?: string; base64?: string; uploadId?: string }
+/** A bus message as stored: what bus.closeDeliverable and bus.nudgeDeliverable answer. */
+export interface BusMessage {
+  seq: number; type: string;
+  // free-form: the message's own payload as JSON text; its shape depends on `type` (the core writes it per message kind).
+  payload: string;
+  source: string; correlationId: number; causationSeq: number | null; depth: number; occurredAt: string;
+}
+/** bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. */
+export type BusAnswerParams =
+  | { teamId: number; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[] }
+  | { teamId: number; seq: number; optionIndex: number; text?: string; images?: MessageImage[] };
+/** bus.answer: the answer's message seq, and the option's action when one was applied. */
+export interface BusAnswerResult { seq: number; applied?: string }
+/** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
+export interface TellManagerResult { seq: number; deliverable: number }

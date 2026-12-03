@@ -22,6 +22,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './coreTypes';
+import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
@@ -80,14 +81,14 @@ export const CORE_METHODS = {
   'board.move': m<Loose, BoardCardDetail>(),
   'board.restore': m<Loose, { restored: boolean }>(),
 
-  'bus.answer': m<Loose, any>(),
-  'bus.closeDeliverable': m<{ teamId: number; deliverable: number; reason?: string }, any>(),
+  'bus.answer': m<BusAnswerParams, BusAnswerResult>(),
+  'bus.closeDeliverable': m<{ teamId: number; deliverable: number; reason?: string | null }, BusMessage>(),
   'bus.decisions': m<{ teamId: number }, Decision[]>(),
-  'bus.deliverableExtend': m<Loose, any>(),
-  'bus.deliverables': m<{ teamId: number; limit?: number }, DeliverableSummary[]>(),
-  'bus.nudgeDeliverable': m<{ teamId: number; deliverable: number; note?: string }, any>(),
-  'bus.stopDeliverable': m<{ teamId: number; deliverable: number }, any>(),
-  'bus.tellManager': m<Loose, { deliverable: number }>(),
+  'bus.deliverableExtend': m<{ deliverable: number; teamId?: number }, DeliverableSummary>(),
+  'bus.deliverables': m<{ teamId: number; limit?: number; retros?: boolean }, DeliverableSummary[]>(),
+  'bus.nudgeDeliverable': m<{ teamId: number; deliverable: number; note?: string | null }, BusMessage>(),
+  'bus.stopDeliverable': m<{ teamId: number; deliverable: number }, { stopped: number }>(),
+  'bus.tellManager': m<{ teamId: number; text?: string; images?: MessageImage[] }, TellManagerResult>(),
 
   'code.close': m<Loose, any>(),
   'code.download': m<Loose, any>(),
