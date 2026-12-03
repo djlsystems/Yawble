@@ -19,4 +19,10 @@ export default tseslint.config(
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
     },
   },
+  {
+    // Forms split out of a view (B182): the view owns a reactive form object and the child fills in its fields.
+    // Replacing the prop itself stays an error.
+    files: ['src/renderer/src/board/BacklogDispatch.vue', 'src/renderer/src/scripts/ScriptLibrary.vue'],
+    rules: { 'vue/no-mutating-props': ['error', { shallowOnly: true }] },
+  },
 );
