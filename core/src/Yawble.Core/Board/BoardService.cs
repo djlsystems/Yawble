@@ -90,6 +90,13 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 if (page.Count == 0) return read;
                 var testers = TesterRule.ByTeam(await bus.AllMemberRowsAsync(ct));
                 _projector.TestersOf = team => testers.TryGetValue(team, out var s) ? s : NoTesters;
+                // A tester's hand-back is read over its deliverable's thread, as the completion check reads it.
+                var threads = new Dictionary<long, IReadOnlyList<Message>>();
+                foreach (var m in page)
+                    if (m.Type == MessageTypes.Handback && !threads.ContainsKey(m.CorrelationId) && m.Source.IndexOf('/') is > 0 and var slash
+                        && testers.TryGetValue(m.Source[..slash], out var teamTesters) && teamTesters.Contains(m.Source[(slash + 1)..]))
+                        threads[m.CorrelationId] = await bus.DeliverableThreadAsync(m.CorrelationId, ct);
+                _projector.ThreadOf = d => threads.TryGetValue(d, out var t) ? t : null;
                 // One transaction per page: one disk flush for the page, and the cursor moves with what it read.
                 store.InBatch(() =>
                 {
