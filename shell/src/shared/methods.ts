@@ -310,8 +310,9 @@ export const CORE_METHODS = {
   'policy.teamHosts': m<{ teamId: number }, TeamHosts>(),
 
   'roles.list': m<None, RoleRow[]>(),
-  'roles.remove': m<{ name: string }, any>(),
-  'roles.save': m<{ name?: string; job?: string; agent?: string; model?: string; originalName?: string }, any>(),
+  'roles.remove': m<{ name: string }, { ok: true }>(),
+  // name is required (the core refuses an empty one); model null: the agent's default; originalName: the role renamed.
+  'roles.save': m<{ name: string; job?: string; agent?: string; model?: string | null; originalName?: string | null }, RoleRow>(),
 
   'scripts.appSettings': m<None, ScriptAppSettings>(),
   'scripts.breakpoints': m<{ id: number }, ScriptBreakpoint[]>(),
