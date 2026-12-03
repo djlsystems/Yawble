@@ -783,6 +783,142 @@ test('spawnCmd with capture: true gives stderr apart (never straight to the term
   assert.deepEqual(spawnCmd(process.execPath, ['-e', script], { capture: 'all' }), { status: 0, stdout: 'OUTERR' });
 });
 
+test('Robert reverify: independent boundary, CR PEM and successful stderr bypasses', async () => {
+  const token = 'RobertFakeToken_9zQ7mK2pV6aN4sX8'.repeat(11);
+  const pem = '-----BEGIN PRIVATE KEY-----\rAa91Bb82Cc73Dd64\rEe55Ff46Gg37Hh28\rJk19Lm20\r-----END PRIVATE KEY-----';
+  for (const channel of ['stdout', 'stderr', 'both']) {
+    for (const text of [token + '.'.repeat(700), '.'.repeat(700) + token, '.'.repeat(90) + token + '.'.repeat(250)]) {
+      const said = { stdout: channel === 'stderr' ? '' : text, stderr: channel === 'stdout' ? '' : text };
+      assertNoSecretRun(await ghFailMessage({ GH_TOKEN: token }, said), [token]);
+    }
+  }
+  for (const eol of ['\n', '\r\n']) {
+    const echoed = pem.split('\r').join(eol);
+    const message = await ghFailMessage({ APPLE_NOTARY_KEY: pem, GH_TOKEN: token }, { stdout: echoed, stderr: token + echoed });
+    assertNoSecretRun(message, [pem.split('\r').join('\n'), token]);
+  }
+  const w = world({ env: { GH_TOKEN: token } });
+  try {
+    const cmd = w.opts.cmd;
+    w.opts.cmd = (p, args, opts) => {
+      const r = cmd(p, args, opts);
+      return p === 'gh' ? { ...r, stderr: `warning ${token}` } : r;
+    };
+    assert.equal(await run(['--platform', 'linux', '--dry-run'], w.opts), 0);
+    assertNoSecretRun(w.lines.join('\n'), [token]);
+    assert.deepEqual(readdirSync(w.tmp), []);
+  } finally { w.done(); }
+});
+
+test('Robert reverify: gh upload must capture output so a child cannot print the token directly', async () => {
+  const w = world({ env: { GH_TOKEN: 'RobertFakeUploadToken_1a2b3c4d' } });
+  try {
+    w.key('release-signing.pem');
+    const cmd = w.opts.cmd;
+    let uploadCapture;
+    w.opts.cmd = (p, args, opts) => {
+      if (p === 'gh' && args[1] === 'upload') uploadCapture = opts.capture;
+      return cmd(p, args, opts);
+    };
+    assert.equal(await run(['--platform', 'linux'], w.opts), 0);
+    assert.deepEqual(readdirSync(w.tmp), []);
+    assert.equal(uploadCapture, true, 'capture:false inherits stdout/stderr and bypasses masking');
+  } finally { w.done(); }
+});
+
+/**
+ * A Linux release run whose gh upload, after the fake has uploaded (or not, when `fail`), prints `said`. Returns the
+ * printed lines, the error message (null when it passed) and the exit code.
+ */
+async function uploadRun(token, said, { fail = false } = {}) {
+  const w = world({ env: { GH_TOKEN: token } });
+  try {
+    w.key('release-signing.pem');
+    const cmd = w.opts.cmd;
+    w.opts.cmd = (p, args, opts) => {
+      if (p !== 'gh' || args[1] !== 'upload') return cmd(p, args, opts);
+      assert.equal(opts.capture, true, 'gh upload must capture its output');
+      if (fail) return { status: 1, stdout: '', stderr: '', ...said };
+      return { ...cmd(p, args, opts), ...said };
+    };
+    let message = null;
+    let code = null;
+    try { code = await run(['--platform', 'linux'], w.opts); } catch (e) { message = e.message; }
+    assert.deepEqual(readdirSync(w.tmp), []);
+    return { lines: w.lines.join('\n'), message, code };
+  } finally { w.done(); }
+}
+
+test('gh upload that succeeds and echoes GH_TOKEN on stdout and on stderr: shown, masked', async () => {
+  const token = b64(120);
+  for (const [what, said] of [
+    ['stdout', { stdout: `uploaded with ${token}\n` }],
+    ['stderr', { stderr: `warning: token ${token}\n` }],
+    ['both', { stdout: `out ${token} out`, stderr: `err ${token} err` }],
+  ]) {
+    const r = await uploadRun(token, said);
+    assert.equal(r.message, null, what);
+    assert.equal(r.code, 0, what);
+    assertNoSecretRun(r.lines, [token]);
+    if (said.stdout) assert.match(r.lines, /out \*\*\* out|uploaded with \*\*\*/, `${what}: stdout is shown masked`);
+    if (said.stderr) assert.match(r.lines, /err \*\*\* err|warning: token \*\*\*/, `${what}: stderr is shown masked`);
+    assert.match(r.lines, /RESULT: uploaded /, what);
+  }
+});
+
+test('gh upload that fails and echoes GH_TOKEN: the error has it masked, nothing printed has it', async () => {
+  const token = b64(120);
+  for (const said of [{ stdout: `HTTP 401 ${token}` }, { stderr: `HTTP 401 ${token}` }, { stdout: token, stderr: token }]) {
+    const r = await uploadRun(token, said, { fail: true });
+    assert.match(r.message, /^gh release upload failed \(exit 1\): /);
+    assert.ok(r.message.includes('***'), r.message);
+    assertNoSecretRun(r.message, [token]);
+    assertNoSecretRun(r.lines, [token]);
+  }
+});
+
+test('gh upload: a token across the 400-character cut, failing or not, is masked before it is cut', async () => {
+  const token = b64(300);
+  const across = `${'x'.repeat(200)}${token}${'y'.repeat(250)}`;
+  for (const said of [{ stdout: across }, { stderr: across }, { stdout: across, stderr: across }]) {
+    const failed = await uploadRun(token, said, { fail: true });
+    assertNoSecretRun(failed.message, [token]);
+    assertNoSecretRun(failed.lines, [token]);
+    assert.ok(failed.message.length <= 'gh release upload failed (exit 1): '.length + 400, failed.message);
+    const passed = await uploadRun(token, said);
+    assert.equal(passed.code, 0);
+    assertNoSecretRun(passed.lines, [token]);
+  }
+});
+
+test('every child that keeps inherited output (capture off) gets no secret; every gh call captures', async () => {
+  for (const platform of ['linux', 'mac']) {
+    const secrets = { GH_TOKEN: b64(40), APPLE_NOTARY_KEY: `-----BEGIN PRIVATE KEY-----\n${b64(64)}\n-----END PRIVATE KEY-----`, APPLE_NOTARY_KEY_ID: 'KEYID12345', APPLE_NOTARY_ISSUER: '69a6de7e-1111-2222-3333-444455556666' };
+    const w = world({ platform, env: platform === 'linux' ? { GH_TOKEN: secrets.GH_TOKEN } : secrets });
+    try {
+      w.key('release-signing.pem');
+      const releaseKey = w.pem();
+      const cmd = w.opts.cmd;
+      const inherited = [];
+      w.opts.cmd = (p, args, opts) => {
+        if (p === 'gh') assert.equal(opts.capture, true, `gh ${args.slice(0, 2).join(' ')} must capture`);
+        if (!opts.capture && args[0] !== '--version') inherited.push({ p, args, env: opts.env ?? {} });
+        return cmd(p, args, opts);
+      };
+      assert.equal(await run(['--platform', platform], w.opts), 0);
+      const programs = [...new Set(inherited.map((c) => c.p))].sort();
+      // git, npm ci, node build, tar, and the smoke check (node smoke-installed.mjs, under xvfb-run on Linux).
+      assert.deepEqual(programs, platform === 'linux' ? ['git', 'node', 'npm', 'tar', 'xvfb-run'] : ['git', 'node', 'npm'], platform);
+      for (const c of inherited) {
+        const env = JSON.stringify(c.env);
+        assert.ok(!env.includes(secrets.GH_TOKEN), `${c.p} ${c.args.join(' ')} got GH_TOKEN`);
+        assert.ok(!Object.keys(c.env).some((k) => ['GH_TOKEN', 'APPLE_NOTARY_KEY', 'LINUX_RELEASE_SIGNING_KEY'].includes(k)), `${c.p} got a secret variable`);
+        assertNoSecretRun(env, [releaseKey, secrets.APPLE_NOTARY_KEY]);
+      }
+    } finally { w.done(); }
+  }
+});
+
 test('a timed run that hits its limit takes everything it started with it (POSIX)', { skip: process.platform === 'win32' && 'process groups are POSIX' }, async () => {
   // sh starts a background sleep (as xvfb-run starts Xvfb, or the app its core), prints its pid, and waits.
   const r = await spawnCmd('sh', ['-c', 'sleep 30 & echo $!; wait'], { capture: 'all', timeoutMs: 1500 });
