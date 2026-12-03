@@ -91,7 +91,7 @@ public static class RemoteAccess
             "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
             // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
             "monitor.readWeb", "teams.readWebSites",
-            "teams.list", "teams.agents", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
             // Settings > Teams and Settings > Concierge as saved (saving them and Generate are changes).

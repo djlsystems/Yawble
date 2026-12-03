@@ -8,16 +8,22 @@ public sealed record HostCheck(string Id, bool Ok, string Message, string? Fix);
 /// slirp4netns for proxy-only networking, and unprivileged user namespaces; Ubuntu 24.04+ refuses those
 /// (kernel.apparmor_restrict_unprivileged_userns=1) unless the caller runs under an AppArmor profile that allows
 /// them. The Linux installer's install-apparmor.sh loads that profile with root once; this probe says clearly when
-/// it is not in effect. Windows and macOS need nothing installed, so they report no checks.
+/// it is not in effect. Linux and macOS also say how a run's compute limits are enforced (<see cref="Launch.RunLimits"/>):
+/// the systemd scope, the prlimit fallback, or macOS's process limit and what it cannot limit. Windows reports no checks.
 /// </summary>
-public sealed class HostChecks(Func<string, string?> readFile, Func<string, bool> onPath, string? apparmorScript)
+public sealed class HostChecks(Func<string, string?> readFile, Func<string, bool> onPath, string? apparmorScript, Func<HostCheck?>? runLimits = null)
 {
     /// <summary>Every profile the installer loads is named yawble or yawble-*.</summary>
     public const string ProfilePrefix = "yawble";
 
-    public static HostChecks ForThisHost() => new(ReadFileOrNull, OnPath, FindApparmorScript());
+    public static HostChecks ForThisHost() => new(ReadFileOrNull, OnPath, FindApparmorScript(), () => Launch.RunLimits.ForThisHost.Check());
 
-    public IReadOnlyList<HostCheck> Run() => OperatingSystem.IsLinux() ? RunLinux() : [];
+    public IReadOnlyList<HostCheck> Run() =>
+        OperatingSystem.IsLinux() ? [.. RunLinux(), .. Limits()]
+        : OperatingSystem.IsMacOS() ? Limits()
+        : [];
+
+    private IReadOnlyList<HostCheck> Limits() => runLimits?.Invoke() is { } check ? [check] : [];
 
     internal IReadOnlyList<HostCheck> RunLinux() => [UserNamespaces(), Tool("bwrap", "Bubblewrap (bwrap 0.5.0 or later), which the Linux sandbox is built on", "bubblewrap"), Tool("slirp4netns", "slirp4netns, which the sandbox needs to give a sandbox its proxy-only network", "slirp4netns")];
 
