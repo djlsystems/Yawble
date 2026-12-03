@@ -1583,6 +1583,21 @@ export interface OpsDoctorFixAnswer { done: boolean; needsConfirm: boolean; mess
 /** ops.restore's answer: the backup staged for the next start; the app restarts. */
 export interface OpsRestoreAnswer { staged: BackupItem; restarting: true }
 
+// ---- policy ----
+
+/**
+ * policy.saveGlobal's `policy`: the global document as the core's strict reader takes it. Any part may be left out or null
+ * (the default fills it); an unknown key or a wrong type refuses the save with every reason. A GlobalPolicyDoc read back
+ * from policy.getGlobal is a valid one.
+ */
+export interface PolicyGlobalInput {
+  filesystem?: { grantableRoots?: string[] | null; readonly?: string[] | null; readwrite?: string[] | null; denied?: string[] | null } | null;
+  network?: { allowHosts?: string[] | null } | null;
+  compute?: { idleTimeoutSec?: number | null; wallTimeoutSec?: number | null; memoryMb?: number | null; cpuPercent?: number | null; maxProcesses?: number | null } | null;
+  ui?: { clipboard?: string | null } | null;
+  app?: { maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null } | null;
+}
+
 // ---- scripts ----
 
 /** A run's status. */
