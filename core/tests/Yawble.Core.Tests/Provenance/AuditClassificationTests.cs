@@ -126,6 +126,9 @@ public class AuditClassificationTests
         "link.setAllowHostTerminals",
         "link.setAllows",
         "link.setShowCode",
+        // Signed calls: a device approved, denied or removed, a person's access, the signing mode; and a browser's request to enrol.
+        "link.approveDevice", "link.denyDevice", "link.removeDevice", "link.setDeviceAccess", "link.setSigning",
+        "device.enroll",
         "logs.prune",
         "logs.setRetention",
         "members.add",
