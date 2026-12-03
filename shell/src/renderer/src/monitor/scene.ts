@@ -1,14 +1,11 @@
-import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Force, type Simulation } from 'd3-force';
+import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation } from 'd3-force';
 import { LayoutDefaults, type LayoutSettings } from './layout';
 import { Palette } from './palette';
 import { loadAvatarSheet, type MemberState } from '../faces/faces';
-import { memberKey, teamKey, spaced, deliverableKey, type Effect, type MonitorModel, type TeamSnapshot } from './model';
-import {
-  DefaultLimits, layoutTeamMap, LightMs, MapPastMembers, mapRoomOf, MaxMapNodes, PopMs,
-  type TeamMapView,
-} from './codemap';
-import { busyMembers, nodeLabelFont, placeDeliverableLabels, deliverableNodeLabel, deliverableNodeLook, type LabelAsk, type LabelBox, type LabelObstacle, type PlacedLabel } from './deliverables';
-import { capEffects, DensityCaps, focusAlpha, isDensity, onYouNode, pulsePeriodMs, youNodeAt, type Density, type KeepOut } from './rhythm';
+import { memberKey, teamKey, deliverableKey, type Effect, type MonitorModel, type TeamSnapshot } from './model';
+import { LightMs, PopMs } from './codemap';
+import { busyMembers, deliverableNodeLook, type LabelBox, type PlacedLabel } from './deliverables';
+import { capEffects, focusAlpha, isDensity, onYouNode, pulsePeriodMs, youNodeAt, type Density, type KeepOut } from './rhythm';
 import { aimsAtEverything, cameraAtTarget, easeCamera, FitOnceMs, fitTarget, screenToWorld, worldToScreen } from './camera';
 import { listenInput, type Drag, type SceneHover } from './input';
 import { effectLife, StepIconGap, WfR, type Box, type CommitSpot, type DrawFrame, type Link, type MapNode, type Node, type WfGhost } from './draw/types';
@@ -17,7 +14,17 @@ import { drawDeliverableLines, drawDeliverableNode } from './draw/deliverables';
 import { drawToYou, drawYouNode } from './draw/you';
 import { drawCommits, drawMapLines, drawMapNodes, mapFade } from './draw/codemap';
 import { drawEffect, drawFloat, drawSteps } from './draw/effects';
+import {
+  boxesGap, estimatedRx, graphShape, layoutAtRest, measuredOvalRx, nearestPair, perTeam, RestAlpha,
+  SpacingMoves, SpacingShrink, SpacingSlack, teamHome, WfMemberDist,
+} from './spacing';
+import { memberNameBox, pillBox, wfLabelPlan, type LabelHost } from './labels';
+import { placeMap, type MapHost, type MapLayouts } from './mapPlace';
 
+export {
+  boxesGap, ClusterCore, ClusterGap, estimatedRx, graphShape, layoutAtRest, mapRoomFor, measuredOvalRx, nearestPair,
+  neighbourSpread, RestAlpha, teamAngle, teamHome,
+} from './spacing';
 export { aimsAtEverything, cameraAtTarget, FitOnceMs, MaxZoom, MinZoom, pinchCamera } from './camera';
 export { mapBeatsDeliverable, MinHitPx, nearestNodeAt, type SceneHover } from './input';
 
@@ -36,145 +43,6 @@ export { mapBeatsDeliverable, MinHitPx, nearestNodeAt, type SceneHover } from '.
  * RestTickMs, and whatever changes the wall (wake) brings the next frame at once.
  */
 
-/** How far a member's deliverable line reaches. */
-const WfMemberDist = 58;
-/** The wall's oval: its y radius is this much of its x radius. */
-const OvalY = 0.62;
-/**
- * How far a team's cluster reaches from its hub toward the other teams before its code map: the members, their names
- * and the deliverable nodes with their labels; and the room left between two clusters at Team spacing 1. 130
- * (was 100): with the map's room counted only toward the neighbours, two teams at 100 apart settled with their deliverable
- * labels and members touching in 1 run of 8.
- */
-export const ClusterCore = 130;
-export const ClusterGap = 40;
-
-/** The distance between the two nearest of count places on an oval of x radius 1 (teamAngle; the y radius OvalY). */
-export function nearestPair(count: number): number {
-  let d = Infinity;
-  for (let a = 0; a < count; a++) for (let b = a + 1; b < count; b++) {
-    const p = teamAngle(a, count), q = teamAngle(b, count);
-    d = Math.min(d, Math.hypot(Math.cos(p) - Math.cos(q), OvalY * (Math.sin(p) - Math.sin(q))));
-  }
-  return d;
-}
-
-/**
- * Where team i of count sits on the wall's oval (its "home", in world px). The oval is as large as puts the two nearest
- * teams two clusters (ClusterCore and the room their code maps need, mapRoom, from the maps drawn) and a gap apart, times
- * the person's Team spacing; its y radius is OvalY of its x radius. A team alone sits in the middle.
- */
-export function teamHome(i: number, count: number, mapRoom: number, spacing: number, measuredRx: number | null = null): { x: number; y: number } {
-  if (count <= 1) return { x: 0, y: 0 };
-  const rx = (measuredRx ?? estimatedRx(count, mapRoom)) * spacing, ry = rx * OvalY;
-  const angle = teamAngle(i, count);
-  return { x: Math.cos(angle) * rx, y: Math.sin(angle) * ry };
-}
-
-/** The oval's x radius at Team spacing 1 before the clusters are measured: from ClusterCore and the maps' room (the first guess). */
-export function estimatedRx(count: number, mapRoom: number): number {
-  return Math.max(MinOvalRx, (2 * (ClusterCore + mapRoom) + ClusterGap) / nearestPair(count));
-}
-const MinOvalRx = 140;
-/** The least the measured radius may be: the clusters' own size keeps them apart; this only keeps the hubs off each other. */
-const MinMeasuredRx = 60;
-/**
- * settleSpacing: the nearest gap is widened when it is SpacingSlack (world px) under ClusterGap, and narrowed only when it
- * is SpacingShrink over; at most SpacingMoves moves per set of things.
- */
-const SpacingSlack = 1;
-const SpacingShrink = 16;
-const SpacingMoves = 12;
-
-/**
- * The oval's x radius at Team spacing 1 that puts the nearest two clusters ClusterGap apart, from the
- * clusters as drawn now. For each pair of teams: their hubs' distance d, the least distance g between their drawn things
- * (negative when they overlap), so they would touch at d - g; the radius scales with the hubs' distance, so the pair
- * wants rx * (d - g + ClusterGap) / d. The widest want wins, never under MinMeasuredRx.
- */
-export function measuredOvalRx(pairs: readonly { d: number; g: number }[], rxNow: number): number {
-  let want = MinMeasuredRx;
-  for (const { d, g } of pairs) if (d > 1) want = Math.max(want, rxNow * (d - g + ClusterGap) / d);
-  return want;
-}
-
-/** The least distance between two sets of world boxes: negative (how deep) when two of them overlap. */
-export function boxesGap(a: readonly Box[], b: readonly Box[]): number {
-  let best = Infinity;
-  for (const p of a) for (const q of b) {
-    const dx = Math.max(q.x0 - p.x1, p.x0 - q.x1), dy = Math.max(q.y0 - p.y1, p.y0 - q.y1);
-    best = Math.min(best, dx > 0 || dy > 0 ? Math.hypot(Math.max(0, dx), Math.max(0, dy)) : Math.max(dx, dy));
-  }
-  return best;
-}
-
-/**
- * A force that acts only between nodes of the same team: one `make()` per team, each given only its
- * team's nodes. A cluster's own forces only shape it; its place comes from its home alone (measuredOvalRx), so where
- * the clusters settle does not depend on the random birth spots or the order the teams, deliverables and maps arrive in.
- */
-function perTeam(make: () => Force<Node, undefined>): Force<Node, undefined> {
-  let subs: Force<Node, undefined>[] = [];
-  const force = (alpha: number) => { for (const s of subs) s(alpha); };
-  force.initialize = (nodes: Node[], random: () => number) => {
-    const by = new Map<string, Node[]>();
-    for (const n of nodes) {
-      const k = n.team.toLowerCase();
-      const list = by.get(k);
-      if (list) list.push(n); else by.set(k, [n]);
-    }
-    subs = [...by.values()].map((list) => { const f = make(); f.initialize?.(list, random); return f; });
-  };
-  return force;
-}
-
-/** The room the widest map drawn needs past its members (codemap mapRoomOf), in steps of this much, so it moves the teams seldom. */
-const MapRoomStep = 10;
-export function mapRoomFor(views: Iterable<TeamMapView>, count = 2): number {
-  const spread = neighbourSpread(count);
-  let room = 0;
-  for (const v of views) room = Math.max(room, mapRoomOf(v, ClusterCore, spread));
-  return Math.ceil(room / MapRoomStep) * MapRoomStep;
-}
-
-/**
- * How far (radians) the direction from a team to its nearest neighbour turns off straight back from the team's way out
- * (from the middle), at most, for count teams on the oval: 0 for two, which face each other; more for three or more.
- */
-export function neighbourSpread(count: number): number {
-  if (count <= 2) return 0;
-  const near = nearestPair(count);
-  const place = (i: number) => { const a = teamAngle(i, count); return { x: Math.cos(a), y: OvalY * Math.sin(a) }; };
-  let worst = 0;
-  for (let a = 0; a < count; a++) for (let b = 0; b < count; b++) {
-    if (a === b) continue;
-    const p = place(a), q = place(b);
-    if (Math.hypot(p.x - q.x, p.y - q.y) > near + 1e-9) continue;
-    const back = Math.atan2(p.y, p.x) + Math.PI;
-    let dev = Math.atan2(q.y - p.y, q.x - p.x) - back;
-    dev = Math.abs(Math.atan2(Math.sin(dev), Math.cos(dev)));
-    worst = Math.max(worst, dev);
-  }
-  return worst;
-}
-/** How often a team's map view is worked out again when nothing came or went (its order follows the activity). */
-const MapViewMs = 400;
-
-/** What the forces depend on: each node's key, radius and home, in order. Equal shapes need no new forces and no wake. */
-export function graphShape(nodes: Iterable<{ key: string; r: number; homeX: number; homeY: number }>): string {
-  let s = '';
-  for (const n of nodes) s += `${n.key}|${n.r}|${n.homeX.toFixed(1)}|${n.homeY.toFixed(1)};`;
-  return s;
-}
-
-/**
- * Where team i of count sits on the wall's oval (radians, 0 = right, clockwise on screen): the first on the left, the
- * rest evenly round from there, so two teams sit side by side across the wide axis rather than one above the other.
- */
-export function teamAngle(i: number, count: number): number {
-  return count <= 1 ? 0 : Math.PI + (i / count) * Math.PI * 2;
-}
-
 /**
  * How often (ms) a frame is drawn while the wall is at rest: often enough for the territories' slow breathing and for a
  * change nobody announced (the model's own data, the window's pixel ratio) to show within a quarter of a second.
@@ -182,16 +50,6 @@ export function teamAngle(i: number, count: number): number {
 export const RestTickMs = 250;
 /** How many label widths are kept (textWidth) before they are measured afresh. */
 const MaxWidthsKept = 4000;
-
-/** The forces' energy at or under which the scene stops ticking them: the layout is at rest. */
-export const RestAlpha = 0.001;
-/**
- * Whether the layout is at rest: the forces cooled (RestAlpha), nothing held by the pointer, no cluster still sliding
- * to a new home and every hub at its home, the map nodes at their places, and the last spacing check made no move.
- */
-export function layoutAtRest(s: { alpha: number; dragging: boolean; shifting: boolean; hubsHome: boolean; mapAtRest: boolean; spacingStill: boolean }): boolean {
-  return s.alpha <= RestAlpha && !s.dragging && !s.shifting && s.hubsHome && s.mapAtRest && s.spacingStill;
-}
 
 /** The wall's state colours: the app's --state-* lifted toward white, read once. */
 function stateColors(): Record<MemberState, string> {
@@ -246,7 +104,7 @@ export class MonitorScene {
   private mapById = new Map<string, MapNode>();
   private hoverMap: MapNode | null = null;
   /** Each team's map layout as last worked out, with the map's rev and when (MapViewMs). */
-  private mapLayouts: { rev: number; at: number; model: MonitorModel | null; list: { team: Node; view: TeamMapView }[] } = { rev: -1, at: -Infinity, model: null, list: [] };
+  private mapLayouts: MapLayouts = { rev: -1, at: -Infinity, model: null, list: [] };
   /** How much further apart the teams sit for their maps, as the homes were last placed (teamHome), and as the maps drawn now want it. */
   private mapRoom = 0;
   private wantedRoom = 0;
@@ -599,22 +457,22 @@ export class MonitorScene {
   }
 
   /** A team hub's name pill (drawTeamPill): 34 px above the hub, its name's width + 18 wide, 22 high. */
-  private pillBox(n: Node): LabelBox {
-    const font = `700 13px ${this.family()}`;
-    this.ctx.font = font;
-    const w = this.textWidth(font, n.name) + 18;
-    return { x: n.x! - w / 2, y: n.y! - 34, w, h: 22 };
-  }
+  private pillBox(n: Node): LabelBox { return pillBox(this.labelHost, n); }
 
   /** A member's name under its disc (as drawMember writes it, at most 22 characters). */
-  private memberNameBox(n: Node): LabelBox {
-    const font = `500 11px ${this.family()}`;
-    this.ctx.font = font;
-    const ring = n.r + 5;
-    const name = spaced(n.name);
-    const nw = this.textWidth(font, name.length > 22 ? name.slice(0, 21) + '…' : name);
-    return { x: n.x! - nw / 2, y: n.y! + ring + 6, w: nw, h: 13 };
-  }
+  private memberNameBox(n: Node): LabelBox { return memberNameBox(this.labelHost, n); }
+
+  /** What the labels (labels.ts) read from the scene, as it is when they ask. */
+  private labelHost: LabelHost = ((me: () => MonitorScene): LabelHost => ({
+    get ctx() { return me().ctx; },
+    get cam() { return me().cam; },
+    get nodes() { return me().nodes; },
+    get mapNodes() { return me().mapNodes; },
+    get model() { return me().model; },
+    get phone() { return me().phone; },
+    family: () => me().family(),
+    textWidth: (font, text) => me().textWidth(font, text),
+  }))(() => this);
 
   /** The deliverable nodes on the wall now (for the tests): key, its deliverable's id, the members it is tied to, and its label as drawn now. */
   deliverableNodes(): { key: string; id: number; to: string[]; status: string; label: string; box: LabelBox | null; x: number; y: number }[] {
@@ -818,57 +676,8 @@ export class MonitorScene {
     return effectLife(e, this.reducedMotion);
   }
 
-  /**
-   * The deliverable nodes' labels as drawn now: deliverableNodeLabel at the zoom (only "#id" on a phone zoomed out), each
-   * placed by placeDeliverableLabels so none covers another or a member (under its node, above it, shortened to "#id", or
-   * none), and their font size: the camera's size, never under 8 px on screen.
-   */
-  private wfLabelPlan(): { font: number; labels: Map<string, PlacedLabel | null> } {
-    const k = this.cam.k;
-    const font = nodeLabelFont(k);
-    const family = this.family();
-    const c = this.ctx;
-    const obstacles: LabelObstacle[] = [];
-    // The other teams' code maps (a node and its label, as clusters() counts them): a label stays in its own cluster.
-    // Every team's own map too, as drawn (a folder's box and, zoomed in, its name; a file's dot).
-    const mapNames = k > 0.55;
-    const folderFont = `600 10px ${family}`;
-    c.font = folderFont;
-    for (const m of this.mapNodes) {
-      obstacles.push({ x: m.x - 40, y: m.y - 10, w: 80, h: 20, owner: m.team.team.toLowerCase() });
-      if (m.kind === 'folder') {
-        obstacles.push({ x: m.x - 7, y: m.y - 6, w: 14, h: 12 });
-        if (mapNames) {
-          const fw = this.textWidth(folderFont, m.label.length > 24 ? m.label.slice(0, 23) + '…' : m.label);
-          obstacles.push({ x: m.x - fw / 2, y: m.y - 19, w: fw, h: 12 });
-        }
-      } else {
-        const r = m.kind === 'file' ? 5 : 7;
-        obstacles.push({ x: m.x - r, y: m.y - r, w: r * 2, h: r * 2 });
-      }
-    }
-    // The members' discs and names: a label must not run under them.
-    for (const n of this.nodes.values()) {
-      if (n.kind === 'member') {
-        const ring = n.r + 5;
-        obstacles.push({ x: n.x! - ring, y: n.y! - ring, w: ring * 2, h: ring * 2 }, this.memberNameBox(n));
-      } else if (n.kind === 'team') obstacles.push(this.pillBox(n)); // the hub's name pill, drawn over the labels
-    }
-    const asks: LabelAsk[] = [];
-    for (const n of this.nodes.values()) {
-      if (n.kind !== 'wf' || !n.wf) continue;
-      const status = deliverableNodeLook(n.wf, !!this.model?.blockedWfs.has(n.key)).status;
-      const order = status === 'blocked' ? 0 : status === 'working' ? 1 : 2;
-      const at = Date.parse(n.wf.lastAt);
-      asks.push({
-        key: n.key, x: n.x!, y: n.y!, r: n.r, short: `#${n.wf.id}`, owner: n.team.toLowerCase(), rank: order * 1e14 - (Number.isFinite(at) ? at : 0),
-        full: deliverableNodeLabel(n.wf, { zoom: k, phone: this.phone }),
-      });
-    }
-    const labelFont = `600 ${font}px ${family}`;
-    c.font = labelFont;
-    return { font, labels: placeDeliverableLabels(asks, (t) => this.textWidth(labelFont, t), font * 1.2, obstacles) };
-  }
+  /** The deliverable nodes' labels as drawn now, each placed clear of the rest, and their font size (labels.ts). */
+  private wfLabelPlan(): { font: number; labels: Map<string, PlacedLabel | null> } { return wfLabelPlan(this.labelHost); }
 
   /** On a phone (the window phone-wide, narrowScreen.ts), zoomed out, the deliverable nodes say only "#id". */
   private phone = false;
@@ -982,84 +791,30 @@ export class MonitorScene {
   /** Each team's direction away from the others (straight up for a team alone), by team key. */
   private teamOut = new Map<string, number>();
 
-  private outwards(): void {
-    let cx = 0, cy = 0, n = 0;
-    for (const t of this.nodes.values()) if (t.kind === 'team') { cx += t.x!; cy += t.y!; n++; }
-    if (n) { cx /= n; cy /= n; }
-    this.teamOut.clear();
-    for (const t of this.nodes.values()) {
-      if (t.kind !== 'team') continue;
-      const dx = t.x! - cx, dy = t.y! - cy;
-      this.teamOut.set(t.key, n < 2 || Math.hypot(dx, dy) < 1 ? -Math.PI / 2 : Math.atan2(dy, dx));
-    }
-  }
+  /** Where every map node is this frame (mapPlace.ts). */
+  private placeMap(now: number): void { placeMap(this.mapHost, now); }
 
-  /** How far a team's members reach from its hub (its map's folders sit past them). */
-  private reach(team: Node): number {
-    let r = 60;
-    for (const n of this.nodes.values()) if (n.kind === 'member' && n.team === team.team) r = Math.max(r, Math.hypot(n.x! - team.x!, n.y! - team.y!) + n.r);
-    return r;
-  }
-
-  /**
-   * Where every map node is this frame. Each team's collapsed view is worked out again when a file comes or goes, or
-   * every MapViewMs; the layout follows the hub every frame, and each node eases to its place (snaps, under reduced motion).
-   */
-  private placeMap(now: number): void {
-    this.outwards();
-    const map = this.model?.map;
-    if (!map || !map.size) {
-      if (this.mapNodes.length) { this.mapNodes = []; this.mapById.clear(); this.mapPos.clear(); }
-      this.wantedRoom = 0;
-      this.mapAtRest = true;
-      return;
-    }
-    const L = this.mapLayouts;
-    if (L.model !== this.model || L.rev !== map.rev || now - L.at > MapViewMs || now < L.at) {
-      const names = map.teamNames();
-      // The density caps the maps' file nodes in all (calm shows fewer), never above MaxMapNodes.
-      const total = Math.min(MaxMapNodes, DensityCaps[this.density].mapNodes);
-      const each = Math.max(6, Math.min(DefaultLimits.maxFiles, Math.floor(total / Math.max(1, names.length))));
-      const list: { team: Node; view: TeamMapView }[] = [];
-      for (const name of names) {
-        const team = this.nodes.get(teamKey(name));
-        if (team) list.push({ team, view: map.view(name, { maxFiles: each }) });
-      }
-      this.mapLayouts = { rev: map.rev, at: now, model: this.model, list };
-      this.wantedRoom = mapRoomFor(list.map((l) => l.view), this.teamList.length); // the next frame moves the homes if it changed
-    }
-    const ease = this.reduced ? 1 : 1 - Math.pow(0.0004, this.dt / 1000);
-    const nodes: MapNode[] = [];
-    const byId = new Map<string, MapNode>();
-    let atRest = true;
-    const put = (node: Omit<MapNode, 'x' | 'y'>, tx: number, ty: number, bornX: number, bornY: number) => {
-      let p = this.mapPos.get(node.id);
-      if (!p) this.mapPos.set(node.id, (p = { x: this.reduced ? tx : bornX, y: this.reduced ? ty : bornY }));
-      p.x += (tx - p.x) * ease; p.y += (ty - p.y) * ease;
-      if (atRest && Math.hypot(tx - p.x, ty - p.y) > 0.3) atRest = false;
-      const n: MapNode = { ...node, x: p.x, y: p.y };
-      nodes.push(n);
-      byId.set(n.id, n);
-    };
-    for (const { team, view: v } of this.mapLayouts.list) {
-      const laid = layoutTeamMap(v, { x: team.x!, y: team.y! }, this.teamOut.get(team.key) ?? -Math.PI / 2, this.reach(team) + MapPastMembers);
-      for (const f of laid.folders) {
-        put({ id: f.id, kind: 'folder', team, folder: f.view.path, label: f.view.label, heat: f.view.heat, files: [...f.view.files, ...f.view.more] }, f.x, f.y, team.x!, team.y!);
-        if (f.view.more.length)
-          put({ id: `${f.id}+`, kind: 'more', team, folder: f.view.path, label: `+${f.view.more.length}`, heat: 0, files: f.view.more }, f.moreX, f.moreY, f.x, f.y);
-      }
-      for (const p of laid.files) {
-        const folder = byId.get(`${team.key.slice(2)}|${p.folder}/`);
-        put({ id: p.id, kind: 'file', team, file: p.file, folder: p.folder, label: p.file.name, heat: 0, files: [p.file] }, p.x, p.y, folder?.x ?? team.x!, folder?.y ?? team.y!);
-      }
-      if (laid.rest && v.moreFolders)
-        put({ id: `${team.key}|+folders`, kind: 'rest', team, label: `+${v.moreFolders} folder${v.moreFolders === 1 ? '' : 's'}`, heat: 0, files: [] }, laid.rest.x, laid.rest.y, team.x!, team.y!);
-    }
-    for (const id of [...this.mapPos.keys()]) if (!byId.has(id)) this.mapPos.delete(id);
-    this.mapAtRest = atRest;
-    this.mapNodes = nodes;
-    this.mapById = byId;
-  }
+  /** What the map placement (mapPlace.ts) reads from the scene and writes back to it. */
+  private mapHost: MapHost = ((me: () => MonitorScene): MapHost => ({
+    get nodes() { return me().nodes; },
+    get teamCount() { return me().teamList.length; },
+    get model() { return me().model; },
+    get density() { return me().density; },
+    get reduced() { return me().reduced; },
+    get dt() { return me().dt; },
+    get teamOut() { return me().teamOut; },
+    get mapPos() { return me().mapPos; },
+    get mapLayouts() { return me().mapLayouts; },
+    set mapLayouts(v) { me().mapLayouts = v; },
+    get mapNodes() { return me().mapNodes; },
+    set mapNodes(v) { me().mapNodes = v; },
+    get mapById() { return me().mapById; },
+    set mapById(v) { me().mapById = v; },
+    get wantedRoom() { return me().wantedRoom; },
+    set wantedRoom(v) { me().wantedRoom = v; },
+    get mapAtRest() { return me().mapAtRest; },
+    set mapAtRest(v) { me().mapAtRest = v; },
+  }))(() => this);
 
   /** Where each commit dot is this frame, for the hover. */
   private commitSpots: CommitSpot[] = [];
