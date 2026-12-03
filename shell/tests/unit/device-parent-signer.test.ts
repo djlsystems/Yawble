@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// The remote view in the cloud site's frame asks the site's page to sign (parentSigner.ts), against
-// documents/cloud-link-signing-design.md, "In the cloud: the site's page signs for its frame": yawble.deviceKey.ask once
+// The remote view in the cloud site's frame asks the site's page to sign (parentSigner.ts):
+// yawble.deviceKey.ask once
 // at start (2 s), yawble.sign.ask per call (5 s), ids matched, answers taken only from window.parent at location.origin,
 // posted to location.origin. The parent's sig goes out unchanged with no outer params; a sign error or timeout sends that
 // call unsigned; no key answer (an older site) or an error means unsigned. Outside the frame: the local key, and with no

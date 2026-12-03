@@ -1,7 +1,6 @@
 import { instanceIdFromPath, loadDeviceKey, localSigner, type CallSig, type DeviceSigner } from './deviceKey';
 
-// Who signs the remote view's calls (documents/cloud-link-signing-design.md, "In the cloud: the site's page signs for
-// its frame"). The cloud runs these screens in a sandboxed frame with an opaque origin and no IndexedDB, so there the
+// Who signs the remote view's calls: in the cloud, the site's page signs for its frame. The cloud runs these screens in a sandboxed frame with an opaque origin and no IndexedDB, so there the
 // site's own page (the frame's parent) keeps the device key and signs for its frame over postMessage:
 //   frame -> site { type: 'yawble.deviceKey.ask', version: 1, id }  -> { type: 'yawble.deviceKey', id, publicKey, kid, fingerprint } | { ..., id, error }
 //   frame -> site { type: 'yawble.sign.ask', version: 1, id, method, params } -> { type: 'yawble.sign', id, sig } | { ..., id, error }
