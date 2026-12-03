@@ -26,7 +26,7 @@ const series: WorkBucket[] = [
 ];
 
 interface Fake { api: YawbleApi; calls: { method: string; params: any }[]; stats: 'ok' | 'missing' }
-function fake(stats: Fake['stats'] = 'ok'): Fake {
+function fake(stats: Fake['stats'] = 'ok', buckets: WorkBucket[] = series): Fake {
   const f: Fake = { calls: [], stats, api: null as unknown as YawbleApi };
   f.api = {
     call: async (method: string, params: any) => {
@@ -34,7 +34,7 @@ function fake(stats: Fake['stats'] = 'ok'): Fake {
       if (method === 'deliverables.list') return { deliverables: [row], counts, truncated: false, backlog: true, now: new Date(NOW).toISOString() } satisfies DeliverablesListAnswer;
       if (method === 'stats.workSeries') {
         if (f.stats === 'missing') throw Object.assign(new Error('Unknown method stats.workSeries'), { code: 'method_not_found' });
-        return { buckets: series };
+        return { buckets };
       }
       if (method === 'goals.list') return { goals: [] };
       return {};
@@ -80,6 +80,36 @@ describe('the work chart on the Deliverables page', () => {
     const html = w.html();
     expect(html.indexOf('data-test="deliverables-chips"')).toBeLessThan(html.indexOf('data-test="deliverables-work-chart"'));
     expect(html.indexOf('data-test="deliverables-work-chart"')).toBeLessThan(html.indexOf('data-test="deliverables-table"'));
+  });
+
+  it('a core with busy hours and agent counts: the Busy line, the agent line and the table columns, in local time', async () => {
+    const f = fake('ok', [
+      { ...series[0], agentMs: 13 * 3_600_000, busyMs: 5 * 3_600_000, agents: 8, peakAgents: 7 },
+      { ...series[1], busyMs: 0, agents: 0, peakAgents: 0 },
+    ]);
+    const w = await page(f);
+    expect(lastOf(f, 'stats.workSeries').tz).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const chart = w.find('[data-test=deliverables-work-chart]');
+    expect(chart.findAll('[data-test=work-chart-line-busy] [data-marker=diamond]')).toHaveLength(2);
+    const svg = chart.find('[data-test=work-chart-svg]');
+    await svg.trigger('keydown', { key: 'ArrowRight' });
+    expect(chart.find('[data-test=work-chart-tooltip-agents]').text()).toBe('Agents: 8, up to 7 at once, 2.6 on average while busy');
+    await svg.trigger('keydown', { key: 'ArrowRight' });
+    expect(chart.find('[data-test=work-chart-tooltip-agents]').text()).toBe('no agent ran');
+    await chart.find('[data-test=work-chart-table-toggle]').trigger('click');
+    const rows = chart.findAll('[data-test=work-chart-table-row]').map((r) => r.findAll('th,td').map((c) => c.text()));
+    expect(rows.map((r) => r.slice(6, 9))).toEqual([['5 h', '8', '7'], ['0 h', '0', '0']]);
+    expect(chart.text()).not.toMatch(/\d{4}-\d{2}-\d{2}|T\d{2}:\d{2}|\bUTC\b/);
+  });
+
+  it('an older core without the new fields: no Busy points and no agent line, the other lines as before', async () => {
+    const w = await page();
+    const chart = w.find('[data-test=deliverables-work-chart]');
+    expect(chart.findAll('[data-test=work-chart-line-busy] [data-marker=diamond]')).toHaveLength(0);
+    expect(chart.findAll('[data-test=work-chart-line-agent] [data-marker=square]')).toHaveLength(2);
+    await chart.find('[data-test=work-chart-svg]').trigger('keydown', { key: 'ArrowRight' });
+    expect(chart.find('[data-test=work-chart-tooltip]').exists()).toBe(true);
+    expect(chart.find('[data-test=work-chart-tooltip-agents]').exists()).toBe(false);
   });
 
   it('a filter change asks again with the same filter as the list, without a reload', async () => {

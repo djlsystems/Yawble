@@ -72,6 +72,33 @@ export function hoursText(ms: number): string {
   return `${Math.round(h).toLocaleString()} h`;
 }
 
+/** A field an older core leaves out: the number when it is one, else null (absent, never 0). */
+export const given = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
+/** A bucket's Busy hours (clock time with an agent running) as the table writes them; an em dash when the core gave none. */
+export const busyText = (b: WorkBucket): string => { const ms = given(b.busyMs); return ms === null ? '—' : hoursText(ms); };
+/** A count as the table writes it; an em dash when the core gave none. */
+export const countText = (v: unknown): string => { const c = given(v); return c === null ? '—' : String(c); };
+
+/**
+ * The tooltip's agent line: "Agents: 8, up to 7 at once, 2.6 on average while busy" (the average is agent hours over
+ * busy hours, one decimal), "no agent ran" when the period had no busy time, null when the core gave no busy time.
+ */
+export function agentLine(b: WorkBucket): string | null {
+  const busy = given(b.busyMs);
+  if (busy === null) return null;
+  if (busy === 0) return 'no agent ran';
+  const agents = given(b.agents);
+  const peak = given(b.peakAgents);
+  const parts = [
+    agents === null ? null : `Agents: ${agents}`,
+    peak === null ? null : `up to ${peak} at once`,
+    `${(hoursOf(b.agentMs) / hoursOf(busy)).toFixed(1)} on average while busy`,
+  ].filter((p): p is string => p !== null);
+  const text = parts.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** The axis: `ticks` equal steps of 1, 2 or 5 x 10^n reaching the highest value (whole steps for counts). */
 export function niceScale(v: number, whole: boolean, ticks = 4): { max: number; step: number } {
   const raw = Number.isFinite(v) && v > 0 ? v / ticks : 0;
