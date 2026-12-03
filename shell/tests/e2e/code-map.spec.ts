@@ -739,7 +739,7 @@ test('remote view: a Visitor (read access) gets the same map through monitor.* r
   await expect.poll(perTeam, { timeout: 8000 }).toBeGreaterThan(before);
   const asked = feed.calls.filter((c) => c.method === 'monitor.codeEvents');
   result.remote = { methods: [...new Set(feed.calls.map((c) => c.method))], codeEventsAsks: asked.slice(0, 4).map((c) => c.params) };
-  expect(new Set(feed.calls.map((c) => c.method))).toEqual(new Set(['monitor.snapshot', 'monitor.messages', 'monitor.steps', 'monitor.codeEvents']));
+  expect(new Set(feed.calls.map((c) => c.method))).toEqual(new Set(['monitor.snapshot', 'monitor.messages', 'monitor.steps', 'monitor.codeEvents', 'monitor.readWeb']));
   expect(asked[0]!.params.team, 'first asked for all teams').toBeUndefined();
   expect(asked.slice(1).every((c) => typeof c.params.team === 'string'), 'then per team').toBe(true);
   expect(asked.filter((c) => !c.params.team), 'the refused form is not asked again').toHaveLength(1);
@@ -772,10 +772,12 @@ test('performance: a several-hundred-file fixture (4 teams x 150 files, live edi
   await warmedUp(page);
   await page.waitForTimeout(10_000); // a measurement window: the frame rate over 10 s of live load
   const perf: { t: number; s: number; d: number }[] = await page.evaluate(() => (window as any).__perf);
-  clearInterval(live);
   await page.evaluate(() => { (window as any).__rec = true; });
-  const f = await freshFrame(page);
-  const drawn = fileDots(f).length;
+  // How many files are drawn moves with the live load (the budget trades files for folders as maps grow), so it is
+  // polled under the same load until the maps show over 150, not read once at a fixed time.
+  await freshFrame(page);
+  const drawn = await until(page, (f) => fileDots(f).length, (n) => n > 150, 15_000);
+  clearInterval(live);
   // Frame intervals from the frames' timestamps; JS time per frame = the sum of that frame's callbacks.
   const byFrame = new Map<number, number>();
   for (const p of perf) byFrame.set(p.t, (byFrame.get(p.t) ?? 0) + p.d);
