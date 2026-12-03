@@ -425,7 +425,6 @@ public class RolesAndHireListTests
         { "every 0", new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 0 }, "the Tester row's ratio must be 1 per 1 to 10 Developer: 0 is not" },
         { "every 11", new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 11 }, "the Tester row's ratio must be 1 per 1 to 10 Developer: 11 is not" },
         { "ratioOf missing", new { role = "Tester", agent = "claude", ratioEvery = 2 }, "the Tester row's ratio needs the role it counts (ratioOf)" },
-        { "ratioOf blank", new { role = "Tester", agent = "claude", ratioOf = "  ", ratioEvery = 2 }, "the Tester row's ratio needs the role it counts (ratioOf)" },
         { "ratioEvery missing", new { role = "Tester", agent = "claude", ratioOf = "Developer" }, "the Tester row's ratio needs how many Developer members each one is for (ratioEvery)" },
         { "itself", new { role = "Tester", agent = "claude", ratioOf = "tester", ratioEvery = 2 }, "the Tester row's ratio must count another role, not Tester itself" },
         { "not on the list", new { role = "Tester", agent = "claude", ratioOf = "Writer", ratioEvery = 2 }, "the Tester row's ratio counts Writer, which is not on this hire list (Developer, Tester)" },
@@ -496,6 +495,73 @@ public class RolesAndHireListTests
         Assert.Equal(was, (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
         Assert.Equal(defaultsWere, (await rig.Call("teams.defaults"))!.ToJsonString());
         Assert.Equal(teamsWere, (await rig.Call("teams.list"))!.ToJsonString());
+    }
+
+    public static TheoryData<string, string> BlankRatioOfs => new()
+    {
+        { "empty", "" },
+        { "two spaces", "  " },
+        { "tab", "\t" },
+        { "space", " " },
+        { "NBSP", " " },
+        { "ideographic space", "　" },
+        { "CR LF", "\r\n" },
+    };
+
+    // Card 1058: a blank ratioOf string was saved as unset (the bus trims it to null).
+    [Theory]
+    [MemberData(nameof(BlankRatioOfs))]
+    public async Task ABlankRatioOf_IsBadParams_OnEveryPath_AndNothingIsSaved(string why, string ratioOf)
+    {
+        Assert.NotEmpty(why);
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        await rig.Call("teams.setHireList", new { team, rows = new object[] { new { role = "Developer", agent = "codex", count = 3 } } });
+        var was = (await rig.Call("teams.hireList", new { team }))!.ToJsonString();
+        var defaultsWere = (await rig.Call("teams.defaults"))!.ToJsonString();
+        var teamsWere = (await rig.Call("teams.list"))!.ToJsonString();
+
+        // Alone and with ratioEvery 2.
+        foreach (var rows in new[]
+        {
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf } },
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf, ratioEvery = 2 } },
+        })
+        {
+            var expected = ("bad_params", "the Tester hire list row's ratioOf must name a role");
+            var refused = await rig.Refused("teams.setHireList", new { team, rows });
+            Assert.Equal(expected, (refused.Code, refused.Message));
+            refused = await rig.Refused("teams.setDefaults", new { hireList = rows });
+            Assert.Equal(expected, (refused.Code, refused.Message));
+            refused = await rig.Refused("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows });
+            Assert.Equal(expected, (refused.Code, refused.Message));
+        }
+        Assert.Equal(was, (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
+        Assert.Equal(defaultsWere, (await rig.Call("teams.defaults"))!.ToJsonString());
+        Assert.Equal(teamsWere, (await rig.Call("teams.list"))!.ToJsonString());
+    }
+
+    // Card 1058: a ratioOf with spaces around a role, or in another case, still saves in the list's spelling.
+    [Theory]
+    [InlineData(" Developer ")]
+    [InlineData("developer")]
+    public async Task APaddedOrOtherCaseRatioOf_SavesInTheListsSpelling_OnEveryPath(string ratioOf)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf, ratioEvery = 2 } };
+        HireListRow[] ratio = [new("Developer", "claude", null), new("Tester", "claude", null, null, "Developer", 2)];
+
+        await rig.Call("teams.setHireList", new { team, rows });
+        var beta = (await rig.Call("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows }))!["teamId"]!.GetValue<long>();
+        using (var store = rig.Db.OpenStore())
+        {
+            Assert.Equal(ratio, store.HireList(team));
+            Assert.Equal(ratio, store.HireList(beta));
+        }
+        await rig.Call("teams.setDefaults", new { hireList = rows });
+        var tester = (await rig.Call("teams.defaults"))!["hireList"]![1]!;
+        Assert.Equal(("Developer", 2), (tester["ratioOf"]!.GetValue<string>(), tester["ratioEvery"]!.GetValue<int>()));
     }
 
     [Fact]
