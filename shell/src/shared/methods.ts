@@ -3,8 +3,9 @@
 // whose params are written out, fails the typecheck), Electron main lets a window reach exactly these names
 // (isUiMethod), and the tests compare the names with what the screens call and with what the core dispatches.
 //
-// Params: `None` takes no params; `Loose` takes any object (the handler reads it itself, the shape is not written
-// here); anything else is the exact shape the core's handler reads. Result: `any` where the shape is the caller's own.
+// Params: `None` takes no params; anything else is the exact shape the core's handler reads (never `Loose`). Result:
+// the exact shape the core writes; `any` or `unknown` in it only with a `// free-form: why` comment on the entry's line.
+// One entry a line: the core's WindowMethodMapTests read them.
 import type {
   AlwaysAllowAnswer, CloudAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
