@@ -6,6 +6,15 @@ namespace Yawble.Core.Tests.Policy;
 
 public class ComputeBoundaryTests
 {
+    [Fact]
+    public void MemoryCeilingDoesNotOverflowForALongMachineSize()
+    {
+        Assert.Equal(6917529027641081855L, PolicyMerger.MemoryCeilingMb(long.MaxValue));
+        var global = GlobalPolicy.Default with { Compute = GlobalPolicy.Default.Compute with { MemoryMb = int.MaxValue } };
+        var result = PolicyMerger.Merge(global, null, null, PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Claude), machineMemoryMb: long.MaxValue);
+        Assert.DoesNotContain(result.Violations, v => v.Contains("memoryMb"));
+    }
+
     [Theory]
     [InlineData(12289)]
     [InlineData(32768)]
