@@ -23,7 +23,7 @@ export const SLOW_POLL_MS = 15_000;
 export const TEAMS_CHANGED = 'teams.changed';
 export const OVERVIEW_CHANGED = 'overview.changed';
 /** A remote view's socket is open again (remoteApi.ts): events may have been missed while it was closed. */
-const RECONNECTED = 'remote.connected';
+export const RECONNECTED = 'remote.connected';
 
 interface EventApi {
   onEvent?: (listener: (event: { event: string; data: unknown }) => void) => () => void;
