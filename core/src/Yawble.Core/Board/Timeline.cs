@@ -65,18 +65,42 @@ public sealed record TimeShare(string Category, long Ms);
 /// </summary>
 public sealed record TimeSummary(
     string CreatedAt, string? StartedAt, string? EndedAt, string? EndedHow, bool Open, long OverallMs, bool Rebuilt,
-    IReadOnlyList<TimeShare> Breakdown)
+    IReadOnlyList<TimeShare> Breakdown, WaitedOn? MostWaitedOn = null)
 {
-    public JsonObject ToJson() => new()
+    public JsonObject ToJson()
     {
-        ["createdAt"] = CreatedAt, ["startedAt"] = StartedAt, ["endedAt"] = EndedAt, ["endedHow"] = EndedHow,
-        ["open"] = Open, ["overallMs"] = OverallMs, ["rebuilt"] = Rebuilt,
-        ["breakdown"] = new JsonArray([.. Breakdown.Select(b => (JsonNode)new JsonObject { ["category"] = b.Category, ["ms"] = b.Ms })]),
-    };
+        var o = new JsonObject
+        {
+            ["createdAt"] = CreatedAt, ["startedAt"] = StartedAt, ["endedAt"] = EndedAt, ["endedHow"] = EndedHow,
+            ["open"] = Open, ["overallMs"] = OverallMs, ["rebuilt"] = Rebuilt,
+            ["breakdown"] = new JsonArray([.. Breakdown.Select(b => (JsonNode)new JsonObject { ["category"] = b.Category, ["ms"] = b.Ms })]),
+        };
+        // Absent when nothing waited on a teammate.
+        if (MostWaitedOn is { } w) o["mostWaitedOn"] = new JsonObject { ["member"] = w.Member, ["ms"] = w.Ms };
+        return o;
+    }
 }
 
-/// <summary>A stretch of one category.</summary>
-public sealed record TimeBand(string Category, DateTimeOffset Start, DateTimeOffset End);
+/// <summary>
+/// The member a deliverable waited on most (B231): of its Waiting on a teammate time, how long it waited on this member's
+/// run or hand-back (the member of the card that waited).
+/// </summary>
+public sealed record WaitedOn(string Member, long Ms)
+{
+    /// <summary>"Most waited on: TesterWren (2 h 10 m)": the time split's and the digest's words.</summary>
+    public string Text => $"Most waited on: {Member} ({Span(Ms)})";
+
+    /// <summary>"2 h 10 m", "5 m 30 s", "45 s".</summary>
+    public static string Span(long ms)
+    {
+        var t = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+        var h = (long)t.TotalHours;
+        return h > 0 ? $"{h} h {t.Minutes} m" : t.Minutes > 0 ? $"{t.Minutes} m {t.Seconds} s" : $"{t.Seconds} s";
+    }
+}
+
+/// <summary>A stretch of one category. <see cref="On"/>: for Waiting on a teammate on a card, the member waited on (null otherwise).</summary>
+public sealed record TimeBand(string Category, DateTimeOffset Start, DateTimeOffset End, string? On = null);
 
 /// <summary>A moment on the axis; <see cref="Card"/> says whose, on a deliverable's timeline.</summary>
 public sealed record TimeMarker(string Kind, DateTimeOffset At, long? Card = null);
@@ -133,7 +157,7 @@ public sealed record DeliverableTimeline(long Id, TimeSummary Time, IReadOnlyLis
 /// </summary>
 public static class TimelineCalculator
 {
-    private readonly record struct Seg(string Category, bool Done, long Start, long End);
+    private readonly record struct Seg(string Category, bool Done, long Start, long End, string? On = null);
 
     public static CardTimeline Card(CardTimelineInput c, DateTimeOffset now)
     {
@@ -157,9 +181,9 @@ public static class TimelineCalculator
             while (si + 1 < states.Count && Ms(states[si + 1].At) <= a) si++;
             var st = si >= 0 ? states[si] : null;
             var (category, done) = Base(st, a, c.Member);
+            var member = st?.Member ?? c.Member;
             if (!done && category is not (TimeCategories.WaitingOnYou or TimeCategories.NotStarted))
             {
-                var member = st?.Member ?? c.Member;
                 var runs = c.Runs.Where(r => member is null || string.Equals(r.Member, member, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (In(c.Holds, a)) category = TimeCategories.WaitingForSlot;
                 else if (In(c.Stalls, a)) category = TimeCategories.Stalled;
@@ -170,7 +194,8 @@ public static class TimelineCalculator
                 // waits for its sender's run: it waits on a teammate.
                 else if (category == TimeCategories.WaitingForSlot) category = TimeCategories.WaitingOnTeammate;
             }
-            Add(segs, new Seg(category, done, a, b));
+            // Waiting on a teammate is waiting on the card's member: its run (busy elsewhere, its sender's run) or its hand-back.
+            Add(segs, new Seg(category, done, a, b, !done && category == TimeCategories.WaitingOnTeammate ? member : null));
         }
 
         bool open;
@@ -199,7 +224,10 @@ public static class TimelineCalculator
             }
         }
 
-        var bands = Clip(segs, created, end);
+        // The card's own bands as before: who a wait was on splits only its Live stretches (the deliverable reads them).
+        var whole = new List<Seg>();
+        foreach (var s in segs) Add(whole, s with { On = null });
+        var bands = Clip(whole, created, end);
         var markers = new List<TimeMarker> { new(TimeMarkers.Planned, c.Created, c.Id) };
         if (c.Started is { } started) markers.Add(new(TimeMarkers.Started, started, c.Id));
         for (var i = 1; i < segs.Count; i++)
@@ -210,7 +238,7 @@ public static class TimelineCalculator
             : c.EndedHow is { } h && c.EndedAt is { } endedAt && Math.Abs(Ms(endedAt) - end) <= 1000 ? h : "done";
         var time = new TimeSummary(Iso(c.Created), c.Started is { } s0 ? Iso(s0) : null, open ? null : Iso(At(end)), how, open,
             end - created, c.Rebuilt, Breakdown(bands));
-        var live = segs.Where(s => !s.Done).Select(s => new TimeBand(s.Category, At(s.Start), At(s.End))).ToList();
+        var live = segs.Where(s => !s.Done).Select(s => new TimeBand(s.Category, At(s.Start), At(s.End), s.On)).ToList();
         return new CardTimeline(c.Id, c.Member, c.Title, time, bands, [.. markers.OrderBy(m => m.At)], live);
     }
 
@@ -272,8 +300,41 @@ public static class TimelineCalculator
         }
         var startedAt = w.Cards.Select(c => c.Time.StartedAt).Where(s => s is not null).Min(StringComparer.Ordinal);
         var time = new TimeSummary(Iso(w.Created), startedAt, open ? null : Iso(At(end)), open ? null : final!.How, open,
-            end - created, w.Cards.Any(c => c.Time.Rebuilt), Breakdown(summary));
+            end - created, w.Cards.Any(c => c.Time.Rebuilt), Breakdown(summary),
+            MostWaitedOn(summary, w.Cards.SelectMany(c => c.Live).Where(b => b.Category == TimeCategories.WaitingOnTeammate && b.On is not null).ToList()));
         return new DeliverableTimeline(w.Id, time, rows, summary, [.. markers.OrderBy(m => m.At)]);
+    }
+
+    /// <summary>
+    /// Who the deliverable waited on most: over the time its summary is Waiting on a teammate, each moment counts once for
+    /// every member a card was waiting on then. The most (ties: by name, ordinal); null when nothing waited.
+    /// </summary>
+    private static WaitedOn? MostWaitedOn(IReadOnlyList<TimeBand> summary, IReadOnlyList<TimeBand> waits)
+    {
+        var sums = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in summary.Where(b => b.Category == TimeCategories.WaitingOnTeammate))
+        {
+            long from = Ms(s.Start), to = Ms(s.End);
+            var cuts = new SortedSet<long> { from, to };
+            foreach (var w in waits)
+            {
+                if (Ms(w.Start) > from && Ms(w.Start) < to) cuts.Add(Ms(w.Start));
+                if (Ms(w.End) > from && Ms(w.End) < to) cuts.Add(Ms(w.End));
+            }
+            var points = cuts.ToList();
+            for (var i = 0; i + 1 < points.Count; i++)
+            {
+                long a = points[i], b = points[i + 1];
+                foreach (var on in waits.Where(w => Ms(w.Start) <= a && a < Ms(w.End)).Select(w => w.On!).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    names.TryAdd(on, on);
+                    sums[on] = sums.GetValueOrDefault(on) + (b - a);
+                }
+            }
+        }
+        var top = sums.Where(kv => kv.Value > 0).OrderByDescending(kv => kv.Value).ThenBy(kv => names[kv.Key], StringComparer.Ordinal).FirstOrDefault();
+        return top.Key is null ? null : new WaitedOn(names[top.Key], top.Value);
     }
 
     // ---------------------------------------------------------------- helpers
@@ -319,7 +380,7 @@ public static class TimelineCalculator
     private static void Add(List<Seg> segs, Seg s)
     {
         if (s.End <= s.Start) return;
-        if (segs.Count > 0 && segs[^1].Category == s.Category && segs[^1].Done == s.Done && segs[^1].End == s.Start)
+        if (segs.Count > 0 && segs[^1].Category == s.Category && segs[^1].Done == s.Done && segs[^1].End == s.Start && segs[^1].On == s.On)
             segs[^1] = segs[^1] with { End = s.End };
         else segs.Add(s);
     }

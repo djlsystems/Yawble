@@ -31,6 +31,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.setDefaults", async (p, ct) => S(await SetTeamDefaultsAsync(p, ct)));
         routes.Change("teams.generateNames", async (p, ct) => await GenerateNamesAsync(p, ct));
         routes.Read("teams.agents", async (p, ct) => await AgentsAsync(p.Long("teamId"), ct));
+        // The Team page's banner: { bottleneck } the team's bottleneck line (Teams.Bottleneck, as the status tool says it), or null.
+        // Read from the cards teams.agents sends (beside the bus gate, as the page polls it).
+        routes.Read("teams.bottleneck", async (p, ct) => new JsonObject { ["bottleneck"] = Teams.Bottleneck.Line(await bus.AgentCardsForScreenAsync(p.Long("teamId"), ct)) });
         // Settings > Teams > Roles: the role catalog; Team settings > Hiring: who the team's Manager may hire.
         routes.Read("roles.list", async (p, ct) => S(await bus.RolesAsync(ct)));
         routes.Change("roles.save", async (p, ct) => S(await bus.SaveRoleAsync(new RoleRow(p.OptStr("name") ?? "", p.OptStr("job") ?? "", p.OptStr("agent") ?? "", p.OptStr("model")),
