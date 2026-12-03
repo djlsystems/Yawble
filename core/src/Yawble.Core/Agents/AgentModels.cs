@@ -183,7 +183,7 @@ public sealed class ModelCatalog(
     };
 
     public static IReadOnlyList<string> CodexModels { get; } = ["gpt-6.1-sol", "gpt-6.1-terra"];
-    public static IReadOnlyList<string> GrokModels { get; } = ["grok-4.7-build", "grok-4.6-build"];
+    public static IReadOnlyList<string> GrokModels { get; } = ["grok-4.7", "grok-4.7-build-fast"];
     public static IReadOnlyList<string> CopilotModels { get; } = ["mai-code-2-flash"];
     public static IReadOnlyList<string> AntigravityModels { get; } = ["gemini-4-carbon-medium", "gemini-4-neon-medium", "gemini-3.8-flash-medium", "gemini-3.1-pro-high"];
 }

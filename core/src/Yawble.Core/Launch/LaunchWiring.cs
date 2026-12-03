@@ -71,6 +71,9 @@ public sealed class LaunchWiring : IAsyncDisposable
     /// <summary>What the gateway keeper's last <c>grok models</c> printed, for the model pickers (it is never run for them).</summary>
     public string? GrokModelsOutput() => _keeper?.ModelsOutput;
 
+    /// <summary>The model list <paramref name="cli"/>'s last run fetched through the gateway (Copilot), or null.</summary>
+    public IReadOnlyList<string>? ModelsSeen(Policy.AgentCli cli) => _gatewayHost?.ModelLists.For(cli);
+
     /// <summary>The person's own CLI settings (read only), whose model a member with none and no agent default is launched with.</summary>
     public Agents.ICliModelSettings? ModelSettings { get; private init; }
 
@@ -120,6 +123,8 @@ public sealed class LaunchWiring : IAsyncDisposable
         {
             // Read the web's CA: made on first use, its key in the credential store (ReadWebCa).
             ReadWebCa = new ReadWebCa(credentials.Store),
+            // The model lists runs were answered (Copilot has no listing command), ids only.
+            ModelLists = new ModelListsSeen(Path.Combine(data, "model-lists.json")),
         };
         ISandboxBackend backend = OperatingSystem.IsWindows()
             ? new WxcExecBackend(Path.Combine(AppContext.BaseDirectory, "wxc-exec.exe"), Path.Combine(data, "requests"))
