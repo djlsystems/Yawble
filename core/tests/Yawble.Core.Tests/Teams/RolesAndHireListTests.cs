@@ -431,11 +431,26 @@ public class RolesAndHireListTests
         Assert.Equal("bad_params", error.Code);
     }
 
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(20, 10)]
+    public async Task Card1030_InclusiveBalanceBoundsRoundTrip(int count, int every)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        await rig.Call("teams.setHireList", new { team, rows = new object[] { new { role = "Developer", agent = "claude", count }, new { role = "Tester", agent = "claude", ratioOf = "DEVELOPER", ratioEvery = every } } });
+        var rows = (await rig.Call("teams.hireList", new { team }))!.AsArray();
+        Assert.Equal(count, rows[0]!["count"]!.GetValue<int>());
+        Assert.Equal(every, rows[1]!["ratioEvery"]!.GetValue<int>());
+        Assert.Equal("Developer", rows[1]!["ratioOf"]!.GetValue<string>());
+    }
+
     public static TheoryData<string, object, string> BadBalances => new()
     {
         { "both", new { role = "Tester", agent = "claude", count = 1, ratioOf = "Developer", ratioEvery = 2 }, "the Tester row has both a count and a ratio; give one or the other" },
         { "count and ratioEvery", new { role = "Tester", agent = "claude", count = 1, ratioEvery = 2 }, "the Tester row has both a count and a ratio; give one or the other" },
         { "count 0", new { role = "Tester", agent = "claude", count = 0 }, "the Tester row's count must be from 1 to 20: 0 is not" },
+        { "count -1", new { role = "Tester", agent = "claude", count = -1 }, "the Tester row's count must be from 1 to 20: -1 is not" },
         { "count 21", new { role = "Tester", agent = "claude", count = 21 }, "the Tester row's count must be from 1 to 20: 21 is not" },
         { "count huge", new { role = "Tester", agent = "claude", count = 10_000_000_000L }, "the Tester row's count must be from 1 to 20: 2147483647 is not" },
         { "every 0", new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 0 }, "the Tester row's ratio must be 1 per 1 to 10 Developer: 0 is not" },
