@@ -3,7 +3,7 @@ import { readOnly, vChange } from '../remoteAccess';
 import { computed, ref } from 'vue';
 import type { NetworkAnswer, NetworkAsk, NetworkAskChoice, YawbleApi } from '../../../shared/api';
 import { errorText, isRemoteRefusal } from '../api';
-import { hostsLabel } from '../networkAskGroups';
+import { domainPatternOf, hostsLabel } from '../networkAskGroups';
 import { displayName } from '../faces/faces';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
@@ -33,8 +33,13 @@ const choices = computed(() => CHOICES.filter((c) => !props.ask.choices?.length 
 const all = computed(() => (props.group?.length ? props.group : [props.ask]));
 const hosts = computed(() => [...new Set(all.value.map((a) => a.host))]);
 const hostLine = computed(() => hostsLabel(hosts.value));
-/** The domain allow the core offers for the item ("*.digicert.com"), or null: then only the host is allowed. */
-const domainPattern = computed(() => all.value.map((a) => a.domainPattern).find((p) => !!p) ?? null);
+/**
+ * The domain allow the core offers for the item ("*.digicert.com"), or null: then only the hosts are allowed. Only
+ * when every host of the item is under that one domain (a card's item may span several).
+ */
+const domainPattern = computed(() => domainPatternOf(all.value));
+/** The card the item's asks came from (one card's hosts are one item); null when not known. */
+const card = computed(() => all.value.map((a) => a.card).find((c) => typeof c === 'number') ?? null);
 const target = ref<'host' | 'domain'>('host');
 const reason = computed(() => all.value.find((a) => a.reason)?.reason ?? null);
 const hint = computed(() => all.value.find((a) => a.hint)?.hint ?? null);
@@ -79,7 +84,9 @@ async function answer(choice: NetworkAskChoice) {
       <strong data-test="network-ask-member">{{ displayName(ask.memberName) }}</strong>
       <span class="muted"> · {{ ask.team }}</span> asks to reach
       <code data-test="network-ask-host">{{ hostLine }}</code>
+      <span v-if="card !== null" class="muted" data-test="network-ask-card"> for card {{ card }}</span>
     </p>
+    <p v-if="hosts.length > 1" class="small muted" data-test="network-ask-all">One answer covers all {{ hosts.length }} hosts listed here: Allow allows each of them, Deny denies each of them.</p>
     <p v-if="reason" class="small" data-test="network-ask-reason"><span class="muted">The agent's words:</span> {{ reason }}</p>
     <p v-else class="small" data-test="network-ask-refused"><span class="muted">Refused:</span> <code>{{ refused || 'a request' }}</code></p>
     <p v-if="hint" class="small hint" data-test="network-ask-hint">{{ hint }}</p>

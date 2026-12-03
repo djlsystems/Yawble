@@ -20,6 +20,12 @@ public sealed record ScriptCaller(string Team, string Member, long RunId, bool D
 
     /// <summary>Told what the call waits for, for the run's log ("sms's CreateMessage waits for the person's approval in Needs you (request 7)").</summary>
     public Action<string>? Said { get; init; }
+
+    /// <summary>
+    /// The folders a mailbox send may attach files from: the team's documents and the folders granted to the script's member or its
+    /// team, as real paths. Null or empty: a send attaches nothing.
+    /// </summary>
+    public IReadOnlyList<string>? AttachRoots { get; init; }
 }
 
 /// <summary>
@@ -129,10 +135,16 @@ public sealed partial class IntegrationService
     /// Raises the approval for a script's call of an "ask" action and waits for the person's answer. Returns who approved; throws
     /// <see cref="ScriptApiRefusedException"/> when the person declined. When <paramref name="ct"/> ends first (the run ended) the request is withdrawn.
     /// </summary>
-    private async Task<Provenance.Actor> AskForScriptAsync(ScriptCaller caller, ApiRecord api, ApiOp op, long teamId, string member, JsonObject args, CancellationToken ct)
+    private Task<Provenance.Actor> AskForScriptAsync(ScriptCaller caller, ApiRecord api, ApiOp op, long teamId, string member, JsonObject args, CancellationToken ct) =>
+        AskForScriptAsync(caller, "api:" + api.Name, op.Id, $"{api.Name}'s {op.Id}", teamId, member, [op.Id, SecretScrubber.Scrub(args.ToJsonString())], ct);
+
+    /// <summary>
+    /// The request for the person's approval of a script's call of <paramref name="action"/> on <paramref name="integration"/> ("api:name",
+    /// "email:name"), shown as <paramref name="label"/>, with <paramref name="askArgs"/> as the request's args; waits for the answer (see above).
+    /// </summary>
+    private async Task<Provenance.Actor> AskForScriptAsync(ScriptCaller caller, string integration, string action, string label, long teamId, string member,
+        string[] askArgs, CancellationToken ct)
     {
-        var integration = "api:" + api.Name;
-        string[] askArgs = [op.Id, SecretScrubber.Scrub(args.ToJsonString())];
         var run = caller.RunId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var reason = caller.Script is { Length: > 0 } script ? $"The script {Clip(script, 100)} calls it (script run {run})." : $"A script calls it (script run {run}).";
         var waiter = new TaskCompletionSource<ScriptAskAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -145,14 +157,14 @@ public sealed partial class IntegrationService
                 INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, action)
                 VALUES ($at, $i, $t, $m, $a, $r, 0, 0, $action) RETURNING id;
                 """,
-                ("$at", Now()), ("$i", integration), ("$t", teamId), ("$m", member), ("$a", JsonSerializer.Serialize(askArgs)), ("$r", reason), ("$action", op.Id));
+                ("$at", Now()), ("$i", integration), ("$t", teamId), ("$m", member), ("$a", JsonSerializer.Serialize(askArgs)), ("$r", reason), ("$action", action));
             _scriptAsks[id] = waiter;
         }
         AsksChanged?.Invoke(); // the request waits from here: the call's "asked" line is written before it
-        var ask = new AskRow(id, "", integration, teamId, member, askArgs, reason, 0, 0, "pending", null, null, null, op.Id);
+        var ask = new AskRow(id, "", integration, teamId, member, askArgs, reason, 0, 0, "pending", null, null, null, action);
         try
         {
-            caller.Said?.Invoke($"{api.Name}'s {op.Id} waits for the person's approval in Needs you (request {id})");
+            caller.Said?.Invoke($"{label} waits for the person's approval in Needs you (request {id})");
             ScriptAskAnswer answer;
             using (caller.Waiting?.Invoke())
             {
@@ -166,7 +178,7 @@ public sealed partial class IntegrationService
                 }
             }
             if (answer.Approved) return answer.Who;
-            throw new ScriptApiRefusedException($"declined: the person declined {api.Name}'s {op.Id} (request {id})" +
+            throw new ScriptApiRefusedException($"declined: the person declined {label} (request {id})" +
                 (string.IsNullOrWhiteSpace(answer.Note) ? "" : ": " + answer.Note.Trim()) + "; nothing was sent");
         }
         finally

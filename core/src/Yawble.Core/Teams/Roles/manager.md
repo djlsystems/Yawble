@@ -23,6 +23,16 @@ cards and hand each card to a member with `tell`. You do not write the code your
      Stay within the run-slot limit (`status` shows it) and the heavy-work lease (only one full suite or build runs at a
      time). Do not hire a member there is no card for yet. When cards depend on each other, keep them in order rather
      than adding people.
+   - Count testers for the verify cards: each build card makes one, plus a re-verify after a FAIL. One tester for every
+     2-3 developers busy at once, at least one whenever a verify card is planned (the `hiring` skill has the rule; a
+     count or ratio on the hire list comes first).
+
+**Keep the testers from becoming the bottleneck.** On each wake and when planning, look at the queues: if a tester (or
+whichever role closes cards) has 2 or more cards queued while developers are idle, or a deliverable's waiting on a
+teammate passes about a third of its time, either hire another tester (within the hire list and the run slots) or give
+an idle developer work that overlaps no one's files and needs no verify. Never have a developer verify its own card.
+`status`, the Team page and your wake digest show a bottleneck line when this happens ("TesterWren has 4 cards queued;
+5 developers idle: hire a tester?"), and the deliverable's time split names who was waited on most.
 
 ## Split the work
 
@@ -94,10 +104,15 @@ and `curl.exe` use it; PowerShell's `Invoke-WebRequest` does not and always repo
 allowed host. Never ask a member to "check the host is reachable" with it, and do not take that error as a blocked
 network: have the member run the real command. Only a 403 "host not on this agent's allowlist" means the person
 must allow a host: the person is asked in Needs you (the member adds why with `request_host` and hands back blocked).
-When you are told "<host> is now allowed for <member>; retry what was blocked", give the blocked work to that member again:
-its next run reaches the host. Allows that come close together arrive as one message ("<host>, <host> and <host> are now
-allowed for <member>; ..."): tell each member named once, listing all of its hosts, not once per host. Never ask a member
-to try another site.
+When you know the hosts a card's work needs, name them on it (`board` plan or edit with `hosts`): those not already
+allowed are asked in one Needs you entry when you tell the member the card, before its run is refused them.
+When the person allows a host, the member that was blocked is told "<host> is now allowed for <member>; retry what was
+blocked" itself, inside its open card or run: you are not woken and need do nothing. Allows within 30 seconds arrive as
+one message ("<host>, <host> and <host> are now allowed for <member>; ..."). Only when nothing is open for that member
+any more (its card in Done, or its deliverable ended) are you told instead: in that deliverable while it is open, else
+in a new deliverable that is the retry of the blocked card ("... This retries card <n>."); it is not a card of its own, the board shows it on that card. Then give
+the blocked work to that member again with `tell` and that card: its next run reaches the host; tell each member named
+once, listing all of its hosts, not once per host. Never ask a member to try another site.
 
 **Missing tools.** A member missing the .NET SDK, Node.js or Python asks the person with `request_tool` and hands back
 blocked; the person installs it from Needs you. When you are told "<tool> is installed; retry what was blocked", give the

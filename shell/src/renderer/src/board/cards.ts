@@ -58,6 +58,29 @@ export function cardFace(card: BoardCard): MemberState {
   }
 }
 
+/**
+ * The deliverables that retried a card (the core's BoardCard.retries), each once, in the core's order: only entries whose
+ * deliverable is a positive whole number. Anything else (absent, null, not an array, a bad entry) is no retry.
+ */
+export function retryDeliverables(card: { retries?: unknown }): number[] {
+  const r = card.retries;
+  if (!Array.isArray(r)) return [];
+  const out: number[] = [];
+  for (const e of r) {
+    const d = e && typeof e === 'object' ? (e as { deliverable?: unknown }).deliverable : undefined;
+    if (typeof d === 'number' && Number.isSafeInteger(d) && d > 0 && !out.includes(d)) out.push(d);
+  }
+  return out;
+}
+
+/** "Retried in deliverable 12" / "Retried in deliverables 12 and 15" / "... 12, 15 and 16"; null for none. */
+export function retryLabel(card: { retries?: unknown }): string | null {
+  const ds = retryDeliverables(card);
+  if (!ds.length) return null;
+  if (ds.length === 1) return `Retried in deliverable ${ds[0]}`;
+  return `Retried in deliverables ${ds.slice(0, -1).join(', ')} and ${ds[ds.length - 1]}`;
+}
+
 /** Newest change first within a lane, then by id. */
 export function inLane<T extends { lane: string; updatedAt: string; id: number }>(cards: T[], lane: string): T[] {
   return cards.filter((c) => c.lane === lane).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : b.id - a.id));

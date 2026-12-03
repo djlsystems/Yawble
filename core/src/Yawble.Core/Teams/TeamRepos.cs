@@ -289,6 +289,9 @@ public sealed partial class TeamRepos
     {
         var u = (url ?? "").Trim();
         if (!IsAddress(u)) throw new ArgumentException(NotAnAddress);
+        // A link or junction at the target would take the clone, and its removal after a failure, to wherever it points.
+        if (Ops.PathLinks.IsLink(target))
+            throw new ArgumentException($"{target} is a link, which is not followed: remove it first");
         var wasThere = Directory.Exists(target);
         if (wasThere && Directory.EnumerateFileSystemEntries(target).Any())
             throw new ArgumentException($"{target} is already there; pick it as the team's folder instead, or remove it first");
@@ -317,25 +320,14 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// Removes a clone this app made at <paramref name="target"/>, quietly (a failure is logged). With
-    /// <paramref name="keepFolder"/> (the folder was there, empty, before the clone) only what is inside it goes.
+    /// <paramref name="keepFolder"/> (the folder was there, empty, before the clone) only what is inside it goes. A link in
+    /// the clone is removed itself, never followed; the clone's folder itself a link is left as it is (<see cref="Ops.TreeRemoval"/>).
     /// </summary>
     private void RemoveCloneQuietly(string target, bool keepFolder)
     {
         var left = new List<string>();
-        if (!keepFolder) DeleteTreeQuietly(target, left);
-        else if (Directory.Exists(target))
-        {
-            try
-            {
-                foreach (var dir in Directory.EnumerateDirectories(target)) DeleteTreeQuietly(dir, left);
-                foreach (var file in Directory.EnumerateFiles(target))
-                {
-                    File.SetAttributes(file, FileAttributes.Normal);
-                    File.Delete(file);
-                }
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{target}: {e.Message}"); }
-        }
+        if (keepFolder) Ops.TreeRemoval.Empty(target, left);
+        else Ops.TreeRemoval.Remove(target, left);
         foreach (var l in left) _log?.Invoke($"could not remove a clone that was not finished: {l}");
     }
 

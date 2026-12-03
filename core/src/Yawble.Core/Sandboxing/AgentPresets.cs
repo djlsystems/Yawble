@@ -638,7 +638,18 @@ public static class AgentPresets
                 env["CLAUDE_CODE_TMPDIR"] = l.Tmp;
                 // Windows: Claude Code's shell tool needs Git Bash or its PowerShell tool. Git Bash (MSYS2) cannot
                 // start in a ProcessContainer (microsoft/mxc#1061), so the PowerShell tool is used.
-                if (l.Os == TargetOs.Windows) env["CLAUDE_CODE_USE_POWERSHELL_TOOL"] = "1";
+                if (l.Os == TargetOs.Windows)
+                {
+                    env["CLAUDE_CODE_USE_POWERSHELL_TOOL"] = "1";
+                    // Its shell launcher wraps PowerShell in `cmd.exe /d /s /c "... > file 2>&1"` with ignored std
+                    // handles; in the container cmd.exe then crashes (0xC0000005) and every call reports "Exit code 5"
+                    // Off, PowerShell is started directly and its own exit code is reported.
+                    env["CLAUDE_CODE_DISABLE_WINDOWS_SHELL_LAUNCHER"] = "1";
+                    // Unset, Windows PowerShell puts the personal module folder first, and the container's Documents
+                    // folder does not resolve, so that entry is the RELATIVE "WindowsPowerShell\Modules": a module in a
+                    // cloned repo's WindowsPowerShell\Modules would auto-load on a command name. Only the system folders.
+                    env[PowerShellModulePathVariable] = WindowsPowerShellModulePath;
+                }
                 break;
             case CredentialMode.GrokLogin:
             case CredentialMode.GrokGatewaySignIn:
@@ -702,6 +713,17 @@ public static class AgentPresets
         return env;
     }
 
+    /// <summary>Windows PowerShell's module search path variable.</summary>
+    public const string PowerShellModulePathVariable = "PSModulePath";
+
+    /// <summary>
+    /// A Windows Claude run's PSModulePath: the machine's two system module folders only, absolute, no trailing
+    /// separator. Never a relative entry, nothing under the home, the app data root or a clone.
+    /// </summary>
+    public static readonly string WindowsPowerShellModulePath = string.Join(';',
+        SandboxRequestCompiler.WindowsSystemRoot[..2] + @"\Program Files\WindowsPowerShell\Modules",
+        SandboxRequestCompiler.WindowsSystemRoot + @"\System32\WindowsPowerShell\v1.0\Modules");
+
     /// <summary>The variable that carries Copilot's host token into its run (the one credential a run's env holds).</summary>
     public const string CopilotTokenVariable = "COPILOT_GITHUB_TOKEN";
 
@@ -722,7 +744,12 @@ public static class AgentPresets
             // nudge, and with no seed its onboarding check CONNECTs straight to api.anthropic.com.
             var settings = new JsonObject
             {
-                ["permissions"] = new JsonObject { ["defaultMode"] = "bypassPermissions" },
+                // Windows: the Bash tool is refused. Git Bash (msys-2.0.dll) cannot start in a ProcessContainer
+                // (0xC0000142: it opens \Sessions\<n>\BaseNamedObjects by its native path; microsoft/mxc#1061), so it
+                // would only ever report 66. Deny rules apply in bypassPermissions mode; the PowerShell tool is another name.
+                ["permissions"] = l.Os == TargetOs.Windows
+                    ? new JsonObject { ["defaultMode"] = "bypassPermissions", ["deny"] = new JsonArray("Bash") }
+                    : new JsonObject { ["defaultMode"] = "bypassPermissions" },
                 ["skipDangerousModePermissionPrompt"] = true,
                 // Agents' commits and pull requests carry no AI attribution (no "Co-Authored-By: Claude" trailer, no
                 // "Generated with" line): "attribution" is the current key, includeCoAuthoredBy the older one.

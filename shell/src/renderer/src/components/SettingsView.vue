@@ -12,15 +12,16 @@ import CompanionPanel from './CompanionPanel.vue';
 import ConciergeSettings from './ConciergeSettings.vue';
 import TeamsSettings from './TeamsSettings.vue';
 import ScriptsSettings from './ScriptsSettings.vue';
+import NetworkSettings from './NetworkSettings.vue';
 import type { MenuItem } from './Sidebar.vue';
 import LoadingNote from './LoadingNote.vue';
 
 /**
  * Settings, one page with tabs: General (how the app runs on this computer), Agents, Concierge (its default agent), Teams
  * (New Team defaults and the member-name list), Skills, Guardrails (the global
- * policy), Integrations, Scripts (what applies to every script), Cloud Link, Health, Companion (yawble-companion; this computer only), System. Each tab shows its screen in place.
+ * policy), Network (the built-in certificate-check hosts, read-only), Integrations, Scripts (what applies to every script), Cloud Link, Health, Companion (yawble-companion; this computer only), System. Each tab shows its screen in place.
  */
-export type SettingsTab = 'general' | 'health' | 'companion' | 'concierge' | 'teams' | 'scripts' | MenuItem;
+export type SettingsTab = 'general' | 'health' | 'companion' | 'concierge' | 'teams' | 'scripts' | 'network' | MenuItem;
 
 const props = defineProps<{
   api?: YawbleApi; tab: SettingsTab; teams: TeamSummary[]; pollMs?: number; integrationsTab?: 'cli' | 'api' | 'mcp' | 'connections' | null;
@@ -50,6 +51,7 @@ const tabs = computed(() => [
   { id: 'teams' as const, label: 'Teams', test: 'open-teams' },
   { id: 'skills' as const, label: 'Skills', test: 'open-skills' },
   { id: 'globalPolicy' as const, label: 'Guardrails', test: 'open-global-policy' },
+  { id: 'network' as const, label: 'Network', test: 'open-network' },
   { id: 'integrations' as const, label: 'Integrations', test: 'open-integrations' },
   { id: 'scripts' as const, label: 'Scripts', test: 'open-scripts-settings' },
   ...(api.remote ? [] : [{ id: 'link' as const, label: 'Cloud Link', test: 'open-link' }]),
@@ -124,6 +126,7 @@ async function set(patch: Partial<ShellSettings>) {
       <ConciergeSettings v-else-if="tab === 'concierge'" :api="api" />
       <TeamsSettings v-else-if="tab === 'teams'" :api="api" />
       <ScriptsSettings v-else-if="tab === 'scripts'" :api="api" />
+      <NetworkSettings v-else-if="tab === 'network'" :api="api" />
       <SkillsDialog v-else-if="tab === 'skills'" inline :fill="fill" :api="api" :teams="teams" />
       <GlobalPolicyDialog v-else-if="tab === 'globalPolicy'" inline :api="api" :poll-ms="pollMs" @changed="emit('changed')" />
       <IntegrationsPanel v-else-if="tab === 'integrations'" :key="integrationsTab ?? 'cli'" :api="api" :teams="teams" :initial-tab="integrationsTab ?? null" />
