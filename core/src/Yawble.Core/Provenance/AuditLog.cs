@@ -71,6 +71,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "monitor.readWeb", "teams.readWebSites",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
+        // Needs you's release setup checklists, polled (Check again and the checkout update are audited).
+        "teams.releaseChecklists",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.

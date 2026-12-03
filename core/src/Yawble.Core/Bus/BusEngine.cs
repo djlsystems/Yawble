@@ -389,6 +389,9 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// <summary>The folder asks (a folder an agent asked to read or write), behind the request_folder tool; null when not wired.</summary>
     public Integrations.FolderAskService? FolderAsks { get; set; }
 
+    /// <summary>The release setup checklists in Needs you (one per team and platform); null when there are no host tasks.</summary>
+    public Tasks.ReleaseSetupChecklist? ReleaseChecklist { get; set; }
+
     internal Task<Message> HandbackAsync(RunContext run, string delivered, CancellationToken ct) =>
         WithGate(() =>
         {

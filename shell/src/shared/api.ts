@@ -999,6 +999,22 @@ export interface ToolAsk {
   lastResult?: ToolInstallCode | null;
 }
 /**
+ * One line of a release setup check (teams.releaseChecklists): ok (what, and what it said), fail (what, and the message
+ * as written, for the person to act on), or other (a line the check wrote in no known form, kept as it was in text).
+ * action: updateCheckout on the release script's line (teams.releaseUpdateCheckout), else null.
+ */
+export interface ReleaseCheckLine { state: 'ok' | 'fail' | 'other'; what: string; text: string; action: 'updateCheckout' | null }
+/**
+ * A team's release setup checklist for one platform, in Needs you (teams.releaseChecklists). state: ok (closed: every
+ * line ok), failing, waiting (the check task waits for the person's approval), checking, or not-run (the line says why).
+ * source: check (the check task) or watcher (a release watcher run failed for a setup reason). result: the check's RESULT line.
+ */
+export interface ReleaseChecklist {
+  teamId: number; team: string; platform: 'mac' | 'linux'; state: 'ok' | 'failing' | 'waiting' | 'checking' | 'not-run';
+  lines: ReleaseCheckLine[]; source: 'check' | 'watcher'; result: string | null; runId: number | null; exitCode: number | null;
+  askId: number | null; at: string; open: boolean; task: string;
+}
+/**
  * What an install or Check again came to: installed (the program is found, the asks closed), failed (the installer ran,
  * the program is still not found: Try again), cancelled (pkexec 126: the password window was closed), notAuthorized
  * (pkexec 127), homeOnly (only under the home folder), notFound (Check again: not there yet), busy (another install

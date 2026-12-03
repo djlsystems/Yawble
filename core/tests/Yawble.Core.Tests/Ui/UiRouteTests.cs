@@ -129,6 +129,9 @@ public class UiRouteTests
         teams.quiet: read
         teams.readWeb: read, change with on
         teams.readWebSites: read
+        teams.releaseCheckAgain: change
+        teams.releaseChecklists: read
+        teams.releaseUpdateCheckout: change
         teams.removeApproval: change
         teams.removeReadWebPassthrough: change
         teams.removeRepo: change
