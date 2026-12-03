@@ -219,7 +219,7 @@ describe('McpAddDialog', () => {
 
 const remoteServer = (o: Partial<McpServerInfo> = {}): McpServerInfo => ({
   name: 'linear', command: '', args: [], status: 'running: 4 tools', all: false, teams: [], transport: 'http', url: 'https://mcp.linear.test/mcp',
-  auth: { type: 'oauth' }, env: [], connection: { id: 5, name: 'linear sign-in', status: 'needs_reconnect', statusReason: 'refused' }, sources: ['Cursor'],
+  auth: { type: 'oauth', header: null }, env: [], connection: { id: 5, name: 'linear sign-in', status: 'needs_reconnect', statusReason: 'refused' }, sources: ['Cursor'],
   counts: null, tools: [], rules: [], ...o,
 });
 

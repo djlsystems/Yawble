@@ -26,7 +26,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>, remote = fal
 }
 const server = (o: Partial<McpServerInfo> = {}): McpServerInfo => ({
   name: 'linear', command: '', args: [], status: 'running: 4 tools', all: false, teams: [], transport: 'http', url: 'https://mcp.linear.test/mcp',
-  auth: { type: 'oauth' }, env: [], connection: { id: 5, name: 'linear sign-in', status: 'needs_reconnect', statusReason: 'refused' }, sources: [],
+  auth: { type: 'oauth', header: null }, env: [], connection: { id: 5, name: 'linear sign-in', status: 'needs_reconnect', statusReason: 'refused' }, sources: [],
   counts: null, tools: [], rules: [], ...o,
 });
 const base = (extra: Record<string, (p: any) => unknown> = {}) => ({
@@ -134,7 +134,7 @@ describe('Add dialog: what it refuses, keeps and resets', () => {
 
 describe('Replace secrets on an existing server', () => {
   it('replaceTokenSavesOnlyTheSecretAndHighlightsWhenNeeded', async () => {
-    const { w, calls } = await openEdit(server({ auth: { type: 'bearer' } }));
+    const { w, calls } = await openEdit(server({ auth: { type: 'bearer', header: null } }));
     expect(t(w, 'needs-new-token').text()).toBe('needs a new token');
     await t(w, 'replace-token').setValue('newtok');
     await t(w, 'save-signin').trigger('click');
@@ -154,7 +154,7 @@ describe('Replace secrets on an existing server', () => {
   });
 
   it('switchingToServerSignsMeOnlySignsInAndSavesNothingFirst', async () => {
-    const { w, calls } = await openEdit(server({ auth: { type: 'none' }, connection: null }));
+    const { w, calls } = await openEdit(server({ auth: { type: 'none', header: null }, connection: null }));
     await t(w, 'edit-signin-oauth').setValue(true);
     await t(w, 'save-signin').trigger('click');
     await flushPromises();
@@ -163,7 +163,7 @@ describe('Replace secrets on an existing server', () => {
   });
 
   it('abandonedSignInSavesNoOauthAuth', async () => {
-    const f = fakeApi({ 'integrations.mcpList': () => [server({ auth: { type: 'none' }, connection: null })], 'integrations.mcpSave': () => ({ ok: true }),
+    const f = fakeApi({ 'integrations.mcpList': () => [server({ auth: { type: 'none', header: null }, connection: null })], 'integrations.mcpSave': () => ({ ok: true }),
       'integrations.mcpSignIn': () => { throw new Error('sign-in cancelled'); },
       'integrations.checklist': () => { throw new Error('none'); }, 'integrations.discoverStatus': () => ({ state: 'idle' }) });
     const w = mount(IntegrationDialog, { props: { api: f.api, kind: 'mcp', name: 'linear', teams: [] } });
@@ -175,7 +175,7 @@ describe('Replace secrets on an existing server', () => {
   });
 
   it('remoteViewHidesReplaceBoxes', async () => {
-    const { w } = await openEdit(server({ auth: { type: 'bearer' } }), true);
+    const { w } = await openEdit(server({ auth: { type: 'bearer', header: null } }), true);
     expect(w.find('[data-test=mcp-secrets]').exists()).toBe(false);
   });
 });

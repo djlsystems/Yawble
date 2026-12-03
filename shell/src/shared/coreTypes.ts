@@ -563,6 +563,10 @@ export interface DiscoverChecklistData {
 /** The walk's state (integrations.discover / discoverStatus). */
 export interface DiscoverJobData {
   state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled' | string; cli?: string; found?: number; walked?: number; current?: string; seconds?: number; error?: string | null; started?: boolean;
+  /** True when the walk stopped because the CLI is not signed in; null otherwise. Older cores: absent. */
+  needsSignIn?: true | null;
+  /** The last walk's result; null while running or never run. Older cores: absent. */
+  outcome?: DiscoverOutcomeData | null;
 }
 /** An environment variable of a local MCP server: a secret one never carries its value (`set` and a masked `shown` instead). */
 export interface McpEnvView { name: string; secret: boolean; value?: string; set?: boolean; shown?: string | null }
@@ -570,7 +574,7 @@ export interface McpEnvView { name: string; secret: boolean; value?: string; set
 export interface McpServerInfo {
   name: string; command: string; args: string[]; status: string | null; all: boolean; teams: number[];
   transport: 'stdio' | 'http'; url: string | null;
-  auth: { type: 'none' | 'bearer' | 'header' | 'oauth'; header?: string } | null;
+  auth: McpAuthView | null;
   env: McpEnvView[];
   connection: { id: number; name: string; status: string; statusReason: string | null } | null;
   sources: string[];
@@ -614,7 +618,7 @@ export interface ApiRow {
   status: string | null; all: boolean; teams: number[]; counts: DiscoverChecklistData['counts'] | null;
 }
 /** integrations.emailList: a mailbox (an email account Connection) that scripts on the teams it is turned on for can read. */
-export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: unknown; enabledAll: boolean; teamIds: number[] }
+export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: string | null; enabledAll: boolean; teamIds: number[] }
 /** A team's send policy for one mailbox (core: IntegrationService.EmailSend.cs, SendPolicyJson). recipients: exact addresses and "@domain"
  * rules in lower case; none: the team cannot send through the mailbox. mode 'send' sends at once, 'ask' waits for the person's approval.
  * sentLast24h: the team's sends through the mailbox in the last 24 hours, now (read-only). */
@@ -648,10 +652,10 @@ export type OAuthDiscoverResult =
   | { found: false };
 /** integrations.oauthSignIn params: with `api`, the addresses and scopes come from the API (given addresses must match); an empty
  * clientSecret with connectionId keeps the stored one. */
-export interface OAuthSignInParams {
+export type OAuthSignInParams = {
   connectionId?: number; name?: string; provider?: string; authorizeUrl?: string; tokenUrl?: string; clientId: string; clientSecret?: string;
   scopes?: string[]; api?: string;
-}
+};
 export interface OAuthSignInResult { ok: true; connection: { id: number; name: string; status: Connection['status']; statusReason: string | null } }
 /** A watch (integrations.watches): an integration's command looked at every few minutes; new items become events. */
 export interface WatchInfo {
@@ -685,7 +689,7 @@ export interface TaskAskDetail {
 /** A call waiting for the person's approval (integrations.asks). A request to run a program has task = true, a detail, its team's name and who asks. */
 export interface IntegrationAsk {
   id: number; at: string; integration: string; teamId: number; member: string; command: string; reason: string; deliverable: number;
-  repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string; detail?: TaskAskDetail | null;
+  repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string | null; detail?: TaskAskDetail | null;
   team?: string | null; asker?: string | null;
 }
 export interface HostTaskDef {
@@ -1572,3 +1576,92 @@ export type GitDeleteBranchesParams = { teamId: number; repo?: string; branches:
 export type BranchRealignParams = GitTeamRef & { repo?: string; member: string; expectOld?: string; expectNew?: string };
 /** git.webLink params: team is an id or a name (a numeric text counts as an id). */
 export type GitWebLinkParams = ({ teamId: number; team?: string | number } | { team: string | number; teamId?: number }) & { repo?: string } & GitWebLinkQuery;
+
+// ---- integrations ----
+
+/** The plain acknowledgement most integrations.* writes answer. */
+export interface IntegrationOk { ok: true }
+/** integrations.enable / apiEnable / mcpEnable / emailEnable params: offer to every team (all) and/or turn one team on or off (on defaults to true). */
+export type IntegrationEnableParams = { name: string; all?: boolean; teamId?: number; on?: boolean };
+/** integrations.list: the CLIs (catalog and added) and how many asks wait across all teams. */
+export interface IntegrationsListResult { integrations: IntegrationInfo[]; pendingAsks: number }
+/** integrations.detect: the CLI as just looked at (its path, the first line of --version, and "signed in: ..." / "not signed in: ..."). */
+export interface CliDetectResult { name: string; path: string; version: string; status: string }
+/** integrations.openLogin: a terminal opened; command is null when the person must open their own terminal there. */
+export interface OpenLoginResult { ok: true; command: string | null }
+/** integrations.discover / discoverStatus / discoverCancel / checklist params; kind absent = cli; teamId (checklist only) null or absent = the default list. */
+export type DiscoverTarget = { name: string; kind?: 'cli' | 'mcp' | 'api'; teamId?: number | null };
+/** integrations.saveChecklist params: per-row choices (mcp and api), or a CLI's ticked command paths. */
+export type SaveChecklistParams = DiscoverTarget & { choices?: { path: string; state: ChoiceState }[]; ticked?: string[] };
+/** integrations.saveChecklist: the rules written. */
+export interface SaveChecklistResult { ok: true; allowed: number; asked: number; denied: number; removed: number }
+/** A Discover walk's result (DiscoverJobData.outcome); new to dropped are null when nothing was merged. */
+export interface DiscoverOutcomeData {
+  commands: number; partial: boolean; partialReason: string | null; error: string | null;
+  new: number | null; changed: number | null; gone: number | null; unchanged: number | null; dropped: string[] | null; modelClassified: number;
+}
+/** integrations.approve params: remember defaults to once (always: true is an older shell's "always"); scope defaults to team. */
+export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
+/** integrations.decline params: remember 'never' saves the row off at the scope. */
+export type AskDeclineParams = { id: number; note?: string; remember?: 'never'; scope?: 'team' | 'all' };
+/** A host task request's result: refused (nothing ran, text says why), asked (a fresh request waits), alreadywaiting, or started. */
+export interface HostTaskRequestResult {
+  kind: 'refused' | 'asked' | 'alreadywaiting' | 'started'; text: string; askId: number | null; runId: number | null; precondition: number | null;
+}
+/** integrations.approve: a host task's request result, or ok (started: the call runs in the background; remembered: the row saved, or null). */
+export type AskApproveResult = { ok: true; started?: true; remembered: string | null; kind?: undefined } | HostTaskRequestResult;
+/** integrations.decline: ok, and the row "never" saved (absent for a host task's ask). */
+export interface AskDeclineResult { ok: true; remembered?: string | null }
+/** integrations.connectionRemove: ok false (nothing removed) while it is in use and confirm was not sent. */
+export type ConnectionRemoveResult = { ok: true } | { ok: false; usedBy: string[]; usedByTasks: ConnectionTaskUse[] };
+/** integrations.connectionTest: the status after the test; changed false = as it was; checking = a website check runs in the background. */
+export interface ConnectionTestResult { status: Connection['status']; reason: string | null; changed: boolean; checking?: true }
+/** One field sent to integrations.connectionSave (a secret one carries no value; its value goes in secrets). */
+export interface ConnectionFieldInput { key: string; label?: string; secret?: boolean; value?: string }
+/** integrations.connectionSave params, by kind: key/token fields, a website login, an email account, or an edit of a browser sign-in (by id). */
+export type ConnectionSaveParams =
+  | { kind?: undefined; id?: number; name: string; fields: ConnectionFieldInput[]; secrets?: Record<string, string>; reuseIdentical?: boolean }
+  | { kind: 'website'; site: string; id?: number; name?: string }
+  | {
+    kind: 'email'; id?: number; name?: string; preset?: string; address?: string; imapHost?: string; imapPort?: number | string;
+    smtpHost?: string; smtpPort?: number | string; user?: string; password?: string; secrets?: { password?: string };
+  }
+  | { kind?: undefined; id: number; name?: string; fields?: { key: string; value: string }[]; secrets?: { client_secret?: string } };
+/** integrations.connectionSave: the saved Connection; reused when reuseIdentical found one holding the same values. */
+export type ConnectionSaveResult = Connection & { reused?: true };
+/** How a web API signs in, as integrations.apiSave takes it (pathParams: a route parameter to a non-secret Connection field key). */
+export interface ApiAuthInput { type: 'bearer' | 'header' | 'query' | 'basic'; name?: string; description?: string; pathParams?: Record<string, string> }
+/** integrations.apiSave params: a web API (present keys set, absent ones stay, null clears) or a website (url = its address). */
+export type ApiSaveParams =
+  | {
+    kind?: 'http'; name?: string; baseUrl?: string; docsUrl?: string | null; connectionId?: number | null;
+    auth?: ApiAuthInput | null; pathParams?: Record<string, string> | null; create?: boolean;
+  }
+  | { kind: 'website'; name?: string; url?: string; baseUrl?: string; connectionId?: number | null; create?: boolean };
+/** integrations.apiRemove / mcpRemove: the Connection only this one used (offered for removal), and whether it was removed. */
+export interface IntegrationRemoveResult { ok: true; soleConnection: { id: number; name: string } | null; connectionRemoved: boolean }
+/** An MCP server's sign-in as the core sends it (header null unless type header). */
+export interface McpAuthView { type: 'none' | 'bearer' | 'header' | 'oauth'; header: string | null }
+/** One environment variable sent to integrations.mcpSave (a secret one carries no value; its value goes in secrets). */
+export interface McpEnvInput { name: string; secret?: boolean; value?: string }
+/** integrations.mcpSave params: command is required for stdio; env, args and auth absent = as stored on an edit. */
+export type McpSaveParams = {
+  name: string; transport?: 'stdio' | 'http'; command?: string; args?: string[]; url?: string;
+  auth?: { type?: McpAuthView['type']; header?: string } | null; env?: McpEnvInput[]; secrets?: Record<string, string>; connectionId?: number | null;
+};
+/** A server found in another app's config (integrations.mcpImportScan); secrets only masked; alreadyAdded = the existing server's name. */
+export interface McpImportCandidate {
+  key: string; name: string; transport: 'stdio' | 'http'; command: string | null; args: string[]; url: string | null; note: string | null;
+  auth: McpAuthView | null; tokenShown: string | null;
+  env: ({ name: string; secret: true; shown: string | null } | { name: string; secret: false; value: string | null })[];
+  sources: string[]; alreadyAdded: string | null;
+}
+/** integrations.mcpImport: the names imported, existing servers skipped, keys no longer found, and failures. */
+export interface McpImportResult { imported: string[]; alreadyAdded: string[]; missing: string[]; failed: { key: string; name: string; error: string }[] }
+/** A server read out of pasted text (integrations.mcpParse); needed = the value must be filled in. */
+export interface McpPasteDraft {
+  name: string | null; transport: 'stdio' | 'http'; command: string | null; args: string[]; url: string | null; auth: McpAuthView | null;
+  env: { name: string; value: string | null; secret: boolean; needed: boolean }[]; note: string | null;
+}
+/** integrations.saveWatch params: id = edit that watch (resets what it has seen); intervalSec defaults to 300, at least 60. */
+export type WatchSaveParams = { teamId: number; name: string; integration: string; args?: string[]; keyField: string; eventName: string; intervalSec?: number; id?: number };
