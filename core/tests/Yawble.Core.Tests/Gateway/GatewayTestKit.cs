@@ -158,8 +158,18 @@ internal sealed class FakeUpstream : IAsyncDisposable
             return;
         }
         http.Response.ContentType = "application/json";
+        if (req.Method == "GET" && path == "/models")
+        {
+            // Copilot's model list: a chat model, one its picker hides, and an embeddings model.
+            await http.Response.WriteAsync(CopilotModels);
+            return;
+        }
+        http.Response.ContentType = "application/json";
         await http.Response.WriteAsync($"{{\"ok\":true,\"path\":\"{path}\",\"accepted\":\"{accepted}\"}}");
     }
+
+    /// <summary>What GET /models answers (Copilot's list).</summary>
+    public const string CopilotModels = """{"data":[{"id":"gpt-5.6-sol","model_picker_enabled":true,"capabilities":{"type":"chat"}},{"id":"gpt-4o-mini-hidden","model_picker_enabled":false,"capabilities":{"type":"chat"}},{"id":"text-embedding-3","capabilities":{"type":"embeddings"}},{"id":"claude-sonnet-5-5","model_picker_enabled":true,"capabilities":{"type":"chat"}}]}""";
 
     public void ResetStream() => _release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 

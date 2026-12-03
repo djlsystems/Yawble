@@ -471,12 +471,16 @@ public class WorkSeriesVerifyTests
     }
 
     [Fact]
-    public void SavedLinkSettings_WithoutTheKey_AreOff()
+    public void SavedLinkSettings_WithoutTheKey_AreOn_AndASavedOffStaysOff()
     {
         var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var old = JsonSerializer.Deserialize<LinkSettings>("""{"url":"https://example.test","instanceId":"i","secret":"s","allowLogs":true}""", web)!;
-        Assert.False(old.AllowWorkStats);
-        Assert.False(old.Allows.Has(CloudGroup.WorkStats));
+        Assert.True(old.AllowWorkStats);
+        Assert.True(old.Allows.Has(CloudGroup.WorkStats));
+        var off = JsonSerializer.Deserialize<LinkSettings>("""{"url":"https://example.test","instanceId":"i","secret":"s","allowWorkStats":false}""", web)!;
+        Assert.False(off.Allows.Has(CloudGroup.WorkStats));
+        var saved = JsonSerializer.Deserialize<LinkSettings>(JsonSerializer.Serialize(off, web), web)!;
+        Assert.False(saved.Allows.Has(CloudGroup.WorkStats));
     }
 
     [Theory]

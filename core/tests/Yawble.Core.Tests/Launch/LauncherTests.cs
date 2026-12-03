@@ -55,7 +55,7 @@ internal sealed class LaunchKit : IAsyncDisposable
         double speed = Speed, IReadOnlyList<string>? allowHosts = null, Func<IAgentRunner, LaunchHost, string, IAgentRunner>? wrapRunner = null,
         ICliDetector? clis = null, Func<string, string?>? realPath = null, Func<int, RunTree?>? runTrees = null,
         Yawble.Core.Agents.ICliModelSettings? cliSettings = null, Func<string, LaunchHost, LaunchHost>? hostWith = null,
-        Action<string>? log = null)
+        Action<string>? log = null, int? diskMb = null, IDiskMeasurer? diskMeasurer = null)
     {
         var ownsDb = db is null;
         db ??= new TempDb();
@@ -74,7 +74,7 @@ internal sealed class LaunchKit : IAsyncDisposable
         policies.SaveGlobal(GlobalPolicy.Default with
         {
             Network = new NetworkPolicy(allowHosts ?? []),
-            Compute = new ComputePolicy(idleSec, wallSec),
+            Compute = new ComputePolicy(idleSec, wallSec, DiskMb: diskMb),
             App = new AppPolicy(limit, "default"),
         });
         var backend = new ScriptedBackend();
@@ -86,7 +86,7 @@ internal sealed class LaunchKit : IAsyncDisposable
             transcripts: transcripts, agentDefaults: defaults,
             // The scripted backend's pids are not real processes: never the real macOS process table behind them (a real
             // backend keeps the launcher's own default).
-            runTrees: runTrees ?? (realBackend is null ? _ => null : null), cliSettings: cliSettings, log: log);
+            runTrees: runTrees ?? (realBackend is null ? _ => null : null), cliSettings: cliSettings, log: log, diskMeasurer: diskMeasurer);
         // The app wraps the launcher's runner (TeamRepoRunner: the member's clone of the team repository).
         IAgentRunner runner = new SandboxAgentRunner(launcher);
         if (wrapRunner is not null) runner = wrapRunner(runner, host, db.ConnectionString);
@@ -179,6 +179,37 @@ public class LauncherTests
         Assert.Matches("/yr-[0-9a-f]{8}$", tmpdir);
         Assert.True(existed, "made, empty, before the run");
         Assert.False(Directory.Exists(tmpdir), "removed when the run ended");
+    }
+
+    [Fact]
+    public async Task APromptTooLongForACommandLine_IsWrittenToAFileInTheMembersHome_AndTheCliIsToldToReadIt()
+    {
+        await using var kit = await LaunchKit.StartAsync();
+        JsonObject? seen = null;
+        var layout = kit.Layout("dev1", AgentCli.Claude);
+        kit.Backend.Script = (req, p) =>
+        {
+            if (LaunchKit.IsFor(req.ToJsonString(), "dev1")) seen = req;
+            p.Exit(0);
+            return Task.CompletedTask;
+        };
+        var instruction = "Build the parser. " + string.Join(" ", Enumerable.Range(1, 4_000).Select(i => $"step{i:D4}\"x\""));
+        Assert.True(instruction.Length > 40_000);
+        await kit.Bus.PersonTellAsync("alpha", "dev1", instruction, ct: Ct);
+        Assert.Equal(MessageTypes.Completed, (await kit.OutcomeAsync("dev1")).Type);
+
+        var commandLine = seen!["process"]!["commandLine"]!.GetValue<string>();
+        Assert.True(commandLine.Length < 32_767, $"{commandLine.Length:N0} characters");
+        var file = LongPrompt.FilePath(layout);
+        Assert.Contains("too long for a command line", commandLine);
+        Assert.Contains(file, commandLine.Replace("\\\\", "\\"));
+        Assert.DoesNotContain("step4000", commandLine);
+        var written = await File.ReadAllTextAsync(file, Ct);
+        Assert.Contains(instruction, written);
+
+        // A short one goes on the command line as before.
+        Assert.False(LongPrompt.TooLong("write hello.txt"));
+        Assert.Equal("write hello.txt", LongPrompt.Place(layout, "write hello.txt"));
     }
 
     [Fact]

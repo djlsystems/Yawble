@@ -266,11 +266,10 @@ public sealed class ModelCatalog(
     }
 
     public static IReadOnlyList<string> CodexModels { get; } = ["gpt-6.1-sol", "gpt-6.1-terra"];
-    /// <summary>What the legacy grok CLI's <c>grok models</c> lists.</summary>
-    public static IReadOnlyList<string> GrokModels { get; } = ["grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"];
+    public static IReadOnlyList<string> GrokModels { get; } = ["grok-4.7", "grok-4.7-build-fast"];
     public static IReadOnlyList<string> GrokRetired { get; } = ["grok-4-fast"];
     public static IReadOnlyList<string> CopilotModels { get; } = ["mai-code-2-flash"];
-    public static IReadOnlyList<string> AntigravityModels { get; } = ["gemini-3-pro", "gemini-2.5-pro", "gemini-2.5-flash"];
+    public static IReadOnlyList<string> AntigravityModels { get; } = ["gemini-4-carbon-medium", "gemini-4-neon-medium", "gemini-3.8-flash-medium", "gemini-3.1-pro-high"];
 }
 
 /// <summary>The command line as recorded on a run: the prompt cut, secrets and run tokens redacted.</summary>

@@ -206,6 +206,19 @@ public static class AgentPresets
         _ => PassthroughHosts(CliOf(mode)),
     };
 
+    /// <summary>
+    /// The hosts a run in this mode never reaches by CONNECT, even when the team's network list or Read the web would let it
+    /// (the gateway refuses them first: <see cref="Gateway.RunGatewaySpec.NeverConnect"/>). Gateway-held Copilot: its
+    /// COPILOT_GITHUB_TOKEN is the placeholder, so a CONNECT to GitHub would hand GitHub the run token and get 401 (on
+    /// which Copilot CLI blocks its non-default MCP servers, the bus among them). Its model traffic goes only through
+    /// copilot.yawble.internal.
+    /// </summary>
+    public static IReadOnlyList<string> NeverConnectHosts(CredentialMode mode) => mode switch
+    {
+        CredentialMode.CopilotGatewaySignIn => ["api.github.com", "github.com", "githubcopilot.com", "*.githubcopilot.com"],
+        _ => [],
+    };
+
     public static IReadOnlyList<string> PassthroughHosts(AgentCli cli) => cli switch
     {
         // Codex: chatgpt.com (the model), auth.openai.com (a sign-in refresh),
@@ -378,6 +391,9 @@ public static class AgentPresets
             // Its command tool cannot run in an app container (exebox calls CreateDesktop); commands go to the shell MCP server.
             g.Add(new(["--settings", "{\"permissions\":{\"deny\":[\"command(*)\"]}}"], true));
             if (!string.IsNullOrEmpty(model)) g.Add(new(["--model", model], true));
+            // Headless: one JSON event per step as it happens (text as it is written, each tool and its result), not the
+            // answer alone at the end; the app reads the steps and the final "result" event.
+            if (kind == RunKind.Headless) g.Add(new(["--output-format", "stream-json"], true));
             if (kind == RunKind.Headless) g.Add(new(["-p", Need()], true, Tail: true));
             else if (Optional()) g.Add(new(["-i", prompt!], true, Tail: true));
         }
@@ -530,6 +546,7 @@ public static class AgentPresets
         [
             new(SandboxWhy, "--dangerously-skip-permissions"),
             new("denies its own command tool, which cannot run in the sandbox", "--settings"),
+            new(ParseWhy, "--output-format"),
             new(PromptWhy, "-p", "--prompt", "-i", "--interactive"),
             new(ModelWhy, "-m", "--model"),
             new("each run starts its own session", "-r", "--resume", "-c", "--continue", "--session-id"),

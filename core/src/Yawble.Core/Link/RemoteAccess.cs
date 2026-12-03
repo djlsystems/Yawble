@@ -90,7 +90,7 @@ public static class RemoteAccess
         reads:
         [
             // app.teamTiles: the Teams list's tile size as kept (keeping one, app.setTeamTiles, is a change).
-            "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
+            "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
             // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
@@ -335,7 +335,7 @@ public static class RemoteAccess
     public static CloudGroup? GroupOf(string method, JsonObject? parameters, Func<string, bool>? isRemoteMcp = null, Func<string, bool>? isIntegration = null)
     {
         if (method == "companion.decideAction") return CloudGroup.ConciergeActions;
-        // Work statistics: off until the person at this computer turns them on for cloud viewers.
+        // Work statistics: on unless the person at this computer turns them off for cloud viewers.
         if (method.StartsWith("stats.", StringComparison.Ordinal)) return CloudGroup.WorkStats;
         // Model credentials are typed into the app's credential store.
         if (method.StartsWith("credentials.", StringComparison.Ordinal) && method != "credentials.status" && method != "credentials.setMode")

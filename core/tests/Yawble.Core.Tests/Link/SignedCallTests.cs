@@ -277,9 +277,11 @@ public class SignedCallTests
         var status = await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "read"));
         Assert.Equal("pending", status["result"]!["state"]!.GetValue<string>());
 
-        // The site's reads run as they did (stats.workSeries is still refused while "Work statistics" is off, as before).
-        foreach (var m in new[] { "org.summary", "org.summary.watch", "org.summary.unwatch", "logs.tail", "logs.untail" })
+        // The site's reads run as they did; stats.workSeries too while "Work statistics" is on (its default), and it is
+        // refused once the person turns that off.
+        foreach (var m in new[] { "org.summary", "org.summary.watch", "org.summary.unwatch", "logs.tail", "logs.untail", "stats.workSeries" })
             Assert.Null((await fx.AnswerAsync(fx.Call(m, null, "org dashboard", "read", session: CloudLink.HubSession)))["error"]);
+        await fx.Window("link.setAllows", new JsonObject { ["workStats"] = false });
         Assert.Equal("remote_refused", Code(await fx.AnswerAsync(fx.Call("stats.workSeries", null, "org dashboard", "read", session: CloudLink.HubSession))));
 
         // Only with read access, only those methods, only in the site's own session.
@@ -287,6 +289,29 @@ public class SignedCallTests
         Assert.Equal("remote_unsigned", Code(await fx.AnswerAsync(fx.Call("board.list", null, "org dashboard", "read", session: CloudLink.HubSession))));
         Assert.Equal("remote_unsigned", Code(await fx.AnswerAsync(fx.Call("org.summary", null, Ada, "read", session: "viewer-1"))));
         static string? Code(JsonObject reply) => reply["error"]?["code"]?.GetValue<string>();
+    }
+
+    [Fact]
+    public async Task InRequiredMode_TheHubsLiveLogs_RunUnsigned_ButAWriteFromTheHubIsRefused()
+    {
+        // The org dashboard's live logs: logs.tail and logs.untail from "org-hub" with read access.
+        await using var fx = new Fixture();
+        await fx.Window("link.setSigning", new JsonObject { ["mode"] = "required" });
+        Assert.Equal(new[] { "org.summary", "org.summary.watch", "org.summary.unwatch", "logs.tail", "logs.untail", "stats.workSeries" }.Order(),
+            DeviceKeys.SiteReads.Order());
+        Assert.Equal("org-hub", CloudLink.HubSession);
+
+        foreach (var m in new[] { "logs.tail", "logs.untail" })
+        {
+            var reply = await fx.AnswerAsync(fx.Call(m, null, "org dashboard", "read", session: CloudLink.HubSession));
+            Assert.Null(reply["error"]);
+        }
+        Assert.Equal(new[] { "logs.tail", "logs.untail" }, fx.Calls.Select(c => c.Method));
+
+        // Any other method from the hub's session is an unsigned call like any other: refused, and nothing runs.
+        var write = await fx.AnswerAsync(fx.Call("board.move", null, "org dashboard", "read", session: CloudLink.HubSession));
+        Assert.Equal("remote_unsigned", write["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(2, fx.Calls.Count);
     }
 
     [Fact]

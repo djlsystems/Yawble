@@ -631,7 +631,8 @@ public sealed class CoreServices : IAsyncDisposable
         // The pickers' lists: the CLI's own listing, the person's CLI settings, the models runs used, the built-in list.
         var catalog = new Yawble.Core.Agents.ModelCatalog(
             new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
-                new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput),
+                new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
+                seen: Launch.ModelsSeen),
             _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database));
         // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;

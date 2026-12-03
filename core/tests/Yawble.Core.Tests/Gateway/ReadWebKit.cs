@@ -235,10 +235,10 @@ internal sealed class ReadWebFixture : IAsyncDisposable
     }
 
     /// <summary>A run of team Alpha; <paramref name="readWeb"/> null = the team has Read the web off.</summary>
-    public RunGateway Run(long runId, ReadWebTeamSetting? readWeb, IReadOnlyList<string>? allowHosts = null)
+    public RunGateway Run(long runId, ReadWebTeamSetting? readWeb, IReadOnlyList<string>? allowHosts = null, IReadOnlyList<string>? neverConnect = null)
     {
         var run = Host.Start(new RunGatewaySpec(runId, $"Alpha/m{runId}", GatewayFixture.AllModelVhosts, allowHosts ?? [], TimeSpan.FromHours(1))
-            { RunKey = $"run-{runId}", ReadWeb = readWeb }, new NoBus());
+            { RunKey = $"run-{runId}", ReadWeb = readWeb, NeverConnect = neverConnect ?? [] }, new NoBus());
         _runs.Add(run);
         return run;
     }

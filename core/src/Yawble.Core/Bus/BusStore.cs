@@ -468,7 +468,7 @@ public sealed partial class BusStore : IDisposable
         using var cmd = Command(
             $"""
              SELECT p.subscriber, p.seq, p.started, p.run_id, m.correlation_id, m.type, m.source, m.causation_seq,
-                    CASE WHEN m.type = $hb OR instr(m.payload, '"retroOf"') > 0 THEN m.payload END
+                    CASE WHEN m.type = $hb OR instr(m.payload, '"retroOf"') > 0 OR instr(m.payload, '"lessonsReview"') > 0 THEN m.payload END
              FROM pending_deliveries p JOIN messages m ON m.seq = p.seq
              {(where.Count == 0 ? "" : "WHERE " + string.Join(" AND ", where))}
              ORDER BY p.seq;
@@ -483,7 +483,7 @@ public sealed partial class BusStore : IDisposable
             list.Add(new PendingRow(r.GetString(0), r.GetInt64(1), r.GetInt64(2) != 0, r.IsDBNull(3) ? null : r.GetInt64(3), r.GetInt64(4),
                 type, r.GetString(6), r.IsDBNull(7) ? null : r.GetInt64(7),
                 payload is not null && type == MessageTypes.Handback ? HandbackRunOf(payload) : null,
-                payload is not null && RetroOf(type, payload) is not null));
+                payload is not null && (RetroOf(type, payload) is not null || LessonsReviewOf(type, payload) is not null)));
         }
         return list;
     }

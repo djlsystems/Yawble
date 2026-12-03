@@ -45,6 +45,8 @@ public static class Lanes
 ///   quieter one until new work arrives. A card a person or the Manager placed keeps its lane, except for a give-up.
 ///   A run the person stopped (failure class "stopped") is not a failure: the card's status is "stopped" and it
 ///   stays in its lane; its trail says "stopped". New work re-queues it as usual.</item>
+/// <item>A tester's hand-back that names verdicts for other cards of the deliverable ("FAIL: card 12 ...") puts each on
+///   its card as a "verdict" line, and that card moves as on the tester's own hand-back (see Handback).</item>
 /// <item>The deliverable declared complete sends its cards to Done, except those waiting on a person, and marks the backlog
 ///   item dispatched as that deliverable "declared".</item>
 /// <item>Anything the team's Manager sends means it has seen the person's edits: the cards stop awaiting it.</item>
@@ -55,6 +57,13 @@ public sealed class BoardProjector(BoardStore store)
     /// <summary>The team's testers; set by the board before each page of messages. None by default.</summary>
     public Func<string, IReadOnlySet<string>> TestersOf { get; set; } = _ => NoTesters;
     private static readonly IReadOnlySet<string> NoTesters = new HashSet<string>();
+
+    /// <summary>
+    /// A deliverable's thread as the bus keeps it (its messages, any order), so a tester's hand-back is read over the same
+    /// told card and card set as the completion check; set by the board before each page. Null for a deliverable it was
+    /// not given: the board's own cards and trails are read instead.
+    /// </summary>
+    public Func<long, IReadOnlyList<Message>?> ThreadOf { get; set; } = _ => null;
 
     /// <summary>When the message being applied happened: the cards and their trails carry the work's own times.</summary>
     private string? _at;
@@ -80,6 +89,10 @@ public sealed class BoardProjector(BoardStore store)
         var exact = store.CardOf(team, sender, m.CorrelationId);
         var card = exact ?? store.OpenCardOf(team, sender);
         var p = Payload(m);
+        // A tester's hand-back goes on the card it was told (and its time marker with it), not on its newest card.
+        var read = m.Type == MessageTypes.Handback ? TesterRead(m, team, sender) : null;
+        if (read is { } r && store.Card(r.Told) is { } toldCard && string.Equals(toldCard.Team, team, StringComparison.OrdinalIgnoreCase))
+            exact = card = toldCard;
         // The time of this deliverable's work goes on the member's card in it, or, with none (the Manager's own runs),
         // on the member's card-less work in the deliverable. Read before the report moves the card.
         var lastActivity = exact is null || m.Type != MessageTypes.Failed ? null : store.Trail(exact.Id).LastOrDefault()?.At;
@@ -108,7 +121,7 @@ public sealed class BoardProjector(BoardStore store)
                     Report(card, sender, "completed", TesterRule.RunEndedText(p), "run ended", giveUp: false);
                     break;
                 case MessageTypes.Handback:
-                    Report(card, sender, "handback", Text(p, "delivered"), "handed back", giveUp: false);
+                    Handback(sender, card, Text(p, "delivered"), read);
                     break;
             }
         }
@@ -225,12 +238,80 @@ public sealed class BoardProjector(BoardStore store)
         return true;
     }
 
-    private void Report(CardRow card, string sender, string status, string? text, string kind, bool giveUp)
+    /// <summary>
+    /// A hand-back goes on the run's card ("handed back"): for a tester with a told card, that card (see Apply). A
+    /// tester's hand-back is read as the completion check reads it (TesterVerdicts.OfHandback, over the told card and the
+    /// deliverable's cards of <paramref name="read"/>): each verdict on another card of the deliverable is a "verdict" line
+    /// there ("FAIL from X's hand-back on card M: line") and moves that card as the tester's hand-back on it would. The
+    /// run's card gets the board's "No verdict on this card in ..." note, so the hand-back does not count as testing it,
+    /// when its verdicts all go to other cards, or when it gives none and its only verdict lines name cards outside the
+    /// deliverable (the completion check records nothing from it either).
+    /// </summary>
+    private void Handback(string sender, CardRow card, string? delivered, (long Told, IReadOnlySet<long> Cards)? read)
+    {
+        IReadOnlyList<NamedVerdict> verdicts = read is { } r ? TesterVerdicts.OfHandback(delivered, r.Told, r.Cards) : [];
+        var elsewhere = verdicts.Where(v => v.Card != card.Id).ToList();
+        string? note = null;
+        if (verdicts.Count != 0 && elsewhere.Count == verdicts.Count)
+            note = $"{TesterRule.NoVerdictPrefix}{sender}'s hand-back: it gives its verdict to " +
+                   string.Join(", ", elsewhere.Select(v => v.Card).Distinct().Select(c => $"card {c}")) + ".";
+        else if (read is not null && verdicts.Count == 0 && TesterVerdicts.Named(delivered) is { Count: > 0 } outside)
+            note = $"{TesterRule.NoVerdictPrefix}{sender}'s hand-back: its verdict names only " +
+                   string.Join(", ", outside.Select(v => v.Card).Distinct().Select(c => $"card {c}")) + ", not a card of this deliverable.";
+        Report(card, sender, "handback", delivered, "handed back", giveUp: false, note);
+        foreach (var v in elsewhere)
+            if (store.Card(v.Card) is { } other)
+                Report(other, sender, "handback", $"{v.Verdict} from {sender}'s hand-back on card {card.Id}: {v.Line}", TesterRule.VerdictKind, giveUp: false);
+    }
+
+    /// <summary>
+    /// How a tester's hand-back is read: the card it was told and the deliverable's card ids, as the completion check
+    /// reads them (TesterVerdicts.ToldCard and CardsOf over the thread before the hand-back, with the board's cards of the
+    /// deliverable). A card told in the deliverable and claimed by another deliverable since is still the told card
+    /// and one of the cards. Without the thread (<see cref="ThreadOf"/>), the board's cards of the deliverable and the
+    /// newest "Assigned to member:" line among them. Null for a non-tester and a tester told no card.
+    /// </summary>
+    private (long Told, IReadOnlySet<long> Cards)? TesterRead(Message m, string team, string sender)
+    {
+        if (!TestersOf(team).Contains(sender)) return null;
+        var board = store.CardsOfDeliverable(m.CorrelationId).Select(c => c.Id);
+        if (ThreadOf(m.CorrelationId) is { } thread)
+        {
+            var before = thread.Where(t => t.Seq < m.Seq).ToList();
+            return TesterVerdicts.ToldCard(before, team, sender) is { } told ? (told, TesterVerdicts.CardsOf(board, before)) : null;
+        }
+        return ToldCard(team, sender, m.CorrelationId) is { } assigned ? (assigned, board.ToHashSet()) : null;
+    }
+
+    /// <summary>
+    /// The card a member was last told in the deliverable with a card (tell's <c>card</c>): of the deliverable's cards,
+    /// the one with the newest "Assigned to member:" line. Null when it was told none.
+    /// </summary>
+    private long? ToldCard(string team, string member, long deliverable)
+    {
+        var prefix = $"Assigned to {member}:";
+        long? told = null;
+        var newest = long.MinValue;
+        foreach (var c in store.CardsOfDeliverable(deliverable))
+        {
+            if (!string.Equals(c.Team, team, StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var t in store.Trail(c.Id))
+                if (t.Kind == "assigned" && t.Id > newest && t.Text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    newest = t.Id;
+                    told = c.Id;
+                }
+        }
+        return told;
+    }
+
+    private void Report(CardRow card, string sender, string status, string? text, string kind, bool giveUp, string? note = null)
     {
         var louder = Lanes.Loudness(status) >= Lanes.Loudness(card.Status);
         var next = louder ? status : card.Status;
         var lane = card.Placed && !giveUp ? card.Lane : Lanes.Of(next);
         store.AddTrail(card.Id, sender, kind, text ?? kind, _at);
+        if (note is not null) store.AddTrail(card.Id, BoardSource, "comment", note, _at);
         // Someone else's hand-back or finished run does not put a tester's card in Done.
         string? untested = null;
         if (lane == Lanes.Done && card.Lane != Lanes.Done

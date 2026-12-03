@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
-import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { OVERVIEW_CHANGED, RECONNECTED } from '../usePoll';
 import type { ReleaseChecklist } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { usePhone } from '../phone';
@@ -12,7 +12,8 @@ import { releaseHeadline as headline, releaseLineText as lineText } from '../rel
  * never answers a prompt there, runs sudo or makes a secret). "Check again" runs the team's release-<platform>-check host
  * task (teams.releaseCheckAgain), asked for as any program is. The release script's line has one action: update the
  * checkout (teams.releaseUpdateCheckout), after which the check runs again and its approval is asked as usual. An entry
- * closes when every line is ok. Refreshed on overview.changed and on a slow poll; an older core shows nothing.
+ * closes when every line is ok. Read once when shown, then again only on overview.changed (the core sends it whenever an
+ * entry changes) and after a remote view reconnects; it has no timer of its own. An older core shows nothing.
  */
 const props = defineProps<{ api: YawbleApi; pollMs?: number; teamId?: number }>();
 const emit = defineEmits<{ count: [n: number] }>();
@@ -68,12 +69,15 @@ async function updateCheckout(c: ReleaseChecklist) {
   void load();
 }
 
-const poll = usePoll(load, Math.max(props.pollMs ?? 5000, 5000),
-  { autoStart: false, immediate: false, on: { api: props.api, events: [OVERVIEW_CHANGED] } });
+// Read once when shown, then only when the core says an entry changed (overview.changed, sent on every change of an
+// entry), or when a remote view's socket is open again (an event may have been missed while it was closed). No timer:
+// at rest this asks nothing.
+let off: (() => void) | null = null;
 onMounted(() => {
   void load();
-  poll.start();
+  off = props.api.onEvent?.((e) => { if (e.event === OVERVIEW_CHANGED || e.event === RECONNECTED) void load(); }) ?? null;
 });
+onBeforeUnmount(() => { off?.(); off = null; });
 
 defineExpose({ load });
 </script>

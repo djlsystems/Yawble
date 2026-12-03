@@ -48,7 +48,7 @@ public static class PolicyMerger
         var loosened = new List<string>();
         var notes = new List<string>();
 
-        violations.AddRange(CheckGlobal(global));
+        violations.AddRange(CheckGlobal(global, machineMemoryMb));
 
         // ---- network.allowHosts: intersection with global; loosen may add; vendor hosts never.
         // "*.domain" needs no check of its own here: every host path (global, override, loosen, team) goes through
@@ -81,7 +81,7 @@ public static class PolicyMerger
         hosts = hosts.Where(h => FloorRules.HostProblem(h) is null).Distinct(StringComparer.Ordinal).ToList();
 
         // ---- compute: min(global, override); loosen may raise up to the ceiling.
-        var memCeiling = machineMemoryMb is { } mm ? (int)Math.Min(int.MaxValue, mm * FloorRules.MemoryCeilingPercentOfMachine / 100) : (int?)null;
+        var memCeiling = KnownMachineMemory(machineMemoryMb) is { } mm ? (int)Math.Min(int.MaxValue, MemoryCeilingMb(mm)) : (int?)null;
         var oc = overridePatch.Compute ?? new ComputePatch();
         var lc = loosen.Compute ?? new ComputePatch();
         int idle = Tighten("idleTimeoutSec", global.Compute.IdleTimeoutSec, oc.IdleTimeoutSec, widening, violations, FloorRules.TimeoutCeilingSec);
@@ -91,9 +91,11 @@ public static class PolicyMerger
         int? mem = TightenCap("memoryMb", global.Compute.MemoryMb, oc.MemoryMb, widening, violations);
         int? cpu = TightenCap("cpuPercent", global.Compute.CpuPercent, oc.CpuPercent, widening, violations);
         int? procs = TightenCap("maxProcesses", global.Compute.MaxProcesses, oc.MaxProcesses, widening, violations);
+        int? disk = TightenCap("diskMb", global.Compute.DiskMb, oc.DiskMb, widening, violations);
         mem = RaiseCap("memoryMb", mem, lc.MemoryMb, memCeiling, loosened, violations);
         cpu = RaiseCap("cpuPercent", cpu, lc.CpuPercent, FloorRules.CpuPercentCeiling, loosened, violations);
         procs = RaiseCap("maxProcesses", procs, lc.MaxProcesses, FloorRules.MaxProcessesCeiling, loosened, violations);
+        disk = RaiseCap("diskMb", disk, lc.DiskMb, FloorRules.DiskMbCeiling, loosened, violations);
 
         // ---- ui.clipboard: most restrictive.
         var clipboard = global.Ui.Clipboard;
@@ -212,13 +214,31 @@ public static class PolicyMerger
 
         var effective = new EffectivePolicy(
             Distinct(paths, ro), Distinct(paths, rw), Distinct(paths, denied), hosts,
-            new ComputePolicy(idle, wall, mem, cpu, procs), clipboard, global.App.MaxConcurrentAgents,
+            new ComputePolicy(idle, wall, mem, cpu, procs, disk), clipboard, global.App.MaxConcurrentAgents,
             loosened, notes);
         return new MergeResult(effective, violations.Distinct().ToList(), widening);
     }
 
-    /// <summary>Validation of the global document on its own (not layout-dependent).</summary>
-    public static IReadOnlyList<string> CheckGlobal(GlobalPolicy g)
+    /// <summary>
+    /// The memory ceiling on a machine of <paramref name="machineMemoryMb"/> MB: exactly floor(m * 75 / 100), with no
+    /// overflow for any long (split as m / 100 * pct + m % 100 * pct / 100, each part within long). A machine size of 0
+    /// or below gives 0 and never throws; the callers treat such a size as unknown (no ceiling).
+    /// </summary>
+    public static long MemoryCeilingMb(long machineMemoryMb)
+    {
+        if (machineMemoryMb <= 0) return 0;
+        const long pct = FloorRules.MemoryCeilingPercentOfMachine;
+        return machineMemoryMb / 100 * pct + machineMemoryMb % 100 * pct / 100;
+    }
+
+    /// <summary>The machine's memory when it is known and usable: null for unknown, 0 or negative.</summary>
+    private static long? KnownMachineMemory(long? machineMemoryMb) => machineMemoryMb is > 0 ? machineMemoryMb : null;
+
+    /// <summary>
+    /// Validation of the global document on its own (not layout-dependent). With the machine's memory known, a global
+    /// memoryMb above the ceiling (75% of it) is refused; unknown (null), only its sign is checked.
+    /// </summary>
+    public static IReadOnlyList<string> CheckGlobal(GlobalPolicy g, long? machineMemoryMb = null)
     {
         var errors = new List<string>();
         foreach (var h in g.Network.AllowHosts)
@@ -228,8 +248,11 @@ public static class PolicyMerger
         if (g.Compute.WallTimeoutSec is < 60 or > FloorRules.TimeoutCeilingSec)
             errors.Add($"global compute.wallTimeoutSec must be 60..{FloorRules.TimeoutCeilingSec}");
         if (g.Compute.MemoryMb is <= 0) errors.Add("global compute.memoryMb must be positive");
+        else if (g.Compute.MemoryMb is { } gm && KnownMachineMemory(machineMemoryMb) is { } mm && gm > MemoryCeilingMb(mm))
+            errors.Add($"global compute.memoryMb: {gm} is above the hard ceiling {MemoryCeilingMb(mm)} ({FloorRules.MemoryCeilingPercentOfMachine}% of the machine's {mm} MB)");
         if (g.Compute.CpuPercent is <= 0 or > FloorRules.CpuPercentCeiling) errors.Add("global compute.cpuPercent must be 1..100");
         if (g.Compute.MaxProcesses is <= 0 or > FloorRules.MaxProcessesCeiling) errors.Add($"global compute.maxProcesses must be 1..{FloorRules.MaxProcessesCeiling}");
+        if (g.Compute.DiskMb is <= 0 or > FloorRules.DiskMbCeiling) errors.Add($"global compute.diskMb must be 1..{FloorRules.DiskMbCeiling}");
         if (g.Ui.Clipboard != "none") errors.Add("global ui.clipboard: only 'none' is offered (GUI and clipboard stay disabled)");
         if (g.App.MaxConcurrentAgents is < 1 or > FloorRules.MaxConcurrentAgentsCeiling)
             errors.Add($"global app.maxConcurrentAgents must be 1..{FloorRules.MaxConcurrentAgentsCeiling}");

@@ -66,7 +66,7 @@ public sealed partial class BusEngine
             var testers = rows.Where(Yawble.Core.Board.TesterRule.IsTester).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var now = _store.Clock.GetUtcNow();
             return new DigestInput(correlation, team, state, thread, runs, [], _lease.LeaseUsesOf(correlation), testers, now, manager,
-                MostWaitedOnOf(correlation, thread, now));
+                MostWaitedOnOf(correlation, thread, now), DeliverableCards(correlation, thread));
         }, ct);
         if (bus is null) return null;
 
@@ -120,7 +120,7 @@ public sealed partial class BusEngine
         try
         {
             var root = await WithGate(() => _store.Find(correlation), ct);
-            if (root is not null && BusStore.RetroOf(root) is not null) return; // a retro's own deliverable
+            if (root is not null && (BusStore.RetroOf(root) is not null || BusStore.LessonsReviewOf(root) is not null)) return; // a retro's or a lessons review's own deliverable
             var input = await DigestInputAsync(declarer.TeamId, correlation, ct);
             if (input is null) return;
             var counts = DeliverableDigest.Build(input).Counts;

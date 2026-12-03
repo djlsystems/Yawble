@@ -419,6 +419,8 @@ public sealed partial class RunGateway : IAsyncDisposable
             // Unbuffered: every read from upstream is written and flushed at once, so SSE events arrive as they are sent.
             // A model request's bytes are also copied aside for the usage meter, read once the response has ended.
             var meter = head.Method == "POST" ? new Provenance.UsageMeter(string.Join(",", response.Content.Headers.ContentEncoding)) : null;
+            // A model list the pickers read (ModelListsSeen): its bytes copied aside too, up to a cap.
+            var list = status is >= 200 and < 300 && ModelListsSeen.IsListRequest(vhost, head.Method, pathAndQuery) ? new MemoryStream() : null;
             await using var from = await response.Content.ReadAsStreamAsync(ct);
             var buffer = new byte[16 * 1024];
             int n;
@@ -426,6 +428,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             {
                 _spec.ModelActivity?.Invoke(); // a long answer streaming back is the agent working
                 meter?.Add(buffer.AsSpan(0, n));
+                if (list is not null) { if (list.Length + n > ModelListsSeen.MaxReplyBytes) list = null; else list.Write(buffer, 0, n); }
                 if (chunked)
                 {
                     await HttpWire.WriteAsync(s, n.ToString("X") + "\r\n", ct);
@@ -441,6 +444,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             // Filed before the response's end reaches the CLI (a streamed one's last chunk), so whatever reads the
             // usage after a request has finished finds it.
             if (meter is not null) RecordUsage(vhost, pathAndQuery, status, meter);
+            if (list is not null) _host.ModelLists.Record(vhost, list.ToArray(), string.Join(",", response.Content.Headers.ContentEncoding));
             _spec.ModelActivity?.Invoke();
             if (chunked) await HttpWire.WriteAsync(s, "0\r\n\r\n", ct);
             await s.FlushAsync(ct);
@@ -742,6 +746,13 @@ public sealed partial class RunGateway : IAsyncDisposable
         if (host is null || port is null) { await Refuse("malformed authority"); return; }
         if (!_host.Options.ConnectPorts.Contains(port.Value)) { await Refuse($"port {port} is not allowed"); return; }
         if (Vhosts.IsNeverConnect(host)) { await Refuse("model vendor and sign-in hosts are never reachable directly"); return; }
+        // Before the allowlist and Read the web: no team list can open these for this run's mode, and nothing is asked.
+        if (Vhosts.OnRunFloor(host, _spec.NeverConnect))
+        {
+            await Refuse("not reachable in this run's sign-in mode: the gateway holds its credential",
+                $"{host} is not reachable in this run's sign-in mode (the gateway holds the sign-in; no allow list can open it)");
+            return;
+        }
         var allowed = Vhosts.HostAllowed(host, _spec.AllowHosts);
         // Read the web (the team's setting): an https host off the allowlist is read through the gateway, GET/HEAD only
         // (RunGateway.ReadWeb.cs). A name the network asks would never ask about (an IP, a private or app host, a

@@ -7,8 +7,8 @@ using Xunit;
 namespace Yawble.Core.Tests.Stats;
 
 /// <summary>
-/// stats.workSeries over the Cloud Link: a read under the "Work statistics" group, off until the person at this computer
-/// turns it on (Settings > Cloud Link). While it is on, a full viewer and a Visitor both read it, as both read
+/// stats.workSeries over the Cloud Link: a read under the "Work statistics" group, on until the person at this computer
+/// turns it off (Settings > Cloud Link). While it is on, a full viewer and a Visitor both read it, as both read
 /// deliverables.list; while it is off, both are refused with the group's sentence. Other groups' reads stay a full
 /// viewer's, and the window's audit log keeps the read out.
 /// </summary>
@@ -74,10 +74,12 @@ public class WorkSeriesAccessTests
     }
 
     [Fact]
-    public void TheGroup_IsKeptInTheLinksSettings_OffByDefault()
+    public void TheGroup_IsKeptInTheLinksSettings_OnByDefault()
     {
         var settings = new LinkSettings("https://example.test", "i", "s", null, null, null);
-        Assert.False(settings.Allows.WorkStats);
+        Assert.True(settings.Allows.WorkStats);
+        Assert.False(settings.Allows.Has(CloudGroup.Logs));
+        Assert.False(settings.WithAllows(settings.Allows.Apply(new JsonObject { ["workStats"] = false })).Allows.WorkStats);
         var on = settings.WithAllows(CloudAllows.None.Apply(new JsonObject { ["workStats"] = true }));
         Assert.True(on.AllowWorkStats);
         Assert.True(on.Allows.Has(CloudGroup.WorkStats));

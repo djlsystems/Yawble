@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import UpdateBanner from '../../src/renderer/src/components/UpdateBanner.vue';
 import UpdatesSection from '../../src/renderer/src/components/UpdatesSection.vue';
 import type { UpdateStatus } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
+import { noteUpdateActivity, UPDATE_FAST_MS, UPDATE_GRACE_MS } from '../../src/renderer/src/updateActivity';
 
 // A fake core and window only: nothing is downloaded, installed or run.
 const status = (state: UpdateStatus['state'], extra: Partial<UpdateStatus> = {}): UpdateStatus => ({
@@ -188,6 +189,77 @@ describe('Settings > General, Updates', () => {
     await new Promise((r) => setTimeout(r, 40));
     await flushPromises();
     expect(w.find('[data-test=updates-line]').text()).toContain('Downloading Yawble 2026.11.20.1');
+    w.unmount();
+  });
+});
+
+describe('following an update while it downloads', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('the line at the top follows a check asked for in Settings every second, with its progress, then reads slowly again', async () => {
+    vi.useFakeTimers();
+    let s = status('upToDate', { latest: '2026.11.12.1' });
+    const f = fakeApi({ 'updates.status': () => s });
+    const w = mount(UpdateBanner, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.find('[data-test=update-banner]').exists()).toBe(false);
+
+    noteUpdateActivity(); // Settings > Check now
+    s = status('downloading', { downloaded: 25, size: 100 });
+    await vi.advanceTimersByTimeAsync(UPDATE_FAST_MS);
+    expect(w.find('[data-test=update-downloading]').text()).toBe('Downloading Yawble 2026.11.20.1… 25%');
+    expect((w.find('[data-test=update-progress]').element as HTMLProgressElement).value).toBe(25);
+
+    s = status('downloading', { downloaded: 100, size: 100 });
+    await vi.advanceTimersByTimeAsync(UPDATE_FAST_MS);
+    expect(w.find('[data-test=update-downloading]').text()).toBe('Checking the download of Yawble 2026.11.20.1…');
+
+    s = status('ready');
+    await vi.advanceTimersByTimeAsync(UPDATE_FAST_MS);
+    expect(w.find('[data-test=update-install]').exists()).toBe(true);
+    expect(w.find('[data-test=update-progress]').exists()).toBe(false);
+
+    // Done and past the grace time: no more reads every second.
+    await vi.advanceTimersByTimeAsync(UPDATE_GRACE_MS + UPDATE_FAST_MS);
+    const reads = f.calls.filter((c) => c === 'updates.status').length;
+    await vi.advanceTimersByTimeAsync(10 * UPDATE_FAST_MS);
+    expect(f.calls.filter((c) => c === 'updates.status').length).toBe(reads);
+    w.unmount();
+  });
+
+  it('Settings shows the progress of the download while Check now waits for it, and tells the line at the top', async () => {
+    vi.useFakeTimers();
+    let s = status('upToDate', { latest: '2026.11.12.1' });
+    let finish: (v: UpdateStatus) => void = () => {};
+    const f = fakeApi({ 'updates.status': () => s, 'updates.check': () => new Promise<UpdateStatus>((r) => { finish = r; }) });
+    let told = 0;
+    const count = () => { told++; };
+    globalThis.addEventListener('yawble:update-activity', count);
+    const w = mount(UpdatesSection, { props: { api: f.api } });
+    await flushPromises();
+
+    await w.find('[data-test=updates-check]').trigger('click');
+    expect(told).toBe(1);
+    s = status('downloading', { downloaded: 50, size: 100 });
+    await vi.advanceTimersByTimeAsync(UPDATE_FAST_MS);
+    expect(w.find('[data-test=updates-line]').text()).toContain('Downloading Yawble 2026.11.20.1… 50%');
+    expect((w.find('[data-test=updates-progress]').element as HTMLProgressElement).value).toBe(50);
+
+    s = status('ready');
+    finish(s);
+    await flushPromises();
+    expect(w.find('[data-test=updates-line]').text()).toContain('is downloaded and ready');
+    expect(w.find('[data-test=updates-progress]').exists()).toBe(false);
+    globalThis.removeEventListener('yawble:update-activity', count);
+    w.unmount();
+  });
+
+  it('a download without a known size shows no percent and a moving bar', async () => {
+    const f = fakeApi({ 'updates.status': () => status('downloading', { downloaded: 10, size: 0 }) });
+    const w = mount(UpdateBanner, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.find('[data-test=update-downloading]').text()).toBe('Downloading Yawble 2026.11.20.1…');
+    expect(w.find('[data-test=update-progress]').attributes('value')).toBeUndefined();
     w.unmount();
   });
 });

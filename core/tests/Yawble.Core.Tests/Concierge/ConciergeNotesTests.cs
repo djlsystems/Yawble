@@ -142,8 +142,43 @@ public class ConciergeNotesTests : IDisposable
         Assert.Contains("only part of your notes: call notes_read before notes_write", clipped);
         Assert.False(ConciergePrompt.NotesWhole(notes, 4_000));
 
-        // Past three quarters of the limit: told to compact on the next write.
-        Assert.Contains("of your limit: on your next notes_write, compact them", ConciergePrompt.Build("(teams)", null, notes, [], DateTimeOffset.Now, notesLimit: 16_000));
+        // Past three quarters of what binds (the limit, or the prompt's room for them when that is less): told to compact on
+        // the next write.
+        Assert.Contains("on your next notes_write, compact them", ConciergePrompt.Build("(teams)", null, notes, [], DateTimeOffset.Now, notesLimit: 16_000));
+    }
+
+    [Fact]
+    public void ThePromptNeverPassesTheCommandLinesRoom_TheNotesThenTheLessonsGiveWay_AndTheNewMessageStaysWhole()
+    {
+        // Long notes under the highest limit, lessons and a full team list: past what Windows takes on a command line.
+        var notes = string.Join("\n", Enumerable.Range(1, 300).Select(i => $"- note {i}: {new string('n', 45)}")); // ~16,000
+        var lessons = string.Join("\n", Enumerable.Range(1, 40).Select(i => $"- lesson {i}: {new string('l', 45)}")); // ~2,300
+        var teams = new string('t', ConciergePrompt.TeamsChars);
+        var history = Enumerable.Range(1, 10).Select(i => new ConciergeMessageRow(i, "c", i % 2 == 1 ? "user" : "assistant",
+            $"message {i} " + new string('m', 1_500), "2026-12-03T20:00:00Z", null, null, [], null, null)).ToList();
+        history.Add(new ConciergeMessageRow(11, "c", "user", "can you clear the message?", "2026-12-03T20:01:00Z", null, null, [], null, null));
+
+        var turn = ConciergePrompt.BuildTurn(teams, "agent test", notes, history, DateTimeOffset.Now, lessons: lessons, notesLimit: 32_000, lessonsLimit: 8_000);
+        Assert.True(turn.Text.Length <= ConciergePrompt.CommandLineChars, $"{turn.Text.Length:N0} characters");
+        Assert.False(turn.NotesWhole);
+        Assert.Contains("only part of your notes: call notes_read before notes_write", turn.Text);
+        Assert.True(turn.LessonsWhole);
+        Assert.Contains(lessons, turn.Text);
+        Assert.EndsWith("## The person now says\ncan you clear the message?", turn.Text.TrimEnd());
+        Assert.Contains("## The conversation so far", turn.Text);
+
+        // Notes and lessons both at the highest limits: both give way, each keeping its least part.
+        var hugeLessons = string.Join("\n", Enumerable.Range(1, 500).Select(i => $"- lesson {i}: {new string('l', 45)}")); // ~29,000
+        var both = ConciergePrompt.BuildTurn(teams, null, notes, history, DateTimeOffset.Now, lessons: hugeLessons, notesLimit: 32_000, lessonsLimit: 32_000);
+        Assert.True(both.Text.Length <= ConciergePrompt.CommandLineChars, $"{both.Text.Length:N0} characters");
+        Assert.False(both.NotesWhole);
+        Assert.False(both.LessonsWhole);
+        Assert.Contains("only part of your lessons", both.Text);
+
+        // A prompt that fits is unchanged: everything whole.
+        var small = ConciergePrompt.BuildTurn("(teams)", null, "short notes", [], DateTimeOffset.Now, lessons: "- a lesson", notesLimit: 32_000);
+        Assert.True(small.NotesWhole && small.LessonsWhole);
+        Assert.Equal(small.Text, ConciergePrompt.Build("(teams)", null, "short notes", [], DateTimeOffset.Now, lessons: "- a lesson", notesLimit: 32_000));
     }
 
     [Fact]

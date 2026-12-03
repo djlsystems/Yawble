@@ -67,10 +67,8 @@ export interface AvailableBackend {
 // with "busy" while the member is running or queued.
 export type GuardrailVerdict = 'BLOCKED' | 'ALLOWED' | 'SKIP' | 'INFO' | 'MISSING';
 
-export interface GuardrailSubjectParams {
-  team?: string;
-  member?: string;
-}
+/** guardrail.get / start / stop: a member (team and member both), or neither (the global policy); the core refuses one alone. */
+export type GuardrailSubjectParams = { team: string; member: string } | { team?: undefined; member?: undefined };
 
 export interface GuardrailResult {
   id: string;            // e.g. "app.grok-home", "write.host-home", "gateway.connect-denied-host"
@@ -369,6 +367,8 @@ export interface DeliverableSummary {
    * lists leave retrospectives out unless asked ({ retros: true } on bus.deliverables and deliverables.list).
    */
   retroOf?: number | null;
+  /** The warning on an open deliverable about to expire that waits on the person's answer; null otherwise (older cores: absent). */
+  expiryWarning?: string | null;
   /**
    * bus.deliverables only: the Deliverables page's status (an ended one's: its state) and what a waiting one waits for,
    * so every screen says "Being worked" only while a run is on it. Null for an open one the page lists under another
@@ -569,6 +569,10 @@ export interface DiscoverChecklistData {
 /** The walk's state (integrations.discover / discoverStatus). */
 export interface DiscoverJobData {
   state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled' | string; cli?: string; found?: number; walked?: number; current?: string; seconds?: number; error?: string | null; started?: boolean;
+  /** True when the walk stopped because the CLI is not signed in; null otherwise. Older cores: absent. */
+  needsSignIn?: true | null;
+  /** The last walk's result; null while running or never run. Older cores: absent. */
+  outcome?: DiscoverOutcomeData | null;
 }
 /** An environment variable of a local MCP server: a secret one never carries its value (`set` and a masked `shown` instead). */
 export interface McpEnvView { name: string; secret: boolean; value?: string; set?: boolean; shown?: string | null }
@@ -576,7 +580,7 @@ export interface McpEnvView { name: string; secret: boolean; value?: string; set
 export interface McpServerInfo {
   name: string; command: string; args: string[]; status: string | null; all: boolean; teams: number[];
   transport: 'stdio' | 'http'; url: string | null;
-  auth: { type: 'none' | 'bearer' | 'header' | 'oauth'; header?: string } | null;
+  auth: McpAuthView | null;
   env: McpEnvView[];
   connection: { id: number; name: string; status: string; statusReason: string | null } | null;
   sources: string[];
@@ -620,7 +624,7 @@ export interface ApiRow {
   status: string | null; all: boolean; teams: number[]; counts: DiscoverChecklistData['counts'] | null;
 }
 /** integrations.emailList: a mailbox (an email account Connection) that scripts on the teams it is turned on for can read. */
-export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: unknown; enabledAll: boolean; teamIds: number[] }
+export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: string | null; enabledAll: boolean; teamIds: number[] }
 /** A team's send policy for one mailbox (core: IntegrationService.EmailSend.cs, SendPolicyJson). recipients: exact addresses and "@domain"
  * rules in lower case; none: the team cannot send through the mailbox. mode 'send' sends at once, 'ask' waits for the person's approval.
  * sentLast24h: the team's sends through the mailbox in the last 24 hours, now (read-only). */
@@ -654,10 +658,10 @@ export type OAuthDiscoverResult =
   | { found: false };
 /** integrations.oauthSignIn params: with `api`, the addresses and scopes come from the API (given addresses must match); an empty
  * clientSecret with connectionId keeps the stored one. */
-export interface OAuthSignInParams {
+export type OAuthSignInParams = {
   connectionId?: number; name?: string; provider?: string; authorizeUrl?: string; tokenUrl?: string; clientId: string; clientSecret?: string;
   scopes?: string[]; api?: string;
-}
+};
 export interface OAuthSignInResult { ok: true; connection: { id: number; name: string; status: Connection['status']; statusReason: string | null } }
 /** A watch (integrations.watches): an integration's command looked at every few minutes; new items become events. */
 export interface WatchInfo {
@@ -764,7 +768,7 @@ export type CloudAllows = Record<CloudGroup, boolean>;
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
  */
-export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
+export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
 /**
@@ -1042,7 +1046,7 @@ export type RepoPullRequests = 'auto' | 'never';
  * a commit not on origin or a host with no provider and no pattern). */
 export const GIT_WEB_LINK = 'git.webLink';
 export type GitWebLinkKind = 'commit' | 'branch' | 'file' | 'compare' | 'pr';
-export interface GitWebLinkQuery { kind: GitWebLinkKind; commit?: string; branch?: string; file?: string; from?: string; to?: string; pr?: number }
+export type GitWebLinkQuery = { kind: GitWebLinkKind; commit?: string; branch?: string; file?: string; from?: string; to?: string; pr?: number };
 /** teams.setRepo {teamId, name? (an extra's; absent: the main one), provider (null: detect), linkPattern (null: none)}. */
 export const TEAMS_SET_REPO = 'teams.setRepo';
 /** teams.setRepoPullRequests {teamId, name? (an extra's; absent: the main one), pullRequests: 'auto' | 'never'}; answers
@@ -1081,7 +1085,10 @@ export interface TidyPlan { repos: TidyRepo[] }
 /** git.branchRealign {team, repo, member, expectOld?, expectNew?}: the old and new commit of the member branch in
  * the team repository (and origin). expectOld / expectNew bind the yes to the team and clone commits the person was
  * shown: the core refuses with code "stale" if either moved. Also refused (an error) while the member runs. */
-export interface BranchRealignResult { oldSha: string; newSha: string }
+export interface BranchRealignResult {
+  oldSha: string | null; newSha: string; branch: string; repo: string; member: string;
+  originOldSha: string | null; originUpdated: boolean; changed: boolean; message: string;
+}
 /**
  * git.commitShow {team | teamId, sha, repo?}: one commit of the team's repository, from plain git. sha: 4 to 64 hex
  * digits, else bad_params. found=false: git does not have it; the answer is then only {found, goneReason, sha}.
@@ -1118,7 +1125,7 @@ export type CommitShow = CommitGone | CommitFound;
 export const GIT_COMMITS_RESOLVE = 'git.commitsResolve';
 export const GIT_COMMITS_RESOLVE_MAX = 200;
 export interface CommitMatch { team: string; teamId?: number; repo: string | null; fullId: string; shortId?: string; title: string; pushed: boolean }
-export interface CommitsResolveParams { team?: string; teamId?: number; ids: string[] }
+export type CommitsResolveParams = { team?: string; teamId?: number; ids: string[] };
 export interface CommitsResolved {
   max?: number;
   results: { id: string; valid: boolean; matches: CommitMatch[] }[];
@@ -1271,6 +1278,8 @@ export interface DecisionOption {
 export interface Decision {
   seq: number; from: string; question: string; deliverable: number; at: string;
   summary?: string | null; options?: DecisionOption[] | null; details?: string | null;
+  /** When the deliverable this question holds open expires, and its warning, when this is the question it waits on; else null. */
+  expiresAt?: string | null; expiryWarning?: string | null;
 }
 
 export interface SecretStatus { connected: boolean; addedAt: string | null; expiresAt: string | null; lastUsedAt: string | null; renewSoon: boolean; problem: string | null }
@@ -1281,7 +1290,7 @@ export interface CredentialStatus {
   grok: { mode: 'login' | 'apiKey'; login: GrokLoginStatus; apiKey: SecretStatus };
 }
 
-export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; memoryMb: number | null; cpuPercent: number | null; maxProcesses: number | null }
+export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; memoryMb: number | null; cpuPercent: number | null; maxProcesses: number | null; diskMb?: number | null }
 export interface GlobalPolicyDoc {
   filesystem: { grantableRoots: string[]; readonly: string[]; readwrite: string[]; denied: string[] };
   network: { allowHosts: string[] };
@@ -1432,7 +1441,11 @@ export interface BoardCard {
   createdAt: string; updatedAt: string; trailCount: number;
   /** When the person cleared this Done card from the board view (0037); null or absent when it shows. */
   clearedAt?: string | null;
-  memberState?: { state: AgentCard['state']; attention: AgentCard['attention']; lastRunFailureClass?: AgentCard['lastRunFailureClass'] };
+  /** When and how the card's work ended (done, completed, closed, stopped, expired); null while open. Older cores: absent. */
+  endedAt?: string | null; endedHow?: TimeEndedHow | null;
+  /** The hosts the Manager named on the card, asked in one Needs you entry when a member is told it; none: []. Older cores: absent. */
+  hosts?: string[];
+  memberState?: { state: AgentCard['state']; attention: AgentCard['attention']; decisionId?: number | null; lastRunFailureClass?: AgentCard['lastRunFailureClass'] };
   /** The heavy-work lease of the card's member, on the card it is working on only: held, or waited for (queue position). */
   lease?: { state: 'holding' | 'waiting'; what: string | null; position: number | null };
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
@@ -1470,6 +1483,206 @@ export interface BacklogDispatch {
 }
 export interface BacklogItemDetail extends BacklogItem { dispatches: BacklogDispatch[] }
 
+
+// ---- agentProfiles ----
+
+/** The three argv lists of a custom agent; an absent list reads as [] (agentProfiles.update/check, agents.commandLine's draft). */
+// Params shapes are type aliases, not interfaces: a remote view's transport takes any params object (an index signature).
+export type AgentArgLists = { argsBefore?: string[]; argsAfter?: string[]; removedArgs?: string[] };
+/** agentProfiles.update params. The core does not merge: an absent defaultModel saves "" and an absent list saves []. */
+export type AgentProfileUpdateParams = AgentArgLists & { id: number; name: string; defaultModel?: string };
+/** agentProfiles.delete's answer (a refused delete is an error, never deleted: false). */
+export interface AgentProfileDeleted { deleted: true }
+
+// ---- agents ----
+
+/** agents.commandLine params: a member's agent (team + member), or a CLI id / custom agent name with an optional model and, for a draft, its argv lists. */
+export type AgentCommandLineParams = { team: string; member: string } | ({ cli: string; model?: string } & AgentArgLists);
+/** agents.checkForUpdates / agents.install: a visible terminal was opened running this command. */
+export interface AgentTerminalOpened { opened: true; command: string[] }
+/** agents.stopTest's answer: whether a session of that CLI (or that run) was stopped. */
+export interface AgentTestStopped { stopped: boolean }
+
+// ---- app ----
+
+/** app.teamTiles / app.setTeamTiles: the Teams list's tile size kept on this computer; null when none is kept. */
+export interface TeamTilesAnswer { size: { w: number; h: number } | null }
+
+// ---- backlog ----
+
+/** backlog.edit params. A field that is absent, "" or blank keeps what is saved. */
+export type BacklogEditParams = { id: number; title?: string; body?: string; state?: 'pending' | 'ready' | 'implemented'; team?: string | null };
+/** backlog.dispatchNew params: a new team named name (Manager on managerCli), on a folder (repoPath) or a clone of repoUrl (repoUrl wins). */
+export type BacklogDispatchNewParams = { id: number; name: string; managerCli?: string; repoPath?: string; repoUrl?: string };
+/** backlog.delete's answer: false when there was no such archived item (only archived items are deleted). */
+export interface BacklogDeleted { deleted: boolean }
+
+// ---- bus ----
+
+/** An image attached to a message (concierge.send, bus.tellManager, bus.answer): base64 (a data: prefix is cut), or the id uploads.begin gave. */
+export interface MessageImage { name?: string; base64?: string; uploadId?: string }
+/** A bus message as stored: what bus.closeDeliverable and bus.nudgeDeliverable answer. */
+export interface BusMessage {
+  seq: number; type: string;
+  // free-form: the message's own payload as JSON text; its shape depends on `type` (the core writes it per message kind).
+  payload: string;
+  source: string; correlationId: number; causationSeq: number | null; depth: number; occurredAt: string;
+}
+/** bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. */
+export type BusAnswerParams =
+  | { teamId: number; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[] }
+  | { teamId: number; seq: number; optionIndex: number; text?: string; images?: MessageImage[] };
+/** bus.answer: the answer's message seq, and the option's action when one was applied. */
+export interface BusAnswerResult { seq: number; applied?: string }
+/** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
+export interface TellManagerResult { seq: number; deliverable: number }
+
+// ---- code ----
+
+/** code.open params: team and member each by name or id (team/teamId, member/memberId); a member is required. */
+export type CodeOpenParams = { team?: string | number; teamId?: number; member?: string | number; memberId?: number };
+/** code.open: the session id, the clone's root (the member's name for a cloud viewer), the newest change, and whether the clone exists. */
+export interface CodeOpenAnswer { session: string; root: string; latest: { path: string; line: number } | null; clonePresent: boolean }
+/** One entry of code.list. */
+export interface CodeListEntry {
+  name: string; path: string; kind: 'dir' | 'file' | 'link'; size: number; mtime: string;
+  marker: 'live' | 'recent' | 'branch' | null; hidden: boolean; hiddenReason?: 'secrets';
+}
+/** code.list: the folder (clone-relative, "" = root) and its entries. */
+export interface CodeListAnswer { path: string; entries: CodeListEntry[] }
+/** A changed line range in code.read (live and recent changes carry `at`; branch markers do not). */
+export type CodeLineMark = { from: number; to: number; kind: 'added' | 'changed'; at: string } | { from: number; to: number; kind: 'branch' };
+/** code.read: one file (text in content, an image in base64 + mime, or notShown with a reason) and its change markers. */
+export interface CodeReadAnswer {
+  path: string; type: 'text' | 'markdown' | 'image' | 'json' | 'yaml' | 'xml' | 'notShown'; language?: string; size: number;
+  content?: string; base64?: string; mime?: string | null; notShownReason?: 'binary' | 'tooLarge' | 'secrets';
+  lines: CodeLineMark[]; removed: { afterLine: number; text: string; at: string }[]; linesUnknown: boolean;
+}
+/** code.download: one chunk (at most 4 MiB) of a file; ask again from offset + length with the same version until done. */
+export interface CodeDownloadChunk { name: string; base64: string; size: number; offset: number; length: number; version: string; done: boolean }
+
+// ---- concierge ----
+
+/** concierge.send params: no id (or null) starts a new chat; text may be empty only with images; teamId present (even null) sets the chat's team. */
+export type ConciergeSendParams = { id?: string | null; text?: string; cli?: string | null; teamId?: number | null; images?: MessageImage[] };
+/** concierge.setDefaults params: saves what it carries; with none of the three keys it resets the default agent (null). */
+export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; notesLimit?: number; lessonsLimit?: number };
+
+// ---- deliverables ----
+
+/** deliverables.list's state filter (trimmed, any case): a chip or one status. */
+export type DeliverableListState = 'all' | 'open' | 'needs-you' | 'done' | 'closed' | DeliverableRowStatus;
+/** deliverables.list params, every key optional; goal is a goal's id or "none". */
+export type DeliverablesListParams = { teamId?: number; q?: string; state?: DeliverableListState; goal?: number | 'none'; limit?: number; retros?: boolean };
+
+// ---- docs ----
+
+/** docs.mkdir / docs.rename / docs.upload: the relative path the core gave the folder or file (an upload may get " (2)"). */
+export interface DocPathAnswer { path: string }
+/** docs.upload params: path is the folder (absent: the top); replace overwrites a same-named file. */
+export type DocUploadParams = { teamId: number; path?: string; name: string; base64: string; replace?: boolean };
+
+// ---- git ----
+
+/** A git call's team: its id, or its name (teamId wins when both are sent). */
+export type GitTeamRef = { teamId: number; team?: string } | { team: string; teamId?: number };
+/** A git call on one repository of the team: repo is a writable extra repository's name (absent: the main one). */
+export type GitRepoParams = { teamId: number; repo?: string };
+/** git.deleteBranches params: without confirm, a plan; with the plan's token, the delete. unmergedOk names the unmerged branches the person accepted losing. */
+export type GitDeleteBranchesParams = { teamId: number; repo?: string; branches: string[]; remote?: boolean; unmergedOk?: string[]; confirm?: string };
+/** git.branchRealign params: repo 'main' or absent is the main repository; expectOld/expectNew refuse a branch that moved since it was shown. */
+export type BranchRealignParams = GitTeamRef & { repo?: string; member: string; expectOld?: string; expectNew?: string };
+/** git.webLink params: team is an id or a name (a numeric text counts as an id). */
+export type GitWebLinkParams = ({ teamId: number; team?: string | number } | { team: string | number; teamId?: number }) & { repo?: string } & GitWebLinkQuery;
+
+// ---- integrations ----
+
+/** The plain acknowledgement most integrations.* writes answer. */
+export interface IntegrationOk { ok: true }
+/** integrations.enable / apiEnable / mcpEnable / emailEnable params: offer to every team (all) and/or turn one team on or off (on defaults to true). */
+export type IntegrationEnableParams = { name: string; all?: boolean; teamId?: number; on?: boolean };
+/** integrations.list: the CLIs (catalog and added) and how many asks wait across all teams. */
+export interface IntegrationsListResult { integrations: IntegrationInfo[]; pendingAsks: number }
+/** integrations.detect: the CLI as just looked at (its path, the first line of --version, and "signed in: ..." / "not signed in: ..."). */
+export interface CliDetectResult { name: string; path: string; version: string; status: string }
+/** integrations.openLogin: a terminal opened; command is null when the person must open their own terminal there. */
+export interface OpenLoginResult { ok: true; command: string | null }
+/** integrations.discover / discoverStatus / discoverCancel / checklist params; kind absent = cli; teamId (checklist only) null or absent = the default list. */
+export type DiscoverTarget = { name: string; kind?: 'cli' | 'mcp' | 'api'; teamId?: number | null };
+/** integrations.saveChecklist params: per-row choices (mcp and api), or a CLI's ticked command paths. */
+export type SaveChecklistParams = DiscoverTarget & { choices?: { path: string; state: ChoiceState }[]; ticked?: string[] };
+/** integrations.saveChecklist: the rules written. */
+export interface SaveChecklistResult { ok: true; allowed: number; asked: number; denied: number; removed: number }
+/** A Discover walk's result (DiscoverJobData.outcome); new to dropped are null when nothing was merged. */
+export interface DiscoverOutcomeData {
+  commands: number; partial: boolean; partialReason: string | null; error: string | null;
+  new: number | null; changed: number | null; gone: number | null; unchanged: number | null; dropped: string[] | null; modelClassified: number;
+}
+/** integrations.approve params: remember defaults to once (always: true is an older shell's "always"); scope defaults to team. */
+export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
+/** integrations.decline params: remember 'never' saves the row off at the scope. */
+export type AskDeclineParams = { id: number; note?: string; remember?: 'never'; scope?: 'team' | 'all' };
+/** A host task request's result: refused (nothing ran, text says why), asked (a fresh request waits), alreadywaiting, or started. */
+export interface HostTaskRequestResult {
+  kind: 'refused' | 'asked' | 'alreadywaiting' | 'started'; text: string; askId: number | null; runId: number | null; precondition: number | null;
+}
+/** integrations.approve: a host task's request result, or ok (started: the call runs in the background; remembered: the row saved, or null). */
+export type AskApproveResult = { ok: true; started?: true; remembered: string | null; kind?: undefined } | HostTaskRequestResult;
+/** integrations.decline: ok, and the row "never" saved (absent for a host task's ask). */
+export interface AskDeclineResult { ok: true; remembered?: string | null }
+/** integrations.connectionRemove: ok false (nothing removed) while it is in use and confirm was not sent. */
+export type ConnectionRemoveResult = { ok: true } | { ok: false; usedBy: string[]; usedByTasks: ConnectionTaskUse[] };
+/** integrations.connectionTest: the status after the test; changed false = as it was; checking = a website check runs in the background. */
+export interface ConnectionTestResult { status: Connection['status']; reason: string | null; changed: boolean; checking?: true }
+/** One field sent to integrations.connectionSave (a secret one carries no value; its value goes in secrets). */
+export interface ConnectionFieldInput { key: string; label?: string; secret?: boolean; value?: string }
+/** integrations.connectionSave params, by kind: key/token fields, a website login, an email account, or an edit of a browser sign-in (by id). */
+export type ConnectionSaveParams =
+  | { kind?: undefined; id?: number; name: string; fields: ConnectionFieldInput[]; secrets?: Record<string, string>; reuseIdentical?: boolean }
+  | { kind: 'website'; site: string; id?: number; name?: string }
+  | {
+    kind: 'email'; id?: number; name?: string; preset?: string; address?: string; imapHost?: string; imapPort?: number | string;
+    smtpHost?: string; smtpPort?: number | string; user?: string; password?: string; secrets?: { password?: string };
+  }
+  | { kind?: undefined; id: number; name?: string; fields?: { key: string; value: string }[]; secrets?: { client_secret?: string } };
+/** integrations.connectionSave: the saved Connection; reused when reuseIdentical found one holding the same values. */
+export type ConnectionSaveResult = Connection & { reused?: true };
+/** How a web API signs in, as integrations.apiSave takes it (pathParams: a route parameter to a non-secret Connection field key). */
+export interface ApiAuthInput { type: 'bearer' | 'header' | 'query' | 'basic'; name?: string; description?: string; pathParams?: Record<string, string> }
+/** integrations.apiSave params: a web API (present keys set, absent ones stay, null clears) or a website (url = its address). */
+export type ApiSaveParams =
+  | {
+    kind?: 'http'; name?: string; baseUrl?: string; docsUrl?: string | null; connectionId?: number | null;
+    auth?: ApiAuthInput | null; pathParams?: Record<string, string> | null; create?: boolean;
+  }
+  | { kind: 'website'; name?: string; url?: string; baseUrl?: string; connectionId?: number | null; create?: boolean };
+/** integrations.apiRemove / mcpRemove: the Connection only this one used (offered for removal), and whether it was removed. */
+export interface IntegrationRemoveResult { ok: true; soleConnection: { id: number; name: string } | null; connectionRemoved: boolean }
+/** An MCP server's sign-in as the core sends it (header null unless type header). */
+export interface McpAuthView { type: 'none' | 'bearer' | 'header' | 'oauth'; header: string | null }
+/** One environment variable sent to integrations.mcpSave (a secret one carries no value; its value goes in secrets). */
+export interface McpEnvInput { name: string; secret?: boolean; value?: string }
+/** integrations.mcpSave params: command is required for stdio; env, args and auth absent = as stored on an edit. */
+export type McpSaveParams = {
+  name: string; transport?: 'stdio' | 'http'; command?: string; args?: string[]; url?: string;
+  auth?: { type?: McpAuthView['type']; header?: string } | null; env?: McpEnvInput[]; secrets?: Record<string, string>; connectionId?: number | null;
+};
+/** A server found in another app's config (integrations.mcpImportScan); secrets only masked; alreadyAdded = the existing server's name. */
+export interface McpImportCandidate {
+  key: string; name: string; transport: 'stdio' | 'http'; command: string | null; args: string[]; url: string | null; note: string | null;
+  auth: McpAuthView | null; tokenShown: string | null;
+  env: ({ name: string; secret: true; shown: string | null } | { name: string; secret: false; value: string | null })[];
+  sources: string[]; alreadyAdded: string | null;
+}
+/** integrations.mcpImport: the names imported, existing servers skipped, keys no longer found, and failures. */
+export interface McpImportResult { imported: string[]; alreadyAdded: string[]; missing: string[]; failed: { key: string; name: string; error: string }[] }
+/** A server read out of pasted text (integrations.mcpParse); needed = the value must be filled in. */
+export interface McpPasteDraft {
+  name: string | null; transport: 'stdio' | 'http'; command: string | null; args: string[]; url: string | null; auth: McpAuthView | null;
+  env: { name: string; value: string | null; secret: boolean; needed: boolean }[]; note: string | null;
+}
+/** integrations.saveWatch params: id = edit that watch (resets what it has seen); intervalSec defaults to 300, at least 60. */
+export type WatchSaveParams = { teamId: number; name: string; integration: string; args?: string[]; keyField: string; eventName: string; intervalSec?: number; id?: number };
 // ---- link .. updates ----
 // The answers of the link, logs, members, monitor, network, ops, policy, roles, scripts, skills, stats, tasks, teams,
 // terminal, timeline, tools, triggers and updates methods, one section per area, as the core's handlers write them.

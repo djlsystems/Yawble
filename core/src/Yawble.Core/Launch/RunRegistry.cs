@@ -87,6 +87,10 @@ public sealed class SandboxAgentRunner(SandboxLauncher launcher) : IAgentRunner
         var outcome = await launcher.RunAsync(new LaunchRequest(run.Member.Team, run.Member.Name, RunKind.Headless, Teams.TeamPrompt.For(run), run), ct);
         // The core is stopping: leave the run open; the next start reports it interrupted.
         if (outcome.End == RunEnd.Interrupted) throw new OperationCanceledException(outcome.Reason, ct);
+        // An agent that ended without ever listing or calling the bus's tools could not report, hand back or ask: its CLI
+        // did not start the MCP server or blocked it. Whatever it said, that run failed. Any other ending keeps its own reason.
+        if (outcome.End == RunEnd.Completed && run.ReachedBusTools == false)
+            return new RunResult(false, NoBusToolsReason(run.Member.Name), FailureClasses.Failed, outcome.Details());
         if (outcome.End == RunEnd.Completed) return new RunResult(true, null, null, outcome.Details());
         if (outcome.RateLimitedUntil is not null)
             return new RunResult(false, $"the model's usage limit was reached; it said to come back at {outcome.RateLimitedUntil:yyyy-MM-dd HH:mm} UTC",
@@ -102,4 +106,8 @@ public sealed class SandboxAgentRunner(SandboxLauncher launcher) : IAgentRunner
         };
         return new RunResult(false, outcome.Reason, failureClass, outcome.Details());
     }
+
+    /// <summary>The failed run's reason when its agent never reached the bus's tools.</summary>
+    public static string NoBusToolsReason(string member) =>
+        $"{member}'s agent did not load Yawble's tools (its MCP server was not started or was blocked), so it could not report or hand back; the run did nothing for the team";
 }

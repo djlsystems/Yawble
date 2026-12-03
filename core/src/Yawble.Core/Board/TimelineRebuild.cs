@@ -5,7 +5,7 @@ namespace Yawble.Core.Board;
 /// <summary>
 /// Fills in the timeline of a card made before 0047 from its board_trail lines, replaying them the way
 /// <see cref="BoardProjector"/> moved the card: planned, assigned, told, progress, blocked, asked, failed, run ended, handed
-/// back, moved, edited, and the deliverable's end (done, closed, expired). A run the idle watchdog ended ("failed" with
+/// back, verdict, moved, edited, and the deliverable's end (done, closed, expired). A run the idle watchdog ended ("failed" with
 /// "idle: no progress for N s") was Stalled from the line before it (its last sign of activity) to its end, and is a
 /// watchdog-end marker.
 /// </summary>
@@ -117,6 +117,11 @@ public static partial class TimelineRebuild
                 case "handed back":
                     Report("handback", giveUp: false);
                     lines.Add(Mark(TimeMarkers.Handback, t.At, member));
+                    break;
+                case TesterRule.VerdictKind:
+                    // A tester's verdict on this card from its hand-back on another card: the card moves as on a
+                    // hand-back; the hand-back's marker is on the card it was sent on.
+                    Report("handback", giveUp: false);
                     break;
                 case "comment" when t.Source == BoardProjector.BoardSource && t.Text.StartsWith("Not Done yet", StringComparison.Ordinal):
                     // Someone else's hand-back did not put a tester's card in Done.

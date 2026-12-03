@@ -33,11 +33,19 @@ public static class FloorRules
     /// <summary>A loosened timeout may not exceed this (24 h).</summary>
     public const int TimeoutCeilingSec = 24 * 60 * 60;
 
-    /// <summary>The hard caps (not enforced): memory up to 75% of the machine, CPU up to the whole machine.</summary>
+    /// <summary>
+    /// The ceilings no policy can raise a hard cap past: memory up to 75% of the machine, CPU up to the whole machine,
+    /// 4096 processes, 1 TB of disk. What enforces each cap is in docs/run-limits.md: the core ends a run at its disk quota
+    /// on every OS; the memory, CPU and process caps are set by the OS around the sandbox (a memory or process cap ends
+    /// the run, a CPU cap slows it), each where that OS offers it.
+    /// </summary>
     public const int MemoryCeilingPercentOfMachine = 75;
 
     public const int CpuPercentCeiling = 100;
     public const int MaxProcessesCeiling = 4096;
+
+    /// <summary>The highest disk quota (compute.diskMb) any policy can give: 1 TB, in MB.</summary>
+    public const int DiskMbCeiling = 1024 * 1024;
     public const int MaxConcurrentAgentsCeiling = 64;
 
     /// <summary>
