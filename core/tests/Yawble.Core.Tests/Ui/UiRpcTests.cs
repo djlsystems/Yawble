@@ -58,6 +58,20 @@ public sealed class UiRpcTests : IAsyncLifetime
     private async Task<RpcException> Refused(string method, object? args = null) =>
         await Assert.ThrowsAsync<RpcException>(() => Call(method, args));
 
+    [Fact]
+    public async Task GlobalMemorySaveUsesTheRoutesMachineMemory()
+    {
+        var global = GlobalPolicy.Default;
+        var allowed = global with { Compute = global.Compute with { MemoryMb = 12288 } };
+        await Call("policy.saveGlobal", new { policy = allowed.ToJson() });
+        foreach (var mb in new[] { 12289, 32768, int.MaxValue })
+        {
+            var refused = global with { Compute = global.Compute with { MemoryMb = mb } };
+            Assert.Equal("policy_refused", (await Refused("policy.saveGlobal", new { policy = refused.ToJson() })).Code);
+            Assert.Equal(12288, new PolicyStore(_db.ConnectionString).GetGlobal().Compute.MemoryMb);
+        }
+    }
+
     /// <summary>The mixed team's repository: a git folder of the test's own.</summary>
     private string PaymentsRepo => Path.Combine(_db.Dir, "src", "payments");
 

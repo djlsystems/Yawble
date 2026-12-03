@@ -50,6 +50,23 @@ public sealed class PolicyStoreTests : IDisposable
         PolicyFixtures.Global with { Compute = PolicyFixtures.Global.Compute with { MemoryMb = mb } };
 
     [Theory]
+    [InlineData(12289)]
+    [InlineData(32768)]
+    [InlineData(int.MaxValue)]
+    public void RefusedMemorySaveLeavesNoStoredRow(int mb)
+    {
+        var store = new PolicyStore(cs);
+        Assert.Throws<PolicyException>(() => store.SaveGlobal(WithMemory(mb), machineMemoryMb: 16384));
+        using var c = new SqliteConnection(cs);
+        c.Open();
+        using var command = c.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM policy_global;";
+        Assert.Equal(0L, command.ExecuteScalar());
+        store.SaveGlobal(WithMemory(12288), machineMemoryMb: 16384);
+        Assert.Equal(12288, store.GetGlobal().Compute.MemoryMb);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void SavingAGlobalMemoryAboveTheMachineCeilingIsRefused(bool withSample)
