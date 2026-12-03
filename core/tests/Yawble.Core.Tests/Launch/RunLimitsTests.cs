@@ -287,7 +287,7 @@ public class RunLimitsTests
     }
 
     [Fact]
-    public void Prlimit_SetsAsAndNproc_OnEveryProcessOfTheTree()
+    public void Prlimit_SetsDataAndNproc_OnEveryProcessOfTheTree()
     {
         var host = new FakeHost { Answer = a => a[0] == "systemd-run" ? new(1, "", "") : new(0, "", "") };
         host.Trees.Enqueue([101]);
@@ -299,8 +299,8 @@ public class RunLimitsTests
         session.Attach(100);
         Assert.Equal(
         [
-            "prlimit | --pid | 100 | --nproc=64:64 | --as=536870912:536870912",
-            "prlimit | --pid | 101 | --nproc=64:64 | --as=536870912:536870912",
+            "prlimit | --pid | 100 | --nproc=64:64 | --data=536870912:536870912",
+            "prlimit | --pid | 101 | --nproc=64:64 | --data=536870912:536870912",
         ], host.Commands.Select(Joined));
         // No events to read: a limit hit is not named.
         Assert.Null(session.Finish(new SandboxExit(137, false)).Limit);
@@ -310,10 +310,46 @@ public class RunLimitsTests
     public void Prlimit_OnlyTheLimitsThatAreSet_AndNoneForCpuAlone()
     {
         Assert.Equal(["prlimit", "--pid", "7", "--nproc=10:10"], RunLimits.PrlimitArgs(new ComputeLimits(1, 1, null, 50, 10), 7));
-        Assert.Equal(["prlimit", "--pid", "7", "--as=1048576:1048576"], RunLimits.PrlimitArgs(new ComputeLimits(1, 1, 1, null, null), 7));
+        Assert.Equal(["prlimit", "--pid", "7", "--data=1048576:1048576"], RunLimits.PrlimitArgs(new ComputeLimits(1, 1, 1, null, null), 7));
         Assert.Null(RunLimits.PrlimitArgs(new ComputeLimits(1, 1, null, 50, null), 7));
         var host = new FakeHost { Answer = _ => new(1, "", "") };
         Assert.Same(RunLimitSession.None, Linux(host).Begin(new ComputeLimits(1, 1, null, 50, null)));
+    }
+
+    [Fact]
+    public void Prlimit_NeverLimitsAddressSpace()
+    {
+        // RLIMIT_AS counts reserved address space, so Node/V8-based agent CLIs would not start under a low memoryMb.
+        // No prlimit call, for any mix of limits, carries --as (or its short form -v) or names AS.
+        int?[] memories = [null, 1, 64, 512, 4096];
+        int?[] processes = [null, 1, 64];
+        int?[] cpus = [null, 50];
+        foreach (var m in memories)
+        foreach (var p in processes)
+        foreach (var c in cpus)
+        {
+            var argv = RunLimits.PrlimitArgs(new ComputeLimits(1, 1, m, c, p), 42);
+            if (argv is null) continue;
+            Assert.DoesNotContain(argv, a => a.StartsWith("--as", StringComparison.Ordinal)
+                || a.StartsWith("-v", StringComparison.Ordinal) || a.Contains("AS", StringComparison.Ordinal));
+            if (m is not null) Assert.Contains($"--data={m * 1024L * 1024L}:{m * 1024L * 1024L}", argv);
+        }
+
+        // The calls a session really makes, over a growing tree.
+        var host = new FakeHost { Answer = a => a[0] == "systemd-run" ? new(1, "", "") : new(0, "", "") };
+        host.Trees.Enqueue([101, 102]);
+        var limits = Linux(host);
+        _ = limits.Mechanism;
+        host.Commands.Clear();
+        using var session = limits.Begin(All);
+        session.Attach(100);
+        var prlimits = host.Commands.Where(cmd => cmd[0] == "prlimit").ToList();
+        Assert.Equal(3, prlimits.Count);
+        Assert.All(prlimits, cmd =>
+        {
+            Assert.DoesNotContain(cmd, a => a.StartsWith("--as", StringComparison.Ordinal) || a.StartsWith("-v", StringComparison.Ordinal));
+            Assert.Contains(cmd, a => a.StartsWith("--data=", StringComparison.Ordinal));
+        });
     }
 
     [Fact]
