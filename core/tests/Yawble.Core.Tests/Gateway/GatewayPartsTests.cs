@@ -124,6 +124,15 @@ public class GatewayPartsTests
         File.WriteAllText(home.AuthFile, """{"a":{"access_token":"FAKE-old","expires_at":1700000000000},"b":{"access_token":"FAKE-new","expires_at":"2099-01-01T00:00:00Z"}}""");
         Assert.Equal("FAKE-new", home.ReadSession()!.AccessToken);
 
+        // Grok CLI 2.x (unified account) keeps Cursor's session beside the xAI one, expiring much later: never sent.
+        File.WriteAllText(home.AuthFile, """{"cursor::session":{"key":"FAKE-cursor","auth_mode":"oidc","refresh_token":"FAKE-cr","expires_at":"2099-01-01T00:00:00Z"},"https://auth.x.ai::abc":{"key":"FAKE-xai","auth_mode":"oidc","refresh_token":"FAKE-xr","expires_at":"2098-01-01T00:00:00Z"}}""");
+        Assert.Equal("FAKE-xai", home.ReadSession()!.AccessToken);
+        // Cursor's session alone is no Grok sign-in.
+        var cursorOnly = """{"cursor::session":{"key":"FAKE-cursor","refresh_token":"FAKE-cr","expires_at":"2099-01-01T00:00:00Z"}}""";
+        File.WriteAllText(home.AuthFile, cursorOnly);
+        Assert.Null(home.ReadSession());
+        Assert.Equal(GrokAuthState.NoToken, GrokHome.Inspect(cursorOnly, DateTimeOffset.UnixEpoch));
+
         File.WriteAllText(home.AuthFile, "{ not json");
         Assert.Null(home.ReadSession());
     }
