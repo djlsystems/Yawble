@@ -573,6 +573,14 @@ public sealed class TreeRemovalNamesAndLinksVerifyTests : IDisposable
         Assert.Empty(_setAttributes);
     }
 
+    /// <summary>
+    /// A real UNC root (\\localhost\C$). Over SMB the handle delete with IGNORE_READONLY_ATTRIBUTE is
+    /// unsupported (the redirector does not take FileDispositionInfoEx) and no attribute-free route exists, so "ro." (one
+    /// name) goes by the documented fallback: ReadOnly cleared on "ro." itself, then deleted by "ro.". The SetAttributes
+    /// recorder therefore makes the real call (it was a no-op, so the fallback's File.Delete met a still read-only file:
+    /// "Access to the path '\\?\UNC\...\ro.' is denied"), and the attribute call is allowed only for "ro." and only after
+    /// its handle delete came back unsupported. "ro" is refused by the test (error 32 injected) and keeps ReadOnly and bytes.
+    /// </summary>
     [Fact]
     public void Real_AUncRoot_DottedNeighbours_EachByItsOwnName()
     {
@@ -585,12 +593,20 @@ public sealed class TreeRemovalNamesAndLinksVerifyTests : IDisposable
         try { if (!Directory.Exists(unc)) Assert.Skip("the administrative share \\\\localhost\\" + t[0] + "$ is not reachable here"); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Assert.Skip("the administrative share is refused here: " + e.Message); }
         var calls = new List<string>();
+        var results = new Dictionary<string, TreeRemoval.DisposeResult>();
         TreeRemoval.Files.Value = new TreeRemoval.FileOps
         {
             Windows = true,
             DeleteFile = p => { calls.Add(p); TreeRemoval.FileOps.Real.DeleteFile(p); },
-            SetAttributes = (p, _) => _setAttributes.Add(p),
-            DisposeIgnoringReadOnly = p => { calls.Add(p); if (p.EndsWith(@"\ro", StringComparison.Ordinal)) throw new IOException("kept (error 32)"); return TreeRemoval.FileOps.Real.DisposeIgnoringReadOnly(p); },
+            SetAttributes = (p, a) => { calls.Add(p); _setAttributes.Add(p); TreeRemoval.FileOps.Real.SetAttributes(p, a); },
+            DisposeIgnoringReadOnly = p =>
+            {
+                calls.Add(p);
+                if (p.EndsWith(@"\ro", StringComparison.Ordinal)) throw new IOException("kept (error 32)");
+                var r = TreeRemoval.FileOps.Real.DisposeIgnoringReadOnly(p);
+                results[p] = r;
+                return r;
+            },
         };
 
         var left = Run("remove", unc);
@@ -598,7 +614,12 @@ public sealed class TreeRemovalNamesAndLinksVerifyTests : IDisposable
         AssertIntact(Path.Combine(t, "ro"), "ro");
         Assert.False(File.Exists(Raw(Path.Combine(t, "ro."))), string.Join(" | ", left));
         Assert.All(calls, c => Assert.StartsWith(@"\\localhost\", c, StringComparison.OrdinalIgnoreCase));
-        Assert.Empty(_setAttributes);
+        Assert.All(calls, c => Assert.True(c.EndsWith(@"\ro.", StringComparison.Ordinal) || c.EndsWith(@"\ro", StringComparison.Ordinal), c));
+        Assert.Single(left, l => l.EndsWith(@"\ro: kept (error 32)", StringComparison.Ordinal));
+        var dotted = Assert.Single(results);
+        Assert.EndsWith(@"\ro.", dotted.Key, StringComparison.Ordinal);
+        if (dotted.Value.Deleted) Assert.Empty(_setAttributes);
+        else Assert.Equal([dotted.Key], _setAttributes);
     }
 
     // ---------------------------------------------------------------- the caller left open: TeamDocuments.Delete of a listed dotted name
