@@ -47,10 +47,11 @@ export function askParentForViewToken(win: Win = window, timeoutMs = ASK_TIMEOUT
   if (!parent || parent === (win as unknown)) return Promise.resolve(null);
   const origin = win.location.origin;
   return new Promise((resolve) => {
-    let timer: number | undefined;
+    // done runs only from a message event (after this function returns) or the postMessage catch below, both after
+    // timer is set.
     const done = (token: string | null) => {
       win.removeEventListener('message', onMessage);
-      if (timer !== undefined) win.clearTimeout(timer);
+      win.clearTimeout(timer);
       resolve(token);
     };
     const onMessage = (e: Event) => {
@@ -60,7 +61,7 @@ export function askParentForViewToken(win: Win = window, timeoutMs = ASK_TIMEOUT
       if (token !== undefined) done(token);
     };
     win.addEventListener('message', onMessage);
-    timer = win.setTimeout(() => done(null), timeoutMs);
+    const timer = win.setTimeout(() => done(null), timeoutMs);
     try { parent.postMessage({ type: 'yawble.viewToken.ask', version: EMBED_VERSION }, origin); } catch { done(null); }
   });
 }
