@@ -82,12 +82,12 @@ public sealed record TimeSummary(
 }
 
 /// <summary>
-/// The member a deliverable waited on most (B231): of its Waiting on a teammate time, how long it waited on this member's
+/// The member a deliverable waited on most: of its Waiting on a teammate time, how long it waited on this member's
 /// run or hand-back (the member of the card that waited).
 /// </summary>
 public sealed record WaitedOn(string Member, long Ms)
 {
-    /// <summary>"Most waited on: TesterWren (2 h 10 m)": the time split's and the digest's words.</summary>
+    /// <summary>"Most waited on: TesterAmy (2 h 10 m)": the time split's and the digest's words.</summary>
     public string Text => $"Most waited on: {Member} ({Span(Ms)})";
 
     /// <summary>"2 h 10 m", "5 m 30 s", "45 s".</summary>
