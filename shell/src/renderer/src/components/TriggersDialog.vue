@@ -140,7 +140,7 @@ const runNow = (t: Trigger) => work.run(`trigger-${t.id}`, () => doRunNow(t), 'r
 async function doRunNow(t: Trigger) {
   try {
     const f = await api.call('triggers.runNow', { id: t.id });
-    note.value = f.outcome === 'fired' ? `${t.name}: told ${nameOf(t.memberId)} now.` : `${t.name}: ${f.outcome} (${f.reason ?? ''}).`;
+    note.value = f.outcome === 'fired' ? `${t.name}: told ${nameOf(t.memberId)} now.` : `${t.name}: ${f.outcome}${f.reason ? ` (${f.reason})` : ''}.`;
     await load();
   } catch (e) {
     error.value = errorText(e);

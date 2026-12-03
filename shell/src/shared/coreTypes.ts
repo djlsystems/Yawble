@@ -985,9 +985,14 @@ export interface Trigger {
   watch?: { root: 'documents' | 'host'; path: string; glob: string | null; quietSec: number; fireOn?: WatchFireOn | null } | null;
   /** An event trigger's event name pattern (web.pr, web.*). */
   eventName?: string | null;
-  lastOutcome: 'fired' | 'skipped' | 'missed' | 'member-missing' | null; lastReason: string | null; lastSeq: number | null; missedCount: number;
+  /** queued: a script member's fire waits for its run going now. */
+  lastOutcome: 'fired' | 'skipped' | 'missed' | 'member-missing' | 'queued' | null; lastReason: string | null; lastSeq: number | null; missedCount: number;
 }
-export interface TriggerFire { outcome: string; seq: number | null; reason: string | null }
+/**
+ * triggers.runNow: fired (seq: the instruction; a script's run: scriptRunId), skipped (reason), member-missing, or queued (a
+ * script's run waits for the one going; no reason). scriptRunId is null unless a script's run started or was refused.
+ */
+export interface TriggerFire { outcome: 'fired' | 'skipped' | 'member-missing' | 'queued'; seq: number | null; reason: string | null; scriptRunId: number | null }
 
 /** The Git dialog (git.status / git.fetch / git.bringCurrent / git.merge / git.askTeam / git.deleteBranches; core Teams/TeamRepos.Git.cs). */
 /** Absent from an older core: aheadRange, the pair behind aheadOfBase; push, the branch's local-only flag. */
@@ -1851,6 +1856,24 @@ export interface TaskRequestAnswer { kind: TaskRequestKind; text: string; askId:
 
 /** tasks.runNow: it starts (runId) or is refused (text says why); it never asks. */
 export type TaskRunNowAnswer = TaskRequestAnswer & { kind: 'refused' | 'started' };
+
+// ---- triggers ----
+
+/**
+ * triggers.save's params: flat, the schedule's parts beside the rest. No id: a new trigger. Left out: onlyWhenIdle and
+ * enabled true, wakeManager 'onHandbackOrFailure'. watchRoot makes it a folder trigger (quietSec 10; fireOn 'added' on a
+ * new one, the trigger's own on an edit). A script's member needs no instruction (''). fireAt: ISO 8601, UTC without an offset.
+ */
+export type TriggerSaveParams = {
+  id?: number | null; memberId: number; name: string; instruction: string;
+  kind: TriggerSchedule['kind']; intervalSec?: number | null; cron?: string | null; timezone?: string | null; fireAt?: string | null;
+  onlyWhenIdle?: boolean; enabled?: boolean; wakeManager?: WakeManager;
+  watchRoot?: 'documents' | 'host' | null; watchPath?: string | null; watchGlob?: string | null; quietSec?: number; fireOn?: WatchFireOn;
+  eventName?: string | null;
+};
+
+/** triggers.preview reads only the schedule (kind, intervalSec, cron, timezone, fireAt); the rest of a save's params may ride along. */
+export type TriggerPreviewParams = Partial<TriggerSaveParams> & Pick<TriggerSaveParams, 'kind'>;
 
 // ---- scripts ----
 

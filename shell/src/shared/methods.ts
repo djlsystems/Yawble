@@ -51,6 +51,7 @@ import type {
   PolicyGlobalInput, PolicyPatchDoc,
   SkillSaveParams,
   TaskAsk, TaskDefInput, TaskRunNowAnswer,
+  TriggerPreviewParams, TriggerSaveParams,
   ScriptAppSettings, ScriptBreakpoint, ScriptCodeChat, ScriptCodeMessage, ScriptDebugEvaluation, ScriptDebugMove,
   ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExport, ScriptFileContent,
   ScriptIntegration, ScriptOk, ScriptProposal, ScriptProposalAnswer, ScriptReadResult, ScriptRun, ScriptRunDetail,
@@ -462,11 +463,11 @@ export const CORE_METHODS = {
   'tools.install': m<{ id: number }, ToolInstallResult>(),
   'tools.notNow': m<{ id: number; note?: string }, ToolNotNowResult>(),
 
-  'triggers.delete': m<{ id: number }, any>(),
+  'triggers.delete': m<{ id: number }, { deleted: boolean }>(),
   'triggers.list': m<{ teamId: number }, Trigger[]>(),
-  'triggers.preview': m<Loose, any>(),
+  'triggers.preview': m<TriggerPreviewParams, { error: string | null; next: string[] }>(),
   'triggers.runNow': m<{ id: number }, TriggerFire>(),
-  'triggers.save': m<Loose, Trigger>(),
+  'triggers.save': m<TriggerSaveParams, Trigger>(),
 
   'updates.check': m<Loose, UpdateStatus>(),
   'updates.download': m<Loose, UpdateStatus>(),
