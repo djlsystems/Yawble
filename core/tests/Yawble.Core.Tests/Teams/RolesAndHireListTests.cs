@@ -520,6 +520,54 @@ public class RolesAndHireListTests
         Assert.Empty((await rig.Call("teams.hireList", new { team }))!.AsArray());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task Card1030_BlankRatioRoles_AreRefusedWithoutChangingState(string ratioOf)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var list = (await rig.Call("teams.hireList", new { team }))!.ToJsonString();
+        var defaults = (await rig.Call("teams.defaults"))!.ToJsonString();
+        var teams = (await rig.Call("teams.list"))!.ToJsonString();
+        foreach (var rows in new[] {
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf } },
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf, ratioEvery = 2 } } })
+        {
+            foreach (var call in new (string Method, object Args)[] {
+                ("teams.setHireList", new { team, rows }),
+                ("teams.setDefaults", new { hireList = rows }),
+                ("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows }) })
+            {
+                var refused = await rig.Refused(call.Method, call.Args);
+                Assert.Contains(refused.Code, new[] { "bad_hire_list", "bad_params" });
+                Assert.Equal(list, (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
+                Assert.Equal(defaults, (await rig.Call("teams.defaults"))!.ToJsonString());
+                Assert.Equal(teams, (await rig.Call("teams.list"))!.ToJsonString());
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Card1030_RatioRoleUsesListSpelling_AndNumberErrorsNameTheRow()
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = "developer", ratioEvery = 2 } };
+        await rig.Call("teams.setHireList", new { team, rows });
+        Assert.Equal("Developer", (await rig.Call("teams.hireList", new { team }))![1]!["ratioOf"]!.GetValue<string>());
+        await rig.Call("teams.setDefaults", new { hireList = rows });
+        Assert.Equal("Developer", (await rig.Call("teams.defaults"))!["hireList"]![1]!["ratioOf"]!.GetValue<string>());
+        var beta = (await rig.Call("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows }))!["teamId"]!.GetValue<long>();
+        Assert.Equal("Developer", (await rig.Call("teams.hireList", new { team = beta }))![1]!["ratioOf"]!.GetValue<string>());
+        foreach (var key in new[] { "count", "ratioEvery" })
+        {
+            var row = new Dictionary<string, object> { ["role"] = "Tester", ["agent"] = "claude", [key] = true };
+            var refused = await rig.Refused("teams.setHireList", new { team, rows = new[] { row } });
+            Assert.Equal(("bad_params", $"the Tester hire list row's {key} must be a whole number"), (refused.Code, refused.Message));
+        }
+    }
+
     public static TheoryData<string, object> NonTextRatioOfs => new()
     {
         { "number", 5 },
