@@ -89,6 +89,8 @@ public static class RemoteAccess
         [
             // app.teamTiles: the Teams list's tile size as kept (keeping one, app.setTeamTiles, is a change).
             "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
+            // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
+            "monitor.readWeb", "teams.readWebSites",
             "teams.list", "teams.agents", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
@@ -155,8 +157,8 @@ public static class RemoteAccess
             // Scripts: the list, a script's files and versions, runs and their output (changing, saving and running are changes).
             .. Ui.ScriptsRpc.Reads,
         ],
-        // teams.localhost ("Allow localhost (macOS)") is read by any viewer and set only by a full one.
-        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost"],
+        // teams.localhost ("Allow localhost (macOS)") and teams.readWeb ("Read the web") are read by any viewer and set only by a full one.
+        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.readWeb"],
         changes:
         [
             // Keeping the Teams list's tile size on this computer (the same for the window and every viewer).
@@ -167,6 +169,8 @@ public static class RemoteAccess
             "teams.create", "teams.pause", "teams.resume", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
+            // A Read the web passthrough host (a plain tunnel for a client that pins its certificates): added and removed by a full viewer only.
+            "teams.addReadWebPassthrough", "teams.removeReadWebPassthrough",
             "teams.setDefaults", "teams.generateNames", "concierge.setDefaults",
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",

@@ -7,6 +7,7 @@ import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared
 import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW, type MakeMainResult } from '../../../shared/api';
 import HireListEditor from './HireListEditor.vue';
 import { useAgentModels } from '../agentModels';
+import { hireRowOf } from '../hireRows';
 import { useAgentOptions } from '../agentOptions';
 import { openSkill } from '../skillLink';
 import RepoProviderFields from './RepoProviderFields.vue';
@@ -16,6 +17,7 @@ import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import { IntegrationDialog, TeamMailboxes } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
+import TeamReadWeb from './TeamReadWeb.vue';
 import TeamFolders from './TeamFolders.vue';
 import TeamScripts from './TeamScripts.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -94,14 +96,14 @@ const hireRows = reactive<HireRow[]>([]);
 const hireMissing = ref(false);
 const hireSaved = ref(false);
 function applyHire(list: TeamHireRow[]) {
-  hireRows.splice(0, hireRows.length, ...list.map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })));
+  hireRows.splice(0, hireRows.length, ...list.map(hireRowOf));
 }
 async function loadHiring() {
   try { applyHire(await api.call('teams.hireList', { teamId: props.team.id, team: props.team.id })); hireMissing.value = false; }
   catch { hireMissing.value = true; } finally { ready.hiring = true; }
   try { roles.value = await api.call('roles.list'); } catch { roles.value = []; }
 }
-const saveHiring = () => act('teams.setHireList', { team: props.team.id, rows: hireRows.map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })) }, () => {
+const saveHiring = () => act('teams.setHireList', { team: props.team.id, rows: hireRows.map(hireRowOf) }, () => {
   hireSaved.value = true;
   void loadHiring();
 });
@@ -476,6 +478,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
 
     <section v-else-if="tab === 'network'" class="pane" data-test="team-network">
       <div class="block"><TeamNetworkAllows :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
+      <div class="block"><TeamReadWeb :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
       <div v-if="!ready.localhost || localhost" class="block" data-test="team-localhost">
         <h4>Localhost</h4>
         <LoadingNote v-if="!ready.localhost" text="Loading…" />

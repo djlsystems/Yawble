@@ -327,10 +327,15 @@ export interface TeamDefaults {
  *  job becomes the hire's standing instructions; agent and model are the suggestion (model null: the agent's default). */
 export interface RoleRow { name: string; job: string; agent: string; model: string | null }
 
-/** A row of a hire list (who the Manager may hire): a role, its agent and model (null: the agent's default). */
-export interface HireRow { role: string; agent: string; model: string | null }
+/** A row of a hire list (who the Manager may hire): a role, its agent and model (null: the agent's default), and
+ *  optionally how many: count (1-20) of the role, or one per ratioEvery (1-10) busy members of ratioOf (another role on
+ *  the same list). Count and ratio are exclusive; absent: no setting (and an older core sends none). */
+export interface HireRow {
+  role: string; agent: string; model: string | null;
+  count?: number | null; ratioOf?: string | null; ratioEvery?: number | null;
+}
 
-/** teams.hireList: a team's rows (role, agent, model) with the role's job. There is no count or maximum per role. */
+/** teams.hireList: a team's rows (role, agent, model and the setting when it has one) with the role's job. */
 export interface TeamHireRow extends HireRow { job: string }
 
 /** teams.setDefaults: what was saved, and the member-name lines that were not (with why). */
@@ -495,6 +500,31 @@ export const TEAM_LOCALHOST = 'teams.localhost';
 export const TEAM_LOCALHOST_LABEL = 'Allow localhost (macOS)';
 /** The warning shown with the toggle, word for word. */
 export const TEAM_LOCALHOST_WARNING = "Agents on this team can open local ports and connect to any service listening on this Mac's localhost (your dev servers, local databases). Needed for classic `dotnet test` (VSTest) and some other test runners. While it is on, a server an agent starts on `0.0.0.0` can be reached from other machines on your network unless the macOS firewall blocks it. Keep the macOS firewall on. Outbound traffic still goes only through the gateway.";
+/**
+ * A team's "Read the web" (teams.readWeb: { teamId, on?, confirm? } -> ReadWebState); off by default. Turning it on for a
+ * team whose runs hold a repository, a variable or a Connection needs confirm: true (else the core answers
+ * confirm_needed and nothing changes). Setting it, and adding or removing a passthrough host, is a full-access change.
+ */
+export const TEAM_READ_WEB = 'teams.readWeb';
+export const TEAM_READ_WEB_SITES = 'teams.readWebSites';
+export const TEAM_READ_WEB_ADD_PASSTHROUGH = 'teams.addReadWebPassthrough';
+export const TEAM_READ_WEB_REMOVE_PASSTHROUGH = 'teams.removeReadWebPassthrough';
+export const MONITOR_READ_WEB = 'monitor.readWeb';
+export const TEAM_READ_WEB_LABEL = 'Read the web';
+/** What the core holds for a team's Read the web (TeamRoutes.ReadWebJson). */
+export interface ReadWebState {
+  on: boolean;
+  passthrough: string[];
+  risks: { repository: boolean; variables: string[]; connections: string[]; any: boolean };
+  limits: { methods: string[]; maxUrlBytes: number; maxResponseBytes: number; maxRunBytes: number };
+}
+/** One host a team's runs read through Read the web (teams.readWebSites). */
+export interface ReadWebSite { host: string; requests: number; bytes: number }
+/** One run's Read the web requests to one host (monitor.readWeb): one Monitor activity line, never one per request. */
+export interface ReadWebGroup {
+  key: string; run: number; team: string; member: string; host: string;
+  requests: number; refused: number; bytes: number; firstAt: string; lastAt: string;
+}
 /** The time a deliverable's row shows: its recorded end once ended (an expired one: its last activity), else its last entry. */
 export function deliverableTime(w: Pick<DeliverableSummary, 'state' | 'lastAt' | 'endedAt'>): string {
   return w.state !== 'open' && w.endedAt ? w.endedAt : w.lastAt;
@@ -918,6 +948,13 @@ export interface NetworkAsk {
   domain?: string | null;
   /** The domain allow that may be offered ("*.digicert.com"); null or absent when only the host may be allowed. */
   domainPattern?: string | null;
+  /**
+   * What the ask came from (core 0080): "c:<card id>" or "d:<deliverable>". One member's waiting asks with the same group
+   * are one item in Needs you, whatever their domains; null or absent: grouped by domain.
+   */
+  group?: string | null;
+  /** The card the ask came from; null or absent when not known. */
+  card?: number | null;
 }
 /** policy.checkHosts {hosts}: each entry as the core's floor rule judges it (FloorRules.HostProblem); problem null means accepted. */
 export interface HostProblem { host: string; problem: string | null }

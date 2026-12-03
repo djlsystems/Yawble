@@ -35,6 +35,9 @@ public static class BusLimits
     /// <summary>A name or a word: a member, a role, an agent, a tool, a host, a lane, a backlog item's label, a script.</summary>
     public const int NameChars = 300;
 
+    /// <summary>request_host's hosts and board plan / edit's hosts: a list of host names, measured as the JSON sent (50 names of up to 300 characters).</summary>
+    public const int HostListChars = 16_000;
+
     /// <summary>request_folder: the folder's path.</summary>
     public const int PathChars = 2_000;
 
@@ -104,11 +107,12 @@ public static class BusLimits
         ["deliverable_complete"] = [("delivered", ReportChars)],
         ["needs_decision"] = [("question", DecisionTextChars), ("details", DecisionTextChars), ("summary", ShortTextChars), ("reason", ShortTextChars),
             ("kind", NameChars), ("options", DecisionOptionsChars)],
-        ["board"] = [("title", TitleChars), ("body", CardBodyChars), ("text", CardCommentChars), ("note", CardCommentChars), ("item", NameChars), ("lane", NameChars)],
+        ["board"] = [("title", TitleChars), ("body", CardBodyChars), ("text", CardCommentChars), ("note", CardCommentChars), ("item", NameChars), ("lane", NameChars),
+            ("hosts", HostListChars)],
         ["backlog"] = [("title", TitleChars), ("body", BacklogBodyChars), ("item", NameChars)],
         ["hire"] = [("name", NameChars), ("role", NameChars), ("cli", NameChars), ("job", ShortTextChars)],
         ["wake_me"] = [("note", WakeNoteChars)],
-        ["request_host"] = [("host", NameChars), ("reason", ShortTextChars)],
+        ["request_host"] = [("host", NameChars), ("hosts", HostListChars), ("reason", ShortTextChars)],
         ["request_tool"] = [("tool", NameChars), ("reason", ShortTextChars)],
         ["request_folder"] = [("path", PathChars), ("access", NameChars), ("reason", ShortTextChars), ("member", NameChars)],
         ["script_run"] = [("name", NameChars), ("input", ScriptInputChars)],

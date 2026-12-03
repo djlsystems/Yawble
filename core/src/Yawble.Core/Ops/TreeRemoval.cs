@@ -45,7 +45,8 @@ public static class TreeRemoval
 
     private static void Remove(string folder, bool keepFolder, List<string> left)
     {
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        // A \\?\ folder (TeamDocuments gives "notes." so) is walked by its plain form, never normalised (see N).
+        var root = Path.TrimEndingDirectorySeparator(WindowsDelete.Given(folder));
         if (PathLinks.IsLink(root, N(root)))
         {
             left.Add($"{root}: is a link, which is not followed: left as it is");
@@ -114,7 +115,7 @@ public static class TreeRemoval
     /// </summary>
     public static void DeleteFile(string path)
     {
-        var full = Path.GetFullPath(path);
+        var full = WindowsDelete.Given(path);
         var left = new List<string>();
         if (PathLinks.IsLink(full, N(full))) RemoveLink(full, left);
         else RemoveFile(full, File.GetAttributes(N(full)), left);

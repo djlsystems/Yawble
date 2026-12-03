@@ -174,6 +174,10 @@ public class AuditClassificationTests
         "teams.delete",
         "teams.generateNames",
         "teams.localhost",
+        // Read the web: turning it on or off, and the passthrough hosts the person adds and removes.
+        "teams.readWeb",
+        "teams.addReadWebPassthrough",
+        "teams.removeReadWebPassthrough",
         "teams.makeMain",
         "teams.pause",
         "teams.push",
@@ -242,6 +246,8 @@ public class AuditClassificationTests
     [Theory]
     [InlineData("monitor.snapshot")]
     [InlineData("monitor.codeEvents")]
+    [InlineData("monitor.readWeb")]
+    [InlineData("teams.readWebSites")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]
     [InlineData("org.summary.watch")]
