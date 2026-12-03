@@ -104,35 +104,32 @@ public sealed class ModelListSourcesTests : IDisposable
     // ------------------------------------------------------------------ the union and its order
 
     [Fact]
-    public async Task The_list_is_the_cli_listing_then_settings_then_built_in_each_model_once()
+    public async Task With_the_clis_own_listing_the_list_is_only_what_the_cli_lists_each_model_once()
     {
         var catalog = new ModelCatalog(
-            new FakeListing(_ => ["grok-4.7", "grok-4.6"]),
+            new FakeListing(_ => ["grok-4.7", "grok-4.6", "grok-4.7"]),
             new FakeSettings("grok-4.8-preview"),
             new FakeUsed("grok-4.6", "grok-4.5-build"));
         var listing = await catalog.ListAsync(AgentCli.Grok, false, Ct);
 
-        // The CLI listed its models: a model only earlier runs used (grok-4.5-build) is one it dropped, so it is not offered.
-        Assert.Equal(["grok-4.7", "grok-4.6", "grok-4.8-preview"], listing.Models.Take(3));
-        Assert.DoesNotContain("grok-4.5-build", listing.Models);
+        // The CLI listed its models: a name only the settings, the runs or the built-in list name is one it does not offer.
+        Assert.Equal(["grok-4.7", "grok-4.6"], listing.Models);
         Assert.True(listing.Listed);
-        Assert.Equal(listing.Models.Count, listing.Models.Distinct().Count());
         Assert.Equal("cli", listing.Source);
-        Assert.Equal(("cli", "the CLI"), (listing.Items[0].From, listing.Items[0].FromLabel));
-        Assert.Equal(("cli", "the CLI"), (listing.Items[1].From, listing.Items[1].FromLabel)); // also in runs and built-in: shown once, as the CLI's
-        Assert.Equal(("settings", "your Grok settings"), (listing.Items[2].From, listing.Items[2].FromLabel));
-        Assert.All(listing.Items.Skip(3), i => Assert.Equal(("builtin", "built-in"), (i.From, i.FromLabel)));
+        Assert.All(listing.Items, i => Assert.Equal(("cli", "the CLI"), (i.From, i.FromLabel)));
         Assert.Equal(listing.Models, listing.Items.Select(i => i.Model));
     }
 
     [Fact]
-    public async Task Without_the_clis_own_listing_the_runs_models_follow_the_settings()
+    public async Task Without_the_clis_own_listing_the_runs_models_follow_the_settings_then_the_built_in_list()
     {
         var listing = await new ModelCatalog(null, new FakeSettings("grok-4.8-preview"), new FakeUsed("grok-4.6", "grok-4.5-build"))
             .ListAsync(AgentCli.Grok, false, Ct);
         Assert.False(listing.Listed);
         Assert.Equal(["grok-4.8-preview", "grok-4.6", "grok-4.5-build"], listing.Models.Take(3));
-        Assert.Equal(("runs", "your runs"), (listing.Items[1].From, listing.Items[1].FromLabel));
+        Assert.Equal(listing.Models.Count, listing.Models.Distinct().Count());
+        Assert.Equal(("runs", "your runs"), (listing.Items[1].From, listing.Items[1].FromLabel)); // also built in: shown once, as the runs'
+        Assert.All(listing.Items.Skip(3), i => Assert.Equal(("builtin", "built-in"), (i.From, i.FromLabel)));
     }
 
     [Fact]

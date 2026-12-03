@@ -149,7 +149,8 @@ public sealed class AgentDefaultsStore(string connectionString, TimeProvider? cl
 /// A source that fails or is not given adds nothing. The result is kept per CLI for <see cref="CacheFor"/>; a refresh asks
 /// again. The person can still type any other model name (custom text), which is passed exactly as typed.
 /// A name the agent no longer offers is left out: one of <see cref="Retired"/>, and, when the CLI gave its own listing
-/// (<see cref="Listing.Listed"/>), a name only the runs name. <see cref="IsOffered"/> is the same check for one name.
+/// (<see cref="Listing.Listed"/>), any name it does not list: the other three sources add nothing then. <see cref="IsOffered"/>
+/// is the same check for one name.
 /// </summary>
 public sealed class ModelCatalog(
     ICliModelListing? listing = null,
@@ -198,10 +199,14 @@ public sealed class ModelCatalog(
         }
         Add(await Safe(async () => listing is null ? null : await listing.ListAsync(cli, ct)), ModelListFrom.Cli);
         var listed = items.Count > 0;
-        Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(settings?.DefaultModel(cli) is { } s ? [s] : null)), ModelListFrom.Settings);
-        // The CLI's own listing says what it offers now: a model only earlier runs used is one it dropped.
-        if (!listed) Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(used?.Used(cli, RunsWithin))), ModelListFrom.Runs);
-        Add(Known(cli), ModelListFrom.Builtin);
+        // The CLI's own listing says what it offers now: every other source (the settings' model, the runs' models, the
+        // built-in list) could only add a name it does not list, so with a listing they add nothing.
+        if (!listed)
+        {
+            Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(settings?.DefaultModel(cli) is { } s ? [s] : null)), ModelListFrom.Settings);
+            Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(used?.Used(cli, RunsWithin))), ModelListFrom.Runs);
+            Add(Known(cli), ModelListFrom.Builtin);
+        }
         var result = new Listing([.. items.Select(i => i.Model)], items.Count > 0 ? items[0].From : ModelListFrom.Builtin, items, listed);
         lock (_lock) _cache[cli] = (now, result);
         return result;
@@ -240,10 +245,12 @@ public sealed class ModelCatalog(
 
     /// <summary>
     /// Whether the agent still offers <paramref name="model"/>: not <see cref="Retired"/>, and, when the CLI gave its own
-    /// listing, in <paramref name="listing"/>. Without a listing any other name stands (custom text is passed as typed).
+    /// listing, one of the items that listing named (not a settings or built-in one). Without a listing any other name
+    /// stands (custom text is passed as typed).
     /// </summary>
     public static bool IsOffered(Listing listing, string model, AgentCli cli) =>
-        !Retired(cli).Contains(model, StringComparer.Ordinal) && (!listing.Listed || listing.Models.Contains(model, StringComparer.Ordinal));
+        !Retired(cli).Contains(model, StringComparer.Ordinal)
+        && (!listing.Listed || listing.Items.Any(i => i.From == ModelListFrom.Cli && string.Equals(i.Model, model, StringComparison.Ordinal)));
 
     /// <summary><see cref="IsOffered"/> against this CLI's list (from the cache when fresh); a list that fails leaves only the retired check.</summary>
     public async Task<Func<string, bool>> OfferedAsync(AgentCli cli, CancellationToken ct)

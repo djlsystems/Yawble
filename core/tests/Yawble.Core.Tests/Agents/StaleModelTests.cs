@@ -93,7 +93,7 @@ public sealed class StaleModelTests
     {
         var listed = await new ModelCatalog(new FakeListing("grok-4.7", "grok-4.6")).OfferedAsync(AgentCli.Grok, Ct);
         Assert.True(listed("grok-4.7"));
-        Assert.True(listed("grok-4.5")); // built in
+        Assert.False(listed("grok-4.5")); // only built in: the CLI does not list it
         Assert.False(listed("grok-4.9-gone"));
         Assert.False(listed("grok-4-fast"));
 
@@ -103,6 +103,45 @@ public sealed class StaleModelTests
         var grokUnlisted = await new ModelCatalog().OfferedAsync(AgentCli.Grok, Ct);
         Assert.True(grokUnlisted("grok-custom"));
         Assert.False(grokUnlisted("grok-4-fast"));
+    }
+
+    [Fact]
+    public async Task A_name_only_the_cli_settings_name_is_not_offered_when_the_cli_does_not_list_it()
+    {
+        var offered = await new ModelCatalog(new FakeListing("grok-4.7"), new FakeSettings("grok-4.9-gone")).OfferedAsync(AgentCli.Grok, Ct);
+        Assert.False(offered("grok-4.9-gone"));
+        Assert.True(offered("grok-4.7"));
+
+        var r = AgentModels.Resolve("grok-4.9-gone", "grok-4.7", () => "grok-4.9-gone", offered);
+        Assert.Equal(new ModelResolution("grok-4.7", ModelSources.Agent, "grok-4.9-gone"), r);
+    }
+
+    [Fact]
+    public async Task A_settings_name_the_cli_lists_stays_offered_and_is_the_runs_model()
+    {
+        var offered = await new ModelCatalog(new FakeListing("grok-4.7", "grok-4.6"), new FakeSettings("grok-4.6")).OfferedAsync(AgentCli.Grok, Ct);
+        Assert.True(offered("grok-4.6"));
+        Assert.Equal(new ModelResolution("grok-4.6", ModelSources.Settings), AgentModels.Resolve(null, null, () => "grok-4.6", offered));
+    }
+
+    [Fact]
+    public async Task A_stale_settings_name_and_a_stale_agent_default_leave_the_clis_own_default()
+    {
+        var offered = await new ModelCatalog(new FakeListing("grok-4.7"), new FakeSettings("grok-4.9-gone")).OfferedAsync(AgentCli.Grok, Ct);
+        var r = AgentModels.Resolve(null, "grok-4.8-gone", () => "grok-4.9-gone", offered);
+        Assert.Equal(new ModelResolution("", ModelSources.Cli, "grok-4.8-gone"), r);
+    }
+
+    [Fact]
+    public async Task Agents_models_leaves_out_a_settings_name_the_cli_does_not_list()
+    {
+        await using var kit = await LaunchKit.StartAsync();
+        var rpc = new AgentInfoRpc(kit.Launcher, kit.Defaults, new ModelCatalog(new FakeListing("grok-4.7"), new FakeSettings("grok-4.9-gone")),
+            kit.Clis, kit.Records, new SqliteMemberDirectory(kit.Db.ConnectionString), new NoTerminal());
+        var grok = await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = "grok" }, Ct);
+        // The picker shows a stored grok-4.9-gone as "(no longer offered)": listed, and not among the models.
+        Assert.True(grok!["listed"]!.GetValue<bool>());
+        Assert.Equal(["grok-4.7"], grok["models"]!.AsArray().Select(m => m!.GetValue<string>()));
     }
 
     [Fact]
