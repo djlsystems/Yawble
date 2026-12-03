@@ -125,6 +125,9 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // paused run (a step, an expression, a value opened): the Debug run's start and its stop are recorded.
         // The built-in certificate-check hosts (a fixed list, Settings > Network).
         "network.certCheckHosts",
+        // The Cloud Link's enrolled devices and the requests waiting, as Settings shows them (approving, denying,
+        // removing and the access and mode settings are recorded).
+        "link.devices",
         "scripts.breakpoints", "scripts.breakpointsSet", "scripts.debugState", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties",
     };
 

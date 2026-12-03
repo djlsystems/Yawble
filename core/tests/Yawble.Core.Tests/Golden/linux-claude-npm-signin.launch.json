@@ -4,7 +4,8 @@
     "wallTimeoutSec": 900,
     "memoryMb": null,
     "cpuPercent": null,
-    "maxProcesses": null
+    "maxProcesses": null,
+    "diskMb": null
   },
   "gateway": {
     "port": 47001,

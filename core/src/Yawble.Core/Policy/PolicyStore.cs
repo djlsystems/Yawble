@@ -81,13 +81,16 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         return c.Scalar(tx, "SELECT policy_json FROM policy_global WHERE id = 1;") is string json ? GlobalPolicy.Parse(json) : GlobalPolicy.Default;
     }
 
-    /// <summary>Saves the global policy. <paramref name="sample"/> is a representative member run for the sandbox dry run.</summary>
-    public void SaveGlobal(GlobalPolicy policy, RunLayout? sample = null)
+    /// <summary>
+    /// Saves the global policy. <paramref name="sample"/> is a representative member run for the sandbox dry run.
+    /// <paramref name="machineMemoryMb"/>, when known, refuses a memoryMb above the floor's ceiling (75% of it).
+    /// </summary>
+    public void SaveGlobal(GlobalPolicy policy, RunLayout? sample = null, long? machineMemoryMb = null)
     {
-        var errors = new List<string>(PolicyMerger.CheckGlobal(policy));
+        var errors = new List<string>(PolicyMerger.CheckGlobal(policy, machineMemoryMb));
         if (sample is not null)
         {
-            var merged = PolicyMerger.Merge(policy, null, null, sample, canonicalize);
+            var merged = PolicyMerger.Merge(policy, null, null, sample, canonicalize, machineMemoryMb);
             errors.AddRange(merged.Violations);
             if (errors.Count == 0 && dryRun is not null) errors.AddRange(dryRun(policy, null, null, sample));
         }
