@@ -319,6 +319,60 @@ public class BoardTesterRuleTests
     }
 
     [Fact]
+    public void ATesterToldTwoCardsInReverseIdOrder_HandsBackOnTheCardToldLast_ADeveloperOnItsNewestCard()
+    {
+        var (db, store, p) = Board("TesterWren");
+        using var _ = db;
+        var thread = new List<Message>();
+        void Apply(Message m) { thread.Add(m); p.Apply(m); }
+        var older = store.AddCard("payments", null, null, "Verify the list", "spec", "queued", Lanes.Todo, 64).Id;
+        var newer = store.AddCard("payments", null, null, "Verify the menu", "spec", "queued", Lanes.Todo, 64).Id;
+        Apply(Claim("TesterWren", newer, 64));
+        Apply(Claim("TesterWren", older, 64));
+        Apply(M(MessageTypes.Handback, new { delivered = "FAIL\n\nthe list is empty" }, "payments/TesterWren", 64));
+
+        Assert.Equal([older], CompletionFails(store, thread, 64));
+        Assert.Single(store.Trail(older), t => t.Kind == "handed back" && t.Source == "TesterWren" && t.Text.StartsWith("FAIL"));
+        Assert.DoesNotContain(store.Trail(older), TesterRule.IsNoVerdictNote);
+        Assert.Null(Untested(store, older, "TesterWren"));
+        Assert.DoesNotContain(store.Trail(newer), t => t.Kind is "handed back" or TesterRule.VerdictKind || TesterRule.IsNoVerdictNote(t));
+        Assert.Single(store.Timeline(older), l => l.Marker == TimeMarkers.Handback);
+        Assert.DoesNotContain(store.Timeline(newer), l => l.Marker == TimeMarkers.Handback);
+
+        // A developer told two cards the same way keeps today's: its hand-back goes on its newest card of the deliverable.
+        var first = store.AddCard("payments", null, null, "Fix the list", "spec", "queued", Lanes.Todo, 64).Id;
+        var second = store.AddCard("payments", null, null, "Fix the menu", "spec", "queued", Lanes.Todo, 64).Id;
+        Apply(Claim("DeveloperPriya", second, 64));
+        Apply(Claim("DeveloperPriya", first, 64));
+        Apply(M(MessageTypes.Handback, new { delivered = "done" }, "payments/DeveloperPriya", 64));
+        Assert.Contains(store.Trail(second), t => t.Kind == "handed back");
+        Assert.DoesNotContain(store.Trail(first), t => t.Kind == "handed back");
+    }
+
+    [Fact]
+    public void AVerdictLineNamingOnlyACardOutsideTheDeliverable_GetsTheNoVerdictNote_AndTheCompletionCheckRecordsNothing()
+    {
+        var (db, store, p, thread, dev, verify) = TwoCards(65);
+        using var _ = db;
+        var handback = M(MessageTypes.Handback, new { delivered = "- FAIL: card 99999 broken" }, "payments/TesterWren", 65);
+        thread.Add(handback);
+        p.Apply(handback);
+
+        Assert.Empty(TesterVerdicts.Recorded(thread, "payments", Set("TesterWren"),
+            TesterVerdicts.CardsOf(store.CardsOfDeliverable(65).Select(c => c.Id), thread)));
+        Assert.Empty(CompletionFails(store, thread, 65));
+        var trail = store.Trail(verify);
+        var handed = trail.ToList().FindIndex(t => t.Kind == "handed back");
+        Assert.True(TesterRule.IsNoVerdictNote(trail[handed + 1]));
+        Assert.EndsWith("its verdict names only card 99999, not a card of this deliverable.", trail[handed + 1].Text);
+        Assert.Equal("TesterWren", Untested(store, verify, "TesterWren"));
+        Assert.NotEqual(Lanes.Done, store.Card(verify)!.Lane);
+        Assert.DoesNotContain(store.Trail(dev), t => t.Kind == TesterRule.VerdictKind);
+        // How a hand-back starts is read as before: a list marker is no opening verdict.
+        Assert.Null(TesterVerdicts.Of("- FAIL: card 99999 broken"));
+    }
+
+    [Fact]
     public void AHandBackBeforeTheLatestAssignment_DoesNotCount()
     {
         var (db, store, _) = Board();
