@@ -11,8 +11,14 @@ namespace Yawble.Core.Integrations;
 /// <summary>An Email integration as the app lists it: its name, the email Connection it signs in with (null when removed), and who it is offered to.</summary>
 public sealed record EmailIntegrationView(long Id, string Name, long? ConnectionId, string? Connection, bool EnabledAll, IReadOnlyList<long> TeamIds);
 
-/// <summary>What a mailbox operation gave: its result as JSON, or <see cref="Sent"/> false for a dry run's changing operation, which is not performed.</summary>
-public sealed record MailboxResult(bool Sent, JsonNode? Value);
+/// <summary>
+/// What a mailbox operation gave: its result as JSON, or <see cref="Sent"/> false for a dry run's changing operation, which is not performed.
+/// <see cref="Would"/>: what a dry run's send would have done ("would send to a@x.com, b@y.com: Subject"), for the run's output.
+/// </summary>
+public sealed record MailboxResult(bool Sent, JsonNode? Value)
+{
+    public string? Would { get; init; }
+}
 
 /// <summary>
 /// The built-in Email integration: a mailbox, an email Connection, offered to teams like the other integrations
@@ -20,7 +26,8 @@ public sealed record MailboxResult(bool Sent, JsonNode? Value);
 /// stays in the credential store under the Connection; nothing here reads or writes it except to sign in. Every script's call is logged to
 /// integration_calls as "email:&lt;name&gt;" with the script's member as the caller, the action and its arguments (no message content).
 /// RPCs: integrations.emailList, integrations.emailSave {id?, name, connectionId}, integrations.emailEnable {name, all?, teamId?, on?},
-/// integrations.emailRemove {name}.
+/// integrations.emailRemove {name}, integrations.emailPolicy {name, teamId}, integrations.emailPolicySet {name, teamId, mode?, recipients?,
+/// dailyCap?, runCap?, maxAttachmentBytes?} (IntegrationService.EmailSend.cs).
 /// </summary>
 public sealed partial class IntegrationService
 {
@@ -36,6 +43,8 @@ public sealed partial class IntegrationService
             OptLong(p, "connectionId") ?? throw new RpcException("bad_params", "which email account (connectionId)?"))),
         "integrations.emailEnable" => EnableEmailIntegrationJson(Str(p, "name"), p?["all"]?.GetValue<bool>(), OptLong(p, "teamId"), p?["on"]?.GetValue<bool>() ?? true),
         "integrations.emailRemove" => RemoveEmailIntegrationJson(Str(p, "name")),
+        "integrations.emailPolicy" => SendPolicyJson(SendPolicy(Str(p, "name"), OptLong(p, "teamId") ?? throw new RpcException("bad_params", "which team (teamId)?"))),
+        "integrations.emailPolicySet" => SendPolicyJson(SetSendPolicy(Str(p, "name"), OptLong(p, "teamId") ?? throw new RpcException("bad_params", "which team (teamId)?"), p)),
         _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
     };
 
@@ -117,11 +126,19 @@ public sealed partial class IntegrationService
         }
     }
 
-    /// <summary>Removes the Email integration (its offers go with it); the email Connection stays.</summary>
+    /// <summary>
+    /// Removes the Email integration: its offers, send policies and counted sends go with it, and a send waiting for the person's
+    /// approval is cancelled (its script's call fails); the email Connection stays.
+    /// </summary>
     public void RemoveEmailIntegration(string name)
     {
         var e = EmailIntegrationNamed(name) ?? throw new ArgumentException($"no Email integration named '{Clip(name ?? "", 60)}'");
-        Exec("DELETE FROM email_integrations WHERE id = $id;", ("$id", e.Id));
+        var integration = EmailIntegrationPrefix + e.Name;
+        var waiting = Asks(null, true).Where(a => string.Equals(a.Integration, integration, StringComparison.OrdinalIgnoreCase)).Select(a => a.Id).ToList();
+        RemoveWithPendingAsks(integration, "the mailbox was removed",
+            "DELETE FROM email_sends WHERE email_id = $id; DELETE FROM email_send_policies WHERE email_id = $id; DELETE FROM email_integrations WHERE id = $id;", ("$id", e.Id));
+        foreach (var id in waiting)
+            ScriptWaiter(id)?.TrySetResult(new ScriptAskAnswer(false, "the mailbox was removed", new Provenance.Actor(ScriptVia, null)));
     }
 
     /// <summary>The Email integrations turned on for the team (by its name, any case), by name.</summary>
@@ -151,7 +168,7 @@ public sealed partial class IntegrationService
     /// for the caller's team, and its email Connection be there with its password. Logs the call (the action and its arguments, never message
     /// content) with the script's member as the caller after it opened a signed-in IMAP session and ran <paramref name="work"/> on its mailbox.
     /// Refusals throw <see cref="ScriptApiRefusedException"/>; a mail failure throws <see cref="MailException"/>; a bad argument
-    /// <see cref="ArgumentException"/>. There is no send or delete action.
+    /// <see cref="ArgumentException"/>. Read and file actions only: a send goes through <see cref="CallMailboxAsync"/> (SMTP, the send policy).
     /// </summary>
     public async Task<T> UseEmailForScriptAsync<T>(ScriptCaller caller, string integration, string action, JsonObject args,
         Func<EmailMailbox, Task<T>> work, CancellationToken ct)
@@ -222,6 +239,8 @@ public sealed partial class IntegrationService
             ?? throw new ScriptApiRefusedException($"refused: {email.Name} has no operation '{Clip(SecretScrubber.Scrub(operation ?? ""), 100)}' (a mailbox has {string.Join(", ", MailOperations.All.Select(o => o.Name))})");
         var given = args ?? [];
         MailOperations.Check(op, given);
+        // send: over SMTP, under the team's send policy and caps (IntegrationService.EmailSend.cs); the one way to send for every caller
+        if (op.Name == MailOperations.Send) return await SendMailAsync(caller, email, given, ct);
         if (caller.DryRun && op.Changes) return new MailboxResult(false, null);
         return new MailboxResult(true, await UseEmailForScriptAsync(caller, integration, op.Name, given, mailbox => MailOperations.RunAsync(mailbox, op, given, ct), ct));
     }

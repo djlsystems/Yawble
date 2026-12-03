@@ -15,7 +15,7 @@ namespace Yawble.Core.Ui;
 /// </summary>
 public sealed class UiRpc
 {
-    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "scripts.", "roles."];
+    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "scripts.", "roles.", "stats."];
 
     private readonly RouteTable _routes = new();
     private readonly OverviewRoutes _overview;
@@ -51,6 +51,7 @@ public sealed class UiRpc
         new MemberRoutes(bus, terminals).Register(_routes);
         _conversation.Register(_routes);
         new DeliverableRoutes(bus).Register(_routes);
+        new StatsRoutes(bus).Register(_routes);
         new GoalRoutes(bus).Register(_routes);
         new PolicyRoutes(bus, policies, layouts, machineMemoryMb).Register(_routes);
         new CredentialRoutes(credentials).Register(_routes);

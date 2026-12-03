@@ -6,7 +6,12 @@ export interface SandboxInfo {
   sdkVersion: string;
   nativeVersion: string;
   requestContract: string;
+  /** The request's telemetry setting: off turns off only the sandbox's optional events, not its Required ones. */
   telemetryEnabled: boolean;
+  /** What the sandbox sends whatever telemetryEnabled says, in words (an older core sends none). */
+  sends?: string;
+  /** The sandbox's Required Windows diagnostic events (an older core sends none). */
+  requiredTelemetryEvents?: string[];
 }
 
 /** The core's startup probe: what this host still needs before an agent can start (Linux: AppArmor, bwrap). */
@@ -490,6 +495,31 @@ export const TEAM_LOCALHOST = 'teams.localhost';
 export const TEAM_LOCALHOST_LABEL = 'Allow localhost (macOS)';
 /** The warning shown with the toggle, word for word. */
 export const TEAM_LOCALHOST_WARNING = "Agents on this team can open local ports and connect to any service listening on this Mac's localhost (your dev servers, local databases). Needed for classic `dotnet test` (VSTest) and some other test runners. While it is on, a server an agent starts on `0.0.0.0` can be reached from other machines on your network unless the macOS firewall blocks it. Keep the macOS firewall on. Outbound traffic still goes only through the gateway.";
+/**
+ * A team's "Read the web" (teams.readWeb: { teamId, on?, confirm? } -> ReadWebState); off by default. Turning it on for a
+ * team whose runs hold a repository, a variable or a Connection needs confirm: true (else the core answers
+ * confirm_needed and nothing changes). Setting it, and adding or removing a passthrough host, is a full-access change.
+ */
+export const TEAM_READ_WEB = 'teams.readWeb';
+export const TEAM_READ_WEB_SITES = 'teams.readWebSites';
+export const TEAM_READ_WEB_ADD_PASSTHROUGH = 'teams.addReadWebPassthrough';
+export const TEAM_READ_WEB_REMOVE_PASSTHROUGH = 'teams.removeReadWebPassthrough';
+export const MONITOR_READ_WEB = 'monitor.readWeb';
+export const TEAM_READ_WEB_LABEL = 'Read the web';
+/** What the core holds for a team's Read the web (TeamRoutes.ReadWebJson). */
+export interface ReadWebState {
+  on: boolean;
+  passthrough: string[];
+  risks: { repository: boolean; variables: string[]; connections: string[]; any: boolean };
+  limits: { methods: string[]; maxUrlBytes: number; maxResponseBytes: number; maxRunBytes: number };
+}
+/** One host a team's runs read through Read the web (teams.readWebSites). */
+export interface ReadWebSite { host: string; requests: number; bytes: number }
+/** One run's Read the web requests to one host (monitor.readWeb): one Monitor activity line, never one per request. */
+export interface ReadWebGroup {
+  key: string; run: number; team: string; member: string; host: string;
+  requests: number; refused: number; bytes: number; firstAt: string; lastAt: string;
+}
 /** The time a deliverable's row shows: its recorded end once ended (an expired one: its last activity), else its last entry. */
 export function deliverableTime(w: Pick<DeliverableSummary, 'state' | 'lastAt' | 'endedAt'>): string {
   return w.state !== 'open' && w.endedAt ? w.endedAt : w.lastAt;
@@ -663,6 +693,80 @@ export interface ApiRow {
 }
 /** integrations.emailList: a mailbox (an email account Connection) that scripts on the teams it is turned on for can read. */
 export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: unknown; enabledAll: boolean; teamIds: number[] }
+/** A team's send policy for one mailbox (core: IntegrationService.EmailSend.cs, SendPolicyJson). recipients: exact addresses and "@domain"
+ * rules in lower case; none: the team cannot send through the mailbox. mode 'send' sends at once, 'ask' waits for the person's approval.
+ * sentLast24h: the team's sends through the mailbox in the last 24 hours, now (read-only). */
+export interface EmailSendPolicy {
+  name: string; teamId: number; team: string; mode: EmailSendMode; recipients: string[]; dailyCap: number; runCap: number;
+  maxAttachmentBytes: number; sentLast24h: number;
+}
+export type EmailSendMode = 'send' | 'ask';
+/** integrations.emailPolicySet params: what is not given stays; recipients replaces the whole list. */
+export type EmailSendPolicySet = {
+  name: string; teamId: number; mode?: EmailSendMode; recipients?: string[]; dailyCap?: number; runCap?: number; maxAttachmentBytes?: number;
+};
+/** The core's limits (IntegrationService.EmailSend.cs). */
+export const EMAIL_MAX_DAILY_CAP = 1000, EMAIL_MAX_RUN_CAP = 100, EMAIL_MAX_ALLOWED_RECIPIENTS = 200;
+/** integrations.emailPolicy {name, teamId}: the policy, the defaults (no recipients) when none was set. */
+export function emailPolicy(api: Pick<YawbleApi, 'call'>, name: string, teamId: number): Promise<EmailSendPolicy> {
+  return api.call('integrations.emailPolicy', { name, teamId });
+}
+/** integrations.emailPolicySet: sets what is given and answers the policy as it now stands; a bad value is refused (bad_params) naming it. */
+export function emailPolicySet(api: Pick<YawbleApi, 'call'>, params: EmailSendPolicySet): Promise<EmailSendPolicy> {
+  return api.call('integrations.emailPolicySet', params);
+}
+
+// The core's checks of one allowed-recipients rule (core: Email/MailSend.cs, Rule, AddressProblem, DomainProblem, Shown), with its
+// words, so the screen refuses what the core would before asking. The core checks again and its refusal is shown as it comes.
+const LOCAL_EXTRA = ".!#$%&'*+/=?^_`{|}~-";
+const asciiLetterOrDigit = (c: string) => /^[A-Za-z0-9]$/.test(c);
+const shownText = (s: string, max = 100) => {
+  const cut = s.length > max ? s.slice(0, max) : s;
+  const control = (n: number) => n <= 0x1f || (n >= 0x7f && n <= 0x9f); // .NET char.IsControl
+  const out = [...cut].map((c) => c === '\r' ? '\\r' : c === '\n' ? '\\n' : control(c.charCodeAt(0)) ? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}` : c).join('');
+  return s.length > max ? out + '…' : out;
+};
+function mailDomainProblem(domain: string): string | null {
+  if (domain.length === 0 || domain.length > 253) return 'the domain is empty or too long';
+  const labels = domain.split('.');
+  if (labels.length < 2) return `the domain '${shownText(domain)}' has no dot`;
+  for (const l of labels)
+    if (l.length === 0 || l.length > 63 || [...l].some((c) => !asciiLetterOrDigit(c) && c !== '-') || l.startsWith('-') || l.endsWith('-'))
+      return `the domain '${shownText(domain)}' is not a domain name`;
+  return null;
+}
+function mailAddressProblem(address: string): string | null {
+  if (address.length === 0) return 'it is empty';
+  if (address.length > 254) return 'it is longer than 254 characters';
+  const chars = [...address];
+  if (chars.some((c) => c === '\r' || c === '\n')) return 'it holds a line break';
+  if (chars.some((c) => c === ',' || c === ';')) return 'it is a list; give each address as its own item';
+  if (chars.some((c) => c === '<' || c === '>' || c === '"' || /\s/.test(c))) return 'give the bare address, without a name';
+  if (chars.some((c) => c.charCodeAt(0) < 0x21 || c.charCodeAt(0) > 0x7e)) return 'it has a character outside plain ASCII';
+  const at = address.indexOf('@');
+  if (at < 0) return 'it has no @';
+  if (at !== address.lastIndexOf('@')) return 'it has more than one @';
+  const local = address.slice(0, at);
+  if (local.length === 0 || local.length > 64 || [...local].some((c) => !asciiLetterOrDigit(c) && !LOCAL_EXTRA.includes(c))
+    || local.startsWith('.') || local.endsWith('.') || local.includes('..'))
+    return 'the part before @ is not a mailbox name';
+  return mailDomainProblem(address.slice(at + 1));
+}
+/** One allowed-recipients rule as the core stores it (an exact address or "@domain", trimmed, lower case), or the core's words for why it
+ * is not one. */
+export function emailRule(text: string): { rule: string } | { problem: string } {
+  const t = text.trim();
+  const refuse = (why: string) => ({ problem: `'${shownText(t)}' is not an address (name@example.com) or a domain (@example.com): ${why}` });
+  if (t.startsWith('@')) {
+    const domain = t.slice(1);
+    const bad = [...domain].some((c) => c.charCodeAt(0) < 0x21 || c.charCodeAt(0) > 0x7e || '@,;<>"'.includes(c));
+    const problem = mailDomainProblem(domain);
+    if (bad || problem !== null) return refuse(problem ?? 'it is not a domain name');
+    return { rule: t.toLowerCase() };
+  }
+  const problem = mailAddressProblem(t);
+  return problem !== null ? refuse(problem) : { rule: t.toLowerCase() };
+}
 /** integrations.apiPeek { url }: what Add API fills in from one address (nothing is saved). */
 export type ApiPeekResult =
   | { found: true; specUrl: string; title: string | null; serviceUrl: string | null; name: string; actions: number; signIn: string | null }
@@ -772,8 +876,11 @@ export interface TeamAlert { kind: string; title: string; team: string | null; t
  * A group of things the desktop window can do that a cloud viewer may do only when the person at the computer turns it on
  * (Settings › Cloud Link; core Link/CloudAllows.cs). Labels: renderer cloudAllows.ts.
  */
-export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'credentials' | 'backups' | 'logs' | 'agentTerminals';
-/** Which groups are on (link.status allows; app.overview cloudAllows for a cloud viewer). */
+export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'credentials' | 'backups' | 'logs' | 'agentTerminals' | 'workStats';
+/**
+ * Which groups are on (link.status allows; app.overview cloudAllows for a cloud viewer: a Visitor's shows the read groups
+ * that are on, every other group as off).
+ */
 export type CloudAllows = Record<CloudGroup, boolean>;
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
@@ -836,6 +943,13 @@ export interface NetworkAsk {
   domain?: string | null;
   /** The domain allow that may be offered ("*.digicert.com"); null or absent when only the host may be allowed. */
   domainPattern?: string | null;
+  /**
+   * What the ask came from (core 0080): "c:<card id>" or "d:<deliverable>". One member's waiting asks with the same group
+   * are one item in Needs you, whatever their domains; null or absent: grouped by domain.
+   */
+  group?: string | null;
+  /** The card the ask came from; null or absent when not known. */
+  card?: number | null;
 }
 /** policy.checkHosts {hosts}: each entry as the core's floor rule judges it (FloorRules.HostProblem); problem null means accepted. */
 export interface HostProblem { host: string; problem: string | null }
@@ -1427,6 +1541,11 @@ export interface BoardCard {
   lease?: { state: 'holding' | 'waiting'; what: string | null; position: number | null };
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
   time?: ItemTime | null;
+  /**
+   * The deliverables that retried this card after the person allowed a host and nothing of its member was open
+   * (board_card_retries, 0079), oldest first. A retry deliverable makes no card of its own. Older cores: absent.
+   */
+  retries?: { deliverable: number; at: string }[] | null;
 }
 export interface BoardTrailLine { id: number; at: string; source: string; kind: string; text: string }
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }

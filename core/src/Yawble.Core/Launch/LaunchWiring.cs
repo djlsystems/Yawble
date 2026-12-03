@@ -116,7 +116,11 @@ public sealed class LaunchWiring : IAsyncDisposable
         var claudeHost = ClaudeHostSession.ForThisHost(env, () => Agents.HostCli.Path(clis, "claude"), log);
         var gatewayHost = new GatewayHost(new GatewayCredentials(credentials, personsGrok, keeper, claudeHost: claudeHost,
             codexHost: new CodexHostSession(CodexHostSession.DefaultAuthFile(env), () => Agents.HostCli.Path(clis, "codex"), log)), new GatewayLog(connectionString),
-            new RunTokenRegistry());
+            new RunTokenRegistry())
+        {
+            // Read the web's CA: made on first use, its key in the credential store (ReadWebCa).
+            ReadWebCa = new ReadWebCa(credentials.Store),
+        };
         ISandboxBackend backend = OperatingSystem.IsWindows()
             ? new WxcExecBackend(Path.Combine(AppContext.BaseDirectory, "wxc-exec.exe"), Path.Combine(data, "requests"))
             : new NativeSandboxBackend();
@@ -133,14 +137,18 @@ public sealed class LaunchWiring : IAsyncDisposable
         var host = new LaunchHost(TargetOsExtensions.Host, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             appRoot, Path.GetFullPath(install), clis, HostPathCanonicalizer.Canonicalize,
             // Read at every run: a git or Node.js installed while the app runs is on the next run's PATH.
-            UserTempDir: userTemp, RunTempOwner: runTempOwner, ToolsNow: () => HostTools.DetectSet(appRoot));
+            UserTempDir: userTemp, RunTempOwner: runTempOwner, ToolsNow: () => HostTools.DetectSet(appRoot),
+            WindowsBuildNow: OperatingSystem.IsWindows() ? Sandboxing.WindowsBuildCheck.ReadThisPc : null);
+        if (OperatingSystem.IsWindows() && Sandboxing.WindowsBuildCheck.ReadThisPc() is { } windowsBuild
+            && Sandboxing.WindowsBuildCheck.Check(windowsBuild) is { Supported: false, Message: { } tooOld })
+            log?.Invoke("the sandbox cannot run on this PC: " + tooOld);
         // Paths are canonicalised (symlinks resolved) before they are compared or handed to the sandbox.
         var agentDefaults = new Agents.AgentDefaultsStore(connectionString);
         var modelSettings = Agents.CliModelSettings.ForThisComputer();
         var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(connectionString, envVault: new Teams.TeamEnvVault(credentials.Store, log)),
             new PolicyStore(connectionString, canonicalize: HostPathCanonicalizer.Canonicalize),
             // Each CLI's own sign-in on this host; the app's credential store is not a source for runs.
-            new HostSignInModes(), new GatewayRunFactory(gatewayHost), backend,
+            new HostSignInModes(), new GatewayRunFactory(gatewayHost, new ReadWebSetting(connectionString), log: log), backend,
             new RunRecordStore(connectionString), registry,
             transcripts: new StoreTranscripts(new TranscriptStore(data, connectionString)), agentDefaults: agentDefaults,
             log: log, cliSettings: modelSettings);

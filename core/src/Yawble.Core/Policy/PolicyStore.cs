@@ -35,13 +35,21 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
     {
         try
         {
-            var compiled = SandboxRequestCompiler.Compile(global, o, loosen, SampleRun(layout), HostPathCanonicalizer.Canonicalize);
+            // The deny list is walked on the host as a launch walks it (DeniedLinks), so a dangling dotfile link does not
+            // make the sandbox refuse the sample and the save.
+            var sample = SampleRun(layout) with { DeniedLstat = layout.Os == TargetOs.Windows ? null : DeniedLinks.HostLstat };
+            var compiled = SandboxRequestCompiler.Compile(global, o, loosen, sample, HostPathCanonicalizer.Canonicalize);
             var result = SandboxRequestValidator.Validate(compiled.RequestJson);
             return result.Accepted ? [] : [$"the sandbox refused the compiled request: {result.Detail}"];
         }
         catch (PolicyException e)
         {
             return e.Errors;
+        }
+        catch (DeniedPathRefusedException e)
+        {
+            // A denied path a link on this computer turns into /, the home, the app root or a grant: every run would be refused.
+            return e.Reasons;
         }
     };
 

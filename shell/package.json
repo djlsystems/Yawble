@@ -9,7 +9,7 @@
     "postinstall": "install-electron",
     "build": "npm run build:main && npm run build:renderer",
     "build:main": "tsc -p tsconfig.main.json",
-    "build:renderer": "vite build",
+    "build:renderer": "vite build && vite build --config vite.widget.config.mts",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && vue-tsc -p tsconfig.renderer.json --noEmit && npm run typecheck:tests && npm run typecheck:e2e",
     "typecheck:tests": "vue-tsc -p tsconfig.tests.json --noEmit",
     "typecheck:e2e": "vue-tsc -p tsconfig.e2e.json --noEmit",

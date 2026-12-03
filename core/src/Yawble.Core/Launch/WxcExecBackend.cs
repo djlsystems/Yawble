@@ -14,6 +14,9 @@ public sealed class WxcExecBackend(string executable, string requestDir) : ISand
 {
     public string Name => "wxc-exec";
 
+    /// <summary>wxc-exec refuses a request with a structured error line on stderr and exit code 1 or -1 (sandbox 1.1.0).</summary>
+    public bool ExecutorReportsOnStderr => true;
+
     /// <summary>
     /// The request without the denied paths that do not exist on the host. The sandbox (wxc-exec 1.0.1) cannot start a
     /// run that denies a path whose parent folder is missing too (CreateProcessSecurityEnvironment, 0x80070003: a new

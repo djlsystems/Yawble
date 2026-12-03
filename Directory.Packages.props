@@ -2,7 +2,7 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <!-- One sandbox release (Microsoft MXC) for the SDK and the bundled wxc-exec.exe; must equal sandbox.lock.json release.version. -->
-    <SandboxVersion>1.0.1</SandboxVersion>
+    <SandboxVersion>1.1.0</SandboxVersion>
   </PropertyGroup>
 
   <ItemGroup Label="Sandbox">

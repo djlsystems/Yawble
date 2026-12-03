@@ -402,9 +402,22 @@ public sealed class FakeImapServer : FakeLineServer
     }
 }
 
+/// <summary>One message the fake SMTP server took: the envelope (MAIL FROM, each RCPT TO) and the DATA as sent, dot-unstuffed.</summary>
+public sealed record FakeSentMail(string From, IReadOnlyList<string> Recipients, string Data)
+{
+    /// <summary>The DATA parsed back into a message, to read its headers, body and attachments.</summary>
+    public MimeKit.MimeMessage Parse()
+    {
+        using var s = new MemoryStream(Encoding.UTF8.GetBytes(Data));
+        return MimeKit.MimeMessage.Load(s);
+    }
+}
+
 /// <summary>
-/// ESMTP, the part MailKit needs to authenticate: EHLO/HELO, AUTH PLAIN and AUTH LOGIN, RSET, NOOP, QUIT. MAIL, RCPT and DATA are
-/// recorded in <see cref="Messages"/> so a test can prove nothing was sent (the Connection's Test never sends).
+/// ESMTP, the part MailKit needs to authenticate and send: EHLO/HELO, AUTH PLAIN and AUTH LOGIN, MAIL, RCPT, DATA, RSET, NOOP, QUIT.
+/// MAIL is recorded in <see cref="Messages"/> so a test can prove nothing was sent (the Connection's Test never sends); a whole message
+/// (MAIL, RCPT, DATA ending in ".") in <see cref="Sent"/>. MAIL and RCPT need the sign-in first; a RCPT for an address in
+/// <see cref="RejectRecipients"/> is answered 550, a DATA with no accepted recipient 554.
 /// </summary>
 public sealed class FakeSmtpServer(string user, string password, bool realLoopback = false) : FakeLineServer(realLoopback)
 {
@@ -417,7 +430,20 @@ public sealed class FakeSmtpServer(string user, string password, bool realLoopba
     /// <summary>Each MAIL FROM a client started (a send). Empty after a Test.</summary>
     public List<string> Messages { get; } = [];
 
+    /// <summary>Each message the server took, in order.</summary>
+    public List<FakeSentMail> Sent { get; } = [];
+
+    /// <summary>Addresses RCPT TO refuses (550), any case.</summary>
+    public HashSet<string> RejectRecipients { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public int Refused { get; private set; }
+
+    private static string Angled(string rest)
+    {
+        var lt = rest.IndexOf('<');
+        var gt = rest.IndexOf('>', Math.Max(lt, 0));
+        return lt >= 0 && gt > lt ? rest[(lt + 1)..gt] : rest.Trim();
+    }
 
     protected override async Task ServeAsync(FakeMailConnection c, CancellationToken ct)
     {
@@ -443,10 +469,38 @@ public sealed class FakeSmtpServer(string user, string password, bool realLoopba
                     await AuthAsync(c, rest, ct);
                     break;
                 case "MAIL":
+                    if (!c.SignedIn) { await c.WriteLineAsync("530 5.7.0 Authentication required", ct); break; }
                     lock (Messages) Messages.Add(rest);
+                    c.State["from"] = Angled(rest[(rest.IndexOf(':') + 1)..]);
+                    c.State["rcpt"] = new List<string>();
                     await c.WriteLineAsync("250 OK", ct);
                     break;
-                case "RCPT" or "RSET" or "NOOP":
+                case "RCPT":
+                    if (c.State.GetValueOrDefault("rcpt") is not List<string> rcpt) { await c.WriteLineAsync("503 5.5.1 MAIL first", ct); break; }
+                    var to = Angled(rest[(rest.IndexOf(':') + 1)..]);
+                    if (RejectRecipients.Contains(to)) { await c.WriteLineAsync($"550 5.1.1 <{to}>: recipient refused", ct); break; }
+                    rcpt.Add(to);
+                    await c.WriteLineAsync("250 OK", ct);
+                    break;
+                case "DATA":
+                    if (c.State.GetValueOrDefault("rcpt") is not List<string> { Count: > 0 } accepted) { await c.WriteLineAsync("554 5.5.1 no valid recipients", ct); break; }
+                    await c.WriteLineAsync("354 end with <CRLF>.<CRLF>", ct);
+                    var data = new StringBuilder();
+                    while (true)
+                    {
+                        var d = await c.ReadLineAsync(ct) ?? throw new EndOfStreamException();
+                        if (d == ".") break;
+                        data.Append(d.StartsWith("..", StringComparison.Ordinal) ? d[1..] : d).Append("\r\n");
+                    }
+                    lock (Sent) Sent.Add(new FakeSentMail((string)c.State["from"]!, [.. accepted], data.ToString()));
+                    c.State.Remove("rcpt");
+                    await c.WriteLineAsync("250 2.0.0 OK queued", ct);
+                    break;
+                case "RSET":
+                    c.State.Remove("rcpt");
+                    await c.WriteLineAsync("250 OK", ct);
+                    break;
+                case "NOOP":
                     await c.WriteLineAsync("250 OK", ct);
                     break;
                 case "QUIT":

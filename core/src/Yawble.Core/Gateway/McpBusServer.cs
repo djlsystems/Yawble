@@ -97,7 +97,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             byte[]? png = null;
             var text = name switch
             {
-                "tell" => Sent(await run.TellAsync(a.Text("member", trim: false), a.Text("instruction", trim: false), OptionalLong(a, "card"), ct)),
+                "tell" => await TellText(a, ct),
                 "board" => await (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BoardToolAsync(run, args, ct),
                 "backlog" => (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BacklogTool(run, args),
                 "progress" => Sent(await run.ProgressAsync(a.Text("status", trim: false), ct)),
@@ -115,8 +115,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                 "skills_list" => string.Join(Environment.NewLine, run.Skills().Select(x => $"{x.Name} - {x.Description}")),
                 "lease" => await run.LeaseAsync(a.OptText("action", trim: false) ?? "status", a.OptText("what", trim: false), ct),
                 "repo" => await RepoText(run, ct),
-                "request_host" => (run.Engine.NetworkAsks ?? throw new BusRefusal("unavailable", "network requests are not available here: hand back blocked on the host instead"))
-                    .RequestFromAgent(run.Member, a.Text("host", trim: false), a.Text("reason", trim: false), run.Correlation, run.Causation),
+                "request_host" => RequestHost(a, args),
                 "request_tool" => await (run.Engine.ToolAsks ?? throw new BusRefusal("unavailable", "tool requests are not available here: hand back blocked on the tool instead"))
                     .RequestFromAgentAsync(run.Member, a.Text("tool", trim: false), a.Text("reason", trim: false), run.Correlation, run.Causation, ct),
                 "request_folder" => await (run.Engine.FolderAsks ?? throw new BusRefusal("unavailable", "folder requests are not available here: hand back blocked on the folder instead"))
@@ -143,6 +142,47 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
         {
             return ToolResult(e.Message, isError: true);
         }
+    }
+
+    /// <summary>
+    /// tell: the instruction, and for the Manager's tell with a card that names hosts (board plan/edit hosts), those not
+    /// already allowed for the member are asked in one Needs you entry at the card's start; the reply says what was asked.
+    /// </summary>
+    private async Task<string> TellText(RpcArgs a, CancellationToken ct)
+    {
+        var to = a.Text("member", trim: false);
+        var card = OptionalLong(a, "card");
+        var message = await run.TellAsync(to, a.Text("instruction", trim: false), card, ct);
+        var text = Sent(message);
+        if (card is not { } id || run.Member.Role != MemberRole.Manager || run.Engine.NetworkAsks is not { } asks || run.Engine.Board is not { } board) return text;
+        if (board.CardHosts(run.Member.Team, id) is not { } named) return text;
+        try
+        {
+            return asks.AskForCard(run.Member.Team, to.Trim(), id, named.Title, named.Hosts, run.Correlation, message.Seq) is { } asked ? $"{text}{Environment.NewLine}{asked}" : text;
+        }
+        catch (ArgumentException e)
+        {
+            return $"{text}{Environment.NewLine}Card {id}'s hosts were not asked: {e.Message}";
+        }
+    }
+
+    /// <summary>
+    /// request_host: one host (host), or several in one call (hosts, a list; host may also list several, comma separated):
+    /// every host asked is one Needs you entry. host and hosts together are one list.
+    /// </summary>
+    private string RequestHost(RpcArgs a, JsonObject args)
+    {
+        var asks = run.Engine.NetworkAsks ?? throw new BusRefusal("unavailable", "network requests are not available here: hand back blocked on the host instead");
+        var reason = a.Text("reason", trim: false);
+        if (args["hosts"] is not { } list) return asks.RequestFromAgent(run.Member, a.Text("host", trim: false), reason, run.Correlation, run.Causation);
+        List<string?> given = list switch
+        {
+            JsonArray arr => [.. arr.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new ArgumentException("hosts is a list of host names, e.g. [\"api.nuget.org\", \"registry.npmjs.org\"]"))],
+            JsonValue v when v.TryGetValue<string>(out var s) => [s],
+            _ => throw new ArgumentException("hosts is a list of host names, e.g. [\"api.nuget.org\", \"registry.npmjs.org\"]"),
+        };
+        if (a.OptText("host", trim: false) is { } one) given.Insert(0, one);
+        return asks.RequestFromAgent(run.Member, given, reason, run.Correlation, run.Causation);
     }
 
     /// <summary>
@@ -295,7 +335,9 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             ("card", "integer", "show (one card in full) / move / comment / edit: the card's id.", false),
             ("lane", "string", "move: todo, in-progress, blocked or done.", false),
             ("note", "string", "move: why.", false),
-            ("text", "string", "comment: what to say on the card.", false)),
+            ("text", "string", "comment: what to say on the card.", false),
+            ToolParam.Strings("hosts", "plan / edit: the hosts the card's work needs (e.g. api.nuget.org); those not already allowed are asked in one Needs you entry " +
+                                       "when you tell a member the card. edit: replaces the list ([] clears it).", false)),
         Tool("backlog", "The Manager: list your team's backlog items, read one dispatched to your team (the spec to cut into cards), or add a follow-up item for the person to review.",
             ("action", "string", "list (default), show or add.", false), ("item", "string", "show: the item, e.g. B007.", false),
             ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why.", false)),
@@ -339,10 +381,12 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
         Tool("wake_me", "Be woken once, later, in the work you are doing now: after this many minutes you get a run with your note. Use it to check again later instead of waiting or sleeping; then end your turn.",
             ("minutes", "integer", "How long from now (1 to 10080, a week).", true),
             ("note", "string", "What to look at when you are woken.", true)),
-        Tool("request_host", "Ask the person to allow a host your work needs (a 403 \"host not on this agent's allowlist\", e.g. api.nuget.org for dotnet restore). " +
-                             "The person answers in Needs you; an allowed host is reachable from your next run. Then hand back blocked on that host: " +
+        Tool("request_host", "Ask the person to allow the hosts your work needs (a 403 \"host not on this agent's allowlist\", e.g. api.nuget.org for dotnet restore). " +
+                             "Name every host the card needs in ONE call (hosts): they are one Needs you entry the person answers with one click. " +
+                             "The person answers in Needs you; an allowed host is reachable from your next run. Then hand back blocked on those hosts: " +
                              "never retry in a loop, never try another site.",
-            ("host", "string", "The exact host name, e.g. api.nuget.org (no scheme, port, path or wildcard).", true),
+            ("host", "string", "One exact host name, e.g. api.nuget.org (no scheme, port, path or wildcard). Give host or hosts.", false),
+            ToolParam.Strings("hosts", $"Several exact host names in one call, e.g. [\"api.nuget.org\", \"registry.npmjs.org\"] (at most {Integrations.NetworkAskFilter.MaxHostsPerRequest}).", false),
             ("reason", "string", "One line on what you need it for, e.g. 'restore NuGet packages for the xUnit test project'.", true)),
         Tool("request_tool", "Ask the person to install a developer tool your work needs that is not on this computer: " +
                              string.Join(", ", Integrations.ToolCatalog.Names) + ". The person installs it from Needs you; it is on PATH from your next run. " +

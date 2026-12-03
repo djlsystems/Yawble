@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { BoardCard } from '../../../shared/api';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName } from '../faces/faces';
-import { cardFace, cardStatusLook } from './cards';
+import { cardFace, cardStatusLook, retryLabel } from './cards';
 import OverallTime from '../timeline/OverallTime.vue';
 import RunningOutline from '../components/RunningOutline.vue';
 import { hasTime } from '../timeline/time';
@@ -20,6 +20,9 @@ const color = computed(() => look.value.color);
 const time = computed(() => (hasTime(props.card.time) ? props.card.time : null));
 // The heavy-work lease (one full test suite, build or image build at a time on this computer), when this card's member
 // holds it or waits for it in the run working this card.
+// The deliverables that retried this card after a host was allowed (the core's retries): a small chip on the card,
+// never a card of their own.
+const retried = computed(() => retryLabel(props.card));
 const leaseLabel = computed(() => {
   const l = props.card.lease;
   if (!l) return '';
@@ -54,6 +57,7 @@ const leaseTitle = computed(() => {
     <div class="foot">
       <span class="status" data-test="card-status" :data-stopped="look.stopped || undefined">{{ look.label }}</span>
       <span v-if="card.lease" class="badge lease" :class="card.lease.state === 'waiting' ? 'queued' : 'held'" :title="leaseTitle" data-test="card-lease">{{ leaseLabel }}</span>
+      <span v-if="retried" class="badge retry" title="The person allowed a host this card's work was refused, and the work was retried there" data-test="card-retry">{{ retried }}</span>
       <span v-if="card.awaitingManager" class="badge waiting" title="You changed this card; the Manager has not acted on it yet">awaiting Manager</span>
       <span v-if="card.trailCount" class="muted small updates" :title="`${card.trailCount} update${card.trailCount === 1 ? '' : 's'}`">{{ card.trailCount }} update{{ card.trailCount === 1 ? '' : 's' }}</span>
       <OverallTime v-if="time" class="time" :time="time" :target="{ kind: 'card', id: card.id, title: card.title, team: card.team }" />
@@ -87,6 +91,7 @@ const leaseTitle = computed(() => {
 .waiting { background: var(--bad-bg-soft); color: var(--bad-ink); border: 1px solid var(--bad-line-soft); }
 .lease { font-weight: 600; --k: var(--state-running); color: var(--k); background: color-mix(in srgb, var(--k) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--k) 35%, transparent); }
 .lease.queued { --k: var(--state-waiting); }
+.retry { color: var(--ink-soft); background: var(--surface); border: 1px solid var(--line); }
 .muted { color: var(--muted); }
 .small { font-size: 11px; }
 /* A phone: a roomier card, at least a 44 px tap target. */

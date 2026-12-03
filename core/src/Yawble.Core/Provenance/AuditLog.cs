@@ -50,6 +50,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         ["teams.deliverableExpiry"] = "days",
         // { teamId } reads "Allow localhost (macOS)", { teamId, on } sets it.
         ["teams.localhost"] = "on",
+        // { teamId } reads "Read the web", { teamId, on, confirm? } sets it.
+        ["teams.readWeb"] = "on",
     };
 
     /// <summary>A call that only reads: not audited. A get-or-set call reads when it carries no value to set.</summary>
@@ -65,6 +67,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     {
         // The Monitor's wall and its code map, each polled about once a second.
         "monitor.snapshot", "monitor.codeEvents",
+        // The Monitor's Read the web lines (polled) and the sites a team read (adding and removing a passthrough host are audited).
+        "monitor.readWeb", "teams.readWebSites",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
@@ -74,6 +78,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // Integrations read-outs: recent calls and task runs, a pasted MCP config parsed, the configs found on this
         // computer, and a server's tools listed (a check that saves nothing).
         "integrations.calls", "integrations.taskRuns", "integrations.mcpParse", "integrations.mcpImportScan", "integrations.mcpCheck",
+        // A mailbox's send policy for a team as shown (integrations.emailPolicySet is audited).
+        "integrations.emailPolicy",
         // Which model a member's run would use, and whether an agent CLI has a newer version (installing one is audited).
         "agents.resolveModel", "agents.checkForUpdates",
         // The tidy plan (what Tidy would do; doing it is audited).
@@ -86,6 +92,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "git.commitRange", "git.mergePreview", "git.mergeDiff", "git.deletePreview",
         // The Deliverables page's list of every team's deliverables, and one deliverable in full.
         "deliverables.list", "deliverables.get",
+        // Work statistics over the same filter (counts and times per period).
+        "stats.workSeries",
         // A team's hire list as Team settings > Hiring shows it (teams.setHireList is audited).
         "teams.hireList",
         // What Make main would change (teams.makeMain is audited).
@@ -109,6 +117,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "scripts.codeChat",
         // A script's breakpoints as the person clicks them, where a Debug run is paused, and what the person does in a
         // paused run (a step, an expression, a value opened): the Debug run's start and its stop are recorded.
+        // The built-in certificate-check hosts (a fixed list, Settings > Network).
+        "network.certCheckHosts",
         "scripts.breakpoints", "scripts.breakpointsSet", "scripts.debugState", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties",
     };
 

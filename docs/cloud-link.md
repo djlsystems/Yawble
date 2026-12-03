@@ -418,6 +418,7 @@ The app checks every call; a call that needs a group that is off is refused with
 | Backups and restore | **Back up now**, **Restore** and how many daily backups are kept. The list of backups can always be read. |
 | Logs clean-up | Pruning a log and setting how long each log is kept. Reading the logs needs nothing. |
 | Agent terminals and Debug runs | An agent's **Terminal** / **Test** session (starting, typing into, watching and stopping it), and a script's breakpoints and **Debug** run. Without it, a viewer sees that a Debug run is paused and where, no more. |
+| Work statistics | Reading the work statistics (`stats.workSeries`: deliverables, agent time and script time per period over the Deliverables page's filter). The only read group: while it is on, a Visitor reads them too, as a Visitor reads the Deliverables page; the other groups' reads stay a full viewer's. |
 
 Secret values typed in the browser are never written to the Cloud Link audit log or any other log. What viewers change
 is recorded in the Cloud Link audit log in the app's data folder.
