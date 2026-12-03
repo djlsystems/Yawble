@@ -6,7 +6,7 @@
 // Params: `None` takes no params; `Loose` takes any object (the handler reads it itself, the shape is not written
 // here); anything else is the exact shape the core's handler reads. Result: `any` where the shape is the caller's own.
 import type {
-  CloudAllows,
+  AlwaysAllowAnswer, CloudAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
   AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardList,
   BranchRealignResult, BranchSyncResult, CommandLines, CommitDiff, CommitRange, CommitShow, CommitsResolved,
@@ -321,6 +321,7 @@ export const CORE_METHODS = {
 
   'stats.workSeries': m<WorkSeriesParams, WorkSeriesAnswer>(),
 
+  'tasks.alwaysAllow': m<{ teamId: number; name: string; on?: boolean; key?: string }, AlwaysAllowAnswer>(),
   'tasks.asks': m<Loose, IntegrationAsk[]>(),
   'tasks.cancel': m<Loose, any>(),
   'tasks.delete': m<Loose, any>(),
