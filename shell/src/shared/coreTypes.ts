@@ -1331,7 +1331,8 @@ export interface TerminalSessionInfo {
 export interface TerminalSnapshot { channel: string; replay: string; end: number; session: TerminalSessionInfo | null }
 export interface TerminalBanner {
   memberId: number; channel: string; title: string; details: string[]; loosened: string[];
-  state: 'running' | 'queued' | 'idle'; queuePosition: number | null; queueLength: number; runId: number | null;
+  /** As AgentCard.state: running, idle, or the WorkerWaitState of work not started. */
+  state: 'running' | 'idle' | WorkerWaitState; queuePosition: number | null; queueLength: number; runId: number | null;
   /** The member holds or waits for an INTERACTIVE session (never a headless run). */
   interactive?: boolean;
   lastRunState: string | null; lastRunReason: string | null;
