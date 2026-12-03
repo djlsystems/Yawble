@@ -791,7 +791,7 @@ public https sites that are not on their allowlist, without a network request fo
     tell started counts with the deliverable it ran in (when the filter keeps it), any other with its team (when the
     filter's team, or all teams, includes it).
   - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
-  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (off until you turn it on). It is a read
+  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (on until you turn it off). It is a read
     group: while it is on, a Visitor reads the statistics too, as a Visitor reads the Deliverables page; off, every
     viewer is told to turn it on on the computer. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's
