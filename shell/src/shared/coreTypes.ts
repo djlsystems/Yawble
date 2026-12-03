@@ -1555,6 +1555,20 @@ export interface MonitorCodeEvent {
   into?: string; branches?: string[];
 }
 
+// ---- network ----
+
+/** network.asks: pending asks unless all is true; teamId narrows to one team. */
+export type NetworkAsksParams = { all?: boolean; teamId?: number };
+
+/**
+ * network.answer. ids: every ask of a grouped item (id among them or not); domain: allow the ask's "*.<domain>" instead of
+ * the host (ignored for deny); note: words for the member.
+ */
+export type NetworkAnswerParams = { id: number; ids?: number[]; choice: NetworkAskChoice; note?: string; domain?: boolean };
+
+/** network.certCheckHosts: the built-in OCSP/CRL hosts every run reaches over plain http. pathPrefix null: any path. */
+export interface NetworkCertCheckHosts { port: number; methods: string[]; hosts: { pattern: string; authority: string; pathPrefix: string | null }[] }
+
 // ---- scripts ----
 
 /** A run's status. */
