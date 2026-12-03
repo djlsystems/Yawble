@@ -141,6 +141,33 @@ describe("team board: each member's Activity tab", () => {
     w.unmount();
   });
 
+  it('Newer and Older (and the arrow keys) step through the member\'s lines in the dialog', async () => {
+    const w = await board(fakeApi().api);
+    const first = tile(w, 'DeveloperMarlo').querySelector<HTMLElement>('[data-test=member-activity-row]')!;
+    first.click();
+    await flushPromises();
+    const q = (t: string) => document.querySelector<HTMLButtonElement>(`[data-test=${t}]`)!;
+    const shownText = () => q('activity-line-text').textContent;
+    expect(q('activity-line-position').textContent).toBe('1 of 3');
+    expect(shownText()).toBe('parser.ts');
+    expect(q('activity-line-newer').disabled).toBe(true);
+
+    q('activity-line-older').click();
+    await flushPromises();
+    expect(shownText()).toBe('parser half done');
+    expect(q('activity-line-position').textContent).toBe('2 of 3');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    await flushPromises();
+    expect(shownText()).toBe('Build the parser');
+    expect(q('activity-line-older').disabled).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    await flushPromises();
+    expect(shownText()).toBe('parser half done');
+    w.unmount();
+  });
+
   it('says Nothing yet for a member with no lines, and copes with a core that has no step feed', async () => {
     const { api } = fakeApi({ messages: { end: 0, messages: [] }, steps: null });
     const w = await board(api);

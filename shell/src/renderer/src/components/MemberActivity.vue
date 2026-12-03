@@ -13,11 +13,19 @@ import ActivityLineDialog from './ActivityLineDialog.vue';
 // and scrolls inside.
 // limit (a phone): only the newest lines show, at their own height (no inner scroller); a last line says how many more
 // are in the member's Logs. Without it, every line, scrolling inside.
-// A line opens in a dialog with its whole text (the list shows two lines of it).
+// A line opens in a dialog with its whole text (the list shows two lines of it); Newer and Older step through the
+// member's lines from there. The dialog follows the line by its key, so new lines arriving do not move it.
 const props = defineProps<{ rows: readonly ActivityRow[]; loaded: boolean; now: number; limit?: number; api?: YawbleApi }>();
 const shown = computed(() => (props.limit ? props.rows.slice(0, props.limit) : props.rows));
 const more = computed(() => (props.limit ? Math.max(0, props.rows.length - props.limit) : 0));
-const opened = ref<ActivityRow | null>(null);
+const openedKey = ref<string | null>(null);
+const openedIndex = computed(() => (openedKey.value === null ? -1 : props.rows.findIndex((r) => r.key === openedKey.value)));
+const opened = computed(() => (openedIndex.value >= 0 ? props.rows[openedIndex.value]! : null));
+function open(r: ActivityRow) { openedKey.value = r.key; }
+function step(by: number) {
+  const next = props.rows[openedIndex.value + by];
+  if (next) openedKey.value = next.key;
+}
 </script>
 
 <template>
@@ -25,7 +33,7 @@ const opened = ref<ActivityRow | null>(null);
     <header>Activity</header>
     <ol>
       <li v-for="r in shown" :key="r.key" :style="{ '--tone': Palette[r.tone] }" class="line" data-test="member-activity-row"
-        role="button" tabindex="0" title="Open to read it all" @click="opened = r" @keydown.enter.prevent="opened = r" @keydown.space.prevent="opened = r">
+        role="button" tabindex="0" title="Open to read it all" @click="open(r)" @keydown.enter.prevent="open(r)" @keydown.space.prevent="open(r)">
         <div><b>{{ r.verb }}</b> <template v-if="r.verb.endsWith('told')">{{ r.who }}</template><template v-else>· {{ r.who }}</template> <span class="dim">· {{ ago(r.at, now) }}</span></div>
         <div v-if="r.text" class="text"><CommitText :text="r.text" :team="r.team" /></div>
       </li>
@@ -33,7 +41,8 @@ const opened = ref<ActivityRow | null>(null);
       <li v-if="!loaded" class="none"><LoadingNote text="Loading activity…" /></li>
       <li v-else-if="!rows.length" class="none dim" data-test="member-activity-empty">Nothing yet.</li>
     </ol>
-    <ActivityLineDialog v-if="opened" :row="opened" :now="now" :api="api" @close="opened = null" />
+    <ActivityLineDialog v-if="opened" :row="opened" :now="now" :api="api" :position="openedIndex + 1" :count="rows.length"
+      @newer="step(-1)" @older="step(1)" @close="openedKey = null" />
   </aside>
 </template>
 
