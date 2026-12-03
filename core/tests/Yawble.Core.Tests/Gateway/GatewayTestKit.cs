@@ -165,8 +165,36 @@ internal sealed class FakeUpstream : IAsyncDisposable
             return;
         }
         http.Response.ContentType = "application/json";
+        if (req.Method == "GET" && path == "/v1/models")
+        {
+            // The model list (xAI's shape) with the fields every other answer carries; grok.yawble.internal filters it.
+            var list = V1ModelsJson ?? $$"""{"ok":true,"path":"{{path}}","accepted":"{{accepted}}","object":"list","data":{{MixedModels}}}""";
+            var bytes = Encoding.UTF8.GetBytes(list);
+            if (V1ModelsGzip)
+            {
+                var gz = new MemoryStream();
+                using (var z = new System.IO.Compression.GZipStream(gz, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true)) z.Write(bytes);
+                bytes = gz.ToArray();
+                http.Response.Headers.ContentEncoding = "gzip";
+            }
+            http.Response.ContentLength = bytes.Length;
+            await http.Response.Body.WriteAsync(bytes);
+            return;
+        }
         await http.Response.WriteAsync($"{{\"ok\":true,\"path\":\"{path}\",\"accepted\":\"{accepted}\"}}");
     }
+
+    /// <summary>GET /v1/models answers this when set (raw, any text), else a list of <see cref="MixedModels"/>.</summary>
+    public volatile string? V1ModelsJson;
+
+    /// <summary>When set, GET /v1/models is sent gzip-compressed (Content-Encoding: gzip).</summary>
+    public volatile bool V1ModelsGzip;
+
+    /// <summary>A Grok 2.x account's mix: Grok models among other vendors' (ids only matter).</summary>
+    public const string MixedModels =
+        """[{"id":"claude-sonnet-5-5","object":"model"},{"id":"grok-4.7","object":"model","owned_by":"xai"},{"id":"gpt-5.6","object":"model"},""" +
+        """{"id":"grok-4.7-build-fast","object":"model","owned_by":"xai"},{"id":"composer-2.5","object":"model"},{"id":"GROK-4.6","object":"model"},""" +
+        """{"id":"xgrok-4.7","object":"model"},{"id":"grok4.7","object":"model"},{"id":"grok-4.5","object":"model","owned_by":"xai"}]""";
 
     /// <summary>What GET /models answers (Copilot's list).</summary>
     public const string CopilotModels = """{"data":[{"id":"gpt-5.6-sol","model_picker_enabled":true,"capabilities":{"type":"chat"}},{"id":"gpt-4o-mini-hidden","model_picker_enabled":false,"capabilities":{"type":"chat"}},{"id":"text-embedding-3","capabilities":{"type":"embeddings"}},{"id":"claude-sonnet-5-5","model_picker_enabled":true,"capabilities":{"type":"chat"}}]}""";
