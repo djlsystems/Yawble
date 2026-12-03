@@ -325,8 +325,10 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
   const masked = secretValues(env);
   const mask = (text) => maskSecrets(text, masked);
   const say = (line) => log(mask(line));
+  // gh gets GH_TOKEN, so its output is ALWAYS captured and masked (never inherited: a gh that echoed the token would
+  // print it straight to the terminal). `capture` comes last so no caller can turn it off.
   const gh = (args, opts = {}) => {
-    const r = cmd('gh', args, { env: ghEnv, capture: true, ...opts });
+    const r = cmd('gh', args, { env: ghEnv, ...opts, capture: true });
     if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed (exit ${r.status}): ${childOutput(r, masked, 400)}`);
     if (r.stderr?.trim()) say(r.stderr.trimEnd()); // gh's warnings: still shown, masked
     return r.stdout ?? '';
@@ -433,7 +435,9 @@ async function release({ o, p, cmd, home, config, env, childEnv, platform, exist
     if (gone.length) throw new Error(`${gone.map((f) => path.basename(f)).join(', ')} went missing: nothing uploaded`);
     const sigProblem = sumsSignatureProblem(out, p.sums, keys);
     if (sigProblem) throw new Error(`${sigProblem}: nothing uploaded`);
-    gh(['release', 'upload', target.tag, ...files, '--repo', Repo], { capture: false });
+    // Captured like every gh call: its stderr is shown masked by gh(), its stdout here, masked by log.
+    const uploaded = gh(['release', 'upload', target.tag, ...files, '--repo', Repo]);
+    if (uploaded.trim()) log(uploaded.trimEnd());
     const listed = new Map(assetsOf().map((a) => [a.name, a.size]));
     const wrong = files.filter((f) => listed.get(path.basename(f)) !== statSync(f).size);
     if (wrong.length) throw new Error(`after the upload the release does not list ${wrong.map((f) => path.basename(f)).join(', ')} at its size`);
