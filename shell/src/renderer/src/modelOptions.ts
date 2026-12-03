@@ -17,19 +17,27 @@ export function modelOptions(list: AgentModelList | null | undefined): ModelOpti
 }
 
 /**
- * Whether the agent still offers a stored model name, by agents.models: not one of its retired names, and, when the CLI
- * gave its own listing (listed), one of its models. Without a listing any other name stands (Custom… text). "" = the default.
+ * Whether the agent still offers a stored model name, by agents.models: not one of its retired names (trimmed, in any
+ * letter case), and, when the CLI gave its own listing (listed), one of its models (exact case). Without a listing any
+ * other name stands (Custom… text). "" = the default.
  */
 export function isOffered(list: AgentModelList | null | undefined, model: string): boolean {
   const m = model.trim();
   if (!m || !list) return true;
-  if (Array.isArray(list.retired) && list.retired.includes(m)) return false;
+  if (isRetired(list.retired, m)) return false;
   return !list.listed || (list.models ?? []).includes(m);
 }
 
-/** A stored name the agent no longer offers, as a picker shows it. */
+/** Whether a trimmed name is one of the retired names, ignoring letter case. */
+function isRetired(retired: unknown, m: string): boolean {
+  if (!Array.isArray(retired)) return false;
+  const lower = m.toLowerCase();
+  return retired.some((r) => typeof r === 'string' && r.trim().toLowerCase() === lower);
+}
+
+/** A stored name the agent no longer offers, as a picker shows it (trimmed). */
 export function notOfferedText(model: string): string {
-  return `${model} (no longer offered)`;
+  return `${model.trim()} (no longer offered)`;
 }
 
 /** The option's text: the model, then its small hint ("gpt-6.1-sol · from your Codex settings", "opus · built-in"). */

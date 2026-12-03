@@ -68,6 +68,69 @@ describe('isOffered', () => {
   });
 });
 
+// A retired name in any letter case and padded is still retired, as core's ModelCatalog.IsRetired; judged here
+// without the CLI's listing, so only the retired check can catch it.
+const retiredSpellings = ['GROK-4-FAST', 'Grok-4-Fast', ' GROK-4-FAST '];
+
+describe('isOffered: a retired name in any letter case', () => {
+  it.each(retiredSpellings)('%j is not offered, with or without the CLI\'s listing', (name) => {
+    expect(isOffered(unlisted, name)).toBe(false);
+    expect(isOffered(listed, name)).toBe(false);
+  });
+
+  it('a listed model and a custom name with no listing are unaffected; the listed check stays exact case', () => {
+    expect(isOffered(listed, 'grok-4.6')).toBe(true);
+    expect(isOffered(unlisted, 'grok-4.6')).toBe(true);
+    expect(isOffered(unlisted, 'my-custom-model')).toBe(true);
+    expect(isOffered(unlisted, 'grok-4-fast-custom')).toBe(true);
+    expect(isOffered(listed, 'GROK-4.6')).toBe(false);
+    expect(notOfferedText(' GROK-4-FAST ')).toBe('GROK-4-FAST (no longer offered)');
+  });
+});
+
+describe('the pickers show a retired name in any letter case as no longer offered', () => {
+  it.each(retiredSpellings)('Settings > Agents: %j', async (name) => {
+    const { api } = fakeApi({ 'agents.models': () => unlisted });
+    await mounted(AgentModelDialog, { api, agent: grok(name), title: 'Grok' });
+    expect(picked('model-dialog-pick')).toBe('__stale__');
+    const stale = q<HTMLOptionElement>('model-dialog-pick-stale')!;
+    expect(stale.text).toBe(`${name.trim()} (no longer offered)`);
+    expect(stale.disabled).toBe(true);
+    expect(q('model-dialog-pick-text')).toBeNull();
+  });
+
+  it.each(retiredSpellings)('Member settings: %j', async (name) => {
+    const member = { id: 3, teamId: 1, team: 'T', name: 'Ada', role: 'member', cli: 'grok', instructions: '', model: name, credential: 'default' };
+    const { api } = fakeApi({
+      'members.get': () => member,
+      'policy.getMember': () => ({ backend: 'x', global: {}, override: {}, loosen: {}, widening: [], violations: [], effective: { notes: [] }, implicit: { readwrite: [], readonly: [], denied: [] }, loosenSummary: [] }),
+      'credentials.status': () => ({ claude: { mode: 'subscription' }, grok: { mode: 'login' } }),
+      'agentProfiles.list': () => [grok('grok-4.7')],
+      'agents.models': () => unlisted,
+      'agents.commandLine': () => lines,
+    });
+    await mounted(MemberSettingsDialog, { api, memberId: 3 });
+    expect(picked('member-model-pick')).toBe('__stale__');
+    const stale = q<HTMLOptionElement>('member-model-stale')!;
+    expect(stale.text).toBe(`${name.trim()} (no longer offered)`);
+    expect(stale.disabled).toBe(true);
+    expect(q('member-model')).toBeNull();
+  });
+
+  it('grok-4.6 and a custom name with no listing are picked as before', async () => {
+    const a = fakeApi({ 'agents.models': () => unlisted });
+    await mounted(AgentModelDialog, { api: a.api, agent: grok('grok-4.6'), title: 'Grok' });
+    expect(q('model-dialog-pick')!.value).toBe('grok-4.6');
+    expect(q('model-dialog-pick-stale')).toBeNull();
+    for (const w of wrappers.splice(0)) w.unmount();
+    const b = fakeApi({ 'agents.models': () => unlisted });
+    await mounted(AgentModelDialog, { api: b.api, agent: grok('my-custom-model'), title: 'Grok' });
+    expect(q('model-dialog-pick')!.value).toBe('__custom__');
+    expect(q<HTMLInputElement>('model-dialog-pick-text')!.value).toBe('my-custom-model');
+    expect(q('model-dialog-pick-stale')).toBeNull();
+  });
+});
+
 describe('Settings > Agents: a default the agent no longer offers', () => {
   it('is shown as no longer offered, cannot be picked again, and choosing the default saves ""', async () => {
     const { api, of } = fakeApi({ 'agents.models': () => listed, 'agentProfiles.setDefaultModel': () => ({}) });
