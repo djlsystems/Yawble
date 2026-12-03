@@ -1,24 +1,30 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { modelOptionText, type ModelOption } from '../modelOptions';
+import { modelOptionText, notOfferedText, type ModelOption } from '../modelOptions';
 
 // A model picker: the models agents.models lists for the CLI, each with its small "from" hint, the default (empty;
 // "The CLI's default" unless defaultLabel says otherwise), and Custom… for any other model name. v-model is the model
-// ("" = the default). Settings > Agents, the agent editor and New team use it.
-const props = withDefaults(defineProps<{ modelValue: string; models: ModelOption[]; testId?: string; defaultLabel?: string; note?: boolean }>(), {
-  testId: undefined, defaultLabel: "The CLI's default", note: true,
+// ("" = the default). Settings > Agents, the agent editor and New team use it. A stored name the agent no longer offers
+// (offered says no) is shown as "<name> (no longer offered)", which cannot be picked again: any choice replaces it.
+const props = withDefaults(defineProps<{
+  modelValue: string; models: ModelOption[]; testId?: string; defaultLabel?: string; note?: boolean; offered?: (model: string) => boolean;
+}>(), {
+  testId: undefined, defaultLabel: "The CLI's default", note: true, offered: undefined,
 });
 const emit = defineEmits<{ 'update:modelValue': [string]; incomplete: [boolean] }>();
 
 const CUSTOM = '__custom__';
+const STALE = '__stale__';
 const pick = ref('');
 const text = ref('');
+const stale = ref('');
 const names = computed(() => props.models.map((o) => o.model));
 
 function sync() {
   const m = props.modelValue;
   // While the person is in Custom…, their own typing never switches the picker (typing "sonnet-4-5" passes "sonnet").
   if (pick.value === CUSTOM && m === text.value.trim()) return;
+  if (m && props.offered && !props.offered(m)) { stale.value = m; pick.value = STALE; return; }
   if (!m) { if (pick.value !== CUSTOM) pick.value = ''; return; }
   if (names.value.includes(m)) { pick.value = m; return; }
   pick.value = CUSTOM;
@@ -39,6 +45,7 @@ const id = computed(() => props.testId ?? 'model-pick');
 <template>
   <div class="picker">
     <select v-model="pick" :data-test="id" title="The model this agent runs" @change="onPick">
+      <option v-if="pick === STALE" :value="STALE" disabled :data-test="`${id}-stale`">{{ notOfferedText(stale) }}</option>
       <option value="">{{ defaultLabel }}</option>
       <option v-for="o in models" :key="o.model" :value="o.model" :data-from="o.from || undefined">{{ modelOptionText(o) }}</option>
       <option :value="CUSTOM">Custom…</option>

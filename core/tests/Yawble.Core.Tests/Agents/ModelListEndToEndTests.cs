@@ -103,7 +103,7 @@ public sealed class ModelListEndToEndTests : IDisposable
             // Grok: no settings file, so the runs' model, then the built-in list.
             var grok = Items(await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = "grok" }, Ct));
             Assert.Equal(("grok-4.5-build", "runs", "your runs"), grok[0]);
-            Assert.Equal(["grok-4.7-build", "grok-4.6-build"], grok.Skip(1).Select(i => i.Model));
+            Assert.Equal(["grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"], grok.Skip(1).Select(i => i.Model));
             Assert.All(grok.Skip(1), i => Assert.Equal(("builtin", "built-in"), (i.From, i.FromLabel)));
 
             // Cached per CLI: asking again does not ask the listing; refresh does.
