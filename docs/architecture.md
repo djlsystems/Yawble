@@ -327,6 +327,26 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
   `model.yawble.internal` forward to the vendor's API: each forward checks the token and a path allowlist, swaps in the
   real credential, passes headers through and streams the response. `CONNECT host:443` is allowed only for the run's
   allowed hosts and never for vendor API or sign-in hosts or private addresses. Denials go to the gateway log.
+- **Read the web.** For a team with it on (`teams.read_web`, 0081, off by default; set with `teams.readWeb`), a
+  `CONNECT` to an https host off the run's allowlist is read by the gateway (`RunGateway.ReadWeb.cs`) instead of
+  refused. The name is resolved once and every address checked (`ReadWebAddressProblem`: loopback, private,
+  link-local, CGNAT, ULA, multicast, reserved and their mapped or translated forms are refused); only those addresses
+  are dialed. The gateway answers TLS with a site certificate signed by the per-computer Read the web CA (`ReadWebCa`,
+  key and certificate in the credential store, never in a run) and forwards only `GET` and `HEAD` with no body, no
+  method-override header, a URL of at most 2048 bytes and the tunnel's own Host, over TLS validated against the
+  system's roots, with no redirect followed, 20 MB per response and 200 MB per run. Anything else is a 403 with one
+  network ask per host and run. Each request is a `read-web` or `read-web-denied` row in `gateway_events` with the
+  masked URL, status and bytes (`gateway_events.bytes`). A GET carries data out in its address, so turning it on for a
+  team whose runs hold a repository of the person's, environment variables or a Connection needs an explicit
+  confirmation (`confirm: true`, else `confirm_needed`; `BusStore.TeamReadWebRisks`). A passthrough host
+  (`teams.read_web_passthrough`, added only by the person, read as a network ask's host) is a plain tunnel. Only that
+  team's runs trust the CA, through PEM files in the member's home and `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
+  `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS` and git's `http.sslCAInfo` (`SandboxRequestCompiler.ReadWebEnvironment`).
+  No certificate store is written: the only Windows store a run could use, `CurrentUser\Root`, would make every
+  program of the user and every other team's runs trust it. So .NET and PowerShell on Windows, and .NET on macOS,
+  are not given the CA and cannot read these sites. Setting it and changing a passthrough host are audited full-access
+  changes (a Cloud Link Visitor only reads them). The Monitor reads the requests grouped per run and host
+  (`monitor.readWeb`), one activity line each.
 - **Allow matching.** An allowHosts entry is an exact host name or a domain allow, `*.<domain>`. An exact entry matches
   that name only (case-insensitive, compared as sent, so a trailing dot is another name). `*.digicert.com` matches every
   subdomain at any depth (`crl3.digicert.com`, `a.b.digicert.com`) and never the apex `digicert.com`, which is listed

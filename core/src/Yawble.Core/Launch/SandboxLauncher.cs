@@ -1011,6 +1011,9 @@ public sealed class SandboxLauncher(
                         // Linux and macOS: the deny list is looked at on the host at every launch (a link mended or
                         // broken since the last run counts).
                         DeniedLstat = host.Os == TargetOs.Windows ? null : host.Lstat ?? DeniedLinks.HostLstat,
+                        // Read the web: the CA's public certificate and the env that points the run's clients at it,
+                        // only when this run's team has it on (the gateway factory decided, GatewayRunFactory).
+                        ReadWeb = gateway.ReadWeb,
                     };
                     Compiling?.Invoke(spec);
                     compiled = SandboxRequestCompiler.Compile(policy, spec, host.Canonicalize);
@@ -1021,6 +1024,11 @@ public sealed class SandboxLauncher(
                     if (request.Bus?.Checkout?.CloneBaseCommit is { } cloneBase) records.BaseCommit(runKey, cloneBase);
                     gateway.Configure(compiled.Gateway);
                     RunFolders.Prepare(layout, compiled.Seeds);
+                    // Read the web off for this run: an earlier run's CA files (public certificates) are removed, so a
+                    // client that looks for them by name finds none.
+                    if (spec.ReadWeb is null)
+                        foreach (var file in new[] { SandboxRequestCompiler.ReadWebCaFile(layout), SandboxRequestCompiler.ReadWebBundleFile(layout) })
+                            if (Ops.HostWrites.Exists(layout.Workspace, file)) Ops.HostWrites.Delete(layout.Workspace, file);
                     if (spec.RunTemp is { } folder)
                     {
                         runTemp = folder;

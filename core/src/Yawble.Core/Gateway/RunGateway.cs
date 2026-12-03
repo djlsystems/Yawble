@@ -27,7 +27,7 @@ public sealed record BusReply(int Status, string? Json);
 /// (anthropic-beta, anthropic-version, x-xai-token-auth, x-grok-client-*) verbatim, and the response — rate-limit
 /// headers included — streams back unbuffered. Every denial is written to the gateway log.
 /// </summary>
-public sealed class RunGateway : IAsyncDisposable
+public sealed partial class RunGateway : IAsyncDisposable
 {
     private readonly GatewayHost _host;
     private readonly RunGatewaySpec _spec;
@@ -742,7 +742,16 @@ public sealed class RunGateway : IAsyncDisposable
         if (host is null || port is null) { await Refuse("malformed authority"); return; }
         if (!_host.Options.ConnectPorts.Contains(port.Value)) { await Refuse($"port {port} is not allowed"); return; }
         if (Vhosts.IsNeverConnect(host)) { await Refuse("model vendor and sign-in hosts are never reachable directly"); return; }
-        if (!Vhosts.HostAllowed(host, _spec.AllowHosts))
+        var allowed = Vhosts.HostAllowed(host, _spec.AllowHosts);
+        // Read the web (the team's setting): an https host off the allowlist is read through the gateway, GET/HEAD only
+        // (RunGateway.ReadWeb.cs). A name the network asks would never ask about (an IP, a private or app host, a
+        // trailing dot, a floor-rule host) is not: it is refused below as without Read the web.
+        if (!allowed && ReadWebOn && port == 443 && Integrations.NetworkAskFilter.Problem(host) is null)
+        {
+            await ReadWebConnectAsync(s, head, NormalizeHost(host), port.Value, Refuse, ct);
+            return;
+        }
+        if (!allowed)
         {
             await Refuse(NotOnAllowlist, await AllowlistRefusalAsync(host, "CONNECT", null, ct));
             return;

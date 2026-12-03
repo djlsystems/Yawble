@@ -9,8 +9,8 @@ import { usePhone } from '../phone';
 import { groupAsks } from '../networkAskGroups';
 
 /**
- * The waiting network asks in Needs you (network.asks): one card per team, member and registrable domain
- * (networkAskGroups.ts). Refreshed on network.asksChanged and on a poll. banner: the window-wide strip above every
+ * The waiting network asks in Needs you (network.asks): one card per team, member and card (or deliverable), else per
+ * registrable domain (networkAskGroups.ts). Refreshed on network.asksChanged and on a poll. banner: the window-wide strip above every
  * view; otherwise a plain list (the Board's Needs You lane), filtered by team and member.
  */
 const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string }>();

@@ -419,7 +419,9 @@ public sealed class NetworkAskTests : IDisposable
     {
         Assert.Contains("request_host", McpBusServer.ToolNames);
         var tool = McpBusServer.ToolList().Select(n => n!.AsObject()).Single(o => o["name"]!.GetValue<string>() == "request_host");
-        Assert.Equal(["host", "reason"], tool["inputSchema"]!["required"]!.AsArray().Select(n => n!.GetValue<string>()).Order());
+        // host or hosts (several in one call): only the reason is always required
+        Assert.Equal(["reason"], tool["inputSchema"]!["required"]!.AsArray().Select(n => n!.GetValue<string>()).Order());
+        Assert.NotNull(tool["inputSchema"]!["properties"]!["host"]);
         Assert.Contains("never try another site", tool["description"]!.GetValue<string>());
     }
 
