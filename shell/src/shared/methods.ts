@@ -245,7 +245,8 @@ export const CORE_METHODS = {
   'link.cancel': m<None, LinkStatus>(),
   'link.confirm': m<None, LinkStatus>(),
   'link.forget': m<None, LinkStatus>(),
-  'link.pair': m<{ url?: string }, LinkStatus>(),
+  // url is required: the core refuses a pairing without the site's address (bad_params).
+  'link.pair': m<{ url: string }, LinkStatus>(),
   'link.setAllows': m<Partial<CloudAllows>, LinkStatus>(),
   'link.setShowCode': m<{ show?: boolean }, LinkStatus>(),
   'link.status': m<None, LinkStatus>(),
