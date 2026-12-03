@@ -154,8 +154,7 @@ public sealed partial class BusEngine
             {
                 MemberRoles = plannedRoles,
                 // A default row whose role or agent has gone since it was saved is left out rather than refusing the team.
-                HireList = hireList is not null ? _hiring.CheckHireList(hireList)
-                    : defaults.HireList.Where(r => { try { _hiring.CheckHireList([r]); return true; } catch (BusRefusal) { return false; } }).ToList(),
+                HireList = hireList is not null ? _hiring.CheckHireList(hireList) : _hiring.UsableDefaultHireList(defaults.HireList),
             };
         }, ct);
 
