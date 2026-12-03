@@ -1481,6 +1481,15 @@ export interface AgentTestStopped { stopped: boolean }
 /** app.teamTiles / app.setTeamTiles: the Teams list's tile size kept on this computer; null when none is kept. */
 export interface TeamTilesAnswer { size: { w: number; h: number } | null }
 
+// ---- backlog ----
+
+/** backlog.edit params. A field that is absent, "" or blank keeps what is saved. */
+export type BacklogEditParams = { id: number; title?: string; body?: string; state?: 'pending' | 'ready' | 'implemented'; team?: string | null };
+/** backlog.dispatchNew params: a new team named name (Manager on managerCli), on a folder (repoPath) or a clone of repoUrl (repoUrl wins). */
+export type BacklogDispatchNewParams = { id: number; name: string; managerCli?: string; repoPath?: string; repoUrl?: string };
+/** backlog.delete's answer: false when there was no such archived item (only archived items are deleted). */
+export interface BacklogDeleted { deleted: boolean }
+
 // ---- bus ----
 
 /** An image attached to a message (concierge.send, bus.tellManager, bus.answer): base64 (a data: prefix is cut), or the id uploads.begin gave. */

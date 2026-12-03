@@ -25,6 +25,7 @@ import type {
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
 import type { TeamTilesAnswer } from './coreTypes';
+import type { BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
@@ -61,20 +62,20 @@ export const CORE_METHODS = {
   'app.teamTiles': m<None, TeamTilesAnswer>(),
   'app.version': m<None, AppVersion>(),
 
-  'backlog.add': m<Loose, any>(),
-  'backlog.archive': m<Loose, any>(),
+  'backlog.add': m<{ title: string; body?: string; team?: string | null }, BacklogItem>(),
+  'backlog.archive': m<{ id: number }, BacklogItem>(),
   'backlog.attach': m<{ id: number; name: string; base64: string }, BacklogItem>(),
   'backlog.attachment': m<{ id: number; name: string }, BacklogAttachmentFile>(),
-  'backlog.delete': m<Loose, any>(),
+  'backlog.delete': m<{ id: number }, BacklogDeleted>(),
   'backlog.detach': m<{ id: number; name: string }, BacklogItem>(),
-  'backlog.dispatch': m<Loose, any>(),
-  'backlog.dispatchNew': m<Loose, any>(),
-  'backlog.edit': m<Loose, any>(),
-  'backlog.item': m<Loose, BacklogItemDetail>(),
-  'backlog.list': m<Loose, BacklogItem[]>(),
-  'backlog.move': m<Loose, any>(),
-  'backlog.position': m<Loose, any>(),
-  'backlog.restore': m<Loose, any>(),
+  'backlog.dispatch': m<{ id: number; teamId: number; again?: boolean }, BacklogItem>(),
+  'backlog.dispatchNew': m<BacklogDispatchNewParams, BacklogItem>(),
+  'backlog.edit': m<BacklogEditParams, BacklogItem>(),
+  'backlog.item': m<{ id: number }, BacklogItemDetail>(),
+  'backlog.list': m<{ archived?: boolean }, BacklogItem[]>(),
+  'backlog.move': m<{ id: number; direction: 'up' | 'down' }, BacklogItem[]>(),
+  'backlog.position': m<{ id: number; after?: number | null; before?: number | null }, BacklogItem[]>(),
+  'backlog.restore': m<{ id: number }, BacklogItem>(),
 
   'board.card': m<Loose, BoardCardDetail>(),
   'board.clearDone': m<Loose, { cleared: number }>(),
