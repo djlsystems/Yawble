@@ -27,10 +27,11 @@ public sealed record DigestLease(string Member, string What, DateTimeOffset Aske
 /// <param name="Thread">The deliverable's messages, oldest first.</param>
 /// <param name="Testers">The team's testers by member name (Board.TesterRule): a tester's report is what sends work back.</param>
 /// <param name="MostWaitedOn">From the deliverable's time split (Board.TimelineCalculator): who it waited on most; null when nothing waited.</param>
+/// <param name="Cards">The deliverable's card ids as the completion check reads them (TesterVerdicts.CardsOf); null: the cards told in the thread.</param>
 public sealed record DigestInput(
     long Deliverable, string Team, string State, IReadOnlyList<Message> Thread, IReadOnlyList<DigestRun> Runs,
     IReadOnlyList<DigestAsk> Asks, IReadOnlyList<DigestLease> Leases, IReadOnlySet<string> Testers, DateTimeOffset Now, string Manager = "Manager",
-    WaitedOn? MostWaitedOn = null);
+    WaitedOn? MostWaitedOn = null, IReadOnlySet<long>? Cards = null);
 
 /// <summary>The digest's own counts: what <see cref="Eventful"/> decides on, and what its first lines say.</summary>
 /// <param name="Cards">Pieces of work: each (member, card) a member other than the Manager was told about; a tell without a card is one piece per member.</param>
@@ -138,6 +139,16 @@ public static partial class DeliverableDigest
         // Who the deliverable's Waiting on a teammate time was spent waiting on most; absent when it never waited.
         if (input.MostWaitedOn is { } mostWaitedOn) lines.Add(mostWaitedOn.Text);
 
+        // The testers' verdicts, each on the card the completion check records it on, with the hand-back it came from.
+        var verdicts = TesterVerdicts.Recorded(thread, input.Team, input.Testers, input.Cards ?? TesterVerdicts.CardsOf([], thread));
+        if (verdicts.Count > 0)
+        {
+            lines.Add("");
+            lines.Add("== tester verdicts ==");
+            foreach (var v in verdicts)
+                lines.Add($"- card {v.Card}: {v.Verdict}, from {NameOf(v.Tester)}'s hand-back{OnCard(v.Card, v.ToldCard)}: {Quote(v.Line)}");
+        }
+
         // The cards the person accepted closing over a tester's FAIL, in the board's own words (the text quoted).
         if (ends is { Type: MessageTypes.DeliverableCompleted } && ClosedOverFail.Read(ends.Payload) is { Count: > 0 } overFail)
         {
@@ -148,7 +159,9 @@ public static partial class DeliverableDigest
                 var (prefix, said) = e.Kind == ClosedOverFail.WontDo
                     ? (ClosedOverFail.WontDoPrefix, e.Reason ?? e.FailLine ?? "no reason given")
                     : (ClosedOverFail.AcceptedPrefix, e.FailLine ?? "FAIL");
-                lines.Add($"- card {e.Card}{(e.Tester is { } t ? $" (tester {NameOf(t)})" : "")}: {prefix}{Quote(said)}");
+                var on = OnCard(e.Card, e.ToldCard);
+                var from = e.Tester is { } t ? $" (tester {NameOf(t)}{(on.Length > 0 ? $", from its hand-back{on}" : "")})" : "";
+                lines.Add($"- card {e.Card}{from}: {prefix}{Quote(said)}");
             }
         }
 
@@ -403,6 +416,9 @@ public static partial class DeliverableDigest
 
     /// <summary>For the bus: which card a run worked on, from the thread (its own instruction's card, else the member's last one).</summary>
     public static long? CardOfRun(IReadOnlyList<Message> thread, string member, long causationSeq) => CardAt(WorkTells(thread), member, causationSeq);
+
+    /// <summary>" on card M" when the hand-back was sent on another card than <paramref name="card"/>; empty otherwise.</summary>
+    private static string OnCard(long card, long? toldCard) => toldCard is { } told && told != card ? $" on card {told}" : "";
 
     internal static string NameOf(string qualified) => qualified.Contains('/') ? qualified[(qualified.IndexOf('/') + 1)..] : qualified;
 

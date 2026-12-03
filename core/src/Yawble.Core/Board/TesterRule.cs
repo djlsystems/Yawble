@@ -14,7 +14,9 @@ namespace Yawble.Core.Board;
 /// <item>Has the tester tested it (<see cref="UntestedTester"/>): only the tester's own hand-back or finished run
 ///   ("handed back" / "run ended" under its name) after the card's latest assignment counts, and a finished run only
 ///   when that run handed back (a run cut off after its final answer still ends "completed", exit -1). A
-///   failed (crashed) run, a run that ended without a hand-back, a run before the card was last assigned or told new work, its progress, questions and board comments do not.</item>
+///   failed (crashed) run, a run that ended without a hand-back, a run before the card was last assigned or told new work, its progress, questions and board comments do not.
+///   A verdict line (kind "verdict": the tester's hand-back on another card named this one) counts too; a hand-back here
+///   that gave its verdicts to other cards only (the board's "No verdict on this card in ..." note) does not.</item>
 /// </list>
 /// </summary>
 public static class TesterRule
@@ -100,9 +102,42 @@ public static class TesterRule
             .Where(testers.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (forWhom.Count == 0) return null;
         var latest = LatestAssignment(trail);
-        return forWhom.FirstOrDefault(tester => !trail.Skip(latest + 1)
-            .Any(t => Ran(t) && string.Equals(t.Source, tester, StringComparison.OrdinalIgnoreCase)));
+        return forWhom.FirstOrDefault(tester => !Tested(trail, latest + 1, tester));
     }
+
+    /// <summary>The kind of a trail line that records a tester's verdict named for this card in a hand-back on another card.</summary>
+    public const string VerdictKind = "verdict";
+
+    /// <summary>How the board's note starts when a tester's hand-back on this card gave its verdicts to other cards only.</summary>
+    public const string NoVerdictPrefix = "No verdict on this card in ";
+
+    /// <summary>
+    /// Whether <paramref name="tester"/> tested the card from trail line <paramref name="from"/> on: a verdict line from it
+    /// (its hand-back on another card named this one), its hand-back here, or its run's end that handed back. A hand-back
+    /// here the board noted as giving no verdict on this card (<see cref="NoVerdictPrefix"/>, the line right after it)
+    /// does not count, nor does the end of that run.
+    /// </summary>
+    private static bool Tested(IReadOnlyList<TrailRow> trail, int from, string tester)
+    {
+        var noVerdict = false;
+        for (var i = Math.Max(0, from); i < trail.Count; i++)
+        {
+            var t = trail[i];
+            if (!string.Equals(t.Source, tester, StringComparison.OrdinalIgnoreCase)) continue;
+            if (t.Kind == VerdictKind) return true;
+            if (t.Kind == "handed back")
+            {
+                noVerdict = i + 1 < trail.Count && IsNoVerdictNote(trail[i + 1]);
+                if (!noVerdict) return true;
+            }
+            else if (Ran(t) && !noVerdict) return true;
+        }
+        return false;
+    }
+
+    /// <summary>The board's note that the hand-back just before it gave this card no verdict.</summary>
+    public static bool IsNoVerdictNote(TrailRow t) =>
+        t.Kind == "comment" && t.Source == BoardProjector.BoardSource && t.Text.StartsWith(NoVerdictPrefix, StringComparison.Ordinal);
 
     /// <summary>
     /// The index of the card's latest assignment: a claim ("assigned") or new work told to its member by a teammate
