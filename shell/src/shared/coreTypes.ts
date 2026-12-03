@@ -1782,6 +1782,20 @@ export type NetworkAnswerParams = { id: number; ids?: number[]; choice: NetworkA
 /** network.certCheckHosts: the built-in OCSP/CRL hosts every run reaches over plain http. pathPrefix null: any path. */
 export interface NetworkCertCheckHosts { port: number; methods: string[]; hosts: { pattern: string; authority: string; pathPrefix: string | null }[] }
 
+// ---- ops ----
+
+/** ops.doctorFix: confirm runs a fix that removes or archives; expect is the targets the person saw (a moved list does nothing). */
+export type OpsDoctorFixParams = { fix: string; confirm?: boolean; expect?: string[] };
+
+/**
+ * ops.doctorFix's answer. needsConfirm: call again with confirm true; targets: only when the fix names them; changed: only
+ * (true) when expect no longer matched and nothing was done.
+ */
+export interface OpsDoctorFixAnswer { done: boolean; needsConfirm: boolean; message: string; targets?: string[]; changed?: true }
+
+/** ops.restore's answer: the backup staged for the next start; the app restarts. */
+export interface OpsRestoreAnswer { staged: BackupItem; restarting: true }
+
 // ---- scripts ----
 
 /** A run's status. */
