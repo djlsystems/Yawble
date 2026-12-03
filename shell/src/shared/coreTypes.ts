@@ -687,7 +687,7 @@ export interface TaskAskDetail {
 /** A call waiting for the person's approval (integrations.asks). A request to run a program has task = true, a detail, its team's name and who asks. */
 export interface IntegrationAsk {
   id: number; at: string; integration: string; teamId: number; member: string; command: string; reason: string; deliverable: number;
-  repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string; detail?: TaskAskDetail | null;
+  repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string | null; detail?: TaskAskDetail | null;
   team?: string | null; asker?: string | null;
 }
 export interface HostTaskDef {
@@ -695,10 +695,10 @@ export interface HostTaskDef {
   pinMode: 'files' | 'commit'; commandLineOnly: boolean;
   /** Environment variables whose value is read from a Connection's secret field at start. The binding is pinned, never the value. */
   envFromConnections?: EnvFromConnection[];
-  /** One line on what the task does, shown on the task row and to the Concierge. Omitted when empty. */
-  description?: string;
-  /** What to check once it has run, e.g. a health URL. Omitted when empty. */
-  checkAfter?: string;
+  /** One line on what the task does, shown on the task row and to the Concierge. Null (tasks.list) or omitted when empty. */
+  description?: string | null;
+  /** What to check once it has run, e.g. a health URL. Null (tasks.list) or omitted when empty. */
+  checkAfter?: string | null;
   /** The full path of the team's folder it runs in, for a program that runs outside every repository. Omitted otherwise. */
   folder?: string | null;
 }
@@ -722,6 +722,8 @@ export interface HostTaskInfo {
   allowed?: boolean;
   /** Whether the person set it up or allowed it on the computer (a cloud viewer runs it otherwise only under "Host terminals and programs"). */
   confirmed?: boolean;
+  /** Each Connection binding in words: "NAME ← Connection 'X' (field)"; absent from an older core. */
+  envFromConnectionsShown?: string[];
 }
 /**
  * tasks.alwaysAllow's answer: what an entry's Always allow covers (lines: in the person's words), whether it is on now,
@@ -1602,6 +1604,40 @@ export interface PolicyGlobalInput {
 
 /** skills.save: adds or replaces a custom skill by name in its scope (teamId null or absent: every team). roles: manager, member or any. */
 export type SkillSaveParams = { name: string; description: string; body: string; roles?: string[]; teamId?: number | null };
+
+// ---- tasks ----
+
+/**
+ * tasks.preview's and tasks.save's `def`: a HostTaskDef is a valid one. Left out: repo 'main' ('' when folder is given),
+ * workdir '.', timeoutSeconds 600, pinMode 'files', commandLineOnly false, the lists empty. A binding names a Connection's
+ * field, never a value (a `value` key is refused).
+ */
+export interface TaskDefInput {
+  name: string; program: string;
+  repo?: string; args?: string[]; workdir?: string; timeoutSeconds?: number; envNames?: string[]; watch?: string[];
+  pinMode?: 'files' | 'commit'; commandLineOnly?: boolean;
+  envFromConnections?: { name: string; connectionId: number | string; field: string; connectionName?: string }[] | null;
+  description?: string | null; checkAfter?: string | null; folder?: string | null;
+}
+
+/**
+ * A request to run a program that waits for the person (tasks.asks). Every key is always sent. asker: concierge, companion,
+ * manager, script or member (what the request said, else read from member). integration is "task:<taskName>".
+ */
+export interface TaskAsk {
+  id: number; at: string; integration: string; task: true; taskName: string; teamId: number; member: string;
+  team: string | null; asker: string; command: string; reason: string; deliverable: number; commit: string | null;
+  detail: TaskAskDetail | null;
+}
+
+/** How a request to run a program came out (lower-cased: AlreadyWaiting is 'alreadywaiting'). */
+export type TaskRequestKind = 'refused' | 'asked' | 'alreadywaiting' | 'started';
+
+/** The answer to a request to run a program: the core's line, and the ask or run it made; precondition: which check refused it. */
+export interface TaskRequestAnswer { kind: TaskRequestKind; text: string; askId: number | null; runId: number | null; precondition: number | null }
+
+/** tasks.runNow: it starts (runId) or is refused (text says why); it never asks. */
+export type TaskRunNowAnswer = TaskRequestAnswer & { kind: 'refused' | 'started' };
 
 // ---- scripts ----
 
