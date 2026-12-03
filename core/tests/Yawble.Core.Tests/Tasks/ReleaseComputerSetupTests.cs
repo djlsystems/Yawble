@@ -119,7 +119,7 @@ public sealed class ReleaseComputerSetupTests
         }
     }
 
-    private static readonly ReleaseConnectionLook MacKeys = new(5, "Release keys (Mac)", ["key", "keyId", "issuer", "githubToken"]);
+    private static readonly ReleaseConnectionLook MacKeys = new(5, "Release keys (Mac)", ["key", "keyId", "issuer", "signingKey", "githubToken"]);
 
     private static (ReleaseComputerSetup Setup, FakeHost Host, FakeCheck Check) Make(Action<FakeHost>? set = null)
     {
@@ -166,8 +166,9 @@ public sealed class ReleaseComputerSetupTests
         Assert.Contains("APPLE_NOTARY_KEY ← Connection 'Release keys (Mac)' (key)", text);
         Assert.Contains("APPLE_NOTARY_KEY_ID ← Connection 'Release keys (Mac)' (keyId)", text);
         Assert.Contains("APPLE_NOTARY_ISSUER ← Connection 'Release keys (Mac)' (issuer)", text);
+        Assert.Contains("LINUX_RELEASE_SIGNING_KEY ← Connection 'Release keys (Mac)' (signingKey)", text);
         Assert.Contains("GH_TOKEN ← Connection 'Release keys (Mac)' (githubToken)", text);
-        Assert.Contains("Connection \"Release keys (Mac)\": found; the programs get APPLE_NOTARY_KEY from key, APPLE_NOTARY_KEY_ID from keyId, APPLE_NOTARY_ISSUER from issuer, GH_TOKEN from githubToken", text);
+        Assert.Contains("Connection \"Release keys (Mac)\": found; the programs get APPLE_NOTARY_KEY from key, APPLE_NOTARY_KEY_ID from keyId, APPLE_NOTARY_ISSUER from issuer, LINUX_RELEASE_SIGNING_KEY from signingKey, GH_TOKEN from githubToken", text);
         Assert.Contains("Then run release-mac-check once and post its checklist in Needs you", text);
         Assert.Contains("Nothing here answers a prompt of the OS, runs sudo or makes a secret", text);
         Assert.Equal(7, plan.Steps.Count);
@@ -200,6 +201,17 @@ public sealed class ReleaseComputerSetupTests
     }
 
     [Fact]
+    public async Task TheMacConnection_AlsoNeedsSigningKey_ForTheReleaseKey()
+    {
+        Assert.Equal([("key", "APPLE_NOTARY_KEY"), ("keyId", "APPLE_NOTARY_KEY_ID"), ("issuer", "APPLE_NOTARY_ISSUER"), ("signingKey", "LINUX_RELEASE_SIGNING_KEY"), ("githubToken", "GH_TOKEN")], ReleaseComputer.Secrets("mac"));
+        var (setup, _, _) = Make(h => h.Connection = new ReleaseConnectionLook(5, "Release keys (Mac)", ["key", "keyId", "issuer", "githubToken"]));
+        var text = (await setup.PlanAsync(7, null, "mac", Ct)).Text;
+        Assert.Contains("found, but not every field holds a value (needs key, keyId, issuer, signingKey, githubToken; has key, keyId, issuer, githubToken)", text);
+        Assert.Contains("secrets: none from a Connection", text);
+        Assert.Empty(ReleaseComputer.Bindings("mac", new ReleaseConnectionLook(5, "Release keys (Mac)", ["key", "keyId", "issuer", "githubToken"])));
+    }
+
+    [Fact]
     public async Task NothingHappens_BeforeTheApproval()
     {
         var (setup, host, check) = Make(h => h.Connection = MacKeys);
@@ -227,7 +239,7 @@ public sealed class ReleaseComputerSetupTests
         Assert.Contains("- Watcher trigger: done", answer);
         Assert.Contains("- Run the check and post the checklist: done (the checklist is in Needs you)", answer);
         // The programs as saved take their secrets from the Connection.
-        Assert.Equal(["APPLE_NOTARY_KEY", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER", "GH_TOKEN"], host.Programs.Single(p => p.Name == "release-mac").EnvFromConnections.Select(b => b.Name));
+        Assert.Equal(["APPLE_NOTARY_KEY", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER", "LINUX_RELEASE_SIGNING_KEY", "GH_TOKEN"], host.Programs.Single(p => p.Name == "release-mac").EnvFromConnections.Select(b => b.Name));
         Assert.Equal("5", host.Programs.Single(p => p.Name == "release-mac-check").EnvFromConnections[0].ConnectionId);
     }
 
