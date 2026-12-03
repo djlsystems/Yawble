@@ -42,8 +42,11 @@ public sealed class ConPtyProcess : IDisposable
         _output = output;
     }
 
-    /// <summary>Starts <paramref name="commandLine"/> (an exact Windows command line) on a new pseudo console.</summary>
-    public static ConPtyProcess Start(string commandLine, PtySize size, string? workingDirectory = null)
+    /// <summary>
+    /// Starts <paramref name="commandLine"/> (an exact Windows command line) on a new pseudo console.
+    /// <paramref name="configureJob"/> sets the job's limits while the process is in the job and still suspended.
+    /// </summary>
+    public static ConPtyProcess Start(string commandLine, PtySize size, string? workingDirectory = null, Action<SafeFileHandle>? configureJob = null)
     {
         if (!CreatePipe(out var ptyInRead, out var inputWrite, IntPtr.Zero, 0)) throw new Win32Exception();
         if (!CreatePipe(out var outputRead, out var ptyOutWrite, IntPtr.Zero, 0)) throw new Win32Exception();
@@ -80,6 +83,7 @@ public sealed class ConPtyProcess : IDisposable
             {
                 job = CreateJob();
                 if (!AssignProcessToJobObject(job, process)) throw new Win32Exception();
+                configureJob?.Invoke(job);
                 if (ResumeThread(thread) == uint.MaxValue) throw new Win32Exception();
             }
             catch

@@ -1081,9 +1081,15 @@ public sealed class SandboxLauncher(
                 try
                 {
                     activity.Touch();
-                    process = kind == RunKind.Headless
-                        ? backend.Spawn(requestJson)
-                        : backend.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
+                    // A backend that enforces the compute block's memory, process-count and CPU limits gets them (Windows:
+                    // on the job that holds wxc-exec, RunLimits).
+                    process = (kind, backend) switch
+                    {
+                        (RunKind.Headless, IComputeLimitedBackend limited) => limited.Spawn(requestJson, compiled.Compute),
+                        (RunKind.Headless, _) => backend.Spawn(requestJson),
+                        (_, IComputeLimitedBackend limited) => limited.SpawnWithPty(requestJson, request.Size ?? PtySize.Default, compiled.Compute),
+                        _ => backend.SpawnWithPty(requestJson, request.Size ?? PtySize.Default),
+                    };
                 }
                 catch (SandboxStartException ex)
                 {
