@@ -34,9 +34,17 @@
 // at once instead of hanging the build (answer it with Always Allow once, at the Mac).
 // One run at a time per platform (a lock in ~/.config/yawble-release). Nothing prompts: gh must already be signed in.
 // The last line is "RESULT: ..." (the release watcher shows it). Exit 0: uploaded, or nothing to do. Else it failed.
+//
+// The secrets come first from environment variables (a host task binds each to a field of a Connection), then from the
+// files above; when both are there the variable wins: APPLE_NOTARY_KEY (the .p8's contents), APPLE_NOTARY_KEY_ID and
+// APPLE_NOTARY_ISSUER; LINUX_RELEASE_SIGNING_KEY (the release key's PEM, for both platforms); GH_TOKEN (for gh, ahead of
+// gh's own sign-in). notarytool needs the .p8 as a file: it goes into a user-only temp folder (0700, the file 0600) that
+// is deleted when the run ends, also on a failure, a time-out or SIGINT/SIGTERM/SIGHUP (a run killed outright leaves
+// it to the next run, which deletes it). The PEM is only ever read by this process and is never written. The values
+// are kept from every program that does not need them, and masked in everything this prints.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -149,6 +157,128 @@ export function buildPath(givenPath, home, platform, nodeDir, delimiter = path.d
   return [...front, ...(givenPath ?? '').split(delimiter), ...back].filter((d) => d && !seen.has(d) && seen.add(d)).join(delimiter);
 }
 
+// ---- secrets: variables first, then files ----
+
+/** The variables the secrets come from (each bound to a Connection's field by the host task). None is reserved for the app. */
+export const SecretVars = {
+  notaryKey: 'APPLE_NOTARY_KEY', notaryKeyId: 'APPLE_NOTARY_KEY_ID', notaryIssuer: 'APPLE_NOTARY_ISSUER',
+  releaseKey: 'LINUX_RELEASE_SIGNING_KEY', ghToken: 'GH_TOKEN',
+};
+
+/** What a person does to give this computer its secrets: the Connection the host task binds the variables to. */
+export const SetupConnection = {
+  mac: 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, githubToken',
+  linux: 'Add the Connection Release keys (Linux) with fields signingKey, githubToken',
+};
+
+/** How a source is said in --check-setup: "Connection variable <NAME>" or the file's path. Never a value. */
+export const fromVariable = (name) => `Connection variable ${name}`;
+
+/** A variable's value, or null when it is not set or blank. */
+function varOf(env, name) {
+  const v = env[name];
+  return typeof v === 'string' && v.trim() ? v : null;
+}
+
+/**
+ * The notarization sign-in: the variables when any is set (all three then needed), else notary.json. Returns
+ * { source, keyText | key (a .p8 path) | profile, keyId, issuer }; throws, saying what to do, when there is none.
+ */
+export function notarySecret(env, config) {
+  const names = [SecretVars.notaryKey, SecretVars.notaryKeyId, SecretVars.notaryIssuer];
+  if (names.some((n) => varOf(env, n))) {
+    const lacking = names.filter((n) => !varOf(env, n));
+    if (lacking.length) throw new Error(`${lacking.join(' and ')} not set (the notary key needs ${names.join(', ')}): ${SetupConnection.mac}`);
+    return { source: fromVariable(SecretVars.notaryKey), keyText: env[SecretVars.notaryKey], keyId: env[SecretVars.notaryKeyId].trim(), issuer: env[SecretVars.notaryIssuer].trim() };
+  }
+  const file = path.join(config, 'notary.json');
+  if (!existsSync(file)) throw new Error(`missing: ${SetupConnection.mac} (or put ${file}: { "key": "<.p8 path>", "keyId": "...", "issuer": "..." })`);
+  return { source: file, ...readNotary(config) };
+}
+
+/** The release key's PEM: LINUX_RELEASE_SIGNING_KEY, else the file. Returns { source, pem }. */
+export function releaseKeySecret(env, config, platform) {
+  const v = varOf(env, SecretVars.releaseKey);
+  if (v) return { source: fromVariable(SecretVars.releaseKey), pem: v };
+  const file = releaseKeyFile(config);
+  if (!existsSync(file)) {
+    throw new Error(`missing: set ${SecretVars.releaseKey} from a field of the Connection (${SetupConnection[platform] ?? SetupConnection.linux}, and a field for the release key's PEM), or put ${file} (or linux-signing.pem); the release key signs SHA256SUMS-linux and SHA256SUMS-mac`);
+  }
+  return { source: file, pem: readFileSync(file, 'utf8') };
+}
+
+/** Every secret value in the environment, and each long line of a multi-line one (a PEM), for masking. */
+export function secretValues(env) {
+  const out = new Set();
+  for (const name of Object.values(SecretVars)) {
+    const v = varOf(env, name);
+    if (!v) continue;
+    out.add(v.trim());
+    for (const line of v.split(/\r?\n/)) if (line.trim().length >= 16 && !line.startsWith('-----')) out.add(line.trim());
+  }
+  return [...out].filter((v) => v.length >= 4).sort((a, b) => b.length - a.length);
+}
+
+/** `text` with each of `values` replaced by ***, the longest first (so one inside another is masked whole). */
+export function maskSecrets(text, values) {
+  let s = String(text);
+  for (const v of values) s = s.split(v).join('***');
+  return s;
+}
+
+/** The environment without the secret variables: what every program but the one that needs a secret gets. */
+export function withoutSecrets(env) {
+  const out = { ...env };
+  for (const name of Object.values(SecretVars)) delete out[name];
+  return out;
+}
+
+const SecretDirPrefix = 'yawble-release-secrets-';
+const ExitSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+/**
+ * A user-only temp folder for the secrets a program needs as a file (0700; each file 0600 where the OS has modes; on
+ * Windows the user's own temp folder). Made on the first write; deleted by close(), on process exit and on SIGINT,
+ * SIGTERM and SIGHUP (then the process exits 128+signal). A folder an earlier run left (it was killed outright) is
+ * deleted when the next one starts. `proc` and `alive` are for tests.
+ */
+export function secretDir({ tmp = os.tmpdir(), proc = process, alive = pidAlive } = {}) {
+  let dir = null;
+  const remove = () => { if (dir) rmSync(dir, { recursive: true, force: true }); };
+  const onSignal = (signal) => { remove(); proc.exit(128 + (os.constants.signals[signal] ?? 1)); };
+  const listen = () => { for (const s of ExitSignals) proc.on(s, onSignal); proc.on('exit', remove); };
+  const unlisten = () => { for (const s of ExitSignals) proc.off(s, onSignal); proc.off('exit', remove); };
+  // Left over by an earlier run that was killed (its process is gone): deleted now.
+  try {
+    for (const name of readdirSync(tmp)) {
+      const m = new RegExp(`^${SecretDirPrefix}(\\d+)-`).exec(name);
+      if (m && Number(m[1]) !== proc.pid && !alive(Number(m[1]))) {
+        try { rmSync(path.join(tmp, name), { recursive: true, force: true }); } catch { /* another user's: not ours to delete */ }
+      }
+    }
+  } catch { /* no temp folder to look in */ }
+  return {
+    get dir() { return dir; },
+    /** Writes `text` to a user-only file `name` in the folder and returns its path. */
+    write(name, text) {
+      if (!dir) {
+        dir = mkdtempSync(path.join(tmp, `${SecretDirPrefix}${proc.pid}-`));
+        listen();
+        chmodSync(dir, 0o700);
+      }
+      const file = path.join(dir, name);
+      writeFileSync(file, text, { mode: 0o600 });
+      chmodSync(file, 0o600);
+      return file;
+    },
+    close() { remove(); if (dir) unlisten(); dir = null; },
+  };
+}
+
 function parseArgs(argv) {
   const o = { platform: null, tag: null, dryRun: false, buildDir: null, checkSetup: false };
   for (let i = 0; i < argv.length; i++) {
@@ -169,22 +299,38 @@ function parseArgs(argv) {
  * The run. `cmd(program, args, { cwd, env, capture })` runs a program and returns { status, stdout }: the real one
  * spawns it; tests give a fake. `home` is where ~/.config/yawble-release and the default build folder are.
  */
-export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null } = {}) {
+export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null, tmp = os.tmpdir(), proc = process } = {}) {
   const o = parseArgs(argv);
   const p = Platforms[o.platform];
   if (platform !== p.os) throw new Error(`the ${o.platform} files are built on ${p.os}; this is ${platform}`);
   const config = path.join(home, '.config', 'yawble-release');
-  const childEnv = { ...env, PATH: buildPath(env.PATH, home, platform, nodeDir) };
+  // The secret variables reach only gh (GH_TOKEN); the keys go by file (the .p8) or stay in this process (the PEM).
+  const childEnv = { ...withoutSecrets(env), PATH: buildPath(env.PATH, home, platform, nodeDir) };
   if (exists(path.join(home, '.dotnet', 'dotnet'))) childEnv.DOTNET_ROOT = path.join(home, '.dotnet');
   for (const k of Object.keys(childEnv)) if (/^YAWBLE_BUILD_/.test(k)) delete childEnv[k]; // the version comes from the tag
+  const ghEnv = varOf(env, SecretVars.ghToken) ? { ...childEnv, [SecretVars.ghToken]: env[SecretVars.ghToken] } : childEnv;
+  const masked = secretValues(env);
+  const mask = (text) => maskSecrets(text, masked);
+  const say = (line) => log(mask(line));
   const gh = (args, opts = {}) => {
-    const r = cmd('gh', args, { env: childEnv, capture: true, ...opts });
+    const r = cmd('gh', args, { env: ghEnv, capture: true, ...opts });
     if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-400)}`);
     return r.stdout ?? '';
   };
+  const secrets = secretDir({ tmp, proc });
+  try {
+    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, pinned, secrets };
+    return o.checkSetup ? await checkSetup(ctx) : await release(ctx);
+  } catch (e) {
+    if (e instanceof Error) e.message = mask(e.message);
+    throw e;
+  } finally {
+    secrets.close();
+  }
+}
 
-  if (o.checkSetup) return await checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh, pinned });
-
+/** A release run (not --check-setup): see the top of this file. */
+async function release({ o, p, cmd, home, config, env, childEnv, platform, exists, log, gh, secrets }) {
   // 1-2. Which release, and what it already has.
   let target;
   if (o.tag) target = { tag: o.tag, version: o.tag.slice(1) };
@@ -204,8 +350,9 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
 
   // Settings this platform needs, checked before the long build.
   const buildEnv = { ...childEnv };
-  if (o.platform === 'mac') Object.assign(buildEnv, notaryEnv(readNotary(config)));
-  const releaseKey = readReleaseKey(config);
+  if (o.platform === 'mac') Object.assign(buildEnv, notaryEnv(notaryFor(notarySecret(env, config), secrets)));
+  const releaseKeyFrom = releaseKeySecret(env, config, o.platform);
+  const releaseKey = releaseKeyFrom.pem;
 
   // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
   if (o.platform === 'mac') await checkCodesign(cmd, childEnv);
@@ -251,7 +398,9 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     const sums = readFileSync(sumsFile);
     const keys = pinnedKeysFrom(readFileSync(path.join(dir, 'core', 'src', 'Yawble.Core', 'Updates', 'ReleaseSignature.cs'), 'utf8'));
     const sig = signSums(sums, releaseKey);
-    if (!signatureValid(sums, sig, keys)) throw new Error(`the signature of ${p.sums} does not verify with the key the app pins: wrong ${path.basename(releaseKeyFile(config))}?`);
+    if (!signatureValid(sums, sig, keys)) {
+      throw new Error(`the signature of ${p.sums} does not verify with the key the app pins: wrong ${varOf(env, SecretVars.releaseKey) ? SecretVars.releaseKey : path.basename(releaseKeyFrom.source)}?`);
+    }
     writeFileSync(path.join(out, `${p.sums}.sig`), sig + '\n');
     const files = want.map((n) => path.join(out, n));
     const missing = files.filter((f) => !existsSync(f));
@@ -294,9 +443,14 @@ function readNotary(config) {
   throw new Error(`${file} names neither an API key nor a profile`);
 }
 
-/** The environment build.mjs reads the notarization sign-in from. */
+/** The environment build.mjs reads the notarization sign-in from (a path to the .p8, never its contents). */
 function notaryEnv(n) {
   return n.key ? { YAWBLE_NOTARY_KEY: n.key, YAWBLE_NOTARY_KEY_ID: n.keyId, YAWBLE_NOTARY_ISSUER: n.issuer } : { YAWBLE_NOTARY_PROFILE: n.profile };
+}
+
+/** The sign-in with a .p8 path: a key from the variable is written to the run's user-only temp folder. */
+function notaryFor(n, secrets) {
+  return n.keyText ? { key: secrets.write('AuthKey.p8', n.keyText), keyId: n.keyId, issuer: n.issuer } : n;
 }
 
 /**
@@ -307,12 +461,6 @@ export function releaseKeyFile(config, exists = existsSync) {
   const preferred = path.join(config, 'release-signing.pem');
   const legacy = path.join(config, 'linux-signing.pem');
   return exists(preferred) || !exists(legacy) ? preferred : legacy;
-}
-
-function readReleaseKey(config) {
-  const file = releaseKeyFile(config);
-  if (!existsSync(file)) throw new Error(`no ${file} (or linux-signing.pem): the release key signs SHA256SUMS-linux and SHA256SUMS-mac`);
-  return readFileSync(file, 'utf8');
 }
 
 /**
@@ -334,56 +482,82 @@ async function checkCodesign(cmd, env) {
   writeFileSync(scratch, '#!/bin/sh\nexit 0\n');
   try {
     const r = await cmd('codesign', ['--force', '--sign', 'Developer ID Application', '--timestamp=none', scratch], { env, capture: true, timeoutMs: 60_000 });
-    if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac, run this once and answer Always Allow');
-    if (r.status !== 0) throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-300)}`);
+    if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac: run this once and answer Always Allow on the keychain prompt for codesign');
+    if (r.status !== 0) {
+      throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-300)}. At the Mac: import the Developer ID Application certificate and its key into the login keychain`);
+    }
   } finally { rmSync(scratch, { force: true }); }
 }
 
-/** --check-setup: every check of this computer's setup, each line ok or the problem; nothing is built or uploaded. */
-async function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh, pinned }) {
+/**
+ * --check-setup: every check of this computer's setup, one line each, nothing built or uploaded. The line format is
+ * read by the app (the release setup checklist): keep it exactly `ok    <what>: <said>` or `FAIL  <what>: <message>`,
+ * the message saying what a person does about it. Each secret says where it was found ("Connection variable <NAME>" or
+ * the file's path), never its value.
+ */
+async function checkSetup({ o, cmd, config, env, childEnv, platform, log, gh, pinned, secrets }) {
   const problems = [];
   const check = async (what, fn) => {
     try { const said = await fn(); log(`ok    ${what}${said ? `: ${said}` : ''}`); }
     catch (e) { problems.push(what); log(`FAIL  ${what}: ${e.message}`); }
   };
-  const version = async (program, args = ['--version']) => {
+  const connection = SetupConnection[o.platform];
+  const version = async (program, args = ['--version'], install = `install ${program}`) => {
     const r = await cmd(program, args, { env: childEnv, capture: true, timeoutMs: 60_000 });
-    if (r.status !== 0) throw new Error(`${program} not found or failed (exit ${r.status}) on PATH ${childEnv.PATH}`);
+    if (r.status !== 0) throw new Error(`${program} not found or failed (exit ${r.status}) on PATH ${childEnv.PATH}: ${install}, or put it on that PATH`);
     return (r.stdout ?? '').trim().split('\n')[0];
   };
-  await check('gh signed in', () => { gh(['auth', 'status']); return 'yes'; });
-  await check(`gh can read ${Repo}'s releases`, () => `newest ${pickRelease(JSON.parse(gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt'])))?.tag ?? 'none'}`);
+  await check('GitHub token', () => {
+    if (varOf(env, SecretVars.ghToken)) return fromVariable(SecretVars.ghToken);
+    try { gh(['auth', 'status']); } catch { throw new Error(`missing: no ${SecretVars.ghToken} and gh is not signed in. ${connection}`); }
+    return "gh's own sign-in";
+  });
+  await check(`gh can read ${Repo}'s releases`, () => {
+    let listed;
+    try { listed = gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt']); }
+    catch (e) { throw new Error(`${e.message}. Give the GitHub token (githubToken) read and write access to ${Repo}'s releases (Contents: read and write)`); }
+    return `newest ${pickRelease(JSON.parse(listed))?.tag ?? 'none'}`;
+  });
   await check('git', () => version('git'));
   await check('Node.js 22 or later', async () => {
-    const v = await version('node');
-    if (Number(/^v(\d+)/.exec(v)?.[1] ?? 0) < 22) throw new Error(`${v} is older than 22`);
+    const v = await version('node', undefined, 'install Node.js 22 or later');
+    if (Number(/^v(\d+)/.exec(v)?.[1] ?? 0) < 22) throw new Error(`${v} is older than 22: install Node.js 22 or later`);
     return v;
   });
-  await check('npm', () => version('npm'));
-  await check('.NET SDK', () => version('dotnet'));
+  await check('npm', () => version('npm', undefined, 'install npm (it comes with Node.js)'));
+  await check('.NET SDK', () => version('dotnet', undefined, 'install the .NET SDK into ~/.dotnet'));
   if (o.platform === 'mac') {
-    await check('notary.json', () => { const n = readNotary(config); return n.key ? `API key ${n.keyId}` : `keychain profile ${n.profile}`; });
+    let notary = null;
+    await check('notary key', () => { notary = notarySecret(env, config); return notary.source; });
     await check('notarytool signs in', async () => {
-      const n = readNotary(config);
+      if (!notary) throw new Error(`no notary key (see "notary key"): ${connection}`);
+      const n = notaryFor(notary, secrets);
       const signIn = n.key ? ['--key', n.key, '--key-id', n.keyId, '--issuer', n.issuer] : ['--keychain-profile', n.profile];
       const r = await cmd('xcrun', ['notarytool', 'history', ...signIn, '--output-format', 'json'], { env: childEnv, capture: true, timeoutMs: 120_000 });
-      if (r.status !== 0) throw new Error(`notarytool history failed (exit ${r.status}${r.timedOut ? ', timed out' : ''})`);
+      if (r.status !== 0) {
+        throw new Error(`notarytool history failed (exit ${r.status}${r.timedOut ? ', timed out' : ''}): check that the key, its key ID and issuer are the App Store Connect API key's (${connection})`);
+      }
       return 'yes';
     });
     await check('codesign uses the Developer ID key without a prompt', async () => { await checkCodesign(cmd, childEnv); return 'yes'; });
   }
+  let releaseKey = null;
+  await check('release key', () => { releaseKey = releaseKeySecret(env, config, o.platform); return releaseKey.source; });
   await check('the release key signs, verified with the key the app pins', () => {
-    const pem = readReleaseKey(config);
+    if (!releaseKey) throw new Error('no release key (see "release key")');
     const bytes = Buffer.from(`check ${new Date().toISOString()}\n`);
     const cs = fileURLToPath(new URL('../core/src/Yawble.Core/Updates/ReleaseSignature.cs', import.meta.url));
-    if (!signatureValid(bytes, signSums(bytes, pem), pinned ?? pinnedKeysFrom(readFileSync(cs, 'utf8')))) throw new Error('its signature does not verify with the pinned key');
-    return path.basename(releaseKeyFile(config));
+    let ok;
+    try { ok = signatureValid(bytes, signSums(bytes, releaseKey.pem), pinned ?? pinnedKeysFrom(readFileSync(cs, 'utf8'))); }
+    catch (e) { throw new Error(`${e.message}: put the release key's PEM (EC P-256) in ${SecretVars.releaseKey}`); }
+    if (!ok) throw new Error(`its signature does not verify with the key the app pins: put the release key the app pins in ${SecretVars.releaseKey}`);
+    return 'yes';
   });
   if (o.platform === 'linux') {
     await check('a display for the smoke check (xvfb-run)', async () => {
       if ((await cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 })).status === 0) return 'xvfb-run';
       if (childEnv.DISPLAY || childEnv.WAYLAND_DISPLAY) return 'a display, but a host task gets none: install xvfb-run';
-      throw new Error('no xvfb-run: sudo dnf install xorg-x11-server-Xvfb');
+      throw new Error('no xvfb-run. Install Xvfb: sudo dnf install xorg-x11-server-Xvfb');
     });
   }
   return result(log, problems.length ? 7 : 0, problems.length ? `setup has ${problems.length} problem(s): ${problems.join('; ')}` : `setup ok for ${o.platform} releases`);
