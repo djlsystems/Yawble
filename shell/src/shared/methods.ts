@@ -23,6 +23,7 @@ import type {
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
+import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
@@ -44,15 +45,15 @@ export const CORE_METHODS = {
   'agentProfiles.setDefaultModel': m<{ baseCli: string; model?: string }, AgentProfileRow>(),
   'agentProfiles.update': m<AgentProfileUpdateParams, AgentProfileRow>(),
 
-  'agents.checkForUpdates': m<Loose, any>(),
-  'agents.commandLine': m<Loose, CommandLines>(),
-  'agents.detect': m<Loose, DetectedCli[]>(),
-  'agents.install': m<Loose, any>(),
-  'agents.models': m<Loose, AgentModelList>(),
-  'agents.stopTest': m<Loose, any>(),
-  'agents.test': m<Loose, AgentTestStarted>(),
-  'agents.testSessions': m<Loose, AgentTestSession[]>(),
-  'agents.versionStatus': m<Loose, AgentVersionStatus>(),
+  'agents.checkForUpdates': m<{ cli: string }, AgentTerminalOpened>(),
+  'agents.commandLine': m<AgentCommandLineParams, CommandLines>(),
+  'agents.detect': m<None, DetectedCli[]>(),
+  'agents.install': m<{ cli: string }, AgentTerminalOpened>(),
+  'agents.models': m<{ cli: string; refresh?: boolean }, AgentModelList>(),
+  'agents.stopTest': m<{ cli: string; runId?: string }, AgentTestStopped>(),
+  'agents.test': m<{ cli: string; agent?: string | null; diagnostic?: boolean }, AgentTestStarted>(),
+  'agents.testSessions': m<None, AgentTestSession[]>(),
+  'agents.versionStatus': m<{ cli: string }, AgentVersionStatus>(),
 
   'app.overview': m<None, Overview>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, { size: { w: number; h: number } | null }>(),

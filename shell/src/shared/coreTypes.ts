@@ -1467,6 +1467,15 @@ export type AgentProfileUpdateParams = AgentArgLists & { id: number; name: strin
 /** agentProfiles.delete's answer (a refused delete is an error, never deleted: false). */
 export interface AgentProfileDeleted { deleted: true }
 
+// ---- agents ----
+
+/** agents.commandLine params: a member's agent (team + member), or a CLI id / custom agent name with an optional model and, for a draft, its argv lists. */
+export type AgentCommandLineParams = { team: string; member: string } | ({ cli: string; model?: string } & AgentArgLists);
+/** agents.checkForUpdates / agents.install: a visible terminal was opened running this command. */
+export interface AgentTerminalOpened { opened: true; command: string[] }
+/** agents.stopTest's answer: whether a session of that CLI (or that run) was stopped. */
+export interface AgentTestStopped { stopped: boolean }
+
 // ---- bus ----
 
 /** An image attached to a message (concierge.send, bus.tellManager, bus.answer): base64 (a data: prefix is cut), or the id uploads.begin gave. */
