@@ -236,7 +236,7 @@ public static partial class SandboxRequestCompiler
             ]);
 
         var env = BaseEnvironment(run, runTemp);
-        foreach (var (k, v) in AgentPresets.Environment(l, run.Credential, run.RunToken)) env[k] = v;
+        foreach (var (k, v) in AgentPresets.Environment(l, run.Credential, run.RunToken, run.Model)) env[k] = v;
         // HOME is the canonical workspace, like cwd and the grants: an app data root reached through a symlink
         // (macOS temp folders, /var -> /private/var) must not give the sandbox a HOME outside its own grants.
         env["HOME"] = R(l.Workspace);

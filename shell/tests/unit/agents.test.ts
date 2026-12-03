@@ -72,6 +72,35 @@ describe('agents screen: detection', () => {
     expect(g.find('[data-test=cli-path]').exists()).toBe(false);
   });
 
+  it('both Grok tiles say which Grok CLI is installed, and the agent that cannot run it says why', async () => {
+    const wrong = "The Grok CLI on this computer is 2.0.9, the unified CLI (grok 2.x). The 'Grok' agent runs the 1.0.x CLI: set the team or member to the 'Grok (unified)' agent, or reinstall Grok 1.0.x.";
+    const installed = { found: true, launcherPath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', executablePath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', version: '2.0.9',
+      installKind: 'native' as const, readOnlyFolders: ['C:\\Users\\u\\.grok\\bin'], configFolders: ['C:\\Users\\u\\.grok'], installHelp: '', variant: 'unified' };
+    const { api } = fakeApi({
+      ...quiet,
+      'agents.detect': () => [
+        { ...installed, cliId: 'grok', problems: [wrong], wrongAgent: wrong },
+        { ...installed, cliId: 'grok-unified', problems: [], wrongAgent: null },
+        claude,
+      ],
+    });
+    const w = mount(AgentsDialog, { props: { api } });
+    await flushPromises();
+
+    const unified = w.get('[data-test=agent-cli-grok-unified]');
+    expect(unified.get('h3').text()).toBe('Grok (unified)');
+    expect(unified.get('[data-test=cli-version]').text()).toBe('2.0.9');
+    expect(unified.get('[data-test=cli-variant]').text()).toBe('the unified Grok CLI (2.x)');
+    expect(unified.find('[data-test=cli-problems]').exists()).toBe(false);
+
+    const legacy = w.get('[data-test=agent-cli-grok]');
+    expect(legacy.get('[data-test=cli-variant]').text()).toBe('the unified Grok CLI (2.x)');
+    expect(legacy.get('[data-test=cli-problems]').text()).toContain("set the team or member to the 'Grok (unified)' agent");
+
+    // A CLI with one build (and an older core) shows no variant.
+    expect(w.get('[data-test=agent-cli-claude]').find('[data-test=cli-variant]').exists()).toBe(false);
+  });
+
   it('the Command line dialog shows what the sandbox gets for the CLI', async () => {
     const { api } = fakeApi({
       ...quiet,

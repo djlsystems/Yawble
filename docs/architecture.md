@@ -291,6 +291,18 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     sessions alike). The sandbox gets the run token in the CLI's credential variable or a placeholder file (Codex: an
     `auth.json` whose tokens are the run token; Grok: a command that prints it). The gateway reads the person's
     sign-in on the host at each model request and puts it on the request. No sign-in file is granted.
+  - **Grok (unified)** (`grok-unified`, mode `GrokUnifiedGatewaySignIn`) runs xAI's grok 2.x the same way as the Grok agent
+    (1.0.x): `GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth`, the three `*_BASE_URL` variables and, in the member's own
+    `GROK_HOME/config.toml`, a `[model."<id>"]` entry per Grok model (`grok-4.7`, `grok-4.6`, `grok-4.5`) whose
+    `base_url` is `http://grok.yawble.internal/v1` and whose `env_key` is `YAWBLE_RUN_TOKEN`. The gateway puts the
+    person's xAI/Grok session (the one `GrokHome` reads, renewed by `GrokKeeper`) on each request. It is never a Cursor
+    sign-in: on one, grok 2.x sends model turns to `api2.cursor.sh` whatever `GROK_CLI_CHAT_PROXY_BASE_URL` says.
+    `GROK_CLOUD_AGENTS=0`, `GROK_CURSOR_RELAY_LOGIN=0`, `GROK_SIGN_IN_CHOOSER=0` and `GROK_DISABLE_EXPERIMENTS=1` keep
+    its Cursor-only and remote paths off, and `YAWBLE_GROK_AUTH_JSON=1` makes yawble-grok-auth print
+    `{"access_token":"<run token>","expires_in":3600,"issuer":"https://auth.x.ai"}` on every call. A `grok -p` run
+    exits and leaves no daemon behind. `GrokDetector.KindOf` tells the two CLIs apart from `grok --version` (a trailing
+    `[unified]` or `[stable]`, else the first version after `grok `, major 2 and up being 2.x); the agent that cannot run
+    the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start.
   - **Codex's terminal UI** reads the same `config.toml` as `codex exec`: `chatgpt_base_url` and a model provider with
     `requires_openai_auth = true` and `supports_websockets = false`, both on the gateway's plain-HTTP
     `codex.yawble.internal`. Codex's configuration reference documents both keys with no scheme requirement, and its

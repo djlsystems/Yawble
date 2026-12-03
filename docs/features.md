@@ -205,9 +205,29 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 
 ## Agent CLIs
 
-- Yawble is agent-agnostic. Supported: **Claude Code**, **Grok (xAI)**, **Codex (OpenAI)**, **GitHub Copilot**,
-  **Antigravity (Google)**. Each member's CLI and model are its own, so one team can mix them, and an agent can be
-  changed later (Member settings, or the Concierge when asked).
+- Yawble is agent-agnostic. Supported: **Claude Code**, **Grok (xAI)**, **Grok (unified)**, **Codex (OpenAI)**,
+  **GitHub Copilot**, **Antigravity (Google)**. Each member's CLI and model are its own, so one team can mix them, and
+  an agent can be changed later (Member settings, or the Concierge when asked).
+- **The two Grok agents.** xAI's `grok` command is one of two CLIs, and each has its own agent:
+  - **Grok** runs the Grok CLI 1.0.x (`grok 1.0.100 (…) [stable]`). **Grok (unified)** runs the unified Grok CLI 2.x
+    (`grok 2.0.9 (…, public 1.0.100) [unified]`), which xAI installs as `agent-host` and also as `~/.grok/bin/grok`.
+  - The app tells them apart from `grok --version`, and each Grok card in Settings > Agents says which CLI is
+    installed. A member whose Grok agent does not match the installed CLI does not start: its run fails at once and
+    says which agent to choose.
+  - Both use your xAI/Grok session in `~/.grok/auth.json`, held by Yawble: you sign in with `grok login` in your own
+    terminal, the gateway adds the session to each model request, and the app has your own grok renew it before it
+    expires. The runs never see it.
+  - A Cursor sign-in is not used. On a Cursor sign-in grok 2.x sends its model turns to Cursor whatever Yawble points
+    it at, so a Grok (unified) run is never a Cursor login: it gets the same sign-in command and gateway addresses as a
+    Grok run, and each Grok model's own address is the gateway too. The Cursor session in `auth.json` on this computer
+    expires on 1 February 2027; how it renews has not been seen yet.
+  - Grok (unified) runs have cloud agents, the Cursor relay sign-in, the sign-in chooser and experiments turned off, and
+    are offered Grok models only: `grok-4.7` (the default), `grok-4.6` and `grok-4.5`. A custom Grok (unified) agent
+    cannot add flags that change permissions, folders, sessions, the prompt or the model (`--yolo`,
+    `--permission-mode`, `--allow`, `--deny`, `--sandbox`, `--tools`, `--disallowed-tools`, `--leader`, `--no-leader`,
+    `--add-dir`, `--cwd`, `-w`/`--worktree`, `--fork-session`, `--prompt-json`, `--prompt-file` and the ones the Grok
+    agent locks), nor name grok's own commands (`cloud`, `worker`, `agent`, `login`, `logout`, `update`, `team`,
+    `automations`, `persist`, `env`); each refusal says why. A run exits when it is done and leaves no grok process behind.
 - Yawble does not ship or update them. It detects your own install (PATH, then the vendor's install locations) at
   every launch and runs it by absolute path.
 - Each run gets the install folders read-only. The CLI's config and credential folders are blocked. Self-update is
@@ -218,12 +238,12 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 - A member's **Credential** setting picks the sign-in its runs use:
   - Claude Code: the app's switch, a Claude subscription, or an Anthropic API key.
   - Grok: the app's switch, your Grok login, or an xAI API key.
-  - The other CLIs: their own sign-in on this computer.
+  - The other CLIs (Grok (unified) among them): their own sign-in on this computer.
 - Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. One case puts
   your sign-in inside a member's own folder, where its agent can read it: every Antigravity run.
 - Each agent's card in Settings > Agents says where its sign-in is during its runs, and its Command line dialog says it
   for each run kind:
-  - **sign-in held by Yawble**: Claude Code, Grok, GitHub Copilot, and Codex (headless runs and terminal sessions). The
+  - **sign-in held by Yawble**: Claude Code, both Grok agents, GitHub Copilot, and Codex (headless runs and terminal sessions). The
     run has only its run token; the gateway adds your sign-in to each model request.
   - **sign-in copied into the run**: Antigravity (Windows). Signed in with a Google account, it talks to Google over TLS,
     which the gateway cannot hold. At each launch the app reads its sign-in from Windows Credential Manager, refuses the

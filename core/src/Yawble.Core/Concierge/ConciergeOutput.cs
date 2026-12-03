@@ -63,7 +63,7 @@ public sealed partial class ConciergeOutput(AgentCli cli)
             {
                 if (_final is not null) return _final;
                 if (cli == AgentCli.Claude) return string.Join("\n\n", _texts);
-                if (cli == AgentCli.Grok) return "";
+                if (cli.IsGrok()) return "";
                 if (cli == AgentCli.Antigravity) return string.Join("\n\n", _agySteps.Values.Select(s => s.ToString().Trim()).Where(s => s.Length > 0));
                 return Clean(_plain.ToString() + _line);
             }
@@ -106,6 +106,7 @@ public sealed partial class ConciergeOutput(AgentCli cli)
                 ClaudeLine(line);
                 break;
             case AgentCli.Grok:
+            case AgentCli.GrokUnified:
                 GrokLine(line);
                 break;
             case AgentCli.Antigravity:
@@ -197,15 +198,24 @@ public sealed partial class ConciergeOutput(AgentCli cli)
 
     private void GrokLine(string line)
     {
+        string json;
         if (_object is null)
         {
-            if (line == "{") _object = new StringBuilder("{\n");
-            return;
+            // Grok 2.x may print the summary object on one line.
+            if (cli == AgentCli.GrokUnified && line.Length > 1 && line[0] == '{' && line[^1] == '}') json = line;
+            else
+            {
+                if (line == "{") _object = new StringBuilder("{\n");
+                return;
+            }
         }
-        _object.Append(line).Append('\n');
-        if (line != "}") return;
-        var json = _object.ToString();
-        _object = null;
+        else
+        {
+            _object.Append(line).Append('\n');
+            if (line != "}") return;
+            json = _object.ToString();
+            _object = null;
+        }
         try
         {
             using var doc = JsonDocument.Parse(json);

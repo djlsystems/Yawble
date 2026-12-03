@@ -510,7 +510,7 @@ public class CliDetectionTests
         var registry = new CliDetectorRegistry(CliDetectorRegistry.Default, f.Host);
 
         var first = await registry.DetectAllAsync(Ct);
-        Assert.Equal(["claude", "grok", "codex", "copilot", "antigravity"], first.Select(d => d.CliId));
+        Assert.Equal(["claude", "grok", "grok-unified", "codex", "copilot", "antigravity"], first.Select(d => d.CliId));
         Assert.All(first, d => Assert.False(d.Found));
 
         f.File("/usr/bin/claude", FakeHost.Elf); // installed while the app is open

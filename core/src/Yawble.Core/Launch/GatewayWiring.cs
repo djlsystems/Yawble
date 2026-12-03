@@ -184,6 +184,8 @@ public sealed class ServiceCredentialModes(CredentialService credentials, GrokHo
             if (value is null) return null;
             return mode == ClaudeMode.Subscription ? CredentialMode.ClaudeSubscription : CredentialMode.ClaudeApiKey;
         }
+        // Grok 2.x runs only with the person's own xAI/Grok sign-in held by the gateway.
+        if (cli == AgentCli.GrokUnified) return File.Exists(grokHome.AuthFile) ? CredentialMode.GrokUnifiedGatewaySignIn : null;
         if (credentials.GrokMode == GrokMode.ApiKey)
             return credentials.Get(CredentialSlot.XaiApiKey) is null ? null : CredentialMode.GrokApiKey;
         // Login mode: a Grok login in the host Grok home (expired is fine: the gateway asks the keeper to refresh it).
