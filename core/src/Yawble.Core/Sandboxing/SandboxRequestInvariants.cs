@@ -210,6 +210,12 @@ public static class SandboxRequestInvariants
             if (string.Equals(k, AgentPresets.PowerShellModulePathVariable, StringComparison.OrdinalIgnoreCase)
                 && (os != TargetOs.Windows || k != AgentPresets.PowerShellModulePathVariable || v != AgentPresets.WindowsPowerShellModulePath))
                 Fail($"env {k} must be exactly the system module folders on Windows");
+        // A Windows Claude run (the compiler's own condition: a Claude credential mode on Windows) must carry it: unset,
+        // Windows PowerShell builds its default with the relative "WindowsPowerShell\Modules" first.
+        if (os == TargetOs.Windows
+            && run.Credential is CredentialMode.ClaudeSubscription or CredentialMode.ClaudeApiKey or CredentialMode.ClaudeHostSignIn or CredentialMode.ClaudeGatewaySignIn
+            && !env.ContainsKey(AgentPresets.PowerShellModulePathVariable))
+            Fail($"env {AgentPresets.PowerShellModulePathVariable} is required on a Windows Claude run (exactly the system module folders)");
         foreach (var proxy in ProxyVariables)
             if (env.Keys.Any(k => string.Equals(k, proxy, StringComparison.OrdinalIgnoreCase))) Fail($"env {proxy} is never set (the sandbox injects the proxy)");
         if (env.GetValueOrDefault("YAWBLE_RUN_TOKEN") != run.RunToken) Fail("env YAWBLE_RUN_TOKEN must be the run token");
