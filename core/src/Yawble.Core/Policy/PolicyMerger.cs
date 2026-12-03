@@ -48,7 +48,7 @@ public static class PolicyMerger
         var loosened = new List<string>();
         var notes = new List<string>();
 
-        violations.AddRange(CheckGlobal(global));
+        violations.AddRange(CheckGlobal(global, machineMemoryMb));
 
         // ---- network.allowHosts: intersection with global; loosen may add; vendor hosts never.
         // "*.domain" needs no check of its own here: every host path (global, override, loosen, team) goes through
@@ -81,7 +81,7 @@ public static class PolicyMerger
         hosts = hosts.Where(h => FloorRules.HostProblem(h) is null).Distinct(StringComparer.Ordinal).ToList();
 
         // ---- compute: min(global, override); loosen may raise up to the ceiling.
-        var memCeiling = machineMemoryMb is { } mm ? (int)Math.Min(int.MaxValue, mm * FloorRules.MemoryCeilingPercentOfMachine / 100) : (int?)null;
+        var memCeiling = machineMemoryMb is { } mm ? (int)Math.Min(int.MaxValue, MemoryCeilingMb(mm)) : (int?)null;
         var oc = overridePatch.Compute ?? new ComputePatch();
         var lc = loosen.Compute ?? new ComputePatch();
         int idle = Tighten("idleTimeoutSec", global.Compute.IdleTimeoutSec, oc.IdleTimeoutSec, widening, violations, FloorRules.TimeoutCeilingSec);
@@ -219,8 +219,14 @@ public static class PolicyMerger
         return new MergeResult(effective, violations.Distinct().ToList(), widening);
     }
 
-    /// <summary>Validation of the global document on its own (not layout-dependent).</summary>
-    public static IReadOnlyList<string> CheckGlobal(GlobalPolicy g)
+    /// <summary>The memory ceiling on a machine of <paramref name="machineMemoryMb"/> MB, in long (no int overflow).</summary>
+    public static long MemoryCeilingMb(long machineMemoryMb) => machineMemoryMb * FloorRules.MemoryCeilingPercentOfMachine / 100;
+
+    /// <summary>
+    /// Validation of the global document on its own (not layout-dependent). With the machine's memory known, a global
+    /// memoryMb above the ceiling (75% of it) is refused; unknown (null), only its sign is checked.
+    /// </summary>
+    public static IReadOnlyList<string> CheckGlobal(GlobalPolicy g, long? machineMemoryMb = null)
     {
         var errors = new List<string>();
         foreach (var h in g.Network.AllowHosts)
@@ -230,6 +236,8 @@ public static class PolicyMerger
         if (g.Compute.WallTimeoutSec is < 60 or > FloorRules.TimeoutCeilingSec)
             errors.Add($"global compute.wallTimeoutSec must be 60..{FloorRules.TimeoutCeilingSec}");
         if (g.Compute.MemoryMb is <= 0) errors.Add("global compute.memoryMb must be positive");
+        else if (g.Compute.MemoryMb is { } gm && machineMemoryMb is { } mm && gm > MemoryCeilingMb(mm))
+            errors.Add($"global compute.memoryMb: {gm} is above the hard ceiling {MemoryCeilingMb(mm)} ({FloorRules.MemoryCeilingPercentOfMachine}% of the machine's {mm} MB)");
         if (g.Compute.CpuPercent is <= 0 or > FloorRules.CpuPercentCeiling) errors.Add("global compute.cpuPercent must be 1..100");
         if (g.Compute.MaxProcesses is <= 0 or > FloorRules.MaxProcessesCeiling) errors.Add($"global compute.maxProcesses must be 1..{FloorRules.MaxProcessesCeiling}");
         if (g.Compute.DiskMb is <= 0 or > FloorRules.DiskMbCeiling) errors.Add($"global compute.diskMb must be 1..{FloorRules.DiskMbCeiling}");
