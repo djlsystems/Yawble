@@ -38,7 +38,7 @@ public static class PolicyMerger
     public static MergeResult Merge(
         GlobalPolicy global, PolicyPatch? overridePatch, PolicyPatch? loosen, RunLayout layout,
         Func<string, string>? canonicalize = null, long? machineMemoryMb = null, IReadOnlyList<string>? teamHosts = null,
-        IReadOnlyList<TeamFolderGrant>? teamFolders = null)
+        IReadOnlyList<TeamFolderGrant>? teamFolders = null, Func<string, PathEntry>? deniedLstat = null)
     {
         overridePatch ??= PolicyPatch.Empty;
         loosen ??= PolicyPatch.Empty;
@@ -187,9 +187,10 @@ public static class PolicyMerger
 
         // A denial that a link (resolved by the canonicaliser, valid or dangling) turns into /, the home, the app root or a
         // grant refuses the run: denying that place would shut the run out of it, dropping the denial would leave the
-        // linked path open. A denial given as that place itself (no link on the way) is not this rule's.
+        // linked path open. A denial given as that place itself (no link on the way) is not this rule's. With an lstat
+        // (Linux and macOS), a denial through a dangling link then ".." whose text reads as such a place refuses it too.
         violations.AddRange(LinkedDenialProblems(paths, layout, global, overridePatch, loosen, teamFolders,
-            ro.Concat(rw).Concat(implicitGrants).Concat(layout.SignInReadwrite.Select(p => Must(paths, p)))));
+            ro.Concat(rw).Concat(implicitGrants).Concat(layout.SignInReadwrite.Select(p => Must(paths, p))), deniedLstat));
 
         // Floor: no grant may touch an implicit denial or contain the app data root.
         foreach (var g in ro.Concat(rw))
@@ -306,9 +307,14 @@ public static class PolicyMerger
     /// without the canonicaliser, each ".." kept (<see cref="PolicyPaths.Expand"/>); a denial whose real form is its text
     /// collapsed met no link and is not this rule's. A denial given as the place itself (the same given form as the root,
     /// the home, the app root or a grant as written) is left to the usual rules (a denied grant is dropped).
+    /// With <paramref name="lstat"/>: a denial whose walk passes a DANGLING link and then a ".." as written
+    /// (<see cref="DeniedLinks.DanglingThenDotDot"/>) is a violation when its text (".." collapsed by text) is /, the home,
+    /// the app root or a parent of one, or a grant (real or as written, ".." collapsed by text) or a parent or child of
+    /// one (card 1037): the canonicaliser denies it where the link would lead, and the place it reads as stays open.
     /// </summary>
     private static IEnumerable<string> LinkedDenialProblems(PolicyPaths paths, RunLayout layout, GlobalPolicy global,
-        PolicyPatch overridePatch, PolicyPatch loosen, IReadOnlyList<TeamFolderGrant>? teamFolders, IEnumerable<string> grants)
+        PolicyPatch overridePatch, PolicyPatch loosen, IReadOnlyList<TeamFolderGrant>? teamFolders, IEnumerable<string> grants,
+        Func<string, PathEntry>? lstat)
     {
         // Windows is unchanged (as the deny-list walk, DeniedLinks).
         if (paths.Os == TargetOs.Windows) yield break;
@@ -324,16 +330,36 @@ public static class PolicyMerger
             (plain.Home, Must(paths, layout.Home), "the home"),
         };
         if (Given(layout.AppDataRoot) is { } app) places.Add((app, Must(paths, layout.AppDataRoot), "the app root"));
-        var grantsGiven = global.Filesystem.Readonly.Concat(global.Filesystem.Readwrite)
+        var grantsWritten = global.Filesystem.Readonly.Concat(global.Filesystem.Readwrite)
             .Concat(overridePatch.Filesystem?.Readonly ?? []).Concat(overridePatch.Filesystem?.Readwrite ?? [])
             .Concat(loosen.Filesystem?.Readonly ?? []).Concat(loosen.Filesystem?.Readwrite ?? [])
             .Concat((teamFolders ?? []).Select(f => f.Path))
             .Concat(layout.ImplicitReadwrite).Concat(layout.ImplicitReadonly).Concat(layout.SignInReadwrite)
-            .Select(Given).OfType<string>().ToList();
+            .ToList();
+        var grantsGiven = grantsWritten.Select(Given).OfType<string>().ToList();
         var realGrants = grants.Distinct(paths.Comparer).ToList();
+        // Card 1037: the grants a dangling-link denial's text is compared with - each real, and each as written with its
+        // ".." collapsed by text (a grant written through the same dangling link reads as its textual place too).
+        var textualGrants = realGrants.Concat(grantsWritten.Select(Lexical).OfType<string>()).Distinct(paths.Comparer).ToList();
         var denials = layout.ImplicitDenied.Concat(global.Filesystem.Denied).Concat(overridePatch.Filesystem?.Denied ?? []);
         foreach (var d in denials.Distinct(StringComparer.Ordinal))
         {
+            if (lstat is not null && Given(d) is { } written && DeniedLinks.DanglingThenDotDot(written, lstat) is { } dd)
+            {
+                var textual = dd.Textual;
+                var at = places.FirstOrDefault(p => paths.IsWithin(p.Given, textual) || paths.IsWithin(p.Real, textual));
+                string? place = at.What is not null ? at.Given : null;
+                var what = at.What;
+                if (place is null && textualGrants.FirstOrDefault(tg => paths.Overlaps(textual, tg)) is { } grantHit)
+                    (place, what) = (grantHit, "a grant");
+                if (place is not null)
+                {
+                    yield return $"filesystem: the denied '{written}' goes through a dangling link and then '..': it would lead to '{dd.WouldLead}', " +
+                        $"but by its text it is '{textual}', which is or holds or lies in '{place}' ({what}); the place meant cannot be told, so the run " +
+                        $"is not started; mend or remove the link, or write the denial without '..'";
+                    continue;
+                }
+            }
             // No link on the way (the canonicaliser left it as given): not this rule's.
             if (Given(d) is not { } given || Lexical(d) is not { } lexical || paths.Resolve(d) is not { } real || paths.Same(lexical, real)) continue;
             var hit = places.FirstOrDefault(p => paths.Same(real, p.Real));
