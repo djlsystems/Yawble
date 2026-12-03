@@ -29,6 +29,7 @@ import type { BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams } from
 import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams, CodeReadAnswer } from './coreTypes';
+import type { CompanionLevel } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
@@ -102,12 +103,13 @@ export const CORE_METHODS = {
   'code.open': m<CodeOpenParams, CodeOpenAnswer>(),
   'code.read': m<{ session: string; path: string }, CodeReadAnswer>(),
 
-  'companion.actionStatus': m<Loose, CompanionActionStatus>(),
-  'companion.decideAction': m<Loose, CompanionActionStatus>(),
-  'companion.decidePairing': m<Loose, any>(),
-  'companion.list': m<Loose, CompanionList>(),
-  'companion.revoke': m<Loose, any>(),
-  'companion.status': m<Loose, CompanionStatus>(),
+  'companion.actionStatus': m<{ id: string }, CompanionActionStatus>(),
+  'companion.decideAction': m<{ id: string; approve: boolean }, CompanionActionStatus>(),
+  // The pairing list as the window keeps it: without the Concierge's own actions (companion.list adds those).
+  'companion.decidePairing': m<{ id: string; approve: boolean; level?: CompanionLevel }, CompanionList>(),
+  'companion.list': m<None, CompanionList>(),
+  'companion.revoke': m<{ name: string }, { revoked: boolean }>(),
+  'companion.status': m<None, CompanionStatus>(),
 
   'concierge.defaults': m<Loose, ConciergeDefaults>(),
   'concierge.delete': m<Loose, any>(),
