@@ -52,7 +52,10 @@ try {
       if (!caught && version === 'current') assert.match(run.stdout, /UNCAUGHT_PAUSE/);
       if (!caught) {
         assert.match(run.stderr, /Error: probe failure/);
-        results[version] = run.stderr.split('\n').slice(0, 6).join('\n');
+        const lines = run.stderr.split(/\r?\n/);
+        const location = lines.findIndex((line) => line.startsWith('node:internal/'));
+        assert.ok(location >= 0, 'Node prints its internal error location');
+        results[version] = lines.slice(location, location + 6).join('\n');
       }
       console.log(JSON.stringify({node: process.version, version, caught, exit: run.status, stdout: run.stdout, stderr: run.stderr}));
     }
