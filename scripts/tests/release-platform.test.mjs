@@ -3,14 +3,14 @@
 // a temp folder. Nothing real runs: no gh, no git, no network, no build.
 // Run: node --test scripts/tests/release-platform.test.mjs
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  assetState, buildPath, checkSums, compareTags, maskSecrets, pickRelease, pinnedKeysFrom, releaseKeyFile, run, secretDir, secretValues, signatureValid, signSums, spawnCmd,
+  assetState, buildPath, checkSums, childOutput, compareTags, maskSecrets, pickRelease, pinnedKeysFrom, releaseKeyFile, run, secretDir, secretValues, signatureValid, signSums, spawnCmd,
   sumsSignatureProblem, sumsText,
 } from '../release-platform.mjs';
 
@@ -574,7 +574,7 @@ test('--check-setup says where each secret was found, never its value, in the ex
   const none = world({ platform: 'mac', ghFails: (args) => args[0] === 'auth' });
   try {
     assert.equal(await run(['--platform', 'mac', '--check-setup'], none.opts), 7);
-    const connection = 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, githubToken';
+    const connection = 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, signingKey, githubToken';
     assert.ok(none.lines.includes(`FAIL  GitHub token: missing: no GH_TOKEN and gh is not signed in. ${connection}`), none.lines.join('\n'));
     assert.ok(none.lines.some((l) => l.startsWith(`FAIL  notary key: missing: ${connection}`)));
     assert.ok(none.lines.some((l) => l.startsWith('FAIL  release key: missing: set LINUX_RELEASE_SIGNING_KEY')));
@@ -665,6 +665,164 @@ test('a child echoing a multi-line secret cannot leak a truncated line', async (
       assert.ok(!e.message.includes('AbCd0123456789'), 'a truncated secret line leaked in the error');
       return true;
     });
+  } finally { w.done(); }
+});
+
+// ---- child output is masked whole, then cut (card 1050) ----
+
+/** A random base64 run of `n` characters (no secret shares a window with another or with the fixed text). */
+const b64 = (n) => randomBytes(Math.ceil(n * 0.75) + 3).toString('base64').replace(/[+/=]/g, 'A').slice(0, n);
+/** A PEM of base64 lines of these lengths (the last one short, as real PEMs end), joined with `eol`. */
+const fakePem = (lengths, eol = '\n') => ['-----BEGIN PRIVATE KEY-----', ...lengths.map(b64), '-----END PRIVATE KEY-----', ''].join(eol);
+
+/** No run of 8 or more characters of any line of any secret is in `text`. */
+function assertNoSecretRun(text, secrets) {
+  for (const s of secrets) {
+    for (const line of s.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 8 && !l.startsWith('-----'))) {
+      for (let i = 0; i + 8 <= line.length; i++) {
+        assert.ok(!text.includes(line.slice(i, i + 8)), `leaked ${line.slice(i, i + 8)} (from a secret line at ${i}) in: ${text}`);
+      }
+    }
+  }
+}
+
+/** A Linux world whose gh fails `release list` printing `said` ({ stdout, stderr }); the run's error message. */
+async function ghFailMessage(env, said) {
+  const w = world({ env });
+  try {
+    const cmd = w.opts.cmd;
+    w.opts.cmd = (p, args, opts) => (p === 'gh' && args[1] === 'list' ? { status: 1, stdout: '', ...said } : cmd(p, args, opts));
+    let message = null;
+    await assert.rejects(run(['--platform', 'linux'], w.opts), (e) => { message = e.message; return true; });
+    assertNoSecretRun(w.lines.join('\n'), Object.values(env));
+    assert.deepEqual(readdirSync(w.tmp), []);
+    return message;
+  } finally { w.done(); }
+}
+
+test('gh: a long secret across the 400-character cut, at the start, at the end, and on stderr is never cut before it is masked', async () => {
+  const token = b64(300);
+  const cases = [
+    ['across the cut', { stdout: `${'x'.repeat(200)}${token}${'y'.repeat(250)}` }, true],
+    ['at the very end', { stdout: `${'z'.repeat(1000)}${token}` }, true],
+    ['at the very start', { stdout: `${token}${'z'.repeat(1000)}` }, false],
+    ['on stderr, across the cut', { stdout: 'HTTP 401', stderr: `${'x'.repeat(200)}${token}${'y'.repeat(250)}` }, true],
+    ['on stdout and stderr', { stdout: `${token}\n${'a'.repeat(150)}`, stderr: `${'b'.repeat(100)}${token}${'c'.repeat(100)}` }, true],
+  ];
+  for (const [what, said, shows] of cases) {
+    const message = await ghFailMessage({ GH_TOKEN: token }, said);
+    assertNoSecretRun(message, [token]);
+    assert.match(message, /^gh release list failed \(exit 1\): /, what);
+    assert.equal(message.includes('***'), shows, `${what}: ${message}`);
+    assert.ok(message.length <= 'gh release list failed (exit 1): '.length + 400, what);
+  }
+});
+
+test('gh: a multi-line PEM echoed with LF or CRLF line ends, set with either, and two secrets in one output', async () => {
+  const lengths = [64, 64, 64, 64, 10]; // the last line short, as a real PEM's is
+  for (const [setEol, saidEol] of [['\n', '\n'], ['\n', '\r\n'], ['\r\n', '\n'], ['\r\n', '\r\n']]) {
+    const pem = fakePem(lengths, setEol);
+    const echoed = pem.split(/\r?\n/).join(saidEol);
+    const message = await ghFailMessage({ LINUX_RELEASE_SIGNING_KEY: pem }, { stdout: `${'x'.repeat(120)}${echoed}${'y'.repeat(100)}` });
+    assertNoSecretRun(message, [pem]);
+    assert.ok(message.includes('***'), JSON.stringify({ setEol, saidEol }));
+  }
+  const pem = fakePem(lengths);
+  const token = b64(90);
+  const message = await ghFailMessage({ LINUX_RELEASE_SIGNING_KEY: pem, GH_TOKEN: token }, {
+    stdout: `${'q'.repeat(30)}${pem.split('\n').join('\r\n')}token=${token}`,
+    stderr: `${token} and ${pem}`,
+  });
+  assertNoSecretRun(message, [pem, token]);
+});
+
+test('codesign: a secret on stdout or stderr across the 300-character cut is masked whole, in a release run and in --check-setup', async () => {
+  const token = b64(250);
+  const pem = fakePem([64, 64, 64, 12], '\r\n');
+  for (const said of [
+    { stdout: `${'x'.repeat(120)}${token}${'y'.repeat(200)}` },
+    { stdout: 'error:', stderr: `${'x'.repeat(120)}${token}${'y'.repeat(200)}` },
+    { stdout: `${token}${'z'.repeat(400)}` },
+    { stdout: `${'z'.repeat(400)}${token}` },
+    { stdout: `${'z'.repeat(100)}${pem.split('\r\n').join('\n')}`, stderr: `${token}${'w'.repeat(10)}` },
+  ]) {
+    for (const checkSetup of [false, true]) {
+      const w = macWorld();
+      try {
+        w.key('release-signing.pem');
+        w.opts.env = { ...w.opts.env, GH_TOKEN: token, LINUX_RELEASE_SIGNING_KEY: w.pem(), APPLE_NOTARY_KEY_ID: 'VARKEYID99', APPLE_NOTARY_ISSUER: 'var-issuer-0000-1111', APPLE_NOTARY_KEY: pem };
+        const cmd = w.opts.cmd;
+        w.opts.cmd = (p, args, opts) => (p === 'codesign' ? { status: 1, stdout: '', ...said } : cmd(p, args, opts));
+        let text;
+        if (checkSetup) {
+          assert.equal(await run(['--platform', 'mac', '--check-setup'], w.opts), 7);
+          text = w.lines.find((l) => l.startsWith('FAIL  codesign uses the Developer ID key without a prompt: codesign cannot sign'));
+          assert.ok(text, w.lines.join('\n'));
+        } else {
+          await assert.rejects(run(['--platform', 'mac'], w.opts), (e) => { text = e.message; return /^codesign cannot sign/.test(e.message); });
+        }
+        assertNoSecretRun(text, [token, pem]);
+        assertNoSecretRun(w.lines.join('\n'), [token, pem]);
+        assert.deepEqual(readdirSync(w.tmp), []);
+      } finally { w.done(); }
+    }
+  }
+});
+
+test('childOutput masks the whole text, then keeps its last characters', () => {
+  const secret = b64(40);
+  const values = secretValues({ GH_TOKEN: secret });
+  assert.equal(childOutput({ stdout: `${'a'.repeat(30)}${secret}bc`, stderr: '' }, values, 10), 'aaaaa***bc');
+  assert.equal(childOutput({ stdout: ' out ', stderr: `${secret} ` }, values, 100), 'out \n***');
+  assert.equal(childOutput({}, values, 10), '');
+});
+
+test('spawnCmd with capture: true gives stderr apart (never straight to the terminal); capture all joins them', () => {
+  const script = "process.stdout.write('OUT'); process.stderr.write('ERR')";
+  assert.deepEqual(spawnCmd(process.execPath, ['-e', script], { capture: true }), { status: 0, stdout: 'OUT', stderr: 'ERR' });
+  assert.deepEqual(spawnCmd(process.execPath, ['-e', script], { capture: 'all' }), { status: 0, stdout: 'OUTERR' });
+});
+
+test('Robert reverify: independent boundary, CR PEM and successful stderr bypasses', async () => {
+  const token = 'RobertFakeToken_9zQ7mK2pV6aN4sX8'.repeat(11);
+  const pem = '-----BEGIN PRIVATE KEY-----\rAa91Bb82Cc73Dd64\rEe55Ff46Gg37Hh28\rJk19Lm20\r-----END PRIVATE KEY-----';
+  for (const channel of ['stdout', 'stderr', 'both']) {
+    for (const text of [token + '.'.repeat(700), '.'.repeat(700) + token, '.'.repeat(90) + token + '.'.repeat(250)]) {
+      const said = { stdout: channel === 'stderr' ? '' : text, stderr: channel === 'stdout' ? '' : text };
+      assertNoSecretRun(await ghFailMessage({ GH_TOKEN: token }, said), [token]);
+    }
+  }
+  for (const eol of ['\n', '\r\n']) {
+    const echoed = pem.split('\r').join(eol);
+    const message = await ghFailMessage({ APPLE_NOTARY_KEY: pem, GH_TOKEN: token }, { stdout: echoed, stderr: token + echoed });
+    assertNoSecretRun(message, [pem.split('\r').join('\n'), token]);
+  }
+  const w = world({ env: { GH_TOKEN: token } });
+  try {
+    const cmd = w.opts.cmd;
+    w.opts.cmd = (p, args, opts) => {
+      const r = cmd(p, args, opts);
+      return p === 'gh' ? { ...r, stderr: `warning ${token}` } : r;
+    };
+    assert.equal(await run(['--platform', 'linux', '--dry-run'], w.opts), 0);
+    assertNoSecretRun(w.lines.join('\n'), [token]);
+    assert.deepEqual(readdirSync(w.tmp), []);
+  } finally { w.done(); }
+});
+
+test('Robert reverify: gh upload must capture output so a child cannot print the token directly', async () => {
+  const w = world({ env: { GH_TOKEN: 'RobertFakeUploadToken_1a2b3c4d' } });
+  try {
+    w.key('release-signing.pem');
+    const cmd = w.opts.cmd;
+    let uploadCapture;
+    w.opts.cmd = (p, args, opts) => {
+      if (p === 'gh' && args[1] === 'upload') uploadCapture = opts.capture;
+      return cmd(p, args, opts);
+    };
+    assert.equal(await run(['--platform', 'linux'], w.opts), 0);
+    assert.deepEqual(readdirSync(w.tmp), []);
+    assert.equal(uploadCapture, true, 'capture:false inherits stdout/stderr and bypasses masking');
   } finally { w.done(); }
 });
 

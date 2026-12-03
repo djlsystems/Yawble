@@ -167,7 +167,7 @@ export const SecretVars = {
 
 /** What a person does to give this computer its secrets: the Connection the host task binds the variables to. */
 export const SetupConnection = {
-  mac: 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, githubToken',
+  mac: 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, signingKey, githubToken',
   linux: 'Add the Connection Release keys (Linux) with fields signingKey, githubToken',
 };
 
@@ -207,14 +207,17 @@ export function releaseKeySecret(env, config, platform) {
   return { source: file, pem: readFileSync(file, 'utf8') };
 }
 
-/** Every secret value in the environment, and each long line of a multi-line one (a PEM), for masking. */
+/**
+ * Every secret value in the environment, and each line of 8 or more characters of a multi-line one (a PEM, with LF
+ * or CRLF line ends: a child that prints it with other line ends still has each line masked), for masking.
+ */
 export function secretValues(env) {
   const out = new Set();
   for (const name of Object.values(SecretVars)) {
     const v = varOf(env, name);
     if (!v) continue;
     out.add(v.trim());
-    for (const line of v.split(/\r?\n/)) if (line.trim().length >= 16 && !line.startsWith('-----')) out.add(line.trim());
+    for (const line of v.split(/\r?\n|\r/)) if (line.trim().length >= 8 && !line.trim().startsWith('-----')) out.add(line.trim());
   }
   return [...out].filter((v) => v.length >= 4).sort((a, b) => b.length - a.length);
 }
@@ -224,6 +227,16 @@ export function maskSecrets(text, values) {
   let s = String(text);
   for (const v of values) s = s.split(v).join('***');
   return s;
+}
+
+/**
+ * What a child printed (stdout, then stderr), for a message: masked WHOLE first, then trimmed and cut to its last
+ * `max` characters. Every place that puts child output into a message goes through this, so a cut never splits a
+ * secret before it is masked (a split one would no longer match and its fragment would be printed).
+ */
+export function childOutput(r, values, max) {
+  const s = maskSecrets(`${r?.stdout ?? ''}${r?.stderr ? `\n${r.stderr}` : ''}`, values).trim();
+  return s.length > max ? s.slice(-max) : s;
 }
 
 /** The environment without the secret variables: what every program but the one that needs a secret gets. */
@@ -314,12 +327,13 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
   const say = (line) => log(mask(line));
   const gh = (args, opts = {}) => {
     const r = cmd('gh', args, { env: ghEnv, capture: true, ...opts });
-    if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-400)}`);
+    if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed (exit ${r.status}): ${childOutput(r, masked, 400)}`);
+    if (r.stderr?.trim()) say(r.stderr.trimEnd()); // gh's warnings: still shown, masked
     return r.stdout ?? '';
   };
   const secrets = secretDir({ tmp, proc });
   try {
-    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, pinned, secrets };
+    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, pinned, secrets, masked };
     return o.checkSetup ? await checkSetup(ctx) : await release(ctx);
   } catch (e) {
     if (e instanceof Error) e.message = mask(e.message);
@@ -330,7 +344,7 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
 }
 
 /** A release run (not --check-setup): see the top of this file. */
-async function release({ o, p, cmd, home, config, env, childEnv, platform, exists, log, gh, secrets }) {
+async function release({ o, p, cmd, home, config, env, childEnv, platform, exists, log, gh, secrets, masked }) {
   // 1-2. Which release, and what it already has.
   let target;
   if (o.tag) target = { tag: o.tag, version: o.tag.slice(1) };
@@ -355,7 +369,7 @@ async function release({ o, p, cmd, home, config, env, childEnv, platform, exist
   const releaseKey = releaseKeyFrom.pem;
 
   // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
-  if (o.platform === 'mac') await checkCodesign(cmd, childEnv);
+  if (o.platform === 'mac') await checkCodesign(cmd, childEnv, masked);
 
   // One run at a time per platform.
   mkdirSync(config, { recursive: true });
@@ -477,14 +491,14 @@ export function sumsSignatureProblem(dir, sumsName, pinnedKeys) {
 }
 
 /** Signs a scratch file with the Developer ID identity within a minute; a keychain prompt or no identity throws. */
-async function checkCodesign(cmd, env) {
+async function checkCodesign(cmd, env, masked) {
   const scratch = path.join(os.tmpdir(), `yawble-sign-check-${process.pid}`);
   writeFileSync(scratch, '#!/bin/sh\nexit 0\n');
   try {
     const r = await cmd('codesign', ['--force', '--sign', 'Developer ID Application', '--timestamp=none', scratch], { env, capture: true, timeoutMs: 60_000 });
     if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac: run this once and answer Always Allow on the keychain prompt for codesign');
     if (r.status !== 0) {
-      throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-300)}. At the Mac: import the Developer ID Application certificate and its key into the login keychain`);
+      throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${childOutput(r, masked, 300)}. At the Mac: import the Developer ID Application certificate and its key into the login keychain`);
     }
   } finally { rmSync(scratch, { force: true }); }
 }
@@ -495,7 +509,7 @@ async function checkCodesign(cmd, env) {
  * the message saying what a person does about it. Each secret says where it was found ("Connection variable <NAME>" or
  * the file's path), never its value.
  */
-async function checkSetup({ o, cmd, config, env, childEnv, platform, log, gh, pinned, secrets }) {
+async function checkSetup({ o, cmd, config, env, childEnv, platform, log, gh, pinned, secrets, masked }) {
   const problems = [];
   const check = async (what, fn) => {
     try { const said = await fn(); log(`ok    ${what}${said ? `: ${said}` : ''}`); }
@@ -535,11 +549,12 @@ async function checkSetup({ o, cmd, config, env, childEnv, platform, log, gh, pi
       const signIn = n.key ? ['--key', n.key, '--key-id', n.keyId, '--issuer', n.issuer] : ['--keychain-profile', n.profile];
       const r = await cmd('xcrun', ['notarytool', 'history', ...signIn, '--output-format', 'json'], { env: childEnv, capture: true, timeoutMs: 120_000 });
       if (r.status !== 0) {
-        throw new Error(`notarytool history failed (exit ${r.status}${r.timedOut ? ', timed out' : ''}): check that the key, its key ID and issuer are the App Store Connect API key's (${connection})`);
+        const said = childOutput(r, masked, 300);
+        throw new Error(`notarytool history failed (exit ${r.status}${r.timedOut ? ', timed out' : ''})${said ? ` (${said})` : ''}: check that the key, its key ID and issuer are the App Store Connect API key's (${connection})`);
       }
       return 'yes';
     });
-    await check('codesign uses the Developer ID key without a prompt', async () => { await checkCodesign(cmd, childEnv); return 'yes'; });
+    await check('codesign uses the Developer ID key without a prompt', async () => { await checkCodesign(cmd, childEnv, masked); return 'yes'; });
   }
   let releaseKey = null;
   await check('release key', () => { releaseKey = releaseKeySecret(env, config, o.platform); return releaseKey.source; });
@@ -629,15 +644,16 @@ function result(log, code, text) {
  * Runs a program. Without a time limit: synchronously, and its result. With one (`timeoutMs`): a promise. The program
  * then starts in a process group of its own (POSIX), and at the limit the WHOLE group is killed, so nothing it started
  * survives it: xvfb-run's Xvfb, an app's helpers and its core. Before the promise settles the group is gone, so the
- * caller may delete what they were using.
+ * caller may delete what they were using. `capture: true` returns stdout and stderr apart (stderr is never printed
+ * straight to the terminal, so the caller masks it); `capture: 'all'` returns both in stdout.
  */
 export function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
-  const stdio = capture === 'all' ? ['ignore', 'pipe', 'pipe'] : capture ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'];
+  const stdio = capture ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit'];
+  const done = (status, out, err, extra = {}) => (capture === 'all' ? { status, stdout: `${out}${err}`, ...extra } : { status, stdout: out, stderr: err, ...extra });
   if (!timeoutMs) {
     const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', stdio });
     if (r.error) return { status: 127, stdout: String(r.error.message) };
-    const stdout = capture === 'all' ? `${r.stdout ?? ''}${r.stderr ?? ''}` : r.stdout ?? '';
-    return { status: r.status ?? 1, stdout };
+    return done(r.status ?? 1, r.stdout ?? '', r.stderr ?? '');
   }
   return new Promise((resolve) => {
     const posix = process.platform !== 'win32';
@@ -645,8 +661,9 @@ export function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
     try { child = spawn(program, args, { cwd, env, stdio, detached: posix }); }
     catch (e) { resolve({ status: 127, stdout: String(e.message) }); return; }
     let out = '';
+    let err = '';
     child.stdout?.setEncoding('utf8').on('data', (d) => { out += d; });
-    child.stderr?.setEncoding('utf8').on('data', (d) => { out += d; });
+    child.stderr?.setEncoding('utf8').on('data', (d) => { if (capture === 'all') out += d; else err += d; });
     let timedOut = false;
     const killGroup = () => {
       try { if (posix) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* already gone */ }
@@ -657,7 +674,7 @@ export function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
       clearTimeout(timer);
       // The group leader can end before what it started (a launcher that hands off): whatever is left goes too.
       killGroup();
-      resolve({ status: timedOut ? 124 : code ?? 1, stdout: out, timedOut });
+      resolve(done(timedOut ? 124 : code ?? 1, out, err, { timedOut }));
     });
   });
 }
