@@ -1418,7 +1418,11 @@ export interface BoardCard {
   createdAt: string; updatedAt: string; trailCount: number;
   /** When the person cleared this Done card from the board view (0037); null or absent when it shows. */
   clearedAt?: string | null;
-  memberState?: { state: AgentCard['state']; attention: AgentCard['attention']; lastRunFailureClass?: AgentCard['lastRunFailureClass'] };
+  /** When and how the card's work ended (done, completed, closed, stopped, expired); null while open. Older cores: absent. */
+  endedAt?: string | null; endedHow?: TimeEndedHow | null;
+  /** The hosts the Manager named on the card, asked in one Needs you entry when a member is told it; none: []. Older cores: absent. */
+  hosts?: string[];
+  memberState?: { state: AgentCard['state']; attention: AgentCard['attention']; decisionId?: number | null; lastRunFailureClass?: AgentCard['lastRunFailureClass'] };
   /** The heavy-work lease of the card's member, on the card it is working on only: held, or waited for (queue position). */
   lease?: { state: 'holding' | 'waiting'; what: string | null; position: number | null };
   /** Its overall time and breakdown, computed by the core (older cores: absent). */

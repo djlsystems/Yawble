@@ -26,6 +26,7 @@ import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } fro
 import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
 import type { TeamTilesAnswer } from './coreTypes';
 import type { BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams } from './coreTypes';
+import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
@@ -77,13 +78,13 @@ export const CORE_METHODS = {
   'backlog.position': m<{ id: number; after?: number | null; before?: number | null }, BacklogItem[]>(),
   'backlog.restore': m<{ id: number }, BacklogItem>(),
 
-  'board.card': m<Loose, BoardCardDetail>(),
-  'board.clearDone': m<Loose, { cleared: number }>(),
-  'board.comment': m<Loose, BoardCardDetail>(),
-  'board.edit': m<Loose, BoardCardDetail>(),
-  'board.list': m<Loose, BoardList>(),
-  'board.move': m<Loose, BoardCardDetail>(),
-  'board.restore': m<Loose, { restored: boolean }>(),
+  'board.card': m<{ id: number }, BoardCardDetail>(),
+  'board.clearDone': m<{ ids: number[] }, { cleared: number }>(),
+  'board.comment': m<{ id: number; text: string }, BoardCardDetail>(),
+  'board.edit': m<{ id: number; title?: string; status?: CardStatus; note?: string }, BoardCardDetail>(),
+  'board.list': m<{ team?: string; cleared?: boolean; includeCleared?: boolean }, BoardList>(),
+  'board.move': m<{ id: number; lane: LaneId; note?: string }, BoardCardDetail>(),
+  'board.restore': m<{ id: number }, { restored: boolean }>(),
 
   'bus.answer': m<BusAnswerParams, BusAnswerResult>(),
   'bus.closeDeliverable': m<{ teamId: number; deliverable: number; reason?: string | null }, BusMessage>(),

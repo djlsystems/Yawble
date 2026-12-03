@@ -46,7 +46,7 @@ describe('remote calls and the connection', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(FakeSocket.all).toHaveLength(2);
     // Still opening: the screen is told "closed", so this one is not kept either.
-    const whileOpening = await api.call('board.move', { id: 1 }).catch((e: Error) => e);
+    const whileOpening = await api.call('board.move', { id: 1, lane: 'done' }).catch((e: Error) => e);
     expect((whileOpening as Error).message).toBe(CLOSED);
     last().open();
     expect(allSent()).toEqual([]);
