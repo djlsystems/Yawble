@@ -1200,7 +1200,9 @@ export interface DeletePreview {
 }
 
 export interface MemberRow {
-  id: number; teamId: number; team: string; name: string; role: 'manager' | 'member'; cli: 'claude' | 'grok' | 'codex' | 'copilot' | 'antigravity';
+  id: number; teamId: number; team: string; name: string; role: 'manager' | 'member';
+  /** The member's agent: a built-in CLI, or the name of a custom agent (Settings > Agents). */
+  cli: 'claude' | 'grok' | 'codex' | 'copilot' | 'antigravity' | (string & {});
   instructions: string; model: string; credential: string;
   /** The role from the team's hire list the member was hired as (Developer, Tester...); null or absent when none. */
   hireRole?: string | null;

@@ -294,9 +294,9 @@ export const CORE_METHODS = {
   'logs.values': m<LogsValuesParams, string[]>(),
   'logs.who': m<None, LogWho>(),
 
-  'members.add': m<{ teamId: number; name: string; cli: string }, any>(),
+  'members.add': m<{ teamId: number; name: string; cli: string }, MemberRow>(),
   'members.get': m<{ memberId: number }, MemberRow>(),
-  'members.remove': m<{ memberId: number }, any>(),
+  'members.remove': m<{ memberId: number }, { removed: number }>(),
   'members.update': m<{ memberId: number; cli: string; instructions?: string; model?: string; credential?: string }, MemberRow>(),
 
   'monitor.codeEvents': m<Loose, unknown>(),
