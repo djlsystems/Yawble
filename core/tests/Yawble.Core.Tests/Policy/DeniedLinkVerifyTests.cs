@@ -19,6 +19,61 @@ namespace Yawble.Core.Tests.Policy;
 /// </summary>
 public sealed class DeniedLinkVerifyTests
 {
+    [Theory]
+    [InlineData("../src/proj")]
+    [InlineData("..//src/./proj/")]
+    [InlineData("../../alice/src/proj")]
+    [InlineData("../src")]
+    [InlineData("../src/proj/private")]
+    public void Card1038_ChainedDanglingLinkProtectsTeamGrantsAndAllowsSibling(string tail)
+    {
+        var disk = Linux().Link(Home + "/probe", "second").Link(Home + "/second", "missing/leaf");
+        var written = Home + "/probe/" + tail;
+        var paths = new PolicyPaths(TargetOs.Linux, Home);
+        foreach (var write in new[] { false, true })
+        {
+            var layout = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Claude);
+            var merged = PolicyMerger.Merge(Policy([written]), null, null, layout, disk.Canonical,
+                teamFolders: [new TeamFolderGrant(Grant, write)], deniedLstat: disk.Lstat);
+            Assert.Contains(merged.Violations, v => v.Contains("dangling link and then '..'"));
+            var e = Assert.Throws<DeniedPathRefusedException>(() => DeniedLinks.Apply([written], disk.Lstat,
+                paths, [(Grant, write ? "a read/write grant" : "a read-only grant")]));
+            Assert.Contains(written, e.Message);
+            Assert.Contains(disk.Canonical(written), e.Message);
+            Assert.Contains(Grant, e.Message);
+
+            var allowed = Home + "/probe/../src/sibling";
+            var control = PolicyMerger.Merge(Policy([allowed]), null, null, layout, disk.Canonical,
+                teamFolders: [new TeamFolderGrant(Grant, write)], deniedLstat: disk.Lstat);
+            Assert.Empty(control.Violations);
+            Assert.Contains(Grant, write ? control.Policy.Readwrite : control.Policy.Readonly);
+            var applied = DeniedLinks.Apply([allowed], disk.Lstat, paths, [(Grant, "grant")]);
+            Assert.Empty(applied.Denied);
+            var started = Production(Policy([allowed], write ? [Grant] : null, write ? null : [Grant]), disk);
+            Assert.False(started.Refused, started.Why);
+            Assert.Contains(disk.Canonical(allowed), started.Denied);
+            Assert.Contains(Grant, write ? started.Rw : started.Ro);
+        }
+    }
+
+    [Fact]
+    public void Card1038_DotDotOnlyInsideLinkTargetDoesNotActivateWrittenDotDotRule()
+    {
+        var disk = Linux().Link(Home + "/probe", "absent/../secret");
+        var written = Home + "/probe";
+        Assert.Null(DeniedLinks.DanglingThenDotDot(written, disk.Lstat));
+        var applied = DeniedLinks.Apply([written], disk.Lstat, new PolicyPaths(TargetOs.Linux, Home), [(Grant, "grant")]);
+        Assert.Empty(applied.Denied);
+        Assert.Contains("a missing folder followed by ..", Assert.Single(applied.Changes).Why);
+        var merged = PolicyMerger.Merge(Policy([written], [Grant]), null, null,
+            PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Claude), disk.Canonical, deniedLstat: disk.Lstat);
+        Assert.Empty(merged.Violations);
+        var started = Production(Policy([written], [Grant]), disk);
+        Assert.False(started.Refused, started.Why);
+        Assert.Contains(Home + "/secret", started.Denied);
+        Assert.Contains(Grant, started.Rw);
+    }
+
     private const string Home = "/home/alice";
     private const string App = Home + "/.local/share/yawble";
     private const string Ssh = Home + "/.ssh";
