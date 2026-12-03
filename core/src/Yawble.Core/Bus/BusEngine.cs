@@ -485,7 +485,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                 throw new BusRefusal("busy", "deliverable completion refused because work is still in flight under this deliverable: " + string.Join("; ", busy));
             }
             // Never over a tester's FAIL, unless the person said yes to closing over it.
-            var fails = TesterVerdicts.Outstanding(_store.Deliverable(correlation), run.Member.Team, TestersOf(run.Member.TeamId));
+            var fails = OutstandingFails(correlation, run.Member);
             var open = fails.Where(f => f.Yes is null).ToList();
             if (open.Count != 0) throw TesterVerdicts.Refusal(open);
             var closedOverFail = fails.Count == 0 ? null
@@ -507,6 +507,30 @@ public sealed partial class BusEngine : IAsyncDisposable
                 run.Member.Qualified, run.Causation));
         }, ct);
 
+    /// <summary>The deliverable's cards whose latest tester verdict is FAIL (TesterVerdicts.Outstanding).</summary>
+    private IReadOnlyList<OutstandingFail> OutstandingFails(long correlation, MemberRef member)
+    {
+        var thread = _store.Deliverable(correlation);
+        return TesterVerdicts.Outstanding(thread, member.Team, TestersOf(member.TeamId), DeliverableCards(correlation, thread));
+    }
+
+    /// <summary>The deliverable's card ids: the board's cards of this deliverable, plus every card told in its thread with <c>card</c>.</summary>
+    private IReadOnlySet<long> DeliverableCards(long correlation, IReadOnlyList<Message> thread)
+    {
+        var cards = (Board?.Store.CardsOfDeliverable(correlation) ?? []).Select(c => c.Id).ToHashSet();
+        foreach (var m in thread)
+        {
+            if (!m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)) continue;
+            try
+            {
+                if ((System.Text.Json.Nodes.JsonNode.Parse(m.Payload) as System.Text.Json.Nodes.JsonObject)?["card"] is System.Text.Json.Nodes.JsonValue c
+                    && c.TryGetValue<long>(out var card)) cards.Add(card);
+            }
+            catch (JsonException) { }
+        }
+        return cards;
+    }
+
     /// <summary>The team's testers by name, by the rule BoardProjector.TestersOf uses (Board.TesterRule.IsTester).</summary>
     private IReadOnlySet<string> TestersOf(long teamId) =>
         _store.MemberRows(teamId).Where(Yawble.Core.Board.TesterRule.IsTester).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -520,7 +544,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         {
             EnsureActive(run);
             var close = ask.Close!;
-            var fails = TesterVerdicts.Outstanding(_store.Deliverable(run.Correlation), run.Member.Team, TestersOf(run.Member.TeamId));
+            var fails = OutstandingFails(run.Correlation, run.Member);
             if (!fails.Any(f => f.Card == close.Card))
             {
                 throw new BusRefusal("no_fail",
