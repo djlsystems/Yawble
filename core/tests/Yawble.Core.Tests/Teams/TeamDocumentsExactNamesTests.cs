@@ -295,4 +295,70 @@ public class TeamDocumentsExactNamesTests
             Assert.Equal("other", Text(Path.Combine(root, "other")));
         }
     }
+
+    /// <summary>
+    /// A new name with white space at either end is refused on every OS, never trimmed onto its neighbour (card 1015):
+    /// Upload (replace or not), MakeFolder and Rename all answer bad_name, "notes", "notes " and "other" keep their bytes and
+    /// nothing new is made.
+    /// </summary>
+    [Theory]
+    [InlineData("notes ")]
+    [InlineData(" notes")]
+    [InlineData("notes\t")]
+    // The next three are a trailing no-break space (U+00A0), a leading and a trailing ideographic space (U+3000).
+    [InlineData("notes ")]
+    [InlineData("　notes")]
+    [InlineData("notes　")]
+    [InlineData("notes  ")]
+    [InlineData("notes. ")]
+    [InlineData("notes .")]
+    [InlineData(" ")]
+    [InlineData("\t")]
+    public void ANewNameWithWhiteSpaceAtEitherEnd_IsRefused_NeverTrimmedOntoItsNeighbour(string name)
+    {
+        // "notes ." ends in a dot (not a space): refused by the Windows trailing-dot rule; elsewhere it is its own name.
+        if (name.EndsWith('.') && !OperatingSystem.IsWindows()) Assert.Skip("a name ending in a dot is a Windows rule");
+        var (db, docs, root) = Make();
+        using (db)
+        {
+            File_(Path.Combine(root, "notes"), "plain");
+            File_(Path.Combine(root, "notes "), "odd");
+            File_(Path.Combine(root, "other"), "other");
+            var up = Convert.ToBase64String("up"u8.ToArray());
+
+            foreach (var call in new Action[]
+                     {
+                         () => docs.Upload("Alpha", null, name, up, replace: true),
+                         () => docs.Upload("Alpha", null, name, up, replace: false),
+                         () => docs.MakeFolder("Alpha", null, name),
+                         () => docs.Rename("Alpha", "other", name),
+                     })
+            {
+                Assert.Equal("bad_name", Assert.Throws<DocumentsException>(call).Code);
+            }
+
+            Assert.Equal("plain", Text(Path.Combine(root, "notes")));
+            Assert.Equal("odd", Text(Path.Combine(root, "notes ")));
+            Assert.Equal("other", Text(Path.Combine(root, "other")));
+            Assert.Equal(["notes", "notes ", "other"], Directory.GetFileSystemEntries(Raw(root)).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+        }
+    }
+
+    [Fact]
+    public void APlainNameUpload_StillWorks_AndReplacingNotes_WritesOnlyNotes_NeverItsSpacedNeighbour()
+    {
+        var (db, docs, root) = Make();
+        using (db)
+        {
+            Assert.Equal("notes", (string)docs.Upload("Alpha", null, "notes", Convert.ToBase64String("first"u8.ToArray()), replace: false)["path"]!);
+            Assert.Equal("first", Text(Path.Combine(root, "notes")));
+
+            File_(Path.Combine(root, "notes "), "odd");
+            Assert.Equal("notes", (string)docs.Upload("Alpha", null, "notes", Convert.ToBase64String("up"u8.ToArray()), replace: true)["path"]!);
+
+            Assert.Equal("up", Text(Path.Combine(root, "notes")));
+            Assert.Equal("odd", Text(Path.Combine(root, "notes ")));
+            Assert.Equal(["notes", "notes "], Directory.GetFileSystemEntries(Raw(root)).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+        }
+    }
 }

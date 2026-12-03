@@ -50,7 +50,8 @@ also work as attributes.
 array). Sent when the person picks a period other than `bucket`, and once on mount when `storageKey` has a remembered
 period other than `bucket`, so a page that does not read the remembered one itself still gets it. The host asks
 `stats.workSeries` again with that bucket and sets `buckets` and `bucket`. The bucket a range gets before the person
-picks one is `defaultBucket(from, to)`: Day up to 30 days, Week up to about 6 months, Month up to 2 years, else Quarter.
+picks one is `defaultBucket(from, to)`: Day up to 30 days, Week up to 183 days (about 6 months), Month up to 731 days (2 years), else Quarter, the
+same edges as the core's default for a call that names no bucket.
 
 ## Look
 
