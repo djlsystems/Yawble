@@ -167,7 +167,7 @@ export const SecretVars = {
 
 /** What a person does to give this computer its secrets: the Connection the host task binds the variables to. */
 export const SetupConnection = {
-  mac: 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, githubToken',
+  mac: 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, signingKey, githubToken',
   linux: 'Add the Connection Release keys (Linux) with fields signingKey, githubToken',
 };
 

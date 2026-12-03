@@ -574,7 +574,7 @@ test('--check-setup says where each secret was found, never its value, in the ex
   const none = world({ platform: 'mac', ghFails: (args) => args[0] === 'auth' });
   try {
     assert.equal(await run(['--platform', 'mac', '--check-setup'], none.opts), 7);
-    const connection = 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, githubToken';
+    const connection = 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, signingKey, githubToken';
     assert.ok(none.lines.includes(`FAIL  GitHub token: missing: no GH_TOKEN and gh is not signed in. ${connection}`), none.lines.join('\n'));
     assert.ok(none.lines.some((l) => l.startsWith(`FAIL  notary key: missing: ${connection}`)));
     assert.ok(none.lines.some((l) => l.startsWith('FAIL  release key: missing: set LINUX_RELEASE_SIGNING_KEY')));
