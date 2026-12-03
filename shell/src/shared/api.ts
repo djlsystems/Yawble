@@ -1388,7 +1388,7 @@ export interface CredentialStatus {
   grok: { mode: 'login' | 'apiKey'; login: GrokLoginStatus; apiKey: SecretStatus };
 }
 
-export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; memoryMb: number | null; cpuPercent: number | null; maxProcesses: number | null }
+export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; memoryMb: number | null; cpuPercent: number | null; maxProcesses: number | null; diskMb?: number | null }
 export interface GlobalPolicyDoc {
   filesystem: { grantableRoots: string[]; readonly: string[]; readwrite: string[]; denied: string[] };
   network: { allowHosts: string[] };
