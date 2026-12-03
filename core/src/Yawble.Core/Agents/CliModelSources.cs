@@ -152,7 +152,10 @@ public sealed partial class CliModelSettings(string home, Func<string, string?> 
 /// <c>slug</c>, the ones Codex lists (visibility "list"), by Codex's own priority. Codex has no listing command.</item>
 /// <item>GitHub Copilot: <c>copilot --help</c>, the choices of <c>--model</c>, run with a throwaway home and stdin closed
 /// (<see cref="RealCliProcessRunner"/>) and a timeout, so it can neither prompt nor write the person's Copilot folder.</item>
-/// <item>Antigravity and Claude Code: none (no listing command and no models cache).</item>
+/// <item>Antigravity: <c>agy models</c> (one <c>id&lt;TAB&gt;label</c> line per model; it asks Google with the person's sign-in,
+/// which agy reads from the OS credential store), run like Copilot's help: a throwaway home, stdin closed, a timeout, and
+/// its updater off.</item>
+/// <item>Claude Code: none (no listing command and no models cache).</item>
 /// </list>
 /// Files are only read. A listing that fails, times out or prints nothing usable is null, and the other sources stand.
 /// </summary>
@@ -174,6 +177,7 @@ public sealed partial class CliModelListing(
             AgentCli.Grok => Grok(),
             AgentCli.Codex => CodexCache(Path.Combine(Dir("CODEX_HOME", ".codex"), "models_cache.json")),
             AgentCli.Copilot => await CopilotHelpAsync(ct),
+            AgentCli.Antigravity => await AgyModelsAsync(ct),
             _ => null,
         };
         return list is { Count: > 0 } ? list : null;
@@ -231,6 +235,23 @@ public sealed partial class CliModelListing(
         }
         if (r.StartError is not null || r.TimedOut || r.ExitCode != 0) return null;
         return HelpChoices(r.Stdout, "--model");
+    }
+
+    private async Task<IReadOnlyList<string>?> AgyModelsAsync(CancellationToken ct)
+    {
+        if (executable(AgentCli.Antigravity) is not { Length: > 0 } exe) return null;
+        CliProbeResult r;
+        try
+        {
+            var env = new Dictionary<string, string> { ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "1" };
+            r = await runner.RunAsync(new CliProbeCommand(exe, ["models"], env, timeout ?? DefaultTimeout), ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return null;
+        }
+        if (r.StartError is not null || r.TimedOut || r.ExitCode != 0) return null;
+        return ParseListing(r.Stdout);
     }
 
     /// <summary>The quoted choices of an option in commander-style help: <c>--model &lt;model&gt; ... (choices: "a", "b")</c>, wrapped or not.</summary>

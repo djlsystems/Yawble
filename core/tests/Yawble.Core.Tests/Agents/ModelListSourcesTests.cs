@@ -212,6 +212,23 @@ public sealed class ModelListSourcesTests : IDisposable
     }
 
     [Fact]
+    public async Task Antigravity_lists_what_agy_models_prints_run_with_a_timeout_and_its_updater_off()
+    {
+        var printed = "Fetching available models...\ngemini-4-carbon-medium\tGemini 4 Carbon (Medium)\ngemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n";
+        var runner = new FakeRunner(_ => new CliProbeResult(0, printed, "", false));
+        var listing = new CliModelListing(_home, _ => null, runner, cli => cli == AgentCli.Antigravity ? @"C:\fake\agy.exe" : null);
+        Assert.Equal(["gemini-4-carbon-medium", "gemini-3.8-flash-medium", "claude-opus-5-5-high"], await listing.ListAsync(AgentCli.Antigravity, Ct));
+        var command = Assert.Single(runner.Commands);
+        Assert.Equal((@"C:\fake\agy.exe", "models"), (command.FileName, Assert.Single(command.Arguments)));
+        Assert.Equal(CliModelListing.DefaultTimeout, command.Timeout);
+        Assert.Equal("1", command.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"]);
+
+        // Signed out, timed out or failed: no listing (the built-in list stands).
+        foreach (var result in new[] { new CliProbeResult(1, "", "You are not logged into Antigravity.", false), new CliProbeResult(0, "", "", true) })
+            Assert.Null(await new CliModelListing(_home, _ => null, new FakeRunner(_ => result), _ => @"C:\fake\agy.exe").ListAsync(AgentCli.Antigravity, Ct));
+    }
+
+    [Fact]
     public async Task Codex_lists_its_models_cache_by_its_own_priority_and_runs_nothing()
     {
         Put(Path.Combine(".codex", "models_cache.json"), """
@@ -246,8 +263,8 @@ public sealed class ModelListSourcesTests : IDisposable
         var listing = new CliModelListing(_home, _ => null, runner, _ => @"C:\fake\grok.exe", () => printed);
         Assert.Equal(["grok-4.7-build", "grok-4.6-build", "grok-code-2"], await listing.ListAsync(AgentCli.Grok, Ct));
         Assert.Empty(runner.Commands);
-        // Antigravity and Claude Code have no listing.
-        Assert.Null(await listing.ListAsync(AgentCli.Antigravity, Ct));
+        // Claude Code has no listing; Antigravity with no agy found runs nothing.
+        Assert.Null(await new CliModelListing(_home, _ => null, runner, _ => null).ListAsync(AgentCli.Antigravity, Ct));
         Assert.Null(await listing.ListAsync(AgentCli.Claude, Ct));
     }
 
