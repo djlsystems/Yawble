@@ -696,6 +696,23 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             _ = RunApprovedApiInBackgroundAsync(ask, RememberedText(decision, remembered, all), who);
             return new JsonObject { ["ok"] = true, ["started"] = true, ["remembered"] = remembered };
         }
+        if (ask.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal))
+        {
+            // A mailbox send is asked for by a script's call, which waits for this answer and sends; it is approved once (the send
+            // policy's mode says whether sends ask, nothing else is remembered). One whose run is gone is withdrawn, not sent.
+            var sendCall = ScriptWaiter(id);
+            if (sendCall is null)
+            {
+                WithdrawScriptAsk(ask, ScriptRunEnded);
+                throw new ArgumentException($"request {id} is not waiting any more: {ScriptRunEnded}");
+            }
+            if (Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
+                ("$by", who.User), ("$now", Now()), ("$id", id)) == 0)
+                throw new ArgumentException($"request {id} is not waiting");
+            AsksChanged?.Invoke();
+            sendCall.TrySetResult(new ScriptAskAnswer(true, null, who));
+            return new JsonObject { ["ok"] = true, ["started"] = true, ["remembered"] = null };
+        }
         var row = Rows().FirstOrDefault(r => string.Equals(r.Name, ask.Integration, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException($"{ask.Integration} is no longer enabled");
         // Remembered first, so a refusal (a row that reveals a sign-in) leaves the request waiting. No row (a flag first): the exact line.
@@ -821,14 +838,17 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         ? HostTasks.AskJson(t) : new JsonObject
     {
         ["id"] = a.Id, ["at"] = a.At, ["integration"] = a.Integration, ["teamId"] = a.TeamId, ["member"] = a.Member,
-        ["command"] = a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal) ? $"{a.Integration[4..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}" : $"{a.Integration} {CliRules.Join(a.Args)}", ["reason"] = a.Reason, ["deliverable"] = a.Deliverable, ["repo"] = a.Repo,
+        ["command"] = a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal) ? $"{a.Integration[4..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}"
+            : a.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal) ? $"{a.Integration[EmailIntegrationPrefix.Length..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}"
+            : $"{a.Integration} {CliRules.Join(a.Args)}", ["reason"] = a.Reason, ["deliverable"] = a.Deliverable, ["repo"] = a.Repo,
         ["action"] = ShownAction(a), ["canAlways"] = CanAlways(a),
     }).ToArray());
 
     /// <summary>The row the card says it remembers as: a CLI ask's stored action only while it still holds (an older ask's group or short guess is the exact line).</summary>
     private string? ShownAction(AskRow a)
     {
-        if (a.Action is null || a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal)) return a.Action;
+        if (a.Action is null || a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal)
+            || a.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal)) return a.Action;
         try { return Discover.ActionOf(a.Integration, a.Args, a.Action); }
         catch (ArgumentException) { return null; }
     }
@@ -836,6 +856,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     /// <summary>Whether the approval card may offer "always allow": the ask has a row to remember it under and the row is not a sign-in.</summary>
     private bool CanAlways(AskRow a)
     {
+        // a mailbox send is approved once: whether sends ask is the send policy's mode
+        if (a.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal)) return false;
         try
         {
             return a.Integration.StartsWith("mcp:", StringComparison.Ordinal) ? Discover.CanAlwaysMcp(a.Integration[4..], a.Action ?? a.Args[0])

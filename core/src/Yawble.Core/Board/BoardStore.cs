@@ -310,9 +310,23 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     public IReadOnlyList<(long Deliverable, string At)> Retries(long cardId) =>
         Query("SELECT deliverable, at FROM board_card_retries WHERE card_id = $c ORDER BY at, deliverable;", r => (r.GetInt64(0), r.GetString(1)), ("$c", cardId));
 
-    /// <summary>A deleted team's cards go with it, and their trails, timelines and retries: all of them, or none.</summary>
+    /// <summary>
+    /// The hosts the Manager named on the card (0080), in the order given: those not already allowed are asked in one
+    /// Needs you entry when a member is told the card. Replaces the card's list (an empty list clears it).
+    /// </summary>
+    public void SetHosts(long cardId, IReadOnlyList<string> hosts) =>
+        Together("card_hosts", [("$c", cardId), .. hosts.Select((h, i) => ($"$h{i}", (object)h))],
+            ["DELETE FROM board_card_hosts WHERE card_id = $c;",
+             .. hosts.Select((_, i) => $"INSERT OR IGNORE INTO board_card_hosts (card_id, host, position) VALUES ($c, $h{i}, {i});")]);
+
+    /// <summary>The hosts named on the card, in the order given; none: empty.</summary>
+    public IReadOnlyList<string> Hosts(long cardId) =>
+        Query("SELECT host FROM board_card_hosts WHERE card_id = $c ORDER BY position;", r => r.GetString(0), ("$c", cardId));
+
+    /// <summary>A deleted team's cards go with it, and their trails, timelines, retries and hosts: all of them, or none.</summary>
     public void DeleteTeam(string team) =>
         Together("delete_team", [("$t", team)],
+            "DELETE FROM board_card_hosts WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
             "DELETE FROM board_card_retries WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
             "DELETE FROM board_trail WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
             "DELETE FROM board_timeline WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",

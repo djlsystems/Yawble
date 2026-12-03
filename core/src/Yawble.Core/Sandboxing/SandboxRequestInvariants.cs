@@ -20,7 +20,7 @@ public static class SandboxRequestInvariants
 
     public static IReadOnlyList<string> Check(CompiledRun compiled, RunSpec run, Func<string, string>? canonicalize = null)
     {
-        var problems = new List<string>(CheckRequest(compiled.Request, run, canonicalize));
+        var problems = new List<string>(CheckRequest(compiled.Request, run, canonicalize, compiled.DeniedChanges));
 
         // Credential invariants outside the request.
         // The preset's own vendor hosts (Codex, Copilot) are exempt: only that CLI's runs get them, and no policy can.
@@ -60,7 +60,10 @@ public static class SandboxRequestInvariants
             yield return "Claude seed: skipDangerousModePermissionPrompt must be true";
     }
 
-    public static IReadOnlyList<string> CheckRequest(JsonObject request, RunSpec run, Func<string, string>? canonicalize = null)
+    /// <param name="deniedChanges">The compiler's <see cref="CompiledRun.DeniedChanges"/>: an implicit denial it rewrote
+    /// must be carried in its rewritten form, one it left out need not be carried.</param>
+    public static IReadOnlyList<string> CheckRequest(JsonObject request, RunSpec run, Func<string, string>? canonicalize = null,
+        IReadOnlyList<DeniedPathChange>? deniedChanges = null)
     {
         var problems = new List<string>();
         var l = run.Layout;
@@ -119,8 +122,13 @@ public static class SandboxRequestInvariants
                     if (n is null || !SandboxRequestCompiler.MacMachLookups.Contains(n, StringComparer.Ordinal))
                         Fail($"seatbelt.extraMachLookups: {n ?? "(not a name)"} is not one of the certificate and group-lookup services");
                 // SecurityServer serves any keychain whose file the run can read: the login keychain's folder must be denied.
+                // A dangling ~/Library/Keychains counts in its rewritten form (DeniedLinks); one left out (a loop) does not.
+                var kp = new PolicyPaths(os, l.Home, canonicalize);
+                var keychains = new PolicyPaths(os, l.Home).Combine(l.Home, "Library", "Keychains");
+                var keychainForms = new List<string> { keychains };
+                keychainForms.AddRange((deniedChanges ?? []).Where(c => c.Emitted is not null && (kp.Same(c.Given, keychains) || kp.Same(c.Given, kp.Resolve(keychains) ?? keychains))).Select(c => c.Emitted!));
                 if (names.Contains("com.apple.SecurityServer")
-                    && !((request["filesystem"]?["deniedPaths"] as JsonArray)?.Select(x => Str(x) ?? "") ?? []).Any(d => new PolicyPaths(os, l.Home, canonicalize).Same(d, new PolicyPaths(os, l.Home).Combine(l.Home, "Library", "Keychains"))))
+                    && !((request["filesystem"]?["deniedPaths"] as JsonArray)?.Select(x => Str(x) ?? "") ?? []).Any(d => keychainForms.Any(k => kp.Same(d, k))))
                     Fail("seatbelt.extraMachLookups names com.apple.SecurityServer, so ~/Library/Keychains must be in deniedPaths");
             }
             foreach (var key in sb.Select(p => p.Key))
@@ -196,6 +204,12 @@ public static class SandboxRequestInvariants
         if (os == TargetOs.Windows)
             foreach (var required in new[] { "SYSTEMROOT", "LOCALAPPDATA" })
                 if (!env.ContainsKey(required)) Fail($"env {required} is required by ProcessContainer");
+        // PSModulePath (any case) is only ever the system module folders: never a relative entry, nothing under the
+        // home, the app data root or a clone.
+        foreach (var (k, v) in env)
+            if (string.Equals(k, AgentPresets.PowerShellModulePathVariable, StringComparison.OrdinalIgnoreCase)
+                && (os != TargetOs.Windows || k != AgentPresets.PowerShellModulePathVariable || v != AgentPresets.WindowsPowerShellModulePath))
+                Fail($"env {k} must be exactly the system module folders on Windows");
         foreach (var proxy in ProxyVariables)
             if (env.Keys.Any(k => string.Equals(k, proxy, StringComparison.OrdinalIgnoreCase))) Fail($"env {proxy} is never set (the sandbox injects the proxy)");
         if (env.GetValueOrDefault("YAWBLE_RUN_TOKEN") != run.RunToken) Fail("env YAWBLE_RUN_TOKEN must be the run token");
@@ -210,9 +224,42 @@ public static class SandboxRequestInvariants
         var rw = List("readwritePaths");
         var denied = List("deniedPaths");
         var appRoot = R(l.AppDataRoot);
+        // Linux and macOS: an implicit denial that is a dangling link is carried as its would-be target, a loop is left
+        // out (DeniedLinks); the compiler lists each such change. Windows never has one.
+        var changes = deniedChanges ?? [];
+        if (os == TargetOs.Windows && changes.Count > 0) Fail("a denied path is never rewritten or left out on Windows");
+        // Linux and macOS: Seatbelt and Landlock match literal paths, so every path the request carries is absolute and
+        // normal (no ".", no "..", no "//"); a rewritten denial is never the root, the home, the app root or a grant.
+        if (os != TargetOs.Windows)
+        {
+            foreach (var (key, list) in new[] { ("deniedPaths", denied), ("readonlyPaths", ro), ("readwritePaths", rw) })
+                foreach (var p in list.Where(p => !DeniedLinks.IsNormal(p)))
+                    Fail($"filesystem.{key}: '{p}' is not an absolute normal path (no '.', '..' or '//')");
+            static string Bare(string p) => p.Length > 1 ? p.TrimEnd('/') : p;
+            var never = new List<string> { "/", R(l.Home), appRoot };
+            never.AddRange(ro.Concat(rw));
+            foreach (var c in changes.Where(c => c.Emitted is not null))
+                if (never.Any(n => paths.Same(Bare(c.Emitted!), Bare(n))))
+                    Fail($"denied path '{c.Given}' is rewritten to '{c.Emitted}', which is never denied (the root, the home, the app root or a grant)");
+            // Nor is any denied path one of those places (a link resolved before the walk, or a forged request): a denial
+            // that lands there refuses the run (DeniedLinks, PolicyMerger), it is never carried as that place.
+            foreach (var d in denied)
+                if (never.Any(n => paths.Same(Bare(d), Bare(n))))
+                    Fail($"filesystem.deniedPaths: '{d}' is never denied (the root, the home, the app root or a grant)");
+        }
         foreach (var implicitDeny in l.ImplicitDenied.Select(R))
         {
-            if (!denied.Any(d => paths.Same(d, implicitDeny))) Fail($"deniedPaths must contain the implicit denial '{implicitDeny}'");
+            var change = changes.FirstOrDefault(c => paths.Same(c.Given, implicitDeny));
+            if (change is null)
+            {
+                if (!denied.Any(d => paths.Same(d, implicitDeny))) Fail($"deniedPaths must contain the implicit denial '{implicitDeny}'");
+            }
+            else if (change.Emitted is { } emitted)
+            {
+                if (!denied.Any(d => paths.Same(d, emitted))) Fail($"deniedPaths must contain '{emitted}', the dangling implicit denial '{implicitDeny}''s target");
+                foreach (var g in ro.Concat(rw))
+                    if (paths.Overlaps(g, emitted)) Fail($"grant '{g}' overlaps '{emitted}', the implicitly denied '{implicitDeny}''s target");
+            }
             foreach (var g in ro.Concat(rw))
                 if (paths.Overlaps(g, implicitDeny)) Fail($"grant '{g}' overlaps the implicitly denied '{implicitDeny}'");
         }
