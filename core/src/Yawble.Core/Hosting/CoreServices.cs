@@ -772,7 +772,12 @@ public sealed class CoreServices : IAsyncDisposable
         if (Bus.Repos is { } actionRepos)
             Concierge.Actions = Yawble.Core.Concierge.ConciergeActions.ForApp(Bus, actionRepos, ConciergeRoute, ConciergeRoute,
                 new Yawble.Core.Provenance.AuditLog(_database));
-        if (Concierge.Actions is { } conciergeActions) conciergeActions.HostTasks = _conciergeHostTasks;
+        if (Concierge.Actions is not { } conciergeActions) return;
+        conciergeActions.HostTasks = _conciergeHostTasks;
+        // WIRING (release setup check): the one line to change when ReleaseSetupChecklist (Tasks/ReleaseSetupChecklist.cs) is in
+        // this branch: give it ReleaseSetupChecklist.RunCheckAsync instead of the stand-in.
+        conciergeActions.ReleaseCheck = Yawble.Core.Tasks.ReleaseComputerSetup.CheckNotWiredYet;
+        Window.ReleaseSetupPreview = conciergeActions.ReleaseSetupPreviewAsync;
     }
 
     /// <summary>The Concierge's route answers ops.doctor, ops.doctorFix and ops.backupNow with services made after the Concierge.</summary>
