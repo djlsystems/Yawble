@@ -415,6 +415,22 @@ public class RolesAndHireListTests
             Assert.Equal([new HireListRow("Coder", "claude", null, 4), new HireListRow("Tester", "claude", null, null, "Coder", 2)], store.HireList(beta));
     }
 
+    [Theory]
+    [InlineData("count", "null")]
+    [InlineData("count", "true")]
+    [InlineData("ratioEvery", "null")]
+    [InlineData("ratioEvery", "1.5")]
+    [InlineData("ratioEvery", "\"2\"")]
+    public async Task Card1030_ExplicitInvalidNumbersAreBadParams(string field, string json)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var row = JsonNode.Parse("{\"role\":\"Tester\",\"agent\":\"claude\"}")!.AsObject();
+        row[field] = JsonNode.Parse(json);
+        var error = await rig.Refused("teams.setHireList", new { team, rows = new[] { row } });
+        Assert.Equal("bad_params", error.Code);
+    }
+
     public static TheoryData<string, object, string> BadBalances => new()
     {
         { "both", new { role = "Tester", agent = "claude", count = 1, ratioOf = "Developer", ratioEvery = 2 }, "the Tester row has both a count and a ratio; give one or the other" },
