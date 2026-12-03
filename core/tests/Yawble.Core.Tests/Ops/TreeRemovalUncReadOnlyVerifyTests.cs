@@ -98,6 +98,118 @@ public sealed class TreeRemovalUncReadOnlyVerifyTests : IDisposable
             Assert.Equal(error is 1 or 50 or 87, WindowsDelete.Unsupported(error));
     }
 
+    [Theory, MemberData(nameof(Roots))]
+    public void LinkNeighbours_AllKindsAndOutcomes_OnlyOwnExactName(string root, string native)
+    {
+        Windows();
+        foreach (var folder in new[] { false, true })
+        foreach (var outcome in new[] { "deleted", "unsupported", "32" })
+        {
+            var remaining = new HashSet<string>(new[] { "ln", "ro", "ro.", "ro..", "ro " });
+            foreach (var name in remaining.ToArray())
+            {
+                var walked = (root.Contains('/') ? WindowsDelete.Given(root) : root).TrimEnd('\\', '/') + "\\" + name;
+                var calls = new List<string>();
+                var left = new List<string>();
+                var before = remaining.ToHashSet();
+                TreeRemoval.Files.Value = new()
+                {
+                    Windows = true,
+                    GetAttributes = p =>
+                    {
+                        Assert.Equal(walked, p);
+                        calls.Add("get " + WindowsDelete.Extended(p));
+                        return FileAttributes.ReadOnly | FileAttributes.ReparsePoint
+                            | (folder ? FileAttributes.Directory : FileAttributes.Archive);
+                    },
+                    DisposeIgnoringReadOnly = p =>
+                    {
+                        Assert.Equal(walked, p);
+                        calls.Add("dispose " + WindowsDelete.HandleOpen(p).Path);
+                        Assert.NotEqual(0u, WindowsDelete.HandleOpen(p).Flags & 0x00200000u);
+                        if (outcome == "32") throw new IOException("refused (error 32)", unchecked((int)0x80070020));
+                        if (outcome == "deleted") remaining.Remove(name);
+                        return new(outcome == "deleted", 1);
+                    },
+                    SetAttributes = (_, _) => Assert.Fail("link attributes changed"),
+                    DeleteFile = _ => Assert.Fail("file recorder saw link"),
+                    DeleteLink = _ => Assert.Fail("plain delete of read-only link"),
+                    DeleteDirectory = _ => Assert.Fail("plain directory delete of read-only link"),
+                };
+                TreeRemoval.RemoveListedLink(walked, left);
+                Assert.Equal(new[] { "get " + native + "\\" + name, "dispose " + native + "\\" + name }, calls);
+                if (outcome == "deleted") { Assert.Empty(left); before.Remove(name); }
+                else
+                {
+                    Assert.StartsWith(walked + ": ", Assert.Single(left), StringComparison.Ordinal);
+                    Assert.Contains(outcome == "32" ? "error 32" : "left as it is", left[0]);
+                }
+                Assert.True(before.SetEquals(remaining), "another name or the target was removed");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(@"C:\d\ln", @"\\?\C:\d\ln")]
+    [InlineData(@"\\?\C:\d\ln", @"\\?\C:\d\ln")]
+    [InlineData(@"\\.\C:\d\ln", @"\\.\C:\d\ln")]
+    public void LocalLinks_EveryBranch_PreservesCallOrder(string path, string native)
+    {
+        Windows();
+        foreach (var folder in new[] { false, true })
+        foreach (var mode in new[] { "plain", "readonly", "denied", "unreadable" })
+        {
+            var calls = new List<string>();
+            void Call(string op, string p) { Assert.Equal(path, p); calls.Add(op + " " + WindowsDelete.Extended(p)); }
+            TreeRemoval.Files.Value = new()
+            {
+                Windows = false, // RemoveLink must still use the real Windows platform branch.
+                GetAttributes = p => { Call("get", p); if (mode == "unreadable") throw new IOException("unreadable"); return FileAttributes.ReparsePoint | (folder ? FileAttributes.Directory : 0) | (mode == "readonly" ? FileAttributes.ReadOnly : 0); },
+                DeleteLink = p => { Call("unlink", p); if (mode == "denied" || (mode == "unreadable" && folder)) throw new UnauthorizedAccessException(); },
+                DeleteDirectory = p => { Call("rmdir", p); if (mode == "denied") throw new IOException("denied", unchecked((int)0x80070005)); },
+                DisposeIgnoringReadOnly = p => { Call("dispose", p); return new(true, 0); },
+                SetAttributes = (_, _) => Assert.Fail("link attribute change"),
+                DeleteFile = _ => Assert.Fail("link reached file recorder"),
+            };
+            var left = new List<string>();
+            TreeRemoval.RemoveListedLink(path, left);
+            var expected = new List<string> { "get " + native };
+            if (mode != "readonly") expected.Add((mode == "unreadable" || !folder ? "unlink " : "rmdir ") + native);
+            if (mode == "unreadable" && folder) expected.Add("rmdir " + native);
+            if (mode is "readonly" or "denied") expected.Add("dispose " + native);
+            Assert.Equal(expected, calls);
+            Assert.Empty(left);
+        }
+    }
+
+    [Fact]
+    public void OmittedLinkMembers_UseRealCalls_WithoutFileRecorder()
+    {
+        Assert.NotEmpty(TestTemp.Root);
+        var root = Directory.CreateTempSubdirectory("verify-link-defaults-").FullName;
+        try
+        {
+            TreeRemoval.Files.Value = new()
+            {
+                Windows = true,
+                DeleteFile = _ => Assert.Fail("file recorder"),
+                SetAttributes = (_, _) => Assert.Fail("attribute recorder"),
+                DisposeIgnoringReadOnly = _ => throw new InvalidOperationException("unexpected handle delete"),
+            };
+            var file = Path.Combine(root, "file");
+            File.WriteAllText(file, "untouched until real delete");
+            Assert.Equal(File.GetAttributes(file), TreeRemoval.Files.Value.GetAttributes(file));
+            var left = new List<string>();
+            TreeRemoval.RemoveListedLink(file, left);
+            Assert.Empty(left);
+            Assert.False(File.Exists(file));
+            var dir = Directory.CreateDirectory(Path.Combine(root, "dir")).FullName;
+            TreeRemoval.Files.Value.DeleteDirectory(dir);
+            Assert.False(Directory.Exists(dir));
+        }
+        finally { Directory.Delete(root); }
+    }
+
     [Theory]
     [InlineData(true, 0)]
     [InlineData(false, 2)]
