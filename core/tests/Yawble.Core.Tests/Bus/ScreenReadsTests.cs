@@ -201,6 +201,23 @@ public class ScreenReadsTests
     }
 
     [Fact]
+    public async Task AnActivityLine_OpensWithItsWholeText()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var rpc = rig.Rpc();
+        var text = new string('x', 300) + " and the end";
+        var seq = rig.Tell(text);
+        async Task<JsonNode?> Call(string method, object args) =>
+            await rpc.DispatchAsync(method, JsonSerializer.SerializeToNode(args)!.AsObject(), Ct).WaitAsync(Wait.DefaultTimeout, Ct);
+        var page = (await rpc.DispatchAsync("monitor.messages", null, Ct).WaitAsync(Wait.DefaultTimeout, Ct))!["messages"]!.AsArray();
+        Assert.EndsWith("…", page.Single(r => r!["seq"]!.GetValue<long>() == seq)!["text"]!.GetValue<string>());
+        var row = await Call("monitor.message.get", new { seq });
+        Assert.Equal(text, row!["text"]!.GetValue<string>());
+        Assert.Equal("Ada", row["member"]!.GetValue<string>());
+        Assert.Null(await Call("monitor.message.get", new { seq = seq + 1000 }));
+    }
+
+    [Fact]
     public async Task TheScreensCards_AreTheCardsReadUnderTheGate()
     {
         await using var rig = await Rig.CreateAsync();

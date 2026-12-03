@@ -378,6 +378,9 @@ public static class AgentPresets
             // Its command tool cannot run in an app container (exebox calls CreateDesktop); commands go to the shell MCP server.
             g.Add(new(["--settings", "{\"permissions\":{\"deny\":[\"command(*)\"]}}"], true));
             if (!string.IsNullOrEmpty(model)) g.Add(new(["--model", model], true));
+            // Headless: one JSON event per step as it happens (text as it is written, each tool and its result), not the
+            // answer alone at the end; the app reads the steps and the final "result" event.
+            if (kind == RunKind.Headless) g.Add(new(["--output-format", "stream-json"], true));
             if (kind == RunKind.Headless) g.Add(new(["-p", Need()], true, Tail: true));
             else if (Optional()) g.Add(new(["-i", prompt!], true, Tail: true));
         }
@@ -530,6 +533,7 @@ public static class AgentPresets
         [
             new(SandboxWhy, "--dangerously-skip-permissions"),
             new("denies its own command tool, which cannot run in the sandbox", "--settings"),
+            new(ParseWhy, "--output-format"),
             new(PromptWhy, "-p", "--prompt", "-i", "--interactive"),
             new(ModelWhy, "-m", "--model"),
             new("each run starts its own session", "-r", "--resume", "-c", "--continue", "--session-id"),

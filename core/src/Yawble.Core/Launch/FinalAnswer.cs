@@ -14,8 +14,9 @@ namespace Yawble.Core.Launch;
 /// <item>Claude (-p --output-format stream-json): a line that is a JSON object with "type":"result".</item>
 /// <item>Grok (-p --output-format json): its one summary object, printed last, from a line "{" to a line "}", carrying
 ///   "num_turns" or "usage".</item>
-/// <item>Codex, Copilot and Antigravity print plain text headless: no reliable marker, so no detection (their runs end
-///   when the CLI exits).</item>
+/// <item>Antigravity (-p --output-format stream-json): a line that is a JSON object with "event":"result".</item>
+/// <item>Codex and Copilot print plain text headless: no reliable marker, so no detection (their runs end when the CLI
+///   exits).</item>
 /// </list>
 /// </summary>
 public sealed class FinalAnswer
@@ -35,7 +36,7 @@ public sealed class FinalAnswer
     }
 
     /// <summary>Whether this CLI's headless output has a final-answer marker this class knows.</summary>
-    public static bool Detects(AgentCli cli) => cli is AgentCli.Claude or AgentCli.Grok;
+    public static bool Detects(AgentCli cli) => cli is AgentCli.Claude or AgentCli.Grok or AgentCli.Antigravity;
 
     /// <summary>When the final answer was seen; null until then.</summary>
     public DateTimeOffset? At
@@ -71,6 +72,12 @@ public sealed class FinalAnswer
         if (_cli == AgentCli.Claude)
         {
             if (line.StartsWith('{') && IsObjectWith(line, root => root.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == "result"))
+                _at = _clock.GetUtcNow();
+            return;
+        }
+        if (_cli == AgentCli.Antigravity)
+        {
+            if (line.StartsWith('{') && IsObjectWith(line, root => root.TryGetProperty("event", out var ev) && ev.ValueKind == JsonValueKind.String && ev.GetString() == "result"))
                 _at = _clock.GetUtcNow();
             return;
         }
