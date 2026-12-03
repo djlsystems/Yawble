@@ -16,7 +16,7 @@ import type {
   DeliverableDetail, DeliverableSummary, DeliverablesListAnswer, DetectedCli, DiscoverChecklistData, DiscoverJobData,
   DocFile, DocList, DoctorCheck, EmailIntegration, EmailSendPolicy, EmailSendPolicySet, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
   GitStatus, GlobalPolicyDoc, Goal, GoalAssignAnswer, GoalDeleteAnswer, GoalsListAnswer, GuardrailState, HostProblem,
-  HostTaskInfo, IntegrationAsk, IntegrationInfo, LinkStatus, LogPage, LogPrunePreview, LogSourceInfo, LogWho,
+  HostTaskInfo, IntegrationAsk, LinkStatus, LogPage, LogPrunePreview, LogSourceInfo, LogWho,
   McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult,
   OAuthSignInResult, Overview, RestoreStatus, RoleRow, Skill, SkillVersion, TaskPreview, TaskRun,
   TeamDefaults, TeamDefaultsSaved, TeamFolders, TeamGitResult, TeamGitStatus, TeamHireRow, TeamHosts, TeamLessons, TeamQuiet,
