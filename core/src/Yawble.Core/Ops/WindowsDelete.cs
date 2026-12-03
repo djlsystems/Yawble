@@ -60,6 +60,18 @@ internal static partial class WindowsDelete
         return path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
     }
 
+    /// <summary>
+    /// The full path a caller gives, in the walked (plain) form: a \\?\ path whose plain form <see cref="Extended"/> gives
+    /// back unchanged (no "." or ".." name) is taken as it is, never normalised, so "notes." stays "notes."; any other path
+    /// is made full as before.
+    /// </summary>
+    internal static string Given(string path)
+    {
+        if (OperatingSystem.IsWindows() && path.StartsWith(@"\\?\", StringComparison.Ordinal) && Plain(path) is var plain && AsWalked(plain))
+            return plain;
+        return Path.GetFullPath(path);
+    }
+
     private static bool AsWalked(string path)
     {
         if (!Path.IsPathFullyQualified(path) || path.Contains('/')) return false;
