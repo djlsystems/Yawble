@@ -834,6 +834,9 @@ public sealed class SandboxLauncher(
             var help = detected?.InstallHelp is { Length: > 0 } h ? " " + h : "";
             throw new ArgumentException($"{id} is not installed on this computer, so this member cannot run.{help}");
         }
+        // The other build of the same command (Grok 1.0.x for the unified agent, 2.x for the legacy one): the run stops here.
+        if (!forProbe && detected.WrongAgent is { } wrong)
+            throw new ArgumentException($"This member's agent is '{cli.DisplayName()}', which cannot run the CLI installed here. {wrong}");
         return CliInstall.FromDetected(host.Os, Root(host.Home), detected, host.Folders ?? DiskFolders.Instance, host.Canonicalize);
     }
 

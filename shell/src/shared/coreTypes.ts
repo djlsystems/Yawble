@@ -296,6 +296,10 @@ export interface DetectedCli {
   installHelp: string; // shown when not found
   /** Whether the person is signed in to this CLI on this computer (the core's sign-in detection). */
   signIn?: { status: 'signed-in' | 'not-signed-in' | 'pending' | string; detail: string | null } | null;
+  /** Which build is installed when one command has two (Grok: 'legacy' 1.0.x or 'unified' 2.x); null otherwise or from an older core. */
+  variant?: 'legacy' | 'unified' | string | null;
+  /** Why this agent cannot run the CLI installed here (the other Grok agent is the one for it); null when it can. Also in problems. */
+  wrongAgent?: string | null;
 }
 
 /** agents.commandLine (core Agents/AgentInfoRpc.cs): the exact argv per run kind, per-run values as placeholders, env var NAMES only. */

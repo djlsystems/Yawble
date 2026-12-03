@@ -21,18 +21,66 @@ namespace Yawble.Core.Agents;
 /// Config/credentials (never opened, reported to be blocked): ~/.grok as a whole (auth.json, sessions, config.toml,
 /// memory ...), and $GROK_HOME when set. The granted downloads/bin folder lies inside it: the launcher must block
 /// ~/.grok and allow only that one folder read-only. Auto-update is off for the probe: GROK_DISABLE_AUTOUPDATER=1 and
-/// --no-auto-update (grok --no-auto-update --version with an empty HOME writes nothing).
+/// --no-auto-update (grok --no-auto-update --version with an empty HOME writes nothing), and so are experiments.
+/// <para>
+/// Two builds answer to 'grok': the 1.0.x CLI ("grok 1.0.100 (a43f92cc35ed) [stable]") and the unified 2.x CLI, xAI's
+/// agent-host binary, which the installer also copies to ~/.grok/bin/grok.exe beside agent-host.exe ("grok 2.0.9
+/// (a43f92cc35ed, public 1.0.100) [unified]"). The app runs them as two agents: this detector is the "Grok" agent's (1.0.x),
+/// <see cref="GrokUnifiedDetector"/> the "Grok (unified)" agent's. Both find the same program; <see cref="KindOf"/> tells
+/// which build it is, and the agent that cannot run it gets <see cref="DetectedCli.WrongAgent"/>.
+/// </para>
 /// </summary>
-public sealed class GrokDetector : AgentCliDetector
+public class GrokDetector : AgentCliDetector
 {
-    public override string CliId => "grok";
+    /// <summary><see cref="DetectedCli.Variant"/> of the 1.0.x CLI.</summary>
+    public const string Legacy = "legacy";
+
+    /// <summary><see cref="DetectedCli.Variant"/> of the unified 2.x CLI.</summary>
+    public const string Unified = "unified";
+
+    public override string CliId => AgentClis.Grok;
+
+    /// <summary>The build this agent runs: <see cref="Legacy"/> here, <see cref="Unified"/> for <see cref="GrokUnifiedDetector"/>.</summary>
+    protected virtual string Runs => Legacy;
 
     protected override string Command => "grok";
 
     protected override IReadOnlyDictionary<string, string> VersionEnvironment { get; } = new Dictionary<string, string>
     {
         ["GROK_DISABLE_AUTOUPDATER"] = "1",
+        ["GROK_DISABLE_EXPERIMENTS"] = "1",
     };
+
+    /// <summary>
+    /// Which build printed this --version output: <see cref="Unified"/> or <see cref="Legacy"/>, or null when it is not
+    /// "grok &lt;version&gt; ...". A trailing [unified] or [stable] marker decides; without one, the first version after
+    /// "grok " (the CLI's own; 2.x also prints the public version it matches) is unified from major 2 up.
+    /// </summary>
+    public static string? KindOf(string? output)
+    {
+        var text = (output ?? "").Trim();
+        if (!text.StartsWith("grok ", StringComparison.OrdinalIgnoreCase)) return null;
+        var first = text.Split('\n')[0].TrimEnd();
+        if (first.EndsWith("[unified]", StringComparison.OrdinalIgnoreCase)) return Unified;
+        if (first.EndsWith("[stable]", StringComparison.OrdinalIgnoreCase)) return Legacy;
+        var version = System.Text.RegularExpressions.Regex.Match(first[5..], @"^\s*v?(\d+)\.\d+\.\d+");
+        if (!version.Success || !int.TryParse(version.Groups[1].Value, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var major)) return null;
+        return major >= 2 ? Unified : Legacy;
+    }
+
+    protected override DetectedCli WithVersionOutput(DetectedCli found, string? versionOutput)
+    {
+        if (KindOf(versionOutput) is not { } kind) return found;
+        if (kind == Runs) return found with { Variant = kind };
+        var version = found.Version ?? "of unknown version";
+        var wrong = kind == Unified
+            ? $"The Grok CLI on this computer is {version}, the unified CLI (grok 2.x). The 'Grok' agent runs the 1.0.x CLI: "
+              + "set the team or member to the 'Grok (unified)' agent, or reinstall Grok 1.0.x."
+            : $"The Grok CLI on this computer is {version}, the 1.0.x CLI. The 'Grok (unified)' agent runs grok 2.x: "
+              + "set the team or member to the 'Grok' agent, or install grok 2.x.";
+        return found with { Variant = kind, WrongAgent = wrong, Problems = [.. found.Problems, wrong] };
+    }
 
     protected override IReadOnlyList<string> VersionArguments => ["--no-auto-update", "--version"];
 
@@ -42,7 +90,7 @@ public sealed class GrokDetector : AgentCliDetector
         yield return h.Combine(h.Home, ".grok", "bin", h.Exe("grok"));
     }
 
-    public override CliSignIn? SignIn(DetectionHost h) => SignInCatalog.Grok(h);
+    public override CliSignIn? SignIn(DetectionHost h) => Runs == Unified ? SignInCatalog.GrokUnified(h) : SignInCatalog.Grok(h);
 
     public override IReadOnlyList<string> ConfigFolders(DetectionHost h)
     {
@@ -59,6 +107,7 @@ public sealed class GrokDetector : AgentCliDetector
 
         var bin = h.FromVar("GROK_BIN_DIR") ?? h.Combine(grokDir, "bin");
         var dir = h.Parent(p.Executable) ?? "";
+        // The whole bin folder: grok.exe, and on Windows the unified CLI's agent-host.exe beside it (2.x is that binary).
         if (h.Paths.Same(dir, bin) || h.Paths.Same(dir, h.Combine(grokDir, "bin")))
         {
             var folders = new List<string> { dir };
@@ -84,4 +133,19 @@ public sealed class GrokDetector : AgentCliDetector
         : "Install xAI's Grok Build CLI yourself, then sign in once in your own terminal: curl -fsSL https://x.ai/cli/install.sh | bash . "
           + "Open a new terminal, run 'grok login', then reopen this dialog. Official page: https://x.ai/cli "
           + "(not the community 'grok-cli' npm package).";
+}
+
+/// <summary>
+/// The "Grok (unified)" agent's CLI: xAI's grok 2.x, found exactly as <see cref="GrokDetector"/> finds grok (same command,
+/// install folders, config folders and sign-in file). Its runs use the person's own xAI/Grok session, held by the gateway.
+/// </summary>
+public sealed class GrokUnifiedDetector : GrokDetector
+{
+    public override string CliId => AgentClis.GrokUnified;
+
+    protected override string Runs => Unified;
+
+    public override string InstallHelp(TargetOs os) =>
+        "Install xAI's Grok CLI 2.x (the unified CLI) yourself, then sign in once in your own terminal with 'grok login' and choose "
+        + "your xAI/Grok account: the app uses that session (a Cursor sign-in alone is not used). Then reopen this dialog. Official page: https://x.ai/cli";
 }
