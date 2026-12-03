@@ -283,6 +283,9 @@ public sealed class GatewayHost : IDisposable
     /// <summary>The latest Grok sign-in outcome across every run's gateway (the Agents tile shows a refusal).</summary>
     public GrokSignInWatch GrokSignIn { get; } = new();
 
+    /// <summary>The model lists agents were answered through every run's gateway, for the model pickers (Copilot's).</summary>
+    public ModelListsSeen ModelLists { get; init; } = new();
+
     /// <summary>The network asks: a host refused for not being on the allowlist is reported here (null: plain refusals only). Set by the host at start.</summary>
     public IHostRefusals? Refusals { get; set; }
 

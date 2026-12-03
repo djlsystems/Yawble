@@ -25,6 +25,8 @@ export function parseTranscript(text: string): Entry[] {
     if (t) entries.push({ kind: 'plain', title: '', body: t });
     plain.length = 0;
   };
+  // Antigravity's response steps arrive as many text_delta events: one entry per step, its text grown as they come.
+  const agyText = new Map<number, Entry>();
   for (const line of (text ?? '').split('\n')) {
     const t = line.trim();
     if (t.startsWith('{') && t.endsWith('}')) {
@@ -32,6 +34,19 @@ export function parseTranscript(text: string): Entry[] {
       try { event = JSON.parse(t); } catch { event = null; }
       if (event && typeof event === 'object') {
         flushPlain();
+        if (event.event === 'step_update' && event.step_update && typeof event.step_update === 'object') {
+          const s = event.step_update;
+          if (s.step_type === 'agent_response' && typeof s.text_delta === 'string') {
+            const at = agyText.get(s.step_index);
+            if (at) at.body += s.text_delta;
+            else if (s.text_delta.trim()) {
+              const entry: Entry = { kind: 'text', title: '', body: s.text_delta };
+              agyText.set(s.step_index, entry);
+              entries.push(entry);
+            }
+            continue;
+          }
+        }
         entries.push(...fromEvent(event));
         continue;
       }
@@ -39,7 +54,8 @@ export function parseTranscript(text: string): Entry[] {
     plain.push(line);
   }
   flushPlain();
-  return merge(entries);
+  for (const e of agyText.values()) e.body = e.body.trim();
+  return merge(entries.filter((e) => e.kind !== 'text' || e.body));
 }
 
 /** Consecutive text from the same message reads as one block. */
@@ -71,6 +87,27 @@ function fromEvent(e: any): Entry[] {
     }];
   }
   if (e.type === 'tool_progress' || e.type === 'stream_event') return [];
+  // ---- Antigravity stream-json (its response text is joined in parseTranscript)
+  if (e.event === 'init' && e.init) return [{ kind: 'start', title: 'Session started', body: e.init.cwd ? `in ${e.init.cwd}` : '' }];
+  if (e.event === 'step_update' && e.step_update) {
+    const s = e.step_update;
+    if (s.step_type !== 'tool' || s.state !== 'DONE') return [];
+    const info = s.tool_info ?? {};
+    const params = info.parameters ?? {};
+    const name = s.tool_name === 'call_mcp_tool' && typeof params.ToolName === 'string'
+      ? `${params.ServerName ?? 'mcp'}: ${params.ToolName}` : (s.tool_name ?? 'tool');
+    const out: Entry[] = [{ kind: 'tool', title: name, body: agySummary(params) }];
+    const result = typeof info.output === 'string' ? info.output : typeof info.error === 'string' ? info.error : '';
+    if (result.trim()) out.push({ kind: 'result', title: info.error ? 'Error' : 'Result', body: shorten(result), error: !!info.error });
+    return out;
+  }
+  if (e.event === 'result' && e.result) {
+    const r = e.result;
+    const failed = typeof r.status === 'string' && r.status !== 'SUCCESS';
+    const secs = typeof r.duration_seconds === 'number' ? `${Math.round(r.duration_seconds)} s` : null;
+    const turns = typeof r.num_turns === 'number' ? `${r.num_turns} turns` : null;
+    return [{ kind: 'end', title: failed ? 'Run ended with an error' : 'Run finished', error: failed, body: [secs, turns, failed ? r.status : null].filter(Boolean).join(' · ') }];
+  }
   // ---- anything else (Codex, Grok, Copilot, the app's own notes): its text if it has one
   const text = firstText(e);
   if (text) return [{ kind: 'note', title: label(e), body: shorten(text) }];
@@ -106,6 +143,15 @@ export function toolSummary(name: string, input: any): string {
   const s = typeof pick === 'string' ? pick : JSON.stringify(input);
   const extra = input.member ? ` → ${input.member}` : '';
   return shorten(s, 6, 600) + extra;
+}
+
+/** An Antigravity tool's parameters (PascalCase): the one a person wants to see, else all of them, short. */
+function agySummary(params: any): string {
+  if (!params || typeof params !== 'object') return '';
+  for (const k of ['CommandLine', 'TargetFile', 'AbsolutePath', 'Path', 'Query', 'Pattern', 'Url', 'DirectoryPath', 'ToolName']) {
+    if (typeof params[k] === 'string' && params[k]) return shorten(params[k], 6, 600);
+  }
+  return shorten(JSON.stringify(params), 6, 600);
 }
 
 function firstText(e: any): string | null {

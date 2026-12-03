@@ -120,7 +120,7 @@ public sealed partial class BusEngine
         try
         {
             var root = await WithGate(() => _store.Find(correlation), ct);
-            if (root is not null && BusStore.RetroOf(root) is not null) return; // a retro's own deliverable
+            if (root is not null && (BusStore.RetroOf(root) is not null || BusStore.LessonsReviewOf(root) is not null)) return; // a retro's or a lessons review's own deliverable
             var input = await DigestInputAsync(declarer.TeamId, correlation, ct);
             if (input is null) return;
             var counts = DeliverableDigest.Build(input).Counts;
