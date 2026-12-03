@@ -757,6 +757,13 @@ public sealed partial class RunGateway : IAsyncDisposable
         if (host is null || port is null) { await Refuse("malformed authority"); return; }
         if (!_host.Options.ConnectPorts.Contains(port.Value)) { await Refuse($"port {port} is not allowed"); return; }
         if (Vhosts.IsNeverConnect(host)) { await Refuse("model vendor and sign-in hosts are never reachable directly"); return; }
+        // Before the allowlist and Read the web: no team list can open these for this run's mode, and nothing is asked.
+        if (Vhosts.OnRunFloor(host, _spec.NeverConnect))
+        {
+            await Refuse("not reachable in this run's sign-in mode: the gateway holds its credential",
+                $"{host} is not reachable in this run's sign-in mode (the gateway holds the sign-in; no allow list can open it)");
+            return;
+        }
         var allowed = Vhosts.HostAllowed(host, _spec.AllowHosts);
         // Read the web (the team's setting): an https host off the allowlist is read through the gateway, GET/HEAD only
         // (RunGateway.ReadWeb.cs). A name the network asks would never ask about (an IP, a private or app host, a
