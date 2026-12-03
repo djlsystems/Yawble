@@ -12,7 +12,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
 import { confirmState } from '../../src/renderer/src/confirm';
-import type { MemberPolicyView, YawbleApi } from '../../src/shared/api';
+import type { MemberPolicyView } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const member = { id: 7, teamId: 1, team: 'smoke-sessions', name: 'OperatorClifford', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' };
 const creds = { implementation: 'fake', storage: 'none', storageWarning: '', claude: { mode: 'subscription' }, grok: { mode: 'login' } };

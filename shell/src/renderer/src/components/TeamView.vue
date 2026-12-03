@@ -5,7 +5,8 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, Decision, IntegrationAsk, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { AgentCard as Card, Decision, IntegrationAsk, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
@@ -73,8 +74,19 @@ const newAgent = ref({ name: '', cli: 'claude' as AgentCliId });
 
 // The first answer for this team has arrived (later polls keep what is shown: no loading flash).
 const loaded = ref(false);
+/** Where work piles up (teams.bottleneck: a tester holding cards while developers sit idle), or null: the one-line banner. */
+const bottleneck = ref<string | null>(null);
+/** Read beside the cards, never holding them up: a core without teams.bottleneck (or one slow to answer) shows no banner. */
+function refreshBottleneck(id: number) {
+  try {
+    void Promise.resolve(api.call('teams.bottleneck', { teamId: id })).then(
+      (r) => { if (id === props.team.id) setIfChanged(bottleneck, typeof r?.bottleneck === 'string' && r.bottleneck ? r.bottleneck : null); },
+      () => { /* no banner */ });
+  } catch { /* no banner */ }
+}
 async function refresh() {
   const id = props.team.id;
+  refreshBottleneck(id);
   try {
     const got = await Promise.all([
       (api.call('teams.agents', { teamId: props.team.id }) as Promise<Card[]>),
@@ -233,7 +245,7 @@ watch([() => memberFocus(), () => props.team.name, () => cards.value.map((c) => 
 usePoll(refresh, props.pollMs ?? 1000, { on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED] } });
 watch(() => props.team.id, () => {
   cancelAdd();
-  told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; asks.value = [];
+  told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; asks.value = []; bottleneck.value = null;
   void refresh();
 });
 // A phone: the page opens with every member on Activity, so leaving it (or its team) closes that team's terminal.
@@ -301,6 +313,7 @@ defineExpose({ refresh, openDocuments });
     <TeamManageDialog v-if="showManage" :api="api" :team="team" @close="showManage = false" @changed="emit('changed')"
       @deleted="showManage = false; emit('deleted')" />
     <p v-if="error || refreshError" class="error" data-test="team-error">{{ error ?? refreshError }}</p>
+    <p v-if="bottleneck" class="bottleneck" role="status" :title="bottleneck" data-test="team-bottleneck">{{ bottleneck }}</p>
 
     <div class="tell row">
       <input v-model="tell" class="grow" :placeholder="phone ? TellShort : 'Tell the Manager… (paste an image to attach it)'" data-test="tell-text"
@@ -473,6 +486,9 @@ h2 { font-size: 16px; margin: 0; }
 .muted { color: var(--muted); }
 .paused { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; display: flex; align-items: center; gap: 10px; justify-content: space-between; margin: 0 0 10px; }
 .small { font-size: 12px; }
+/* The bottleneck banner: one line, cut with … when narrower (the whole line is the status text). */
+.bottleneck { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; margin: 0 0 10px; font-size: 13px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The Tell buttons draw monochrome line icons (currentColor), not emoji iOS paints in colour. */
 .tell .ticon { display: inline-block; vertical-align: middle; flex: none; }
 /* On the desktop the 20 px icons take the room the 14 px emoji took, so the 29 px buttons, their widths,

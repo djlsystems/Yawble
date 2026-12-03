@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 import {
   memberKey, MonitorModel, NeedYouForgetMs, needYouSummary, type Effect, type FeedRow, type TeamSnapshot,
 } from '../../src/renderer/src/monitor/model';

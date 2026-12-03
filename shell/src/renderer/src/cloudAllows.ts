@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { CloudAllows, CloudGroup } from '../../shared/api';
+import type { CloudAllows, CloudGroup } from '../../shared/coreTypes';
 import { READ_ONLY_TITLE, readOnly } from './remoteAccess';
 
 // What a remote view (a cloud viewer through the Cloud Link) may do beyond the screens' everyday changes: the person at

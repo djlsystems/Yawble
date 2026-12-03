@@ -1,4 +1,4 @@
-import type { WorkerWaitState } from '../../shared/api';
+import type { WorkerWaitState } from '../../shared/coreTypes';
 import { displayName } from './faces/faces';
 export { cardState } from './faces/faces';
 

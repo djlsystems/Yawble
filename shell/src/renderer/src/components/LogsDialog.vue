@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
-import type { LogColumn, LogPage, LogPrunePreview, LogSourceInfo, LogWho, YawbleApi } from '../../../shared/api';
+import type { LogColumn, LogPage, LogPrunePreview, LogSourceInfo, LogWho } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';

@@ -1,6 +1,6 @@
-// What the renderer may ask for, through the preload bridge (window.yawble): two read-only calls (getInfo,
-// getAvailableBackends), the screens' calls (the core methods named in methods.ts), core pushes, and two window helpers.
-import type { CoreArgs, CoreMethod, CoreResult } from './methods';
+// The shapes of the core's answers and params (Ui/Routes), the core method and push names the screens use, and small
+// helpers over those shapes.
+import type { YawbleApi } from './ipc';
 
 export interface SandboxInfo {
   sdkVersion: string;
@@ -128,54 +128,6 @@ export type GuardrailState =
   | { state: 'failed'; error: string }
   | { state: 'done'; report: GuardrailReport };
 
-/** A push from the core: terminal output and state. */
-export interface CoreEvent {
-  event: string;
-  data: any;
-}
-
-export interface YawbleApi {
-  getInfo(): Promise<CoreInfo>;
-  getAvailableBackends(): Promise<AvailableBackend[]>;
-  /** A core method of the screens, by its name in CORE_METHODS (methods.ts): the name picks the params and the answer. */
-  call<M extends CoreMethod>(method: M, ...params: CoreArgs<M>): Promise<CoreResult<M>>;
-  /** Core pushes; returns the unsubscribe function. */
-  onEvent(listener: (event: CoreEvent) => void): () => void;
-  /** Opens (or focuses) the agent's terminal window (a remote view's; the desktop shows terminals in its right pane). */
-  openTerminal(memberId: number): Promise<void>;
-  /** Quits and runs the downloaded, verified update's installer, which starts the app again (desktop window only). */
-  installUpdate?(): Promise<void>;
-  /** How this copy is installed, for its updates (desktop window only). */
-  updateInfo?(): Promise<UpdateInfo>;
-  /** The desktop window's menu commands (Edit, zoom, reload, quit); absent in a remote view. */
-  windowCommand?(command: WindowCommand): void;
-  /** The OS folder picker, for a team's repository (null when the window has none: a remote view). */
-  pickFolder(): Promise<string | null>;
-  /** Whether an absolute path is a folder on this computer (desktop window only: a remote view cannot look). */
-  folderExists?(path: string): Promise<boolean>;
-  /**
-   * Set when this window is a remote view of the instance (the same screens in a browser, through the Cloud
-   * Link): screens hide what only the person at the computer may do.
-   */
-  readonly remote?: boolean;
-  /** The desktop window's OS (win32, darwin, linux). Set only in the app's own windows, which draw their own title bar. */
-  readonly platform?: string;
-  /** Dims the window controls the system draws in the title bar while a dialog dims the page (desktop window only). */
-  dimTitleBar?(dim: boolean): void;
-  /** Colours the window controls the system draws in the title bar for the page's theme (desktop window only). */
-  setTheme?(theme: 'light' | 'dark'): void;
-  /** The app's own settings: running in the background, starting at sign-in (desktop window only). */
-  shellSettings?(): Promise<ShellSettings>;
-  setShellSettings?(patch: Partial<ShellSettings>): Promise<ShellSettings>;
-  /** Opens a team's documents folder in the system's file manager (desktop window only). */
-  openDocuments?(teamId: number): Promise<void>;
-  /**
-   * Opens one of a team's documents with the system's default program for it (desktop window only). A file that would
-   * run as a program or a script is shown in its folder instead: the answer is "shown" then, "opened" otherwise.
-   */
-  openDocument?(teamId: number, path: string): Promise<'opened' | 'shown'>;
-}
-
 /** The Cloud Link's state (core Link/CloudLink.cs, link.status and the link.state push). */
 export interface LinkStatus {
   state: 'off' | 'pairing' | 'confirm' | 'connecting' | 'connected' | 'offline';
@@ -208,28 +160,6 @@ export interface LinkStatus {
   cloudVersion?: string | null;
   error: string | null;
 }
-
-export const Channels = {
-  getInfo: 'core:getInfo',
-  getAvailableBackends: 'sandbox:getAvailableBackends',
-  call: 'core:call',
-  event: 'core:event',
-  openTerminal: 'window:openTerminal',
-  pickFolder: 'dialog:pickFolder',
-  folderExists: 'dialog:folderExists',
-  shellSettings: 'shell:settings',
-  setShellSettings: 'shell:setSettings',
-  openDocuments: 'window:openDocuments',
-  openDocument: 'window:openDocument',
-  windowCommand: 'window:command',
-  setTheme: 'window:setTheme',
-  installUpdate: 'app:installUpdate',
-  updateInfo: 'app:updateInfo',
-} as const;
-
-/** What the window's menu bar asks of the desktop app (Electron main does it for the window that asked). */
-export const WindowCommands = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'reload', 'zoomIn', 'zoomOut', 'zoomReset', 'devtools', 'quit'] as const;
-export type WindowCommand = (typeof WindowCommands)[number];
 
 /** One line of ops.doctor (core Ops/DoctorRpc.cs). kind "open" is a screen of the app; "run" is ops.doctorFix. */
 export interface DoctorFix { id: string; label: string; kind: 'open' | 'run'; confirm: boolean }
@@ -300,10 +230,6 @@ export interface CompanionActionStatus {
 /** companion.status: where the control endpoint listens (null when off, with `problem` saying why). */
 export interface CompanionStatus { endpoint: string | null; controlFile: string | null; binaryPath: string | null; claudeCommand: string | null; problem?: string | null }
 
-/** The app's own settings (Electron main, not the core): running in the background and starting at sign-in. */
-/** packaged: an installed app (it can update itself), not a development run of the source. */
-export interface ShellSettings { runInBackground: boolean; startAtLogin: boolean; startAtLoginRegistered?: boolean; packaged?: boolean }
-
 /** concierge.defaults: the agent new Concierge conversations start on (null: the first one available on this computer). */
 export interface ConciergeDefaults { defaultAgent: string | null }
 
@@ -353,13 +279,6 @@ export interface UpdateStatus {
   /** Why this copy cannot install updates itself (macOS: not in Applications, a dmg, a folder it may not change), or null. */
   installProblem?: string | null;
 }
-
-/**
- * How this copy is installed, for its updates (desktop window only). allUsers: installed for everyone on the computer,
- * so updating needs an administrator; admin: this person is one; otherUsers: people in other Windows sessions who have
- * the app open (an all-users update closes it for them).
- */
-export interface UpdateInfo { allUsers: boolean; admin: boolean; otherUsers: number }
 
 // ---- shapes of the core's answers (Ui/Routes) ----
 
@@ -473,6 +392,8 @@ export interface ItemTime {
   rebuilt: boolean;
   /** Adds up to overallMs exactly. */
   breakdown: { category: TimeCategory; ms: number }[];
+  /** A deliverable: the member its Waiting on a teammate time waited on most, and for how long; absent when nothing waited. */
+  mostWaitedOn?: { member: string; ms: number } | null;
 }
 export type TimelineMarkerKind = 'planned' | 'started' | 'reopen' | 'handback' | 'decision-asked' | 'decision-answered' | 'watchdog-end' | 'expired';
 /** One stretch of one category; end null (or absent) while it is still going. */
@@ -497,9 +418,6 @@ export const TEAM_DELIVERABLE_EXPIRY = 'teams.deliverableExpiry';
 export const DeliverableExpiryDefaultDays = 3;
 /** A team's "Allow localhost (macOS)" ({ teamId, on? } -> { on }); off by default. Setting it is a full-access change. */
 export const TEAM_LOCALHOST = 'teams.localhost';
-export const TEAM_LOCALHOST_LABEL = 'Allow localhost (macOS)';
-/** The warning shown with the toggle, word for word. */
-export const TEAM_LOCALHOST_WARNING = "Agents on this team can open local ports and connect to any service listening on this Mac's localhost (your dev servers, local databases). Needed for classic `dotnet test` (VSTest) and some other test runners. While it is on, a server an agent starts on `0.0.0.0` can be reached from other machines on your network unless the macOS firewall blocks it. Keep the macOS firewall on. Outbound traffic still goes only through the gateway.";
 /**
  * A team's "Read the web" (teams.readWeb: { teamId, on?, confirm? } -> ReadWebState); off by default. Turning it on for a
  * team whose runs hold a repository, a variable or a Connection needs confirm: true (else the core answers
@@ -510,7 +428,6 @@ export const TEAM_READ_WEB_SITES = 'teams.readWebSites';
 export const TEAM_READ_WEB_ADD_PASSTHROUGH = 'teams.addReadWebPassthrough';
 export const TEAM_READ_WEB_REMOVE_PASSTHROUGH = 'teams.removeReadWebPassthrough';
 export const MONITOR_READ_WEB = 'monitor.readWeb';
-export const TEAM_READ_WEB_LABEL = 'Read the web';
 /** What the core holds for a team's Read the web (TeamRoutes.ReadWebJson). */
 export interface ReadWebState {
   on: boolean;
@@ -721,57 +638,6 @@ export function emailPolicySet(api: Pick<YawbleApi, 'call'>, params: EmailSendPo
   return api.call('integrations.emailPolicySet', params);
 }
 
-// The core's checks of one allowed-recipients rule (core: Email/MailSend.cs, Rule, AddressProblem, DomainProblem, Shown), with its
-// words, so the screen refuses what the core would before asking. The core checks again and its refusal is shown as it comes.
-const LOCAL_EXTRA = ".!#$%&'*+/=?^_`{|}~-";
-const asciiLetterOrDigit = (c: string) => /^[A-Za-z0-9]$/.test(c);
-const shownText = (s: string, max = 100) => {
-  const cut = s.length > max ? s.slice(0, max) : s;
-  const control = (n: number) => n <= 0x1f || (n >= 0x7f && n <= 0x9f); // .NET char.IsControl
-  const out = [...cut].map((c) => c === '\r' ? '\\r' : c === '\n' ? '\\n' : control(c.charCodeAt(0)) ? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}` : c).join('');
-  return s.length > max ? out + '…' : out;
-};
-function mailDomainProblem(domain: string): string | null {
-  if (domain.length === 0 || domain.length > 253) return 'the domain is empty or too long';
-  const labels = domain.split('.');
-  if (labels.length < 2) return `the domain '${shownText(domain)}' has no dot`;
-  for (const l of labels)
-    if (l.length === 0 || l.length > 63 || [...l].some((c) => !asciiLetterOrDigit(c) && c !== '-') || l.startsWith('-') || l.endsWith('-'))
-      return `the domain '${shownText(domain)}' is not a domain name`;
-  return null;
-}
-function mailAddressProblem(address: string): string | null {
-  if (address.length === 0) return 'it is empty';
-  if (address.length > 254) return 'it is longer than 254 characters';
-  const chars = [...address];
-  if (chars.some((c) => c === '\r' || c === '\n')) return 'it holds a line break';
-  if (chars.some((c) => c === ',' || c === ';')) return 'it is a list; give each address as its own item';
-  if (chars.some((c) => c === '<' || c === '>' || c === '"' || /\s/.test(c))) return 'give the bare address, without a name';
-  if (chars.some((c) => c.charCodeAt(0) < 0x21 || c.charCodeAt(0) > 0x7e)) return 'it has a character outside plain ASCII';
-  const at = address.indexOf('@');
-  if (at < 0) return 'it has no @';
-  if (at !== address.lastIndexOf('@')) return 'it has more than one @';
-  const local = address.slice(0, at);
-  if (local.length === 0 || local.length > 64 || [...local].some((c) => !asciiLetterOrDigit(c) && !LOCAL_EXTRA.includes(c))
-    || local.startsWith('.') || local.endsWith('.') || local.includes('..'))
-    return 'the part before @ is not a mailbox name';
-  return mailDomainProblem(address.slice(at + 1));
-}
-/** One allowed-recipients rule as the core stores it (an exact address or "@domain", trimmed, lower case), or the core's words for why it
- * is not one. */
-export function emailRule(text: string): { rule: string } | { problem: string } {
-  const t = text.trim();
-  const refuse = (why: string) => ({ problem: `'${shownText(t)}' is not an address (name@example.com) or a domain (@example.com): ${why}` });
-  if (t.startsWith('@')) {
-    const domain = t.slice(1);
-    const bad = [...domain].some((c) => c.charCodeAt(0) < 0x21 || c.charCodeAt(0) > 0x7e || '@,;<>"'.includes(c));
-    const problem = mailDomainProblem(domain);
-    if (bad || problem !== null) return refuse(problem ?? 'it is not a domain name');
-    return { rule: t.toLowerCase() };
-  }
-  const problem = mailAddressProblem(t);
-  return problem !== null ? refuse(problem) : { rule: t.toLowerCase() };
-}
 /** integrations.apiPeek { url }: what Add API fills in from one address (nothing is saved). */
 export type ApiPeekResult =
   | { found: true; specUrl: string; title: string | null; serviceUrl: string | null; name: string; actions: number; signIn: string | null }
@@ -855,20 +721,19 @@ export interface HostTaskInfo {
   /** Whether the person set it up or allowed it on the computer (a cloud viewer runs it otherwise only under "Host terminals and programs"). */
   confirmed?: boolean;
 }
+/**
+ * tasks.alwaysAllow's answer: what an entry's Always allow covers (lines: in the person's words), whether it is on now,
+ * and whether what would run changed since the cover was shown (then nothing was stored). key is confirmed back.
+ */
+export interface AlwaysAllowAnswer {
+  on: boolean; changed?: boolean; key?: string;
+  covers?: { lines: string[]; command: string; commit: string | null; scripts: string[]; files: string[]; secrets: { env: string; connection: string; field: string }[] };
+}
 export interface TaskPreview {
   problem: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; commandLineOnly: boolean;
 }
 /** scripts: how many of the running are a script's run, which holds a slot as an agent's does (older cores omit it). */
 export interface RunSlots { running: number; limit: number; queued: number; scripts?: number }
-/** What holds the run slots, in words: "No agents running", "2 agents running", "2 agents, 1 script running", "1 script running". */
-export function runningWords(running: number, scripts = 0): string {
-  const s = Math.max(0, Math.min(scripts, running));
-  const a = Math.max(0, running - s);
-  const agents = `${a} agent${a === 1 ? '' : 's'}`;
-  const script = `${s} script${s === 1 ? '' : 's'}`;
-  if (a === 0 && s === 0) return 'No agents running';
-  return `${a === 0 ? script : s === 0 ? agents : `${agents}, ${script}`} running`;
-}
 /** folderAsks: folder asks waiting for the person (folder.asks), already counted in needsYou. Older cores omit it. */
 /** newest: the newest question or request waiting for the person, with its team; null or absent when none (or an older core). */
 /**
@@ -1004,6 +869,22 @@ export interface ToolAsk {
   lastResult?: ToolInstallCode | null;
 }
 /**
+ * One line of a release setup check (teams.releaseChecklists): ok (what, and what it said), fail (what, and the message
+ * as written, for the person to act on), or other (a line the check wrote in no known form, kept as it was in text).
+ * action: updateCheckout on the release script's line (teams.releaseUpdateCheckout), else null.
+ */
+export interface ReleaseCheckLine { state: 'ok' | 'fail' | 'other'; what: string; text: string; action: 'updateCheckout' | null }
+/**
+ * A team's release setup checklist for one platform, in Needs you (teams.releaseChecklists). state: ok (closed: every
+ * line ok), failing, waiting (the check task waits for the person's approval), checking, or not-run (the line says why).
+ * source: check (the check task) or watcher (a release watcher run failed for a setup reason). result: the check's RESULT line.
+ */
+export interface ReleaseChecklist {
+  teamId: number; team: string; platform: 'mac' | 'linux'; state: 'ok' | 'failing' | 'waiting' | 'checking' | 'not-run';
+  lines: ReleaseCheckLine[]; source: 'check' | 'watcher'; result: string | null; runId: number | null; exitCode: number | null;
+  askId: number | null; at: string; open: boolean; task: string;
+}
+/**
  * What an install or Check again came to: installed (the program is found, the asks closed), failed (the installer ran,
  * the program is still not found: Try again), cancelled (pkexec 126: the password window was closed), notAuthorized
  * (pkexec 127), homeOnly (only under the home folder), notFound (Check again: not there yet), busy (another install
@@ -1078,13 +959,6 @@ export interface SkillVersion {
 export interface TeamLessons {
   count: number; version: number; updatedAt: string | null; writer: string | null; deliverable: number | null; skillId: number | null;
 }
-/** Who wrote a version, as a person reads it: "you (Settings > Skills)", "the retro of deliverable 12", "the Concierge's retrospective" or the writer's name. */
-export function writerText(v: { writer: string | null; deliverable: number | null; restoredFrom?: number | null }): string {
-  if (v.writer === PERSON_WRITER) return v.restoredFrom ? `you (restored version ${v.restoredFrom})` : 'you (Settings > Skills)';
-  if (v.deliverable !== null) return `the retro of deliverable ${v.deliverable}`;
-  if (v.writer === CONCIERGE_WRITER) return "the Concierge's retrospective";
-  return v.writer ?? 'unknown';
-}
 
 /** A trigger (triggers.list / triggers.save): work a member is told on a schedule, as a new deliverable. */
 export interface TriggerSchedule {
@@ -1093,7 +967,6 @@ export interface TriggerSchedule {
 export type WakeManager = 'always' | 'onHandbackOrFailure' | 'never';
 /** Which folder changes fire a folder trigger. A new trigger takes 'added'; one saved without it (an older core) is 'any'. */
 export type WatchFireOn = 'added' | 'added-or-changed' | 'any';
-export const WATCH_FIRE_ON_LABELS: Record<WatchFireOn, string> = { added: 'Added files', 'added-or-changed': 'Added or changed', any: 'Any change' };
 export const fireOnOf = (w: { fireOn?: WatchFireOn | null } | null | undefined): WatchFireOn => w?.fireOn ?? 'any';
 export interface Trigger {
   id: number; teamId: number; memberId: number; name: string; schedule: TriggerSchedule; instruction: string;

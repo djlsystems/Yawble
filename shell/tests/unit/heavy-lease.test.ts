@@ -6,7 +6,8 @@ import AgentCardView from '../../src/renderer/src/components/MemberPane.vue';
 import GlobalPolicyDialog from '../../src/renderer/src/components/GlobalPolicyDialog.vue';
 import { clockTime, heavyLine, leaseText } from '../../src/renderer/src/heavyLease';
 import { setOutputHeight } from '../../src/renderer/src/agentOutputHeight';
-import type { AgentCard, GlobalPolicyDoc, LeaseSnapshot, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, GlobalPolicyDoc, LeaseSnapshot } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const since = '2026-11-12T09:05:00.0000000+00:00';
 const holding: LeaseSnapshot = {

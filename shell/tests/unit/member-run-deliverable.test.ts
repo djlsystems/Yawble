@@ -5,7 +5,8 @@ import { defineComponent, h } from 'vue';
 import MemberPane from '../../src/renderer/src/components/MemberPane.vue';
 import { resetMemberViews } from '../../src/renderer/src/memberPaneView';
 import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
-import type { AgentCard, YawbleApi } from '../../src/shared/api';
+import type { AgentCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // The member card's "#N" links next to "Running": one per deliverable the run works on (teams.agents runDeliverables),
 // each opening that deliverable on the Deliverables page. Fakes only: a scripted core, a stand-in terminal screen.

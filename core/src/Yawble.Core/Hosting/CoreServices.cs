@@ -471,15 +471,28 @@ public sealed class CoreServices : IAsyncDisposable
             return;
         }
         HostTaskService? hostTasks = null;
-        hostTasks = new HostTaskService(_database, taskRepos.Git,
-            (teamId, name) => name == "main"
-                ? taskRepos.RepoOf(teamId) is { } main ? new TaskRepoInfo(main.Path, main.BaseBranch) : null
-                : taskRepos.ExtrasOf(teamId).FirstOrDefault(e => e.Name == name) is { } extra ? new TaskRepoInfo(extra.Path, extra.BaseBranch) : null,
+        ReleaseSetupChecklist? releaseChecklist = null;
+        Func<long, string, TaskRepoInfo?> repoOf = (teamId, name) => name == "main"
+            ? taskRepos.RepoOf(teamId) is { } main ? new TaskRepoInfo(main.Path, main.BaseBranch) : null
+            : taskRepos.ExtrasOf(teamId).FirstOrDefault(e => e.Name == name) is { } extra ? new TaskRepoInfo(extra.Path, extra.BaseBranch) : null;
+        hostTasks = new HostTaskService(_database, taskRepos.Git, repoOf,
             teamId => new Yawble.Core.Teams.TeamDocuments(taskRepos).Root(hostTasks!.Store.TeamName(teamId) ?? throw new InvalidOperationException("no such team")),
             async wake =>
             {
+                // The release setup check's own runs update its checklist in Needs you; nobody is told.
+                if (releaseChecklist?.OnWake(wake) == true) return;
                 // A run a script asked for is read by the script's own call: its member is never told (a tell would start the script).
-                if (ScriptStore.OfQualifiedMember(wake.Member) is not null) return;
+                if (ScriptStore.OfQualifiedMember(wake.Member) is { } scriptUse)
+                {
+                    // The release watcher's run that failed for a setup reason puts the release setup checklist in Needs you.
+                    if (releaseChecklist is not null && (string.Equals(scriptUse.Name, ReleaseSetupChecklist.WatcherScript, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(scriptUse.Key, ReleaseSetupChecklist.WatcherScript, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        try { await releaseChecklist.OnWatcherRunAsync(wake, wake.Run?.TaskId is { } taskId ? hostTasks!.Store.TaskById(taskId)?.Def : null); }
+                        catch (Exception e) when (e is not OutOfMemoryException) { _log($"tasks: the release setup checklist was not updated: {e.Message}"); }
+                    }
+                    return;
+                }
                 // A run the Concierge asked for ends as an Update in its chat (a companion client's: nowhere, it checks the status).
                 if (Concierge.TryPostTaskUpdate(wake, hostTasks!.Store.TeamName(wake.TeamId) ?? $"team {wake.TeamId}")) return;
                 var slash = wake.Member.IndexOf('/');
@@ -495,6 +508,11 @@ public sealed class CoreServices : IAsyncDisposable
                 : [],
             CloudMayDefine = () => Link.AllowsHostTerminals,
         };
+        // The release setup checklist: the team's release-<platform>-check host task, run as any program (the person's approval).
+        releaseChecklist = new ReleaseSetupChecklist(new HostTaskReleaseCheckHost(hostTasks, taskRepos.Git, repoOf,
+            async (name, ct) => (await Bus.TeamsAsync(ct)).FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))?.Id,
+            (teamId, team, path, baseBranch, ct) => taskRepos.CheckoutUpdateAsync(teamId, team, path, baseBranch, ct)));
+        Bus.ReleaseChecklist = releaseChecklist;
         var interrupted = hostTasks.Recover();
         if (interrupted > 0) _log($"tasks: {interrupted} run(s) were cut off when the app last closed; marked interrupted");
         BindHostTasksToIntegrations(new HostTaskRpc(hostTasks,
@@ -774,9 +792,11 @@ public sealed class CoreServices : IAsyncDisposable
                 new Yawble.Core.Provenance.AuditLog(_database));
         if (Concierge.Actions is not { } conciergeActions) return;
         conciergeActions.HostTasks = _conciergeHostTasks;
-        // WIRING (release setup check): the one line to change when ReleaseSetupChecklist (Tasks/ReleaseSetupChecklist.cs) is in
-        // this branch: give it ReleaseSetupChecklist.RunCheckAsync instead of the stand-in.
-        conciergeActions.ReleaseCheck = Yawble.Core.Tasks.ReleaseComputerSetup.CheckNotWiredYet;
+        // The release computer setup's last step: the release setup checklist's check (the team's release-<platform>-check,
+        // its checklist posted in Needs you). Read when the step runs: MakeHostTasks makes the checklist.
+        conciergeActions.ReleaseCheck = (team, platform, ct) =>
+            (Bus.ReleaseChecklist ?? throw new InvalidOperationException("the release setup checklist is not available: the app has no host tasks"))
+                .RunCheckAsync(team, platform, ct);
         Window.ReleaseSetupPreview = conciergeActions.ReleaseSetupPreviewAsync;
     }
 
@@ -867,6 +887,7 @@ public sealed class CoreServices : IAsyncDisposable
         Integrations.AsksChanged = Changes.Overview;
         if (Integrations.HostTasks is { } taskAsks) taskAsks.Service.Store.AsksChanged = Changes.Overview;
         if (Bus.Repos is { } notedRepos) notedRepos.SyncNotesChanged = Changes.Overview;
+        if (Bus.ReleaseChecklist is { } releaseChecklist) releaseChecklist.Changed = Changes.Overview; // Needs you's release setup checklists
     }
 
     /// <summary>

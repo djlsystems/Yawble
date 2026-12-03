@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { TIMELINE_GET, type Timeline, type TimelineBand, type YawbleApi } from '../../../shared/api';
+import { TIMELINE_GET, type Timeline, type TimelineBand } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { displayName } from '../faces/faces';
 import Modal from '../components/Modal.vue';
@@ -207,6 +208,7 @@ const unpick = (key: string) => { if (picked.value?.key === key) picked.value = 
             <tfoot><tr data-test="timeline-breakdown-total"><th scope="row">Total</th><td class="num">{{ formatDuration(breakdownTotal) }}</td><td class="num">100%</td></tr></tfoot>
           </table>
           <p v-else class="muted small">No time recorded yet.</p>
+          <p v-if="time.mostWaitedOn" class="small" data-test="timeline-most-waited-on">Most waited on: {{ time.mostWaitedOn.member }} ({{ formatDuration(time.mostWaitedOn.ms) }})</p>
           <p v-if="time.open" class="muted small">As of {{ clockSec(new Date(loadedAt || Date.now()).toISOString()) }}; asked again every 30 seconds while it is open.</p>
         </section>
 

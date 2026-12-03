@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { discussWithConcierge, hostChecksPrompt } from '../conciergeDiscuss';
 import { onMounted, ref } from 'vue';
-import type { HostCheck, YawbleApi } from '../../../shared/api';
+import type { HostCheck } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 
 // The core's startup probe: on the main window, so a person sees at once what this computer lacks
 // (Linux: the AppArmor profile, bwrap, slirp4netns) and the command that fixes it. Nothing shows when every check

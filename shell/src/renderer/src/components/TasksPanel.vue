@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { HostTaskDef, HostTaskInfo, IntegrationAsk, YawbleApi, TaskRun, TeamSummary } from '../../../shared/api';
+import type {
+  AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun, TeamSummary,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
 import { agoWords, entryAskerWords } from '../programAsks';
 import { requesterName } from '../requester';
@@ -79,6 +83,44 @@ const askEachTime = (t: HostTaskInfo) => act(async () => {
   await api.call('tasks.revoke', { teamId: teamId.value, name: t.def.name });
   editing.value = null;
 }, 'You are asked before each run of it.', `each:${t.def.name}`);
+/**
+ * The Always allow switch. Turning it on first shows exactly what it covers (the core's words) and stores nothing;
+ * Turn on confirms that cover, without a run. When what would run changed since it was shown, nothing is stored and
+ * the new cover is shown instead. Turning it off is Ask me each time.
+ */
+const covering = ref<{ name: string; answer: AlwaysAllowAnswer } | null>(null);
+/** An entry an agent asked for and the person never allowed on the computer: over the Cloud Link only under "Host terminals and programs". */
+const onlyHere = (t: HostTaskInfo) => t.confirmed === false && !cloudAllowed(api, 'hostPrograms');
+function toggleAlways(t: HostTaskInfo) {
+  const name = t.def.name;
+  if (t.approval === 'always') {
+    void act(async () => {
+      await api.call('tasks.alwaysAllow', { teamId: teamId.value!, name, on: false });
+      covering.value = null;
+    }, 'You are asked before each run of it.', `always:${name}`);
+    return;
+  }
+  if (covering.value?.name === name) { covering.value = null; return; }
+  void act(async () => {
+    covering.value = { name, answer: await api.call('tasks.alwaysAllow', { teamId: teamId.value!, name }) };
+  }, undefined, `always:${name}`);
+}
+/** A click never flips the switch by itself: it shows what the core says once the answer is in (on only after Turn on). */
+function onSwitch(e: Event, t: HostTaskInfo) {
+  (e.target as HTMLInputElement).checked = t.approval === 'always';
+  toggleAlways(t);
+}
+const confirmAlways = (t: HostTaskInfo) => act(async () => {
+  const shown = covering.value;
+  if (!shown || shown.name !== t.def.name) return;
+  const r = await api.call('tasks.alwaysAllow', { teamId: teamId.value!, name: shown.name, on: true, key: shown.answer.key });
+  if (r?.on) { covering.value = null; notice.value = 'Always allowed for this team. Nothing ran.'; return; }
+  covering.value = { name: shown.name, answer: { ...r, changed: true } };
+}, undefined, `always-on:${t.def.name}`);
+const coverIntro = (a: AlwaysAllowAnswer) => a.changed
+  ? 'What would run changed since you looked, so nothing was turned on. Always allow would now cover:'
+  : 'Always allow lets agents run it without asking you, as long as all of this stays the same:';
+
 async function runNow(t: HostTaskInfo) {
   await act(async () => {
     const r = await api.call('tasks.runNow', { teamId: teamId.value, name: t.def.name });
@@ -122,7 +164,7 @@ const lastText = (t: HostTaskInfo) => {
 };
 const durationOf = (r: TaskRun) => (r.endedAt ? `${Math.round((Date.parse(r.endedAt) - Date.parse(r.startedAt)) / 1000)} s` : '');
 
-watch(teamId, () => { editing.value = null; void load(); });
+watch(teamId, () => { editing.value = null; covering.value = null; void load(); });
 onMounted(load);
 </script>
 
@@ -171,8 +213,22 @@ onMounted(load);
         <button v-else :disabled="busy || (t.confirmed === false && !cloudAllowed(api, 'hostPrograms'))" data-test="task-run-now"
           :title="t.confirmed === false && !cloudAllowed(api, 'hostPrograms') ? onlyOnComputerText('hostPrograms') : 'Run it now yourself'" @click="runNow(t)"><BusyLabel :busy="doing === `run:${t.def.name}`" text="Starting…">Run now</BusyLabel></button>
         <button :disabled="busy" data-test="task-advanced" :aria-expanded="editing === t.def.name" @click="editing = editing === t.def.name ? null : t.def.name">Advanced</button>
+        <label v-if="!readOnly" class="switch" data-test="task-always" :title="onlyHere(t) ? onlyOnComputerText('hostPrograms') : t.approval === 'always' ? 'On: agents run it without asking you. Turn off to be asked before each run.' : 'Off: you are asked before each run.'">
+          <input type="checkbox" role="switch" data-test="task-always-switch" :checked="t.approval === 'always'" :disabled="busy || onlyHere(t)" @click.prevent="onSwitch($event, t)" />
+          <BusyLabel :busy="doing === `always:${t.def.name}`" text="Always allow…">Always allow</BusyLabel>
+        </label>
         <button class="danger" :disabled="busy" data-test="task-revoke" @click="revoke(t)"><BusyLabel :busy="doing === `revoke:${t.def.name}`" text="Revoking…">Revoke</BusyLabel></button>
       </header>
+      <div v-if="!readOnly && covering?.name === t.def.name" class="cover" data-test="task-always-cover">
+        <p class="small" data-test="task-always-cover-intro">{{ coverIntro(covering.answer) }}</p>
+        <ul class="small">
+          <li v-for="(line, i) in covering.answer.covers?.lines ?? []" :key="i" data-test="task-always-line">{{ line }}</li>
+        </ul>
+        <div class="row">
+          <button class="primary" :disabled="busy" data-test="task-always-confirm" @click="confirmAlways(t)"><BusyLabel :busy="doing === `always-on:${t.def.name}`" text="Turning on…">Turn on Always allow</BusyLabel></button>
+          <button :disabled="busy" data-test="task-always-cancel" @click="covering = null">Cancel</button>
+        </div>
+      </div>
       <ProgramOptionsForm v-if="editing === t.def.name && teamId !== null" :key="t.id" :api="api" :team-id="teamId" :repos="repos" :entry="t" :busy="busy" :saving="doing === 'save'"
         @save="save" @cancel="editing = null" @ask-each-time="askEachTime(t)" />
     </div>
@@ -221,5 +277,8 @@ select { font: inherit; font-size: 13px; padding: 4px 7px; border: 1px solid var
 .ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); }
 .danger { color: var(--bad); }
 .mini { border: 0; background: transparent; padding: 0 4px; }
+.switch { font-size: 12.5px; white-space: nowrap; }
+.cover { margin: 6px 0 2px; padding: 6px 10px; background: var(--surface-2); border-radius: 6px; overflow-wrap: anywhere; }
+.cover ul { margin: 4px 0 6px; padding-left: 18px; }
 h4 { margin: 12px 0 4px; font-size: 13px; }
 </style>

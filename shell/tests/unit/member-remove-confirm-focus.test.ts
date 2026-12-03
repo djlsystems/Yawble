@@ -8,7 +8,8 @@ import { defineComponent, h } from 'vue';
 import MemberPane from '../../src/renderer/src/components/MemberPane.vue';
 import ConfirmDialog from '../../src/renderer/src/components/ConfirmDialog.vue';
 import { confirmDialog, confirmState } from '../../src/renderer/src/confirm';
-import type { AgentCard, YawbleApi } from '../../src/shared/api';
+import type { AgentCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const card: AgentCard = {
   member: { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },

@@ -1,4 +1,4 @@
-import type { BoardCard, CardStatus } from '../../../shared/api';
+import type { BoardCard, CardStatus } from '../../../shared/coreTypes';
 import { memberStateOf, type MemberState } from '../faces/faces';
 
 /** How each status reads and its colour token (the lane comes from the core). */

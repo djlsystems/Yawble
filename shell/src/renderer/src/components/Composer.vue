@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import type { TeamSummary } from '../../../shared/api';
+import type { TeamSummary } from '../../../shared/coreTypes';
 import Icon from './Icon.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useImageAttachments, type AttachedImage } from '../imageAttachments';

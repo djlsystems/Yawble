@@ -18,7 +18,8 @@ import BoardView from '../../src/renderer/src/board/BoardView.vue';
 import SkillsDialog from '../../src/renderer/src/components/SkillsDialog.vue';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { Skill, YawbleApi } from '../../src/shared/api';
+import type { Skill } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // ---- the page's styles: styles.css, then each SFC's style blocks under its scope id
 const modules = import.meta.glob<{ default: { __scopeId?: string } }>('../../src/renderer/src/**/*.vue', { eager: true });

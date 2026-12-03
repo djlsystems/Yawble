@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from '../../src/main/install-scope';
 import UpdateBanner from '../../src/renderer/src/components/UpdateBanner.vue';
 import UpdatesSection from '../../src/renderer/src/components/UpdatesSection.vue';
-import type { UpdateInfo, UpdateStatus, YawbleApi } from '../../src/shared/api';
+import type { UpdateInfo, YawbleApi } from '../../src/shared/ipc';
+import type { UpdateStatus } from '../../src/shared/coreTypes';
 
 // Made-up paths and process lists only: nothing is run.
 const env = { ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)', ProgramW6432: 'C:\\Program Files' } as NodeJS.ProcessEnv;

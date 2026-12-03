@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import { parseRemoteHash } from '../../src/renderer/src/remoteHash';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 describe('parseRemoteHash (the remote view opened from the org dashboard)', () => {
   it('#deliverable={wf} asks for that deliverable, its team still to be found', () => {

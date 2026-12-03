@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { Connection, EnvFromConnection, HostTaskDef, HostTaskInfo, TaskPreview, YawbleApi } from '../../../shared/api';
+import type { Connection, EnvFromConnection, HostTaskDef, HostTaskInfo, TaskPreview } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { programNameFor } from '../programAsks';
 import BusyLabel from './BusyLabel.vue';

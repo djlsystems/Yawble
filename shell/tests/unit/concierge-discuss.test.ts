@@ -8,7 +8,8 @@ import TeamSyncBanner from '../../src/renderer/src/components/TeamSyncBanner.vue
 import GitBanner from '../../src/renderer/src/components/GitBanner.vue';
 import HostChecksBanner from '../../src/renderer/src/components/HostChecksBanner.vue';
 import { discussRequest, networkAskPrompt, quoted } from '../../src/renderer/src/conciergeDiscuss';
-import type { BoardCardDetail, NetworkAsk, TeamSummary, ToolAsk, YawbleApi } from '../../src/shared/api';
+import type { BoardCardDetail, NetworkAsk, TeamSummary, ToolAsk } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // "Discuss with the Concierge" on network asks, tool asks and Kanban cards: the click opens a Concierge chat about the
 // team with the question ready (discussRequest, App.vue opens it); nothing is answered. A fake api only: no core, no network.

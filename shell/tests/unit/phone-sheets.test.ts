@@ -23,7 +23,8 @@ import TerminalPane from '../../src/renderer/src/components/TerminalPane.vue';
 import { getMemberView, resetMemberViews } from '../../src/renderer/src/memberPaneView';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
 import { showChannelTerminal, terminalPane } from '../../src/renderer/src/terminalPane';
-import type { AgentCard, LogSourceInfo, TerminalBanner, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, LogSourceInfo, TerminalBanner } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // ---- the page's styles: styles.css, then each SFC's style blocks under its scope id
 const modules = import.meta.glob<{ default: { __scopeId?: string } }>('../../src/renderer/src/**/*.vue', { eager: true });

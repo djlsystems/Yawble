@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { discussWithConcierge, gitPrompt } from '../conciergeDiscuss';
 import { computed, onMounted, ref } from 'vue';
-import type { GitStatus, YawbleApi } from '../../../shared/api';
+import type { GitStatus } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import { cloudAllowed, cloudLine, INSTALL_AT_COMPUTER } from '../cloudAllows';

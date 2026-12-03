@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import { forgetTileCore, reloadTileSize, resetTileSize, setTileSize, syncTileSize, tileSize } from '../../src/renderer/src/teamTileSize';
 import { PHONE_QUERY } from '../../src/renderer/src/phone';
-import type { YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
+import type { TeamSummary } from '../../src/shared/coreTypes';
 
 const mk = (id: number, name: string) =>
   ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false }) as TeamSummary;

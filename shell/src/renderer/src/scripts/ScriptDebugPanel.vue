@@ -5,7 +5,7 @@
 // evaluates an expression in the selected frame. Its owner makes a new panel for each pause, so nothing of an earlier
 // pause is shown.
 import { computed, ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import BusyLabel from '../components/BusyLabel.vue';
 import ScriptDebugTree from './ScriptDebugTree.vue';

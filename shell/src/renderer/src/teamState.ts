@@ -1,4 +1,4 @@
-import type { TeamSummary } from '../../shared/api';
+import type { TeamSummary } from '../../shared/coreTypes';
 import { WaitingLabel } from './reportFormat';
 
 /**

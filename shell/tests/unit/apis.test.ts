@@ -8,7 +8,8 @@ import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
 import IntegrationsPanel from '../../src/renderer/src/components/IntegrationsPanel.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
-import type { ApiRow, Connection, YawbleApi } from '../../src/shared/api';
+import type { ApiRow, Connection } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>, remote = false) {
   const calls: { method: string; params: any }[] = [];

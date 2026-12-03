@@ -1,5 +1,9 @@
 import { shallowRef } from 'vue';
-import { DELIVERABLES_LIST, type ItemTime, type DeliverableCounts, type DeliverableItem, type DeliverableRow, type DeliverableRowStatus, type YawbleApi } from '../../../shared/api';
+import {
+  DELIVERABLES_LIST, type ItemTime, type DeliverableCounts, type DeliverableItem, type DeliverableRow,
+  type DeliverableRowStatus,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { displayName } from '../faces/faces';
 import { categoryLabel, categoryVar, shares } from '../timeline/time';
 import { waitSays } from '../waiting';

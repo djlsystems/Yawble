@@ -110,6 +110,7 @@ public class UiRouteTests
         teams.agents: read
         teams.approvals: read
         teams.archive: change
+        teams.bottleneck: read
         teams.checkRepos: change
         teams.create: change
         teams.defaults: read
@@ -129,7 +130,10 @@ public class UiRouteTests
         teams.quiet: read
         teams.readWeb: read, change with on
         teams.readWebSites: read
+        teams.releaseCheckAgain: change
+        teams.releaseChecklists: read
         teams.releaseSetupPreview: read
+        teams.releaseUpdateCheckout: change
         teams.removeApproval: change
         teams.removeReadWebPassthrough: change
         teams.removeRepo: change

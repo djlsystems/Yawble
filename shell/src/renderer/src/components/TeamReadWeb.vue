@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { ReadWebSite, ReadWebState, YawbleApi } from '../../../shared/api';
-import { TEAM_READ_WEB, TEAM_READ_WEB_ADD_PASSTHROUGH, TEAM_READ_WEB_LABEL, TEAM_READ_WEB_REMOVE_PASSTHROUGH, TEAM_READ_WEB_SITES } from '../../../shared/api';
+import type { ReadWebSite, ReadWebState } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import {
+  TEAM_READ_WEB, TEAM_READ_WEB_ADD_PASSTHROUGH, TEAM_READ_WEB_REMOVE_PASSTHROUGH, TEAM_READ_WEB_SITES,
+} from '../../../shared/coreTypes';
+import { TEAM_READ_WEB_LABEL } from '../../../shared/uiText';
 import { errorText, resolveApi } from '../api';
 import { useBusy } from '../busy';
 import { vChange } from '../remoteAccess';

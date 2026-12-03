@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import { noteChangeEvents } from '../../src/renderer/src/usePoll';
-import type { AgentCard, TeamSummary } from '../../src/shared/api';
+import type { AgentCard, TeamSummary } from '../../src/shared/coreTypes';
 import { fakeCore, type FakeCore } from './change-events-fake';
 
 // A team's page: its cards, questions and approvals every second, and its activity feed every 1.5 s, from a core that

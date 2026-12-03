@@ -11,7 +11,8 @@ import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
-import type { TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 let width = 375;
 beforeEach(() => {

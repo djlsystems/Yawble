@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
-import type { TeamAlert } from '../../src/shared/api';
+import type { TeamAlert } from '../../src/shared/coreTypes';
 import AlertBell from '../../src/renderer/src/components/AlertBell.vue';
 import { AlertSound, AlertSoundGapMs, AlertSoundStorageKey, alertKey, readAlertSound, writeAlertSound } from '../../src/renderer/src/alertSound';
 

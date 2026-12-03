@@ -415,11 +415,69 @@ public class RolesAndHireListTests
             Assert.Equal([new HireListRow("Coder", "claude", null, 4), new HireListRow("Tester", "claude", null, null, "Coder", 2)], store.HireList(beta));
     }
 
+    [Theory]
+    [InlineData("{\"count\":null}")]
+    [InlineData("{\"ratioEvery\":null}")]
+    [InlineData("{\"ratioOf\":null}")]
+    [InlineData("{\"count\":null,\"ratioOf\":null,\"ratioEvery\":null}")]
+    public async Task Card1030_NullsAreUnsetAndInvalidTypesAreRefused(string fields)
+    {
+        string hiring = "";
+        await using var rig = await ManagerRunAsync(async (r, team) =>
+        {
+            var row = JsonNode.Parse(fields)!.AsObject();
+            row["role"] = "Tester";
+            row["agent"] = "claude";
+            await r.Call("teams.setHireList", new { team, rows = new[] { row } });
+            var saved = Assert.Single((await r.Call("teams.hireList", new { team }))!.AsArray())!.AsObject();
+            foreach (var key in new[] { "count", "ratioOf", "ratioEvery" }) Assert.False(saved.ContainsKey(key));
+
+            foreach (var field in new[] { "count", "ratioEvery" })
+            foreach (var json in new[] { "1.5", "\"2\"", "true", "{}", "[]" })
+            {
+                var invalid = new JsonObject { ["role"] = "Tester", ["agent"] = "claude", [field] = JsonNode.Parse(json) };
+                Assert.Equal("bad_params", (await r.Refused("teams.setHireList", new { team, rows = new[] { invalid } })).Code);
+            }
+            Assert.Equal("bad_hire_list", (await r.Refused("teams.setHireList", new
+            {
+                team, rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = (int?)null } },
+            })).Code);
+        }, async run => hiring = (await Tool(run, "hiring", new { })).Text);
+        Assert.False(Assert.Single(JsonNode.Parse(hiring)!["hireList"]!.AsArray())!.AsObject().ContainsKey("setting"));
+    }
+
+    [Theory]
+    [InlineData("5")]
+    [InlineData("true")]
+    public async Task Card1030_NonStringRatioRoleIsRefused(string json)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        await rig.Call("teams.setHireList", new { team, rows = new object[] { new { role = "Tester", agent = "claude" } } });
+        var invalid = new JsonObject { ["role"] = "Tester", ["agent"] = "claude", ["ratioOf"] = JsonNode.Parse(json) };
+        Assert.Contains((await rig.Refused("teams.setHireList", new { team, rows = new[] { invalid } })).Code, new[] { "bad_params", "bad_hire_list" });
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(20, 10)]
+    public async Task Card1030_InclusiveBalanceBoundsRoundTrip(int count, int every)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        await rig.Call("teams.setHireList", new { team, rows = new object[] { new { role = "Developer", agent = "claude", count }, new { role = "Tester", agent = "claude", ratioOf = "DEVELOPER", ratioEvery = every } } });
+        var rows = (await rig.Call("teams.hireList", new { team }))!.AsArray();
+        Assert.Equal(count, rows[0]!["count"]!.GetValue<int>());
+        Assert.Equal(every, rows[1]!["ratioEvery"]!.GetValue<int>());
+        Assert.Equal("Developer", rows[1]!["ratioOf"]!.GetValue<string>());
+    }
+
     public static TheoryData<string, object, string> BadBalances => new()
     {
         { "both", new { role = "Tester", agent = "claude", count = 1, ratioOf = "Developer", ratioEvery = 2 }, "the Tester row has both a count and a ratio; give one or the other" },
         { "count and ratioEvery", new { role = "Tester", agent = "claude", count = 1, ratioEvery = 2 }, "the Tester row has both a count and a ratio; give one or the other" },
         { "count 0", new { role = "Tester", agent = "claude", count = 0 }, "the Tester row's count must be from 1 to 20: 0 is not" },
+        { "count -1", new { role = "Tester", agent = "claude", count = -1 }, "the Tester row's count must be from 1 to 20: -1 is not" },
         { "count 21", new { role = "Tester", agent = "claude", count = 21 }, "the Tester row's count must be from 1 to 20: 21 is not" },
         { "count huge", new { role = "Tester", agent = "claude", count = 10_000_000_000L }, "the Tester row's count must be from 1 to 20: 2147483647 is not" },
         { "every 0", new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 0 }, "the Tester row's ratio must be 1 per 1 to 10 Developer: 0 is not" },
@@ -459,6 +517,68 @@ public class RolesAndHireListTests
         Assert.Equal("bad_params", (await rig.Refused("teams.setHireList", new { team, rows = new object[] { new { role = "Tester", agent = "claude", count = 1.5 } } })).Code);
         Assert.Equal("bad_params", (await rig.Refused("teams.setHireList", new { team, rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = true } } })).Code);
         Assert.Empty((await rig.Call("teams.hireList", new { team }))!.AsArray());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("\t")]
+    [InlineData("\r\n")]
+    [InlineData("\u00a0")]
+    [InlineData("\u3000")]
+    [InlineData("\u2028")]
+    [InlineData("\u200b")]
+    public async Task Card1030_BlankRatioRoles_AreRefusedWithoutChangingState(string ratioOf)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var list = (await rig.Call("teams.hireList", new { team }))!.ToJsonString();
+        var defaults = (await rig.Call("teams.defaults"))!.ToJsonString();
+        var teams = (await rig.Call("teams.list"))!.ToJsonString();
+        foreach (var rows in new[] {
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf } },
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf, ratioEvery = 2 } } })
+        {
+            foreach (var call in new (string Method, object Args)[] {
+                ("teams.setHireList", new { team, rows }),
+                ("teams.setDefaults", new { hireList = rows }),
+                ("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows }) })
+            {
+                var refused = await rig.Refused(call.Method, call.Args);
+                if (ratioOf == "\u200b")
+                {
+                    Assert.Equal("bad_hire_list", refused.Code);
+                    Assert.Equal(rows.Length == 2 && rows[1].GetType().GetProperty("ratioEvery") is not null
+                        ? "the Tester row's ratio counts \u200b, which is not on this hire list (Developer, Tester)"
+                        : "the Tester row's ratio needs how many \u200b members each one is for (ratioEvery)", refused.Message);
+                }
+                else
+                    Assert.Equal(("bad_params", "the Tester hire list row's ratioOf must name a role"), (refused.Code, refused.Message));
+                Assert.Equal(list, (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
+                Assert.Equal(defaults, (await rig.Call("teams.defaults"))!.ToJsonString());
+                Assert.Equal(teams, (await rig.Call("teams.list"))!.ToJsonString());
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Card1030_RatioRoleUsesListSpelling_AndNumberErrorsNameTheRow()
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = "developer", ratioEvery = 2 } };
+        await rig.Call("teams.setHireList", new { team, rows });
+        Assert.Equal("Developer", (await rig.Call("teams.hireList", new { team }))![1]!["ratioOf"]!.GetValue<string>());
+        await rig.Call("teams.setDefaults", new { hireList = rows });
+        Assert.Equal("Developer", (await rig.Call("teams.defaults"))!["hireList"]![1]!["ratioOf"]!.GetValue<string>());
+        var beta = (await rig.Call("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows }))!["teamId"]!.GetValue<long>();
+        Assert.Equal("Developer", (await rig.Call("teams.hireList", new { team = beta }))![1]!["ratioOf"]!.GetValue<string>());
+        foreach (var key in new[] { "count", "ratioEvery" })
+        {
+            var row = new Dictionary<string, object> { ["role"] = "Tester", ["agent"] = "claude", [key] = true };
+            var refused = await rig.Refused("teams.setHireList", new { team, rows = new[] { row } });
+            Assert.Equal(("bad_params", $"the Tester hire list row's {key} must be a whole number"), (refused.Code, refused.Message));
+        }
     }
 
     public static TheoryData<string, object> NonTextRatioOfs => new()
@@ -706,5 +826,42 @@ public class RolesAndHireListTests
         Assert.Contains("hire list", hiring);
         Assert.Contains("`role`", hiring);
         Assert.DoesNotContain("Most tasks need one developer and one tester", hiring);
+    }
+
+    [Fact]
+    public void TheHiringAndManagerSkills_CountTestersForVerifyCards_AndRebalanceATesterQueue()
+    {
+        static string Flat(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ");
+        var hiring = Flat(SkillCatalog.BuiltIns.Single(s => s.Name == "hiring").Body);
+        foreach (var needle in new[]
+                 {
+                     "Count the verify cards too: each build card makes a verify card, plus a re-verify after every FAIL.",
+                     "Hire one tester for every 2-3 developers busy at once, and at least one tester whenever any verify card is planned.",
+                     "Never have more developers busy than the testers can verify",
+                     "The same rule holds for a reviewer, or any role on the hire list that checks and closes other members' cards.",
+                     "When the hire list sets a count or a ratio for a role, follow it instead",
+                     "\"count: 2\"", "\"1 per 3 Developer\"",
+                 })
+        {
+            Assert.Contains(needle, hiring);
+        }
+
+        var manager = Flat(SkillCatalog.BuiltIns.Single(s => s.Name == "manager").Body);
+        foreach (var needle in new[]
+                 {
+                     "Count testers for the verify cards: each build card makes one, plus a re-verify after a FAIL.",
+                     "One tester for every 2-3 developers busy at once, at least one whenever a verify card is planned",
+                     "On each wake and when planning, look at the queues: if a tester (or whichever role closes cards) has 2 or more cards queued while developers are idle",
+                     "a deliverable's waiting on a teammate passes about a third of its time",
+                     "hire another tester (within the hire list and the run slots)",
+                     "give an idle developer work that overlaps no one's files and needs no verify",
+                     "Never have a developer verify its own card.",
+                     "`status`, the Team page and your wake digest show a bottleneck line",
+                     "\"TesterWren has 4 cards queued; 5 developers idle: hire a tester?\"",
+                     "the deliverable's time split names who was waited on most",
+                 })
+        {
+            Assert.Contains(needle, manager);
+        }
     }
 }

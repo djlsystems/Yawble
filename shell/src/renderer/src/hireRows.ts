@@ -1,4 +1,4 @@
-import type { HireRow } from '../../shared/api';
+import type { HireRow } from '../../shared/coreTypes';
 
 /** A hire list row's setting: none, a count of the role, or one per N busy members of another role on the list. */
 export type HireBalance = 'none' | 'count' | 'ratio';

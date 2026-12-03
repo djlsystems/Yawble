@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import LogsDialog from '../../src/renderer/src/components/LogsDialog.vue';
-import type { LogSourceInfo, YawbleApi } from '../../src/shared/api';
+import type { LogSourceInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // All activity with levels, as core/src/Yawble.Core/Logs/LogSources.cs gives it (levels: true, each row's level after
 // its columns); Tool calls without. The Level values are the ones LogRpc.QueryLevel accepts.

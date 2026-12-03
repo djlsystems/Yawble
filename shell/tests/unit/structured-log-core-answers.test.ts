@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LogsDialog from '../../src/renderer/src/components/LogsDialog.vue';
-import type { LogSourceInfo, YawbleApi } from '../../src/shared/api';
+import type { LogSourceInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Structured logs end to end: the shell against core-shaped answers. The Tool calls columns and the Diagnostics source are
 // as core/src/Yawble.Core/Logs/LogSources.cs and FileLogs.cs give them; the Level values are the ones LogRpc.QueryLevel

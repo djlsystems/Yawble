@@ -160,6 +160,8 @@ public class AuditClassificationTests
         "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
         // A Debug run from the editor (its stop is scripts.stop; its steps and the breakpoints are not recorded).
         "scripts.debugStart",
+        // An entry's Always allow switch turned on or off ("on"); without "on" it only shows what it would cover.
+        "tasks.alwaysAllow",
         "tasks.approve",
         "tasks.cancel",
         "tasks.decline",
@@ -182,6 +184,9 @@ public class AuditClassificationTests
         "teams.addReadWebPassthrough",
         "teams.removeReadWebPassthrough",
         "teams.makeMain",
+        // The release setup checklist: Check again runs the check task (asked as any program), and its line action updates the checkout.
+        "teams.releaseCheckAgain",
+        "teams.releaseUpdateCheckout",
         "teams.pause",
         "teams.push",
         "teams.removeApproval",

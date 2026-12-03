@@ -59,6 +59,7 @@ public sealed class UiRpc
         new SkillRoutes(skills).Register(_routes);
         new TriggerRoutes(bus).Register(_routes);
         _releaseSetup.Register(_routes);
+        new ReleaseRoutes(bus).Register(_routes);
     }
 
     private readonly ReleaseSetupRoutes _releaseSetup = new();

@@ -6,7 +6,7 @@
 // Params: `None` takes no params; `Loose` takes any object (the handler reads it itself, the shape is not written
 // here); anything else is the exact shape the core's handler reads. Result: `any` where the shape is the caller's own.
 import type {
-  CloudAllows,
+  AlwaysAllowAnswer, CloudAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
   AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardList,
   BranchRealignResult, BranchSyncResult, CommandLines, CommitDiff, CommitRange, CommitShow, CommitsResolved,
@@ -21,7 +21,7 @@ import type {
   TeamDefaults, TeamDefaultsSaved, TeamFolders, TeamGitResult, TeamGitStatus, TeamHireRow, TeamHosts, TeamLessons, TeamQuiet,
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
-} from './api';
+} from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
@@ -128,7 +128,7 @@ export const CORE_METHODS = {
   'concierge.send': m<Loose, { id: string }>(),
   'concierge.setDefaults': m<Loose, any>(),
   // Settings > Concierge > Notes: the kept versions, one version's text, Restore (a new version by the person).
-  'concierge.notesVersions': m<void, { versions: import('./api').ConciergeNotesVersion[]; current: number }>(),
+  'concierge.notesVersions': m<void, { versions: import('./coreTypes').ConciergeNotesVersion[]; current: number }>(),
   'concierge.notesVersion': m<{ version: number }, { version: number; text: string }>(),
   'concierge.notesRestore': m<{ version: number }, { version: number; restored: number }>(),
   'concierge.setTeam': m<Loose, any>(),
@@ -268,7 +268,7 @@ export const CORE_METHODS = {
   'monitor.messages': m<{ after?: number; limit?: number }, any>(),
   'monitor.snapshot': m<None, unknown>(),
   'monitor.steps': m<{ after?: number; sinceMinutes?: number; limit?: number }, any>(),
-  'monitor.readWeb': m<{ sinceMinutes?: number; limit?: number }, { groups: import('./api').ReadWebGroup[] }>(),
+  'monitor.readWeb': m<{ sinceMinutes?: number; limit?: number }, { groups: import('./coreTypes').ReadWebGroup[] }>(),
 
   'network.answer': m<Loose, NetworkAnswer>(),
   'network.asks': m<Loose, NetworkAsk[]>(),
@@ -350,6 +350,7 @@ export const CORE_METHODS = {
 
   'stats.workSeries': m<WorkSeriesParams, WorkSeriesAnswer>(),
 
+  'tasks.alwaysAllow': m<{ teamId: number; name: string; on?: boolean; key?: string }, AlwaysAllowAnswer>(),
   'tasks.asks': m<Loose, IntegrationAsk[]>(),
   'tasks.cancel': m<Loose, any>(),
   'tasks.delete': m<Loose, any>(),
@@ -365,6 +366,8 @@ export const CORE_METHODS = {
   'teams.agents': m<{ teamId: number }, any>(),
   'teams.approvals': m<{ teamId: number }, any>(),
   'teams.archive': m<{ teamId: number }, any>(),
+  /** The Team page's banner: where work piles up ("TesterAmy has 3 cards queued; 2 developers idle: hire a tester?"), or null. */
+  'teams.bottleneck': m<{ teamId: number }, { bottleneck: string | null }>(),
   'teams.checkRepos': m<{ name?: string; repos: ({ url: string } | { path: string })[] }, { results: { ok: boolean; reason?: string }[] }>(),
   'teams.create': m<Loose, { teamId: number; main?: string | null; added?: string[] }>(),
   'teams.githubRepos': m<None, { github: { nameWithOwner: string; url: string }[]; recent: string[] }>(),
@@ -376,10 +379,13 @@ export const CORE_METHODS = {
   'teams.hireList': m<Loose, TeamHireRow[]>(),
   'teams.lessons': m<{ teamId: number }, TeamLessons>(),
   'teams.localhost': m<Loose, { on: boolean }>(),
-  'teams.readWeb': m<{ teamId: number; on?: boolean; confirm?: boolean }, import('./api').ReadWebState>(),
-  'teams.readWebSites': m<{ teamId: number }, { sites: import('./api').ReadWebSite[] }>(),
-  'teams.addReadWebPassthrough': m<{ teamId: number; host: string }, import('./api').ReadWebState>(),
-  'teams.removeReadWebPassthrough': m<{ teamId: number; host: string }, import('./api').ReadWebState>(),
+  'teams.readWeb': m<{ teamId: number; on?: boolean; confirm?: boolean }, import('./coreTypes').ReadWebState>(),
+  'teams.readWebSites': m<{ teamId: number }, { sites: import('./coreTypes').ReadWebSite[] }>(),
+  'teams.releaseChecklists': m<{ teamId?: number; all?: boolean }, import('./coreTypes').ReleaseChecklist[]>(),
+  'teams.releaseCheckAgain': m<{ teamId: number; platform: string }, import('./coreTypes').ReleaseChecklist>(),
+  'teams.releaseUpdateCheckout': m<{ teamId: number; platform: string }, { message: string; entry: import('./coreTypes').ReleaseChecklist | null }>(),
+  'teams.addReadWebPassthrough': m<{ teamId: number; host: string }, import('./coreTypes').ReadWebState>(),
+  'teams.removeReadWebPassthrough': m<{ teamId: number; host: string }, import('./coreTypes').ReadWebState>(),
   'teams.pause': m<{ teamId: number }, any>(),
   'teams.push': m<Loose, any>(),
   'teams.quiet': m<{ teamId: number }, TeamQuiet>(),
@@ -393,8 +399,8 @@ export const CORE_METHODS = {
   'teams.setHireList': m<Loose, any>(),
   'teams.setRepo': m<Loose, any>(),
   'teams.setRepoPullRequests': m<Loose, any>(),
-  'teams.makeMainPreview': m<{ teamId: number; name: string }, import('./api').MakeMainPreview>(),
-  'teams.makeMain': m<{ teamId: number; name: string }, import('./api').MakeMainResult>(),
+  'teams.makeMainPreview': m<{ teamId: number; name: string }, import('./coreTypes').MakeMainPreview>(),
+  'teams.makeMain': m<{ teamId: number; name: string }, import('./coreTypes').MakeMainResult>(),
   'teams.releaseSetupPreview': m<{ teamId: number; repo?: string }, { platform: string; team: string; plan: string; nothingToChange: boolean; steps: { title: string; inPlace: boolean }[] }>(),
   'teams.syncToBase': m<Loose, TeamSyncState>(),
   'teams.unarchive': m<{ teamId: number }, any>(),

@@ -1,5 +1,6 @@
 import { shallowRef } from 'vue';
-import { GIT_COMMITS_RESOLVE, GIT_COMMITS_RESOLVE_MAX, type CommitMatch, type CommitsResolved, type YawbleApi } from '../../shared/api';
+import { GIT_COMMITS_RESOLVE, GIT_COMMITS_RESOLVE_MAX, type CommitMatch, type CommitsResolved } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
 import { LOCAL_MARK } from './localMark';
 
 // A commit-shaped ID in text (commitView.ts isCommitId) is a link only once the core confirms it is a commit

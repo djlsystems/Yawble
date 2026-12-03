@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
-import type { IntegrationAsk, YawbleApi } from '../../../shared/api';
+import type { IntegrationAsk } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import TaskAskCard from './TaskAskCard.vue';
 import { requesterName } from '../requester';
 

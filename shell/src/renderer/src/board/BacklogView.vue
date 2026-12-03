@@ -2,7 +2,8 @@
 import { readOnly, vChange } from '../remoteAccess';
 import { computed, onMounted, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
-import type { BacklogAttachment, BacklogItem, BacklogItemDetail, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { BacklogAttachment, BacklogItem, BacklogItemDetail, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import { renderMarkdown } from '../markdown';

@@ -1,4 +1,4 @@
-import type { ArgGroup } from '../../shared/api';
+import type { ArgGroup } from '../../shared/coreTypes';
 
 // Helpers for the agent editor (Settings > Agents). The core's AgentArgsValidator is the authority on what may be added
 // or removed (agentProfiles.check / update refuse a clash); the lock reasons come from the core with each group.

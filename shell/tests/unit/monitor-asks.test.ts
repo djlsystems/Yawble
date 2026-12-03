@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import type { NetworkAsk, ToolAsk, YawbleApi } from '../../src/shared/api';
+import type { NetworkAsk, ToolAsk } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { MonitorModel } from '../../src/renderer/src/monitor/model';
 
 // The Monitor view reads the waiting network and tool asks the way Needs you does

@@ -7,7 +7,8 @@ import ScriptMemberPane from '../../src/renderer/src/components/ScriptMemberPane
 import { errorPlace, plainEditor, scriptRequest, startedByText, type ScriptRun, type ScriptSetting, type ScriptSummary, type ScriptTeam } from '../../src/renderer/src/scripts/scripts';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
-import type { AgentCard, CoreEvent, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, TeamSummary } from '../../src/shared/coreTypes';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 // The Scripts page: the list by team, a new script from a starter, a script from a file, and the designer (the files
 // as a tree, typing written to the working files, script.json as a form, Save and what it refuses, Run and the output

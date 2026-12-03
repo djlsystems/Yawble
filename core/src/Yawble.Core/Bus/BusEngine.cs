@@ -389,6 +389,9 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// <summary>The folder asks (a folder an agent asked to read or write), behind the request_folder tool; null when not wired.</summary>
     public Integrations.FolderAskService? FolderAsks { get; set; }
 
+    /// <summary>The release setup checklists in Needs you (one per team and platform); null when there are no host tasks.</summary>
+    public Tasks.ReleaseSetupChecklist? ReleaseChecklist { get; set; }
+
     internal Task<Message> HandbackAsync(RunContext run, string delivered, CancellationToken ct) =>
         WithGate(() =>
         {
@@ -801,6 +804,8 @@ public sealed partial class BusEngine : IAsyncDisposable
             OpenQuestions = [.. _store.OpenDecisions(member.Team)
                 .Where(q => q.CorrelationId == items[0].CorrelationId && string.Equals(q.Source, member.Qualified, StringComparison.OrdinalIgnoreCase))
                 .Select(q => (q.Seq, Text(q, "question") ?? ""))],
+            // The Manager is told where work piles up (a tester holding cards while developers sit idle), only when it does.
+            Bottleneck = member.Role == MemberRole.Manager ? Teams.Bottleneck.Line(TeamStatus(member.TeamId)) : null,
         };
         var cancel = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

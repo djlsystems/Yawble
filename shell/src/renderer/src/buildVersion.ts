@@ -1,4 +1,4 @@
-import type { AppVersion } from '../../shared/api';
+import type { AppVersion } from '../../shared/coreTypes';
 
 // What vite.config.mts put in at build time (scripts/build-version.mjs). The About section shows the core's version
 // (app.version); this is its fallback when the core cannot say (an older core, or the call failed).

@@ -3,7 +3,8 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
 import TerminalPane from '../../src/renderer/src/components/TerminalPane.vue';
-import type { AgentTestSession, DetectedCli, YawbleApi } from '../../src/shared/api';
+import type { AgentTestSession, DetectedCli } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { closeTerminalPane, showChannelTerminal, terminalPane } from '../../src/renderer/src/terminalPane';
 
 // An agent's Terminal / Test session is released when the person is done:

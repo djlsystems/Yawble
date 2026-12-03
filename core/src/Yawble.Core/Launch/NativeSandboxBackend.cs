@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using Yawble.Core.Sandboxing;
 
 namespace Yawble.Core.Launch;
 
@@ -106,10 +107,17 @@ internal static partial class SandboxStreamingAbi
 /// Linux, the sandbox's kill SIGKILLs bwrap, and bwrap runs with --unshare-pid and --die-with-parent
 /// (microsoft/mxc bubblewrap/common/bwrap_command.rs:427-437 at v1.0.1), so the kernel ends the whole PID namespace:
 /// the kill reaches processes that left the process group, which a process-group kill does not.
+/// A run's compute limits (<see cref="RunLimits"/>) are set up before the spawn and put on what the sandbox started
+/// right after it; a run whose limits cannot be applied is not started.
 /// </summary>
-public sealed class NativeSandboxBackend : ISandboxBackend
+public sealed class NativeSandboxBackend(RunLimits? limits = null) : ISandboxBackend, IRunLimitedBackend
 {
+    private ComputeLimits? _compute;
+
     public string Name => "yawble-ffi";
+
+    /// <summary>This backend for one run, under that run's limits (none when the backend has no <see cref="RunLimits"/>).</summary>
+    public ISandboxBackend WithLimits(ComputeLimits compute) => limits is null ? this : new NativeSandboxBackend(limits) { _compute = compute };
 
     /// <summary>MXC_STATUS_* is never negative: this marks the core's own refusal before the sandbox was called.</summary>
     public const int PreflightStatus = -2;
@@ -129,35 +137,51 @@ public sealed class NativeSandboxBackend : ISandboxBackend
         if (missing.Count > 0) throw new SandboxStartException(PreflightStatus, MissingGrantsReason + string.Join(", ", missing));
     }
 
-    public ISandboxProcess Spawn(string requestJson)
+    public ISandboxProcess Spawn(string requestJson) => Start(requestJson, pty: false, (json, h) =>
     {
-        Preflight(requestJson);
         var error = default(SandboxStreamingAbi.ErrorDetail);
-        var (status, handle) = SpawnThread.Run(() =>
-        {
-            var s = SandboxStreamingAbi.SpawnJson(SandboxStreamingAbi.Utf8Z(requestJson), 0, out var h, ref error);
-            return (s, h);
-        });
-        if (status != 0 || handle == IntPtr.Zero) throw SandboxStreamingAbi.Refused(status, ref error);
-        SandboxStreamingAbi.ErrorDetailFree(ref error);
-        var process = new NativeSandboxProcess(handle, pty: false);
-        // The headless CLI gets an empty, closed stdin: claude -p and grok -p must never wait on it.
-        process.CloseInput();
-        return process;
-    }
+        var status = SandboxStreamingAbi.SpawnJson(SandboxStreamingAbi.Utf8Z(json), 0, out h, ref error);
+        return (status, h, error);
+    });
 
-    public ISandboxProcess SpawnWithPty(string requestJson, PtySize size)
+    public ISandboxProcess SpawnWithPty(string requestJson, PtySize size) => Start(requestJson, pty: true, (json, h) =>
+    {
+        var error = default(SandboxStreamingAbi.ErrorDetail);
+        var status = SandboxStreamingAbi.SpawnPtyJson(SandboxStreamingAbi.Utf8Z(json), 0, size.Rows, size.Cols, out h, ref error);
+        return (status, h, error);
+    });
+
+    private delegate (int Status, IntPtr Handle, SandboxStreamingAbi.ErrorDetail Error) SpawnCall(string requestJson, IntPtr handle);
+
+    private ISandboxProcess Start(string requestJson, bool pty, SpawnCall spawn)
     {
         Preflight(requestJson);
-        var error = default(SandboxStreamingAbi.ErrorDetail);
-        var (status, handle) = SpawnThread.Run(() =>
+        var session = limits is not null && _compute is not null ? limits.Begin(_compute) : RunLimitSession.None;
+        try
         {
-            var s = SandboxStreamingAbi.SpawnPtyJson(SandboxStreamingAbi.Utf8Z(requestJson), 0, size.Rows, size.Cols, out var h, ref error);
-            return (s, h);
-        });
-        if (status != 0 || handle == IntPtr.Zero) throw SandboxStreamingAbi.Refused(status, ref error);
-        SandboxStreamingAbi.ErrorDetailFree(ref error);
-        return new NativeSandboxProcess(handle, pty: true);
+            var submitted = session.ApplyToRequest(requestJson);
+            var (status, handle, error) = SpawnThread.Run(() => spawn(submitted, IntPtr.Zero));
+            if (status != 0 || handle == IntPtr.Zero) throw SandboxStreamingAbi.Refused(status, ref error);
+            SandboxStreamingAbi.ErrorDetailFree(ref error);
+            var process = new NativeSandboxProcess(handle, pty, session);
+            try
+            {
+                session.Attach(process.Id);
+            }
+            catch
+            {
+                process.Dispose();
+                throw;
+            }
+            // The headless CLI gets an empty, closed stdin: claude -p and grok -p must never wait on it.
+            if (!pty) process.CloseInput();
+            return process;
+        }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
     }
 }
 
@@ -204,10 +228,12 @@ internal sealed class NativeSandboxProcess : ISandboxProcess
     private readonly object _lock = new();
     private IntPtr _handle;
     private NativeWriteStream? _input;
+    private readonly RunLimitSession _limits;
 
-    public NativeSandboxProcess(IntPtr handle, bool pty)
+    public NativeSandboxProcess(IntPtr handle, bool pty, RunLimitSession? limits = null)
     {
         _handle = handle;
+        _limits = limits ?? RunLimitSession.None;
         Id = (int)SandboxStreamingAbi.SandboxId(handle);
         // A PTY hands out its writer and a reader over the master; the reader must be taken first
         // (PtySandbox in streaming.rs keeps them as one "individual" access mode).
@@ -240,7 +266,8 @@ internal sealed class NativeSandboxProcess : ISandboxProcess
             if (_handle == IntPtr.Zero) throw new ObjectDisposedException(nameof(NativeSandboxProcess));
             var status = SandboxStreamingAbi.TryWait(_handle, out var exit, out var running, out var timedOut);
             if (status != 0) throw new IOException($"mxc_sandbox_try_wait failed (status {status})");
-            return running != 0 ? null : new SandboxExit(exit, timedOut != 0);
+            // The run's end, with the limit that stopped it when one did (read while the run's scope is still held).
+            return running != 0 ? null : _limits.Finish(new SandboxExit(exit, timedOut != 0));
         }
     }
 
@@ -278,6 +305,8 @@ internal sealed class NativeSandboxProcess : ISandboxProcess
             _handle = IntPtr.Zero;
         }
         _input?.Dispose();
+        // After the tree is gone: the run's scope (and its holder) goes too.
+        _limits.Dispose();
     }
 }
 
