@@ -7,32 +7,22 @@ import {
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { ago } from '../board/cards';
 import CardPanel from '../board/CardPanel.vue';
-import LoadingNote from '../components/LoadingNote.vue';
 import Icon from '../components/Icon.vue';
-import MemberAvatar from '../faces/MemberAvatar.vue';
-import { displayName } from '../faces/faces';
-import { workerSays } from '../waiting';
 import { useNarrow } from '../narrowScreen';
 import { pushEscape } from '../escapeClose';
 import { readOnly } from '../remoteAccess';
 import { cloudAllowed } from '../cloudAllows';
 import OnlyOnComputer from '../components/OnlyOnComputer.vue';
-import OverallTime from '../timeline/OverallTime.vue';
-import { hasTime, openTimeline } from '../timeline/time';
-import ItemLink from './ItemLink.vue';
-import TimeBar from './TimeBar.vue';
 import DeliverablePane from './DeliverablePane.vue';
-import DeliverableStatusIcon from './DeliverableStatusIcon.vue';
-import GoalPicker from '../goals/GoalPicker.vue';
+import DeliverablesTable from './DeliverablesTable.vue';
 import AssignGoalDialog from '../goals/AssignGoalDialog.vue';
 import WorkChart from '../charts/WorkChart.vue';
 import '../charts/workChart.css';
 import { defaultBucket, rememberedBucket } from '../charts/workChart';
 import type { WorkBucket, WorkBucketSize } from '../../../shared/workSeries';
 import {
-  Chips, DefaultFilters, formatHash, highlight, inChip, isDeliverablesHash, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows, statusLook, statusTip,
+  Chips, DefaultFilters, formatHash, inChip, isDeliverablesHash, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows,
   summaryLine, todayByHour, type Chip, type Filters, type GoalFilter, type SortKey, type DeliverablesRequest,
 } from './page';
 
@@ -290,8 +280,6 @@ function noteFresh(rows: DeliverableRow[]) {
 
 // ---- sorting ----
 function sortBy(key: SortKey) { filters.value = { ...filters.value, sort: nextSort(filters.value.sort, key) }; }
-const arrow = (key: SortKey) => (filters.value.sort.key === key ? (filters.value.sort.desc ? ' ▾' : ' ▴') : '');
-const ariaSort = (key: SortKey) => (filters.value.sort.key === key ? (filters.value.sort.desc ? 'descending' : 'ascending') : undefined);
 function setChip(c: Chip) { filters.value = { ...filters.value, chip: c }; }
 function setTeam(v: string) { filters.value = { ...filters.value, teamId: v ? Number(v) : null }; }
 function clearFilters() { goalFilter.value = null; filters.value = { ...filters.value, teamId: null, q: '', chip: 'all' }; }
@@ -352,22 +340,10 @@ function pickAll() { picked.value = allPicked.value ? new Set() : new Set(shown.
 function clearPicked() { picked.value = new Set(); pickedLast = null; }
 const assigning = ref(false);
 function assigned() { assigning.value = false; clearPicked(); }
-/** The table's columns: the checkbox column is not shown to a Visitor, who can change nothing. */
-const columns = computed(() => (readOnly.value ? 8 : 9));
 
 // ---- the card panel (the board's), opened from the pane's cards ----
 const openCard = ref<number | null>(null);
 const Lanes = [{ id: 'todo' as const, label: 'To Do' }, { id: 'in-progress' as const, label: 'In Progress' }, { id: 'blocked' as const, label: 'Needs You' }, { id: 'done' as const, label: 'Done' }];
-
-// ---- the Who column: who works it now, then the owner ----
-type Face = { name: string; state: 'running' | 'waiting' | 'idle'; says: string };
-function faces(w: DeliverableRow): Face[] {
-  const out: Face[] = w.members.map((m) => ({ name: m.name, state: m.state === 'running' ? 'running' : 'waiting',
-    says: `${displayName(m.name)}: ${workerSays(m)}` }));
-  if (w.owner && !w.members.some((m) => m.name === w.owner)) out.push({ name: w.owner, state: 'idle', says: `${displayName(w.owner)}: owner` });
-  return out;
-}
-const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: w.id, title: w.title, team: w.team });
 </script>
 
 <template>
@@ -429,74 +405,10 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
 
         <div class="split" :class="{ withItem: !!open }">
           <div v-show="!(phone && open)" ref="listEl" class="listwrap" data-test="deliverables-listwrap">
-            <table class="list" :class="{ narrow: !!open }" data-test="deliverables-table">
-              <thead>
-                <tr>
-                  <th v-if="!readOnly" class="pk"><input type="checkbox" :checked="allPicked" :indeterminate="pickedRows.length > 0 && !allPicked" :disabled="!shown.length"
-                    aria-label="Select every deliverable shown" title="Select every deliverable shown" data-test="deliverables-pick-all" @change="pickAll" /></th>
-                  <th class="sortable" :aria-sort="ariaSort('status')" data-test="deliverables-sort-status" @click="sortBy('status')">Status{{ arrow('status') }}</th>
-                  <th class="sortable" :aria-sort="ariaSort('title')" data-test="deliverables-sort-title" @click="sortBy('title')">Deliverable{{ arrow('title') }}</th>
-                  <th class="sortable" :aria-sort="ariaSort('item')" data-test="deliverables-sort-item" @click="sortBy('item')">Item{{ arrow('item') }}</th>
-                  <th class="sortable tm" :aria-sort="ariaSort('team')" data-test="deliverables-sort-team" @click="sortBy('team')">Team{{ arrow('team') }}</th>
-                  <th class="who">Who</th>
-                  <th class="sortable" :aria-sort="ariaSort('elapsed')" data-test="deliverables-sort-elapsed" @click="sortBy('elapsed')">Elapsed{{ arrow('elapsed') }}</th>
-                  <th class="sortable when" :aria-sort="ariaSort('last')" data-test="deliverables-sort-last" @click="sortBy('last')">Last activity{{ arrow('last') }}</th>
-                  <th class="gl">Goal</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="w in shown" :key="w.id" :class="[statusLook(w).status, { sel: selected === w.id, cur: cursor === w.id, fresh: fresh.has(w.id), working: w.working, picked: picked.has(w.id) }]"
-                  :aria-selected="selected === w.id" :data-wf="w.id" :data-status="w.status" data-test="deliverables-row" @click="select(w)">
-                  <td v-if="!readOnly" class="pk" @click.stop><input type="checkbox" :checked="picked.has(w.id)" :aria-label="`Select deliverable #${w.id}`"
-                    data-test="deliverables-pick" @click="pick(w, $event)" /></td>
-                  <td class="st" :title="statusTip(w)">
-                    <span class="st-in"><DeliverableStatusIcon :deliverable="w" /><span class="st-word" data-test="deliverables-status">{{ statusLook(w).label }}</span></span>
-                  </td>
-                  <td class="ttl">
-                    <span class="wid mono">#<template v-for="(p, i) in highlight(String(w.id), filters.q)" :key="i"><mark v-if="p.hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
-                    <span v-if="w.retroOf != null" class="retro-tag" data-test="deliverables-retro-tag" :title="`The retrospective of deliverable #${w.retroOf}`">Retro of #{{ w.retroOf }}</span>
-                    <span class="wtitle" data-test="deliverables-title"><template v-for="(p, i) in highlight(w.title, filters.q)" :key="i"><mark v-if="p.hit" data-test="deliverables-hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
-                  </td>
-                  <td class="itm"><ItemLink :item="w.item" :backlog="backlogReadable" :q="filters.q" /></td>
-                  <td class="tm"><template v-for="(p, i) in highlight(w.team, filters.q)" :key="i"><mark v-if="p.hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></td>
-                  <td class="who">
-                    <span class="faces" data-test="deliverables-who">
-                      <span v-for="f in faces(w).slice(0, 4)" :key="f.name" class="face" :title="f.says"><MemberAvatar :team="w.team" :member="f.name" :state="f.state" :size="20" /></span>
-                      <span v-if="faces(w).length > 4" class="more muted small">+{{ faces(w).length - 4 }}</span>
-                    </span>
-                  </td>
-                  <td class="el">
-                    <span v-if="hasTime(w.time)" class="el-in">
-                      <span class="el-top">
-                        <OverallTime :time="w.time" :target="{ kind: 'deliverable', id: w.id, title: w.title, team: w.team }" />
-                        <button type="button" class="tl-btn" title="Open its timeline" aria-label="Open its timeline" data-test="deliverables-timeline" @click.stop="timeline(w)">
-                          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h7 M5 8h9 M3 12h6" /></svg>
-                        </button>
-                      </span>
-                      <TimeBar :time="w.time" />
-                    </span>
-                    <span v-else class="muted">—</span>
-                  </td>
-                  <td class="when muted small" :title="w.lastAt">{{ ago(w.lastAt) }}</td>
-                  <td class="gl" data-test="deliverables-goal"><GoalPicker :api="api" :deliverable="w.id" :goal="w.goal ?? null" :goals="goals ?? []" compact @changed="load" @goals-changed="loadGoals" /></td>
-                </tr>
-                <tr v-if="!answer && !error"><td :colspan="columns"><LoadingNote text="Loading the deliverables…" /></td></tr>
-                <tr v-else-if="answer && !shown.length">
-                  <td :colspan="columns" class="empty" data-test="deliverables-empty">
-                    <template v-if="filtered && ((counts?.all ?? 0) > 0 || !!goalFilter)">
-                      <p>Nothing matches these filters.</p>
-                      <button data-test="deliverables-empty-clear" @click="clearFilters">Show all deliverables</button>
-                    </template>
-                    <template v-else>
-                      <svg class="empty-art" viewBox="0 0 64 40" aria-hidden="true"><rect x="4" y="6" width="18" height="12" rx="3" /><rect x="42" y="22" width="18" height="12" rx="3" /><path d="M22 12h10v16h10" /></svg>
-                      <p>{{ filters.chip === 'open' || filters.chip === 'needs-you' ? 'All quiet: nothing open right now.' : 'No deliverables yet.' }}</p>
-                      <p class="muted small">A deliverable starts when you dispatch a backlog item to a team, or tell a Manager something.</p>
-                      <button class="primary" data-test="deliverables-empty-backlog" @click="emit('backlog')">Go to the Backlog</button>
-                    </template>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <DeliverablesTable :rows="shown" :q="filters.q" :chip="filters.chip" :sort="filters.sort" :selected="selected" :cursor="cursor" :fresh="fresh" :picked="picked"
+              :all-picked="allPicked" :some-picked="pickedRows.length > 0" :api="api" :backlog="backlogReadable" :goals="goals ?? []" :narrow="!!open"
+              :loading="!answer && !error" :loaded="!!answer" :filtered-out="filtered && ((counts?.all ?? 0) > 0 || !!goalFilter)"
+              @select="select" @pick="pick" @pick-all="pickAll" @sort="sortBy" @changed="load" @goals-changed="loadGoals" @clear-filters="clearFilters" @backlog="emit('backlog')" />
           </div>
 
           <DeliverablePane v-if="open" :key="open.id" :row="open" :api="api" :poll-ms="pollMs" :read-only="readOnly" :phone="phone"
@@ -521,7 +433,6 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
 .search { width: 260px; }
 .grow { flex: 1; }
 .link { border: 0; background: transparent; color: var(--accent); padding: 0; font-size: 12.5px; cursor: pointer; }
-.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 10px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: transparent; border-radius: 14px; padding: 3px 10px; font-size: 12.5px; color: var(--ink-soft); cursor: pointer; }
 .chip:hover { border-color: var(--accent); color: var(--ink); }
@@ -541,47 +452,11 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
 .note { margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; color: var(--ink-soft); display: flex; gap: 10px; align-items: center; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
-.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .split { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; }
 .split.withItem { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
 .listwrap { min-height: 0; min-width: 0; overflow: auto; outline: none; }
-/* The table: the Backlog's styles (sticky muted headers, 13 px rows, the accent selection). */
-.list { width: 100%; border-collapse: collapse; font-size: 13px; }
-.list th { position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-.list th.sortable { cursor: pointer; user-select: none; }
-.list th.sortable:hover { color: var(--ink); }
-.list td { padding: 7px 6px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
-.list tr[data-test=deliverables-row] { cursor: pointer; position: relative; }
-.list tr[data-test=deliverables-row]:hover td { background: color-mix(in srgb, var(--ink) 3%, var(--surface)); }
-.list tr.sel td { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 45%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent); }
-.list tr.sel td:first-child { box-shadow: inset 4px 0 0 var(--accent), inset 0 1px 0 color-mix(in srgb, var(--accent) 45%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent); }
-.list tr.cur:not(.sel) td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 50%, transparent); }
-/* A deliverable that just appeared eases in. */
-.list tr.fresh td { animation: row-in .6s ease-out; }
-@keyframes row-in { from { opacity: 0; transform: translateY(-4px); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); } }
-@media (prefers-reduced-motion: reduce) { .list tr.fresh td { animation: none; } }
-.st { white-space: nowrap; }
-.st-in { display: inline-flex; align-items: center; gap: 6px; }
-.st-word { font-size: 12.5px; font-weight: 500; }
-tr.needs-you .st-word { color: var(--state-decision); font-weight: 600; }
-tr.closed .st-word, tr.expired .st-word { color: var(--muted); }
-.ttl { min-width: 220px; }
-.wid { color: var(--muted); margin-right: 6px; }
-.wtitle { font-weight: 500; }
-.retro-tag { font-size: 11px; padding: 0 6px; margin-right: 6px; border-radius: 8px; background: var(--chip); color: var(--ink-soft); white-space: nowrap; }
 .retro-toggle input { margin: 0; }
-tr.closed .wtitle, tr.expired .wtitle { color: var(--ink-soft); font-weight: 400; }
-mark { background: color-mix(in srgb, var(--pill-yellow-bg) 85%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--pill-yellow-ink) 25%, transparent); }
-.itm, .tm { white-space: nowrap; }
-.tm { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-/* The pane open beside the table: Team, Who and Last activity give way (the pane names them), so Elapsed stays in sight. */
-.list.narrow th.tm, .list.narrow td.tm, .list.narrow th.who, .list.narrow td.who, .list.narrow th.when, .list.narrow td.when,
-.list.narrow th.gl, .list.narrow td.gl { display: none; }
-.gl { white-space: nowrap; }
-/* The checkbox column, and the bar of what can be done to the ticked rows. */
-.pk { width: 22px; padding-right: 0; cursor: default; }
-.pk input { margin: 0; cursor: pointer; vertical-align: middle; }
-.list tr.picked:not(.sel) td { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+/* The bar of what can be done to the ticked rows. */
 .actions { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--accent); border-radius: 8px; font-size: 13px;
   background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
 .actions button:not(.link) { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
@@ -589,25 +464,9 @@ mark { background: color-mix(in srgb, var(--pill-yellow-bg) 85%, transparent); c
   color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); max-width: 100%; min-width: 0; }
 .chip-x { border: 0; background: transparent; color: inherit; padding: 0 5px; font-size: 15px; line-height: 1; cursor: pointer; border-radius: 10px; }
 .chip-x:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.list.narrow .ttl { min-width: 0; }
-.faces { display: inline-flex; align-items: center; gap: 2px; }
-.face { display: inline-flex; }
-.el { white-space: nowrap; }
-.el-in { display: inline-flex; flex-direction: column; gap: 3px; min-width: 96px; }
-.el-top { display: inline-flex; align-items: center; gap: 2px; }
-.el-top :deep(.ot) { font-size: 12px; color: var(--ink-soft); }
-.tl-btn { display: inline-grid; place-items: center; width: 20px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
-.tl-btn:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.tl-btn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
-.when { white-space: nowrap; }
-.empty { text-align: center; padding: 36px 12px; }
-.empty p { margin: 6px 0; }
-.empty-art { width: 80px; height: 50px; margin-bottom: 6px; }
-.empty-art rect, .empty-art path { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; opacity: .7; }
-.empty-art path { stroke-dasharray: 3 3; }
 /* The card panel beside the page, as on the board; on a phone it takes the page. */
 .wf-place.phone.card-open > .wf-main { display: none; }
-/* A phone: the rows wrap (no table columns), an opened deliverable takes the page (Back returns to the list). */
+/* A phone: an opened deliverable takes the page (Back returns to the list). */
 @media (max-width: 759.98px) {
   .wf-main { padding: 4px 10px 16px; }
   .wrap { min-height: 0; margin-top: 4px; display: block; }
@@ -615,7 +474,7 @@ mark { background: color-mix(in srgb, var(--pill-yellow-bg) 85%, transparent); c
   .search { width: auto; flex: 1 1 100%; min-width: 0; order: -1; }
   .head select { flex: 1 1 0; min-width: 0; }
   .head .grow { display: none; }
-  .head select, .search, .chip, .link, .empty button { min-height: 44px; box-sizing: border-box; }
+  .head select, .search, .chip, .link { min-height: 44px; box-sizing: border-box; }
   .chips { gap: 4px; flex-wrap: nowrap; overflow-x: auto; margin: 8px -10px; padding: 0 10px; scrollbar-width: none; }
   .chip { flex: none; }
   .chip { padding: 3px 9px; }
@@ -623,27 +482,11 @@ mark { background: color-mix(in srgb, var(--pill-yellow-bg) 85%, transparent); c
   .phone-sum { margin: 0 0 6px; font-size: 12.5px; }
   .work { padding: 8px; }
   .work-head select { min-height: 44px; box-sizing: border-box; }
-  .list.narrow td.tm, .list.narrow td.who, .list.narrow td.when { display: block; }
   .split.withItem { grid-template-columns: minmax(0, 1fr); }
   .listwrap { overflow: visible; }
-  .list thead { display: none; }
-  .list, .list tbody { display: block; }
-  .list tr[data-test=deliverables-row] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 6px; border-bottom: 1px solid var(--line-soft); }
-  .list tr[data-test=deliverables-row] td { display: block; padding: 0; border: 0; background: transparent !important; box-shadow: none !important; }
-  .list tr.sel { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: inset 4px 0 0 var(--accent); }
-  .list td.pk { width: 44px; height: 44px; display: grid !important; place-items: center; order: 0; }
-  .list td.pk input { width: 20px; height: 20px; }
   .actions { flex-wrap: wrap; }
   .actions button { min-height: 44px; box-sizing: border-box; }
-  .list td.st { flex: 1; }
-  .list td.ttl { order: 5; flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
-  .list td.itm, .list td.tm, .list td.when { order: 6; }
-  .list td.who { order: 3; }
-  .list td.el { order: 7; flex: 1 1 100%; }
-  .list.narrow td.gl, .list td.gl { display: block; order: 8; flex: 1 1 100%; }
   .goal-chip { flex: none; min-height: 44px; box-sizing: border-box; }
   .chip-x { min-width: 36px; min-height: 36px; }
-  .el-in { flex-direction: row; align-items: center; gap: 10px; }
-  .tl-btn { width: 44px; height: 44px; }
 }
 </style>
