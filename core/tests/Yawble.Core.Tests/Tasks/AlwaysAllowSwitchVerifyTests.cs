@@ -11,7 +11,7 @@ namespace Yawble.Core.Tests.Tasks;
 /// <summary>
 /// Card 1056, verify of card 1042 (tasks.alwaysAllow). Bypass inputs first (on/key shapes, a key from another entry,
 /// another team, an entry still waiting for its request, a cloud viewer on an entry only an agent defined), then the
-/// asks-again parts the developer's tests do not reach through the switch: the Connection's shown name, commit pin mode,
+/// asks-again parts AlwaysAllowSwitchTests does not reach through the switch: the Connection's shown name, commit pin mode,
 /// a re-save of the same definition, and the switch turned off on an entry that was never on.
 /// </summary>
 [Trait("Speed", "Slow")]
