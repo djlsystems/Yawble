@@ -171,10 +171,9 @@ public class WorkSeriesVerifyTests
     }
 
     /// <summary>
-    /// Pinned as a finding: the fixed-offset zones Etc/GMT+N and Etc/GMT-N are IANA ids the site lets through (its shape
-    /// check, and its own comment names Etc/GMT+5), but the core's IANA->Windows table has only Etc/GMT and Etc/UTC, so a
-    /// core on Windows (no ICU) refuses them with bad_params and a viewer whose browser says one sees every computer left
-    /// out. When the table gains them this test fails: turn it into a NotNull.
+    /// The fixed-offset zones Etc/GMT+N and Etc/GMT-N are IANA ids the site lets through (its shape check, and its own
+    /// comment names Etc/GMT+5); the core's IANA->Windows table has only Etc/GMT and Etc/UTC, and a core on Windows (no
+    /// ICU) makes them with their fixed offset instead (card 1024, IanaZonesEtcTests). Still none in the table.
     /// </summary>
     [Theory]
     [InlineData("Etc/GMT+5")]
