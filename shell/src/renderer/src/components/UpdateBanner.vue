@@ -6,6 +6,7 @@ import type { UpdateStatus } from '../../../shared/coreTypes';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import { cloudAllowed, cloudLine } from '../cloudAllows';
+import { downloadPercent, downloadingText, fastUpdateReads, onUpdateActivity, updateBusy } from '../updateActivity';
 
 /**
  * The line at the top of the window about an update to the app itself (updates.status): downloading, ready to install
@@ -44,12 +45,16 @@ const show = computed(() => {
 /** Why this copy cannot install updates itself (the core's installProblem): the release page is offered instead. */
 const installProblem = computed(() => (status.value && !status.value.canInstall && status.value.installProblem) || null);
 const adminOnly = computed(() => !!info.value?.allUsers && !info.value.admin);
-const percent = computed(() => (status.value && status.value.size > 0 ? Math.min(100, Math.round((status.value.downloaded / status.value.size) * 100)) : null));
+const percent = computed(() => downloadPercent(status.value));
 
 async function refresh() {
   try { status.value = await props.api.call('updates.status'); }
   catch { return false; /* an older core: no updates */ }
+  if (updateBusy(status.value)) fast.follow();
 }
+
+// While the core checks or downloads (or a check was just asked for here or in Settings), read every second, not every 30.
+const fast = fastUpdateReads(async () => { try { status.value = await props.api.call('updates.status'); } catch { return null; } return status.value; });
 
 async function download() {
   busy.value = 'download';
@@ -79,6 +84,7 @@ async function install(confirmed = false) {
 async function checkNow() {
   told.value = null;
   later.value = null;
+  fast.follow();
   try { status.value = await props.api.call('updates.check'); }
   catch (e) { told.value = errorText(e); return; }
   const s = status.value;
@@ -88,13 +94,14 @@ async function checkNow() {
 
 let gone = false;
 const poll = usePoll(refresh, props.pollMs ?? 30_000, { autoStart: false, immediate: false });
+const offActivity = onUpdateActivity(() => { later.value = null; fast.follow(); });
 onMounted(async () => {
   try { packaged.value = (await props.api.shellSettings?.())?.packaged ?? (props.api.remote ? null : false); } catch { packaged.value = false; }
   try { info.value = (await props.api.updateInfo?.()) ?? null; } catch { info.value = null; }
   await refresh();
   if (!gone) poll.start();
 });
-onBeforeUnmount(() => { gone = true; });
+onBeforeUnmount(() => { gone = true; fast.stop(); offActivity(); });
 defineExpose({ checkNow, refresh });
 </script>
 
@@ -119,7 +126,8 @@ defineExpose({ checkNow, refresh });
       </button>
     </template>
     <template v-else-if="status!.state === 'downloading'">
-      <span class="text" data-test="update-downloading">Downloading Yawble {{ status!.latest }}<template v-if="percent !== null">… {{ percent }}%</template></span>
+      <span class="text" data-test="update-downloading">{{ downloadingText(status!) }}</span>
+      <progress class="update-progress" data-test="update-progress" :value="percent ?? undefined" max="100" :aria-label="downloadingText(status!)" />
     </template>
     <template v-else>
       <span class="text">Yawble {{ status!.latest }} is available.</span>
@@ -144,6 +152,7 @@ defineExpose({ checkNow, refresh });
 <style scoped>
 .update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 18px; margin: 0; border-bottom: 1px solid var(--line); background: var(--info-bg); color: var(--ink); }
 .update-banner .text { flex: 1 1 280px; }
+.update-banner .update-progress { flex: 0 1 220px; height: 8px; accent-color: var(--accent); }
 .update-banner .confirm, .update-banner .error { flex-basis: 100%; }
 .update-banner .error { color: var(--bad); }
 .told { padding: 6px 18px; margin: 0; }
