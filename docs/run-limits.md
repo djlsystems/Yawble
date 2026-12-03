@@ -24,6 +24,11 @@ An override may only lower a field (a higher value is dropped at launch and refu
 may raise a field up to its ceiling; a cap that neither the global policy nor the override sets stays unset (no cap is
 already the loosest). 1 MB is 1024 * 1024 bytes.
 
+The memory ceiling is 75% of the machine's memory (16384 MB of memory: 12288). When the core knows the machine's
+memory, a global `memoryMb` above the ceiling is refused when the global policy is saved, and a run whose global policy
+holds one is refused at launch; a loosen block's higher value is refused the same way. When the machine's memory is not
+known, the global value is only checked to be positive.
+
 ## How a run is stopped on a limit
 
 A run stopped on a hard limit ends as failed, and its reason is exactly one of:
