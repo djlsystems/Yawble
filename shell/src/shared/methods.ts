@@ -25,6 +25,7 @@ import type {
 // link .. updates
 import type {
   LogsCutoffParams, LogsPruneAnswer, LogsQueryParams, LogsRetentionAnswer, LogsValuesParams,
+  MonitorCodeEvent, MonitorCodeEventsParams, MonitorFeedPage, MonitorSnapshotTeam, MonitorStepsPage,
   ScriptAppSettings, ScriptBreakpoint, ScriptCodeChat, ScriptCodeMessage, ScriptDebugEvaluation, ScriptDebugMove,
   ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExport, ScriptFileContent,
   ScriptIntegration, ScriptOk, ScriptProposal, ScriptProposalAnswer, ScriptReadResult, ScriptRun, ScriptRunDetail,
@@ -273,10 +274,10 @@ export const CORE_METHODS = {
   'members.remove': m<{ memberId: number }, { removed: number }>(),
   'members.update': m<{ memberId: number; cli: string; instructions?: string; model?: string; credential?: string }, MemberRow>(),
 
-  'monitor.codeEvents': m<Loose, unknown>(),
-  'monitor.messages': m<{ after?: number; limit?: number }, any>(),
-  'monitor.snapshot': m<None, unknown>(),
-  'monitor.steps': m<{ after?: number; sinceMinutes?: number; limit?: number }, any>(),
+  'monitor.codeEvents': m<MonitorCodeEventsParams, MonitorCodeEvent[]>(),
+  'monitor.messages': m<{ after?: number; limit?: number }, MonitorFeedPage>(),
+  'monitor.snapshot': m<None, MonitorSnapshotTeam[]>(),
+  'monitor.steps': m<{ after?: number; sinceMinutes?: number; limit?: number }, MonitorStepsPage>(),
   'monitor.readWeb': m<{ sinceMinutes?: number; limit?: number }, { groups: import('./coreTypes').ReadWebGroup[] }>(),
 
   'network.answer': m<Loose, NetworkAnswer>(),
