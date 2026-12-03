@@ -14,13 +14,22 @@ namespace Yawble.Core.Gateway;
 /// Every call is first checked against <see cref="BusLimits"/> (text sizes, the member's write rate).
 /// MCP over Streamable HTTP, JSON responses only (no server-initiated stream).
 /// </summary>
-public sealed class McpBusServer(RunContext run) : IBusEndpoint
+public sealed class McpBusServer : IBusEndpoint
 {
     public static readonly string[] SupportedProtocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
     public static readonly IReadOnlyList<string> ToolNames =
         ["tell", "progress", "handback", "blocked", "needs_decision", "deliverable_complete", "status", "hiring", "hire", "board", "backlog", "skills_get", "skills_list", "wake_me", "deliverable_show", "deliverable_digest", "lease", "repo", "request_host", "request_tool",
          "request_folder", "team_retros_write", "team_lessons_topic_write", "scripts_list", "script_run", "script_result", "script_propose"];
+
+    private readonly RunContext run;
+
+    /// <summary>From here on the run knows its agent is offered the bus's tools; each request marks whether it reached them.</summary>
+    public McpBusServer(RunContext run)
+    {
+        this.run = run;
+        run.BusToolsServed();
+    }
 
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)
     {
@@ -53,6 +62,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
         var id = message["id"]?.DeepClone();
         var method = message["method"]?.GetValue<string>();
         if (id is null) return null; // notifications/initialized, notifications/cancelled: nothing to answer
+        if (method is "tools/list" or "tools/call") run.BusToolsReached();
         JsonNode result;
         try
         {
