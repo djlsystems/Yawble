@@ -737,14 +737,6 @@ export interface AlwaysAllowAnswer {
   on: boolean; changed?: boolean; key?: string;
   covers?: { lines: string[]; command: string; commit: string | null; scripts: string[]; files: string[]; secrets: { env: string; connection: string; field: string }[] };
 }
-/**
- * tasks.alwaysAllow's answer: what an entry's Always allow covers (lines: in the person's words), whether it is on now,
- * and whether what would run changed since the cover was shown (then nothing was stored). key is confirmed back.
- */
-export interface AlwaysAllowAnswer {
-  on: boolean; changed?: boolean; key?: string;
-  covers?: { lines: string[]; command: string; commit: string | null; scripts: string[]; files: string[]; secrets: { env: string; connection: string; field: string }[] };
-}
 export interface TaskPreview {
   problem: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; commandLineOnly: boolean;
 }
