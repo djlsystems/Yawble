@@ -81,7 +81,7 @@ public static class PolicyMerger
         hosts = hosts.Where(h => FloorRules.HostProblem(h) is null).Distinct(StringComparer.Ordinal).ToList();
 
         // ---- compute: min(global, override); loosen may raise up to the ceiling.
-        var memCeiling = machineMemoryMb is { } mm ? (int)Math.Min(int.MaxValue, MemoryCeilingMb(mm)) : (int?)null;
+        var memCeiling = KnownMachineMemory(machineMemoryMb) is { } mm ? (int)Math.Min(int.MaxValue, MemoryCeilingMb(mm)) : (int?)null;
         var oc = overridePatch.Compute ?? new ComputePatch();
         var lc = loosen.Compute ?? new ComputePatch();
         int idle = Tighten("idleTimeoutSec", global.Compute.IdleTimeoutSec, oc.IdleTimeoutSec, widening, violations, FloorRules.TimeoutCeilingSec);
@@ -218,8 +218,20 @@ public static class PolicyMerger
         return new MergeResult(effective, violations.Distinct().ToList(), widening);
     }
 
-    /// <summary>The memory ceiling on a machine of <paramref name="machineMemoryMb"/> MB, in long (no int overflow).</summary>
-    public static long MemoryCeilingMb(long machineMemoryMb) => machineMemoryMb * FloorRules.MemoryCeilingPercentOfMachine / 100;
+    /// <summary>
+    /// The memory ceiling on a machine of <paramref name="machineMemoryMb"/> MB: exactly floor(m * 75 / 100), with no
+    /// overflow for any long (split as m / 100 * pct + m % 100 * pct / 100, each part within long). A machine size of 0
+    /// or below gives 0 and never throws; the callers treat such a size as unknown (no ceiling).
+    /// </summary>
+    public static long MemoryCeilingMb(long machineMemoryMb)
+    {
+        if (machineMemoryMb <= 0) return 0;
+        const long pct = FloorRules.MemoryCeilingPercentOfMachine;
+        return machineMemoryMb / 100 * pct + machineMemoryMb % 100 * pct / 100;
+    }
+
+    /// <summary>The machine's memory when it is known and usable: null for unknown, 0 or negative.</summary>
+    private static long? KnownMachineMemory(long? machineMemoryMb) => machineMemoryMb is > 0 ? machineMemoryMb : null;
 
     /// <summary>
     /// Validation of the global document on its own (not layout-dependent). With the machine's memory known, a global
@@ -235,7 +247,7 @@ public static class PolicyMerger
         if (g.Compute.WallTimeoutSec is < 60 or > FloorRules.TimeoutCeilingSec)
             errors.Add($"global compute.wallTimeoutSec must be 60..{FloorRules.TimeoutCeilingSec}");
         if (g.Compute.MemoryMb is <= 0) errors.Add("global compute.memoryMb must be positive");
-        else if (g.Compute.MemoryMb is { } gm && machineMemoryMb is { } mm && gm > MemoryCeilingMb(mm))
+        else if (g.Compute.MemoryMb is { } gm && KnownMachineMemory(machineMemoryMb) is { } mm && gm > MemoryCeilingMb(mm))
             errors.Add($"global compute.memoryMb: {gm} is above the hard ceiling {MemoryCeilingMb(mm)} ({FloorRules.MemoryCeilingPercentOfMachine}% of the machine's {mm} MB)");
         if (g.Compute.CpuPercent is <= 0 or > FloorRules.CpuPercentCeiling) errors.Add("global compute.cpuPercent must be 1..100");
         if (g.Compute.MaxProcesses is <= 0 or > FloorRules.MaxProcessesCeiling) errors.Add($"global compute.maxProcesses must be 1..{FloorRules.MaxProcessesCeiling}");

@@ -104,6 +104,41 @@ public class PolicyMergeTests
         Assert.DoesNotContain(PolicyMerger.CheckGlobal(WithMemory(int.MaxValue), 4L * int.MaxValue), e => e.Contains("memoryMb"));
     }
 
+    [Theory]
+    [InlineData(long.MaxValue, 6917529027641081855L)]
+    [InlineData(long.MaxValue - 1, 6917529027641081854L)]
+    [InlineData(16384L, 12288L)]
+    [InlineData(100L, 75L)]
+    [InlineData(1L, 0L)]
+    [InlineData(0L, 0L)]
+    public void TheMemoryCeilingIsExactAndDoesNotOverflow(long machineMb, long ceiling)
+    {
+        // floor(m * 75 / 100) exactly, for every long >= 0; m * 75 itself would overflow above long.MaxValue / 75.
+        Assert.Equal(ceiling, PolicyMerger.MemoryCeilingMb(machineMb));
+    }
+
+    [Fact]
+    public void AnIntMaxMemoryOnALongMaxMachineIsNotAViolation()
+    {
+        var r = PolicyMerger.Merge(WithMemory(int.MaxValue), null, null, Linux, machineMemoryMb: long.MaxValue);
+        Assert.DoesNotContain(r.Violations, v => v.Contains("memoryMb"));
+        Assert.Equal(int.MaxValue, r.Policy.Compute.MemoryMb);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    [InlineData(long.MinValue)]
+    public void AZeroOrNegativeMachineSizeIsTreatedAsUnknown(long machineMb)
+    {
+        // Never an exception; no ceiling, as with the machine's memory unknown.
+        Assert.Equal(0L, PolicyMerger.MemoryCeilingMb(machineMb));
+        var r = PolicyMerger.Merge(WithMemory(int.MaxValue), null, null, Linux, machineMemoryMb: machineMb);
+        Assert.DoesNotContain(r.Violations, v => v.Contains("memoryMb"));
+        Assert.Equal(int.MaxValue, r.Policy.Compute.MemoryMb);
+        Assert.Empty(PolicyMerger.CheckGlobal(WithMemory(int.MaxValue), machineMb));
+    }
+
     [Fact]
     public void TimeoutsTakeTheMinimumAndLoosenStopsAt24Hours()
     {
