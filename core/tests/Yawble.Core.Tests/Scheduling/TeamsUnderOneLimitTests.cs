@@ -232,7 +232,12 @@ public class TeamsUnderOneLimitTests
             // fixed delay), then give the scheduler time to (wrongly) queue a run for a1 before checking it did not.
             await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a1").QueuedInstructions == 1,
                 "a1's instruction delivered and held");
+            // The fixed delay is only for the negative check below (a1 does not queue a run): nothing signals "did not".
             await Task.Delay(300, Ct);
+            // The scheduler counts a slot Running when it admits; the stand-in sandbox is started by the admitted
+            // delegate (a2's run, a1's session) on its own background task, so on a busy machine it can lag the
+            // admission. Wait for both to be alive by the OS process list rather than reading it once.
+            await Wait.UntilAsync(() => sandboxes.CountLive() == 2, "a1's session and a2's run each to have started its stand-in sandbox");
             var snap = await engine.SchedulerSnapshotAsync(Ct);
             Assert.Equal(2, snap.Running);
             Assert.Equal(
@@ -241,7 +246,6 @@ public class TeamsUnderOneLimitTests
             Assert.Equal(["interactive", "run"], snap.Live.Select(l => l.Kind).Order());
             var a1 = (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a1");
             Assert.Equal(("session", 1), (a1.State, a1.QueuedInstructions));
-            Assert.Equal(2, sandboxes.CountLive());
 
             // A member that is queued, running or already in a session cannot open another.
             await Assert.ThrowsAsync<BusRefusal>(() => engine.RequestSessionAsync("Alpha", "a3", Session("x"), Ct));
