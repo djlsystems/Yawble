@@ -136,7 +136,7 @@ function openDeliverables() { openDeliverablesPage({ teamId: board.value?.teams.
 const runLimit = ref<number | null>(null);
 const editLimit = ref(false);
 async function loadLimit() {
-  try { runLimit.value = (await (api.call('app.overview') as Promise<{ slots?: { limit?: number } }>))?.slots?.limit ?? runLimit.value; }
+  try { runLimit.value = (await api.call('app.overview')).slots.limit; }
   catch { /* keeps what it showed */ }
 }
 

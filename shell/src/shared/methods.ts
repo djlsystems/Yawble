@@ -24,6 +24,7 @@ import type {
 } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
+import type { TeamTilesAnswer } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
@@ -56,9 +57,9 @@ export const CORE_METHODS = {
   'agents.versionStatus': m<{ cli: string }, AgentVersionStatus>(),
 
   'app.overview': m<None, Overview>(),
-  'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, { size: { w: number; h: number } | null }>(),
-  'app.teamTiles': m<None, { size: { w: number; h: number } | null }>(),
-  'app.version': m<Loose, AppVersion>(),
+  'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),
+  'app.teamTiles': m<None, TeamTilesAnswer>(),
+  'app.version': m<None, AppVersion>(),
 
   'backlog.add': m<Loose, any>(),
   'backlog.archive': m<Loose, any>(),

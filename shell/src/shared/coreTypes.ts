@@ -758,7 +758,7 @@ export type CloudAllows = Record<CloudGroup, boolean>;
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
  */
-export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
+export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null }
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
 /**
@@ -1475,6 +1475,11 @@ export type AgentCommandLineParams = { team: string; member: string } | ({ cli: 
 export interface AgentTerminalOpened { opened: true; command: string[] }
 /** agents.stopTest's answer: whether a session of that CLI (or that run) was stopped. */
 export interface AgentTestStopped { stopped: boolean }
+
+// ---- app ----
+
+/** app.teamTiles / app.setTeamTiles: the Teams list's tile size kept on this computer; null when none is kept. */
+export interface TeamTilesAnswer { size: { w: number; h: number } | null }
 
 // ---- bus ----
 
