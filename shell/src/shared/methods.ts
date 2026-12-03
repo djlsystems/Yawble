@@ -29,6 +29,7 @@ import type {
   NetworkAnswerParams, NetworkAsksParams, NetworkCertCheckHosts,
   OpsDoctorFixAnswer, OpsDoctorFixParams, OpsRestoreAnswer,
   PolicyGlobalInput, PolicyPatchDoc,
+  SkillSaveParams,
   ScriptAppSettings, ScriptBreakpoint, ScriptCodeChat, ScriptCodeMessage, ScriptDebugEvaluation, ScriptDebugMove,
   ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExport, ScriptFileContent,
   ScriptIntegration, ScriptOk, ScriptProposal, ScriptProposalAnswer, ScriptReadResult, ScriptRun, ScriptRunDetail,
@@ -355,12 +356,12 @@ export const CORE_METHODS = {
   'scripts.stop': m<{ runId: number }, { stopped: boolean }>(),
   'scripts.write': m<{ id: number; path: string; text?: string; baseHash?: string }, ScriptWriteResult>(),
 
-  'skills.delete': m<{ id: number }, any>(),
+  'skills.delete': m<{ id: number }, { deleted: boolean }>(),
   'skills.list': m<None, Skill[]>(),
   'skills.restore': m<{ id: number }, Skill>(),
-  'skills.save': m<Loose, Skill>(),
+  'skills.save': m<SkillSaveParams, Skill>(),
   'skills.conciergeLessons': m<None, TeamLessons>(),
-  'skills.versions': m<{ teamId: number | null; name: string }, SkillVersion[]>(),
+  'skills.versions': m<{ teamId?: number | null; name: string }, SkillVersion[]>(),
 
   'stats.workSeries': m<WorkSeriesParams, WorkSeriesAnswer>(),
 
