@@ -329,6 +329,12 @@ needs the real machine. An agent cannot run such a program. It asks you, and you
 
 **Settings > Integrations > Programs agents may run** lists, per team, what you allowed: the command in one line,
 who asked and why, when it last ran and how it ended, and whether it is always allowed or asks each time.
+Each entry's **Always allow** switch sits beside **Revoke**. Turning it on first shows exactly what it covers: the
+command, where it runs, the script and its commit, the extra files, and each secret's place (its variable, Connection
+and field). **Turn on Always allow** confirms that, without a run, and is recorded like an **Always allow** answer on a
+request. A later change to the command, the script, the extra files or a secret's place asks you again; replacing a
+value inside a Connection does not. Turning the switch off is **Ask me each time**. On cloud.yawble.ai only a
+full-access viewer sees the switch; the computer refuses a Visitor's call.
 **Revoke** takes an entry off the list. Requests that still wait are shown above the list with the same three
 answers. **Advanced** on an entry opens its options: its name (agents and scripts run it by this name), the time
 limit, a secret from a Connection, what to check after it ran, and extra files whose change asks you again; an entry

@@ -6,7 +6,7 @@
 // Params: `None` takes no params; `Loose` takes any object (the handler reads it itself, the shape is not written
 // here); anything else is the exact shape the core's handler reads. Result: `any` where the shape is the caller's own.
 import type {
-  CloudAllows,
+  AlwaysAllowAnswer, CloudAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
   AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardList,
   BranchRealignResult, BranchSyncResult, CommandLines, CommitDiff, CommitRange, CommitShow, CommitsResolved,
@@ -30,6 +30,23 @@ export interface Method<P, R> { readonly params?: P; readonly result?: R }
 export type None = void;
 /** Params the map does not spell out. */
 export type Loose = Record<string, unknown>;
+
+/** Signed Cloud Link calls: off | warn (the default) | required. */
+export type SigningMode = 'off' | 'warn' | 'required';
+/** Where a browser's key stands on this computer, for its own user (anyone else's is unknown). */
+export type DeviceState = 'pending' | 'enrolled' | 'denied' | 'unknown';
+/** device.enroll's answer: kid is the hex SHA-256 of the SPKI key; fingerprint A1B2-C3D4-E5F6-0718. */
+export interface DeviceEnrollAnswer { kid: string; fingerprint: string; state: DeviceState }
+/** One enrolled device of a person. Times are ISO 8601; lastUsedAt null until a signed call used it. */
+export interface LinkDevice { kid: string; fingerprint: string; name: string; enrolledAt: string; lastUsedAt: string | null }
+/** A device that waits for approval in the window: user and cloudAccess are the cloud's word. */
+export interface LinkPendingDevice { kid: string; fingerprint: string; name: string; user: string; cloudAccess: 'full' | 'read'; requestedAt: string }
+/** link.devices (and every link.* device call, and the link.devicesChanged push). */
+export interface LinkDevices {
+  signing: SigningMode;
+  people: { user: string; access: 'full' | 'read'; devices: LinkDevice[] }[];
+  pending: LinkPendingDevice[];
+}
 
 const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
@@ -123,6 +140,10 @@ export const CORE_METHODS = {
 
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
   'deliverables.list': m<Loose, DeliverablesListAnswer>(),
+
+  // Signed Cloud Link calls: a browser's own key, asked from the remote view (docs/cloud-link.md, "Signed calls").
+  'device.enroll': m<{ deviceName: string; publicKey: string }, DeviceEnrollAnswer>(),
+  'device.status': m<{ kid: string }, { state: DeviceState }>(),
 
   'docs.delete': m<{ teamId: number; path: string }, any>(),
   'docs.list': m<{ teamId: number; path?: string }, DocList>(),
@@ -221,6 +242,14 @@ export const CORE_METHODS = {
   'link.setAllows': m<Partial<CloudAllows>, LinkStatus>(),
   'link.setShowCode': m<{ show?: boolean }, LinkStatus>(),
   'link.status': m<None, LinkStatus>(),
+  // The enrolled devices, the requests waiting and the signing mode: the window only (each answers like link.devices,
+  // which is also pushed as link.devicesChanged on every change).
+  'link.devices': m<None, LinkDevices>(),
+  'link.approveDevice': m<{ kid: string; access: 'full' | 'read' }, LinkDevices>(),
+  'link.denyDevice': m<{ kid: string }, LinkDevices>(),
+  'link.removeDevice': m<{ kid: string }, LinkDevices>(),
+  'link.setDeviceAccess': m<{ user: string; access: 'full' | 'read' }, LinkDevices>(),
+  'link.setSigning': m<{ mode: SigningMode }, LinkDevices>(),
 
   'logs.prune': m<Loose, { deleted: number }>(),
   'logs.prunePreview': m<Loose, LogPrunePreview>(),
@@ -321,6 +350,7 @@ export const CORE_METHODS = {
 
   'stats.workSeries': m<WorkSeriesParams, WorkSeriesAnswer>(),
 
+  'tasks.alwaysAllow': m<{ teamId: number; name: string; on?: boolean; key?: string }, AlwaysAllowAnswer>(),
   'tasks.asks': m<Loose, IntegrationAsk[]>(),
   'tasks.cancel': m<Loose, any>(),
   'tasks.delete': m<Loose, any>(),

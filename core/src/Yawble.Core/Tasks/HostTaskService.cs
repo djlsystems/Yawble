@@ -14,6 +14,13 @@ public sealed record TaskRepoInfo(string Path, string BaseBranch);
 /// <summary>What the definition resolves to right now (the Tasks tab's live panel, and what Save checks).</summary>
 public sealed record TaskPreview(string? ProgramResolved, string? Commit, PinSet? Pins, TaskRefusal? Refusal);
 
+/// <summary>
+/// What turning Always allow on for an entry covers: <see cref="Lines"/> in the person's words, and the same parts as
+/// data. <see cref="Key"/> is confirmed back; a secret is its variable, its Connection's name and its field, never a value.
+/// </summary>
+public sealed record AlwaysCover(string Key, IReadOnlyList<string> Lines, string Command, string? Commit, IReadOnlyList<string> Scripts, IReadOnlyList<string> Files,
+    IReadOnlyList<(string Variable, string Connection, string Field)> Secrets);
+
 /// <summary>Everything computed fresh from the checkout for one request, ask or run.</summary>
 public sealed record TaskEvaluation(HostTask Task, TaskRepoInfo Repo, RepoGit Git, string Commit, string ProgramResolved, string? ProgramRelative, string Workdir,
     string DefinitionJson, string DefinitionHash, PinSet Pins, string FilesHash, string WorkdirPath)
@@ -21,9 +28,16 @@ public sealed record TaskEvaluation(HostTask Task, TaskRepoInfo Repo, RepoGit Gi
     /// <summary>True when it runs in a repository: the base branch and clean checkout rule applies. False: it runs in a folder of the team outside every repository.</summary>
     public bool InRepo { get; init; } = true;
 
+    /// <summary>
+    /// Whether a standing approval still covers what would run: the definition, the pinned files (or the commit). Every
+    /// secret's place is part of the definition hash (<see cref="TaskPinning.SecretPlaces"/>), so a moved place asks again.
+    /// </summary>
     public bool Covers(ApprovalRow? a) =>
         a is not null && a.DefinitionHash == DefinitionHash
         && (Task.Def.PinMode == PinModes.Commit ? a.CommitSha == Commit : a.FilesHash == FilesHash);
+
+    /// <summary>What Always allow is given for when it is turned on now: the same parts <see cref="Covers"/> compares.</summary>
+    public string CoverKey => DefinitionHash + ":" + (Task.Def.PinMode == PinModes.Commit ? Commit : FilesHash);
 }
 
 /// <summary>
@@ -154,6 +168,77 @@ public sealed class HostTaskService
         if (approval is null) return "asks";
         var (eval, _) = await EvaluateAsync(task, strict: false, ct);
         return eval is null || eval.Covers(approval) ? "always" : "always-but-changed";
+    }
+
+    // ------------------------------------------------------------------ the Always allow switch
+
+    /// <summary>
+    /// What turning Always allow on for an entry would cover now, in the person's words: the command, where it runs, the
+    /// script and its commit, the extra files, and each secret's place. <see cref="AlwaysCover.Key"/> is what the person
+    /// confirms; the entry is turned on only while it still matches (<see cref="AlwaysAllowAsync"/>).
+    /// </summary>
+    public async Task<AlwaysCover> AlwaysCoverAsync(long teamId, string name, CancellationToken ct = default)
+    {
+        var task = AllowedTask(teamId, name);
+        var (eval, refusal) = await EvaluateAsync(task, strict: false, ct);
+        if (refusal is not null) throw new ArgumentException($"Always allow cannot be turned on: {refusal.Message}");
+        return CoverOf(eval!);
+    }
+
+    /// <summary>
+    /// The switch turned on: stores Always allow for the team at what <paramref name="shownKey"/> showed, without a run,
+    /// recorded as an Always allow answer on a request is (who, how and when). When what would run changed since it was
+    /// shown, nothing is stored and the new cover is returned to be shown again.
+    /// </summary>
+    public async Task<(bool On, AlwaysCover Cover)> AlwaysAllowAsync(long teamId, string name, string shownKey, CancellationToken ct = default)
+    {
+        var task = AllowedTask(teamId, name);
+        var who = Who;
+        // A program an agent asked for is defined by the agent: over the Cloud Link it is allowed under the rule for defining one.
+        if (who.Via == Actor.Cloud && !task.Confirmed && CloudMayDefine?.Invoke() != true)
+            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet. "
+                + Link.CloudAllows.Refusal(Link.CloudGroup.HostPrograms));
+        var (eval, refusal) = await EvaluateAsync(task, strict: false, ct);
+        if (refusal is not null) throw new ArgumentException($"Always allow cannot be turned on: {refusal.Message}");
+        var cover = CoverOf(eval!);
+        if (!string.Equals(cover.Key, shownKey, StringComparison.Ordinal)) return (false, cover);
+        _store.MarkAllowed(task.Id, here: who.Via == Actor.App);
+        _store.SetApproval(task.Id, eval!.DefinitionHash, eval.FilesHash, eval.DefinitionJson, TaskPinning.FilesJson(eval.Pins.Files), eval.Commit, who);
+        return (true, cover);
+    }
+
+    /// <summary>The switch turned off: the entry stays on the list and asks before each run (Ask me each time).</summary>
+    public void AlwaysOff(long teamId, string name) => RevokeApproval(teamId, name);
+
+    private HostTask AllowedTask(long teamId, string name)
+    {
+        var task = _store.Task(teamId, name) ?? throw new ArgumentException($"no task named '{name}'");
+        if (!task.Allowed) throw new ArgumentException("this program waits for your answer to its request: answer the request first");
+        return task;
+    }
+
+    private static AlwaysCover CoverOf(TaskEvaluation eval)
+    {
+        var def = eval.Task.Def;
+        var commit = TaskPinning.Short(eval.Commit);
+        List<string> scripts = eval.InRepo
+            ? [.. eval.Pins.Files.Where(f => !Path.IsPathFullyQualified(f.Path) && IsNamed(eval, f.Path)).Select(f => f.Path)]
+            : [];
+        var outside = eval.Pins.Files.Where(f => Path.IsPathFullyQualified(f.Path)).Select(f => f.Path).ToList();
+        var extra = eval.Pins.Files.Select(f => f.Path).Where(p => !scripts.Contains(p) && !outside.Contains(p)).ToList();
+        var lines = new List<string> { $"The command: {HostTaskRpc.CommandLine(def)}" };
+        lines.Add(eval.InRepo
+            ? $"Where: the repository {def.Repo}{(def.Workdir is { Length: > 0 } w && w != "." ? $", folder {w}" : "")}, on {eval.Repo.BaseBranch} at commit {commit}"
+            : $"Where: {def.Folder}");
+        lines.AddRange(scripts.Select(s => $"The script: {s} as it is at commit {commit}"));
+        lines.AddRange(outside.Select(p => $"The file: {p} as it is now"));
+        if (extra.Count > 0) lines.Add($"Extra files: {string.Join(", ", extra)}{(eval.InRepo ? $" as they are at commit {commit}" : "")}");
+        lines.AddRange(def.EnvFromConnections.Select(b => $"A secret: {b.Name} from the field {b.Field} of your Connection '{b.ConnectionName}'"));
+        lines.Add(def.PinMode == PinModes.Commit
+            ? $"Any new commit on {eval.Repo.BaseBranch}, or a change to any of these, asks you again. Replacing a value inside a Connection does not."
+            : "A change to any of these asks you again. Replacing a value inside a Connection does not.");
+        return new AlwaysCover(eval.CoverKey, lines, HostTaskRpc.CommandLine(def), eval.InRepo ? eval.Commit : null, scripts, [.. outside, .. extra],
+            [.. def.EnvFromConnections.Select(b => (b.Name, b.ConnectionName, b.Field))]);
     }
 
     // ------------------------------------------------------------------ the agent's request
@@ -372,7 +457,7 @@ public sealed class HostTaskService
         return string.Equals(a.Program.Trim(), b.Program.Trim(), paths) && a.Args.SequenceEqual(b.Args, StringComparer.Ordinal)
             && string.Equals(a.Folder ?? "", b.Folder ?? "", paths)
             && (a.Folder is not null || (string.Equals(a.Repo, b.Repo, StringComparison.OrdinalIgnoreCase) && string.Equals(Dir(a.Workdir), Dir(b.Workdir), paths)))
-            && a.EnvFromConnections.Select(x => (x.Name, x.ConnectionId, x.Field)).Order().SequenceEqual(b.EnvFromConnections.Select(x => (x.Name, x.ConnectionId, x.Field)).Order());
+            && !TaskPinning.SecretPlaceChanged(a, b);
     }
 
     /// <summary>The entry's name: the asked one when it is free, else one made from the program and its first plain argument, numbered when taken.</summary>

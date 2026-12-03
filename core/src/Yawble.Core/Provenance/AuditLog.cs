@@ -52,6 +52,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         ["teams.localhost"] = "on",
         // { teamId } reads "Read the web", { teamId, on, confirm? } sets it.
         ["teams.readWeb"] = "on",
+        // { teamId, name } shows what an entry's Always allow would cover, { teamId, name, on, key? } turns it on or off.
+        ["tasks.alwaysAllow"] = "on",
     };
 
     /// <summary>A call that only reads: not audited. A get-or-set call reads when it carries no value to set.</summary>
@@ -71,10 +73,10 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "monitor.readWeb", "teams.readWebSites",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
-        // The Team page's bottleneck banner, polled beside teams.agents.
-        "teams.bottleneck",
         // Needs you's release setup checklists, polled (Check again and the checkout update are audited).
         "teams.releaseChecklists",
+        // The Team page's bottleneck banner, polled beside teams.agents.
+        "teams.bottleneck",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.
@@ -123,6 +125,9 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // paused run (a step, an expression, a value opened): the Debug run's start and its stop are recorded.
         // The built-in certificate-check hosts (a fixed list, Settings > Network).
         "network.certCheckHosts",
+        // The Cloud Link's enrolled devices and the requests waiting, as Settings shows them (approving, denying,
+        // removing and the access and mode settings are recorded).
+        "link.devices",
         "scripts.breakpoints", "scripts.breakpointsSet", "scripts.debugState", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties",
     };
 

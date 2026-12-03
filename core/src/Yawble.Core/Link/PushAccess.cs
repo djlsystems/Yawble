@@ -60,6 +60,9 @@ public static class PushAccess
             Ui.TerminalHub.StateEvent,
             // The Cloud Link's own state (the site, who is viewing): link. calls are the computer's alone.
             CloudLink.StateEvent,
+            // The enrolled devices (fingerprints per person) and the enrol requests waiting: approving a device is the
+            // person's own, in the window. It never goes up (CloudLink.Forwards); full should that ever change.
+            DeviceKeys.ChangedEvent,
             // Connections hold sign-ins: their calls are the computer's alone.
             Connections.ConnectionService.ChangedEvent,
             // An installer's progress on this computer (tools.install is the window's alone).
