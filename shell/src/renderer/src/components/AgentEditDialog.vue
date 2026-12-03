@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { ArgGroup, ArgRefusal, CommandLines, YawbleApi } from '../../../shared/api';
+import type { ArgGroup, ArgRefusal, CommandLines } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { groupRemoved, toggleRemoved, type AgentDraft } from '../agentArgs';
 import Modal from './Modal.vue';

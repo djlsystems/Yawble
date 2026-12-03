@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
 import { useEscapeClose } from '../escapeClose';
-import type { ApiPeekResult, ApiRow, Connection, IntegrationInfo, McpServerInfo, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { ApiPeekResult, ApiRow, Connection, IntegrationInfo, McpServerInfo, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ConnectionDialog } from '../lazy';
 import DiscoverChecklist from './DiscoverChecklist.vue';

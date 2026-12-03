@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults, YawbleApi } from '../../../shared/api';
+import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { useAgentOptions } from '../agentOptions';
 import { readOnly, vChange } from '../remoteAccess';

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import type { AgentProfileRow, AvailableBackend, CommandLines, CredentialStatus, MemberPolicyView, MemberRow, YawbleApi, PolicyPatchDoc } from '../../../shared/api';
+import type {
+  AgentProfileRow, AvailableBackend, CommandLines, CredentialStatus, MemberPolicyView, MemberRow, PolicyPatchDoc,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi, when } from '../api';
 import { addedFolders, canon, changedFields, CLIPBOARD, describeChange, effectiveOf, FOLDER_LISTS, fromText, getPath, POLICY_FIELDS, setPath, show, testId, toText,
   folderDraftDirty, newFolderDraft, type FieldDef, type FolderList } from '../policyFields';

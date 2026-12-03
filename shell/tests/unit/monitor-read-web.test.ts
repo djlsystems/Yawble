@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MonitorModel } from '../../src/renderer/src/monitor/model';
-import type { ReadWebGroup } from '../../src/shared/api';
+import type { ReadWebGroup } from '../../src/shared/coreTypes';
 
 // The Monitor's activity list and Read the web (monitor.readWeb): one line per run and host, its counts updated in
 // place, never a line per request. The model alone, no core.

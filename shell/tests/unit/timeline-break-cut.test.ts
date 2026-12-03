@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import TimelineDialog from '../../src/renderer/src/timeline/TimelineDialog.vue';
 import { BreakMinMs, buildAxis, cutMs, openTimeline } from '../../src/renderer/src/timeline/time';
 import { createFakeCore } from '../e2e/phone/fake-core';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const MIN = 60_000;
 

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, YawbleApi, TaskRun, TeamSummary } from '../../../shared/api';
+import type {
+  AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun, TeamSummary,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
 import { agoWords, entryAskerWords } from '../programAsks';

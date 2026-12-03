@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ReadWebState, TeamSummary, YawbleApi } from '../../src/shared/api';
-import { TEAM_READ_WEB, TEAM_READ_WEB_ADD_PASSTHROUGH, TEAM_READ_WEB_REMOVE_PASSTHROUGH, TEAM_READ_WEB_SITES } from '../../src/shared/api';
+import type { ReadWebState, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
+import { TEAM_READ_WEB, TEAM_READ_WEB_ADD_PASSTHROUGH, TEAM_READ_WEB_REMOVE_PASSTHROUGH, TEAM_READ_WEB_SITES } from '../../src/shared/coreTypes';
 import TeamReadWeb from '../../src/renderer/src/components/TeamReadWeb.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';

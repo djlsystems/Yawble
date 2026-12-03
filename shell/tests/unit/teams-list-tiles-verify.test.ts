@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   TILE_MAX_H, TILE_MAX_W, TILE_MIN_H, TILE_MIN_W, forgetTileCore, resetTileSize, setTileSize, syncTileSize, tileSize,
 } from '../../src/renderer/src/teamTileSize';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const KEY = 'yawble.teamTiles';
 const ON = 'yawble.teamTiles.onComputer';

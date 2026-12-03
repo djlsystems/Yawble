@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
-import type { ReleaseChecklist, YawbleApi } from '../../../shared/api';
+import type { ReleaseChecklist } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { usePhone } from '../phone';
 import { releaseHeadline as headline, releaseLineText as lineText } from '../releaseChecklists';
 

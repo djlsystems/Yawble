@@ -2,7 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const teams = [
   { id: 1, name: 'busy', repoPath: null, members: 3, running: 2, queued: 1 },

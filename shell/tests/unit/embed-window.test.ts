@@ -8,7 +8,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { REMOTE_THEME_KEY, createTheme, pageThemeEnv } from '../../src/renderer/src/theme';
 
 const OVERVIEW = {

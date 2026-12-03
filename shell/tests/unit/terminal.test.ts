@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
-import type { CoreEvent, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 // xterm.js does not lay out under happy-dom: a stand-in terminal that is fitted to 132 x 41.
 vi.mock('@xterm/xterm', () => ({

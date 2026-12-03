@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { defineComponent, h, reactive } from 'vue';
 import { domainAllowNote, useHostProblems } from '../../src/renderer/src/hostChecks';
 import TeamNetworkAllows from '../../src/renderer/src/components/TeamNetworkAllows.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A fake API only: the core's policy.checkHosts answered from a fixed table (the window never judges a host itself).
 function fakeApi(problems: Record<string, string>, extra: Record<string, (p: any) => unknown> = {}) {

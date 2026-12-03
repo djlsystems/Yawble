@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CodeBrowser } from '@yawble/code-browser';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { resolveApi } from '../api';
 import { renderMarkdown } from '../markdown';
 import { closeCode, codeTarget } from '../codeDialog';

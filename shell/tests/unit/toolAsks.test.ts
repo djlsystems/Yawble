@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { cloudAllows, INSTALL_AT_COMPUTER, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import ToolAskCard from '../../src/renderer/src/components/ToolAskCard.vue';
 import ToolAsks from '../../src/renderer/src/components/ToolAsks.vue';
-import type { CoreEvent, ToolAsk, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
+import type { ToolAsk } from '../../src/shared/coreTypes';
 
 // A fake API only: no core, no winget. Each method answers from `answers`; anything else fails the call.
 function fakeApi(answers: Record<string, (params: any) => unknown>, extra: Partial<YawbleApi> = {}) {

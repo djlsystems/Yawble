@@ -6,7 +6,8 @@ import CardPanel from '../../src/renderer/src/board/CardPanel.vue';
 import { cardFace, cardStatusLook, trailKind } from '../../src/renderer/src/board/cards';
 import { memberStateOf } from '../../src/renderer/src/faces/faces';
 import { feedKindOf, MonitorModel, type FeedRow } from '../../src/renderer/src/monitor/model';
-import type { BoardCard, YawbleApi } from '../../src/shared/api';
+import type { BoardCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 /**
  * The window fed exactly what the core sends for a stopped run (the core's side is in

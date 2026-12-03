@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { ConciergeDefaults, ConciergeNotesVersion, YawbleApi } from '../../../shared/api';
-import { CONCIERGE_NOTES_RESTORE, CONCIERGE_NOTES_VERSION, CONCIERGE_NOTES_VERSIONS } from '../../../shared/api';
+import type { ConciergeDefaults, ConciergeNotesVersion } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { CONCIERGE_NOTES_RESTORE, CONCIERGE_NOTES_VERSION, CONCIERGE_NOTES_VERSIONS } from '../../../shared/coreTypes';
 import { errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
 import { readOnly } from '../remoteAccess';

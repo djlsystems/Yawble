@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import DocumentsBrowser from '../../src/renderer/src/components/DocumentsBrowser.vue';
-import type { YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
+import type { TeamSummary } from '../../src/shared/coreTypes';
 
 // The documents list shows when each entry was last modified, after its size; the full time is the tooltip. Fakes only.
 const team = { id: 1, name: 'payments' } as TeamSummary;

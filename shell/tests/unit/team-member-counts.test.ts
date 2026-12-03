@@ -3,7 +3,8 @@ import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import { memberCounts } from '../../src/renderer/src/teamState';
-import type { TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A team's counts: a script is a member of its team but not an agent, so the core counts it apart (scripts) and the
 // Teams list says so. A fake core only.

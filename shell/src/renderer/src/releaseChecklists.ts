@@ -1,5 +1,5 @@
 // The release setup checklists in Needs you, shell side: the words of an entry (ReleaseChecklists.vue).
-import type { ReleaseCheckLine, ReleaseChecklist } from '../../shared/api';
+import type { ReleaseCheckLine, ReleaseChecklist } from '../../shared/coreTypes';
 
 export const platformName = (p: string): string => (p === 'mac' ? 'macOS' : p === 'linux' ? 'Linux' : p);
 

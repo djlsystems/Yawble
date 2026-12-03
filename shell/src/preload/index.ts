@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { CoreEvent, YawbleApi } from '../shared/api';
+import type { CoreEvent, YawbleApi } from '../shared/ipc';
 
 // Channel names are repeated here, not imported: a sandboxed preload can require only 'electron'.
 const api: YawbleApi = {

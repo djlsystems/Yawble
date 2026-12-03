@@ -3,7 +3,9 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import TeamMailboxes from '../../src/renderer/src/components/TeamMailboxes.vue';
-import { emailRule, type EmailSendPolicy, type YawbleApi } from '../../src/shared/api';
+import { emailRule } from '../../src/shared/uiText';
+import type { EmailSendPolicy } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Team settings > Integrations, a mailbox's send policy (core: IntegrationService.EmailSend.cs, Email/MailSend.cs). The refusal texts
 // below are the core's own (EmailSendTests.SetSendPolicy..., MailSend.AddressProblem), copied, not paraphrased.

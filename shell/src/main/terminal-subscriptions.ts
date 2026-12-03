@@ -1,4 +1,4 @@
-import type { CoreEvent } from '../shared/api';
+import type { CoreEvent } from '../shared/ipc';
 
 /** The core's push that carries what a terminal printed: {channel, data, end}. */
 export const TERMINAL_OUTPUT = 'terminal.output';

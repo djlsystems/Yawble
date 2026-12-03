@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { GitProvider, RepoProviderInfo } from '../../../shared/api';
-import { GIT_PROVIDERS, LINK_PATTERN_KINDS } from '../../../shared/api';
+import type { GitProvider, RepoProviderInfo } from '../../../shared/coreTypes';
+import { GIT_PROVIDERS, LINK_PATTERN_KINDS } from '../../../shared/coreTypes';
 import { PROVIDER_LABELS } from '../gitWebLinks';
 import BusyLabel from './BusyLabel.vue';
 

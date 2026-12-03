@@ -13,7 +13,8 @@ import {
 import { tileSize } from '../../src/renderer/src/teamTileSize';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
-import type { AgentCard, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 let width = 1280;
 beforeEach(() => {

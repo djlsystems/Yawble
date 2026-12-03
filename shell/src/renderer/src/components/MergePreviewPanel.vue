@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue';
 import { DiffView } from '@yawble/code-browser';
-import { GIT_MERGE_DIFF, type CommitDiff, type CommitFile, type MergePreview, type YawbleApi } from '../../../shared/api';
+import { GIT_MERGE_DIFF, type CommitDiff, type CommitFile, type MergePreview } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { mergePreviewView } from '../gitRange';
 import { fileStatusWord } from '../commitView';
 import CommitList from './CommitList.vue';

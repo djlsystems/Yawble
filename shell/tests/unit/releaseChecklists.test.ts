@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import ReleaseChecklists from '../../src/renderer/src/components/ReleaseChecklists.vue';
 import { releaseHeadline, releaseLineText } from '../../src/renderer/src/releaseChecklists';
 import { noteChangeEvents } from '../../src/renderer/src/usePoll';
-import type { CoreEvent, ReleaseChecklist, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
+import type { ReleaseChecklist } from '../../src/shared/coreTypes';
 
 // A fake API only: no core, nothing runs. Each method answers from `answers`; anything else fails the call.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MonitorModel, teamKey, type TeamSnapshot } from '../../src/renderer/src/monitor/model';
 import { MonitorScene } from '../../src/renderer/src/monitor/scene';
 import type { StepRow } from '../../src/renderer/src/monitor/steps';
-import type { DeliverableSummary } from '../../src/shared/api';
+import type { DeliverableSummary } from '../../src/shared/coreTypes';
 
 /**
  * With two teams' code maps the camera never settled (zoom 0.30-0.51, the hub moving 50-100 px in

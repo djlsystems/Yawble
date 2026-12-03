@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, useId, watch } from 'vue';
-import type { YawbleApi, TerminalSessionInfo } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
+import type { TerminalSessionInfo } from '../../../shared/coreTypes';
 import BusyLabel from './BusyLabel.vue';
 import { resolveApi } from '../api';
 import { usePhone } from '../phone';

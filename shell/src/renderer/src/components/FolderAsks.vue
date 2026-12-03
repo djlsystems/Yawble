@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import FolderAskCard from './FolderAskCard.vue';
 import { usePhone } from '../phone';
 import { FOLDER_ASKS_CHANGED, folderAnswerText, folderAskFromConcierge, folderAskMember, pendingFolderAsks, type FolderAsk, type FolderAskChoice, type FolderAskScope } from '../folderAsks';

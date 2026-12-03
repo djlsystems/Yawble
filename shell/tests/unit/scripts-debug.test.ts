@@ -13,7 +13,8 @@ import {
 } from '../../src/renderer/src/scripts/scripts';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
-import type { CoreEvent, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
+import type { TeamSummary } from '../../src/shared/coreTypes';
 
 // Breakpoints and a Debug run in the window: the editor's breakpoint gutter and paused-line mark (CodeMirror), the
 // Debug button, the panel of a paused run (stack, variables one level at a time, the

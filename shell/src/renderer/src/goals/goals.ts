@@ -1,7 +1,7 @@
 import {
-  GOALS_ASSIGN, GOALS_DELETE, GOALS_LIST, GOALS_SAVE, GoalNameMax,
-  type Goal, type GoalTime, type YawbleApi,
-} from '../../../shared/api';
+  GOALS_ASSIGN, GOALS_DELETE, GOALS_LIST, GOALS_SAVE, GoalNameMax, type Goal, type GoalTime,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 
 // The Goals page's calls and pure parts. The core (goals.list / goals.save / goals.delete / goals.assign) keeps the goals
 // and computes each goal's time; nothing here works a time out, it only counts an open one on from the answer.

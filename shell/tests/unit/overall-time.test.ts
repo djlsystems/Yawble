@@ -13,7 +13,8 @@ import {
   BreakMinMs, buildAxis, clock, closeTimeline, formatDuration, formatShort, liveOverallMs, openTimeline, placeBreakLabels, shares, subscribeNow, tickerState,
 } from '../../src/renderer/src/timeline/time';
 import { createFakeCore } from '../e2e/phone/fake-core';
-import type { BoardCard, ItemTime, YawbleApi } from '../../src/shared/api';
+import type { BoardCard, ItemTime } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const MIN = 60_000;
 
