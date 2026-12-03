@@ -118,11 +118,11 @@ public class CloudAllowsTests
     }
 
     [Fact]
-    public void TheSettings_KeepHostTerminalsUnderItsName_AndEveryOtherGroupOffUntilTurnedOn()
+    public void TheSettings_KeepHostTerminalsUnderItsName_AndEveryOtherGroupButWorkStatisticsOffUntilTurnedOn()
     {
         var old = JsonSerializer.Deserialize<LinkSettings>("""{"url":"https://s.test","instanceId":"i","secret":"s","allowHostTerminals":true}""",
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-        Assert.Equal(new CloudAllows(HostPrograms: true), old.Allows);
+        Assert.Equal(new CloudAllows(HostPrograms: true, WorkStats: true), old.Allows);
         Assert.True(old.ShowCode);
         var all = old.WithAllows(CloudAllows.All);
         Assert.Equal(CloudAllows.All, all.Allows);
