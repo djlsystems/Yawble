@@ -173,6 +173,8 @@ export interface LogSourceInfo {
   team: boolean; member: boolean;
   /** Whether its rows carry a level and it offers the Level filter (logs.query level; debug hidden by default). */
   levels?: boolean;
+  /** Whether it offers the app filter (logs.query app: true, the app's own rows: no team and no member); absent from an older core. */
+  app?: boolean;
 }
 /**
  * A page of a log (logs.query). total: how many entries the list has, on the first page, when it was counted; null
@@ -1455,6 +1457,35 @@ export interface BacklogItemDetail extends BacklogItem { dispatches: BacklogDisp
 // ---- link .. updates ----
 // The answers of the link, logs, members, monitor, network, ops, policy, roles, scripts, skills, stats, tasks, teams,
 // terminal, timeline, tools, triggers and updates methods, one section per area, as the core's handlers write them.
+// Params are types, not interfaces: they must stay assignable to a plain record (the remote view's send).
+
+// ---- logs ----
+
+/** A level for logs.query: "default" every level but debug (also when absent), "all", or one level. */
+export type LogsLevelFilter = 'default' | 'all' | 'error' | 'warning' | 'info' | 'debug';
+
+/**
+ * logs.query. member is "Team/Name"; from, to, asOf: ISO times. filters: a filter column's key and the value it must have.
+ * after: the previous page's `after` (newest first by time). part: "rows" the page without counting the list, "total" the
+ * count alone; absent both. limit is clamped to 1..200; descending defaults to true.
+ */
+export type LogsQueryParams = {
+  source: string; team?: string; member?: string; from?: string; to?: string; text?: string;
+  filters?: Record<string, string>; sort?: string; descending?: boolean; offset?: number; limit?: number;
+  asOf?: string; app?: boolean; level?: LogsLevelFilter; after?: string; part?: 'rows' | 'total';
+};
+
+/** The cutoff for logs.prunePreview and logs.prune: all (everything), before (an ISO time) or olderThanDays (0 or more), checked in that order; none is refused. */
+export type LogsCutoffParams = { source: string; all?: boolean; before?: string; olderThanDays?: number };
+
+/** logs.values: a filter column's values, most used first (at most 200), within the team or member ("Team/Name") chosen. */
+export type LogsValuesParams = { source: string; column: string; team?: string; member?: string; app?: boolean };
+
+/** logs.prune: how many entries went, and the source and cutoff it pruned (an ISO time; "9999-12-31" for all). */
+export interface LogsPruneAnswer { deleted: number; source: string; cutoff: string }
+
+/** logs.setRetention: the days the source is now kept (0: forever). */
+export interface LogsRetentionAnswer { source: string; retentionDays: number }
 
 // ---- scripts ----
 
