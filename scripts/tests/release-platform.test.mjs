@@ -4,12 +4,14 @@
 // Run: node --test scripts/tests/release-platform.test.mjs
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  assetState, buildPath, checkSums, compareTags, pickRelease, pinnedKeysFrom, releaseKeyFile, run, signatureValid, signSums, spawnCmd, sumsSignatureProblem, sumsText,
+  assetState, buildPath, checkSums, compareTags, maskSecrets, pickRelease, pinnedKeysFrom, releaseKeyFile, run, secretDir, secretValues, signatureValid, signSums, spawnCmd,
+  sumsSignatureProblem, sumsText,
 } from '../release-platform.mjs';
 
 const rel = (tagName, publishedAt, extra = {}) => ({ tagName, publishedAt, isDraft: false, isPrerelease: false, ...extra });
@@ -74,17 +76,25 @@ test('the pinned keys are read from ReleaseSignature.cs', () => {
 
 /** A fake world: a release with files, and fake gh / git / npm / node (build.mjs) that act on temp folders. */
 function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.12.01.2-x64.exe'], onMain = true, buildMakes = null,
-  smokeOk = true, xvfb = true, asNode = 'app', codesign = 'ok', nodeVersion = 'v22.22.0', onSmoke = null } = {}) {
+  smokeOk = true, xvfb = true, asNode = 'app', codesign = 'ok', nodeVersion = 'v22.22.0', onSmoke = null, env = {}, notarytool = 'ok', ghFails = null } = {}) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'rp-home-'));
   const config = path.join(home, '.config', 'yawble-release');
   mkdirSync(config, { recursive: true });
+  const tmp = path.join(home, 'tmp'); // the run's temp root: the secrets folder is made (and must be gone) here
+  mkdirSync(tmp);
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const spki = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
-  const state = { assets: assets.map((name) => ({ name, size: 10 })), uploads: [], calls: [] };
+  const state = { assets: assets.map((name) => ({ name, size: 10 })), uploads: [], calls: [], ghEnvs: [], otherEnvs: [], notaryKeySeen: [] };
   const v = '2026.12.01.2';
+  /** What a program got as the .p8: the file's text and modes while it ran. */
+  const seeKey = (file) => {
+    if (!file || !existsSync(file)) { state.notaryKeySeen.push(null); return; }
+    state.notaryKeySeen.push({ file, text: readFileSync(file, 'utf8'), mode: statSync(file).mode & 0o777, dirMode: statSync(path.dirname(file)).mode & 0o777 });
+  };
   const cmd = (program, args, opts = {}) => {
     const { cwd } = opts;
     state.calls.push([program, ...args].join(' '));
+    (program === 'gh' ? state.ghEnvs : state.otherEnvs).push(opts.env ?? {});
     if (program === 'xvfb-run') {
       if (args[0] === '--help') return { status: xvfb ? 0 : 127, stdout: '' };
       let i = 0; // -a, -s '<server args>', then the program under the virtual display
@@ -92,7 +102,11 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
       return cmd(args[i], args.slice(i + 1), opts);
     }
     if (args[0] === '--version') return { status: 0, stdout: program === 'node' ? nodeVersion : `${program} 1.0` };
-    if (program === 'xcrun') return { status: 0, stdout: '{"history":[]}' };
+    if (program === 'xcrun') {
+      seeKey(args.includes('--key') ? args[args.indexOf('--key') + 1] : null);
+      if (notarytool === 'hang') return { status: 124, stdout: '', timedOut: true };
+      return notarytool === 'ok' ? { status: 0, stdout: '{"history":[]}' } : { status: 1, stdout: 'Error: HTTP status code: 401. Unable to authenticate.' };
+    }
     if (program === 'codesign') return codesign === 'hang' ? { status: 124, stdout: '', timedOut: true } : { status: codesign === 'ok' ? 0 : 1, stdout: 'no identity found' };
     if (program === 'tar') {
       const into = args[args.indexOf('-C') + 1];
@@ -109,6 +123,7 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
     if (program === 'node' && args[0]?.endsWith('smoke-installed.mjs')) { state.smokeEnv = opts.env; onSmoke?.(state.out); }
     if (program === 'node' && args[0]?.endsWith('smoke-installed.mjs')) return { status: smokeOk ? 0 : 1, stdout: '' };
     if (program === 'gh') {
+      if (ghFails?.(args)) return { status: 1, stdout: `HTTP 404: Not Found (token ${opts.env?.GH_TOKEN ?? 'none'})` }; // a gh that echoes the token back
       if (args[0] === 'auth') return { status: 0, stdout: 'Logged in' };
       if (args[1] === 'list') return { status: 0, stdout: JSON.stringify([rel(`v${v}`, '2026-12-01T04:29:41Z'), rel('v2026.12.01.1', '2026-12-01T00:36:12Z')]) };
       if (args[1] === 'view') return { status: 0, stdout: JSON.stringify({ assets: state.assets }) };
@@ -133,6 +148,7 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
     }
     if (program === 'npm') return { status: 0, stdout: '' };
     if (program === 'node') {
+      if (platform !== 'linux') seeKey(opts.env?.YAWBLE_NOTARY_KEY);
       const out = path.join(cwd, 'artifacts', 'installers', platform === 'linux' ? 'linux-x64' : 'osx-arm64');
       mkdirSync(out, { recursive: true });
       state.out = out;
@@ -148,10 +164,11 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
     throw new Error(`unexpected program ${program}`);
   };
   const lines = [];
-  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9' }, log: (l) => lines.push(l), nodeDir: '/opt/node/bin', pinned: [spki] };
+  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9', ...env }, log: (l) => lines.push(l), nodeDir: '/opt/node/bin', pinned: [spki], tmp };
   const done = () => rmSync(home, { recursive: true, force: true });
   const key = (name = 'linux-signing.pem') => writeFileSync(path.join(config, name), privateKey.export({ format: 'pem', type: 'pkcs8' }));
-  return { home, config, privateKey, spki, state, opts, lines, done, v, key };
+  const pem = () => privateKey.export({ format: 'pem', type: 'pkcs8' });
+  return { home, config, tmp, privateKey, spki, state, opts, lines, done, v, key, pem };
 }
 
 test('Linux: builds at the tag in its own clone, signs SHA256SUMS-linux with the pinned key, uploads all three', async () => {
@@ -394,7 +411,9 @@ test('--check-setup checks the computer without a release, and builds or uploads
     writeFileSync(p8, 'fake key');
     writeFileSync(path.join(mac.config, 'notary.json'), JSON.stringify({ key: p8, keyId: 'KEYID', issuer: 'ISSUER' }));
     assert.equal(await run(['--platform', 'mac', '--check-setup'], mac.opts), 7);
-    assert.ok(mac.lines.includes('ok    notary.json: API key KEYID'));
+    assert.ok(mac.lines.includes(`ok    notary key: ${path.join(mac.config, 'notary.json')}`));
+    assert.ok(mac.lines.includes(`ok    release key: ${path.join(mac.config, 'linux-signing.pem')}`));
+    assert.ok(mac.lines.includes("ok    GitHub token: gh's own sign-in"));
     assert.ok(mac.lines.includes('ok    notarytool signs in: yes'));
     assert.ok(mac.lines.some((l) => l.startsWith('FAIL  codesign uses the Developer ID key without a prompt: codesign waited over a minute')));
     assert.ok(mac.lines.some((l) => l.startsWith('FAIL  Node.js 22 or later: v20.11.0 is older than 22')));
@@ -411,6 +430,195 @@ test('--check-setup checks the computer without a release, and builds or uploads
     assert.equal(await run(['--platform', 'mac', '--check-setup'], ready.opts), 0);
     assert.equal(ready.lines.at(-1), 'RESULT: setup ok for mac releases');
   } finally { ready.done(); }
+});
+
+// ---- secrets from Connection variables ----
+
+const P8 = '-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgVARIABLEKEYxx\n-----END PRIVATE KEY-----\n';
+const GhToken = 'ghp_variableTokenValue0123456789abcdef';
+const SecretNames = ['APPLE_NOTARY_KEY', 'APPLE_NOTARY_KEY_ID', 'APPLE_NOTARY_ISSUER', 'LINUX_RELEASE_SIGNING_KEY', 'GH_TOKEN'];
+const macVars = (w) => ({ APPLE_NOTARY_KEY: P8, APPLE_NOTARY_KEY_ID: 'VARKEYID99', APPLE_NOTARY_ISSUER: 'var-issuer-0000-1111', LINUX_RELEASE_SIGNING_KEY: w.pem(), GH_TOKEN: GhToken });
+const posix = process.platform !== 'win32';
+/** A key the app does not pin, put in the file: a run that read the file instead of the variable would fail. */
+const strangerFile = (w, name) => writeFileSync(path.join(w.config, name), generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'pem', type: 'pkcs8' }));
+
+/** No secret value, nor any long line of one, in what the run printed. */
+function assertNoValue(lines, values) {
+  const text = lines.join('\n');
+  for (const v of values) {
+    for (const part of [v, ...v.split('\n').filter((l) => l.length >= 16 && !l.startsWith('-----'))]) assert.ok(!text.includes(part), `printed: ${part.slice(0, 12)}...`);
+  }
+}
+
+test('macOS: the variables win over notary.json and the key file; the .p8 is a user-only temp file, gone after the run; only gh gets GH_TOKEN', async () => {
+  const w = macWorld();
+  try {
+    strangerFile(w, 'release-signing.pem');
+    w.opts.env = { ...w.opts.env, ...macVars(w) };
+    assert.equal(await run(['--platform', 'mac'], w.opts), 0, w.lines.join('\n'));
+    assert.equal(w.state.uploads.length, 4); // signed with the variable's key: the file's would not verify
+    const build = w.state.otherEnvs.find((e) => e.YAWBLE_NOTARY_KEY);
+    assert.equal(build.YAWBLE_NOTARY_KEY_ID, 'VARKEYID99');
+    assert.equal(build.YAWBLE_NOTARY_ISSUER, 'var-issuer-0000-1111');
+    const seen = w.state.notaryKeySeen.at(-1);
+    assert.equal(seen.text, P8); // the variable's .p8, not notary.json's
+    assert.notEqual(seen.file, w.p8);
+    assert.ok(seen.file.startsWith(w.tmp + path.sep));
+    if (posix) { assert.equal(seen.mode, 0o600); assert.equal(seen.dirMode, 0o700); }
+    assert.equal(existsSync(seen.file), false);
+    assert.deepEqual(readdirSync(w.tmp), []); // the temp folder is gone too
+    // GH_TOKEN reaches gh only; no other program gets any secret variable.
+    assert.ok(w.state.ghEnvs.length > 0 && w.state.ghEnvs.every((e) => e.GH_TOKEN === GhToken));
+    for (const e of [...w.state.otherEnvs, ...w.state.ghEnvs]) for (const n of SecretNames.filter((x) => x !== 'GH_TOKEN')) assert.equal(e[n], undefined, n);
+    assert.ok(w.state.otherEnvs.every((e) => e.GH_TOKEN === undefined));
+    assertNoValue(w.lines, Object.values(macVars(w)).filter((v) => v.length > 12));
+  } finally { w.done(); }
+});
+
+test('Linux: LINUX_RELEASE_SIGNING_KEY wins over the key file; without it the file still works', async () => {
+  const w = world({ env: {} });
+  try {
+    strangerFile(w, 'release-signing.pem');
+    w.opts.env = { ...w.opts.env, LINUX_RELEASE_SIGNING_KEY: w.pem(), GH_TOKEN: GhToken };
+    assert.equal(await run(['--platform', 'linux'], w.opts), 0, w.lines.join('\n'));
+    assert.deepEqual(w.state.uploads.sort(), ['SHA256SUMS-linux', 'SHA256SUMS-linux.sig', `yawble-${w.v}-linux-x64.tar.gz`]);
+    assertNoValue(w.lines, [w.pem(), GhToken]);
+    assert.deepEqual(readdirSync(w.tmp), []); // the PEM is never written
+  } finally { w.done(); }
+
+  const files = world();
+  try {
+    files.key('release-signing.pem');
+    assert.equal(await run(['--platform', 'linux'], files.opts), 0);
+    assert.equal(files.state.uploads.length, 3);
+  } finally { files.done(); }
+});
+
+test('the temp .p8 is removed after a failure and a time-out, and in --check-setup', async () => {
+  for (const [what, opts, expect] of [
+    ['a failed smoke check', { smokeOk: false }, /the smoke check failed/],
+    ['codesign timing out', { codesign: 'hang' }, /keychain is asking/],
+  ]) {
+    const w = world({ platform: 'mac', ...opts });
+    try {
+      w.opts.env = { ...w.opts.env, ...macVars(w) };
+      await assert.rejects(run(['--platform', 'mac'], w.opts), expect, what);
+      assert.deepEqual(readdirSync(w.tmp), [], what);
+    } finally { w.done(); }
+  }
+  for (const notarytool of ['ok', 'fails', 'hang']) {
+    const w = world({ platform: 'mac', notarytool });
+    try {
+      w.opts.env = { ...w.opts.env, ...macVars(w) };
+      await run(['--platform', 'mac', '--check-setup'], w.opts);
+      assert.equal(w.state.notaryKeySeen.at(-1).text, P8, notarytool); // notarytool had the key
+      assert.deepEqual(readdirSync(w.tmp), [], notarytool);
+      assert.ok(w.lines.some((l) => l.startsWith(notarytool === 'ok' ? 'ok    notarytool signs in: yes' : 'FAIL  notarytool signs in: notarytool history failed')), notarytool);
+      assertNoValue(w.lines, Object.values(macVars(w)).filter((v) => v.length > 12));
+    } finally { w.done(); }
+  }
+});
+
+test('a signal deletes the secrets folder and exits; a folder a killed run left is deleted by the next', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'rp-secrets-'));
+  try {
+    const proc = Object.assign(new EventEmitter(), { pid: 4242, exits: [], exit(code) { this.exits.push(code); } });
+    const s = secretDir({ tmp, proc, alive: () => true });
+    assert.equal(proc.listenerCount('SIGTERM'), 0); // nothing until a file is written
+    const file = s.write('AuthKey.p8', P8);
+    assert.equal(readFileSync(file, 'utf8'), P8);
+    if (posix) { assert.equal(statSync(file).mode & 0o777, 0o600); assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o700); }
+    proc.emit('SIGTERM', 'SIGTERM');
+    assert.equal(existsSync(path.dirname(file)), false);
+    assert.deepEqual(proc.exits, [128 + os.constants.signals.SIGTERM]);
+    s.close();
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'exit']) assert.equal(proc.listenerCount(sig), 0, sig);
+
+    // SIGINT and SIGHUP the same; and process exit removes it without exiting again.
+    for (const sig of ['SIGINT', 'SIGHUP', 'exit']) {
+      const t = secretDir({ tmp, proc, alive: () => true });
+      const f = t.write('AuthKey.p8', P8);
+      proc.emit(sig, sig);
+      assert.equal(existsSync(f), false, sig);
+      t.close();
+    }
+
+    // Left by a run that was killed outright (its pid is gone): deleted when the next starts. A live run's is kept.
+    const dead = path.join(tmp, 'yawble-release-secrets-999001-abc');
+    const live = path.join(tmp, 'yawble-release-secrets-999002-abc');
+    const other = path.join(tmp, 'someone-else');
+    for (const d of [dead, live, other]) { mkdirSync(d); writeFileSync(path.join(d, 'AuthKey.p8'), P8); }
+    secretDir({ tmp, proc, alive: (pid) => pid === 999002 }).close();
+    assert.equal(existsSync(dead), false);
+    assert.equal(existsSync(live), true);
+    assert.equal(existsSync(other), true);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('--check-setup says where each secret was found, never its value, in the exact line format', async () => {
+  const lineFormat = /^(ok {4}|FAIL {2})[^:]+: .+$/;
+  const vars = world({ platform: 'mac' });
+  try {
+    vars.opts.env = { ...vars.opts.env, ...macVars(vars) };
+    assert.equal(await run(['--platform', 'mac', '--check-setup'], vars.opts), 0, vars.lines.join('\n'));
+    assert.ok(vars.lines.includes('ok    GitHub token: Connection variable GH_TOKEN'));
+    assert.ok(vars.lines.includes('ok    notary key: Connection variable APPLE_NOTARY_KEY'));
+    assert.ok(vars.lines.includes('ok    release key: Connection variable LINUX_RELEASE_SIGNING_KEY'));
+    assert.ok(vars.lines.includes('ok    gh can read djlsystems/Yawble\'s releases: newest v2026.12.01.2'));
+    assert.ok(vars.state.ghEnvs.some((e) => e.GH_TOKEN === GhToken)); // the releases check ran with the token
+    for (const l of vars.lines.slice(0, -1)) assert.match(l, lineFormat);
+    assertNoValue(vars.lines, Object.values(macVars(vars)).filter((v) => v.length > 12));
+  } finally { vars.done(); }
+
+  // Nothing set up: each secret FAILs saying what to do.
+  const none = world({ platform: 'mac', ghFails: (args) => args[0] === 'auth' });
+  try {
+    assert.equal(await run(['--platform', 'mac', '--check-setup'], none.opts), 7);
+    const connection = 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, githubToken';
+    assert.ok(none.lines.includes(`FAIL  GitHub token: missing: no GH_TOKEN and gh is not signed in. ${connection}`), none.lines.join('\n'));
+    assert.ok(none.lines.some((l) => l.startsWith(`FAIL  notary key: missing: ${connection}`)));
+    assert.ok(none.lines.some((l) => l.startsWith('FAIL  release key: missing: set LINUX_RELEASE_SIGNING_KEY')));
+    for (const l of none.lines.slice(0, -1)) assert.match(l, lineFormat);
+  } finally { none.done(); }
+
+  // Only some of the notary variables: names the missing ones. A token gh cannot list releases with: says so, masked.
+  const partial = world({ platform: 'mac', ghFails: (args) => args[1] === 'list' });
+  try {
+    partial.key();
+    partial.opts.env = { ...partial.opts.env, APPLE_NOTARY_KEY: P8, GH_TOKEN: GhToken };
+    assert.equal(await run(['--platform', 'mac', '--check-setup'], partial.opts), 7);
+    assert.ok(partial.lines.some((l) => l.startsWith('FAIL  notary key: APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER not set')), partial.lines.join('\n'));
+    const releases = partial.lines.find((l) => l.startsWith("FAIL  gh can read djlsystems/Yawble's releases: "));
+    assert.match(releases, /\(token \*\*\*\)/); // gh echoed the token: masked
+    assert.match(releases, /Give the GitHub token \(githubToken\) read and write access/);
+    assertNoValue(partial.lines, [P8, GhToken]);
+  } finally { partial.done(); }
+
+  // Linux without xvfb-run: says how to install it.
+  const linux = world({ xvfb: false });
+  try {
+    linux.key();
+    await run(['--platform', 'linux', '--check-setup'], linux.opts);
+    assert.ok(linux.lines.includes('FAIL  a display for the smoke check (xvfb-run): no xvfb-run. Install Xvfb: sudo dnf install xorg-x11-server-Xvfb'));
+    assert.ok(linux.lines.includes(`ok    release key: ${path.join(linux.config, 'linux-signing.pem')}`));
+  } finally { linux.done(); }
+});
+
+test('a failing run masks the values in its error too', async () => {
+  const w = world({ ghFails: (args) => args[1] === 'list' });
+  try {
+    w.opts.env = { ...w.opts.env, GH_TOKEN: GhToken };
+    await assert.rejects(run(['--platform', 'linux'], w.opts), (e) => !e.message.includes(GhToken) && e.message.includes('(token ***)'));
+  } finally { w.done(); }
+});
+
+test('masking: the whole value, each long line of a PEM, the longest first', () => {
+  const env = { LINUX_RELEASE_SIGNING_KEY: P8, GH_TOKEN: 'short-tok', OTHER: 'not a secret value' };
+  const values = secretValues(env);
+  assert.ok(values.includes('MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgVARIABLEKEYxx'));
+  assert.ok(!values.includes('not a secret value'));
+  assert.equal(maskSecrets(`a ${P8.split('\n')[1]} b short-tok c`, values), 'a *** b *** c');
+  assert.equal(maskSecrets('short-tok-and-more', secretValues({ GH_TOKEN: 'short-tok-and-more', APPLE_NOTARY_KEY_ID: 'short-tok' })), '***');
 });
 
 test('a timed run that hits its limit takes everything it started with it (POSIX)', { skip: process.platform === 'win32' && 'process groups are POSIX' }, async () => {
