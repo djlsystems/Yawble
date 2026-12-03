@@ -740,13 +740,24 @@ public https sites that are not on their allowlist, without a network request fo
     **All**, each with its count. A summary line ("5 open · 1 needs you · 12 completed today") with a tiny sparkline of
     today's starts and completions per hour. The filters are remembered and kept in the page's address.
   - **Work over time**: a chart below the filters, of the deliverables the filters show (the core's
-    `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Three lines: **Deliverables**
-    per period (left axis; the tooltip splits them into completed, open and closed), **Agent work hours** and **Script
-    run time** (a shared right axis, in hours). The lines differ by dash and marker as well as colour; each legend item
-    hides or shows its line; **Show as table** lists the values; the arrow keys step through the periods. A range
+    `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Four lines: **Deliverables**
+    per period (left axis; the tooltip splits them into completed, open and closed), and on a shared right axis in
+    hours **Agent hours (all agents added up)**, **Busy hours** and **Script run time**. The chart has three measures of
+    agent work:
+    - **Agent hours** add up every agent's run time: two agents working the same hour count 2 hours.
+    - **Busy hours** are clock time with at least one agent running: those two agents count 1 hour.
+    - **Agent counts**: the tooltip says how many agents ran in the period, the most at once and the average while
+      busy (agent hours over busy hours), for example "Agents: 8, up to 7 at once, 2.6 on average while busy", or "no
+      agent ran".
+
+    A core older than busy hours gives neither the busy hours nor the counts: the Busy line has no points, the tooltip
+    has no agent line and the table shows "—", never 0. The lines differ by dash and marker as well as colour; each
+    legend item hides or shows its line; **Show as table** lists the values (Agent hours, Busy hours, Agents and Peak
+    among them); the arrow keys step through the periods. A range
     (last 7 days to last 5 years, remembered) and a period switch **Day / Week / Month / Quarter / Year** (Day up to 30
     days, Week up to about 6 months, Month up to 2 years, else Quarter, until you pick one; your pick is remembered for
-    the page). Periods are in this computer's time zone. A core without the method shows no chart. The same chart is
+    the page). Periods are in this computer's time zone: the page sends the zone with each ask, and the axis, tooltip and
+    table show local dates, never an ISO or UTC time. A core without the method shows no chart. The same chart is
     the cloud's `<yawble-work-chart>` widget ([work-chart-widget.md](work-chart-widget.md)).
   - **Columns**: **Status** (an icon and a word: Running, Needs you, Waiting (for a slot, the lease or a wake-up),
     Idle (its tooltip counts down to its expiry), Stopped, Completed, Closed, Expired; a deliverable someone is working
@@ -784,12 +795,17 @@ public https sites that are not on their allowlist, without a network request fo
   - Each bucket starts at local midnight in that zone (a week on Monday, a quarter on 1 January, April, July or
     October) and is given as a UTC instant, so computers asked with the same zone return the same starts and the cloud
     adds them up per start. A DST day is 23 or 25 hours. Periods with nothing in them are there, as zeros.
-  - Per bucket: **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or ended
-    in; in the bucket it ended in by how it ended (closed also counts expired), before that as open. **agentMs**: its
-    agents' runs (a run across a boundary is split, one still running counts up to now; a script's member and
-    interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split and up to now; a run a
-    tell started counts with the deliverable it ran in (when the filter keeps it), any other with its team (when the
-    filter's team, or all teams, includes it).
+  - Each bucket is `{ start, deliverables, agentMs, scriptMs, busyMs, agents, peakAgents }`. **start**: the UTC
+    instant above. **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or
+    ended in; in the bucket it ended in by how it ended (closed also counts expired), before that as open.
+    **agentMs**: its agents' runs added up (a run across a boundary is split, one still running counts up to now; a
+    script's member and interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split
+    and up to now; a run a tell started counts with the deliverable it ran in (when the filter keeps it), any other
+    with its team (when the filter's team, or all teams, includes it). The last three come from the same agent runs as
+    agentMs, each clipped to the local bucket: **busyMs** is the clock time at least one of them was going (their
+    union: two runs over the same hour count 1 hour), at most the bucket's real length (23 or 25 hours on a DST day)
+    and at most agentMs; **agents** the distinct members with a run in it; **peakAgents** the most runs going at one
+    moment (a run ending as another starts does not overlap it).
   - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
   - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (on until you turn it off). It is a read
     group: while it is on, a Visitor reads the statistics too, as a Visitor reads the Deliverables page; off, every
