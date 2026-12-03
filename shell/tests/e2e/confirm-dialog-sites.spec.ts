@@ -59,7 +59,7 @@ const rec = (method: string, answer: (p: any) => unknown) => (p: any) => { made.
 const OVERRIDES: Record<string, (p?: any) => unknown> = {
   'triggers.list': () => triggers,
   'triggers.delete': rec('triggers.delete', (p) => { triggers = triggers.filter((t) => t.id !== p?.id); return { ok: true }; }),
-  'members.remove': rec('members.remove', (p) => { removed.add(p?.memberId); return { ok: true }; }),
+  'members.remove': rec('members.remove', (p) => { removed.add(p?.memberId); return { removed: p?.memberId }; }),
   'skills.delete': rec('skills.delete', () => ({ ok: true })),
   'tasks.list': () => ({ tasks: made.some((m) => m.method === 'tasks.delete') ? [] : [task], repos: ['main'] }),
   'tasks.runs': () => [],

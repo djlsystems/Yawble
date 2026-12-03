@@ -64,7 +64,7 @@ afterEach(() => {
 function view(status: () => string | Error, instanceId: string | null = 'inst-7') {
   const device = createDeviceSigning({ instanceId, loadKey: async () => key, subtle, userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36' });
   const api = createRemoteApi('ws://example.invalid/i/inst-7/ui/rpc', undefined, device.signer);
-  device.attach(asLoose(api.call));
+  device.attach(api.call);
   sock().reply = (m) => {
     if (m.method === 'device.status') {
       const s = status();
@@ -142,7 +142,7 @@ describe('signing the calls', () => {
   it('a page with no key storage sends unsigned and shows why only when the computer refuses an unsigned call', async () => {
     const device = createDeviceSigning({ instanceId: 'inst-7', loadKey: () => Promise.reject(new Error('SecurityError')), subtle });
     const api = createRemoteApi('ws://example.invalid/rpc', undefined, device.signer);
-    device.attach(asLoose(api.call));
+    device.attach(api.call);
     sock().reply = (m) => ({ error: { code: 'remote_unsigned', message: `refused ${m.method}` } });
     sock().open();
     await device.check();
@@ -208,7 +208,7 @@ describe('enrolling', () => {
   function enrolView(enrolState: string, states: string[]): { device: DeviceSigning; sent: () => Sent[] } {
     const device = createDeviceSigning({ instanceId: 'inst-7', loadKey: async () => key, subtle, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1' });
     const api = createRemoteApi('ws://example.invalid/rpc', undefined, device.signer);
-    device.attach(asLoose(api.call));
+    device.attach(api.call);
     let first = true;
     sock().reply = (m) => {
       if (m.method === 'device.enroll') return { result: { kid: key.kid, fingerprint: key.fingerprint, state: enrolState } };
@@ -308,7 +308,7 @@ describe('enrolling', () => {
   it('a refused enrolment (too many requests) shows its message', async () => {
     const device = createDeviceSigning({ instanceId: 'inst-7', loadKey: async () => key, subtle });
     const api = createRemoteApi('ws://example.invalid/rpc', undefined, device.signer);
-    device.attach(asLoose(api.call));
+    device.attach(api.call);
     sock().reply = (m) => m.method === 'device.enroll'
       ? { error: { code: 'too_many_requests', message: 'Too many devices are waiting for approval.' } }
       : { result: { state: 'unknown' } };

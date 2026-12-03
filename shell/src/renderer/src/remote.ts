@@ -20,7 +20,7 @@ import DeviceEnrolBanner from './components/DeviceEnrolBanner.vue';
 const device = createDeviceSigning({ loadSigner: chooseSigner(window) });
 const urls = viewSocketUrls();
 const api = urls ? createRemoteApi(urls.first, urls.next, device.signer) : createRemoteApi(undefined, undefined, device.signer);
-device.attach(api.call as unknown as (method: string, params?: Record<string, unknown>) => Promise<unknown>);
+device.attach(api.call);
 window.yawble = api;
 api.onEvent((e) => {
   if (e.event !== 'remote.connected') return;

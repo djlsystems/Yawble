@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue';
-import type { YawbleApi } from '../../shared/api';
+import type { YawbleApi } from '../../shared/ipc';
 
 /**
  * The size of every team tile in the Teams list: one width and height for all tiles (and the "New team" tile), dragged

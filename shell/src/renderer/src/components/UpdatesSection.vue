@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { UpdateStatus, YawbleApi } from '../../../shared/api';
+import type { UpdateStatus } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import OnlyOnComputer from './OnlyOnComputer.vue';

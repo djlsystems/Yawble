@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import { noteChangeEvents, OVERVIEW_CHANGED, RECONNECTED, TEAMS_CHANGED } from '../../src/renderer/src/usePoll';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { CORE_METHODS } from '../../src/shared/methods';
 
 // The Team page's one-line bottleneck banner, from teams.bottleneck (the core's line, shown as it is sent). Fakes only.

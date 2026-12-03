@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { readOnly } from '../remoteAccess';
 import { scriptsSettingsApi, type ScriptsAppSettings } from '../scripts/scripts';

@@ -6,7 +6,7 @@ import OnlyOnComputer from './OnlyOnComputer.vue';
 import { cloudAllowed } from '../cloudAllows';
 import { usePhone } from '../phone';
 import { programAskTitle, secretWords, timeLimitWords } from '../programAsks';
-import type { IntegrationAsk } from '../../../shared/api';
+import type { IntegrationAsk } from '../../../shared/coreTypes';
 
 /**
  * A request to run a program on this computer: who asks and why, then exactly what runs (the program's full path, each

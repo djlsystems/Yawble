@@ -2,8 +2,11 @@
 import { vChange } from '../remoteAccess';
 import { discussWithConcierge, toolAskPrompt } from '../conciergeDiscuss';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { ToolAsk, ToolInstallCode, ToolInstallProgress, ToolInstallResult, ToolNotNowResult, YawbleApi } from '../../../shared/api';
-import { checkToolAgain } from '../../../shared/api';
+import type {
+  ToolAsk, ToolInstallCode, ToolInstallProgress, ToolInstallResult, ToolNotNowResult,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { checkToolAgain } from '../../../shared/coreTypes';
 import { errorText } from '../api';
 import { displayName } from '../faces/faces';
 import BusyLabel from './BusyLabel.vue';

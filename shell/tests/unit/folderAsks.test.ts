@@ -12,13 +12,14 @@ import {
   type FolderAsk,
 } from '../../src/renderer/src/folderAsks';
 import { MonitorModel, needYouSummary } from '../../src/renderer/src/monitor/model';
-import type { AgentCard, YawbleApi } from '../../src/shared/api';
+import type { AgentCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 /**
  * Folder asks - an agent asks for a folder outside its clone - shown wherever network and tool
  * asks show: Needs you (the window's banner, the Board's lane), the member's pane, and the Monitor's You node. The card
  * says whom an approval covers (the member, the whole team, all teams) and who asked (the member, its Manager, the Concierge). Fakes
- * only: no core. The FolderAsk shape is shared/api.ts's, re-exported by folderAsks.ts.
+ * only: no core. The FolderAsk shape is shared/coreTypes.ts's, re-exported by folderAsks.ts.
  */
 
 vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
@@ -30,7 +31,7 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
   return { ...real, MonitorScene: FakeScene };
 });
 
-// The full shared/api.ts shape (folderAsks.ts re-exports it). reason is null in one case: older/odd data.
+// The full shared/coreTypes.ts shape (folderAsks.ts re-exports it). reason is null in one case: older/odd data.
 const ask = (o: Partial<Omit<FolderAsk, 'reason' | 'choices'>> & { reason?: string | null; choices?: FolderAsk['choices'] | null } = {}): FolderAsk => ({
   id: 9, at: '2026-11-19T10:00:00Z', teamId: 1, team: 'Smoke-sessions', memberId: 7, member: 'Smoke-sessions/OperatorClifford', memberName: 'OperatorClifford',
   askedBy: 'Smoke-sessions/OperatorClifford', path: 'Z:\\smokesessions', access: 'readwrite', reason: 'write the smoke results next to the recordings',

@@ -1,4 +1,4 @@
-import type { ReadWebGroup, ReadWebState } from '../../shared/api';
+import type { ReadWebGroup, ReadWebState } from '../../shared/coreTypes';
 
 /**
  * Team settings > Network > Read the web: the words the switch, its confirmation and its lists show, and the Monitor's

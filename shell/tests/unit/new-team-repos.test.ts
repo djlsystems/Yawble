@@ -2,7 +2,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import NewTeamDialog from '../../src/renderer/src/components/NewTeamDialog.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // The New team dialog's Repositories list: GitHub and recent suggestions, several repositories (the first is Main),
 // "No repository" as its own choice, and Create team checking the list first (teams.checkRepos) with each refusal on

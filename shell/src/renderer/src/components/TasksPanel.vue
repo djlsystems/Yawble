@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, YawbleApi, TaskRun, TeamSummary } from '../../../shared/api';
+import type {
+  AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun, TeamSummary,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
 import { agoWords, entryAskerWords } from '../programAsks';
@@ -66,18 +69,24 @@ async function act(work: () => Promise<unknown>, done?: string, label = '') {
   finally { busy.value = false; doing.value = null; }
 }
 
+/** The team the panel shows, for a change: every action needs one (the core refuses teamId null). */
+function team(): number {
+  if (teamId.value === null) throw new Error('Pick a team first.');
+  return teamId.value;
+}
+
 async function save(def: HostTaskDef) {
   await act(async () => {
-    await api.call('tasks.save', { teamId: teamId.value, def });
+    await api.call('tasks.save', { teamId: team(), def });
     editing.value = null;
   }, 'Saved. You are asked the next time an agent wants to run it.', 'save');
 }
 const revoke = async (t: HostTaskInfo) => {
   if (await confirmDialog({ message: `Revoke ${t.commandLine}? An agent must ask you again before it runs. Its run records stay.`, okLabel: 'Revoke', danger: true }))
-    void act(() => api.call('tasks.delete', { teamId: teamId.value, name: t.def.name }), 'Revoked: it is off the list.', `revoke:${t.def.name}`);
+    void act(() => api.call('tasks.delete', { teamId: team(), name: t.def.name }), 'Revoked: it is off the list.', `revoke:${t.def.name}`);
 };
 const askEachTime = (t: HostTaskInfo) => act(async () => {
-  await api.call('tasks.revoke', { teamId: teamId.value, name: t.def.name });
+  await api.call('tasks.revoke', { teamId: team(), name: t.def.name });
   editing.value = null;
 }, 'You are asked before each run of it.', `each:${t.def.name}`);
 /**
@@ -120,7 +129,7 @@ const coverIntro = (a: AlwaysAllowAnswer) => a.changed
 
 async function runNow(t: HostTaskInfo) {
   await act(async () => {
-    const r = await api.call('tasks.runNow', { teamId: teamId.value, name: t.def.name });
+    const r = await api.call('tasks.runNow', { teamId: team(), name: t.def.name });
     if (r.kind === 'refused') throw new Error(r.text);
     notice.value = 'Started. Its result appears under Recent runs.';
   }, undefined, `run:${t.def.name}`);

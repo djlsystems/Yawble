@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import NetworkSettings from '../../src/renderer/src/components/NetworkSettings.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Settings > Network: the built-in certificate-check hosts (network.certCheckHosts), read-only. The reply is
 // the core's shape (Gateway/CertCheckHosts.cs ToJson): { port: 80, methods: ["GET","POST"], hosts: [{ pattern,

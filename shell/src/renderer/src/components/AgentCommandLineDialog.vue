@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { CommandLines, DetectedCli, YawbleApi } from '../../../shared/api';
+import type { CommandLines, DetectedCli } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { signInModeLabel } from '../agentClis';
 import Modal from './Modal.vue';

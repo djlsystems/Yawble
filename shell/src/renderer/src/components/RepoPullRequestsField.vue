@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import type { RepoProviderInfo, RepoPullRequests } from '../../../shared/api';
+import type { RepoProviderInfo, RepoPullRequests } from '../../../shared/coreTypes';
 
 // Team settings > Repositories, one writable repository's pull requests: whether the app opens one after a finished
 // deliverable (auto, also when the core sends nothing) or never (the team merges into the base itself). A change is

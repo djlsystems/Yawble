@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { BoardCardDetail, NetworkAsk, ToolAsk } from '../../shared/api';
+import type { BoardCardDetail, NetworkAsk, ToolAsk } from '../../shared/coreTypes';
 import { displayName } from './faces/faces';
 
 /**

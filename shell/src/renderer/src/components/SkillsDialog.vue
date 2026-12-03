@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { usePhone } from '../phone';
-import type { YawbleApi, Skill, SkillVersion, TeamSummary } from '../../../shared/api';
-import { CONCIERGE_RETROS, SKILLS_RESTORE, SKILLS_VERSIONS, TEAM_RETROS, writerText } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
+import type { Skill, SkillVersion, TeamSummary } from '../../../shared/coreTypes';
+import { CONCIERGE_RETROS, SKILLS_RESTORE, SKILLS_VERSIONS, TEAM_RETROS } from '../../../shared/coreTypes';
+import { writerText } from '../../../shared/uiText';
 import { errorText, resolveApi, when } from '../api';
 import { skillLink } from '../skillLink';
 import Modal from './Modal.vue';

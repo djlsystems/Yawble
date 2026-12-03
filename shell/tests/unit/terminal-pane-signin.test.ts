@@ -2,7 +2,8 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalPane from '../../src/renderer/src/components/TerminalPane.vue';
-import type { DetectedCli, YawbleApi } from '../../src/shared/api';
+import type { DetectedCli } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { showChannelTerminal, terminalPane } from '../../src/renderer/src/terminalPane';
 
 // Grok's Terminal pane says "Not signed in" (with the detail) while the Settings > Agents tile's sign-in

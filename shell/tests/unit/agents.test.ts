@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
-import type { DetectedCli, YawbleApi } from '../../src/shared/api';
+import type { DetectedCli } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
 import { terminalPane } from '../../src/renderer/src/terminalPane';
 import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';

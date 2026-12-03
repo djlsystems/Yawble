@@ -3,7 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useEscapeClose } from '../escapeClose';
-import type { Connection, YawbleApi } from '../../../shared/api';
+import type { Connection, McpSaveParams } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ConnectionDialog } from '../lazy';
 import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
@@ -175,8 +176,8 @@ function secretsToSend(): Record<string, string> {
   else for (const r of envRows.value) if (r.secret && r.value) s[r.name.trim()] = r.value;
   return s;
 }
-function saveParams(): Record<string, unknown> {
-  const p: Record<string, unknown> = { name: name.value.trim() };
+function saveParams(): McpSaveParams {
+  const p: McpSaveParams = { name: name.value.trim() };
   if (mode.value === 'remote') {
     p.transport = 'http'; // only a remote server carries one: the Cloud Link refuses a save with a transport on a local one
     p.url = url.value.trim();

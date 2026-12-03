@@ -1,4 +1,5 @@
-import type { TeamFolder, TeamFolders, TeamHosts, YawbleApi } from '../../shared/api';
+import type { TeamFolder, TeamFolders, TeamHosts } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
 import type { CoreCallByName, CoreMethod } from '../../shared/methods';
 
 /** window.yawble, or the one a test passes in. */

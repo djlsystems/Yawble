@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { ItemTime } from '../../../shared/api';
+import type { ItemTime } from '../../../shared/coreTypes';
 import { formatShort } from '../timeline/time';
 import { timeBar } from './page';
 

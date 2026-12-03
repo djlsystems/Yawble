@@ -11,7 +11,8 @@ import { nextTick } from 'vue';
 import App from '../../src/renderer/src/App.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
-import type { TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 beforeEach(screensLoaded);
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
-import type { IntegrationAsk, YawbleApi } from '../../../shared/api';
+import type { IntegrationAsk } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import TaskAskCard from './TaskAskCard.vue';
 import { requesterName } from '../requester';
 
@@ -37,7 +38,11 @@ async function answer(a: IntegrationAsk, what: 'once' | 'always' | 'decline', no
   error.value = null;
   try {
     if (what === 'decline') await props.api.call('integrations.decline', { id: a.id, note: note || undefined });
-    else await props.api.call('integrations.approve', what === 'once' ? { id: a.id, remember: what } : { id: a.id, remember: what, scope: 'team' });
+    else {
+      const r = await props.api.call('integrations.approve', what === 'once' ? { id: a.id, remember: what } : { id: a.id, remember: what, scope: 'team' });
+      // Nothing ran (it cannot run now): the core says why in its answer, not as an error.
+      if (r.kind === 'refused') throw new Error(r.text);
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {

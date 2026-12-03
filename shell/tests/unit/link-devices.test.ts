@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LinkDevicesSection from '../../src/renderer/src/components/LinkDevicesSection.vue';
 import DeviceApprovalDialog from '../../src/renderer/src/components/DeviceApprovalDialog.vue';
 import { laterKids, reviewKid } from '../../src/renderer/src/linkDevices';
-import type { CoreEvent, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 import type { LinkDevices, LinkPendingDevice } from '../../src/shared/methods';
 
 // Signed Cloud Link calls in the window (card 1063): the signing mode, the enrolled devices per person (Settings ›

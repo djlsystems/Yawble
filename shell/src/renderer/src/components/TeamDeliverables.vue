@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
-import { deliverableTime, type YawbleApi, type DeliverableSummary } from '../../../shared/api';
+import { deliverableTime, type DeliverableSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import LoadingNote from './LoadingNote.vue';
 import OverallTime from '../timeline/OverallTime.vue';
 import { hasTime } from '../timeline/time';

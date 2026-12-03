@@ -17,7 +17,8 @@ import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import DocumentsView from '../../src/renderer/src/components/DocumentsView.vue';
 import DocumentsBrowser from '../../src/renderer/src/components/DocumentsBrowser.vue';
 import MemberActivity from '../../src/renderer/src/components/MemberActivity.vue';
-import type { AgentCard, BacklogItem, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, BacklogItem } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import type { ActivityRow } from '../../src/renderer/src/monitor/model';
 
 // ---------------------------------------------------------------- the fakes

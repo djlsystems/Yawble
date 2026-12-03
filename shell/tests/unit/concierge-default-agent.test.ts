@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import { savedConciergeAgent } from '../../src/renderer/src/conciergeDefault';
-import type { Conversation, YawbleApi } from '../../src/shared/api';
+import type { Conversation } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A new Concierge chat in the window should start on the saved default agent
 // (Settings > Concierge, concierge.defaults). The core applies the saved default only when concierge.send has no cli;

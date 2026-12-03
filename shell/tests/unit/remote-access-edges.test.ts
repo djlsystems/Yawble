@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CoreInfo, YawbleApi } from '../../src/shared/api';
+import type { CoreInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Edge cases of the remote view's access. Fakes only: no core, no link, no network.
 vi.mock('@xterm/xterm', () => ({

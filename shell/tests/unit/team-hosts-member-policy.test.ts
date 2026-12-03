@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
-import type { TeamHost, YawbleApi } from '../../src/shared/api';
+import type { TeamHost } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // The team's network allows next to the member policy (member settings, Policy tab).
 // A fake API only: no core, no network. Calls the test does not care about answer an empty object.

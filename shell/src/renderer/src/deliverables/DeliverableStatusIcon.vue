@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { DeliverableRow } from '../../../shared/api';
+import type { DeliverableRow } from '../../../shared/coreTypes';
 import { statusLook } from './page';
 
 /**

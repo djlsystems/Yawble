@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
-import type { HireRow, RoleRow } from '../../../shared/api';
+import type { HireRow, RoleRow } from '../../../shared/coreTypes';
 import type { useAgentModels } from '../agentModels';
 import AgentModelPicker from './AgentModelPicker.vue';
 import { balanceOf, type HireBalance } from '../hireRows';

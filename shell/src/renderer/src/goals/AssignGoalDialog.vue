@@ -4,7 +4,8 @@
 // lists them with the core's reason, and Assign tries those again. `changed` is said after every run that changed any,
 // so the page reads its rows again. A Visitor's Assign is disabled (v-change).
 import { computed, ref } from 'vue';
-import type { Goal, YawbleApi } from '../../../shared/api';
+import type { Goal } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { vChange } from '../remoteAccess';
 import Modal from '../components/Modal.vue';

@@ -7,7 +7,8 @@ import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 afterEach(() => { stopConfirmStubs(); });
 import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel.vue';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
-import type { Connection, HostTaskInfo, YawbleApi } from '../../src/shared/api';
+import type { Connection, HostTaskInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const SECRET = 'github_pat_SECRET_VALUE_never_shown';
 

@@ -13,7 +13,8 @@ import { closeCommit, commitTarget, whereLines } from '../../src/renderer/src/co
 import { MERGE_COMMIT, OWN_WORK, commitsInHeading, deletePreviewView, inBaseMark, mergePreviewView, moreText, rangeFor } from '../../src/renderer/src/gitRange';
 const IN_MAIN = inBaseMark('main');
 import { LOCAL_MARK, branchLocalOnly, commitLocalOnly, tidyLocalOnly } from '../../src/renderer/src/localMark';
-import type { CommitFound, CommitRow, DeletePreview, MergePreview, TeamGitStatus, YawbleApi } from '../../src/shared/api';
+import type { CommitFound, CommitRow, DeletePreview, MergePreview, TeamGitStatus } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];

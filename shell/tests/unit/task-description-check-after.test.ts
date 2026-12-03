@@ -4,7 +4,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
-import type { HostTaskDef, HostTaskInfo, YawbleApi } from '../../src/shared/api';
+import type { HostTaskDef, HostTaskInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { TeamAlert } from '../../../shared/api';
+import type { TeamAlert } from '../../../shared/coreTypes';
 import AlertMark from './AlertMark.vue';
 import { alertKindSays, alertsSay } from '../teamAlerts';
 

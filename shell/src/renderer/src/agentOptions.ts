@@ -1,5 +1,5 @@
 import { onMounted, ref } from 'vue';
-import type { YawbleApi } from '../../shared/api';
+import type { YawbleApi } from '../../shared/ipc';
 import { agentClis } from './agentClis';
 
 /**
