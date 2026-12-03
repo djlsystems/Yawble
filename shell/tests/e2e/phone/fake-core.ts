@@ -482,7 +482,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'tasks.list': () => ({ tasks: programList(), repos: ['main'] }),
   'tasks.runs': () => [],
   'tasks.preview': () => ({ problem: null, programResolved: 'C:/Program Files/nodejs/npm.cmd', commit: 'abcdef1234567890', pinned: [], warnings: [], commandLineOnly: true }),
-  'members.get': (p) => (agents[1] as any[]).map((a) => a.member).find((m) => m.id === p?.id) ?? (agents[1] as any)[0].member,
+  'members.get': (p) => (agents[1] as any[]).map((a) => a.member).find((m) => m.id === p?.memberId) ?? (agents[1] as any)[0].member,
 };
 
 /** What Tidy… deleted and realigned (resetTidy puts the plan back). */

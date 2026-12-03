@@ -22,7 +22,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
 {
     public const string ListTool = "host_task_list", RunTool = "host_task_run", StatusTool = "host_task_status", RequestTool = HostTaskRpc.RequestTool;
 
-    public static readonly IReadOnlyList<string> Names = [ListTool, RunTool, StatusTool, RequestTool];
+    public static readonly IReadOnlyList<string> Names = [ListTool, RunTool, StatusTool, RequestTool, ConciergeReleaseSetup.Tool];
 
     /// <summary>How many lines of output an Update and host_task_status show (the full log is named with them).</summary>
     public const int TailLines = 30;
@@ -211,6 +211,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             ("run", "integer", "The run's number (from host_task_run or host_task_list).", false),
             ("team", "string", "The team's name (with task).", false),
             ("task", "string", "The task's name (with team).", false));
+        yield return ConciergeReleaseSetup.Definition();
     }
 
     // ------------------------------------------------------------------ plumbing

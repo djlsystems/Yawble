@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import type { EmailIntegration, EmailSendMode, EmailSendPolicy, EmailSendPolicySet, YawbleApi } from '../../../shared/api';
-import { EMAIL_MAX_ALLOWED_RECIPIENTS, EMAIL_MAX_DAILY_CAP, EMAIL_MAX_RUN_CAP, emailPolicy, emailPolicySet, emailRule } from '../../../shared/api';
+import type { EmailIntegration, EmailSendMode, EmailSendPolicy, EmailSendPolicySet } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import {
+  EMAIL_MAX_ALLOWED_RECIPIENTS, EMAIL_MAX_DAILY_CAP, EMAIL_MAX_RUN_CAP, emailPolicy, emailPolicySet,
+} from '../../../shared/coreTypes';
+import { emailRule } from '../../../shared/uiText';
 import { errorText, resolveApi } from '../api';
 import { readOnly, vChange } from '../remoteAccess';
 

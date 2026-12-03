@@ -5,7 +5,8 @@ import TeamFolders from '../../src/renderer/src/components/TeamFolders.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { folderRows, SOURCE_LABEL } from '../../src/renderer/src/policyFields';
-import type { MemberPolicyView, TeamFolder, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { MemberPolicyView, TeamFolder, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 /**
  * Team settings > Folders: the team's folder list, "Add a folder" with a confirm step that states what it grants,

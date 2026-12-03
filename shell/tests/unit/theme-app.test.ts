@@ -5,7 +5,7 @@
 // toggle without the Cloud Link icon and keeps its own choice. Fakes only.
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeOs(dark: boolean) {
   const listeners = new Set<() => void>();

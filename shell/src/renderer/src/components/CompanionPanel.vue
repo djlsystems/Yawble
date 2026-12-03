@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { CompanionClientInfo, CompanionLevel, CompanionStatus, YawbleApi } from '../../../shared/api';
+import type { CompanionClientInfo, CompanionLevel, CompanionStatus } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { COMPANION_LEVELS, COMPANION_LEVEL_TEXT } from '../companionLevels';
 import Modal from './Modal.vue';

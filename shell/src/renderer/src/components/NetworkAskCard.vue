@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { readOnly, vChange } from '../remoteAccess';
 import { computed, ref } from 'vue';
-import type { NetworkAnswer, NetworkAsk, NetworkAskChoice, YawbleApi } from '../../../shared/api';
+import type { NetworkAnswer, NetworkAsk, NetworkAskChoice } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, isRemoteRefusal } from '../api';
 import { domainPatternOf, hostsLabel } from '../networkAskGroups';
 import { displayName } from '../faces/faces';

@@ -9,7 +9,8 @@ import {
   closeCommit, commitParts, commitTarget, commitTeams, gitRequest, installCommitLinks, isCommitId, itsBranch, mergeLine, openCommit, whereLines,
 } from '../../src/renderer/src/commitView';
 import { renderMarkdown } from '../../src/renderer/src/markdown';
-import { type CommitDiff, type CommitFound, type CommitShow, type YawbleApi } from '../../src/shared/api';
+import type { CommitDiff, CommitFound, CommitShow } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
 
 // The Commit view against a fake core with the core's contract (git.commitShow, git.commitDiff).

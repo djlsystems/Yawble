@@ -8,21 +8,24 @@ import {
 import { skillLink } from './skillLink';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
-import type { ConversationSummary, LinkStatus, YawbleApi, Overview, TeamAlert, TeamSummary } from '../../shared/api';
+import type { ConversationSummary, LinkStatus, Overview, TeamAlert, TeamSummary } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
 import CompanionAsks from './components/CompanionAsks.vue';
+import DeviceApprovalDialog from './components/DeviceApprovalDialog.vue';
 import NetworkAsks from './components/NetworkAsks.vue';
 import ToolAsks from './components/ToolAsks.vue';
 import FolderAsks from './components/FolderAsks.vue';
+import ReleaseChecklists from './components/ReleaseChecklists.vue';
 import ConciergeView from './components/ConciergeView.vue';
 import { discussRequest } from './conciergeDiscuss';
 import MenuBar, { type Menu, type MenuItem as MenuBarItem } from './components/MenuBar.vue';
 import { terminalPane } from './terminalPane';
 import { openMemberTerminal, registerTeamPage } from './memberTerminal';
 import { backlogRequest, isDeliverablesHash, openDeliverablesPage, deliverablesRequest } from './deliverables/page';
-import { DELIVERABLES_GET, DELIVERABLES_LIST } from '../../shared/api';
+import { DELIVERABLES_GET, DELIVERABLES_LIST } from '../../shared/coreTypes';
 import Sidebar, { type View } from './components/Sidebar.vue';
 import type { SettingsTab } from './components/SettingsView.vue';
 import Icon from './components/Icon.vue';
@@ -617,12 +620,16 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       <GitBanner :api="api" />
       <UpdateBanner ref="updateBanner" :api="api" />
       <CompanionAsks :api="api" :poll-ms="pollMs" />
+      <!-- A browser asking to enrol its key for signed Cloud Link calls: approved in the window only. -->
+      <DeviceApprovalDialog v-if="!api.remote" :api="api" />
       <!-- Hosts agents were refused, waiting for the person (in a remote view too); the Board shows them in its Needs You lane instead. -->
       <NetworkAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" />
       <!-- Developer tools agents asked for (request_tool): Install in the window only, Not now anywhere; on the Board, its Needs You lane. -->
       <ToolAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" />
       <!-- Folders outside a clone agents asked for: Approve / Deny, in a remote view too; on the Board, its Needs You lane. -->
       <FolderAsks v-if="view !== 'board'" banner :api="api" :poll-ms="pollMs" />
+      <!-- A team's release computer that is not set up (its setup check, or the release watcher stopped on it): Check again, in every view. -->
+      <ReleaseChecklists :api="api" :poll-ms="pollMs" />
       </div>
 
       <div class="content">

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];

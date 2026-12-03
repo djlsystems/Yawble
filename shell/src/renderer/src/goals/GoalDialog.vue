@@ -5,7 +5,8 @@
 // An empty name is reported when Save is pressed, not when the box loses focus; pressing Cancel keeps the focus in the
 // box, so no message appears under it and moves the buttons between the press and the release.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import { GoalDescriptionMax, GoalNameMax, type Goal, type YawbleApi } from '../../../shared/api';
+import { GoalDescriptionMax, GoalNameMax, type Goal } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { confirmDialog } from '../confirm';
 import { vChange } from '../remoteAccess';

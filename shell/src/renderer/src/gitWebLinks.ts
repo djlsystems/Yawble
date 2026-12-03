@@ -1,8 +1,9 @@
 // "Open on GitHub/GitLab/…" links. The core builds every url (git.webLink) from the
 // repository's provider or link pattern and answers null when there is no link (a commit not on origin, a host it does not
 // know with no pattern); the shell only asks and shows the ones it got.
-import type { GitProvider, GitWebLinkQuery, RepoProviderInfo, YawbleApi } from '../../shared/api';
-import { GIT_WEB_LINK } from '../../shared/api';
+import type { GitProvider, GitWebLinkQuery, RepoProviderInfo } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
+import { GIT_WEB_LINK } from '../../shared/coreTypes';
 
 export const PROVIDER_LABELS: Record<GitProvider, string> = {
   github: 'GitHub', gitlab: 'GitLab', bitbucket: 'Bitbucket', azuredevops: 'Azure DevOps', gitea: 'Gitea', none: 'plain git (no provider)',

@@ -6,7 +6,7 @@ import App from '../../src/renderer/src/App.vue';
 import TeamStateChip from '../../src/renderer/src/components/TeamStateChip.vue';
 import { WaitingLabel } from '../../src/renderer/src/reportFormat';
 import { teamState, teamStateLabel } from '../../src/renderer/src/teamState';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const t = (o: { running?: number; queued?: number; paused?: boolean; waiting?: number }) =>
   ({ running: 0, queued: 0, paused: false, ...o });

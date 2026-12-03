@@ -1,7 +1,8 @@
 // A fake core for the Deliverables page's pane (DeliverablePane) and the page itself (DeliverablesView): rows as
 // deliverables.list gives them, a deliverables.get answer per row, and any other method a test scripts. Fakes only.
 import { flushPromises, mount } from '@vue/test-utils';
-import type { DeliverableDetail, DeliverableMessage, DeliverableRow, DeliverablesListAnswer, YawbleApi } from '../../src/shared/api';
+import type { DeliverableDetail, DeliverableMessage, DeliverableRow, DeliverablesListAnswer } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablePane from '../../src/renderer/src/deliverables/DeliverablePane.vue';
 
 /** A deliverables.list row: open and idle in team payments unless said otherwise. */

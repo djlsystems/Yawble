@@ -1,4 +1,4 @@
-import type { TeamAlert } from '../../shared/api';
+import type { TeamAlert } from '../../shared/coreTypes';
 
 // The bell's sound: two short rising notes when something new waits for the person, made with Web Audio (no file).
 // On unless the person turns it off in the bell's list; the choice is kept. What already waits when the window opens

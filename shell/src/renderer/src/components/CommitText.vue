@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, watchEffect } from 'vue';
-import type { CommitMatch } from '../../../shared/api';
+import type { CommitMatch } from '../../../shared/coreTypes';
 import { commitParts, commitTeams } from '../commitView';
 import { cachedMatches, chooseTitle, commitTitle, pickMatches, requestResolve, resolvedVersion } from '../commitResolve';
 

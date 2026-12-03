@@ -7,7 +7,8 @@ import GlobalPolicyDialog from '../../src/renderer/src/components/GlobalPolicyDi
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
 import NetworkAskCard from '../../src/renderer/src/components/NetworkAskCard.vue';
 import { groupAsks } from '../../src/renderer/src/networkAskGroups';
-import type { GlobalPolicyDoc, NetworkAsk, YawbleApi } from '../../src/shared/api';
+import type { GlobalPolicyDoc, NetworkAsk } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const REFUSED: Record<string, string> = { '*.com': "'*.com': com is a public suffix", '*.github.io': "'*.github.io': github.io is a public suffix" };
 

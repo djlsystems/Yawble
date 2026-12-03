@@ -2,7 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const conversation = {
   id: 'c1', title: 'old chat', cli: 'claude', teamId: null, team: null, createdAt: '', updatedAt: '', running: false, unread: 0, watching: 0, watches: [],

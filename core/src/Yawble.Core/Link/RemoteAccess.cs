@@ -48,6 +48,8 @@ public static class RemoteAccess
         "org.",
         // A file sent in pieces, for the calls that take one (docs.upload, a message's images): a full viewer only.
         Uploads.UploadRpc.Prefix,
+        // A browser enrolling its device key, and asking where it stands: any viewer, any access (approval is the window's).
+        DeviceKeys.EnrollMethod, DeviceKeys.StatusMethod,
     ];
 
     /// <summary>A viewer who may change things: an Owner or a workgroup Member (the site's "full").</summary>
@@ -91,7 +93,9 @@ public static class RemoteAccess
             "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
             // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
             "monitor.readWeb", "teams.readWebSites",
-            "teams.list", "teams.agents", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
+            // Needs you's release setup checklists (Check again and the checkout update are changes).
+            "teams.releaseChecklists",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
             // Settings > Teams and Settings > Concierge as saved (saving them and Generate are changes).
@@ -156,6 +160,9 @@ public static class RemoteAccess
             "agentProfiles.list", "agentProfiles.history", "agentProfiles.check",
             // Scripts: the list, a script's files and versions, runs and their output (changing, saving and running are changes).
             .. Ui.ScriptsRpc.Reads,
+            // Enrolling a device key only asks: the key does nothing until the person approves it in the window, so a
+            // Visitor's browser may ask too. Listed as reads so every viewer reaches them.
+            DeviceKeys.EnrollMethod, DeviceKeys.StatusMethod,
         ],
         // teams.localhost ("Allow localhost (macOS)") and teams.readWeb ("Read the web") are read by any viewer and set only by a full one.
         readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.readWeb"],
@@ -169,6 +176,9 @@ public static class RemoteAccess
             "teams.create", "teams.pause", "teams.resume", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
+            // The release setup checklist: Check again asks for the check task as any program is asked for (the person's
+            // approval, its rules over the Cloud Link); the script-changed line's action is a fast-forward of the checkout.
+            "teams.releaseCheckAgain", "teams.releaseUpdateCheckout",
             // A Read the web passthrough host (a plain tunnel for a client that pins its certificates): added and removed by a full viewer only.
             "teams.addReadWebPassthrough", "teams.removeReadWebPassthrough",
             "teams.setDefaults", "teams.generateNames", "concierge.setDefaults",

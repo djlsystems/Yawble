@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { BoardCard } from '../../../shared/api';
+import type { BoardCard } from '../../../shared/coreTypes';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName } from '../faces/faces';
 import { cardFace, cardStatusLook, retryLabel } from './cards';

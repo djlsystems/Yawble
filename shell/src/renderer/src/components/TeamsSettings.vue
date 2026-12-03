@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults, YawbleApi } from '../../../shared/api';
+import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { useAgentOptions } from '../agentOptions';
 import { readOnly, vChange } from '../remoteAccess';
@@ -9,6 +10,7 @@ import LoadingNote from './LoadingNote.vue';
 import HireListEditor from './HireListEditor.vue';
 import RolesSection from './RolesSection.vue';
 import { useAgentModels } from '../agentModels';
+import { hireRowOf } from '../hireRows';
 
 // Settings > Teams: the agents a new team starts with (the Manager, and member rows that start in the New Team
 // dialog's list or are offered there), and the list of first names new members are named from. One Save for the tab.
@@ -60,7 +62,7 @@ function apply(d: TeamDefaults) {
   country.value = d.country || countries.value[0]?.code || 'en-US';
   usedCount.value = d.usedCount ?? 0;
   hasHireList.value = Array.isArray(d.hireList);
-  hireList.splice(0, hireList.length, ...(d.hireList ?? []).map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })));
+  hireList.splice(0, hireList.length, ...(d.hireList ?? []).map(hireRowOf));
 }
 
 async function load() {
@@ -95,7 +97,7 @@ async function save() {
       members: members.filter((m) => m.name.trim()).map((m) => ({ name: m.name.trim(), cli: m.cli, onNewTeams: m.onNewTeams })),
       memberNamesText: namesText.value,
       country: country.value,
-      ...(hasHireList.value ? { hireList: hireList.map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })) } : {}),
+      ...(hasHireList.value ? { hireList: hireList.map(hireRowOf) } : {}),
     });
     rejected.value = r?.rejected ?? [];
     saved.value = true;

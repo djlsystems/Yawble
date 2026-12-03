@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ScriptsView from '../../src/renderer/src/scripts/ScriptsView.vue';
 import { keepCodePane, scriptRequest } from '../../src/renderer/src/scripts/scripts';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { CoreEvent, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
+import type { TeamSummary } from '../../src/shared/coreTypes';
 
 // The editor and the others who write a script's working files (the Concierge, a code concierge turn, another window):
 // a write says what the editor last read and the core refuses it when the file changed since; the page then asks:

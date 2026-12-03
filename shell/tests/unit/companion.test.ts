@@ -6,7 +6,7 @@ import { COMPANION_LEVEL_TEXT, levelsUpTo } from '../../src/renderer/src/compani
 import CompanionAsks from '../../src/renderer/src/components/CompanionAsks.vue';
 import CompanionPanel from '../../src/renderer/src/components/CompanionPanel.vue';
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
-import { type CoreEvent, type YawbleApi } from '../../src/shared/api';
+import { type CoreEvent, type YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
 import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 

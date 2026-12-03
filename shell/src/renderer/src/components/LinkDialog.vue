@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { CloudAllows, CloudGroup, LinkStatus, YawbleApi } from '../../../shared/api';
+import type { CloudAllows, CloudGroup, LinkStatus } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import type { CoreArgs } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import LinkDevicesSection from './LinkDevicesSection.vue';
 import { CLOUD_GROUP_LABEL, CLOUD_GROUPS } from '../cloudAllows';
 
 /** The Cloud Link's methods: each answers the link's state. */
@@ -269,6 +271,7 @@ const phase = computed((): { key: string; text: string; detail: string } => {
             computer's folder picker; restarting the app to install an update.
           </p>
           <p class="muted small">What people change from the browser is recorded in the Cloud Link audit log in the app's data folder.</p>
+          <LinkDevicesSection :api="api" />
           <div class="row">
             <button class="danger" data-test="link-forget" :disabled="busy" @click="run('link.forget')"><BusyLabel :busy="doing === 'link.forget'" text="Detaching…">Detach this computer</BusyLabel></button>
           </div>

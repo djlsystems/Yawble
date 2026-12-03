@@ -126,6 +126,9 @@ public class AuditClassificationTests
         "link.setAllowHostTerminals",
         "link.setAllows",
         "link.setShowCode",
+        // Signed calls: a device approved, denied or removed, a person's access, the signing mode; and a browser's request to enrol.
+        "link.approveDevice", "link.denyDevice", "link.removeDevice", "link.setDeviceAccess", "link.setSigning",
+        "device.enroll",
         "logs.prune",
         "logs.setRetention",
         "members.add",
@@ -181,6 +184,9 @@ public class AuditClassificationTests
         "teams.addReadWebPassthrough",
         "teams.removeReadWebPassthrough",
         "teams.makeMain",
+        // The release setup checklist: Check again runs the check task (asked as any program), and its line action updates the checkout.
+        "teams.releaseCheckAgain",
+        "teams.releaseUpdateCheckout",
         "teams.pause",
         "teams.push",
         "teams.removeApproval",

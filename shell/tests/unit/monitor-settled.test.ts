@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MonitorModel, teamKey, type TeamSnapshot } from '../../src/renderer/src/monitor/model';
 import { cameraAtTarget, layoutAtRest, MonitorScene, RestAlpha } from '../../src/renderer/src/monitor/scene';
 import type { StepRow } from '../../src/renderer/src/monitor/steps';
-import type { DeliverableSummary } from '../../src/shared/api';
+import type { DeliverableSummary } from '../../src/shared/coreTypes';
 
 /**
  * The wall says when it is at rest: the canvas's data-settled is "true" once the forces cool, the hubs are home and the

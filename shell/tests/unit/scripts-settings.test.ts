@@ -3,7 +3,7 @@
 // at once" (read with scripts.appSettings, set with scripts.setAppSettings). Fakes only: no core; made-up values only.
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 import ScriptsSettings from '../../src/renderer/src/components/ScriptsSettings.vue';
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';

@@ -2,7 +2,8 @@
 import { vChange } from '../remoteAccess';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
-import type { NetworkAsk, NetworkAskChoice, YawbleApi } from '../../../shared/api';
+import type { NetworkAsk, NetworkAskChoice } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import NetworkAskCard from './NetworkAskCard.vue';
 import { usePhone } from '../phone';

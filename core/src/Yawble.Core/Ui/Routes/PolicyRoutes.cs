@@ -39,7 +39,7 @@ internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, Membe
     {
         var doc = p.Obj("policy");
         var policy = GlobalPolicy.Parse(doc.ToJsonString());
-        policies.SaveGlobal(policy, layouts.Sample(await bus.AllMemberRowsAsync(ct)));
+        policies.SaveGlobal(policy, layouts.Sample(await bus.AllMemberRowsAsync(ct)), machineMemoryMb);
         // A raised app.maxConcurrentAgents admits the next queued entries now, not at the next admission.
         bus.Reschedule();
         return policies.GetGlobal().ToJson();

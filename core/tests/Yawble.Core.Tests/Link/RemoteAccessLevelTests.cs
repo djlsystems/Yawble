@@ -16,6 +16,16 @@ namespace Yawble.Core.Tests.Link;
 /// </summary>
 public class RemoteAccessLevelTests
 {
+    [Fact]
+    public void ReleaseChanges_RefuseVisitorAndAllowFull_InTheSameTest()
+    {
+        foreach (var method in new[] { "teams.releaseCheckAgain", "teams.releaseUpdateCheckout" })
+        {
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, CloudAllows.None, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(method, null, CloudAllows.None, RemoteAccess.Full));
+        }
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private const string Visitor = "You have read-only access to this computer (Visitor). Ask a workgroup Member or an Owner for more.";

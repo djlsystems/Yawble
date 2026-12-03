@@ -5,7 +5,8 @@ import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 afterEach(() => { stopConfirmStubs(); });
 import IntegrationsPanel from '../../src/renderer/src/components/IntegrationsPanel.vue';
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
-import type { IntegrationInfo, YawbleApi } from '../../src/shared/api';
+import type { IntegrationInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>, remote = false) {
   const calls: { method: string; params: any }[] = [];

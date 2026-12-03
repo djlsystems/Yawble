@@ -1,5 +1,6 @@
 import { reactive, ref } from 'vue';
-import type { AgentProfileRow, YawbleApi } from '../../shared/api';
+import type { AgentProfileRow } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
 import { modelOptions, type ModelOption } from './modelOptions';
 
 /**

@@ -2,8 +2,9 @@
 import { discussWithConcierge, syncNotePrompt } from '../conciergeDiscuss';
 import { ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
-import { GIT_COMMIT_RANGE } from '../../../shared/api';
-import type { CommitRange, CommitRow, YawbleApi, TeamSummary, TeamSyncState } from '../../../shared/api';
+import { GIT_COMMIT_RANGE } from '../../../shared/coreTypes';
+import type { CommitRange, CommitRow, TeamSummary, TeamSyncState } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { commitsInHeading } from '../gitRange';
 import BusyLabel from './BusyLabel.vue';

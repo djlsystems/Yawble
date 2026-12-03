@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import type { GlobalPolicyDoc, YawbleApi } from '../../../shared/api';
+import type { GlobalPolicyDoc } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { CLIPBOARD } from '../policyFields';
 import { fromSeconds, toSeconds, UNIT_SECONDS, type TimeUnit } from '../timeUnits';
@@ -14,8 +15,8 @@ import BusyLabel from './BusyLabel.vue';
 
 // The global policy editor, including the one global run limit (app.maxConcurrentAgents).
 // One column of section cards (Limits, Network, Files and folders, Desktop, Sandbox, Guardrail check) and a footer
-// that stays in view with Save. Every field is saved with policy.saveGlobal. The memory, CPU and process caps
-// are not enforced, so they are not shown: the values already stored are sent back exactly as loaded.
+// that stays in view with Save. Every field is saved with policy.saveGlobal. The memory, CPU and process caps and the
+// disk quota are not edited here: the values already stored are sent back exactly as loaded.
 const props = defineProps<{ api?: YawbleApi; pollMs?: number; inline?: boolean }>();
 const emit = defineEmits<{ close: []; changed: [] }>();
 const api = resolveApi(props.api);
@@ -100,8 +101,8 @@ onMounted(async () => {
   try { fill(await api.call('policy.getGlobal')); } catch (e) { loadError.value = errorText(e); }
 });
 
-// The caps that are not enforced (memory, CPU, processes): not shown or edited; a stored value goes back unchanged.
-const CAPS = ['memoryMb', 'cpuPercent', 'maxProcesses'] as const;
+// The caps (memory, CPU, processes, disk): not shown or edited here; a stored value goes back unchanged.
+const CAPS = ['memoryMb', 'cpuPercent', 'maxProcesses', 'diskMb'] as const;
 
 async function save() {
   error.value = null;

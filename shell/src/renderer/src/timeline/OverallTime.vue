@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, watch } from 'vue';
-import type { ItemTime } from '../../../shared/api';
+import type { ItemTime } from '../../../shared/coreTypes';
 import { formatDuration, liveOverallMs, nowRef, openTimeline, overallSays, subscribeNow, type TimelineTarget } from './time';
 
 // An item's overall time, one quiet line: a clock mark and "1h 12m 05s". An open item ticks on the ONE shared
