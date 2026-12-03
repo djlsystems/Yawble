@@ -97,12 +97,17 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         : r.OptLong(key) is { } l ? (int)Math.Clamp(l, int.MinValue, int.MaxValue) // out of range: refused by the bus with the range
         : throw new RpcException("bad_params", $"{HireRowName(r)}'s {key} must be a whole number");
 
-    /// <summary>Missing or JSON null = unset; a string = the value; a number, true/false, an object or an array = bad_params.</summary>
+    /// <summary>
+    /// Missing or JSON null = unset; a string = the value; an empty or white-space-only string (space, tab, NBSP, U+3000,
+    /// CR/LF) = bad_params, never read as unset; a number, true/false, an object or an array = bad_params.
+    /// </summary>
     private static string? HireText(RpcArgs r, string key) =>
         r.Object?[key] switch
         {
             null => null,
-            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
+            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>() is { } s && !string.IsNullOrWhiteSpace(s)
+                ? s
+                : throw new RpcException("bad_params", $"{HireRowName(r)}'s {key} must name a role"),
             _ => throw new RpcException("bad_params", $"{HireRowName(r)}'s {key} must be text (a role's name)"),
         };
 
