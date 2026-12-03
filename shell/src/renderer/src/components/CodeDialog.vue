@@ -16,8 +16,14 @@ import BusyLabel from './BusyLabel.vue';
 const props = defineProps<{ api?: YawbleApi }>();
 const api = resolveApi(props.api);
 // The package calls the code.* methods by name and reads the answers as its own shapes, so it gets the by-name call.
+// It may call only the code.* names below (each checked against the method map by the typecheck); every other name is
+// refused here and never reaches the core. The list is local so the window does not load the map itself.
+const CODE_METHODS: readonly CoreMethod[] = ['code.open', 'code.list', 'code.read', 'code.download', 'code.close'];
+const isCodeMethod = (method: string): method is CoreMethod => CODE_METHODS.some((m) => m === method);
 const browserApi: CodeBrowserApi = {
-  call: (method, params) => callByName(api, method as CoreMethod, params),
+  call: (method, params) => isCodeMethod(method)
+    ? callByName(api, method, params)
+    : Promise.reject(new Error(`Unknown method: ${method}`)),
   onEvent: (listener) => api.onEvent(listener),
 };
 </script>
