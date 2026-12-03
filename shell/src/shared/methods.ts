@@ -32,6 +32,7 @@ import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams,
 import type { CompanionLevel } from './coreTypes';
 import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsParams } from './coreTypes';
 import type { DeliverablesListParams } from './coreTypes';
+import type { DocPathAnswer, DocUploadParams } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
@@ -135,13 +136,13 @@ export const CORE_METHODS = {
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
   'deliverables.list': m<DeliverablesListParams, DeliverablesListAnswer>(),
 
-  'docs.delete': m<{ teamId: number; path: string }, any>(),
+  'docs.delete': m<{ teamId: number; path: string }, { ok: true }>(),
   'docs.list': m<{ teamId: number; path?: string }, DocList>(),
-  'docs.mkdir': m<{ teamId: number; path?: string; name: string }, any>(),
+  'docs.mkdir': m<{ teamId: number; path?: string; name: string }, DocPathAnswer>(),
   'docs.moveToBacklog': m<{ teamId: number; path: string }, BacklogItem>(),
   'docs.read': m<{ teamId: number; path: string }, DocFile>(),
-  'docs.rename': m<{ teamId: number; path: string; name: string }, { path: string }>(),
-  'docs.upload': m<Loose, any>(),
+  'docs.rename': m<{ teamId: number; path: string; name: string }, DocPathAnswer>(),
+  'docs.upload': m<DocUploadParams, DocPathAnswer>(),
   'docs.write': m<{ teamId: number; path: string; text: string }, DocFile>(),
 
   'folder.answer': m<Loose, any>(),

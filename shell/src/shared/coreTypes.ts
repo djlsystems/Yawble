@@ -1551,3 +1551,10 @@ export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; notesLi
 export type DeliverableListState = 'all' | 'open' | 'needs-you' | 'done' | 'closed' | DeliverableRowStatus;
 /** deliverables.list params, every key optional; goal is a goal's id or "none". */
 export type DeliverablesListParams = { teamId?: number; q?: string; state?: DeliverableListState; goal?: number | 'none'; limit?: number; retros?: boolean };
+
+// ---- docs ----
+
+/** docs.mkdir / docs.rename / docs.upload: the relative path the core gave the folder or file (an upload may get " (2)"). */
+export interface DocPathAnswer { path: string }
+/** docs.upload params: path is the folder (absent: the top); replace overwrites a same-named file. */
+export type DocUploadParams = { teamId: number; path?: string; name: string; base64: string; replace?: boolean };
