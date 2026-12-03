@@ -48,6 +48,8 @@ public static class RemoteAccess
         "org.",
         // A file sent in pieces, for the calls that take one (docs.upload, a message's images): a full viewer only.
         Uploads.UploadRpc.Prefix,
+        // A browser enrolling its device key, and asking where it stands: any viewer, any access (approval is the window's).
+        DeviceKeys.EnrollMethod, DeviceKeys.StatusMethod,
     ];
 
     /// <summary>A viewer who may change things: an Owner or a workgroup Member (the site's "full").</summary>
@@ -158,6 +160,9 @@ public static class RemoteAccess
             "agentProfiles.list", "agentProfiles.history", "agentProfiles.check",
             // Scripts: the list, a script's files and versions, runs and their output (changing, saving and running are changes).
             .. Ui.ScriptsRpc.Reads,
+            // Enrolling a device key only asks: the key does nothing until the person approves it in the window, so a
+            // Visitor's browser may ask too. Listed as reads so every viewer reaches them.
+            DeviceKeys.EnrollMethod, DeviceKeys.StatusMethod,
         ],
         // teams.localhost ("Allow localhost (macOS)") and teams.readWeb ("Read the web") are read by any viewer and set only by a full one.
         readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.readWeb"],
