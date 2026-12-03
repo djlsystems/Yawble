@@ -73,7 +73,7 @@ function dropLostRatios() {
         <option v-if="!agents.some((o) => o.id === r.agent)" :value="r.agent">{{ r.agent }}</option>
       </select>
       <AgentModelPicker :key="`${i}-${r.agent}-${models.modelsOf(r.agent).length}`" :model-value="r.model ?? ''" class="model" :test-id="`${testId}-model-${i}`" :models="models.modelsOf(r.agent)"
-        :default-label="models.defaultLabel(r.agent)" :note="false" :class="{ off: readOnly }" @update:model-value="setModel(r, $event)" />
+        :default-label="models.defaultLabel(r.agent)" :offered="models.offeredOf(r.agent)" :note="false" :class="{ off: readOnly }" @update:model-value="setModel(r, $event)" />
       <select :value="balanceOf(r)" :aria-label="`Row ${i + 1} how many`" :data-test="`${testId}-balance-${i}`" :disabled="readOnly"
         @change="setBalance(r, ($event.target as HTMLSelectElement).value as HireBalance)">
         <option value="none">Any number</option>

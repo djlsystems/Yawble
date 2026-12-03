@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { AgentProfileRow } from '../../../shared/coreTypes';
+import type { AgentModelList, AgentProfileRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import AgentModelPicker from './AgentModelPicker.vue';
-import { modelOptions, type ModelOption } from '../modelOptions';
+import { isOffered, modelOptions, type ModelOption } from '../modelOptions';
 
 // An agent's default model. A built-in's is saved with agentProfiles.setDefaultModel; a custom agent's with
 // agentProfiles.update (its arguments unchanged). The list is agents.models' (the core may run the CLI's own model listing, cached 5 minutes), each model with where it comes from.
@@ -16,6 +16,8 @@ const emit = defineEmits<{ close: []; saved: [string] }>();
 const api = resolveApi(props.api);
 
 const models = ref<ModelOption[]>([]);
+const answer = ref<AgentModelList | null>(null);
+const offered = (m: string) => isOffered(answer.value, m);
 const modelsReady = ref(false); // the picker waits for the list, so a listed model is not first shown as Custom…
 const model = ref(props.agent.defaultModel ?? '');
 const error = ref<string | null>(null);
@@ -23,7 +25,7 @@ const saving = ref(false);
 const incomplete = ref(false); // Custom… with no name
 
 onMounted(async () => {
-  try { models.value = modelOptions(await api.call('agents.models', { cli: props.agent.baseCli })); }
+  try { answer.value = await api.call('agents.models', { cli: props.agent.baseCli }); models.value = modelOptions(answer.value); }
   catch (e) { error.value = errorText(e); }
   modelsReady.value = true;
 });
@@ -55,7 +57,7 @@ async function save() {
     <div data-test="model-dialog">
       <p class="muted small">Members on this agent use it unless they pick their own model.</p>
       <LoadingNote v-if="!modelsReady" text="Loading the models…" />
-      <AgentModelPicker v-else v-model="model" :models="models" test-id="model-dialog-pick" @incomplete="incomplete = $event" />
+      <AgentModelPicker v-else v-model="model" :models="models" :offered="offered" test-id="model-dialog-pick" @incomplete="incomplete = $event" />
       <p v-if="error" class="error" data-test="model-dialog-error">{{ error }}</p>
       <div class="row actions"><span class="grow"></span>
         <button data-test="model-dialog-cancel" :disabled="saving" @click="emit('close')">Cancel</button>

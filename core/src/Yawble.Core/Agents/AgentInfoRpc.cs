@@ -94,6 +94,9 @@ public sealed class AgentInfoRpc(
                 {
                     ["models"] = new JsonArray(listing.Models.Select(m => (JsonNode?)m).ToArray()),
                     ["source"] = listing.Source,
+                    // The CLI gave its own listing: a stored name not in "models" is one it no longer offers.
+                    ["listed"] = listing.Listed,
+                    ["retired"] = new JsonArray(ModelCatalog.Retired(Cli(p)).Select(m => (JsonNode?)m).ToArray()),
                     ["items"] = new JsonArray(listing.Items.Select(i => (JsonNode?)new JsonObject
                     {
                         ["model"] = i.Model, ["from"] = i.From, ["fromLabel"] = i.FromLabel,
