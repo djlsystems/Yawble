@@ -3,7 +3,8 @@ import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import BoardView from '../../src/renderer/src/board/BoardView.vue';
-import type { BoardCard, YawbleApi } from '../../src/shared/api';
+import type { BoardCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const card = (id: number, lane: BoardCard['lane'], status: BoardCard['status'], member: string | null, title: string, team = 'payments'): BoardCard => ({
   id, team, teamId: 1, member, item: id === 3 ? 'B007' : null, title, body: `${title} in full`, status, lane, placed: false,

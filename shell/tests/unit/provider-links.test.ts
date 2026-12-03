@@ -6,7 +6,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import GitDialog from '../../src/renderer/src/components/GitDialog.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
-import type { RepoProviderInfo, TeamGitStatus, YawbleApi } from '../../src/shared/api';
+import type { RepoProviderInfo, TeamGitStatus } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { effectiveProvider, openOnText } from '../../src/renderer/src/gitWebLinks';
 
 function fakeApi(answers: Record<string, (p: any) => unknown>) {

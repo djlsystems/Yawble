@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { GitDeletePlan, GitDeleteResult, TeamSummary, TidyPlan, YawbleApi } from '../../../shared/api';
+import type { GitDeletePlan, GitDeleteResult, TeamSummary, TidyPlan } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import { canDelete, defaultSelection, deleteRequests, groupTidy, keptReport, whereText, type DeleteRequest, type TidyRow } from '../tidyPlan';
 import CommitLink from './CommitLink.vue';

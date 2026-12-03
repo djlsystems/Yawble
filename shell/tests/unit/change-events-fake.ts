@@ -1,4 +1,4 @@
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 /**
  * A fake core for the tests of the screens that follow the core's change events: it logs every call, answers from a

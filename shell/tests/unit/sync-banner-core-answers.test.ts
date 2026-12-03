@@ -10,7 +10,7 @@ import TeamSyncBanner from '../../src/renderer/src/components/TeamSyncBanner.vue
 import { closeCommit } from '../../src/renderer/src/commitView';
 import { commitsInHeading } from '../../src/renderer/src/gitRange';
 import { LOCAL_MARK } from '../../src/renderer/src/localMark';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const real = <T = any>(name: string): T => JSON.parse(readFileSync(path.join(__dirname, 'fixtures', 'git-previews', `${name}.json`), 'utf8'));
 

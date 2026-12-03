@@ -7,7 +7,8 @@ import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettin
 import NewTeamDialog from '../../src/renderer/src/components/NewTeamDialog.vue';
 import { modelOptions, modelOptionText } from '../../src/renderer/src/modelOptions';
 import { agentPillTitle } from '../../src/renderer/src/memberModel';
-import type { AgentModelList, YawbleApi } from '../../src/shared/api';
+import type { AgentModelList } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Every model picker shows where each model comes from (agents.models' items and their fromLabel), falls back to the
 // plain models with no hint for a core that sends no items, and New team takes a typed model (Custom…) like Settings >

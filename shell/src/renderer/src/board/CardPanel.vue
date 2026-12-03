@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import { computed, ref, watch } from 'vue';
-import type { BoardCardDetail, CardStatus, LaneId, YawbleApi } from '../../../shared/api';
+import type { BoardCardDetail, CardStatus, LaneId } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import { renderMarkdown } from '../markdown';
 import MemberAvatar from '../faces/MemberAvatar.vue';

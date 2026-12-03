@@ -18,7 +18,8 @@ import App from '../../src/renderer/src/App.vue';
 import Composer from '../../src/renderer/src/components/Composer.vue';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { CoreEvent, Conversation, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
+import type { Conversation } from '../../src/shared/coreTypes';
 
 // ---- the page's styles: styles.css, then each SFC's style blocks under its scope id
 const modules = import.meta.glob<{ default: { __scopeId?: string } }>('../../src/renderer/src/**/*.vue', { eager: true });

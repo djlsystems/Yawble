@@ -1,13 +1,13 @@
 // Folder asks, shell side. An agent asks for a folder outside its clone (read or read-write), or the Concierge asks
 // for the person; the person approves (never wider than asked), approves read-only, or denies, and says whom an approval
 // covers: the member, its whole team, or all teams. The contract is the core's (docs/folder-asks.md): the FolderAsk
-// types are shared/api.ts's, re-exported here, never declared again.
-import { FOLDER_ASK_CONCIERGE, type FolderAsk, type FolderAskChoice, type FolderAskScope } from '../../shared/api';
+// types are shared/coreTypes.ts's, re-exported here, never declared again.
+import { FOLDER_ASK_CONCIERGE, type FolderAsk, type FolderAskChoice, type FolderAskScope } from '../../shared/coreTypes';
 
-export type { FolderAsk, FolderAskChoice, FolderAskScope } from '../../shared/api';
+export type { FolderAsk, FolderAskChoice, FolderAskScope } from '../../shared/coreTypes';
 export type FolderAccess = FolderAsk['access'];
 export type FolderAskState = FolderAsk['state'];
-export { FOLDER_ASKS_CHANGED } from '../../shared/api';
+export { FOLDER_ASKS_CHANGED } from '../../shared/coreTypes';
 
 /** The member's own name from "Team/Name" (the whole string when it has no slash). */
 export function folderAskMember(a: Pick<FolderAsk, 'member'>): string {

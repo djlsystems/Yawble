@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { BoardCard, BoardList, ConnectionAttention, YawbleApi } from '../../../shared/api';
+import type { BoardCard, BoardList, ConnectionAttention } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { displayName } from '../faces/faces';
 import BoardCardItem from './BoardCardItem.vue';

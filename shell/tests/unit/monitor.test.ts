@@ -8,7 +8,8 @@ import { aimsAtEverything, ClusterCore, ClusterGap, FitOnceMs, mapRoomFor, Monit
 import { clampLayout, isDefaultLayout, LayoutDefaults, LayoutFields, LayoutMax, LayoutMin, readLayout, writeLayout } from '../../src/renderer/src/monitor/layout';
 import { collapse, DefaultLimits, layoutTeamMap, MapMembersReach, MapPastMembers, mapRoomOf } from '../../src/renderer/src/monitor/codemap';
 import type { TeamSnapshot } from '../../src/renderer/src/monitor/model';
-import type { YawbleApi, DeliverableSummary } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
+import type { DeliverableSummary } from '../../src/shared/coreTypes';
 import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { entryTime, latestDeliverables, nodeLabelFont, NodeLabelMax, placeDeliverableLabels, deliverableLabel, deliverableLook, DeliverableLooks, deliverableNodeLabel, DeliverablesShown } from '../../src/renderer/src/monitor/deliverables';
 import { readStep, stepCaption, stepDoing, type StepKind, type StepRow } from '../../src/renderer/src/monitor/steps';

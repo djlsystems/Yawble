@@ -5,7 +5,8 @@ import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import NewTeamDialog from '../../src/renderer/src/components/NewTeamDialog.vue';
 import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remoteAccess';
 import { newChatAgent, savedConciergeAgent } from '../../src/renderer/src/conciergeDefault';
-import type { TeamDefaults, YawbleApi } from '../../src/shared/api';
+import type { TeamDefaults } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Settings > Concierge (the default agent) and Settings > Teams (New Team defaults, the member-name list and
 // Generate), and the New Team dialog starting from those defaults. A scripted fake core: no agent, no network.

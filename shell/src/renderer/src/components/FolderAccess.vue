@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import type { MemberPolicyView, PolicyPatchDoc, YawbleApi } from '../../../shared/api';
+import type { MemberPolicyView, PolicyPatchDoc } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import {
   FOLDER_LISTS, folderDraftDirty, folderRows, isAbsolutePath, newFolderDraft, SOURCE_LABEL,

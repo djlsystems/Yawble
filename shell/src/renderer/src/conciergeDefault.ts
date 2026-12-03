@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { YawbleApi } from '../../shared/api';
+import type { YawbleApi } from '../../shared/ipc';
 
 /**
  * The saved Concierge default agent (Settings > Concierge, concierge.defaults): the agent a new chat in the window starts

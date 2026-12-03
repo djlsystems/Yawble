@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue';
-import type { YawbleApi, TerminalSessionInfo } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
+import type { TerminalSessionInfo } from '../../../shared/coreTypes';
 import { PaneHeaderKey } from '../terminalPane';
 import { TerminalView } from '../lazy';
 import TranscriptView from './TranscriptView.vue';

@@ -5,7 +5,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import TidyPanel from '../../src/renderer/src/components/TidyPanel.vue';
-import type { TidyPlan, YawbleApi } from '../../src/shared/api';
+import type { TidyPlan } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const team = { id: 3, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 };
 const plan = (): TidyPlan => ({ repos: [{ repo: 'payments', baseBranch: 'main', branches: [

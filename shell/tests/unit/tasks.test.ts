@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import TaskAskCard from '../../src/renderer/src/components/TaskAskCard.vue';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
-import type { HostTaskInfo, IntegrationAsk, YawbleApi, TaskRun } from '../../src/shared/api';
+import type { HostTaskInfo, IntegrationAsk, TaskRun } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];

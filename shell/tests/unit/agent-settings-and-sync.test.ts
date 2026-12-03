@@ -5,7 +5,7 @@ import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import TeamSyncBanner from '../../src/renderer/src/components/TeamSyncBanner.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Agent settings that only read, a member's preview on a custom agent, and the team's sync to its base, against a scripted core: a fake API, no core, no CLI, no network port.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {

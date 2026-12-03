@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
-import { DELIVERABLE_EXTEND, type BoardCard, type DeliverableSummary, type YawbleApi } from '../../../shared/api';
+import { DELIVERABLE_EXTEND, type BoardCard, type DeliverableSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { expiresSoon, expiryWarningText, extendErrorText, until } from '../deliverableExpiry';
 import BusyLabel from './BusyLabel.vue';
 import { vChange } from '../remoteAccess';

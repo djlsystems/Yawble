@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import type { GlobalPolicyDoc, YawbleApi } from '../../../shared/api';
+import type { GlobalPolicyDoc } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { CLIPBOARD } from '../policyFields';
 import { fromSeconds, toSeconds, UNIT_SECONDS, type TimeUnit } from '../timeUnits';

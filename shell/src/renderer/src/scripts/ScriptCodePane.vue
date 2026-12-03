@@ -4,7 +4,7 @@
 // edits a copy of the script's working files; when its turn ends the chat shows its account and the files it changed,
 // with Undo on the latest turn. It cannot run or save the script: the person does. A Visitor reads the chat.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { useBusy } from '../busy';
 import { confirmDialog } from '../confirm';

@@ -22,7 +22,8 @@ import TranscriptView from '../../src/renderer/src/components/TranscriptView.vue
 import CardPanel from '../../src/renderer/src/board/CardPanel.vue';
 import { mountPane, paneRow } from './deliverable-pane-fake';
 import MemberActivity from '../../src/renderer/src/components/MemberActivity.vue';
-import { GIT_COMMITS_RESOLVE, type AgentCard, type BoardCard, type YawbleApi } from '../../src/shared/api';
+import { GIT_COMMITS_RESOLVE, type AgentCard, type BoardCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const real = <T = any>(name: string): T => JSON.parse(readFileSync(path.join(__dirname, 'fixtures', 'commit-links', `${name}.json`), 'utf8'));
 const TWO = real('resolve-two-teams');

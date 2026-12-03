@@ -7,7 +7,8 @@ import TaskAskCard from '../../src/renderer/src/components/TaskAskCard.vue';
 import { programAskTitle, secretWords, timeLimitWords } from '../../src/renderer/src/programAsks';
 import { alertKindSays } from '../../src/renderer/src/teamAlerts';
 import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
-import type { IntegrationAsk, TaskAskDetail, TeamAlert, YawbleApi } from '../../src/shared/api';
+import type { IntegrationAsk, TaskAskDetail, TeamAlert } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A request to run a program on this computer: its card says who asks and why, shows exactly what runs, warns in one
 // line and offers Allow once, Always allow for this team and Don't allow. The Board's Needs You lane lists the waiting

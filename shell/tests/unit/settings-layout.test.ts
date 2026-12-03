@@ -7,7 +7,8 @@ import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import GlobalPolicyDialog from '../../src/renderer/src/components/GlobalPolicyDialog.vue';
 import ListEditor from '../../src/renderer/src/components/ListEditor.vue';
 import { fromSeconds, toSeconds } from '../../src/renderer/src/timeUnits';
-import type { GlobalPolicyDoc, YawbleApi } from '../../src/shared/api';
+import type { GlobalPolicyDoc } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Settings > Skills fills the page; Settings > Guardrails is one column of section cards with a sticky Save bar.
 // A scripted fake API answers every call: no core, no CLI, no network.

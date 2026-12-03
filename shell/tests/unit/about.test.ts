@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import AboutSection from '../../src/renderer/src/components/AboutSection.vue';
-import type { AppVersion, CoreEvent, YawbleApi } from '../../src/shared/api';
+import type { AppVersion } from '../../src/shared/coreTypes';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 // Settings > System > About: the core's app.version, the cloud's while linked, and the four links. A fake API: no
 // core, no network, no browser (the links are only checked, never followed).

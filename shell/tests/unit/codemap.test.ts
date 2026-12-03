@@ -10,7 +10,7 @@ import { inTimeOrder, ReplayClock } from '../../src/renderer/src/monitor/timelin
 import type { StepKind, StepRow } from '../../src/renderer/src/monitor/steps';
 import MonitorView from '../../src/renderer/src/monitor/MonitorView.vue';
 import Timeline from '../../src/renderer/src/monitor/Timeline.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Fixtures in the shape the core's monitor.codeEvents returns (oldest first).
 const t0 = Date.parse('2026-11-17T10:00:00Z');

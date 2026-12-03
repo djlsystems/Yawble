@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import AgentCardView from '../../src/renderer/src/components/MemberPane.vue';
 import { splitReport } from '../../src/renderer/src/reportFormat';
-import type { AgentCard } from '../../src/shared/api';
+import type { AgentCard } from '../../src/shared/coreTypes';
 
 const member = { id: 7, teamId: 1, team: 'payments', name: 'TesterWren', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (statusLine: string): AgentCard => ({

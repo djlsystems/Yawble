@@ -4,7 +4,8 @@ import { usePoll } from './usePoll';
 import { PaneHeaderKey } from './terminalPane';
 import LoadingNote from './components/LoadingNote.vue';
 import BusyLabel from './components/BusyLabel.vue';
-import { isStoppedRun, type YawbleApi, type TerminalBanner, type TerminalSessionInfo } from '../../shared/api';
+import { isStoppedRun, type TerminalBanner, type TerminalSessionInfo } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
 import { errorText, resolveApi } from './api';
 import TerminalScreen from './components/TerminalScreen.vue';
 

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import mark from '../assets/yawble-mark.png';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { ConciergeMessage, ConciergeTurnEvent, ConciergeUpdateEvent, ConciergeWatch, Conversation, YawbleApi, TeamSummary } from '../../../shared/api';
+import type {
+  ConciergeMessage, ConciergeTurnEvent, ConciergeUpdateEvent, ConciergeWatch, Conversation, TeamSummary,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import ChatMessage from './ChatMessage.vue';
 import Composer, { type AgentOption } from './Composer.vue';

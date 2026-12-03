@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { YawbleApi, TeamSummary, WatchInfo } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
+import type { TeamSummary, WatchInfo } from '../../../shared/coreTypes';
 import { errorText, resolveApi } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';

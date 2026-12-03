@@ -2,7 +2,7 @@
 // One team's settings of a script (the designer's "Run as" team): a value for each setting its script.json declares,
 // an optional timeout, and the most tells one run may send. Each team that uses the script has its own.
 import { ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { useBusy } from '../busy';
 import { vChange } from '../remoteAccess';

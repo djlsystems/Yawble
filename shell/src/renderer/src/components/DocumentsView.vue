@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { YawbleApi, TeamSummary } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
+import type { TeamSummary } from '../../../shared/coreTypes';
 import DocumentsBrowser from './DocumentsBrowser.vue';
 import Icon from './Icon.vue';
 import LoadingNote from './LoadingNote.vue';

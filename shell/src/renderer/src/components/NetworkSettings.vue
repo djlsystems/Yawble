@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import type { CoreResult } from '../../../shared/methods';
 import { errorText, resolveApi } from '../api';
 import LoadingNote from './LoadingNote.vue';

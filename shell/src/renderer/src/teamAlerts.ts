@@ -1,4 +1,4 @@
-import type { Overview, TeamAlert } from '../../shared/api';
+import type { Overview, TeamAlert } from '../../shared/coreTypes';
 
 // What waits for the person, team by team: the bell in the title bar lists it, and the same bell marks the team in the
 // sidebar and on its tile in the Teams list. The core names each thing that waits (app.overview's alerts); a core that

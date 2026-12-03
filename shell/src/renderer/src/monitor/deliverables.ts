@@ -1,4 +1,4 @@
-import type { DeliverableSummary } from '../../../shared/api';
+import type { DeliverableSummary } from '../../../shared/coreTypes';
 
 /**
  * THE DELIVERABLES ON THE WALL: each team's last few pieces of work (bus.deliverables), coloured and marked by how they

@@ -52,7 +52,7 @@ public sealed class ConciergeTools(
     /// </summary>
     public static readonly IReadOnlyList<string> Acting =
         ["tell", "answer", "team_create", "team_pause", "team_resume", "deliverable_nudge", "deliverable_close", "deliverable_extend", "backlog_add", "team_repo_add", "team_repo_remove", "backup_now",
-         ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. GoalTools.Acting, .. ScriptChatTools.Acting];
+         ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, ConciergeReleaseSetup.Tool, .. GoalTools.Acting, .. ScriptChatTools.Acting];
 
     /// <summary>What a turn that carries on after a program's result may do besides reading: ask for or run a program.</summary>
     public static readonly IReadOnlyList<string> CarryOn = [ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool];
@@ -64,7 +64,7 @@ public sealed class ConciergeTools(
     /// script tools only read.
     /// </summary>
     public static readonly IReadOnlyList<string> LocalOnly =
-        ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. ScriptChatTools.Acting];
+        ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, ConciergeReleaseSetup.Tool, .. ScriptChatTools.Acting];
 
     public static readonly IReadOnlyList<string> ToolNames =
         ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", "team_create", "notes_read", "notes_write", LessonsWriteTool, TeamLessonsTool,
@@ -229,6 +229,7 @@ public sealed class ConciergeTools(
                 ConciergeHostTasks.RunTool => await HostTaskRunAsync(a, ct),
                 ConciergeHostTasks.StatusTool => await HostTaskStatusAsync(args, ct),
                 ConciergeHostTasks.RequestTool => await ProgramRequestAsync(a, ct),
+                ConciergeReleaseSetup.Tool => await ReleaseSetupAsync(a, ct),
                 _ when GoalTools.Handles(name) => await GoalToolAsync(name, args, ct),
                 _ when ScriptChatTools.Handles(name) => await ScriptToolAsync(name, args, ct),
                 _ when ConciergeReadTools.Handles(name) => await _read.CallAsync(name, args, ct),
@@ -295,6 +296,24 @@ public sealed class ConciergeTools(
         var tasks = HostTasks();
         var team = await TeamAsync(args.Text("team", trim: false), ct);
         return await tasks.RequestAsync(team.Id, team.Name, args.Object!, _turn, ct);
+    }
+
+    /// <summary>
+    /// release_computer_setup: the one plan for the team on this computer (the platform from its OS) through the actions'
+    /// confirmation flow; once approved, every step runs as this turn's actor carrying that yes (the scripts.* calls need it).
+    /// </summary>
+    private async Task<string> ReleaseSetupAsync(RpcArgs args, CancellationToken ct)
+    {
+        if (actions?.ReleaseSetup() is not { } setup)
+            throw new ArgumentException("refused: setting up a release computer is not available on this computer (no team repositories yet). Nothing was changed.");
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
+        var platform = Tasks.ReleaseComputer.PlatformOf(actions.Os());
+        return await setup.RequestAsync(team.Id, args.OptText("repo", trim: false), platform, (plan, key, run, t) =>
+            actions.ConfirmAsync(ConciergeReleaseSetup.Tool, args.Object!, plan, key, async t2 =>
+            {
+                using var approved = Provenance.Actor.Use(_actingFor with { ApprovedBy = _actingFor.User ?? Provenance.Actor.LocalUser });
+                return await run(t2);
+            }, t), ct);
     }
 
     private async Task<string> HostTaskStatusAsync(JsonObject args, CancellationToken ct)

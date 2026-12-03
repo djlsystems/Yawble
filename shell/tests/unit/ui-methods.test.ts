@@ -62,10 +62,11 @@ const calledIn = (files: string[]) => {
 
 describe('the core methods the window calls', () => {
   const windowSources = [...sources(renderer), ...sources(codeBrowser)];
-  const called = calledIn([...windowSources, path.join(shell, 'src', 'shared', 'api.ts')]);
-  // Screens also call through named constants in shared/api.ts (DELIVERABLES_LIST = 'deliverables.list'); every exported
+  const sharedFiles = ['ipc.ts', 'coreTypes.ts', 'uiText.ts'].map((f) => path.join(shell, 'src', 'shared', f));
+  const called = calledIn([...windowSources, ...sharedFiles]);
+  // Screens also call through named constants in shared/coreTypes.ts (DELIVERABLES_LIST = 'deliverables.list'); every exported
   // upper-case constant whose value is a dotted method name and is a map name counts as called (others name pushes).
-  const shared = readFileSync(path.join(shell, 'src', 'shared', 'api.ts'), 'utf8');
+  const shared = sharedFiles.map((f) => readFileSync(f, 'utf8')).join('\n');
   const constants = [...shared.matchAll(/export const [A-Z][A-Z_]+ = '([a-z][a-zA-Z]*\.[a-zA-Z.]+)'/g)].map((m) => m[1]);
   const map = Object.keys(CORE_METHODS);
 
@@ -132,11 +133,12 @@ describe('what Electron main lets a page call', () => {
   });
 
   it('the terminal window\'s list is what its page calls, no more and no less', () => {
-    // Three modules the page loads also serve the main window and are not followed: the page takes the terminal
-    // (TerminalView, followed here by name) from lazy.ts, errorText and resolveApi from api.ts, and the pane header's
-    // key from terminalPane.ts, whose memberTerminal.ts opens terminals from the main window's member cards.
+    // Four modules the page loads also serve the main window and are not followed: the page takes the terminal
+    // (TerminalView, followed here by name) from lazy.ts, errorText and resolveApi from api.ts, isStoppedRun from
+    // shared/coreTypes.ts (whose call helpers are the main window's screens'), and the pane header's key from
+    // terminalPane.ts, whose memberTerminal.ts opens terminals from the main window's member cards.
     const page = closure([path.join(renderer, 'TerminalApp.vue'), path.join(renderer, 'components', 'TerminalView.vue')],
-      ['lazy.ts', 'api.ts', 'memberTerminal.ts']);
+      ['lazy.ts', 'api.ts', 'coreTypes.ts', 'memberTerminal.ts']);
     const names = page.map((f) => path.basename(f));
     for (const f of ['TerminalScreen.vue', 'TranscriptView.vue', 'terminalChannels.ts', 'terminalLinks.ts', 'usePoll.ts']) expect(names).toContain(f);
     expect([...calledIn(page)].sort()).toEqual([...TERMINAL_WINDOW_METHODS].sort());

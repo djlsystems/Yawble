@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { CompanionAction, CompanionActionStatus, CompanionLevel, CompanionPairing, YawbleApi } from '../../../shared/api';
+import type { CompanionAction, CompanionActionStatus, CompanionLevel, CompanionPairing } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { COMPANION_LEVEL_TEXT, levelsUpTo } from '../companionLevels';
 import { askedAgo } from '../companionAge';

@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
 import { confirmState } from '../../src/renderer/src/confirm';
 import { describeChange, folderRows, isAbsolutePath, samePath } from '../../src/renderer/src/policyFields';
-import type { MemberPolicyView, YawbleApi } from '../../src/shared/api';
+import type { MemberPolicyView } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const member = { id: 2, teamId: 1, team: 'payments', name: 'Ben', role: 'member', cli: 'grok', instructions: '', model: '', credential: 'default' };
 const creds = { implementation: 'fake', storage: 'none', storageWarning: '', claude: { mode: 'subscription' }, grok: { mode: 'login' } };

@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import DocumentsBrowser from '../../src/renderer/src/components/DocumentsBrowser.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { documentPath, inside, runsWhenOpened } from '../../src/main/open-document';
-import type { DocFile, YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { DocFile, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // The open document's menu (one button: Edit, View source, Open with default program, Move to Backlog), the formatted
 // view of an HTML document, and the main process's rules for opening a document. Fakes only: nothing is opened.

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { YawbleApi, TeamSummary } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
+import type { TeamSummary } from '../../../shared/coreTypes';
 import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import { useBusy } from '../busy';

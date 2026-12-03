@@ -5,7 +5,8 @@ import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import McpAddDialog from '../../src/renderer/src/components/McpAddDialog.vue';
 import McpServersPanel from '../../src/renderer/src/components/McpServersPanel.vue';
-import type { McpServerInfo, YawbleApi } from '../../src/shared/api';
+import type { McpServerInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>, remote = false) {
   const calls: { method: string; params: any }[] = [];

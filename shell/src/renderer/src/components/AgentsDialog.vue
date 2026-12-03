@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { createPoll, type Poll } from '../usePoll';
-import { AGENT_TEST_CHANGED } from '../../../shared/api';
-import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, DetectedCli, YawbleApi } from '../../../shared/api';
+import { AGENT_TEST_CHANGED } from '../../../shared/coreTypes';
+import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { cliLabel } from '../agentClis';
 import { freeCopyName, type AgentDraft } from '../agentArgs';
