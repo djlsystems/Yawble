@@ -53,7 +53,9 @@ public class CopilotGitHubFloorVerifyTests
         Assert.Empty(f.Refusals.Calls);
         var log = f.Base.Log.Read(41);
         Assert.DoesNotContain(log, e => e.Kind == GatewayEventKinds.ConnectAllowed);
-        Assert.Contains(log, e => e.Kind == GatewayEventKinds.ConnectDenied && e.Detail is { } d && d.Contains("sign-in mode"));
+        // A host name in brackets is not an IPv6 literal, so it is refused as a malformed authority before the floor.
+        var reason = authority.StartsWith('[') ? "malformed authority" : "sign-in mode";
+        Assert.Contains(log, e => e.Kind == GatewayEventKinds.ConnectDenied && e.Detail is { } d && d.Contains(reason));
     }
 
     [Theory]

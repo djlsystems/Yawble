@@ -103,7 +103,7 @@ public class CursorFloorVerifyTests
     }
 
     // A NUL ends the name for the system resolver on some platforms; the gateway must not hand such a name to it.
-    [Theory(Skip = "fails today: the gateway hands a name holding a NUL to the resolver, which on Windows stops at the NUL")]
+    [Theory]
     [InlineData("cursor.com\0.example.org:443")]
     [InlineData("api2.cursor.sh\0.example.org:443")]
     public async Task ACursorHostThenANulUnderAnAllowedDomain_IsNeverResolved(string target)
@@ -189,4 +189,150 @@ public class CursorFloorVerifyTests
         Assert.StartsWith("HTTP/1.1 200", status);
         Assert.Single(f.Dialer!.Dialed);
     }
+
+    // ------------------------------------------------------------------ the CONNECT host charset
+
+    private static readonly string[] FloorHosts = ["cursor.com", "api.anthropic.com", "api.x.ai"];
+
+    // Inside a floor host, then under the allowed *.example.org: the name the floor and allowlist see differs from the
+    // one a resolver that stops at the character would look up.
+    private static readonly string[] Inside = ["\0", "\r", "\n", "\t", "%00", " "];
+
+    // Non-ASCII look-alikes of a floor host: a Latin-1 ordinal indicator and soft hyphen (sent as Latin-1), a fullwidth
+    // dot and an ideographic dot (sent as UTF-8, so the gateway reads non-ASCII Latin-1 bytes).
+    private static readonly string[] NonAscii =
+    [
+        "cursºr.com", "cur­sor.com", "cursor．com", "cursor。com",
+        "api.anthrºpic.com", "api.x.a­i", "api．x.ai", "api.anthropic。com",
+    ];
+
+    public static TheoryData<string> BadCharacterHosts()
+    {
+        var data = new TheoryData<string>();
+        foreach (var h in FloorHosts)
+            foreach (var c in Inside)
+                data.Add(h + c + ".example.org");
+        foreach (var h in NonAscii)
+        {
+            data.Add(h);
+            data.Add(h + ".example.org");
+        }
+        return data;
+    }
+
+    private static Task<GatewayFixture> CharsetFixtureAsync() => FixtureAsync();
+
+    // Each bad host is listed exactly too, so only the charset check can refuse the bare non-ASCII forms.
+    private static string[] CharsetAllow() => [.. Allow, .. NonAscii, "127.0.0.1", "::1"];
+
+    // Latin-1 when every character fits (the gateway reads the request as Latin-1), else UTF-8.
+    private static async Task<string> SendConnectAsync(RunGateway gateway, string authority)
+    {
+        var stream = await ProxyClient.ConnectAsync(gateway.Port);
+        await using var _ = stream;
+        var hostEncoding = authority.All(c => c <= 'ÿ') ? Encoding.Latin1 : Encoding.UTF8;
+        byte[] bytes =
+        [
+            .. Encoding.ASCII.GetBytes("CONNECT "), .. hostEncoding.GetBytes(authority),
+            .. Encoding.ASCII.GetBytes(" HTTP/1.1\r\n" + ProxyClient.ProxyAuthorizationLine(gateway.ProxyUrl) + "Host: x\r\n\r\n"),
+        ];
+        await stream.WriteAsync(bytes, Ct);
+        var line = new StringBuilder();
+        var one = new byte[1];
+        while (await stream.ReadAsync(one, Ct) == 1 && one[0] != '\n') if (one[0] != '\r') line.Append((char)one[0]);
+        return line.ToString();
+    }
+
+    [Theory]
+    [MemberData(nameof(BadCharacterHosts))]
+    public async Task AHostWithAControlSpacePercentOrNonAsciiCharacter_IsRefused_NothingResolvedNorDialed(string host)
+    {
+        await using var f = await CharsetFixtureAsync();
+        foreach (var h in FloorHosts) f.Dialer!.AddName(h, IPAddress.Loopback);
+        await using var gateway = f.StartRun(6, allowHosts: CharsetAllow());
+
+        var status = await SendConnectAsync(gateway, host + ":443");
+
+        Assert.StartsWith("HTTP/1.1 4", status);
+        Assert.Empty(f.Dialer!.Resolved);
+        Assert.Empty(f.Dialer.Dialed);
+        Assert.DoesNotContain(f.Log.Read(6), e => e.Kind == GatewayEventKinds.ConnectAllowed);
+        // A request line the parser still reads (no CR, LF or space) reaches the CONNECT check and is refused there.
+        if (!host.Contains('\r') && !host.Contains('\n') && !host.Contains(' '))
+        {
+            Assert.StartsWith("HTTP/1.1 403", status);
+            Assert.Contains(f.Log.Read(6), e => e.Kind == GatewayEventKinds.ConnectDenied && e.Detail == "malformed authority");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(BadCharacterHosts))]
+    public async Task AHostWithABadCharacter_WithReadTheWebOn_IsNeverReadNorAsked(string host)
+    {
+        await using var f = await ReadWebFixture.StartAsync();
+        foreach (var h in FloorHosts) f.Dialer.Name(h, [ReadWebDialer.Public]);
+        var gateway = f.Run(7, ReadWebFixture.On, ["*.example.org"]);
+
+        var status = await SendConnectAsync(gateway, host + ":443");
+
+        Assert.StartsWith("HTTP/1.1 4", status);
+        Assert.Empty(f.Dialer.Resolved);
+        Assert.Empty(f.Dialer.Dialed);
+        Assert.Empty(f.Refusals.Calls);
+    }
+
+    [Theory]
+    [InlineData("ok.example.org:443", "ok.example.org")]
+    [InlineData("notcursor.com:443", "notcursor.com")]
+    [InlineData("127.0.0.1:443", null)]
+    [InlineData("[::1]:443", null)]
+    public async Task APlainHostOrAnIpLiteral_StillTunnels(string target, string? resolved)
+    {
+        await using var f = await CharsetFixtureAsync();
+        await using var gateway = f.StartRun(8, allowHosts: CharsetAllow());
+
+        var status = await SendConnectAsync(gateway, target);
+
+        Assert.StartsWith("HTTP/1.1 200", status);
+        Assert.Equal(resolved is null ? [] : [resolved], f.Dialer!.Resolved.ToArray());
+        Assert.Single(f.Dialer.Dialed);
+    }
+
+    [Theory]
+    [InlineData("[cursor.com]:443")]
+    [InlineData("[::1%00]:443")]
+    [InlineData("[::1\0]:443")]
+    [InlineData("[127.0.0.1]:443")]
+    [InlineData("[::g]:443")]
+    [InlineData("[]:443")]
+    public async Task ABracketedAuthority_ThatIsNotAnIpv6Literal_IsMalformed(string target)
+    {
+        await using var f = await CharsetFixtureAsync();
+        await using var gateway = f.StartRun(9, allowHosts: [.. CharsetAllow(), "[cursor.com]", "127.0.0.1"]);
+
+        var status = await SendConnectAsync(gateway, target);
+
+        Assert.StartsWith("HTTP/1.1 403", status);
+        Assert.Empty(f.Dialer!.Resolved);
+        Assert.Empty(f.Dialer.Dialed);
+        Assert.Contains(f.Log.Read(9), e => e.Kind == GatewayEventKinds.ConnectDenied && e.Detail == "malformed authority");
+    }
+
+    [Theory]
+    [InlineData("cursºr.com")]
+    [InlineData("cur­sor.com")]
+    [InlineData("cursor．com")]
+    [InlineData("cursor。com")]
+    [InlineData("api.anthrºpic.com")]
+    [InlineData("api．x.ai")]
+    [InlineData("café.example.org")]
+    [InlineData("a\tb.example.org")]
+    [InlineData("a%00.example.org")]
+    public void NoPolicyCanListANonAsciiOrOddCharacterExactHost(string host) => Assert.NotNull(FloorRules.HostProblem(host));
+
+    [Theory]
+    [InlineData("ok.example.org")]
+    [InlineData("xn--caf-dma.example.org")]
+    [InlineData("a-b.example.org")]
+    public void APlainAsciiExactHost_IsStillAllowedOnAPolicy(string host) => Assert.Null(FloorRules.HostProblem(host));
 }

@@ -810,7 +810,8 @@ public sealed partial class RunGateway : IAsyncDisposable
     private static (string? Host, int? Port) SplitAuthority(string target)
     {
         string host, portText;
-        if (target.StartsWith('['))
+        bool bracketed = target.StartsWith('[');
+        if (bracketed)
         {
             var close = target.IndexOf(']');
             if (close < 0 || close + 1 >= target.Length || target[close + 1] != ':') return (null, null);
@@ -824,7 +825,21 @@ public sealed partial class RunGateway : IAsyncDisposable
             host = target[..colon];
             portText = target[(colon + 1)..];
         }
+        if (!IsConnectHostText(host, bracketed)) return (null, null);
         return int.TryParse(portText, out var port) && port is > 0 and < 65536 && host.Length > 0 ? (host, port) : (null, null);
+    }
+
+    // A CONNECT host is plain ASCII letters, digits, '-' and '.', or inside brackets an IPv6 literal (hex digits, ':'
+    // and '.' only). Anything else (a NUL, a control character, a space, '%', a non-ASCII character) is refused before
+    // the floor and the allowlist see it: the system resolver stops reading at a NUL, so the name it looks up could
+    // differ from the name the floor checked.
+    private static bool IsConnectHostText(string host, bool bracketed)
+    {
+        if (host.Length == 0) return false;
+        if (bracketed)
+            return host.All(c => char.IsAsciiHexDigit(c) || c is ':' or '.')
+                && IPAddress.TryParse(host, out var ip) && ip.AddressFamily == AddressFamily.InterNetworkV6;
+        return host.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.');
     }
 
     public static bool IsPrivate(IPAddress address)

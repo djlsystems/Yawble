@@ -69,6 +69,10 @@ public static class FloorRules
         if (h.StartsWith("*.", StringComparison.Ordinal)) return PatternProblem(h, h[2..]);
         if (h.Contains('*'))
             return $"'{host}': the only wildcard is one leading '*.' over a registrable domain (*.example.com); otherwise list each host";
+        if (IPAddress.TryParse(h.Trim('[', ']'), out _)) return ExactProblem(h);
+        // An exact host is plain ASCII: a non-ASCII name (cursºr.com, a soft hyphen) can be mapped by IDN onto another host.
+        if (!h.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.'))
+            return $"'{h}' must be plain ASCII letters, digits, hyphens and dots";
         return ExactProblem(h);
     }
 
