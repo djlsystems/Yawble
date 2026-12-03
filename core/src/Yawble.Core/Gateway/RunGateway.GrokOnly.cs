@@ -74,8 +74,8 @@ public sealed partial class RunGateway
 
     /// <summary>
     /// A model list with only its Grok entries, in their order, as UTF-8 JSON: the top-level array, or the top-level
-    /// "data" / "models" array, filtered; every other field as it was. An entry is a string, or an object whose "id"
-    /// (else "model", else "name") is a string; it is kept only if each such value is a Grok id. Null, with the
+    /// "data" / "models" array, filtered; every other field as it was. A string entry is kept if it is a Grok id; an
+    /// object entry only if it has an "id", "model" or "name" and every one of them is a string Grok id. Null, with the
     /// problem, when the reply is not JSON or holds no model list: it is then not passed on.
     /// </summary>
     internal static byte[]? FilterGrokModels(ReadOnlyMemory<byte> json, out string? problem)
@@ -144,17 +144,22 @@ public sealed partial class RunGateway
         w.WriteEndArray();
     }
 
+    /// <summary>
+    /// A string entry that is a Grok id, or an object with at least one "id", "model" or "name" where every one of
+    /// them, at every occurrence (repeated and escaped keys included), is a string Grok id.
+    /// </summary>
     private static bool IsGrokEntry(JsonElement entry)
     {
         if (entry.ValueKind == JsonValueKind.String) return IsGrokModel(entry.GetString());
         if (entry.ValueKind != JsonValueKind.Object) return false;
-        foreach (var key in new[] { "id", "model", "name" })
+        var named = false;
+        foreach (var p in entry.EnumerateObject())
         {
-            var values = entry.EnumerateObject().Where(p => p.NameEquals(key)).Select(p => p.Value).ToList();
-            if (values.Count == 0) continue;
-            return values.All(v => v.ValueKind == JsonValueKind.String && IsGrokModel(v.GetString()));
+            if (!(p.NameEquals("id") || p.NameEquals("model") || p.NameEquals("name"))) continue;
+            if (p.Value.ValueKind != JsonValueKind.String || !IsGrokModel(p.Value.GetString())) return false;
+            named = true;
         }
-        return false;
+        return named;
     }
 
     private static ReadOnlySpan<byte> SkipBom(ReadOnlySpan<byte> bytes) =>

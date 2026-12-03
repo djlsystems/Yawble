@@ -116,6 +116,8 @@ public class GrokOnlyModelsTests
     [InlineData("""{"models":[{"name":"kimi-k3"},{"name":"grok-4.5"}],"default":"claude-sonnet-5-5"}""", """{"models":[{"name":"grok-4.5"}],"default":"claude-sonnet-5-5"}""")]
     [InlineData("""{"data":[{"id":"grok-4.7","id":"claude-sonnet-5-5"},{"object":"model"},7,null,{"id":12},{"model":"grok-4.6"}]}""", """{"data":[{"model":"grok-4.6"}]}""")]
     [InlineData("\uFEFF{\"data\":[{\"id\":\"grok-4.7\"}]}","""{"data":[{"id":"grok-4.7"}]}""")]
+    [InlineData("""{"data":[{"id":"grok-4.7","model":"GROK-4.7","name":"grok-4.7-build-fast"},{"name":"grok-4.6","name":"grok-4.6"}]}""",
+                """{"data":[{"id":"grok-4.7","model":"GROK-4.7","name":"grok-4.7-build-fast"},{"name":"grok-4.6","name":"grok-4.6"}]}""")]
     public async Task ModelList_Shapes(string upstream, string expected)
     {
         await using var f = await GrokFixtureAsync();
@@ -127,6 +129,64 @@ public class GrokOnlyModelsTests
         resp.Dispose();
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(expected, body);
+    }
+
+    [Fact]
+    public async Task ConflictingListIdentityMustNotOfferClaude()
+    {
+        await using var f = await GrokFixtureAsync();
+        f.Upstream.V1ModelsJson = "{\"data\":[{\"id\":\"grok-x\",\"model\":\"claude-x\"}]}";
+        await using var g = f.StartRun(24);
+        using var http = ProxyClient.For(g);
+        var result = await GetAsync(http, g, Vhosts.Grok);
+        using (result.Response) Assert.DoesNotContain("claude-x", result.Body);
+    }
+
+    private const string Backslash = "\\";
+
+    /// <summary>Entries whose id, model or name disagree, or that name nothing: each is dropped.</summary>
+    public static TheoryData<string> ConflictingEntries => new()
+    {
+        """{"id":"grok-x","model":"claude-x"}""",
+        """{"id":"grok-x","name":"claude-x"}""",
+        """{"model":"grok-x","name":"claude-x"}""",
+        """{"name":"grok-x","id":"claude-x"}""",
+        """{"id":"grok-x","model":null}""",
+        """{"id":"grok-x","model":5}""",
+        """{"id":"grok-x","model":["claude-x"]}""",
+        """{"id":"grok-x","model":{"id":"claude-x"}}""",
+        """{"id":null,"name":"grok-x"}""",
+        """{"id":"grok-x","id":"claude-x"}""",
+        """{"id":"claude-x","id":"grok-x"}""",
+        """{"model":"grok-x","model":"claude-x"}""",
+        """{"model":"claude-x","model":"grok-x"}""",
+        """{"id":"grok-x","m""" + Backslash + """u006fdel":"claude-x"}""", // an escaped key is the same key
+        """{"object":"model","owned_by":"claude-x"}""",
+    };
+
+    [Theory]
+    [MemberData(nameof(ConflictingEntries))]
+    public async Task ModelList_AnEntryWithAnyNonGrokIdModelOrName_IsDropped_InEveryShape(string entry)
+    {
+        await using var f = await GrokFixtureAsync();
+        await using var gateway = f.StartRun(11);
+        using var http = ProxyClient.For(gateway);
+
+        const string grok = """{"id":"grok-4.7"}""";
+        foreach (var (upstream, expected) in new[]
+                 {
+                     ($$"""{"data":[{{entry}},{{grok}}]}""", $$"""{"data":[{{grok}}]}"""),
+                     ($$"""{"models":[{{grok}},{{entry}}]}""", $$"""{"models":[{{grok}}]}"""),
+                     ($"[{entry},{grok}]", $"[{grok}]"),
+                 })
+        {
+            f.Upstream.V1ModelsJson = upstream;
+            var (status, body, resp) = await GetAsync(http, gateway, Vhosts.Grok);
+            resp.Dispose();
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.Equal(expected, body);
+            Assert.DoesNotContain("claude-x", body);
+        }
     }
 
     [Theory]
