@@ -1537,3 +1537,10 @@ export interface CodeReadAnswer {
 }
 /** code.download: one chunk (at most 4 MiB) of a file; ask again from offset + length with the same version until done. */
 export interface CodeDownloadChunk { name: string; base64: string; size: number; offset: number; length: number; version: string; done: boolean }
+
+// ---- concierge ----
+
+/** concierge.send params: no id (or null) starts a new chat; text may be empty only with images; teamId present (even null) sets the chat's team. */
+export type ConciergeSendParams = { id?: string | null; text?: string; cli?: string | null; teamId?: number | null; images?: MessageImage[] };
+/** concierge.setDefaults params: saves what it carries; with none of the three keys it resets the default agent (null). */
+export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; notesLimit?: number; lessonsLimit?: number };

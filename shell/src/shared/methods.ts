@@ -30,6 +30,7 @@ import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams, CodeReadAnswer } from './coreTypes';
 import type { CompanionLevel } from './coreTypes';
+import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsParams } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
@@ -111,22 +112,22 @@ export const CORE_METHODS = {
   'companion.revoke': m<{ name: string }, { revoked: boolean }>(),
   'companion.status': m<None, CompanionStatus>(),
 
-  'concierge.defaults': m<Loose, ConciergeDefaults>(),
-  'concierge.delete': m<Loose, any>(),
-  'concierge.get': m<Loose, Conversation>(),
-  'concierge.list': m<Loose, ConversationSummary[]>(),
-  'concierge.read': m<Loose, any>(),
-  'concierge.rename': m<Loose, any>(),
-  'concierge.send': m<Loose, { id: string }>(),
-  'concierge.setDefaults': m<Loose, any>(),
+  'concierge.defaults': m<None, ConciergeDefaults>(),
+  'concierge.delete': m<{ id: string }, { deleted: boolean }>(),
+  'concierge.get': m<{ id: string }, Conversation>(),
+  'concierge.list': m<None, ConversationSummary[]>(),
+  'concierge.read': m<{ id: string }, { unread: 0 }>(),
+  'concierge.rename': m<{ id: string; title: string }, ConversationSummary>(),
+  'concierge.send': m<ConciergeSendParams, { id: string }>(),
+  'concierge.setDefaults': m<ConciergeSetDefaultsParams, ConciergeDefaults>(),
   // Settings > Concierge > Notes: the kept versions, one version's text, Restore (a new version by the person).
-  'concierge.notesVersions': m<void, { versions: import('./coreTypes').ConciergeNotesVersion[]; current: number }>(),
+  'concierge.notesVersions': m<None, { versions: ConciergeNotesVersion[]; current: number }>(),
   'concierge.notesVersion': m<{ version: number }, { version: number; text: string }>(),
   'concierge.notesRestore': m<{ version: number }, { version: number; restored: number }>(),
-  'concierge.setTeam': m<Loose, any>(),
-  'concierge.setWatch': m<Loose, ConciergeWatch>(),
-  'concierge.stop': m<Loose, any>(),
-  'concierge.unwatch': m<Loose, any>(),
+  'concierge.setTeam': m<{ id: string; teamId?: number | null }, ConversationSummary>(),
+  'concierge.setWatch': m<{ id: string; watchId: number; followUp?: boolean }, ConciergeWatch>(),
+  'concierge.stop': m<{ id: string }, { stopped: boolean }>(),
+  'concierge.unwatch': m<{ id: string; watchId: number }, { stopped: boolean }>(),
 
   'credentials.status': m<None, CredentialStatus>(),
 
