@@ -20,14 +20,15 @@ public sealed record LinkSettings(
     bool AllowHostTerminals = false,
     // "Show members' code to cloud viewers" (Settings > Cloud Link). On by default.
     bool ShowCode = true,
-    // The other groups (CloudAllows): each off until the person turns it on.
+    // The other groups (CloudAllows): each off until the person turns it on, but Work statistics, a read group that is on
+    // until the person turns it off (also when an older cloud-link.json has no allowWorkStats).
     bool AllowConciergeActions = false,
     bool AllowInstalls = false,
     bool AllowCredentials = false,
     bool AllowBackups = false,
     bool AllowLogs = false,
     bool AllowAgentTerminals = false,
-    bool AllowWorkStats = false)
+    bool AllowWorkStats = true)
 {
     /// <summary>The groups these settings allow for cloud viewers.</summary>
     public CloudAllows Allows => new(AllowHostTerminals, AllowConciergeActions, AllowInstalls, AllowCredentials, AllowBackups, AllowLogs, AllowAgentTerminals, AllowWorkStats);

@@ -333,7 +333,7 @@ public static class RemoteAccess
     public static CloudGroup? GroupOf(string method, JsonObject? parameters, Func<string, bool>? isRemoteMcp = null, Func<string, bool>? isIntegration = null)
     {
         if (method == "companion.decideAction") return CloudGroup.ConciergeActions;
-        // Work statistics: off until the person at this computer turns them on for cloud viewers.
+        // Work statistics: on unless the person at this computer turns them off for cloud viewers.
         if (method.StartsWith("stats.", StringComparison.Ordinal)) return CloudGroup.WorkStats;
         // Model credentials are typed into the app's credential store.
         if (method.StartsWith("credentials.", StringComparison.Ordinal) && method != "credentials.status" && method != "credentials.setMode")
