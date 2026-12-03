@@ -237,7 +237,10 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             {
                 hireList = offer.HireList,
                 rule = "Hire only these roles: hire with role (and name only to give a first name). The agent, model and job are the row's; " +
-                       "a different cli or job is refused. Hire only rows whose agent is ready.",
+                       "a different cli or job is refused. Hire only rows whose agent is ready." +
+                       (offer.HireList.Any(r => r.Setting is not null)
+                           ? " A row's setting is how many of it the person wants: \"count: N\" is N of that role; \"1 per N <Role>\" is one for every N busy members of that role."
+                           : ""),
             }, RpcJson);
 
     private static string Hired(MemberRow m) =>

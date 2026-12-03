@@ -19,6 +19,61 @@ namespace Yawble.Core.Tests.Policy;
 /// </summary>
 public sealed class DeniedLinkVerifyTests
 {
+    [Theory]
+    [InlineData("../src/proj")]
+    [InlineData("..//src/./proj/")]
+    [InlineData("../../alice/src/proj")]
+    [InlineData("../src")]
+    [InlineData("../src/proj/private")]
+    public void Card1038_ChainedDanglingLinkProtectsTeamGrantsAndAllowsSibling(string tail)
+    {
+        var disk = Linux().Link(Home + "/probe", "second").Link(Home + "/second", "missing/leaf");
+        var written = Home + "/probe/" + tail;
+        var paths = new PolicyPaths(TargetOs.Linux, Home);
+        foreach (var write in new[] { false, true })
+        {
+            var layout = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Claude);
+            var merged = PolicyMerger.Merge(Policy([written]), null, null, layout, disk.Canonical,
+                teamFolders: [new TeamFolderGrant(Grant, write)], deniedLstat: disk.Lstat);
+            Assert.Contains(merged.Violations, v => v.Contains("dangling link and then '..'"));
+            var e = Assert.Throws<DeniedPathRefusedException>(() => DeniedLinks.Apply([written], disk.Lstat,
+                paths, [(Grant, write ? "a read/write grant" : "a read-only grant")]));
+            Assert.Contains(written, e.Message);
+            Assert.Contains(disk.Canonical(written), e.Message);
+            Assert.Contains(Grant, e.Message);
+
+            var allowed = Home + "/probe/../src/sibling";
+            var control = PolicyMerger.Merge(Policy([allowed]), null, null, layout, disk.Canonical,
+                teamFolders: [new TeamFolderGrant(Grant, write)], deniedLstat: disk.Lstat);
+            Assert.Empty(control.Violations);
+            Assert.Contains(Grant, write ? control.Policy.Readwrite : control.Policy.Readonly);
+            var applied = DeniedLinks.Apply([allowed], disk.Lstat, paths, [(Grant, "grant")]);
+            Assert.Empty(applied.Denied);
+            var started = Production(Policy([allowed], write ? [Grant] : null, write ? null : [Grant]), disk);
+            Assert.False(started.Refused, started.Why);
+            Assert.Contains(disk.Canonical(allowed), started.Denied);
+            Assert.Contains(Grant, write ? started.Rw : started.Ro);
+        }
+    }
+
+    [Fact]
+    public void Card1038_DotDotOnlyInsideLinkTargetDoesNotActivateWrittenDotDotRule()
+    {
+        var disk = Linux().Link(Home + "/probe", "absent/../secret");
+        var written = Home + "/probe";
+        Assert.Null(DeniedLinks.DanglingThenDotDot(written, disk.Lstat));
+        var applied = DeniedLinks.Apply([written], disk.Lstat, new PolicyPaths(TargetOs.Linux, Home), [(Grant, "grant")]);
+        Assert.Empty(applied.Denied);
+        Assert.Contains("a missing folder followed by ..", Assert.Single(applied.Changes).Why);
+        var merged = PolicyMerger.Merge(Policy([written], [Grant]), null, null,
+            PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Claude), disk.Canonical, deniedLstat: disk.Lstat);
+        Assert.Empty(merged.Violations);
+        var started = Production(Policy([written], [Grant]), disk);
+        Assert.False(started.Refused, started.Why);
+        Assert.Contains(Home + "/secret", started.Denied);
+        Assert.Contains(Grant, started.Rw);
+    }
+
     private const string Home = "/home/alice";
     private const string App = Home + "/.local/share/yawble";
     private const string Ssh = Home + "/.ssh";
@@ -1361,20 +1416,131 @@ public sealed class DeniedLinkVerifyTests
         Assert.DoesNotContain(r.Rw.Concat(r.Ro), g => g.TrimEnd('/') == Grant);
     }
 
-    [Fact]
-    public void ADanglingLinkThenDotDot_IsDeniedWhereTheLinkWouldLead_NotAtTheTextualPlace()
+    // ---- card 1037: a dangling link then ".." whose text reads as a grant refuses the run
+
+    /// <summary>DotDotDisk plus dangling links: dl -> ~/gone/y (~/gone missing), dlr -> gone/y (relative), dl2 -> dl/z
+    /// (two dangling links), dlp -> ~/src/nothere (the target's parent exists, its leaf is missing).</summary>
+    private static Disk DanglingDisk() => DotDotDisk()
+        .Link(Home + "/dl", Home + "/gone/y")
+        .Link(Home + "/dlr", "gone/y")
+        .Link(Home + "/dl2", "dl/z")
+        .Link(Home + "/dlp", Home + "/src/nothere");
+
+    [Theory]
+    [InlineData("~/dl/../src/proj", Home + "/dl/../src/proj", Home + "/gone/src/proj")]
+    [InlineData("~/dl/../src/proj/", Home + "/dl/../src/proj", Home + "/gone/src/proj")]            // a trailing slash
+    [InlineData("~/dl//../src//proj", Home + "/dl/../src/proj", Home + "/gone/src/proj")]           // //
+    [InlineData("~/dl/./../src/./proj", Home + "/dl/../src/proj", Home + "/gone/src/proj")]         // /./
+    [InlineData("//home/alice/./dl/../src/proj/.", Home + "/dl/../src/proj", Home + "/gone/src/proj")]
+    [InlineData("~/dl2/../src/proj", Home + "/dl2/../src/proj", Home + "/gone/y/src/proj")]        // two dangling links
+    [InlineData("~/dlr/../src/proj", Home + "/dlr/../src/proj", Home + "/gone/src/proj")]          // a relative target
+    [InlineData("~/dlp/../src/proj", Home + "/dlp/../src/proj", Home + "/src/src/proj")]           // the target's parent exists
+    [InlineData("~/dl/../../alice/src/proj", Home + "/dl/../../alice/src/proj", Home + "/alice/src/proj")] // ../..
+    [InlineData("~/dl/../src", Home + "/dl/../src", Home + "/gone/src")]                          // a parent of the grant
+    [InlineData("~/dl/../src/proj/sub", Home + "/dl/../src/proj/sub", Home + "/gone/src/proj/sub")] // a child of the grant
+    public void ADanglingLinkThenDotDot_OntoAGrant_RefusesTheRun(string denial, string written, string wouldLead)
     {
-        // DEFERRED (low): the verify listed "a dangling link then .. - unchanged". Before the fix,
-        // "~/dl/../src/proj" (dl -> ~/gone/y, gone missing) was collapsed by text to ~/src/proj, the grant: deny won and
-        // the grant was dropped. Now the canonicaliser takes dl first, so the denial is ~/gone/src/proj (where the path
-        // would lead once ~/gone exists) and ~/src/proj stays granted. That is where the OS puts it (today the path names
-        // nothing: ENOENT), so nothing reachable through the denied path is left open; pinned as it is.
-        var disk = DotDotDisk().Link(Home + "/dl", Home + "/gone/y");
-        Assert.Equal(Home + "/gone/src/proj", disk.Canonical(Home + "/dl/../src/proj"));
-        var r = Production(Policy(["~/dl/../src/proj"], ["~/src/proj"]), disk);
+        // Formerly pinned as ADanglingLinkThenDotDot_IsDeniedWhereTheLinkWouldLead_NotAtTheTextualPlace: the canonicaliser
+        // took dl first, so "~/dl/../src/proj" was denied at ~/gone/src/proj and ~/src/proj stayed granted. Now, as for a
+        // real link (ADotDotAfterALinkInAPolicyDenial_OntoAGrant_RefusesTheRun), the run is refused, naming the denial as
+        // written, where the link would lead and the grant.
+        var disk = DanglingDisk();
+        Assert.Equal(wouldLead, disk.Canonical(written));
+        foreach (var readOnly in new[] { false, true })
+        {
+            var r = Production(readOnly ? Policy([denial], null, ["~/src/proj"]) : Policy([denial], ["~/src/proj"]), disk);
+            Assert.True(r.Refused, $"{denial} (ro {readOnly}): the run started: rw=[{string.Join(", ", r.Rw)}] ro=[{string.Join(", ", r.Ro)}] denied=[{string.Join(", ", r.Denied)}]");
+            Assert.StartsWith("merger: ", r.Why);
+            Assert.Contains($"'{written}'", r.Why);
+            Assert.Contains($"'{wouldLead}'", r.Why);
+            Assert.Contains($"'{Grant}'", r.Why);
+        }
+        // The walk alone, given the path as written, refuses it too.
+        var e = Assert.Throws<DeniedPathRefusedException>(() => DeniedLinks.Apply([written], disk.Lstat,
+            new PolicyPaths(TargetOs.Linux, Home), [(Grant, "a read/write grant")]));
+        var why = Assert.Single(e.Reasons);
+        Assert.Contains(written, why);
+        Assert.Contains(wouldLead, why);
+        Assert.Contains(Grant + " (a read/write grant)", why);
+        Assert.Null(DeniedLinks.Check(written, disk.Lstat).Emitted);
+        Assert.Equal((Lexical: written, wouldLead), (Lexical: written, DeniedLinks.DanglingThenDotDot(written, disk.Lstat)!.Value.WouldLead));
+    }
+
+    [Theory]
+    [InlineData("~/dl/../src/proj", "~/dl/../src/proj")]    // the grant itself written through the dangling link
+    [InlineData("~/dl/../src/proj", "~/src//proj/")]         // the grant written non-normally
+    [InlineData("~/dl/../src/proj", "~/lsrc/proj")]          // the grant through a valid link
+    [InlineData("~/dl/../..", "~/src/proj")]                 // the text is /home, a parent of the home
+    [InlineData("~/dl/../../..", "~/src/proj")]              // the text is /
+    [InlineData("~/dl/../../alice", "~/src/proj")]           // the text is the home
+    [InlineData("~/dl/../.local", "~/src/proj")]             // the text is a parent of the app root
+    public void ADanglingLinkThenDotDot_OntoAGrantWrittenOtherwiseTheHomeTheAppRootOrTheRoot_RefusesTheRun(string denial, string grant)
+    {
+        var disk = DanglingDisk();
+        var r = Production(Policy([denial], [grant]), disk);
+        Assert.True(r.Refused, $"{denial} with grant {grant}: the run started: rw=[{string.Join(", ", r.Rw)}] denied=[{string.Join(", ", r.Denied)}]");
+        Assert.Contains("dangling link and then '..'", r.Why);
+    }
+
+    [Theory]
+    [InlineData("~/dl/../SRC/proj")]
+    [InlineData("~/dl/../src/PROJ/")]
+    [InlineData("/Users/alice/dl/../Src/proj/sub")]
+    [InlineData("~/dl/../SRC")]
+    public void OnMacOS_ADanglingLinkThenDotDot_OntoAGrantInAnotherCase_RefusesTheRun(string denial)
+    {
+        var disk = Mac().Folder(MacHome + "/src/proj").Link(MacHome + "/dl", MacHome + "/gone/y");
+        foreach (var readOnly in new[] { false, true })
+        {
+            var r = Production(readOnly ? Policy([denial], null, ["~/src/proj"]) : Policy([denial], ["~/src/proj"]), disk, TargetOs.MacOS);
+            Assert.True(r.Refused, $"{denial} (ro {readOnly}): the run started: denied=[{string.Join(", ", r.Denied)}]");
+            Assert.Contains(MacHome + "/gone/", r.Why);
+            Assert.Contains($"'{MacHome}/src/proj'", r.Why);
+        }
+    }
+
+    [Theory]
+    [InlineData("~/dl/../secret", Home + "/gone/secret")]          // no grant at or around the textual place
+    [InlineData("~/dl/../src/other", Home + "/gone/src/other")]    // a sibling of the grant
+    [InlineData("~/dlp/../secret/", Home + "/src/secret")]
+    public void ADanglingLinkThenDotDot_WithNoGrantAtTheTextualPlace_IsDeniedWhereTheLinkWouldLead_AndTheRunStarts(string denial, string wouldLead)
+    {
+        // The allowed call: the same walk, no grant overlap - denied where the link would lead, the grant kept.
+        var disk = DanglingDisk();
+        var r = Production(Policy([denial], ["~/src/proj"]), disk);
         Assert.False(r.Refused, r.Why);
-        Assert.Contains(Home + "/gone/src/proj", r.Denied);
+        Assert.Contains(wouldLead, r.Denied);
         Assert.Contains(Grant, r.Rw);
+        // The walk alone does not refuse it either (it is left out: the OS stops at the missing name).
+        var written = new PolicyPaths(TargetOs.Linux, Home).Expand(denial)!;
+        var (list, changes) = DeniedLinks.Apply([written], disk.Lstat, new PolicyPaths(TargetOs.Linux, Home), [(Grant, "a read/write grant")]);
+        Assert.Empty(list);
+        Assert.Contains("a missing folder followed by ..", Assert.Single(changes).Why);
+    }
+
+    [Theory]
+    [InlineData("~/src/x/../proj")]      // x a real folder
+    [InlineData("~/src/gone/../proj")]   // a missing name (not a link) then ..
+    [InlineData("~/l/../proj")]          // a valid link then .. (refused by the real-link rule, not this one)
+    [InlineData("~/l/gone/../../proj")]  // a valid link, then a missing name then ..
+    [InlineData("~/dl")]                 // a dangling link with no .. after it
+    public void NotADanglingLinkThenDotDot_IsNotThisRule(string denial)
+    {
+        var disk = DanglingDisk();
+        Assert.Null(DeniedLinks.DanglingThenDotDot(new PolicyPaths(TargetOs.Linux, Home).Expand(denial)!, disk.Lstat));
+        var r = Production(Policy([denial], ["~/src/proj"]), disk);
+        Assert.DoesNotContain("dangling link and then '..'", r.Why);
+    }
+
+    [Fact]
+    public void OnWindows_TheMergerNeverLooksAtTheDisk()
+    {
+        var asked = new List<string>();
+        var layout = PolicyFixtures.Run(TargetOs.Windows, CredentialMode.ClaudeSubscription).Layout;
+        var global = Policy([@"C:\Users\alice\dl\..\src\proj"], [@"C:\Users\alice\src\proj"]);
+        var merged = PolicyMerger.Merge(global, null, null, layout, deniedLstat: p => { asked.Add(p); return PathEntry.LinkTo(@"C:\gone\y"); });
+        Assert.Empty(asked);
+        Assert.Equal(PolicyMerger.Merge(global, null, null, layout).Violations, merged.Violations);
     }
 
     /// <summary>Grants written with ".." after a link whose real place is excluded, and the same place written plainly.</summary>

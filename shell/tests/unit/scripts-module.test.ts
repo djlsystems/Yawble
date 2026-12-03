@@ -12,7 +12,6 @@ interface Call { method: string; params: Record<string, unknown>; url: string; a
 const calls: Call[] = [];
 let answer: (c: Call) => unknown = () => ({});
 let server: http.Server;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let yawble: any;
 let refusal: string | undefined;
 

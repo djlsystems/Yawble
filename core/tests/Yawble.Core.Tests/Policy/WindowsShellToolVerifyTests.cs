@@ -132,14 +132,68 @@ public class WindowsShellToolVerifyTests
     }
 
     [Fact]
-    public void Pinned_AWindowsClaudeRequestWithoutPSModulePathIsNotFlaggedByTheInvariant()
+    public void Bypass_AWindowsClaudeRequestWithoutPSModulePathIsRefused()
     {
-        // Pins what the invariant does today: it checks only a PSModulePath that is present (no PSModulePath means
-        // Windows PowerShell builds its own default, the relative entry first). The compiler always sets it.
-        var (c, run) = Compile(TargetOs.Windows, CredentialMode.ClaudeSubscription);
-        var removed = WithEnv(c, env => env.Where(e => !e.StartsWith("PSModulePath=", StringComparison.Ordinal)).ToList());
-        var problems = SandboxRequestInvariants.CheckRequest(removed, run);
-        Assert.DoesNotContain(problems, p => p.Contains("PSModulePath", StringComparison.Ordinal));
+        // No PSModulePath means Windows PowerShell builds its own default, the relative entry first: refused.
+        foreach (var mode in ClaudeModes)
+        {
+            var (c, run) = Compile(TargetOs.Windows, mode);
+            var removed = WithEnv(c, env => env.Where(e => !e.StartsWith("PSModulePath=", StringComparison.Ordinal)).ToList());
+            Assert.Contains(SandboxRequestInvariants.CheckRequest(removed, run), p => p.Contains("PSModulePath", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void Bypass_AWindowsClaudeRequestWithAnEmptyPSModulePathIsRefused()
+    {
+        foreach (var mode in ClaudeModes)
+        {
+            var (c, run) = Compile(TargetOs.Windows, mode);
+            var empty = WithEnv(c, env => env.Select(e => e.StartsWith("PSModulePath=", StringComparison.Ordinal) ? "PSModulePath=" : e).ToList());
+            Assert.Contains(SandboxRequestInvariants.CheckRequest(empty, run), p => p.Contains("PSModulePath", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void Bypass_AWindowsClaudeRequestWithOnlyALowercaseKeyIsRefused()
+    {
+        foreach (var mode in ClaudeModes)
+        {
+            var (c, run) = Compile(TargetOs.Windows, mode);
+            var lower = WithEnv(c, env => env.Select(e => e.StartsWith("PSModulePath=", StringComparison.Ordinal) ? "psmodulepath" + e["PSModulePath".Length..] : e).ToList());
+            Assert.DoesNotContain(((JsonArray)lower["process"]!["env"]!).Select(n => n!.GetValue<string>()), e => e.StartsWith("PSModulePath=", StringComparison.Ordinal));
+            var problems = SandboxRequestInvariants.CheckRequest(lower, run);
+            Assert.Contains(problems, p => p.Contains("psmodulepath", StringComparison.Ordinal));
+            Assert.Contains(problems, p => p.Contains("PSModulePath is required", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(CredentialMode.GrokLogin)]
+    [InlineData(CredentialMode.GrokApiKey)]
+    [InlineData(CredentialMode.GrokHostSignIn)]
+    [InlineData(CredentialMode.GrokGatewaySignIn)]
+    [InlineData(CredentialMode.CodexHostSignIn)]
+    [InlineData(CredentialMode.CodexGatewaySignIn)]
+    [InlineData(CredentialMode.CopilotHostSignIn)]
+    [InlineData(CredentialMode.CopilotGatewaySignIn)]
+    public void AWindowsNonClaudeRequestWithoutPSModulePathPasses(CredentialMode mode)
+    {
+        var (c, run) = Compile(TargetOs.Windows, mode);
+        Assert.DoesNotContain(EnvLines(c), e => e.StartsWith("PSModulePath=", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(SandboxRequestInvariants.CheckRequest(c.Request, run));
+    }
+
+    [Fact]
+    public void TheRealCompiledWindowsClaudeRequestCarriesExactlyThePinnedPSModulePathAndPasses()
+    {
+        foreach (var mode in ClaudeModes)
+        {
+            var (c, run) = Compile(TargetOs.Windows, mode);
+            Assert.Equal(["PSModulePath=" + AgentPresets.WindowsPowerShellModulePath],
+                EnvLines(c).Where(e => e.StartsWith("PSModulePath=", StringComparison.OrdinalIgnoreCase)));
+            Assert.Empty(SandboxRequestInvariants.Check(c, run));
+        }
     }
 
     [Theory]
