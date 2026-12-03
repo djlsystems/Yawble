@@ -291,9 +291,10 @@ public static class PolicyMerger
 
     /// <summary>
     /// Each denial (implicit, global, override) the canonicaliser turns into /, the home, the app root or a grant through a
-    /// link: a violation naming the denial as given and where it points. The given form is the path expanded and
-    /// normalised without the canonicaliser; a denial given as the place itself (the same given form as the root, the
-    /// home, the app root or a grant as written) is left to the usual rules (a denied grant is dropped).
+    /// link: a violation naming the denial as given and where it points. The given form is the path expanded and tidied
+    /// without the canonicaliser, each ".." kept (<see cref="PolicyPaths.Expand"/>); a denial whose real form is its text
+    /// collapsed met no link and is not this rule's. A denial given as the place itself (the same given form as the root,
+    /// the home, the app root or a grant as written) is left to the usual rules (a denied grant is dropped).
     /// </summary>
     private static IEnumerable<string> LinkedDenialProblems(PolicyPaths paths, RunLayout layout, GlobalPolicy global,
         PolicyPatch overridePatch, PolicyPatch loosen, IReadOnlyList<TeamFolderGrant>? teamFolders, IEnumerable<string> grants)
@@ -301,7 +302,11 @@ public static class PolicyMerger
         // Windows is unchanged (as the deny-list walk, DeniedLinks).
         if (paths.Os == TargetOs.Windows) yield break;
         var plain = new PolicyPaths(paths.Os, layout.Home);
-        string? Given(string p) => plain.Resolve(p);
+        // The given form is the path as written (~ expanded, //, /./, trailing slash tidied) with each ".." kept: only the
+        // disk knows where a ".." after a link goes (card 1002: ~/l/../proj with l -> ~/src/x is ~/src/proj, not ~/proj).
+        string? Given(string p) => plain.Expand(p);
+        // The same collapsed by text: a path whose real form is this one met no link on the way (x/.. with x a real folder).
+        string? Lexical(string p) => plain.Resolve(p);
         var places = new List<(string Given, string Real, string What)>
         {
             ("/", "/", "the root"),
@@ -319,7 +324,7 @@ public static class PolicyMerger
         foreach (var d in denials.Distinct(StringComparer.Ordinal))
         {
             // No link on the way (the canonicaliser left it as given): not this rule's.
-            if (Given(d) is not { } given || paths.Resolve(d) is not { } real || paths.Same(given, real)) continue;
+            if (Given(d) is not { } given || Lexical(d) is not { } lexical || paths.Resolve(d) is not { } real || paths.Same(lexical, real)) continue;
             var hit = places.FirstOrDefault(p => paths.Same(real, p.Real));
             if (hit.What is not null)
             {
