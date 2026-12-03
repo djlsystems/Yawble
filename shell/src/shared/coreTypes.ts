@@ -1457,6 +1457,16 @@ export interface BacklogDispatch {
 export interface BacklogItemDetail extends BacklogItem { dispatches: BacklogDispatch[] }
 
 
+// ---- agentProfiles ----
+
+/** The three argv lists of a custom agent; an absent list reads as [] (agentProfiles.update/check, agents.commandLine's draft). */
+// Params shapes are type aliases, not interfaces: a remote view's transport takes any params object (an index signature).
+export type AgentArgLists = { argsBefore?: string[]; argsAfter?: string[]; removedArgs?: string[] };
+/** agentProfiles.update params. The core does not merge: an absent defaultModel saves "" and an absent list saves []. */
+export type AgentProfileUpdateParams = AgentArgLists & { id: number; name: string; defaultModel?: string };
+/** agentProfiles.delete's answer (a refused delete is an error, never deleted: false). */
+export interface AgentProfileDeleted { deleted: true }
+
 // ---- bus ----
 
 /** An image attached to a message (concierge.send, bus.tellManager, bus.answer): base64 (a data: prefix is cut), or the id uploads.begin gave. */

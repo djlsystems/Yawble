@@ -174,6 +174,8 @@ async function save() {
       creating.value = false; // made: a failed update below is retried as an edit, never a second copy
       emit('created');
     }
+    // Edit mode opens on a saved agent and a new one has its id from duplicate above: there is always one here.
+    if (id.value === undefined) throw new Error('This agent is not saved yet.');
     await api.call('agentProfiles.update', { id: id.value, ...fields });
     emit('saved', `${fields.name} saved.`);
   } catch (e) {

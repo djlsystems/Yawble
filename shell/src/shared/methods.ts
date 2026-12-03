@@ -22,6 +22,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './coreTypes';
+import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
@@ -36,12 +37,12 @@ const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
 export const CORE_METHODS = {
-  'agentProfiles.check': m<Loose, ArgRefusal[]>(),
-  'agentProfiles.delete': m<Loose, any>(),
-  'agentProfiles.duplicate': m<Loose, AgentProfileRow>(),
-  'agentProfiles.list': m<Loose, AgentProfileRow[]>(),
-  'agentProfiles.setDefaultModel': m<Loose, any>(),
-  'agentProfiles.update': m<Loose, any>(),
+  'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
+  'agentProfiles.delete': m<{ id: number; moveToBase?: boolean }, AgentProfileDeleted>(),
+  'agentProfiles.duplicate': m<{ baseCli: string; name: string; defaultModel?: string }, AgentProfileRow>(),
+  'agentProfiles.list': m<None, AgentProfileRow[]>(),
+  'agentProfiles.setDefaultModel': m<{ baseCli: string; model?: string }, AgentProfileRow>(),
+  'agentProfiles.update': m<AgentProfileUpdateParams, AgentProfileRow>(),
 
   'agents.checkForUpdates': m<Loose, any>(),
   'agents.commandLine': m<Loose, CommandLines>(),
