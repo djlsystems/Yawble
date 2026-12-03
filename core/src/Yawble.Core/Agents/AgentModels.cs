@@ -186,13 +186,12 @@ public sealed class ModelCatalog(
             if (!refresh && _cache.TryGetValue(cli, out var hit) && now - hit.At < CacheFor) return hit.Listing;
         }
         var items = new List<Item>();
-        var retired = Retired(cli);
         void Add(IEnumerable<string>? models, string from)
         {
             foreach (var m in models ?? [])
             {
                 var model = m.Trim();
-                if (!AgentModels.IsValidModel(model) || retired.Contains(model, StringComparer.Ordinal)
+                if (!AgentModels.IsValidModel(model) || IsRetired(cli, model)
                     || items.Any(i => string.Equals(i.Model, model, StringComparison.Ordinal))) continue;
                 items.Add(new Item(model, from, ModelListFrom.Label(from, cli)));
             }
@@ -245,13 +244,17 @@ public sealed class ModelCatalog(
         _ => [],
     };
 
+    /// <summary>Whether <paramref name="model"/>, trimmed and in any letter case, is one of <see cref="Retired"/>.</summary>
+    public static bool IsRetired(AgentCli cli, string? model) =>
+        model is not null && Retired(cli).Contains(model.Trim(), StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether the agent still offers <paramref name="model"/>: not <see cref="Retired"/>, and, when the CLI gave its own
     /// listing, one of the items that listing named (not a settings or built-in one). Without a listing any other name
     /// stands (custom text is passed as typed).
     /// </summary>
     public static bool IsOffered(Listing listing, string model, AgentCli cli) =>
-        !Retired(cli).Contains(model, StringComparer.Ordinal)
+        !IsRetired(cli, model)
         && (!listing.Listed || listing.Items.Any(i => i.From == ModelListFrom.Cli && string.Equals(i.Model, model, StringComparison.Ordinal)));
 
     /// <summary><see cref="IsOffered"/> against this CLI's list (from the cache when fresh); a list that fails leaves only the retired check.</summary>
