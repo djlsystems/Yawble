@@ -88,6 +88,9 @@ public class WindowsProcessContainerTests
         var (c, _) = Compile(os, MacGatewayHeld(os));
         var env = Strings(c.Request["process"]!["env"]).Select(e => e.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
         Assert.Equal(expected, env.GetValueOrDefault("CLAUDE_CODE_USE_POWERSHELL_TOOL"));
+        // PowerShell is started directly (no cmd.exe wrapper), and only the system module folders are searched.
+        Assert.Equal(expected, env.GetValueOrDefault("CLAUDE_CODE_DISABLE_WINDOWS_SHELL_LAUNCHER"));
+        Assert.Equal(expected is null ? null : AgentPresets.WindowsPowerShellModulePath, env.GetValueOrDefault("PSModulePath"));
         Assert.False(env.ContainsKey("CLAUDE_CODE_GIT_BASH_PATH"));
     }
 

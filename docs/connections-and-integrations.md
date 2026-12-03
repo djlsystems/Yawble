@@ -23,7 +23,7 @@ Everything here is in **Settings > Integrations**, which has four tabs: **CLIs**
 | MCP server, remote | A server at an `https` address | Called from this computer | One tool per server tool, named `server__tool` |
 | API | A web service described by an OpenAPI spec | Called from this computer, with a Connection's secret | One tool per API, named `api_<name>` |
 | Website | A site agents use in a browser window of this app | In the app's window on this computer | One tool per site, named `web_<name>` |
-| Email | A mailbox, signed in with an [Email account](#email-accounts) Connection | Read over IMAP from this computer | Nothing: scripts use it (see [Email](#email)) |
+| Email | A mailbox, signed in with an [Email account](#email-accounts) Connection | Read over IMAP and sent over SMTP from this computer | Nothing: scripts use it (see [Email](#email)) |
 
 ### CLIs
 
@@ -130,11 +130,57 @@ its name (`integration('Support inbox')`) and uses it when it is turned on for t
   hour`); a failure is always its own row. The password stays in the credential store; it is never in the database, a
   log, a result or a call's error.
 - Reading never marks a message read: folders are opened read-only (`EXAMINE`), and bodies are fetched with
-  `BODY.PEEK`. Only `markRead` and `move` change the mailbox, and a Test run does neither (its output says
-  `[test run] would call <name> markRead ...`).
+  `BODY.PEEK`. Only `markRead`, `move` and `send` change anything, and a Test run does none of them (its output says
+  `[test run] would call <name> markRead ...`, or for a send `[test run] would send to <recipients>: <subject>`).
 - There is no delete operation. `move` refuses a server that offers neither `MOVE` nor `UIDPLUS`, because there it could
   only move by expunging the whole folder.
-- The Email integration has no send, reply or delete operation.
+- `send` goes out only under the team's [send policy](#sending-mail) for the mailbox; with none set, nothing can be sent.
+- The Email integration has no reply or delete operation.
+
+#### Sending mail
+
+`send` sends one message over the mailbox's SMTP server, signed in by the app (the password never reaches the script):
+
+```js
+await integration('Releases').call('send', {
+  to: 'releases@example.com', cc: ['qa@partner.example'], subject: 'Release 4.2', text: 'Notes attached.',
+  attach: ['C:\\...\\Team docs\\release-4.2.pdf'],
+});
+```
+
+Each team has its own **send policy** per mailbox (`email_send_policies`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `recipients` | `[]` | Who the team may send to: exact addresses (`releases@example.com`) and domains (`@partner.example`). Compared without case. A domain allows that exact domain only: `@example.com` does not allow `x@sub.example.com` or `x@example.com.evil.test`. **No recipients: nothing can be sent.** |
+| `mode` | `send` | `send` sends at once; `ask` waits for the person's approval in **Needs you** (like a web API action that asks first). It is approved once; there is no "always". |
+| `dailyCap` | 50 (1 to 1000) | The team's sends through this mailbox in the last 24 hours. |
+| `runCap` | 10 (1 to 100) | One script run's sends through this mailbox. |
+| `maxAttachmentBytes` | 10 MB (0 to 25 MB) | All of one send's files together; 0 attaches nothing. |
+
+- Every `to` and `cc` must be one bare address, ASCII only, and allowed by the policy. Refused, naming the address:
+  a display name (`"X <x@example.com>"`), a list in one string (`"a@x.com, b@x.com"` or with `;`), a second `@`
+  (`x@example.com@evil.test`), a space, a line break, an empty `to`. A subject with a line break is refused (no header
+  can be added through it). `bcc` is not an argument.
+- `attach`: full paths of files in the team's documents or a folder granted to the script's member or its team, checked
+  by real path: `..` is resolved first, and a link or junction below the folder (the file itself too) is not followed.
+  At most 10 files.
+- Past a cap the call fails: `refused: <team> already sent 50 mail through <mailbox> in the last 24 hours, its daily cap`,
+  `refused: this run already sent 10 mail through <mailbox>, the most one run may send`. A send the server refuses
+  does not count.
+- Each send is one row in the call history (`email:<mailbox>`, action `send`): the team, the script's member, the
+  script, `to <recipients>`, `subject: <subject>` and `sent` (or `failed: <why>`); never the body. The run's output gets
+  `[yawble] sent mail through <mailbox> to <recipients>: <subject>`.
+- A Test run checks the recipients and attachments, sends nothing, counts nothing and writes
+  `[test run] would send to <recipients>: <subject>`.
+- The one way to send is the integration call (`IntegrationService.CallMailboxAsync`): a script, an agent or the
+  Concierge would go through the same policy, caps and log.
+- RPCs for the screen: `integrations.emailPolicy { name, teamId }` reads and `integrations.emailPolicySet { name, teamId,
+  mode?, recipients?, dailyCap?, runCap?, maxAttachmentBytes? }` sets (what is not given stays; `recipients` replaces the
+  list). Both give `{ name, teamId, team, mode, recipients, dailyCap, runCap, maxAttachmentBytes, sentLast24h }`.
+- What deletes the rows: a policy goes with its mailbox (`integrations.emailRemove`) or its team; the counted sends
+  (`email_sends`: mailbox, team, run and time only) are deleted by the next send once older than 2 days, and with
+  their mailbox or team.
 
 #### Mailbox operations for scripts
 
@@ -158,6 +204,7 @@ const res = await integration('Support inbox').call('list', {
 | `thread` | `threadId`: string | array of `EmailMessage` | no |
 | `markRead` | `id`: string; `folder?`: string | `EmailMessage` (as it is now) | yes |
 | `move` | `id`: string; `folder`: string (the folder to move it to) | `EmailMessage` (in its new place) | yes |
+| `send` | `to`: string or array of strings; `cc?`: string or array; `subject`: string; `text`: string; `html?`: string; `attach?`: string or array of full paths | `{ sent: true, to, cc, subject, messageId }` | sends mail (see [Sending mail](#sending-mail)) |
 
 - `search` and `thread` give at most 200 messages, the newest, oldest first (by `receivedAt`, then the folder's UID).
 - `list`: `unreadOnly` keeps only unread messages, and `list` returns the **first** `max` of them in its order

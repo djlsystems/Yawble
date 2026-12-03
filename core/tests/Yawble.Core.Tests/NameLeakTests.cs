@@ -14,10 +14,16 @@ public sealed partial class NameLeakTests
 {
     private const string Self = "core/tests/Yawble.Core.Tests/NameLeakTests.cs";
 
-    /// <summary>The sandbox vendor's own names, which the code must use as they are.</summary>
+    /// <summary>
+    /// The sandbox vendor's own names, which the code must use as they are: also its telemetry provider
+    /// (Microsoft.MXC), its four Required diagnostic events and their field names (mxc.exit_code), which the app states as
+    /// what the sandbox sends.
+    /// </summary>
     [GeneratedRegex(
         @"Microsoft\.Mxc\.Sdk(?:\.V1)?|@microsoft/mxc-sdk|microsoft/mxc\b|libmxc_ffi|mxc_ffi|mxc-release-binaries|mxc_engine|" +
-        @"MXC_STATUS_\w*|\bmxc_[a-z_]+|\bMxc(?:Container|Exception|Platform|ReadStream|WriteStream)\b|Microsoft(?:'s)? MXC\b")]
+        @"MXC_STATUS_\w*|\bmxc_[a-z_]+|\bMxc(?:Container|Exception|Platform|ReadStream|WriteStream)\b|Microsoft(?:'s)? MXC\b|" +
+        @"\bMicrosoft\.MXC\b|\bMXC\.(?:ExecutionStart|ExecutionEnd|Error|ProcessExited)\b|" +
+        @"\bmxc\.(?:session_id|sandbox_kind|backend|capture_denials|outcome|exit_code|duration_ms|failure_reason|phase|error_type)\b")]
     private static partial Regex VendorNames();
 
     [GeneratedRegex(@"mxc", RegexOptions.IgnoreCase)]
@@ -144,6 +150,17 @@ public sealed partial class NameLeakTests
     {
         var problems = Scan(Binaries.RepoRoot);
         Assert.True(problems.Count == 0, $"{problems.Count} lines:\n" + string.Join("\n", problems.Take(200)));
+    }
+
+    /// <summary>The sandbox's telemetry field names are allowed one by one; any other lowercase mxc.&lt;word&gt; is still the vendor's name.</summary>
+    [Fact]
+    public void OnlyTheSandboxesOwnTelemetryFields_AreAllowed_MxcSpikeIsStillCaught()
+    {
+        static bool Flagged(string line) => Vendor().IsMatch(VendorNames().Replace(line, ""));
+        foreach (var field in Yawble.Core.Sandboxing.SandboxTelemetry.FieldNames)
+            Assert.False(Flagged($"`{field}` (a field it sends)."), field);
+        foreach (var leak in new[] { "mxc.spike", "the mxc.spike notes", "mxc.anything_at_all", "mxc.phases", "mxc.exit_codes", "mxc.phase_two" })
+            Assert.True(Flagged(leak), leak);
     }
 
     /// <summary>A stray test-output file left untracked in the root does not fail the check; the same name

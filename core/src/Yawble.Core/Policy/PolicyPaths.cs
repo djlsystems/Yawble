@@ -3,7 +3,8 @@ namespace Yawble.Core.Policy;
 /// <summary>
 /// Path rules for one target OS, independent of the host the code runs on (a Windows request is compiled and
 /// tested on Linux). Paths are lexically normalised here; symlinks are resolved by a canonicaliser
-/// (<see cref="HostPathCanonicalizer"/> on the real host, identity in golden tests) before any comparison.
+/// (<see cref="HostPathCanonicalizer"/> on the real host, identity in golden tests) before any comparison. On Linux and
+/// macOS a ".." is handed to the canonicaliser unresolved, so a ".." after a link is taken physically (realpath(3)).
 /// </summary>
 public sealed class PolicyPaths
 {
@@ -27,19 +28,35 @@ public sealed class PolicyPaths
     public StringComparer Comparer => Os == TargetOs.Linux ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 
     /// <summary>
-    /// Expands a leading <c>~</c> to the person's home, normalises, then canonicalises.
+    /// Expands a leading <c>~</c> to the person's home, normalises (<see cref="Expand"/>), then canonicalises.
+    /// On Linux and macOS a ".." reaches the canonicaliser intact, so it is resolved where the OS resolves it (realpath(3):
+    /// after a link it goes to the link target's parent, not back by text); what the canonicaliser leaves (a ".." after a
+    /// missing name, or no canonicaliser) is then collapsed by text. Windows collapses ".." first, as the OS does there.
     /// Returns null for a relative or otherwise unusable path.
     /// </summary>
     public string? Resolve(string path)
+    {
+        var expanded = Expand(path);
+        if (expanded is null) return null;
+        return Normalize(canonicalize(expanded));
+    }
+
+    /// <summary>
+    /// The path as written, made absolute and tidy without the disk: a leading <c>~</c> expanded, separators, "." and empty
+    /// segments, trailing separators. On Linux and macOS a ".." is kept (only the disk knows where it goes: after a link it
+    /// is the target's parent); on Windows it is collapsed (<see cref="Normalize"/>). Null for a relative or unusable path.
+    /// </summary>
+    public string? Expand(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
         var p = path.Trim();
         if (p == "~") p = Home;
         else if (p.StartsWith("~/", StringComparison.Ordinal) || p.StartsWith("~\\", StringComparison.Ordinal))
             p = Home + Sep + p[2..];
-        var normalized = Normalize(p);
-        if (normalized is null) return null;
-        return Normalize(canonicalize(normalized));
+        if (Os == TargetOs.Windows) return Normalize(p);
+        if (p.IndexOf('\0') >= 0 || !p.StartsWith('/')) return null;
+        var kept = p.Split('/').Where(s => s.Length > 0 && s != ".").ToList();
+        return kept.Count == 0 ? "/" : "/" + string.Join('/', kept);
     }
 
     /// <summary>Lexical normalisation: separators, "." and "..", trailing separators, drive letter case.</summary>

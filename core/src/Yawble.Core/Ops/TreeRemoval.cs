@@ -1,0 +1,220 @@
+namespace Yawble.Core.Ops;
+
+/// <summary>
+/// Removes a folder tree without ever following a link. A clone, a member's working copy or a team's folder can hold a
+/// symbolic link or junction (a repository can carry one, an agent can make one) pointing anywhere on the computer: the
+/// removal must never list, change or delete anything behind it. So the tree is walked entry by entry, each entry looked
+/// at with <see cref="PathLinks.IsLink(string)"/> before it is entered, and removed bottom-up:
+/// <list type="bullet">
+/// <item>a link anywhere in the tree (a file or folder symbolic link, a junction, one whose kind or reparse tag cannot be
+/// read) is removed itself and never entered: on Windows a folder link with a non-recursive delete, as
+/// <see cref="HostWrites"/> removes one, and a read-only link through the handle delete that opens the link itself;</item>
+/// <item>a plain file is deleted without changing its attributes or mode (a hard link shares them with a file outside the
+/// tree): on Windows a read-only one (git's objects) through a handle that ignores ReadOnly; a link's attributes are never
+/// changed either;</item>
+/// <item>a link at the root asked for is neither entered nor removed: it is reported as left;</item>
+/// <item>on Windows every call of the walk is made with the \\?\ form of the path it listed, never normalised: a name
+/// ending in a dot or a space is removed by its own name, never its neighbour without the dot or the folder above.</item>
+/// </list>
+/// Never <c>Directory.Delete(recursive: true)</c>, which on Windows unmounts a junction through the path behind it and
+/// stops at a read-only file. What cannot be removed is reported and the rest goes on.
+/// </summary>
+public static class TreeRemoval
+{
+    /// <summary>Tests only: called with each folder whose entries are listed. It flows with the async context.</summary>
+    internal static readonly AsyncLocal<Action<string>?> Listing = new();
+
+    private static readonly EnumerationOptions Entries = new()
+    {
+        RecurseSubdirectories = false, IgnoreInaccessible = false, AttributesToSkip = 0, ReturnSpecialDirectories = false,
+    };
+
+    /// <summary>Removes <paramref name="folder"/> and everything in it; what could not be removed is added to <paramref name="left"/>.</summary>
+    public static void Remove(string folder, List<string> left) => Remove(folder, keepFolder: false, left);
+
+    /// <summary>Removes everything inside <paramref name="folder"/>, keeping the folder; what could not be removed is added to <paramref name="left"/>.</summary>
+    public static void Empty(string folder, List<string> left) => Remove(folder, keepFolder: true, left);
+
+    /// <summary>As <see cref="Remove(string, List{string})"/>, throwing an IOException naming what was left.</summary>
+    public static void Delete(string folder)
+    {
+        var left = new List<string>();
+        Remove(folder, left);
+        if (left.Count > 0) throw new IOException(string.Join("; ", left));
+    }
+
+    private static void Remove(string folder, bool keepFolder, List<string> left)
+    {
+        // A \\?\ folder (TeamDocuments gives "notes." so) is walked by its plain form, never normalised (see N).
+        var root = Path.TrimEndingDirectorySeparator(WindowsDelete.Given(folder));
+        if (PathLinks.IsLink(root, N(root)))
+        {
+            left.Add($"{root}: is a link, which is not followed: left as it is");
+            return;
+        }
+        if (!Directory.Exists(N(root))) return;
+        RemoveInside(root, left);
+        if (keepFolder) return;
+        try { Directory.Delete(N(root)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{root}: {e.Message}"); }
+    }
+
+    /// <summary>
+    /// The form every file system call of the walk is made with: on Windows the walked path with \\?\ (\\?\UNC\ for a UNC
+    /// path) put in front and nothing normalised, so a name ending in a dot or a space ("ro.", "sp ", ".. ") is that name
+    /// and never its neighbour without the dot ("ro") or the folder above. Messages, <see cref="Listing"/>, the link seams
+    /// and <see cref="Files"/> get the walked (plain) path; <see cref="FileOps.Real"/> makes this form itself.
+    /// </summary>
+    private static string N(string path) => WindowsDelete.Extended(path);
+
+    /// <summary>Removes the entries of <paramref name="dir"/> (a plain folder, already checked), deepest first.</summary>
+    private static void RemoveInside(string dir, List<string> left)
+    {
+        Listing.Value?.Invoke(dir);
+        List<string> entries;
+        try { entries = Directory.EnumerateFileSystemEntries(N(dir), "*", Entries).Select(Walked).ToList(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            left.Add($"{dir}: {e.Message}");
+            return;
+        }
+        foreach (var entry in entries)
+        {
+            try
+            {
+                if (PathLinks.IsLink(entry, N(entry)))
+                {
+                    RemoveLink(entry, left);
+                    continue;
+                }
+                var attributes = File.GetAttributes(N(entry));
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    RemoveInside(entry, left);
+                    Directory.Delete(N(entry));
+                }
+                else
+                {
+                    RemoveFile(entry, attributes, left);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                left.Add($"{entry}: {e.Message}");
+            }
+        }
+
+        // The listing was made with the \\?\ form: its entries are given back in the walked form (the prefix taken off).
+        string Walked(string entry) => OperatingSystem.IsWindows() ? WindowsDelete.Plain(entry) : entry;
+    }
+
+    /// <summary>
+    /// Deletes one file by name, as the tree removal deletes each file: a link itself (never followed; a read-only one
+    /// through the handle delete), a read-only file without ever changing its attributes (see <see cref="RemoveFile"/>).
+    /// Throws an IOException naming what was left.
+    /// </summary>
+    public static void DeleteFile(string path)
+    {
+        var full = WindowsDelete.Given(path);
+        var left = new List<string>();
+        if (PathLinks.IsLink(full, N(full))) RemoveLink(full, left);
+        else RemoveFile(full, File.GetAttributes(N(full)), left);
+        if (left.Count > 0) throw new IOException(string.Join("; ", left));
+    }
+
+    /// <summary>
+    /// Removes a plain file's name. Attributes and modes belong to the FILE, shared by every name it has: a hard link inside
+    /// the tree is a plain file here, and clearing its ReadOnly (POSIX: adding u+w) would change the file outside too. So:
+    /// <list type="bullet">
+    /// <item>outside Windows nothing is ever changed: unlink needs write on the folder, not the file;</item>
+    /// <item>a file that is not read-only: File.Delete;</item>
+    /// <item>a read-only file on Windows: deleted through a handle with FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    /// its attribute never touched, whatever its link count (checking the count first is a race);</item>
+    /// <item>only where that is unsupported (FAT, old Windows): with one name its ReadOnly is cleared and it is deleted;
+    /// with more it is left as it is and reported, and the folder holding it stays.</item>
+    /// </list>
+    /// </summary>
+    private static void RemoveFile(string path, FileAttributes attributes, List<string> left)
+    {
+        var ops = Files.Value ?? FileOps.Real;
+        if (!ops.Windows || (attributes & FileAttributes.ReadOnly) == 0)
+        {
+            ops.DeleteFile(path);
+            return;
+        }
+        var result = ops.DisposeIgnoringReadOnly(path);
+        if (result.Deleted) return;
+        if (result.LinkCount == 1)
+        {
+            ops.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            ops.DeleteFile(path);
+            return;
+        }
+        left.Add($"{path}: is read-only and has {result.LinkCount} names (hard links), and this file system cannot delete it without clearing the read-only attribute every name shares: left as it is");
+    }
+
+    /// <summary>What <see cref="FileOps.DisposeIgnoringReadOnly"/> did: deleted, or unsupported and the file's link count read on the same handle.</summary>
+    internal readonly record struct DisposeResult(bool Deleted, int LinkCount);
+
+    /// <summary>The file calls a removal makes; tests swap them (a fake POSIX, the unsupported fallback, a link count) through <see cref="Files"/>.</summary>
+    internal sealed class FileOps
+    {
+        public required bool Windows { get; init; }
+        public required Action<string> DeleteFile { get; init; }
+        public required Action<string, FileAttributes> SetAttributes { get; init; }
+        public required Func<string, DisposeResult> DisposeIgnoringReadOnly { get; init; }
+
+        /// <summary>The real calls, each made with the \\?\ form of the walked path (see <see cref="N"/>).</summary>
+        public static readonly FileOps Real = new()
+        {
+            Windows = OperatingSystem.IsWindows(),
+            DeleteFile = p => File.Delete(N(p)),
+            SetAttributes = (p, a) => File.SetAttributes(N(p), a),
+            DisposeIgnoringReadOnly = p => WindowsDelete.IgnoringReadOnly(N(p)),
+        };
+    }
+
+    /// <summary>Tests only: the file calls in this async context.</summary>
+    internal static readonly AsyncLocal<FileOps?> Files = new();
+
+    /// <summary>
+    /// Removes a link itself, never what it points at, and never changes its attributes. A folder link on Windows goes
+    /// with a non-recursive delete (RemoveDirectory removes the link); a file link, and any link elsewhere, with
+    /// File.Delete. On Windows a read-only link (a file symbolic link, a junction or folder link), and one that refuses the
+    /// plain delete with access denied, goes through the handle delete (<see cref="FileOps.DisposeIgnoringReadOnly"/>:
+    /// opened with FILE_FLAG_OPEN_REPARSE_POINT, so the link and never its target); where the file system cannot do that
+    /// (87/50/1) the link is left as it is and reported. A link whose attributes cannot be read is tried as a file first,
+    /// then as a folder; neither follows it.
+    /// </summary>
+    private static void RemoveLink(string path, List<string> left)
+    {
+        var native = N(path);
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(native); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(native); }
+            catch (Exception) when (OperatingSystem.IsWindows()) { Directory.Delete(native); }
+            return;
+        }
+        if (!OperatingSystem.IsWindows())
+        {
+            File.Delete(native);
+            return;
+        }
+        if ((attributes & FileAttributes.ReadOnly) == 0)
+        {
+            try
+            {
+                if ((attributes & FileAttributes.Directory) != 0) Directory.Delete(native);
+                else File.Delete(native);
+                return;
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException e) when ((e.HResult & 0xFFFF) == 5) { }
+        }
+        var ops = Files.Value ?? FileOps.Real;
+        if (ops.DisposeIgnoringReadOnly(path).Deleted) return;
+        left.Add($"{path}: is a read-only link, and this file system cannot delete it without clearing its read-only attribute: left as it is");
+    }
+}

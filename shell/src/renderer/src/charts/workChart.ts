@@ -1,0 +1,82 @@
+// The work chart's rules that are not drawing: the bucket a range gets by default, the bucket remembered per page,
+// the period labels (in the viewer's own zone) and the axis scales. Shared by WorkChart.vue, the Deliverables page and
+// the <yawble-work-chart> widget (widget.ts exports these for the cloud's pages).
+import { WORK_BUCKET_SIZES, type WorkBucket, type WorkBucketSize } from '../../../shared/workSeries';
+
+export { WORK_BUCKET_SIZES };
+export type { WorkBucket, WorkBucketSize };
+
+const Day = 86_400_000;
+
+/** The bucket a range gets until the person picks one: Day up to 30 days, Week up to about 6 months, Month up to 2 years, else Quarter. */
+export function defaultBucket(from: Date | string | number, to: Date | string | number): WorkBucketSize {
+  const days = (new Date(to).getTime() - new Date(from).getTime()) / Day;
+  if (!Number.isFinite(days) || days <= 30) return 'day';
+  if (days <= 184) return 'week';
+  if (days <= 731) return 'month';
+  return 'quarter';
+}
+
+export const isBucketSize = (v: unknown): v is WorkBucketSize => typeof v === 'string' && (WORK_BUCKET_SIZES as readonly string[]).includes(v);
+
+const storeKey = (key: string) => `yawble.workChart.bucket:${key}`;
+/** The bucket the person chose last on the page `key` names, or null (none yet, or no storage). */
+export function rememberedBucket(key: string | null | undefined): WorkBucketSize | null {
+  if (!key) return null;
+  try { const v = localStorage.getItem(storeKey(key)); return isBucketSize(v) ? v : null; } catch { return null; }
+}
+export function rememberBucket(key: string | null | undefined, bucket: WorkBucketSize): void {
+  if (!key) return;
+  try { localStorage.setItem(storeKey(key), bucket); } catch { /* no storage: not remembered */ }
+}
+
+export const BucketLabels: Record<WorkBucketSize, string> = { day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter', year: 'Year' };
+
+/** A period's short label (the x axis), in the viewer's local zone. */
+export function periodLabel(start: string, bucket: WorkBucketSize): string {
+  const d = new Date(start);
+  if (Number.isNaN(d.getTime())) return start;
+  switch (bucket) {
+    case 'day': case 'week': return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    case 'month': return d.toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
+    case 'quarter': return `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}`;
+    case 'year': return String(d.getFullYear());
+  }
+}
+
+/** A period's long label (the tooltip and the table), in the viewer's local zone. */
+export function periodTitle(start: string, bucket: WorkBucketSize): string {
+  const d = new Date(start);
+  if (Number.isNaN(d.getTime())) return start;
+  switch (bucket) {
+    case 'day': return d.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+    case 'week': return `Week of ${d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`;
+    case 'month': return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    case 'quarter': return `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}`;
+    case 'year': return String(d.getFullYear());
+  }
+}
+
+/** A bucket's deliverables: completed, open and closed together. */
+export const deliverablesIn = (b: WorkBucket) => (b.deliverables?.open ?? 0) + (b.deliverables?.completed ?? 0) + (b.deliverables?.closed ?? 0);
+export const hoursOf = (ms: number) => (Number.isFinite(ms) && ms > 0 ? ms / 3_600_000 : 0);
+/** Hours as the chart writes them: 0, 0.25 h, 3.5 h, 42 h. */
+export function hoursText(ms: number): string {
+  const h = hoursOf(ms);
+  if (h === 0) return '0 h';
+  if (h < 1) return `${Math.round(h * 100) / 100} h`;
+  if (h < 10) return `${Math.round(h * 10) / 10} h`;
+  return `${Math.round(h).toLocaleString()} h`;
+}
+
+/** The axis: `ticks` equal steps of 1, 2 or 5 x 10^n reaching the highest value (whole steps for counts). */
+export function niceScale(v: number, whole: boolean, ticks = 4): { max: number; step: number } {
+  const raw = Number.isFinite(v) && v > 0 ? v / ticks : 0;
+  let step = whole ? 1 : 0.1;
+  if (raw > 0) {
+    const p = 10 ** Math.floor(Math.log10(raw));
+    step = ([1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw - 1e-12) ?? 10 * p);
+    if (whole) step = Math.max(1, Math.ceil(step));
+  }
+  return { max: step * ticks, step };
+}

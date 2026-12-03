@@ -88,9 +88,40 @@ public static class WindowsBuildCheck
     /// <paramref name="code"/> (the wire code, e.g. "backend_unavailable") is not one that says this host cannot run it.
     /// <paramref name="current"/> is this PC's build (null when it could not be read).
     /// </summary>
-    public static string? ExplainRefusal(string? code, WindowsBuild? current, IReadOnlyList<WindowsReleaseLine>? table = null)
+    public static string? ExplainRefusal(string? code, WindowsBuild? current, IReadOnlyList<WindowsReleaseLine>? table = null) =>
+        code is null || !HostRefusalCodes.Contains(code, StringComparer.Ordinal) ? null : Explain(code, current, table);
+
+    /// <summary>
+    /// The start of the message sandbox 1.1.0 refuses a host with when the host has the PSEC API set but not its baseline
+    /// contract version (microsoft/mxc at v1.1.0: the ProcessContainer backend's base_container_runner.rs:151,
+    /// PSEC_BASELINE_UNSUPPORTED_MSG, sent at :452 as a rejected response). 1.1.0 reports a rejected response as
+    /// policy_validation (FailurePhase::error_code, models.rs:1213), the code that otherwise means a bad request; the
+    /// error line has no phase field, so only this message tells it apart.
+    /// </summary>
+    public const string BaselineUnsupportedMessage = "this host does not support the baseline Process Security Environment contract version";
+
+    /// <summary>
+    /// Whether the sandbox's refusal says this host cannot run it: backend_unavailable, unsupported_containment, or
+    /// 1.1.0's policy_validation whose message is <see cref="BaselineUnsupportedMessage"/>. Any other policy_validation is
+    /// the request's fault and is not.
+    /// </summary>
+    public static bool IsHostRefusal(SandboxRefusal? refusal) => refusal?.Code switch
     {
-        if (code is null || !HostRefusalCodes.Contains(code, StringComparer.Ordinal)) return null;
+        SandboxRefusalCode.BackendUnavailable or SandboxRefusalCode.UnsupportedContainment => true,
+        SandboxRefusalCode.PolicyValidation => refusal.Message.StartsWith(BaselineUnsupportedMessage, StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
+
+    /// <summary>
+    /// The plain message for the sandbox's parsed refusal (<see cref="SandboxDiagnostics"/>, or the in-process library's
+    /// status), or null when it is none (the app's own problem) or does not say this host cannot run it
+    /// (<see cref="IsHostRefusal"/>). The message names the code the sandbox sent.
+    /// </summary>
+    public static string? ExplainRefusal(SandboxRefusal? refusal, WindowsBuild? current, IReadOnlyList<WindowsReleaseLine>? table = null) =>
+        refusal is not null && IsHostRefusal(refusal) ? Explain(refusal.WireCode, current, table) : null;
+
+    private static string Explain(string code, WindowsBuild? current, IReadOnlyList<WindowsReleaseLine>? table)
+    {
         table ??= Table;
         if (current is not { } build)
             return $"The sandbox cannot run on this Windows ({code}). Yawble needs Windows 11 {Lines(table)} or later, by release; " +

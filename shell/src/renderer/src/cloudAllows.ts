@@ -8,7 +8,13 @@ import { READ_ONLY_TITLE, readOnly } from './remoteAccess';
 // disabled with one line that says where to turn it on (onlyOnComputerText, the core's refusal word for word). It is a
 // convenience: the core refuses the call whatever the screen shows.
 
-export const CLOUD_GROUPS: readonly CloudGroup[] = ['hostPrograms', 'conciergeActions', 'installs', 'credentials', 'backups', 'logs', 'agentTerminals'];
+export const CLOUD_GROUPS: readonly CloudGroup[] = ['hostPrograms', 'conciergeActions', 'installs', 'credentials', 'backups', 'logs', 'agentTerminals', 'workStats'];
+
+/**
+ * The groups that only let viewers read (core CloudAllows.ReadGroups): while one is on a Visitor reads them too, so for
+ * a Visitor turning one on does change what it sees, and the "only on the computer" line applies to it as well.
+ */
+export const READ_GROUPS: readonly CloudGroup[] = ['workStats'];
 
 /** Each group's checkbox label in Settings › Cloud Link (the core's CloudAllows.Label). */
 export const CLOUD_GROUP_LABEL: Record<CloudGroup, string> = {
@@ -19,6 +25,7 @@ export const CLOUD_GROUP_LABEL: Record<CloudGroup, string> = {
   backups: 'Backups and restore',
   logs: 'Logs clean-up',
   agentTerminals: 'Agent terminals and Debug runs',
+  workStats: 'Work statistics',
 };
 
 /** The groups a cloud viewer's last app.overview said are on; null until one said (then none is taken as on). */
@@ -57,11 +64,14 @@ export const INSTALL_AT_COMPUTER = 'This installs on the computer; Windows may a
  * read-only view (a Visitor) the read-only sentence, since turning a group on would not change that.
  */
 export function cloudLine(group: CloudGroup): string {
-  return readOnly.value ? READ_ONLY_TITLE : onlyOnComputerText(group);
+  return readOnly.value && !READ_GROUPS.includes(group) ? READ_ONLY_TITLE : onlyOnComputerText(group);
 }
 
-/** The "only on the computer" line for this view and group, or null when it may (or when the view only reads: v-change says so). */
+/**
+ * The "only on the computer" line for this view and group, or null when it may (or when the view only reads: v-change
+ * says so; but a read group's line shows to a Visitor too, since turning it on lets a Visitor read it).
+ */
 export function cloudBlocked(api: { remote?: boolean }, group: CloudGroup): string | null {
-  if (cloudAllowed(api, group) || readOnly.value) return null;
+  if (cloudAllowed(api, group) || (readOnly.value && !READ_GROUPS.includes(group))) return null;
   return onlyOnComputerText(group);
 }

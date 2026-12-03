@@ -37,7 +37,10 @@ onMounted(async () => {
           <dt>Platform</dt><dd>{{ info.platform }} · {{ info.os }} · .NET {{ info.dotnet }}</dd>
           <dt>Sandbox SDK</dt><dd data-test="sandbox-sdk">{{ info.sandbox.sdkVersion }} (native {{ info.sandbox.nativeVersion }})</dd>
           <dt>Request contract</dt>
-          <dd data-test="sandbox-contract">{{ info.sandbox.requestContract }} · telemetry {{ info.sandbox.telemetryEnabled ? 'ON' : 'off' }}</dd>
+          <dd data-test="sandbox-contract">{{ info.sandbox.requestContract }} · optional telemetry {{ info.sandbox.telemetryEnabled ? 'ON' : 'off' }}</dd>
+          <template v-if="info.sandbox.sends">
+            <dt>Sent by the sandbox</dt><dd data-test="sandbox-sends">{{ info.sandbox.sends }}</dd>
+          </template>
           <dt>Schema</dt><dd>{{ info.schema.join(', ') || 'none' }}</dd>
         </dl>
       </section>

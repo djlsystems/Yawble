@@ -459,10 +459,11 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             if (!folder.Ok) throw new RpcException("repo_refused", folder.Reason!);
             if (folder.Empty && bus.Repos is null) throw new RpcException("unavailable", "making a repository in an empty folder needs the app's data folder");
         }
+        var made = new List<string>();   // the clone this call made from repoUrl
         if (repoUrl is not null)
         {
             var repos = bus.Repos ?? throw new RpcException("unavailable", "cloning needs the app's data folder");
-            try { repoPath = await repos.CloneForTeamAsync(team, repoUrl, ct); }
+            try { made.Add(repoPath = await repos.CloneForTeamAsync(team, repoUrl, ct)); }
             catch (ArgumentException e) { throw new RpcException("clone_failed", e.Message); }
         }
         var inited = new List<string>(); // the .git this call made in an empty folder
@@ -470,13 +471,14 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         try
         {
             if (folder is not null) await Teams.NewTeamRepos.InitIfEmptyAsync(team, repoPath!, folder, bus.Repos!, inited, ct);
+            // A team not made whole is deleted again by CreatePlannedTeamAsync itself.
             teamId = await bus.CreatePlannedTeamAsync(team, plan, repoPath, ct);
         }
-        catch (Exception) when (inited.Count > 0)
+        catch (Exception) when (inited.Count > 0 || made.Count > 0)
         {
-            // No team: the folder is left as the person picked it (empty), to pick again.
+            // No team: a clone goes, and a picked folder is left as the person picked it (empty), to pick again.
             var left = new List<string>();
-            foreach (var git in inited) Teams.TeamRepos.RemoveMade(git, left);
+            foreach (var path in made.Concat(inited)) Teams.TeamRepos.RemoveMade(path, left);
             throw;
         }
         return await DispatchItemAsync(id, teamId, again: true, ct);
@@ -549,7 +551,9 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 var sb = new StringBuilder();
                 sb.AppendLine($"card {card.Id}: {card.Title}");
                 sb.AppendLine($"lane {card.Lane}, {card.Status}, {(card.Member ?? "unassigned")}{(card.Item is null ? "" : $", backlog {card.Item}")}");
+                if (RetriedIn(card.Id) is { } retried) sb.AppendLine($"{retried} (a host the person allowed after it was blocked)");
                 sb.AppendLine();
+                if (store.Hosts(card.Id) is { Count: > 0 } named) sb.AppendLine($"hosts: {string.Join(", ", named)}");
                 sb.AppendLine(string.IsNullOrWhiteSpace(card.Body) ? "(no description: the instruction you were given is the card)" : card.Body.Trim());
                 var trail = store.Trail(card.Id);
                 if (trail.Count > 0)
@@ -568,7 +572,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                     var cards = store.Cards(team).Where(c => c.Lane == laneId).ToList();
                     sb.AppendLine($"{label} ({cards.Count})");
                     foreach (var c in cards)
-                        sb.AppendLine($"  card {c.Id}: {c.Title} [{c.Status}] {(c.Member ?? "unassigned")}{(c.Item is null ? "" : $" {c.Item}")}{(c.AwaitingManager ? " (awaiting you)" : "")}");
+                        sb.AppendLine($"  card {c.Id}: {c.Title} [{c.Status}] {(c.Member ?? "unassigned")}{(c.Item is null ? "" : $" {c.Item}")}{(c.AwaitingManager ? " (awaiting you)" : "")}" +
+                                      (RetriedIn(c.Id) is { } retried ? $" ({retried})" : ""));
                 }
                 return sb.ToString().TrimEnd();
             }
@@ -576,10 +581,17 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             {
                 if (run.Member.Role != MemberRole.Manager) throw new BusRefusal("not_allowed", "only the Manager plans cards");
                 var title = Required(a.OptText("title", trim: false), "a title");
+                var hosts = CardHostsArg(args); // checked before the card is made: a bad host plans nothing
                 var itemLabel = a.OptText("item", trim: false) is { } l && BoardStore.ItemId(l) is { } iid ? BoardStore.Label(iid) : null;
                 var card = store.AddCard(team, null, itemLabel, title, a.OptText("body", trim: false) ?? "", "queued", Lanes.Todo, run.Deliverable == 0 ? null : run.Deliverable);
                 store.AddTrail(card.Id, run.Member.Name, "planned", title);
-                return $"ok: planned card {card.Id} \"{card.Title}\" in To Do, unassigned. Give it to a member with tell (member, instruction, card: {card.Id}).";
+                if (hosts is { Count: > 0 })
+                {
+                    store.SetHosts(card.Id, hosts);
+                    store.AddTrail(card.Id, run.Member.Name, "hosts", $"Hosts: {string.Join(", ", hosts)}");
+                }
+                return $"ok: planned card {card.Id} \"{card.Title}\" in To Do, unassigned. Give it to a member with tell (member, instruction, card: {card.Id})." +
+                       (hosts is { Count: > 0 } ? $" Its hosts ({string.Join(", ", hosts)}) not already allowed are asked in one Needs you entry when you tell the member." : "");
             }
             case "move":
             {
@@ -613,9 +625,18 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 var card = TeamCard(args, team);
                 var title = a.OptText("title", trim: false);
                 var body = a.OptText("body", trim: false);
-                if (title is null && body is null) throw new BusRefusal("bad_params", "edit needs a new title, a new body, or both");
-                store.Save(card with { Title = title ?? card.Title, Body = body ?? card.Body });
-                store.AddTrail(card.Id, run.Member.Name, "edited", title is not null ? $"Retitled: {title}" : "Rescoped the card");
+                var hosts = CardHostsArg(args);
+                if (title is null && body is null && hosts is null) throw new BusRefusal("bad_params", "edit needs a new title, a new body, hosts, or more than one");
+                if (title is not null || body is not null)
+                {
+                    store.Save(card with { Title = title ?? card.Title, Body = body ?? card.Body });
+                    store.AddTrail(card.Id, run.Member.Name, "edited", title is not null ? $"Retitled: {title}" : "Rescoped the card");
+                }
+                if (hosts is not null)
+                {
+                    store.SetHosts(card.Id, hosts);
+                    store.AddTrail(card.Id, run.Member.Name, "hosts", hosts.Count == 0 ? "Hosts cleared" : $"Hosts: {string.Join(", ", hosts)}");
+                }
                 return $"ok: card {card.Id} edited.";
             }
             default:
@@ -666,6 +687,41 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         return TesterRule.UntestedTester(card, store.Trail(card.Id), testers);
     }
 
+    /// <summary>
+    /// board plan / edit's hosts (a list, or one text listing several): null when not given; [] clears. Each host is
+    /// read as request_host reads it (<see cref="Integrations.NetworkAskFilter.ParseHosts"/>); any host that may not be
+    /// asked about refuses the whole call with its reason, so nothing is written.
+    /// </summary>
+    private static IReadOnlyList<string>? CardHostsArg(JsonObject args)
+    {
+        if (args["hosts"] is not { } node) return null;
+        List<string?> given = node switch
+        {
+            JsonArray arr => [.. arr.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new BusRefusal("bad_params", "hosts is a list of host names, e.g. [\"api.nuget.org\"]"))],
+            JsonValue v when v.TryGetValue<string>(out var s) => [s],
+            _ => throw new BusRefusal("bad_params", "hosts is a list of host names, e.g. [\"api.nuget.org\"]"),
+        };
+        if (given.All(string.IsNullOrWhiteSpace)) return [];
+        Integrations.NetworkAskFilter.HostList list;
+        try { list = Integrations.NetworkAskFilter.ParseHosts(given); }
+        catch (ArgumentException e) { throw new BusRefusal("bad_params", e.Message); }
+        if (list.Refused.Count > 0)
+            throw new BusRefusal("bad_params", "hosts: " + string.Join("; ", list.Refused.Select(r => $"'{r.Given}': {r.Problem}")) + ". Nothing was written.");
+        return list.Hosts;
+    }
+
+    /// <summary>
+    /// The card's title and the hosts named on it (board plan/edit hosts), when the card is the team's; null otherwise or
+    /// with no hosts. The Manager's tell with the card asks them for the member (Gateway/McpBusServer.cs).
+    /// </summary>
+    public (string Title, IReadOnlyList<string> Hosts)? CardHosts(string team, long cardId)
+    {
+        var card = store.Card(cardId);
+        if (card is null || !string.Equals(card.Team, team, StringComparison.OrdinalIgnoreCase)) return null;
+        var hosts = store.Hosts(cardId);
+        return hosts.Count == 0 ? null : (card.Title, hosts);
+    }
+
     private CardRow TeamCard(JsonObject args, string team)
     {
         var id = new RpcArgs(args).OptLong("card", fromText: true) ?? throw new BusRefusal("bad_params", "which card? (card: its id)");
@@ -676,6 +732,18 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
 
     // ---------------------------------------------------------------- JSON and plumbing
 
+    /// <summary>"retried in deliverable 12" / "retried in deliverables 12 and 15" for a card with retries (0079); null for none.</summary>
+    private string? RetriedIn(long cardId)
+    {
+        var retries = store.Retries(cardId).Select(r => r.Deliverable.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        return retries.Count switch
+        {
+            0 => null,
+            1 => $"retried in deliverable {retries[0]}",
+            _ => $"retried in deliverables {string.Join(", ", retries.Take(retries.Count - 1))} and {retries[^1]}",
+        };
+    }
+
     private JsonObject CardJson(CardRow c, IReadOnlyList<TeamSummary> teams) => new()
     {
         ["id"] = c.Id, ["team"] = c.Team, ["teamId"] = teams.FirstOrDefault(t => string.Equals(t.Name, c.Team, StringComparison.OrdinalIgnoreCase))?.Id,
@@ -683,6 +751,10 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         ["placed"] = c.Placed, ["awaitingManager"] = c.AwaitingManager, ["deliverable"] = c.Deliverable,
         ["createdAt"] = c.CreatedAt, ["updatedAt"] = c.UpdatedAt, ["trailCount"] = store.TrailCount(c.Id), ["clearedAt"] = c.ClearedAt,
         ["endedAt"] = c.EndedAt, ["endedHow"] = c.EndedHow,
+        // The deliverables that retry this card's blocked work (0079): [{ deliverable, at }], oldest first; none: [].
+        ["retries"] = new JsonArray([.. store.Retries(c.Id).Select(r => (JsonNode)new JsonObject { ["deliverable"] = r.Deliverable, ["at"] = r.At })]),
+        // The hosts the Manager named on the card (0080), asked in one Needs you entry when a member is told it; none: [].
+        ["hosts"] = new JsonArray([.. store.Hosts(c.Id).Select(h => (JsonNode)h)]),
     };
 
     private JsonNode Items(IEnumerable<ItemRow> items) => new JsonArray(items.Select(i => (JsonNode)ItemJson(i)).ToArray());
