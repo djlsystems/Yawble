@@ -84,6 +84,23 @@ public static class Vhosts
         NeverConnect.Any(n => host.Equals(n, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + n, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Whether <paramref name="host"/> is on a run's own never-CONNECT list (<see cref="RunGatewaySpec.NeverConnect"/>): an
+    /// exact entry, or "*.domain" for any subdomain. Case and trailing dots do not matter ("API.GITHUB.COM." is api.github.com).
+    /// </summary>
+    public static bool OnRunFloor(string host, IReadOnlyList<string> neverConnect)
+    {
+        if (neverConnect.Count == 0) return false;
+        var h = host.Trim().TrimEnd('.').ToLowerInvariant();
+        if (h.Length == 0) return false;
+        foreach (var entry in neverConnect)
+        {
+            var e = entry.Trim().TrimEnd('.').ToLowerInvariant();
+            if (e.StartsWith("*.", StringComparison.Ordinal) ? h.EndsWith(e[1..], StringComparison.Ordinal) : h == e) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// allowHosts matching: an exact host name, or "*.example.com" for any subdomain (not the apex). IP literals
     /// match only if listed literally.
     /// </summary>

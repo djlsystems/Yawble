@@ -69,6 +69,7 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
             // The compiled request's proxy URL carries the token exactly where the gateway asks for it on CONNECT.
             ConnectNeedsToken = SandboxRequestCompiler.ProxyCarriesToken(TargetOsExtensions.Host),
             ReadWeb = readWebSetting,
+            NeverConnect = AgentPresets.NeverConnectHosts(run.Credential),
         };
         IBusEndpoint bus = run.Tools ?? (run.Bus is null ? new NoBusEndpoint() : new McpBusServer(run.Bus));
         var since = host.Log.Now;
