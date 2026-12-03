@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  assetState, buildPath, checkSums, childOutput, compareTags, maskSecrets, pickRelease, pinnedKeysFrom, releaseKeyFile, run, secretDir, secretValues, signatureValid, signSums, spawnCmd,
+  assetState, buildPath, checkSums, checksScratch, childOutput, compareTags, maskSecrets, pickRelease, pinnedKeysFrom, releaseKeyFile, run, secretDir, secretValues, signatureValid, signSums, spawnCmd,
   sumsSignatureProblem, sumsText,
 } from '../release-platform.mjs';
 
@@ -926,4 +926,13 @@ test('a timed run that hits its limit takes everything it started with it (POSIX
   const pid = Number(r.stdout.trim().split(/\s+/)[0]);
   assert.ok(pid > 0, r.stdout);
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }); // the background child is gone too
+});
+
+test('on macOS the smoke checks use a short folder in /tmp, so the core socket of the started app stays under 104 bytes', () => {
+  const mac = checksScratch('darwin', '/var/folders/t3/wp9_sqyn34n00z68f8bbn0040000gn/T/', 99999);
+  assert.equal(mac, '/tmp/yawble-rc-99999');
+  // The longest socket the started app makes there (TMPDIR/yawble-XXXXXX/core.sock), with room to spare.
+  assert.ok(Buffer.byteLength(`${mac}/tmp/yawble-XXXXXX/core.sock`) < 80);
+  assert.equal(checksScratch('linux', '/tmp', 12), path.join('/tmp', 'yawble-release-checks-12'));
+  assert.equal(checksScratch('win32', 'C:\\Temp', 12), path.join('C:\\Temp', 'yawble-release-checks-12'));
 });

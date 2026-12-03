@@ -518,7 +518,8 @@ People with full access (the workgroup's Owners and Members) can do most of what
 teams what to do, answer their questions and requests, merge their work, and change teams, the board, the backlog,
 documents, guardrails and settings. Visitors only look, whatever is allowed.
 
-Some things are off for Cloud Link until you turn them on. **Settings > Cloud Link** has one checkbox per group, and
+Some things are off for Cloud Link until you turn them on. **Work statistics** is the exception: it is on until you
+turn it off. **Settings > Cloud Link** has one checkbox per group, and
 **Allow everything** turns every group on or off at once. What you allow is allowed for everyone with full access in
 the computer's workgroup, not only you. While a group is off, the browser still shows its cards and buttons, disabled,
 with this line:
@@ -536,7 +537,7 @@ The app checks every call; a call that needs a group that is off is refused with
 | Backups and restore | **Back up now**, **Restore** and how many daily backups are kept. The list of backups can always be read. |
 | Logs clean-up | Pruning a log and setting how long each log is kept. Reading the logs needs nothing. |
 | Agent terminals and Debug runs | An agent's **Terminal** / **Test** session (starting, typing into, watching and stopping it), and a script's breakpoints and **Debug** run. Without it, a viewer sees that a Debug run is paused and where, no more. |
-| Work statistics | Reading the work statistics (`stats.workSeries`: deliverables, agent time and script time per period over the Deliverables page's filter). The only read group: while it is on, a Visitor reads them too, as a Visitor reads the Deliverables page; the other groups' reads stay a full viewer's. |
+| Work statistics | Reading the work statistics (`stats.workSeries`: deliverables, agent time and script time per period over the Deliverables page's filter). On until you turn it off. The only read group: while it is on, a Visitor reads them too, as a Visitor reads the Deliverables page; the other groups' reads stay a full viewer's. |
 
 Secret values typed in the browser are never written to the Cloud Link audit log or any other log. What viewers change
 is recorded in the Cloud Link audit log in the app's data folder.
