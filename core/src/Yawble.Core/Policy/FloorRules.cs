@@ -13,13 +13,16 @@ public static class FloorRules
     [
         "api.anthropic.com", "platform.claude.com", "claude.ai", "claude.com",
         "api.x.ai", "cli-chat-proxy.grok.com", "code.grok.com", "auth.x.ai", "accounts.x.ai", "grok.com",
+        "cursor.com", "cursor.sh", "cursorapi.com",
     ];
 
     /// <summary>
     /// The vendors' registrable domains. Any host equal to or under one of these is refused, so a sibling
-    /// sign-in or API host (console.anthropic.com, a regional api.x.ai) cannot slip past the exact list.
+    /// sign-in or API host (console.anthropic.com, a regional api.x.ai, api2.cursor.sh) cannot slip past the exact list.
+    /// Cursor's domains are here because Grok's sign-in can be a Cursor session.
     /// </summary>
-    public static IReadOnlyList<string> VendorDomains { get; } = ["anthropic.com", "claude.ai", "claude.com", "x.ai", "grok.com"];
+    public static IReadOnlyList<string> VendorDomains { get; } =
+        ["anthropic.com", "claude.ai", "claude.com", "x.ai", "grok.com", "cursor.com", "cursor.sh", "cursorapi.com"];
 
     /// <summary>
     /// The registrable domains of the Codex and Copilot presets' own vendor hosts (AgentPresets.PassthroughHosts): a
@@ -106,6 +109,10 @@ public static class FloorRules
     }
     public static bool IsVendorHost(string host) => VendorDomains.Any(d => IsUnder(host.Trim().ToLowerInvariant(), d));
 
-    private static bool IsUnder(string host, string domain) =>
-        host == domain || host.EndsWith("." + domain, StringComparison.Ordinal);
+    // A trailing dot (a fully qualified "cursor.com.") is dropped, so it names the same host as without it.
+    private static bool IsUnder(string host, string domain)
+    {
+        host = host.TrimEnd('.');
+        return host == domain || host.EndsWith("." + domain, StringComparison.Ordinal);
+    }
 }
