@@ -52,26 +52,31 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 <template>
   <Modal :title="`${row.verb} · ${row.who}`" wide @close="emit('close')">
     <div data-test="activity-line-dialog">
-      <p class="when dim">{{ ago(row.at, now) }} · {{ new Date(row.at).toLocaleString() }}</p>
+      <div class="bar" data-test="activity-line-bar">
+        <span class="when dim">{{ ago(row.at, now) }} · {{ new Date(row.at).toLocaleString() }}</span>
+        <span class="grow"></span>
+        <template v-if="position && count">
+          <button class="small-btn" data-test="activity-line-newer" :disabled="!hasNewer()" title="Newer line (←)" @click="emit('newer')">‹ Newer</button>
+          <span class="dim small" data-test="activity-line-position">{{ position }} of {{ count }}</span>
+          <button class="small-btn" data-test="activity-line-older" :disabled="!hasOlder()" title="Older line (→)" @click="emit('older')">Older ›</button>
+        </template>
+      </div>
       <div v-if="text" class="whole" data-test="activity-line-text"><CommitText :text="text" :team="row.team" /></div>
       <p v-else class="dim" data-test="activity-line-empty">No text with this line.</p>
       <p v-if="loading" class="dim small" data-test="activity-line-loading">Loading the whole message…</p>
       <p v-if="error" class="error small" data-test="activity-line-error">Could not load the whole message: {{ error }}</p>
-      <div v-if="position && count" class="row nav">
-        <button data-test="activity-line-newer" :disabled="!hasNewer()" title="Newer line (←)" @click="emit('newer')">‹ Newer</button>
-        <span class="dim small grow center" data-test="activity-line-position">{{ position }} of {{ count }}</span>
-        <button data-test="activity-line-older" :disabled="!hasOlder()" title="Older line (→)" @click="emit('older')">Older ›</button>
-      </div>
     </div>
   </Modal>
 </template>
 
 <style scoped>
-.when { margin: 0 0 8px; font-size: 12px; }
+/* The dialog's bar under its title: when the line is from on the left, stepping on the right. */
+.bar { display: flex; align-items: center; gap: 8px; margin: -4px 0 10px; padding: 0 0 8px; border-bottom: 1px solid var(--line-soft); }
+.grow { flex: 1; }
+.when { font-size: 12px; }
+.small-btn { font-size: 12px; padding: 2px 10px; }
 .whole { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; max-height: 60vh; overflow-y: auto; }
 .dim { color: var(--muted); }
 .small { font-size: 12px; }
 .error { color: var(--bad); }
-.nav { margin-top: 12px; align-items: center; gap: 8px; }
-.center { text-align: center; }
 </style>
