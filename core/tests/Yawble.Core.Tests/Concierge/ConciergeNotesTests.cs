@@ -142,8 +142,9 @@ public class ConciergeNotesTests : IDisposable
         Assert.Contains("only part of your notes: call notes_read before notes_write", clipped);
         Assert.False(ConciergePrompt.NotesWhole(notes, 4_000));
 
-        // Past three quarters of the limit: told to compact on the next write.
-        Assert.Contains("of your limit: on your next notes_write, compact them", ConciergePrompt.Build("(teams)", null, notes, [], DateTimeOffset.Now, notesLimit: 16_000));
+        // Past three quarters of what binds (the limit, or the prompt's room for them when that is less): told to compact on
+        // the next write.
+        Assert.Contains("on your next notes_write, compact them", ConciergePrompt.Build("(teams)", null, notes, [], DateTimeOffset.Now, notesLimit: 16_000));
     }
 
     [Fact]
