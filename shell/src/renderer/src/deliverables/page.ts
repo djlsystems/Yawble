@@ -1,7 +1,7 @@
 import { shallowRef } from 'vue';
 import {
   DELIVERABLES_LIST, type ItemTime, type DeliverableCounts, type DeliverableItem, type DeliverableRow,
-  type DeliverableRowStatus,
+  type DeliverableRowStatus, type DeliverablesListParams,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { displayName } from '../faces/faces';
@@ -235,7 +235,7 @@ export interface ItemsOf { items: Map<number, DeliverableItem>; backlog: boolean
  * The items of a team's deliverables (or every team's), by deliverable id, from one deliverables.list; null when the core has no
  * deliverables.list (an older core): the screens then show no item.
  */
-export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: { teamId?: number; q?: string; state?: string; limit?: number } = {}): Promise<ItemsOf | null> {
+export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: Pick<DeliverablesListParams, 'teamId' | 'q' | 'state' | 'limit'> = {}): Promise<ItemsOf | null> {
   try {
     const a = await api.call(DELIVERABLES_LIST, { ...o, limit: o.limit ?? 200 });
     const items = new Map<number, DeliverableItem>();

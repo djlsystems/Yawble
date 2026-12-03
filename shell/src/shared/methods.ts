@@ -31,6 +31,7 @@ import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellMa
 import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams, CodeReadAnswer } from './coreTypes';
 import type { CompanionLevel } from './coreTypes';
 import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsParams } from './coreTypes';
+import type { DeliverablesListParams } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
@@ -132,7 +133,7 @@ export const CORE_METHODS = {
   'credentials.status': m<None, CredentialStatus>(),
 
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
-  'deliverables.list': m<Loose, DeliverablesListAnswer>(),
+  'deliverables.list': m<DeliverablesListParams, DeliverablesListAnswer>(),
 
   'docs.delete': m<{ teamId: number; path: string }, any>(),
   'docs.list': m<{ teamId: number; path?: string }, DocList>(),

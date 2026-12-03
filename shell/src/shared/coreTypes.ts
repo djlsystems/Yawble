@@ -1544,3 +1544,10 @@ export interface CodeDownloadChunk { name: string; base64: string; size: number;
 export type ConciergeSendParams = { id?: string | null; text?: string; cli?: string | null; teamId?: number | null; images?: MessageImage[] };
 /** concierge.setDefaults params: saves what it carries; with none of the three keys it resets the default agent (null). */
 export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; notesLimit?: number; lessonsLimit?: number };
+
+// ---- deliverables ----
+
+/** deliverables.list's state filter (trimmed, any case): a chip or one status. */
+export type DeliverableListState = 'all' | 'open' | 'needs-you' | 'done' | 'closed' | DeliverableRowStatus;
+/** deliverables.list params, every key optional; goal is a goal's id or "none". */
+export type DeliverablesListParams = { teamId?: number; q?: string; state?: DeliverableListState; goal?: number | 'none'; limit?: number; retros?: boolean };
