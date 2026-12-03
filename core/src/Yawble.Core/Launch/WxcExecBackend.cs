@@ -9,9 +9,9 @@ namespace Yawble.Core.Launch;
 /// never reports timedOut, so the supervisor's own wall-clock timer ends the run on Windows. Interactive runs put
 /// wxc-exec on a ConPTY the core owns (<see cref="SpawnWithPty(string, PtySize, ComputeLimits?)"/>). Every run's wxc-exec is
 /// in a kill-on-close job the core owns, and the run's memory, process-count and CPU limits are on that job
-/// (<see cref="RunLimits"/>; docs/run-limits-windows.md).
+/// (<see cref="WithLimits"/>, <see cref="WindowsRunLimits"/>; docs/run-limits-windows.md).
 /// </summary>
-public sealed class WxcExecBackend(string executable, string requestDir) : ISandboxBackend, IComputeLimitedBackend
+public sealed class WxcExecBackend(string executable, string requestDir) : ISandboxBackend, IRunLimitedBackend
 {
     public string Name => "wxc-exec";
 
@@ -40,15 +40,21 @@ public sealed class WxcExecBackend(string executable, string requestDir) : ISand
     public ISandboxProcess SpawnWithPty(string requestJson, PtySize size) => SpawnWithPty(requestJson, size, null);
 
     /// <summary>
+    /// This backend with <paramref name="compute"/>'s limits on each run's job: both <see cref="ISandboxBackend.Spawn"/>
+    /// (headless) and <see cref="ISandboxBackend.SpawnWithPty"/> (ConPTY) of the returned backend set them.
+    /// </summary>
+    public ISandboxBackend WithLimits(ComputeLimits compute) => new Limited(this, compute);
+
+    /// <summary>
     /// A headless run: wxc-exec.exe --config &lt;file&gt; with piped stdout and stderr, in a kill-on-close job that
-    /// carries <paramref name="compute"/>'s limits (<see cref="RunLimits"/>).
+    /// carries <paramref name="compute"/>'s limits (<see cref="WindowsRunLimits"/>).
     /// </summary>
     public ISandboxProcess Spawn(string requestJson, ComputeLimits? compute)
     {
         if (!File.Exists(executable)) throw new SandboxStartException(4, $"wxc-exec.exe is missing at {executable}");
         if (!OperatingSystem.IsWindows()) throw new SandboxStartException(2, "the wxc-exec backend runs only on Windows");
         var file = WriteRequest(requestJson);
-        var limits = new JobLimits(compute);
+        var limits = new WindowsRunLimitsSetter(compute);
         try
         {
             var process = JobPipeProcess.Start(CommandLineFor(file), limits.Set);
@@ -72,7 +78,7 @@ public sealed class WxcExecBackend(string executable, string requestDir) : ISand
         if (!OperatingSystem.IsWindows()) throw new SandboxStartException(2, "the wxc-exec backend runs only on Windows");
         if (!File.Exists(executable)) throw new SandboxStartException(4, $"wxc-exec.exe is missing at {executable}");
         var file = WriteRequest(requestJson);
-        var limits = new JobLimits(compute);
+        var limits = new WindowsRunLimitsSetter(compute);
         try
         {
             var pty = ConPtyProcess.Start(CommandLineFor(file), size, configureJob: limits.Set);
@@ -98,13 +104,25 @@ public sealed class WxcExecBackend(string executable, string requestDir) : ISand
 
     private string CommandLineFor(string requestFile) => CommandLine.Join(TargetOs.Windows, [executable, .. WxcExec.Arguments(requestFile)]);
 
+    /// <summary>The backend the launcher spawns a run through (<see cref="WithLimits"/>): the same wxc-exec, with the limits.</summary>
+    private sealed class Limited(WxcExecBackend backend, ComputeLimits compute) : ISandboxBackend
+    {
+        public string Name => backend.Name;
+
+        public bool ExecutorReportsOnStderr => backend.ExecutorReportsOnStderr;
+
+        public ISandboxProcess Spawn(string requestJson) => backend.Spawn(requestJson, compute);
+
+        public ISandboxProcess SpawnWithPty(string requestJson, PtySize size) => backend.SpawnWithPty(requestJson, size, compute);
+    }
+
     /// <summary>Sets the compute block's limits on the run's job while wxc-exec is in it and still suspended.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private sealed class JobLimits(ComputeLimits? compute)
+    private sealed class WindowsRunLimitsSetter(ComputeLimits? compute)
     {
-        public RunLimits? Applied { get; private set; }
+        public WindowsRunLimits? Applied { get; private set; }
 
-        public void Set(Microsoft.Win32.SafeHandles.SafeFileHandle job) => Applied = RunLimits.Apply(new WindowsComputeLimits(job), compute);
+        public void Set(Microsoft.Win32.SafeHandles.SafeFileHandle job) => Applied = WindowsRunLimits.Apply(new WindowsComputeLimits(job), compute);
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]

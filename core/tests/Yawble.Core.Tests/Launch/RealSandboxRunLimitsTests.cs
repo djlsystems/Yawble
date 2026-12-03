@@ -10,7 +10,7 @@ using Xunit;
 namespace Yawble.Core.Tests.Launch;
 
 /// <summary>
-/// Against the real Windows sandbox, the run limits on the job that holds wxc-exec (RunLimits): a test program that
+/// Against the real Windows sandbox, the run limits on the job that holds wxc-exec (WindowsRunLimits): a test program that
 /// allocates past memoryMb is stopped with "stopped: memory limit (N MB)", one that starts children past maxProcesses
 /// with "stopped: process limit (N)", and busy loops under cpuPercent run throttled and are not stopped. The programs
 /// are this class's own PowerShell scripts, run in the ProcessContainer. Skipped where the proxy-mode sandbox cannot
@@ -41,8 +41,9 @@ public class RealSandboxRunLimitsTests(ITestOutputHelper output)
         Directory.CreateDirectory(cwd);
         var request = RealSandboxHost.WindowsRequest(RealSandboxHost.Script(TargetOs.Windows, "", script), cwd,
             ((IPEndPoint)proxy.LocalEndpoint).Port, timeoutMs: seconds * 1000);
-        var backend = Assert.IsAssignableFrom<IComputeLimitedBackend>(RealSandboxHost.Backend());
-        using var p = backend.Spawn(request.ToJsonString(), compute);
+        // The launcher's path: the backend's WithLimits, then a plain headless Spawn.
+        var backend = Assert.IsAssignableFrom<IRunLimitedBackend>(RealSandboxHost.Backend());
+        using var p = backend.WithLimits(compute).Spawn(request.ToJsonString());
         var read = Task.Run(async () =>
         {
             using var buffer = new MemoryStream();

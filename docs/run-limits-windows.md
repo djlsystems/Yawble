@@ -28,8 +28,11 @@ read the job's process list from outside every second. Every sample from t=0 to 
 
 The probe's stdout was `@self=29932 @child=18856`, and it exited with code 0.
 
-`SandboxLauncher` gives the compute block to the backend (`IComputeLimitedBackend`). `RunLimits` sets the limits
-through `IComputeLimits`, whose Windows implementation is `WindowsComputeLimits`.
+`SandboxLauncher` spawns each run through the backend's `IRunLimitedBackend.WithLimits(compute)`, the same hook the
+Linux and macOS limits use (docs/run-limits-linux-macos.md). `WxcExecBackend.WithLimits` returns a backend whose
+headless `Spawn` and ConPTY `SpawnWithPty` both put the limits on the run's job. `WindowsRunLimits` (core/src/Yawble.Core/Launch/WindowsRunLimits.cs) sets them
+through `IComputeLimits`, whose Windows implementation is `WindowsComputeLimits`, and `LimitedSandboxProcess` (same
+file) watches the job for a hit. `RunLimits` (RunLimits.cs) is the Linux and macOS side.
 
 ## What Windows enforces
 
@@ -63,11 +66,12 @@ are ignored.
 
 ## Checks
 
-- **Unit tests.** `Yawble.Core.Tests.Launch.RunLimitsTests` uses a fake `IComputeLimits`. The tests check:
+- **Unit tests.** `Yawble.Core.Tests.Launch.WindowsRunLimitsTests` uses a fake `IComputeLimits`. The tests check:
   - each limit is set from the compute block, and null means no limit;
   - each message maps to its hit and exact reason, and the tree is killed;
   - CPU is never a stop;
-  - the launcher hands the compiled compute block to the backend.
+  - `WxcExecBackend.WithLimits` reaches wxc-exec's own start for both the headless and the ConPTY spawn;
+  - the launcher hands the compiled compute block to the backend through `WithLimits`.
 - **Real-host tests.** `Yawble.Core.Tests.Launch.RealSandboxRunLimitsTests` runs real ProcessContainer requests. They
   are skipped where the sandbox cannot start a ProcessContainer. The tests check:
   - allocating past 400 MB is stopped with `stopped: memory limit (400 MB)`;
