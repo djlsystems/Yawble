@@ -40,6 +40,17 @@ const entry = (over: Partial<ReleaseChecklist> = {}): ReleaseChecklist => ({
 });
 
 describe('ReleaseChecklists', () => {
+  it('keeps script, blank, tab and very long unknown lines as text', async () => {
+    const texts = ['', '\t', 'FAIL', '<script>throw new Error("executed")</script>', 'x'.repeat(100000)];
+    const { api } = fakeApi({ 'teams.releaseChecklists': () => [entry({
+      lines: texts.map(text => ({ state: 'other', what: '', text, action: null })),
+    })] });
+    const w = mount(ReleaseChecklists, { props: { api } });
+    await flushPromises();
+    expect(w.findAll('[data-test=release-check-text]').map(l => l.element.textContent)).toEqual(texts);
+    expect(w.find('script').exists()).toBe(false);
+    w.unmount();
+  });
   it('ShowsEachLine_OkOrTheFailMessageAsWritten_AndGarbledLinesAsTheyAre', async () => {
     const { api, calls } = fakeApi({ 'teams.releaseChecklists': () => [entry()] });
     const w = mount(ReleaseChecklists, { props: { api } });
