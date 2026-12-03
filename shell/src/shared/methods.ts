@@ -33,6 +33,7 @@ import type { CompanionLevel } from './coreTypes';
 import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsParams } from './coreTypes';
 import type { DeliverablesListParams } from './coreTypes';
 import type { DocPathAnswer, DocUploadParams } from './coreTypes';
+import type { FolderAnswer, FolderAskChoice, FolderAskScope } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
@@ -145,8 +146,8 @@ export const CORE_METHODS = {
   'docs.upload': m<DocUploadParams, DocPathAnswer>(),
   'docs.write': m<{ teamId: number; path: string; text: string }, DocFile>(),
 
-  'folder.answer': m<Loose, any>(),
-  'folder.asks': m<Loose, FolderAsk[]>(),
+  'folder.answer': m<{ id: number; choice: FolderAskChoice; note?: string; scope?: FolderAskScope }, FolderAnswer>(),
+  'folder.asks': m<{ all?: boolean; teamId?: number }, FolderAsk[]>(),
 
   'git.askTeam': m<{ teamId: number; repo?: string }, { seq: number; deliverable: number }>(),
   'git.branchRealign': m<Loose, BranchRealignResult>(),
