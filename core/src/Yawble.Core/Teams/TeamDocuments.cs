@@ -230,11 +230,18 @@ public sealed class TeamDocuments(TeamRepos repos)
         }
     }
 
+    /// <summary>
+    /// A new name (Upload, MakeFolder, Rename's new name) exactly as given, never changed: a name with white space at either end
+    /// (space, tab, no-break space, ideographic space, ...) is refused on every OS, never trimmed onto its neighbour ("notes "
+    /// is not "notes"). An existing entry with such a name is still reached by its own path (<see cref="Resolve"/>).
+    /// </summary>
     private static string CleanName(string name)
     {
-        var n = (name ?? "").Trim();
+        var n = name ?? "";
         if (n.Length == 0 || n is "." or ".." || n.IndexOfAny(['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\0']) >= 0 || n.Length > 200)
             throw new DocumentsException("bad_name", $"'{name}' is not a usable name (no / \\ : * ? \" < > |)");
+        if (char.IsWhiteSpace(n[0]) || char.IsWhiteSpace(n[^1]))
+            throw new DocumentsException("bad_name", $"'{name}' is not a usable name (it cannot start or end with a space)");
         // A new name ending in a dot is refused on Windows, never made into the name without it (a neighbour, perhaps).
         if (OperatingSystem.IsWindows() && n.EndsWith('.'))
             throw new DocumentsException("bad_name", $"'{name}' is not a usable name (it cannot end in a dot)");

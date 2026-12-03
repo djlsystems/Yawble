@@ -333,8 +333,8 @@ public sealed class TeamDocumentsExactNamesVerifyTests : IDisposable
         Put(Path.Combine(_root, "notes."), "odd");
 
         Assert.Equal("exists", Code(() => _docs.Rename("Alpha", "notes.", "notes")));
-        // "notes " is trimmed to "notes" (the same entry): nothing moves.
-        Assert.Equal("notes", (string)_docs.Rename("Alpha", "notes", "notes ")["path"]!);
+        // "notes " is never trimmed to "notes": a new name ending in a space is refused, nothing moves.
+        Assert.Equal("bad_name", Code(() => _docs.Rename("Alpha", "notes", "notes ")));
         Assert.Equal("odd", Text(Path.Combine(_root, "notes.")));
         _docs.Rename("Alpha", "notes.", "renamed");
         Assert.Equal("odd", Text(Path.Combine(_root, "renamed")));
@@ -344,20 +344,19 @@ public sealed class TeamDocumentsExactNamesVerifyTests : IDisposable
     }
 
     /// <summary>
-    /// A new name with a trailing space is trimmed (as before the fix), not refused: "notes " uploaded with replace lands on
-    /// the neighbour "notes". Pinned as it is today (outside the exact-names fix): the upload replaces "notes".
+    /// A new name with a trailing space is never trimmed (card 1015): "notes " uploaded with replace is refused bad_name, so
+    /// neither the neighbour "notes" nor the existing "notes " is written.
     /// </summary>
     [Fact]
-    public void Pinned_UploadReplacing_notesSpace_IsTrimmedOnto_notes()
+    public void UploadReplacing_notesSpace_IsRefusedBadName_BothKeepTheirBytes()
     {
         Windows();
         Put(Path.Combine(_root, "notes"), "plain");
         Put(Path.Combine(_root, "notes "), "odd");
 
-        var answer = _docs.Upload("Alpha", null, "notes ", Convert.ToBase64String("up"u8.ToArray()), replace: true);
+        Assert.Equal("bad_name", Code(() => _docs.Upload("Alpha", null, "notes ", Convert.ToBase64String("up"u8.ToArray()), replace: true)));
 
-        Assert.Equal("notes", (string)answer["path"]!);
-        Assert.Equal("up", Text(Path.Combine(_root, "notes")));
+        Assert.Equal("plain", Text(Path.Combine(_root, "notes")));
         Assert.Equal("odd", Text(Path.Combine(_root, "notes ")));
     }
 
