@@ -242,6 +242,37 @@ public class UiRouteTests
         Assert.All(Routes(), r => Assert.False(ScriptsRpc.Handles(r.Method), r.Method));
     }
 
+    /// <summary>
+    /// The signed-call methods, outside the screens' route table: how the audit log sees each, and what the Cloud Link
+    /// makes of it. A browser's device.enroll and device.status reach every viewer; every link. device call stays the window's.
+    /// </summary>
+    private const string PinnedDeviceMethods = """
+        device.enroll: change, remote any viewer
+        device.status: read, remote any viewer
+        link.approveDevice: change, window only
+        link.denyDevice: change, window only
+        link.devices: read, window only
+        link.removeDevice: change, window only
+        link.setDeviceAccess: change, window only
+        link.setSigning: change, window only
+        """;
+
+    [Fact]
+    public void TheSignedCallMethods_AndHowTheAuditAndTheCloudLinkSeeEach_AreTheseExactly()
+    {
+        var expected = PinnedDeviceMethods.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        var actual = expected.Select(l => l[..l.IndexOf(':')]).Select(m =>
+        {
+            var full = RemoteAccess.Refusal(m, null, CloudAllows.None, RemoteAccess.Full);
+            var read = RemoteAccess.Refusal(m, null, CloudAllows.None, RemoteAccess.Read);
+            var remote = full is null && read is null && RemoteAccess.Kinds.TryGetValue(m, out var k) && k == RemoteAccess.Kind.Reads ? "remote any viewer"
+                : full == RemoteAccess.LinkLocalOnly && read is RemoteAccess.LinkLocalOnly or RemoteAccess.ReadOnlyRefusal ? "window only"
+                : $"other ({full} / {read})";
+            return $"{m}: {AuditKind(m)}, {remote}";
+        }).ToList();
+        Assert.Equal(expected, actual);
+    }
+
     /// <summary>The routes every area registers. No route is called here, so the areas are given nothing to work with.</summary>
     private static IReadOnlyCollection<Route> Routes() => new UiRpc(null!, null!, null!, null!, null!, null!, null!).Routes;
 

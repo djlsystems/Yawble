@@ -144,6 +144,124 @@ the Cloud Link's own state (`link.state`), `connections.changed` and `tools.inst
 The remote view learns its access from `core.getInfo`: over the Cloud Link the answer carries
 `"remoteAccess": "full"` or `"remoteAccess": "read"`. In the window on the computer the field is absent.
 
+## Signed calls
+
+The site relays each call with the viewer's `user` and `access`. Without signing, the app has only the site's word for
+both: whoever controls the site, its database or the relay could make calls as any viewer. With signing, a call the app
+accepts carries a signature from a device key that you approved **in the Yawble window on this computer**, and the
+access it runs with comes from the app's own record.
+
+### What it protects, and what it does not
+
+- It protects against a site (server, database or relay) that invents a call, changes a call's method or parameters,
+  sends a call meant for another computer to this one, replays a call, or raises a viewer's access. None of these
+  pass the checks below.
+- It does not protect against the site changing the remote view itself. The remote view's code is served by the site,
+  so a site that is compromised can serve changed code to a browser you have open, and that code can make the browser
+  sign calls with its enrolled key. Signing makes the site's server alone unable to act as you; it does not make a
+  browser page the site serves trustworthy.
+- Replays are caught while the app runs: the nonces it has seen are kept in memory for 120 seconds. A call replayed
+  within its 60-second window right after the app restarts is not detected.
+- The site's own reads for its org dashboard (below) are not signed: they run with read access, as before.
+
+### Device keys
+
+Each browser (each origin of the remote view) has one ECDSA P-256 key, made by WebCrypto as non-extractable and kept
+in the browser's IndexedDB. Its public key travels as SPKI DER in base64url without padding. Its **kid** is the
+lowercase hex SHA-256 of that DER (64 characters). Its **fingerprint**, shown in the window and in the remote view, is
+the first 8 bytes of that hash in uppercase hex, in four groups: `A1B2-C3D4-E5F6-0718`.
+
+### Enrolling a browser
+
+1. The remote view calls `device.enroll {deviceName, publicKey}`. The app answers `{kid, fingerprint, state}` and
+   records a **pending** request for the call's `user`. `deviceName` is trimmed and must be 1 to 60 characters with
+   no control characters, and `publicKey` a P-256 key; otherwise the call fails with `bad_params`. A key already
+   enrolled answers `enrolled`; one already pending keeps its first request. At most 3 requests wait per user and 10
+   in all (`too_many_requests`); a request waits 10 minutes, then it is dropped.
+2. The window shows the request: the person (as the site names them: check it), the device name, the fingerprint and
+   the access to give. **Approve** or **Deny** there. Only the window can approve: `link.` calls are refused from the
+   site, and the Concierge, a companion or an agent is refused too (`person_only`).
+3. The remote view asks `device.status {kid}` until it reads `enrolled`, then signs every call. The answer is
+   `pending`, `enrolled`, `denied` (kept for 10 minutes) or `unknown`, and only for the calling user's own requests
+   and keys: anyone else's is `unknown`.
+
+`device.enroll` and `device.status` are open to every viewer, with any access and unsigned, in every mode; the site's
+own session cannot call them.
+
+### Signing a call
+
+A signed call has `sig` and no outer `params`:
+
+```json
+{ "type": "call", "id": "...", "method": "teams.list",
+  "sig": { "v": 1, "kid": "<64 hex>", "nonce": "<16 random bytes, base64url>", "ts": 1796270044821,
+           "p": "<the params as JSON text>", "s": "<signature, base64url>" } }
+```
+
+`s` is the ECDSA P-256 / SHA-256 signature (IEEE P1363, 64 bytes) of the UTF-8 of these six lines joined with `\n`,
+with no newline at the end:
+
+```text
+yawble-call/1
+<the computer's instance id>
+<method>
+<lowercase hex SHA-256 of the UTF-8 of p>
+<nonce>
+<ts, Unix milliseconds>
+```
+
+The app rebuilds this text with its own instance id, the call's `method` and the hash of `p`, so a call sent to
+another computer, a changed method or changed parameters fail. The call runs with `p` as its parameters; any outer
+`params` the site adds are ignored.
+
+### The checks, in order
+
+1. `sig` has the right shape: `v` 1, `kid` 64 lowercase hex, `nonce` 22 base64url characters, `ts` an integer, `p` a
+   string holding a JSON object, `s` base64url of 64 bytes. Otherwise the reason is `malformed`.
+2. `kid` is a key enrolled on this computer (`unknown key`; a removed key is unknown).
+3. The key's person is the call's `user` (`another person's key`).
+4. `ts` is within 60 seconds of this computer's clock (`stale`: the device's clock may differ from the computer's).
+5. The signature verifies (`bad signature`).
+6. The key has not used this nonce in the last 120 seconds (`replay`). At most 10,000 nonces are kept per key; over
+   that, calls are refused as `replay` until older ones pass the 120 seconds.
+7. The call runs with the lower of the person's access recorded on this computer and the site's `access`: the site can
+   lower a viewer, never raise one. Then the usual checks apply with that access.
+
+A refused call answers
+`{"code": "remote_bad_signature", "message": "This call's signature was refused (<reason>)."}` and is written to
+`cloud-link-audit.log` with that message.
+
+### Signing modes
+
+Settings › Cloud Link offers three modes; the default is **warn**.
+
+| Mode | A call without `sig` | A call with `sig` |
+|---|---|---|
+| `off` | Runs as before. | `sig` is ignored: it runs as an unsigned call. |
+| `warn` | Runs as before. The Diagnostics log gets `Cloud Link: unsigned call <method> from <user>`, at most once per user and method in 10 minutes (the line says how many were not written). The parameters are never logged. | Checked as above. |
+| `required` | Refused: `{"code": "remote_unsigned", "message": "This device is not enrolled on this computer. Enrol it in the remote view, then approve it in the Yawble window on the computer."}` | Checked as above. |
+
+In every mode these run unsigned (and `warn` does not log them): `device.enroll` and `device.status`, and the site's
+own reads for its org dashboard, which come in the site's session `org-hub` with read access: `org.summary`,
+`org.summary.watch`, `org.summary.unwatch`, `logs.tail`, `logs.untail` and `stats.workSeries`.
+
+### What the app keeps
+
+`cloud-link-devices.json`, next to `cloud-link.json` in the app's data folder, holds the mode and, per person, their
+access and enrolled devices (kid, public key, name, when enrolled, when last used; the last use is written at most once
+a minute). Pending requests, denials and seen nonces live in memory only. Detaching the computer (here or on the site)
+deletes the file. With no file, the mode is `warn` and no one is enrolled.
+
+### The window's calls
+
+The window reads and changes all of this; every one of these is refused from the site:
+
+- `link.devices` answers `{signing, people: [{user, access, devices: [{kid, fingerprint, name, enrolledAt, lastUsedAt}]}],
+  pending: [{kid, fingerprint, name, user, cloudAccess, requestedAt}]}`.
+- `link.approveDevice {kid, access: "full" | "read"}`, `link.denyDevice {kid}`, `link.removeDevice {kid}`,
+  `link.setDeviceAccess {user, access}` and `link.setSigning {mode: "off" | "warn" | "required"}` each answer the same.
+- The push `link.devicesChanged` carries the same answer to the window on every change. It is never sent to the site.
+
 ## Embedded in the cloud page
 
 The cloud opens the remote view in a frame as `/i/<id>/ui/remote.html?embed=1&theme=light|dark&view=<token>`. With `embed=1`

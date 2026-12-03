@@ -127,6 +127,14 @@ public sealed class RpcDispatcher(
             // Settings > Cloud Link, the groups cloud viewers may be allowed ({ hostPrograms: true, ... }; the window only).
             "link.setAllows" => Task.FromResult<JsonNode?>(Then(() => Link().SetAllows(parameters))),
             "link.setShowCode" => Task.FromResult<JsonNode?>(Then(() => Link().SetShowCode(parameters?["show"]?.GetValue<bool>() ?? true))),
+            // Signed calls (Link/DeviceKeys.cs): the enrolled devices, the requests waiting, and the mode. The window's
+            // alone: link. is refused remotely, and the Concierge, a companion or an agent is refused here.
+            "link.devices" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.ToJson())),
+            "link.approveDevice" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.Approve(parameters))),
+            "link.denyDevice" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.Deny(parameters))),
+            "link.removeDevice" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.Remove(parameters))),
+            "link.setDeviceAccess" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.SetAccess(parameters))),
+            "link.setSigning" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.SetSigning(parameters))),
             "runs.stop" => StopRunAsync(parameters, ct),
             // Settings > Network: the built-in certificate-check (OCSP/CRL) hosts every run reaches over plain http, read-only
             // (Gateway/CertCheckHosts.cs). Before the network asks, which take every other network. method.
@@ -190,6 +198,14 @@ public sealed class RpcDispatcher(
         if (Provenance.Actor.Current is { } actor && actor.Via != Provenance.Actor.App)
             throw new RpcException("person_only", "connecting this computer to a cloud site is confirmed in the app's own window");
         return Link().ConfirmPairing();
+    }
+
+    /// <summary>A device-key call: the app's own window only (approving a device is the person's at the computer).</summary>
+    private static JsonNode? WindowOnly(Func<JsonNode?> call)
+    {
+        if (Provenance.Actor.Current is { } actor && actor.Via != Provenance.Actor.App)
+            throw new RpcException("person_only", "devices are approved, removed and set in the app's own window on this computer");
+        return call();
     }
 
     private async Task<JsonNode?> ForgetAsync(CancellationToken ct)
