@@ -1982,15 +1982,6 @@ export interface TeamRepoAdded { name: string; path: string; writable: boolean; 
 /** teams.setRepo / teams.setRepoPullRequests: the changed repository's entry as in teams.repos, or {} when the main repository is not made yet. */
 export type TeamRepoChanged = TeamRepoMain | TeamRepoExtra | Record<string, never>;
 
-/**
- * teams.releaseSetupPreview: the plan release_computer_setup would show for the team on this computer (nothing changes).
- * nothingToChange: every step is already in place. Refused on an OS that is not a release computer's.
- */
-export interface TeamReleaseSetupPreview {
-  platform: 'mac' | 'linux'; team: string; plan: string; nothingToChange: boolean;
-  steps: { title: string; inPlace: boolean }[];
-}
-
 // ---- scripts ----
 
 /** A run's status. */

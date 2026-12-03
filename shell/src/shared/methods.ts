@@ -53,7 +53,7 @@ import type {
   TaskAsk, TaskDefInput, TaskRunNowAnswer,
   TriggerPreviewParams, TriggerSaveParams,
   AgentCard, GitProvider, HireRow, RepoPullRequests, TeamApproval, TeamCreateParams, TeamCreateResult, TeamDeleteResult,
-  TeamEnvEntry, TeamGitHubRepos, TeamHireListTeam, TeamNewRepo, TeamPushState, TeamReleaseSetupPreview, TeamRepoAdded,
+  TeamEnvEntry, TeamGitHubRepos, TeamHireListTeam, TeamNewRepo, TeamPushState, TeamRepoAdded,
   TeamRepoChanged, TeamRepoCheck, TeamRepoList, TeamResetParams, TeamResetResult, TeamSetDefaultsParams,
   ScriptAppSettings, ScriptBreakpoint, ScriptCodeChat, ScriptCodeMessage, ScriptDebugEvaluation, ScriptDebugMove,
   ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExport, ScriptFileContent,
@@ -452,9 +452,6 @@ export const CORE_METHODS = {
   'teams.setRepoPullRequests': m<{ teamId: number; name?: string | null; pullRequests: RepoPullRequests }, TeamRepoChanged>(),
   'teams.makeMainPreview': m<{ teamId: number; name: string }, import('./coreTypes').MakeMainPreview>(),
   'teams.makeMain': m<{ teamId: number; name: string }, import('./coreTypes').MakeMainResult>(),
-  'teams.syncToBase': m<Loose, TeamSyncState>(),
-  'teams.unarchive': m<{ teamId: number }, any>(),
-  'teams.releaseSetupPreview': m<{ teamId: number; repo?: string }, TeamReleaseSetupPreview>(),
   // Without on: whether it is on, and how far behind its base the team branch is.
   'teams.syncToBase': m<{ teamId: number; on?: boolean }, TeamSyncState>(),
   'teams.unarchive': m<{ teamId: number }, { ok: true }>(),
