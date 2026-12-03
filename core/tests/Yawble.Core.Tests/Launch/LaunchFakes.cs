@@ -32,6 +32,10 @@ internal sealed class FakeGatewayFactory : IRunGatewayFactory
 {
     public bool RejectCredential { get; set; }
     public TimeSpan? ProgressEvery { get; set; }
+
+    /// <summary>Put the real MCP bus server behind each bus run's gateway, as the real factory does (<see cref="FakeGateway.Bus"/>).</summary>
+    public bool ServeBus { get; set; }
+
     public List<FakeGateway> Started { get; } = [];
 
     public Task<IRunGateway> StartAsync(RunIdentity run, RunActivity activity, CancellationToken ct)
@@ -52,6 +56,7 @@ internal sealed class FakeGatewayFactory : IRunGatewayFactory
             _owner = owner;
             // A port number only: nothing in the launcher tests connects to the fake gateway, so none is bound.
             Port = Yawble.Core.Tests.Gateway.InMemoryNetwork.AllocatePort();
+            if (owner.ServeBus && run.Bus is { } bus) Bus = new TouchingBusEndpoint(new Yawble.Core.Gateway.McpBusServer(bus), activity);
             if (owner.ProgressEvery is { } every)
             {
                 _ = Task.Run(async () =>
@@ -66,6 +71,10 @@ internal sealed class FakeGatewayFactory : IRunGatewayFactory
         }
 
         public RunIdentity Run { get; }
+
+        /// <summary>The run's bus.yawble.internal/mcp with <see cref="ServeBus"/>: what the agent's MCP client would post to. Null otherwise.</summary>
+        public Yawble.Core.Gateway.IBusEndpoint? Bus { get; }
+
         public string RunToken { get; } = new Yawble.Core.Gateway.RunTokenRegistry().Issue(0, TimeSpan.FromHours(1)).Value;
         public GatewayPlan? Plan { get; private set; }
         public bool Disposed { get; private set; }
