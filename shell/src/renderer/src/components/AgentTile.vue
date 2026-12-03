@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { linkParts } from '../links';
-import { installable, signInModeLabel } from '../agentClis';
+import { cliVariantLabel, installable, signInModeLabel } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import type { AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/coreTypes';
@@ -43,6 +43,7 @@ const terminalOk = computed(() => props.mayTerminal);
 const installOk = computed(() => props.mayInstall);
 const changeOk = computed(() => props.mayChange);
 const signInMode = computed(() => signInModeLabel(props.signInMode, props.cliId));
+const variant = computed(() => cliVariantLabel(props.detected?.variant));
 </script>
 
 <template>
@@ -83,6 +84,7 @@ const signInMode = computed(() => signInModeLabel(props.signInMode, props.cliId)
         <span class="mono" data-test="cli-path" :title="detected.launcherPath ?? ''">{{ detected.executablePath }}</span>
         · version <strong data-test="cli-version">{{ detected.version ?? 'unknown' }}</strong>
         · installed with <span data-test="cli-kind">{{ kinds[detected.installKind] ?? detected.installKind }}</span>
+        <template v-if="variant"> · installed: <span data-test="cli-variant" :data-variant="detected.variant">{{ variant }}</span></template>
         <template v-if="detected.launcherPath && detected.launcherPath !== detected.executablePath"> · started as <span class="mono">{{ detected.launcherPath }}</span></template>
       </div>
       <!-- The core's sign-in check, in its own words: signed in (and how agents use it), or how to sign in. -->

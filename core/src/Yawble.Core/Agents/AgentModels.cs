@@ -177,6 +177,7 @@ public sealed class ModelCatalog(
         AgentCli.Claude => AgentModels.ClaudeModels,
         AgentCli.Codex => CodexModels,
         AgentCli.Grok => GrokModels,
+        AgentCli.GrokUnified => GrokUnifiedModels,
         AgentCli.Copilot => CopilotModels,
         AgentCli.Antigravity => AntigravityModels,
         _ => [],
@@ -184,6 +185,7 @@ public sealed class ModelCatalog(
 
     public static IReadOnlyList<string> CodexModels { get; } = ["gpt-6.1-sol", "gpt-6.1-terra"];
     public static IReadOnlyList<string> GrokModels { get; } = ["grok-4.7", "grok-4.7-build-fast"];
+    public static IReadOnlyList<string> GrokUnifiedModels => Sandboxing.AgentPresets.GrokUnifiedModels;
     public static IReadOnlyList<string> CopilotModels { get; } = ["mai-code-2-flash"];
     public static IReadOnlyList<string> AntigravityModels { get; } = ["gemini-4-carbon-medium", "gemini-4-neon-medium", "gemini-3.8-flash-medium", "gemini-3.1-pro-high"];
 }
@@ -219,6 +221,7 @@ public static class UpdateCommands
     {
         AgentCli.Claude => [executable, "update"],
         AgentCli.Grok => [executable, "update"],
+        AgentCli.GrokUnified => [executable, "update"],
         AgentCli.Codex => ["npm", "install", "-g", "@openai/codex@latest"],
         AgentCli.Copilot => [executable, "update"],
         AgentCli.Antigravity => [executable, "update"],

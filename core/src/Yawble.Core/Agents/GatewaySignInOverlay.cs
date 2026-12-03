@@ -23,7 +23,7 @@ public sealed class GatewaySignInOverlay(ICliDetector inner, GrokSignInWatch? gr
 
     private DetectedCli Apply(DetectedCli cli)
     {
-        if (grok is null || !string.Equals(cli.CliId, AgentClis.Grok, StringComparison.OrdinalIgnoreCase)) return cli;
+        if (grok is null || !(string.Equals(cli.CliId, AgentClis.Grok, StringComparison.OrdinalIgnoreCase) || string.Equals(cli.CliId, AgentClis.GrokUnified, StringComparison.OrdinalIgnoreCase))) return cli;
         if (cli.SignIn is not { Status: SignInStatus.SignedIn } signIn || signIn.Files.FirstOrDefault() is not { } file) return cli;
         var refusal = grok.Current(GrokHome.Parse(_read(file.Path)));
         return refusal is null ? cli : cli with { SignIn = SignInCatalog.GrokRefused(signIn, refusal) };

@@ -35,7 +35,7 @@ public static class PostRunChecks
             var file = Path.Combine(AgentPresets.ClaudeConfigDir(layout), ".credentials.json");
             if (Present(layout, file)) events.Add(Remove(layout, ClaudeCredentialsFile, file));
         }
-        else if (AgentPresets.CliOf(mode) == AgentCli.Grok)
+        else if (AgentPresets.CliOf(mode).IsGrok())
         {
             var file = Path.Combine(AgentPresets.GrokHome(layout), "auth.json");
             if (Present(layout, file) && !(Text(layout, file) is { } json && IsPlaceholderOnly(json, runToken))) events.Add(Remove(layout, GrokAuthFile, file));
@@ -59,7 +59,7 @@ public static class PostRunChecks
     /// </summary>
     public static IReadOnlyList<GuardrailEvent> PreRun(RunLayout layout, CredentialMode mode)
     {
-        if (AgentPresets.CliOf(mode) == AgentCli.Grok)
+        if (AgentPresets.CliOf(mode).IsGrok())
         {
             var file = Path.Combine(AgentPresets.GrokHome(layout), "auth.json");
             if (Text(layout, file) is { } json && IsPlaceholderShape(json, runToken: null))

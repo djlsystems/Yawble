@@ -39,7 +39,7 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
     private readonly AgentDefaultsStore _defaults = defaults ?? new AgentDefaultsStore(connectionString, clock);
 
     /// <summary>The built-in agents' names (the CLI's name, lower case).</summary>
-    public static string BuiltInName(AgentCli cli) => cli.ToString().ToLowerInvariant();
+    public static string BuiltInName(AgentCli cli) => cli.Id();
 
     public static AgentCli? BuiltIn(string name) =>
         Enum.GetValues<AgentCli>().Cast<AgentCli?>().FirstOrDefault(c => string.Equals(BuiltInName(c!.Value), name, StringComparison.OrdinalIgnoreCase));

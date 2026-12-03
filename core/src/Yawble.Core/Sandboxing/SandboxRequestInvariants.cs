@@ -529,7 +529,7 @@ public static class SandboxRequestInvariants
             {
                 // checked above
             }
-            else if (mode is CredentialMode.GrokLogin or CredentialMode.GrokGatewaySignIn)
+            else if (AgentPresets.IsGrokAuthProvider(mode))
             {
                 if (!Has("GROK_AUTH_PROVIDER_COMMAND")) problems.Add("Grok login mode needs GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth");
                 if (Has("XAI_API_KEY")) problems.Add("Grok login mode never sets XAI_API_KEY");
@@ -538,6 +538,12 @@ public static class SandboxRequestInvariants
             {
                 if (!Has("XAI_API_KEY")) problems.Add("Grok API-key mode needs XAI_API_KEY=<run token>");
                 if (Has("GROK_AUTH_PROVIDER_COMMAND")) problems.Add("Grok API-key mode never sets GROK_AUTH_PROVIDER_COMMAND");
+            }
+            if (mode == CredentialMode.GrokUnifiedGatewaySignIn)
+            {
+                // Grok 2.x: no cloud agents, no Cursor relay login or sign-in chooser, no experiments.
+                foreach (var (k, v) in new[] { ("GROK_CLOUD_AGENTS", "0"), ("GROK_CURSOR_RELAY_LOGIN", "0"), ("GROK_SIGN_IN_CHOOSER", "0"), ("GROK_DISABLE_EXPERIMENTS", "1") })
+                    if (env.GetValueOrDefault(k) != v) problems.Add($"Grok 2.x needs {k}={v}");
             }
             if (env.GetValueOrDefault("GROK_DISABLE_AUTOUPDATER") != "1") problems.Add("GROK_DISABLE_AUTOUPDATER must be 1");
             if (env.GetValueOrDefault("GROK_AUTO_UPDATE") != "0") problems.Add("GROK_AUTO_UPDATE must be 0");

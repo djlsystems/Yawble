@@ -5,17 +5,19 @@ public static class AgentClis
 {
     public const string Claude = "claude";
     public const string Grok = "grok";
+    public const string GrokUnified = "grok-unified";
     public const string Codex = "codex";
     public const string Copilot = "copilot";
     public const string Antigravity = "antigravity";
 
     /// <summary>Every preset, in the order the UI lists them.</summary>
-    public static IReadOnlyList<string> Ids { get; } = [Claude, Grok, Codex, Copilot, Antigravity];
+    public static IReadOnlyList<string> Ids { get; } = [Claude, Grok, GrokUnified, Codex, Copilot, Antigravity];
 
     public static string Id(this AgentCli cli) => cli switch
     {
         AgentCli.Claude => Claude,
         AgentCli.Grok => Grok,
+        AgentCli.GrokUnified => GrokUnified,
         AgentCli.Codex => Codex,
         AgentCli.Copilot => Copilot,
         AgentCli.Antigravity => Antigravity,
@@ -27,6 +29,7 @@ public static class AgentClis
     {
         Claude => AgentCli.Claude,
         Grok => AgentCli.Grok,
+        GrokUnified => AgentCli.GrokUnified,
         Codex => AgentCli.Codex,
         Copilot => AgentCli.Copilot,
         Antigravity => AgentCli.Antigravity,
@@ -38,9 +41,13 @@ public static class AgentClis
     {
         AgentCli.Claude => "Claude Code",
         AgentCli.Grok => "Grok",
+        AgentCli.GrokUnified => "Grok (unified)",
         AgentCli.Codex => "Codex",
         AgentCli.Copilot => "GitHub Copilot",
         AgentCli.Antigravity => "Antigravity",
         _ => cli.ToString(),
     };
+
+    /// <summary>Either Grok agent: both run xAI's grok with the same output, sign-in file and gateway host.</summary>
+    public static bool IsGrok(this AgentCli cli) => cli is AgentCli.Grok or AgentCli.GrokUnified;
 }

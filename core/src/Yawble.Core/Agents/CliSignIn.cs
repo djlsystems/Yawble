@@ -135,6 +135,30 @@ public static class SignInCatalog
         return new CliSignIn(SignInStatus.NotSignedIn, $"{GrokNotSignedIn}. {Capital(why)}; then reopen this dialog.", [entry], env);
     }
 
+    /// <summary>The Grok (unified) tile's sign-in words: where the person signs in, and which session the app uses.</summary>
+    public const string GrokUnifiedSignInHow =
+        "sign in with `grok login` in your own terminal and choose your xAI/Grok account. Yawble uses the xAI/Grok session in auth.json "
+        + "(a Cursor sign-in alone is not used)";
+
+    /// <summary>
+    /// Grok CLI 2.x: the same auth.json as <see cref="Grok(DetectionHost, DateTimeOffset)"/> and the same test (a usable
+    /// xAI/Grok session in it), with the unified CLI's words.
+    /// </summary>
+    public static CliSignIn GrokUnified(DetectionHost h) => GrokUnified(h, DateTimeOffset.UtcNow);
+
+    public static CliSignIn GrokUnified(DetectionHost h, DateTimeOffset now)
+    {
+        var legacy = Grok(h, now);
+        var file = legacy.Files[0].Path;
+        return legacy.Status == SignInStatus.SignedIn
+            ? legacy with
+            {
+                Detail = $"Signed in on this computer ({file}). Yawble uses the xAI/Grok session in it through the app's gateway, which adds it to each "
+                         + "model request: agents never see it, and the app has your own grok renew it.",
+            }
+            : legacy with { Detail = $"Not signed in: {GrokUnifiedSignInHow}. {legacy.Detail[(GrokNotSignedIn.Length + 2)..]}" };
+    }
+
     /// <summary>The gateway's last Grok request was refused (<see cref="Gateway.GrokSignInWatch"/>): the tile says so, with the same fix.</summary>
     public static CliSignIn GrokRefused(CliSignIn signIn, Gateway.GrokRefusal refusal) =>
         signIn with

@@ -183,7 +183,7 @@ public class AgentProfileTests
         Assert.Throws<AgentProfileException>(() => store.Duplicate(AgentCli.Claude, "mine"));
         Assert.Throws<AgentProfileException>(() => store.Duplicate(AgentCli.Claude, "Claude"));
         Assert.Throws<AgentProfileException>(() => store.Duplicate(AgentCli.Claude, "  "));
-        Assert.Equal(6, store.Choices().Count); // five built-ins and one custom agent
+        Assert.Equal(7, store.Choices().Count); // six built-ins and one custom agent
     }
 
     [Fact]
@@ -243,6 +243,6 @@ public class AgentProfileTests
         await rpc.DispatchAsync("agentProfiles.setDefaultModel", new() { ["baseCli"] = "claude", ["model"] = "opus" }, Ct);
         var history = (await rpc.DispatchAsync("agentProfiles.history", new() { ["agent"] = "claude" }, Ct))!.AsArray();
         Assert.Equal("opus", (string?)history[0]!["effectiveModel"]);
-        Assert.Equal(6, (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Count);
+        Assert.Equal(7, (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Count);
     }
 }

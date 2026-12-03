@@ -23,6 +23,18 @@ public sealed record DetectedCli(
     /// signed in, from presence only. Null for a CLI with no sign-in catalog entry.
     /// </summary>
     public CliSignIn? SignIn { get; init; }
+
+    /// <summary>
+    /// Which build of the CLI is installed when one command has two that the app runs as different agents (Grok:
+    /// <see cref="GrokDetector.Legacy"/> for 1.0.x, <see cref="GrokDetector.Unified"/> for 2.x); null otherwise.
+    /// </summary>
+    public string? Variant { get; init; }
+
+    /// <summary>
+    /// Why this agent cannot run the CLI installed here (the other Grok agent is the one for it), in plain words; null
+    /// when it can. A run of this agent stops with it before it starts; the Agents tile shows it.
+    /// </summary>
+    public string? WrongAgent { get; init; }
 }
 
 /// <summary>Finds every supported agent CLI on the host. Real time: no cache.</summary>
