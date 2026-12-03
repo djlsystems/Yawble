@@ -795,12 +795,17 @@ public https sites that are not on their allowlist, without a network request fo
   - Each bucket starts at local midnight in that zone (a week on Monday, a quarter on 1 January, April, July or
     October) and is given as a UTC instant, so computers asked with the same zone return the same starts and the cloud
     adds them up per start. A DST day is 23 or 25 hours. Periods with nothing in them are there, as zeros.
-  - Per bucket: **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or ended
-    in; in the bucket it ended in by how it ended (closed also counts expired), before that as open. **agentMs**: its
-    agents' runs (a run across a boundary is split, one still running counts up to now; a script's member and
-    interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split and up to now; a run a
-    tell started counts with the deliverable it ran in (when the filter keeps it), any other with its team (when the
-    filter's team, or all teams, includes it).
+  - Each bucket is `{ start, deliverables, agentMs, scriptMs, busyMs, agents, peakAgents }`. **start**: the UTC
+    instant above. **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or
+    ended in; in the bucket it ended in by how it ended (closed also counts expired), before that as open.
+    **agentMs**: its agents' runs added up (a run across a boundary is split, one still running counts up to now; a
+    script's member and interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split
+    and up to now; a run a tell started counts with the deliverable it ran in (when the filter keeps it), any other
+    with its team (when the filter's team, or all teams, includes it). The last three come from the same agent runs as
+    agentMs, each clipped to the local bucket: **busyMs** is the clock time at least one of them was going (their
+    union: two runs over the same hour count 1 hour), at most the bucket's real length (23 or 25 hours on a DST day)
+    and at most agentMs; **agents** the distinct members with a run in it; **peakAgents** the most runs going at one
+    moment (a run ending as another starts does not overlap it).
   - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
   - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (on until you turn it off). It is a read
     group: while it is on, a Visitor reads the statistics too, as a Visitor reads the Deliverables page; off, every
