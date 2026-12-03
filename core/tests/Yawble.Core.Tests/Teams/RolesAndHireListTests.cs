@@ -392,4 +392,41 @@ public class RolesAndHireListTests
         Assert.Contains("`role`", hiring);
         Assert.DoesNotContain("Most tasks need one developer and one tester", hiring);
     }
+
+    [Fact]
+    public void TheHiringAndManagerSkills_CountTestersForVerifyCards_AndRebalanceATesterQueue()
+    {
+        static string Flat(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ");
+        var hiring = Flat(SkillCatalog.BuiltIns.Single(s => s.Name == "hiring").Body);
+        foreach (var needle in new[]
+                 {
+                     "Count the verify cards too: each build card makes a verify card, plus a re-verify after every FAIL.",
+                     "Hire one tester for every 2-3 developers busy at once, and at least one tester whenever any verify card is planned.",
+                     "Never have more developers busy than the testers can verify",
+                     "The same rule holds for a reviewer, or any role on the hire list that checks and closes other members' cards.",
+                     "When the hire list sets a count or a ratio for a role, follow it instead",
+                     "\"count: 2\"", "\"1 per 3 Developer\"",
+                 })
+        {
+            Assert.Contains(needle, hiring);
+        }
+
+        var manager = Flat(SkillCatalog.BuiltIns.Single(s => s.Name == "manager").Body);
+        foreach (var needle in new[]
+                 {
+                     "Count testers for the verify cards: each build card makes one, plus a re-verify after a FAIL.",
+                     "One tester for every 2-3 developers busy at once, at least one whenever a verify card is planned",
+                     "On each wake and when planning, look at the queues: if a tester (or whichever role closes cards) has 2 or more cards queued while developers are idle",
+                     "a deliverable's waiting on a teammate passes about a third of its time",
+                     "hire another tester (within the hire list and the run slots)",
+                     "give an idle developer work that overlaps no one's files and needs no verify",
+                     "Never have a developer verify its own card.",
+                     "`status`, the Team page and your wake digest show a bottleneck line",
+                     "\"TesterWren has 4 cards queued; 5 developers idle: hire a tester?\"",
+                     "the deliverable's time split names who was waited on most",
+                 })
+        {
+            Assert.Contains(needle, manager);
+        }
+    }
 }
