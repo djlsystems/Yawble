@@ -1702,6 +1702,72 @@ export interface LogsPruneAnswer { deleted: number; source: string; cutoff: stri
 /** logs.setRetention: the days the source is now kept (0: forever). */
 export interface LogsRetentionAnswer { source: string; retentionDays: number }
 
+// ---- monitor ----
+
+/** What a member needs from a person, loudest first; null when nothing. */
+export type MonitorAttention = 'decision' | 'blocked' | 'failed' | 'stopped';
+
+/**
+ * One member as monitor.snapshot draws it: its card as the core writes it, plus attention. Unlike teams.agents it never
+ * has agentModel, net, wallTimeout, loosened, policyProblems, hasClone or kind.
+ */
+export interface MonitorMemberCard {
+  member: MemberRow; state: 'running' | 'idle' | WorkerWaitState; queuePosition: number | null; queueLength: number;
+  queuedInstructions: number; statusLine: string | null; runId: number | null; runStartedAt: string | null;
+  lastRunState: string | null; lastRunReason: string | null;
+  lease: 'holding' | 'waiting' | null; leaseWhat: string | null; leasePosition: number | null;
+  /** The member holds or waits for an interactive terminal session (not a headless run). */
+  interactive: boolean;
+  lastRunFailureClass: RunFailureClass | null;
+  /** The member's newest unanswered needs_decision (its message seq), null when none. */
+  decisionId: number | null;
+  waitState: WorkerWaitState | null; waitsFor: string | null;
+  /** The deliverables the active run's items belong to, oldest first; [] when not running. */
+  runDeliverables: number[];
+  attention: MonitorAttention | null;
+}
+
+/** monitor.snapshot: every team in app.overview's order, with its members' cards. */
+export interface MonitorSnapshotTeam { id: number; name: string; members: MonitorMemberCard[] }
+
+/** A feed row's kind; "stopped" is a failed run whose class is stopped. */
+export type MonitorFeedKind = 'instruction' | 'completed' | 'failed' | 'stopped' | 'handback' | 'progress' | 'blocked' | 'decision' | 'done';
+
+/**
+ * One bus message in plain words (monitor.messages). team/member: whom it is about (an instruction's addressee, a report's
+ * sender). from: "person", "host" or a member's name. text: at most 240 characters plus "…". deliverable: its correlation id.
+ * failureClass: only on completed (null) and failed/stopped rows; absent on every other kind.
+ */
+export interface MonitorFeedRow {
+  seq: number; kind: MonitorFeedKind; team: string; member: string | null; from: string; text: string | null;
+  deliverable: number; at: string; failureClass?: string | null;
+}
+
+/** monitor.messages: the rows after `after` (other message types are skipped) and the log's newest seq. */
+export interface MonitorFeedPage { end: number; messages: MonitorFeedRow[] }
+
+/**
+ * One step of a member's run (monitor.steps). kind: read, edit, create, run, search, web, bus, think, say, agent, plan,
+ * skill or tool. No exit code is sent.
+ */
+export interface MonitorStep { id: number; at: string; team: string; member: string; run: number; kind: string; tool: string; target: string | null }
+
+/** monitor.steps: steps after the cursor; end is the next cursor; pending: more is there to read now. */
+export interface MonitorStepsPage { end: number; pending: boolean; steps: MonitorStep[] }
+
+/** monitor.codeEvents: team (name), since/until ISO times on `at`, after an id cursor, limit (default 2000). */
+export type MonitorCodeEventsParams = { team?: string; since?: string; until?: string; after?: number; limit?: number };
+
+/** A file a code event touched: status A, M, D or R; oldPath only for a rename (absent otherwise). */
+export interface MonitorCodeFile { path: string; status: string; oldPath?: string }
+
+/** What reached a team repository (monitor.codeEvents), oldest first. into: only on merge-team and landed events; branches: only on push events. */
+export interface MonitorCodeEvent {
+  id: number; kind: 'commit' | 'merge-team' | 'landed' | 'push'; team: string; member: string | null; branch: string; sha: string;
+  message: string; files: MonitorCodeFile[]; at: string; recordedAt: string; deliverableId: number | null;
+  into?: string; branches?: string[];
+}
+
 // ---- scripts ----
 
 /** A run's status. */
