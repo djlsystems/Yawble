@@ -116,6 +116,7 @@ public static class BusLimits
         ["request_tool"] = [("tool", NameChars), ("reason", ShortTextChars)],
         ["request_folder"] = [("path", PathChars), ("access", NameChars), ("reason", ShortTextChars), ("member", NameChars)],
         ["script_run"] = [("name", NameChars), ("input", ScriptInputChars)],
+        ["team_lessons_topic_write"] = [("topic", NameChars), ("about", ShortTextChars)],
         ["script_propose"] = [("trigger", ShortTextChars)],
     };
 
@@ -123,7 +124,7 @@ public static class BusLimits
     private static readonly HashSet<string> WriteTools = new(StringComparer.Ordinal)
     {
         "tell", "progress", "handback", "blocked", "needs_decision", "deliverable_complete", "hire", "wake_me", "request_host", "request_tool",
-        "request_folder", "team_retros_write", "script_run", "script_propose",
+        "request_folder", "team_retros_write", "team_lessons_topic_write", "script_run", "script_propose",
     };
 
     /// <summary>

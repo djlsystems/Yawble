@@ -20,7 +20,7 @@ const at = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
 const row = (seq: number, kind: string, teamName: string, member: string | null, from: string, text: string | null, ago: number) =>
   ({ seq, kind, team: teamName, member, from, text, deliverable: 1, at: at(ago) });
 
-function fakeApi(opts: { messages?: unknown; steps?: unknown } = {}) {
+function fakeApi(opts: { messages?: unknown; steps?: unknown; whole?: string } = {}) {
   const calls: string[] = [];
   const api = {
     getInfo: async () => ({ hostChecks: [] }), getAvailableBackends: async () => [],
@@ -39,6 +39,7 @@ function fakeApi(opts: { messages?: unknown; steps?: unknown } = {}) {
           ],
         };
       }
+      if (method === 'monitor.message.get') return opts.whole ? { ...row(2, 'progress', 'payments', 'DeveloperMarlo', 'DeveloperMarlo', opts.whole, 200_000) } : null;
       if (method === 'monitor.steps') return opts.steps ?? {
         end: 2, pending: false, steps: [
           { id: 1, at: at(150_000), team: 'payments', member: 'DeveloperMarlo', run: 1, kind: 'edit', tool: 'Edit', target: 'src/parser.ts' },
@@ -108,6 +109,62 @@ describe("team board: each member's Activity tab", () => {
     const w = await board(fakeApi().api);
     const el = tile(w, 'DeveloperMarlo');
     expect(el.querySelector('.avatar, [data-test=member-avatar], canvas, svg')).toBeNull();
+    w.unmount();
+  });
+
+  it('a line opens in a dialog with the whole message (read from the core), and Close shuts it', async () => {
+    const whole = `parser half done. ${'More detail. '.repeat(40)}The end.`;
+    const { api, calls } = fakeApi({ whole });
+    const w = await board(api);
+    const progress = [...tile(w, 'DeveloperMarlo').querySelectorAll<HTMLElement>('[data-test=member-activity-row]')]
+      .find((r) => r.textContent!.includes('parser half done'))!;
+    progress.click();
+    await flushPromises();
+    const dialog = document.querySelector('[data-test=activity-line-dialog]')!;
+    expect(dialog).not.toBeNull();
+    expect(calls).toContain('monitor.message.get');
+    expect(dialog.querySelector('[data-test=activity-line-text]')!.textContent).toBe(whole);
+    (document.querySelector('[data-test=modal-close]') as HTMLElement).click();
+    await flushPromises();
+    expect(document.querySelector('[data-test=activity-line-dialog]')).toBeNull();
+    w.unmount();
+  });
+
+  it('a file line opens with its own text (no read), and Enter opens a line too', async () => {
+    const { api, calls } = fakeApi();
+    const w = await board(api);
+    const files = tile(w, 'DeveloperMarlo').querySelector<HTMLElement>('[data-test=member-activity-row]')!;
+    files.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flushPromises();
+    expect(document.querySelector('[data-test=activity-line-text]')!.textContent).toBe('parser.ts');
+    expect(calls).not.toContain('monitor.message.get');
+    w.unmount();
+  });
+
+  it('Newer and Older (and the arrow keys) step through the member\'s lines in the dialog', async () => {
+    const w = await board(fakeApi().api);
+    const first = tile(w, 'DeveloperMarlo').querySelector<HTMLElement>('[data-test=member-activity-row]')!;
+    first.click();
+    await flushPromises();
+    const q = (t: string) => document.querySelector<HTMLButtonElement>(`[data-test=${t}]`)!;
+    const shownText = () => q('activity-line-text').textContent;
+    expect(q('activity-line-position').textContent).toBe('1 of 3');
+    expect(shownText()).toBe('parser.ts');
+    expect(q('activity-line-newer').disabled).toBe(true);
+
+    q('activity-line-older').click();
+    await flushPromises();
+    expect(shownText()).toBe('parser half done');
+    expect(q('activity-line-position').textContent).toBe('2 of 3');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    await flushPromises();
+    expect(shownText()).toBe('Build the parser');
+    expect(q('activity-line-older').disabled).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    await flushPromises();
+    expect(shownText()).toBe('parser half done');
     w.unmount();
   });
 

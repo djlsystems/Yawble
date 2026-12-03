@@ -33,7 +33,7 @@ public static class ConciergeRetros
     public const string PromptHeading = "Lessons from your earlier work";
 
     /// <summary>The skills whose every write is kept as a version, and the scope each lives in.</summary>
-    public static bool IsVersioned(string name, long? teamId) => teamId is null ? name == Name : name == TeamRetros.Name;
+    public static bool IsVersioned(string name, long? teamId) => teamId is null ? name == Name : name == TeamRetros.Name || TeamLessonTopics.IsTopic(name);
 }
 
 public sealed partial class SkillCatalog

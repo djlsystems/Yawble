@@ -112,7 +112,8 @@ public sealed partial class SkillCatalog
         }
         var existing = Custom(v.TeamId).FirstOrDefault(s => s.Name == v.Name);
         var ofConcierge = v.TeamId is null;
-        return Save(v.Name, existing?.Description ?? (ofConcierge ? ConciergeRetros.Description : TeamRetros.Description),
+        return Save(v.Name, existing?.Description ?? (ofConcierge ? ConciergeRetros.Description
+                : TeamLessonTopics.IsTopic(v.Name) ? TeamLessonTopics.DefaultDescription(v.Name) : TeamRetros.Description),
             existing?.Roles ?? [ofConcierge ? ConciergeRole : "any"], v.Body, v.TeamId,
             new VersionStamp(TeamRetros.PersonWriter, null, v.Version));
     }

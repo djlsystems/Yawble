@@ -215,7 +215,7 @@ defineExpose({ el: () => root.value });
           <p class="muted" data-test="agent-output-empty">{{ emptyText }}</p>
         </div>
       </template>
-      <MemberActivity v-else-if="view === 'activity'" class="member-activity" :rows="rows" :loaded="loaded" :now="now" :limit="activityLimit" />
+      <MemberActivity v-else-if="view === 'activity'" class="member-activity" :rows="rows" :loaded="loaded" :now="now" :limit="activityLimit" :api="api" />
       <!-- Mounted only while shown: a hidden terminal does not poll. -->
       <div v-else class="member-terminal" :class="{ full: termFull }" data-test="member-terminal">
         <header v-if="termFull" class="term-head" data-test="terminal-pane-head">

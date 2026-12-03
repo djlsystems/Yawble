@@ -20,7 +20,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
 
     public static readonly IReadOnlyList<string> ToolNames =
         ["tell", "progress", "handback", "blocked", "needs_decision", "deliverable_complete", "status", "hiring", "hire", "board", "backlog", "skills_get", "skills_list", "wake_me", "deliverable_show", "deliverable_digest", "lease", "repo", "request_host", "request_tool",
-         "request_folder", "team_retros_write", "scripts_list", "script_run", "script_result", "script_propose"];
+         "request_folder", "team_retros_write", "team_lessons_topic_write", "scripts_list", "script_run", "script_result", "script_propose"];
 
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)
     {
@@ -122,6 +122,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                     .RequestFromAgentAsync(run.Member, a.Text("path", trim: false), a.Text("access", trim: false), a.Text("reason", trim: false), a.OptText("member", trim: false),
                         run.Correlation, run.Causation, ct),
                 "team_retros_write" => await run.TeamRetrosWriteAsync(a.Text("text", trim: false), ct),
+                "team_lessons_topic_write" => await run.TeamLessonsTopicWriteAsync(a.Text("topic", trim: false), a.OptText("about", trim: false), a.OptText("text", trim: false) ?? "", ct),
                 "scripts_list" => Scripts().List(run.Member),
                 "script_run" => await Scripts().RunAsync(run, a.Text("name", trim: false), ScriptInput(args["input"]), ct),
                 "script_result" => Scripts().Result(run.Member, OptionalLong(a, "run") ?? throw new RpcError(-32602, "script_result needs run")),
@@ -416,6 +417,15 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                                   $"At most {Skills.TeamRetros.MaxChars} characters. Refused when the text changed since you read it: read it again and merge. " +
                                   "Each write is kept as a version the person can see and restore. No secrets, tokens, personal data or command output.",
             ("text", "string", "The whole new text of team_retros (Markdown), at most " + Skills.TeamRetros.MaxChars + " characters.", true)),
+        Tool("team_lessons_topic_write", "The Manager: write one of your team's lesson topics, the skill lessons-<topic>. team_retros (in every prompt) keeps the lessons most runs act on; " +
+                                         "a lesson only some work needs (one tool, one area of the repository, releases) goes to a topic instead of being dropped. A topic is not in the prompt: " +
+                                         "every run sees it in its list of skills, by its about line, and loads it with skills_get when its work touches it. " +
+                                         "Give the WHOLE new text of the topic: load it first with skills_get lessons-<topic> when it exists, keep the person's edits, merge. Same line layout as team_retros. " +
+                                         $"At most {Skills.TeamLessonTopics.MaxChars} characters a topic and {Skills.TeamLessonTopics.MaxTopics} topics. An empty text removes the topic. " +
+                                         "Each write is kept as a version the person can see and restore. No secrets, tokens, personal data or command output.",
+            ("topic", "string", "The topic's short name: lower-case letters, digits and hyphens, e.g. git, e2e-tests, release.", true),
+            ("about", "string", $"One line on what the topic's lessons cover, shown in every run's list of skills (at most {Skills.TeamLessonTopics.AboutChars} characters). Required for a new topic.", false),
+            ("text", "string", "The whole new text of the topic (Markdown), or empty to remove it.", true)),
         Tool("scripts_list", "The scripts enabled on your team: programs the person saved for steps a team repeats (a build and check, a release step, a report). " +
                              "Each line says what the script does, the input it takes and how its last run went. Before you do known, repeated steps by hand, look here."),
         Tool("script_run", "Run one of the saved scripts enabled on your team, as your team, and get its outcome: its status, its result and the last lines of its output. One tool call instead of " +

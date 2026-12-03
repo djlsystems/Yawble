@@ -633,7 +633,8 @@ public sealed class CoreServices : IAsyncDisposable
             // The pickers' lists: the CLI's own listing, the person's CLI settings, the models runs used, the built-in list.
             new Yawble.Core.Agents.ModelCatalog(
                 new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
-                    new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput),
+                    new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
+                    seen: Launch.ModelsSeen),
                 _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database)), Clis,
             new Yawble.Core.Launch.RunRecordStore(_database), _memberDirectory, new Yawble.Core.Agents.WindowsUpdateTerminal(), AgentResolver, AgentChangeLog);
         // The read-only code browser of members' clones (watched while a member runs or a Code dialog is open on it).

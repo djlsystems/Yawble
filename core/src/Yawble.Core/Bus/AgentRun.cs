@@ -159,6 +159,13 @@ public sealed class RunContext
     /// <summary>team_retros_write: the Manager writes the whole new text of its own team's team_retros.</summary>
     public Task<string> TeamRetrosWriteAsync(string text, CancellationToken ct = default) => _engine.TeamRetrosWriteAsync(this, text, ct);
 
+    /// <summary>The version of each lesson topic (lessons-&lt;topic&gt;) this run last read or wrote: a write is refused once the topic changed since.</summary>
+    internal Dictionary<string, int> LessonTopicsSeen { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>team_lessons_topic_write: the Manager writes (or, with an empty text, removes) one of its team's lesson topics.</summary>
+    public Task<string> TeamLessonsTopicWriteAsync(string topic, string? about, string text, CancellationToken ct = default) =>
+        _engine.TeamLessonsTopicWriteAsync(this, topic, about, text, ct);
+
     /// <summary>The member's standing instructions (its job on the team), set by the person or by the Manager's hire.</summary>
     public string Instructions { get; internal set; } = "";
 
