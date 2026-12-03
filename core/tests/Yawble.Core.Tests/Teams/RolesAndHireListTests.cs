@@ -416,19 +416,46 @@ public class RolesAndHireListTests
     }
 
     [Theory]
-    [InlineData("count", "null")]
-    [InlineData("count", "true")]
-    [InlineData("ratioEvery", "null")]
-    [InlineData("ratioEvery", "1.5")]
-    [InlineData("ratioEvery", "\"2\"")]
-    public async Task Card1030_ExplicitInvalidNumbersAreBadParams(string field, string json)
+    [InlineData("{\"count\":null}")]
+    [InlineData("{\"ratioEvery\":null}")]
+    [InlineData("{\"ratioOf\":null}")]
+    [InlineData("{\"count\":null,\"ratioOf\":null,\"ratioEvery\":null}")]
+    public async Task Card1030_NullsAreUnsetAndInvalidTypesAreRefused(string fields)
+    {
+        string hiring = "";
+        await using var rig = await ManagerRunAsync(async (r, team) =>
+        {
+            var row = JsonNode.Parse(fields)!.AsObject();
+            row["role"] = "Tester";
+            row["agent"] = "claude";
+            await r.Call("teams.setHireList", new { team, rows = new[] { row } });
+            var saved = Assert.Single((await r.Call("teams.hireList", new { team }))!.AsArray())!.AsObject();
+            foreach (var key in new[] { "count", "ratioOf", "ratioEvery" }) Assert.False(saved.ContainsKey(key));
+
+            foreach (var field in new[] { "count", "ratioEvery" })
+            foreach (var json in new[] { "1.5", "\"2\"", "true", "{}", "[]" })
+            {
+                var invalid = new JsonObject { ["role"] = "Tester", ["agent"] = "claude", [field] = JsonNode.Parse(json) };
+                Assert.Equal("bad_params", (await r.Refused("teams.setHireList", new { team, rows = new[] { invalid } })).Code);
+            }
+            Assert.Equal("bad_hire_list", (await r.Refused("teams.setHireList", new
+            {
+                team, rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = (int?)null } },
+            })).Code);
+        }, async run => hiring = (await Tool(run, "hiring", new { })).Text);
+        Assert.False(Assert.Single(JsonNode.Parse(hiring)!["hireList"]!.AsArray())!.AsObject().ContainsKey("setting"));
+    }
+
+    [Theory]
+    [InlineData("5")]
+    [InlineData("true")]
+    public async Task Card1030_NonStringRatioRoleIsRefused(string json)
     {
         await using var rig = await Rig.StartAsync();
         var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
-        var row = JsonNode.Parse("{\"role\":\"Tester\",\"agent\":\"claude\"}")!.AsObject();
-        row[field] = JsonNode.Parse(json);
-        var error = await rig.Refused("teams.setHireList", new { team, rows = new[] { row } });
-        Assert.Equal("bad_params", error.Code);
+        await rig.Call("teams.setHireList", new { team, rows = new object[] { new { role = "Tester", agent = "claude" } } });
+        var invalid = new JsonObject { ["role"] = "Tester", ["agent"] = "claude", ["ratioOf"] = JsonNode.Parse(json) };
+        Assert.Contains((await rig.Refused("teams.setHireList", new { team, rows = new[] { invalid } })).Code, new[] { "bad_params", "bad_hire_list" });
     }
 
     [Theory]
