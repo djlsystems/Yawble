@@ -44,4 +44,26 @@ describe('a run\'s output, for a person to read', () => {
     expect(toolName('Read')).toBe('Read');
     expect(toolSummary('Read', { file_path: 'C:\\a.txt' })).toBe('C:\\a.txt');
   });
+  it('turns Antigravity stream-json into its answer (pieces joined per step), each finished tool and how it ended', () => {
+    const step = (s: object) => ({ event: 'step_update', step_update: s });
+    const out = parseTranscript(lines(
+      { event: 'init', init: { cwd: 'C:/repo', tools: ['read_file'] } },
+      step({ step_index: 0, state: 'DONE', step_type: 'user_input' }),
+      step({ step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { parameters: { Path: 'C:/repo/note.txt' } } }),
+      step({ step_index: 1, state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { parameters: { Path: 'C:/repo/note.txt' }, output: '1 lines, 20 bytes' } }),
+      step({ step_index: 2, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'The file ' }),
+      step({ step_index: 2, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'says **hello**.' }),
+      step({ step_index: 2, state: 'DONE', step_type: 'agent_response', text_delta: '\n' }),
+      step({ step_index: 3, state: 'DONE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { parameters: { ServerName: 'yawble-bus', ToolName: 'progress' } } }),
+      { event: 'result', result: { status: 'SUCCESS', response: 'The file says **hello**.', duration_seconds: 5.7, num_turns: 2 } },
+    ));
+    expect(out.map((e) => [e.kind, e.title, e.body])).toEqual([
+      ['start', 'Session started', 'in C:/repo'],
+      ['tool', 'read_file', 'C:/repo/note.txt'],
+      ['result', 'Result', '1 lines, 20 bytes'],
+      ['text', '', 'The file says **hello**.'],
+      ['tool', 'yawble-bus: progress', 'progress'],
+      ['end', 'Run finished', '6 s · 2 turns'],
+    ]);
+  });
 });

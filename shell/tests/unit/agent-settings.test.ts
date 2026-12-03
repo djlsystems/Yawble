@@ -156,6 +156,23 @@ describe('agents screen: Model', () => {
     expect(calls.filter((c) => c.method === 'agentProfiles.setDefaultModel').at(-1)!.params).toEqual({ baseCli: 'grok', model: 'grok-x' });
   });
 
+  it('Refresh list reads the models again past the cache, and shows a model the agent gained since', async () => {
+    let gained = false;
+    const { w, calls } = await open(core({
+      'agents.models': (p: any) => ({ models: gained && p.refresh ? ['opus', 'sonnet', 'claude-new'] : ['opus', 'sonnet'], source: 'builtin' }),
+    }));
+    await w.get('[data-test=agent-cli-claude] [data-test=tile-model]').trigger('click');
+    await settle();
+    const options = () => [...(w.get('[data-test=model-dialog-pick]').element as HTMLSelectElement).options].map((o) => o.value);
+    expect(options()).not.toContain('claude-new');
+    gained = true;
+    await w.get('[data-test=model-dialog-refresh]').trigger('click');
+    await settle();
+    expect(calls.filter((c) => c.method === 'agents.models').at(-1)!.params).toEqual({ cli: 'claude', refresh: true });
+    expect(options()).toContain('claude-new');
+    expect((w.get('[data-test=model-dialog-pick]').element as HTMLSelectElement).value).toBe('opus');
+  });
+
   it('a custom agent saves through agentProfiles.update with its existing arguments', async () => {
     const { w, calls } = await open(core({ 'agentProfiles.update': (p) => ({ ...mine, ...p }) }));
     await tile(w, mine.name).get('[data-test=tile-model]').trigger('click');
