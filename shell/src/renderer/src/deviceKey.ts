@@ -168,6 +168,7 @@ export function instanceIdFromPath(pathname: string): string | null {
   if (!m) return null;
   try {
     const id = decodeURIComponent(m[1]);
+    // eslint-disable-next-line no-control-regex
     return id && !/[\u0000-\u001f\u007f]/.test(id) ? id : null;
   } catch {
     return null;
@@ -198,6 +199,7 @@ export function deviceNameProblem(name: string): string | null {
   const n = name.trim();
   if (!n) return 'Give this device a name.';
   if (n.length > 60) return 'The name is at most 60 characters.';
+  // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f-\u009f]/.test(n)) return 'The name cannot hold control characters.';
   return null;
 }
