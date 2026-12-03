@@ -91,9 +91,11 @@ public static class PolicyMerger
         int? mem = TightenCap("memoryMb", global.Compute.MemoryMb, oc.MemoryMb, widening, violations);
         int? cpu = TightenCap("cpuPercent", global.Compute.CpuPercent, oc.CpuPercent, widening, violations);
         int? procs = TightenCap("maxProcesses", global.Compute.MaxProcesses, oc.MaxProcesses, widening, violations);
+        int? disk = TightenCap("diskMb", global.Compute.DiskMb, oc.DiskMb, widening, violations);
         mem = RaiseCap("memoryMb", mem, lc.MemoryMb, memCeiling, loosened, violations);
         cpu = RaiseCap("cpuPercent", cpu, lc.CpuPercent, FloorRules.CpuPercentCeiling, loosened, violations);
         procs = RaiseCap("maxProcesses", procs, lc.MaxProcesses, FloorRules.MaxProcessesCeiling, loosened, violations);
+        disk = RaiseCap("diskMb", disk, lc.DiskMb, FloorRules.DiskMbCeiling, loosened, violations);
 
         // ---- ui.clipboard: most restrictive.
         var clipboard = global.Ui.Clipboard;
@@ -212,7 +214,7 @@ public static class PolicyMerger
 
         var effective = new EffectivePolicy(
             Distinct(paths, ro), Distinct(paths, rw), Distinct(paths, denied), hosts,
-            new ComputePolicy(idle, wall, mem, cpu, procs), clipboard, global.App.MaxConcurrentAgents,
+            new ComputePolicy(idle, wall, mem, cpu, procs, disk), clipboard, global.App.MaxConcurrentAgents,
             loosened, notes);
         return new MergeResult(effective, violations.Distinct().ToList(), widening);
     }
@@ -230,6 +232,7 @@ public static class PolicyMerger
         if (g.Compute.MemoryMb is <= 0) errors.Add("global compute.memoryMb must be positive");
         if (g.Compute.CpuPercent is <= 0 or > FloorRules.CpuPercentCeiling) errors.Add("global compute.cpuPercent must be 1..100");
         if (g.Compute.MaxProcesses is <= 0 or > FloorRules.MaxProcessesCeiling) errors.Add($"global compute.maxProcesses must be 1..{FloorRules.MaxProcessesCeiling}");
+        if (g.Compute.DiskMb is <= 0 or > FloorRules.DiskMbCeiling) errors.Add($"global compute.diskMb must be 1..{FloorRules.DiskMbCeiling}");
         if (g.Ui.Clipboard != "none") errors.Add("global ui.clipboard: only 'none' is offered (GUI and clipboard stay disabled)");
         if (g.App.MaxConcurrentAgents is < 1 or > FloorRules.MaxConcurrentAgentsCeiling)
             errors.Add($"global app.maxConcurrentAgents must be 1..{FloorRules.MaxConcurrentAgentsCeiling}");
