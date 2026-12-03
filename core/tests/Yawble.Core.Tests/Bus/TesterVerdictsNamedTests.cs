@@ -33,7 +33,7 @@ public class TesterVerdictsNamedTests
         var named = TesterVerdicts.Named(
             "Checked both cards.\r\n" +
             "**FAIL**: card 1039 the list is empty (item 1 / verify card 1050)\n" +
-            "- PASS: card 7 this bullet is not a verdict line\n" +
+            "- PASS: card 7 a bullet is stripped before the verdict\n" +
             "  passed card #11 all good  \n" +
             "PASS with no card named\n" +
             "Failing card 12 is not a verdict word\n" +
@@ -43,12 +43,38 @@ public class TesterVerdictsNamedTests
             new[]
             {
                 new NamedVerdict(1039, TesterVerdicts.Fail, "**FAIL**: card 1039 the list is empty (item 1 / verify card 1050)"),
+                new NamedVerdict(7, TesterVerdicts.Pass, "- PASS: card 7 a bullet is stripped before the verdict"),
                 new NamedVerdict(11, TesterVerdicts.Pass, "passed card #11 all good"),
                 new NamedVerdict(6, TesterVerdicts.Fail, "FAILED: scorecard 5 and card 6"),
             },
             named);
         Assert.Empty(TesterVerdicts.Named(null));
         Assert.Equal(TesterVerdicts.MaxFailLine, TesterVerdicts.Named("FAIL: card 3 " + new string('x', 400)).Single().Line.Length);
+    }
+
+    [Fact]
+    public void Named_StripsOneBulletOrNumber_ButOfAndTheFirstLineVerdictDoNot()
+    {
+        var named = TesterVerdicts.Named(
+            "1. FAIL: card 12 the list is empty\n" +
+            "  2) PASS: card 13 fine\n" +
+            "* **FAIL** card 14 bold after a bullet\n" +
+            "+ PASS: card 15 plus bullet\n" +
+            "- - FAIL: card 16 only one marker is stripped\n" +
+            "1.FAIL: card 17 no space after the number\n" +
+            "-FAIL: card 18 no space after the dash");
+
+        Assert.Equal(
+            new[]
+            {
+                new NamedVerdict(12, TesterVerdicts.Fail, "1. FAIL: card 12 the list is empty"),
+                new NamedVerdict(13, TesterVerdicts.Pass, "2) PASS: card 13 fine"),
+                new NamedVerdict(14, TesterVerdicts.Fail, "* **FAIL** card 14 bold after a bullet"),
+                new NamedVerdict(15, TesterVerdicts.Pass, "+ PASS: card 15 plus bullet"),
+            },
+            named);
+        Assert.Null(TesterVerdicts.Of("- FAIL: card 12 broken"));
+        Assert.Null(TesterVerdicts.Of("1. FAIL: card 12 broken"));
     }
 
     [Fact]

@@ -66,7 +66,7 @@ public sealed partial class BusEngine
             var testers = rows.Where(Yawble.Core.Board.TesterRule.IsTester).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var now = _store.Clock.GetUtcNow();
             return new DigestInput(correlation, team, state, thread, runs, [], _lease.LeaseUsesOf(correlation), testers, now, manager,
-                MostWaitedOnOf(correlation, thread, now));
+                MostWaitedOnOf(correlation, thread, now), DeliverableCards(correlation, thread));
         }, ct);
         if (bus is null) return null;
 

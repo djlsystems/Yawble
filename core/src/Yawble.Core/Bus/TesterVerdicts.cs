@@ -32,9 +32,6 @@ public sealed record CloseOverFail(long Card, string Kind, string? Reason)
             : null;
 }
 
-/// <summary>A card closed over a FAIL, as the DeliverableCompleted payload's <c>closedOverFail</c> lists it.</summary>
-public sealed record FailClosure(long Card, string Tester, string FailLine, string Kind, string? Reason);
-
 /// <summary>
 /// A card whose latest tester verdict in the deliverable is FAIL, and the person's yes to close over it (if any).
 /// <see cref="FailSeq"/> is the hand-back the FAIL came from; <see cref="ToldCard"/> is the card the tester was told when it
@@ -44,6 +41,15 @@ public sealed record OutstandingFail(long Card, string Tester, string FailLine, 
 
 /// <summary>A verdict line of a hand-back that names its card: "FAIL: card 12 ..." gives (12, FAIL, the line).</summary>
 public sealed record NamedVerdict(long Card, string Verdict, string Line);
+
+/// <summary>
+/// A verdict as recorded in the deliverable: on <see cref="Card"/>, from <see cref="Tester"/>'s ("team/name") hand-back
+/// <see cref="Seq"/>, sent while the tester was told <see cref="ToldCard"/>.
+/// </summary>
+public sealed record RecordedVerdict(long Card, string Verdict, string Tester, string Line, long Seq, long ToldCard);
+
+/// <summary>A card closed over a FAIL, as the DeliverableCompleted payload's <c>closedOverFail</c> lists it; <see cref="ToldCard"/> is the card of the hand-back the FAIL came from.</summary>
+public sealed record FailClosure(long Card, string Tester, string FailLine, string Kind, string? Reason, long? ToldCard = null);
 
 /// <summary>
 /// The testers' verdicts in a deliverable, read from their hand-backs.
@@ -84,10 +90,13 @@ public static class TesterVerdicts
 
     private static readonly Regex CardNumber = new(@"\bcard\s*#?\s*(\d+)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>A list marker at the start of a line: "- ", "* ", "+ ", or a number with "." or ")" ("1. ", "2) ").</summary>
+    private static readonly Regex ListMarker = new(@"^\s*(?:[-*+]|\d{1,3}[.)])\s+", RegexOptions.CultureInvariant);
+
     /// <summary>
     /// The verdicts <paramref name="delivered"/> names, in order: each line that starts with PASS/PASSED/FAIL/FAILED (after
-    /// the same leading-Markdown strip as <see cref="Of"/>) and names "card N", with N the first card number on that line.
-    /// Line is that line, trimmed and cut like <see cref="FirstLine"/>.
+    /// one list marker such as "- " or "1. ", then the same leading-Markdown strip as <see cref="Of"/>) and names "card N",
+    /// with N the first card number on that line. Line is that line, trimmed and cut like <see cref="FirstLine"/>.
     /// </summary>
     public static IReadOnlyList<NamedVerdict> Named(string? delivered)
     {
@@ -95,7 +104,7 @@ public static class TesterVerdicts
         foreach (var raw in (delivered ?? "").Split('\n'))
         {
             var line = raw.TrimEnd('\r');
-            if (Opening(StripLead(line)) is not { } verdict) continue;
+            if (Opening(StripLead(ListMarker.Replace(line, "", 1))) is not { } verdict) continue;
             var match = CardNumber.Match(line);
             if (!match.Success || !long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var card)) continue;
             found.Add(new NamedVerdict(card, verdict, FirstLine(line)));
@@ -114,22 +123,47 @@ public static class TesterVerdicts
 
     private static string StripLead(string? s) => (s ?? "").TrimStart().TrimStart('*', '_', '#', '`', '>', ' ', '\t');
 
-    /// <summary>The cards whose latest tester verdict in <paramref name="thread"/> is FAIL, in card order.</summary>
-    /// <param name="testers">The team's testers, by member name (any case).</param>
-    /// <param name="cards">The deliverable's card ids: a named verdict about one of them is recorded on that card.</param>
-    public static IReadOnlyList<OutstandingFail> Outstanding(IReadOnlyList<Message> thread, string team, IReadOnlySet<string> testers, IReadOnlySet<long> cards)
+    /// <summary>
+    /// The verdicts one tester's hand-back gives, told card <paramref name="told"/>: its named verdicts about the
+    /// deliverable's <paramref name="cards"/> when it names any, otherwise its opening verdict on the told card (Line is
+    /// its first line), otherwise none. The completion check and the board both read a hand-back through this.
+    /// </summary>
+    public static IReadOnlyList<NamedVerdict> OfHandback(string? delivered, long told, IReadOnlySet<long> cards)
     {
-        if (testers.Count == 0) return [];
-        var ordered = thread.OrderBy(m => m.Seq).ToList();
+        var named = Named(delivered).Where(n => cards.Contains(n.Card)).ToList();
+        if (named.Count != 0) return named;
+        return Of(delivered) is { } verdict ? [new NamedVerdict(told, verdict, FirstLine(delivered!))] : [];
+    }
+
+    /// <summary>
+    /// The deliverable's card ids: <paramref name="boardCards"/> (the board's cards of the deliverable) plus every card told
+    /// in <paramref name="thread"/> with <c>card</c>.
+    /// </summary>
+    public static IReadOnlySet<long> CardsOf(IEnumerable<long> boardCards, IReadOnlyList<Message> thread)
+    {
+        var cards = boardCards.ToHashSet();
+        foreach (var m in thread)
+            if (m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)
+                && Field(m.Payload, "card") is JsonValue c && c.TryGetValue<long>(out var card))
+                cards.Add(card);
+        return cards;
+    }
+
+    /// <summary>
+    /// Every verdict the testers' hand-backs in <paramref name="thread"/> give, in order: the card it is recorded on, the
+    /// tester ("team/name"), the line, the hand-back's seq and the card the tester was told when it handed back.
+    /// </summary>
+    /// <param name="testers">The team's testers, by member name (any case).</param>
+    /// <param name="cards">The deliverable's card ids (<see cref="CardsOf"/>): a named verdict about one of them is recorded on that card.</param>
+    public static IReadOnlyList<RecordedVerdict> Recorded(IReadOnlyList<Message> thread, string team, IReadOnlySet<string> testers, IReadOnlySet<long> cards)
+    {
+        var found = new List<RecordedVerdict>();
+        if (testers.Count == 0) return found;
         var cardOf = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase); // tester -> card of its latest instruction with card
-        var latest = new Dictionary<long, (string Verdict, string Tester, string Line, long Seq, long? Told)>();
-        var yeses = new List<(long Seq, CloseOverFail Yes)>();
-        foreach (var m in ordered)
+        foreach (var m in thread.OrderBy(m => m.Seq))
         {
             if (m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal))
             {
-                if (m.Source == MessageTypes.PersonSource && Field(m.Payload, "closeOverFail") is { } yes && CloseOverFail.Read(yes) is { } y)
-                    yeses.Add((m.Seq, y));
                 var to = m.Type[MessageTypes.InstructionPrefix.Length..];
                 if (TesterOf(to, team, testers) is { } tester && Field(m.Payload, "card") is JsonValue c && c.TryGetValue<long>(out var card))
                     cardOf[tester] = card;
@@ -138,20 +172,28 @@ public static class TesterVerdicts
                      && cardOf.TryGetValue(tester, out var told) && Field(m.Payload, "delivered") is JsonValue d
                      && d.TryGetValue<string>(out var delivered))
             {
-                var named = Named(delivered).Where(n => cards.Contains(n.Card)).ToList();
-                if (named.Count != 0)
-                {
-                    foreach (var n in named) latest[n.Card] = (n.Verdict, m.Source, n.Line, m.Seq, told);
-                }
-                else if (Of(delivered) is { } verdict)
-                {
-                    latest[told] = (verdict, m.Source, FirstLine(delivered), m.Seq, told);
-                }
+                foreach (var v in OfHandback(delivered, told, cards))
+                    found.Add(new RecordedVerdict(v.Card, v.Verdict, m.Source, v.Line, m.Seq, told));
             }
         }
-        return latest.Where(kv => kv.Value.Verdict == Fail).OrderBy(kv => kv.Key)
-            .Select(kv => new OutstandingFail(kv.Key, kv.Value.Tester, kv.Value.Line, kv.Value.Seq,
-                yeses.LastOrDefault(y => y.Seq > kv.Value.Seq && y.Yes.Card == kv.Key).Yes, kv.Value.Told))
+        return found;
+    }
+
+    /// <summary>The cards whose latest tester verdict in <paramref name="thread"/> is FAIL, in card order.</summary>
+    /// <param name="testers">The team's testers, by member name (any case).</param>
+    /// <param name="cards">The deliverable's card ids (<see cref="CardsOf"/>): a named verdict about one of them is recorded on that card.</param>
+    public static IReadOnlyList<OutstandingFail> Outstanding(IReadOnlyList<Message> thread, string team, IReadOnlySet<string> testers, IReadOnlySet<long> cards)
+    {
+        var latest = new Dictionary<long, RecordedVerdict>();
+        foreach (var v in Recorded(thread, team, testers, cards)) latest[v.Card] = v;
+        var yeses = new List<(long Seq, CloseOverFail Yes)>();
+        foreach (var m in thread.OrderBy(m => m.Seq))
+            if (m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal) && m.Source == MessageTypes.PersonSource
+                && Field(m.Payload, "closeOverFail") is { } yes && CloseOverFail.Read(yes) is { } y)
+                yeses.Add((m.Seq, y));
+        return latest.Values.Where(v => v.Verdict == Fail).OrderBy(v => v.Card)
+            .Select(v => new OutstandingFail(v.Card, v.Tester, v.Line, v.Seq,
+                yeses.LastOrDefault(y => y.Seq > v.Seq && y.Yes.Card == v.Card).Yes, v.ToldCard))
             .ToList();
     }
 
