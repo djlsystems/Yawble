@@ -15,7 +15,7 @@ public enum RunLimitMechanism
     /// <summary>Linux: a transient systemd user scope (MemoryMax, TasksMax, CPUQuota) the run's processes are moved into.</summary>
     SystemdScope,
 
-    /// <summary>Linux without a systemd user manager: RLIMIT_AS and RLIMIT_NPROC on each of the run's processes, by prlimit.</summary>
+    /// <summary>Linux without a systemd user manager: RLIMIT_DATA and RLIMIT_NPROC on each of the run's processes, by prlimit.</summary>
     Prlimit,
 
     /// <summary>macOS: RLIMIT_NPROC, set by the run's own shell (ulimit -u) before its command.</summary>
@@ -70,7 +70,8 @@ public interface IRunLimitHost
 /// holder process; right after the spawn the bwrap process and every descendant are moved into it
 /// (org.freedesktop.systemd1.Manager.AttachProcessesToUnit), until a pass finds none left. At the end the scope's
 /// memory.events oom_kill (or the scope's result, oom-kill) and pids.events max say which limit stopped the run.</item>
-/// <item>Linux without one: <c>prlimit --pid</c> sets RLIMIT_AS and RLIMIT_NPROC on the same processes. CPU is not
+/// <item>Linux without one: <c>prlimit --pid</c> sets RLIMIT_DATA (the data segment and heap, not address space) and
+/// RLIMIT_NPROC on the same processes. CPU is not
 /// limited, and a limit hit is not reported. The startup probe says so.</item>
 /// <item>macOS: the run's shell sets RLIMIT_NPROC (<c>ulimit -u</c>, i.e. setrlimit) before its command. macOS counts
 /// it over every process of the person's user, so the limit is the user's count at the start plus maxProcesses. macOS
@@ -92,7 +93,7 @@ public sealed class RunLimits
     public const string ScopeMessage = "limits: systemd user scope (memory, processes and CPU)";
 
     public const string PrlimitMessage =
-        "limits: prlimit fallback, CPU not limited. systemd-run --user is not available here, so each of a run's processes gets RLIMIT_AS (memory) and RLIMIT_NPROC (processes), and a run stopped by one is not named as stopped by a limit.";
+        "limits: prlimit fallback, CPU not limited. systemd-run --user is not available here, so each of a run's processes gets RLIMIT_DATA (memory: its data segment and heap, not address space) and RLIMIT_NPROC (processes), and a run stopped by one is not named as stopped by a limit.";
 
     public const string NoneMessage =
         "limits: not enforced. Neither systemd-run with a user manager nor prlimit is available, so a run's memory, process and CPU limits do not apply.";
@@ -191,7 +192,9 @@ public sealed class RunLimits
         if (compute.MemoryMb is null && compute.MaxProcesses is null) return null;
         List<string> argv = ["prlimit", "--pid", Num(pid)];
         if (compute.MaxProcesses is { } p) argv.Add($"--nproc={Num(p)}:{Num(p)}");
-        if (compute.MemoryMb is { } m) argv.Add($"--as={Num(m * 1024L * 1024L)}:{Num(m * 1024L * 1024L)}");
+        // RLIMIT_DATA (heap and private writable mappings), never RLIMIT_AS: address space a runtime only reserves
+        // (V8, the JVM) counts against RLIMIT_AS, so a low memoryMb would stop such programs from starting at all.
+        if (compute.MemoryMb is { } m) argv.Add($"--data={Num(m * 1024L * 1024L)}:{Num(m * 1024L * 1024L)}");
         return argv;
     }
 
