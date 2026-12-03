@@ -1,6 +1,6 @@
 // The core's stats.workSeries contract (core Stats/WorkSeries.cs): work over time, bucketed, for the work chart (the Deliverables page
 // and, through the <yawble-work-chart> widget, the cloud's workgroup and org pages).
-//   { filter, bucket, from, to, tz? } -> { buckets: [{ start, deliverables: { open, completed, closed }, agentMs, scriptMs }] }
+//   { filter?, bucket?, from, to, tz? } -> { buckets: [{ start, deliverables: { open, completed, closed }, agentMs, scriptMs }], bucket, tz, end, now }
 // filter: the same object deliverables.list takes (without its limit). Buckets start at local midnight in tz (week:
 // Monday) and come back as UTC ISO instants; an empty period is there with zeros.
 
@@ -19,15 +19,27 @@ export interface WorkBucket {
 
 // A type, not an interface: the window's senders take any Record<string, unknown> of params.
 export type WorkSeriesParams = {
-  filter: Record<string, unknown>;
-  bucket: WorkBucketSize;
+  /** deliverables.list's filter; absent: every deliverable. */
+  filter?: Record<string, unknown>;
+  /** Absent: the range's default size. */
+  bucket?: WorkBucketSize;
   from: string;
   to: string;
   /** IANA zone (the viewer's); the core's own zone when absent. */
   tz?: string;
 };
 
-export interface WorkSeriesAnswer { buckets: WorkBucket[] }
+export interface WorkSeriesAnswer {
+  buckets: WorkBucket[];
+  /** The size used: the one asked for, or the range's default. */
+  bucket: WorkBucketSize;
+  /** The zone asked for; without one, the core computer's zone id (on Windows a Windows id, e.g. "GMT Standard Time"). */
+  tz: string;
+  /** The last bucket's end, UTC ISO; null when there are no buckets. */
+  end: string | null;
+  /** The core's now, ISO 8601 with offset. */
+  now: string;
+}
 
 /** A per-point breakdown for the tooltip (the cloud: one per computer or per workgroup). */
 export interface WorkBreakdown { label: string; buckets: WorkBucket[] }

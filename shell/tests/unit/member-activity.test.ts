@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import { MonitorModel } from '../../src/renderer/src/monitor/model';
 import { resetMemberViews, setMemberView } from '../../src/renderer/src/memberPaneView';
-import type { AgentCard, YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { AgentCard, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // The team board: each member's Activity tab, the same lines the Monitor's activity list shows for it (what it did and
 // what it was told), without the face, other teams' and other members' lines left out.

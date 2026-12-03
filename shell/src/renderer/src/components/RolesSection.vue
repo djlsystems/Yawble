@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
-import type { RoleRow, YawbleApi } from '../../../shared/api';
+import type { RoleRow } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText } from '../api';
 import type { useAgentModels } from '../agentModels';
 import { readOnly, vChange } from '../remoteAccess';

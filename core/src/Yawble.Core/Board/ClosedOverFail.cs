@@ -4,7 +4,8 @@ namespace Yawble.Core.Board;
 
 /// <summary>One card a completed deliverable closed over a tester's FAIL, as the person accepted it.</summary>
 /// <param name="Kind"><see cref="ClosedOverFail.Accepted"/> or <see cref="ClosedOverFail.WontDo"/>.</param>
-public sealed record ClosedOverFailEntry(long Card, string? Tester, string? FailLine, string Kind, string? Reason)
+/// <param name="ToldCard">The card the tester was told when it handed back the FAIL; null when the payload does not say.</param>
+public sealed record ClosedOverFailEntry(long Card, string? Tester, string? FailLine, string Kind, string? Reason, long? ToldCard = null)
 {
     /// <summary>The card's trail line, the digest's and the history's: what the person accepted.</summary>
     public string Line => ClosedOverFail.LineOf(Kind, FailLine, Reason);
@@ -15,7 +16,7 @@ public sealed record ClosedOverFailEntry(long Card, string? Tester, string? Fail
 
 /// <summary>
 /// The DeliverableCompleted payload's <c>closedOverFail</c> (deliverable_complete writes it): an array of
-/// <c>{ card, tester, failLine, kind: "accepted" | "wont-do", reason }</c>, absent or null when nothing was closed over a FAIL.
+/// <c>{ card, tester, failLine, kind: "accepted" | "wont-do", reason, toldCard }</c>, absent or null when nothing was closed over a FAIL.
 /// </summary>
 public static class ClosedOverFail
 {
@@ -41,7 +42,8 @@ public static class ClosedOverFail
         {
             if (!TryLong(o["card"], out var card)) continue;
             var kind = Str(o, "kind") == WontDo ? WontDo : Accepted;
-            list.Add(new ClosedOverFailEntry(card, Str(o, "tester"), Str(o, "failLine"), kind, Str(o, "reason")));
+            list.Add(new ClosedOverFailEntry(card, Str(o, "tester"), Str(o, "failLine"), kind, Str(o, "reason"),
+                TryLong(o["toldCard"], out var told) ? told : null));
         }
         return list;
     }

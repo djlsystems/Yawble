@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { resolveApi } from '../api';
 import { closeCommit, commitTarget } from '../commitView';
 import Modal from './Modal.vue';

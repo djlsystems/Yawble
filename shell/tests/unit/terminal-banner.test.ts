@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it } from 'vitest';
 import TerminalApp from '../../src/renderer/src/TerminalApp.vue';
-import type { TerminalBanner, YawbleApi } from '../../src/shared/api';
+import type { TerminalBanner } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A member's terminal: one slim bar over the screen; the effective-policy banner is folded behind the bar's Policy
 // toggle, closed by default and remembered. A fake API only (no core, no PTY).
@@ -59,5 +60,20 @@ describe("a member's terminal header", () => {
     await again.get('[data-test=terminal-details-toggle]').trigger('click');
     expect(localStorage.getItem('yawble.terminal.details')).toBeNull();
     again.unmount();
+  });
+
+  it('says what work that has not started waits for, never Idle', async () => {
+    for (const [state, says] of [
+      ['waits-for-run', "Waits for another member's run to end"],
+      ['held', 'Waits: team paused'],
+      ['pending', 'Has work waiting'],
+    ] as const) {
+      const w = await mountTerm(banner({ state }));
+      const text = w.get('[data-test=terminal-state]').text();
+      expect(text).toContain(says);
+      expect(text).toContain('showing the last transcript');
+      expect(text).not.toContain('Idle');
+      w.unmount();
+    }
   });
 });

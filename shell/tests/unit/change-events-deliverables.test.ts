@@ -5,7 +5,7 @@ import App from '../../src/renderer/src/App.vue';
 import TeamDeliverables from '../../src/renderer/src/components/TeamDeliverables.vue';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import { noteChangeEvents } from '../../src/renderer/src/usePoll';
-import type { TeamSummary } from '../../src/shared/api';
+import type { TeamSummary } from '../../src/shared/coreTypes';
 import { fakeCore, type FakeCore } from './change-events-fake';
 
 // The deliverables: the sidebar's badge (5 s), the Deliverables page's list (3 s) and a team tile's deliverables (5 s)

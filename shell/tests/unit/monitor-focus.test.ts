@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 import type { Effect } from '../../src/renderer/src/monitor/model';
 
 // The Monitor view's focus on a team, density, You-node click and sound. The wall is a fake scene with

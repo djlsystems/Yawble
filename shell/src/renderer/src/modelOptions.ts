@@ -1,4 +1,4 @@
-import type { AgentModelList } from '../../shared/api';
+import type { AgentModelList } from '../../shared/coreTypes';
 
 /** One option of a model picker: the model, where it comes from (core's `from`, "" = not said) and its hint ("" = none). */
 export interface ModelOption { model: string; from: string; hint: string }

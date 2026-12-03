@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
-import type { AgentCard, CredentialStatus, MemberPolicyView, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, CredentialStatus, MemberPolicyView } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
 
 // The screens against a scripted core: what each sends, and what it shows.

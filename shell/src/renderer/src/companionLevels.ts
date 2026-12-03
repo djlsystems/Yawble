@@ -1,4 +1,4 @@
-import type { CompanionLevel } from '../../shared/api';
+import type { CompanionLevel } from '../../shared/coreTypes';
 
 /** The companion's levels, lowest first (cumulative: each includes the ones before it). */
 export const COMPANION_LEVELS: readonly CompanionLevel[] = ['read', 'act', 'destructive'];

@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import TeamNetworkAllows from '../../src/renderer/src/components/TeamNetworkAllows.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import LogsDialog from '../../src/renderer/src/components/LogsDialog.vue';
-import type { LogSourceInfo, NetworkAsk, TeamHost, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { LogSourceInfo, NetworkAsk, TeamHost, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A fake API only: no core, no network. Each method answers from `answers`; anything else fails the call.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {

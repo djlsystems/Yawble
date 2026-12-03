@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { CloudGroup } from '../../../shared/api';
+import type { CloudGroup } from '../../../shared/coreTypes';
 import { cloudBlocked } from '../cloudAllows';
 
 /** The one line a remote view shows where something needs a Cloud Link group that is off; nothing otherwise. */

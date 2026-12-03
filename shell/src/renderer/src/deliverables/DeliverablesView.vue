@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
-import { DELIVERABLES_GET, DELIVERABLES_LIST, GOALS_LIST, type Goal, type TeamSummary, type DeliverableRow, type DeliverablesListAnswer, type YawbleApi } from '../../../shared/api';
+import {
+  DELIVERABLES_GET, DELIVERABLES_LIST, GOALS_LIST, type Goal, type TeamSummary, type DeliverableRow,
+  type DeliverablesListAnswer,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ago } from '../board/cards';
 import CardPanel from '../board/CardPanel.vue';

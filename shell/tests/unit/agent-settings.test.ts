@@ -3,7 +3,8 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
 import MemberSettingsDialog from '../../src/renderer/src/components/MemberSettingsDialog.vue';
-import type { ArgGroup, DetectedCli, YawbleApi } from '../../src/shared/api';
+import type { ArgGroup, DetectedCli } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
 import { freeCopyName } from '../../src/renderer/src/agentArgs';
 

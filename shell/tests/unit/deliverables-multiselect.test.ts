@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { DeliverableCounts, DeliverableRow, DeliverablesListAnswer, Goal, ItemTime, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type {
+  DeliverableCounts, DeliverableRow, DeliverablesListAnswer, Goal, ItemTime, TeamSummary,
+} from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import { StorageKey } from '../../src/renderer/src/deliverables/page';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';

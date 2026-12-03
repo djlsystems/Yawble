@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { BacklogItem, BacklogItemDetail, TeamSummary, YawbleApi } from '../../../shared/api';
+import type { BacklogItem, BacklogItemDetail, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import BusyLabel from '../components/BusyLabel.vue';

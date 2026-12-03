@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { AgentCard, YawbleApi } from '../../../shared/api';
+import type { AgentCard } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName, memberStateLabel, memberStateOf } from '../faces/faces';
 import { cardState, waitSays } from '../waiting';

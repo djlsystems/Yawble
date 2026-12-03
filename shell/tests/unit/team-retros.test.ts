@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Skill, SkillVersion, TeamLessons, TeamSummary, YawbleApi } from '../../src/shared/api';
-import { writerText } from '../../src/shared/api';
+import type { Skill, SkillVersion, TeamLessons, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
+import { writerText } from '../../src/shared/uiText';
 import ConciergeSettings from '../../src/renderer/src/components/ConciergeSettings.vue';
 import SkillsDialog from '../../src/renderer/src/components/SkillsDialog.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';

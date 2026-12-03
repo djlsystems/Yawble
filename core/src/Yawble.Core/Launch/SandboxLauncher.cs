@@ -1086,9 +1086,11 @@ public sealed class SandboxLauncher(
                 try
                 {
                     activity.Touch();
+                    // The run's memory, process and CPU limits, where the backend enforces them (RunLimits).
+                    var spawner = backend is IRunLimitedBackend limited ? limited.WithLimits(compiled.Compute) : backend;
                     process = kind == RunKind.Headless
-                        ? backend.Spawn(requestJson)
-                        : backend.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
+                        ? spawner.Spawn(requestJson)
+                        : spawner.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
                 }
                 catch (SandboxStartException ex)
                 {

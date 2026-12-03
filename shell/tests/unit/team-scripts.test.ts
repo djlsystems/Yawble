@@ -6,7 +6,7 @@ import ScriptProposals, { type ScriptProposal } from '../../src/renderer/src/scr
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
 import { keepRunAs, keptRunAs, runAsOf, scriptRequest, startedByText, teamsText, type ScriptSummary, type ScriptTeam } from '../../src/renderer/src/scripts/scripts';
-import type { CoreEvent, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 // Team settings > Scripts: every script with a switch that says whether this team uses it. Turning one on enables the
 // script on the team; turning one off asks once and disables it. A fake core only.

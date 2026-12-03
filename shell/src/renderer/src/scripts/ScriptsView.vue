@@ -12,7 +12,8 @@
 // the upload use the browser's own file picker and download). A read-only viewer reads the scripts, their files, runs,
 // versions and chat; every button that changes something is marked v-change and the editor takes no typing.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { TeamSummary, YawbleApi } from '../../../shared/api';
+import type { TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
 import { useBusy } from '../busy';

@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import UpdateBanner from '../../src/renderer/src/components/UpdateBanner.vue';
 import UpdatesSection from '../../src/renderer/src/components/UpdatesSection.vue';
-import type { UpdateStatus, YawbleApi } from '../../src/shared/api';
+import type { UpdateStatus } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A fake core and window only: nothing is downloaded, installed or run.
 const status = (state: UpdateStatus['state'], extra: Partial<UpdateStatus> = {}): UpdateStatus => ({

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { BoardCard, TeamSummary, DeliverableSummary, YawbleApi } from '../../src/shared/api';
-import { deliverableTime } from '../../src/shared/api';
+import type { BoardCard, TeamSummary, DeliverableSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
+import { deliverableTime } from '../../src/shared/coreTypes';
 import { statusTip } from '../../src/renderer/src/deliverables/page';
 import { mountPane, paneCore, paneRow } from './deliverable-pane-fake';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';

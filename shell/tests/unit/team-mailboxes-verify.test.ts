@@ -2,7 +2,9 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import TeamMailboxes from '../../src/renderer/src/components/TeamMailboxes.vue';
-import { emailRule, type EmailSendPolicy, type YawbleApi } from '../../src/shared/api';
+import { emailRule } from '../../src/shared/uiText';
+import type { EmailSendPolicy } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Verify of the shell's side of a mailbox's send policy: emailRule (the port of the core's MailSend.Rule) against the bypass
 // inputs, and Team settings > Integrations asking the core nothing for a rule or a cap it would refuse. The core checks every value

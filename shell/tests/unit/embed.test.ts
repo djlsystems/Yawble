@@ -2,7 +2,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, reactive } from 'vue';
-import type { ConversationSummary, TeamSummary } from '../../src/shared/api';
+import type { ConversationSummary, TeamSummary } from '../../src/shared/coreTypes';
 import type { EmbedNav } from '../../src/shared/embedContract';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import {

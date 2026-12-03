@@ -58,6 +58,8 @@ internal sealed class OverviewRoutes(BusEngine bus)
         needsYou += toolAsks;
         var folderAsks = bus.FolderAsks?.PendingCount() ?? 0; // folders agents asked to read or write (folder.asks)
         needsYou += folderAsks;
+        var releaseChecks = bus.ReleaseChecklist?.OpenCount() ?? 0; // release setup checklists not all ok (teams.releaseChecklists)
+        needsYou += releaseChecks;
         // Connections a service refused (needs reconnect): only the count here; names and reasons come from
         // integrations.connectionAttention, which the Cloud Link refuses like every integrations.connection* method.
         var reconnect = bus.Integrations?.ConnectionsNeedingReconnect().Count ?? 0;
@@ -78,6 +80,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["networkAsks"] = networkAsks,
             ["toolAsks"] = toolAsks,
             ["folderAsks"] = folderAsks,
+            ["releaseChecks"] = releaseChecks,
             // Each question and request waiting for the person, newest first (at most 50): { kind, title, team, teamId, at }.
             // The window's bell lists them and marks their teams.
             ["alerts"] = new JsonArray([.. newest.OrderByDescending(n => n.At).Take(50).Select(n => (JsonNode)new JsonObject
@@ -118,6 +121,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
             foreach (var a in bus.NetworkAsks?.Asks() ?? []) Add(a.At, "host", a.Host, a.Team);
             foreach (var a in bus.ToolAsks?.Asks() ?? []) Add(a.At, "tool", a.Tool, a.Team);
             foreach (var a in bus.FolderAsks?.Asks() ?? []) Add(a.At, "folder", a.Path, a.Team);
+            foreach (var c in bus.ReleaseChecklist?.Entries() ?? []) Add(c.At, "release", $"{c.Platform} release setup: {c.Lines.Count(l => l.State == Tasks.ReleaseCheckLine.Fail)} to fix", c.Team);
         }
         catch (Microsoft.Data.Sqlite.SqliteException) { /* the counts stand; the notification just names nothing */ }
     }

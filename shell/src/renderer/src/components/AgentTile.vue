@@ -3,7 +3,7 @@ import { linkParts } from '../links';
 import { installable, signInModeLabel } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
-import type { AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/api';
+import type { AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/coreTypes';
 import { vChange } from '../remoteAccess';
 
 // One agent on Settings > Agents: a built-in CLI (as detected on this computer) or one of the person's own agents

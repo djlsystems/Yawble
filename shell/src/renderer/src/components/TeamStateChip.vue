@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { TeamSummary } from '../../../shared/api';
+import type { TeamSummary } from '../../../shared/coreTypes';
 import { teamState, teamStateLabel } from '../teamState';
 
 // A team's state in words and colour (Running, Waiting on you, Queued, Paused, Idle): the same chip on its card in the

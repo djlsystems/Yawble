@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { TeamSummary, YawbleApi } from '../../src/shared/api';
-import { TEAM_LOCALHOST, TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../src/shared/api';
+import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
+import { TEAM_LOCALHOST } from '../../src/shared/coreTypes';
+import { TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../src/shared/uiText';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remoteAccess';
 

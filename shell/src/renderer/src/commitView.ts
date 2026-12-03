@@ -1,5 +1,5 @@
 import { shallowRef } from 'vue';
-import type { CommitFound } from '../../shared/api';
+import type { CommitFound } from '../../shared/coreTypes';
 import { LOCAL_MARK } from './localMark';
 import { cachedMatches, commitChoice, pickMatches, placeTeam } from './commitResolve';
 

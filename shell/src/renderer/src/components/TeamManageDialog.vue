@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import type { AgentCard, GitProvider, IntegrationInfo, RepoProviderInfo, RepoPullRequests, YawbleApi, TeamQuiet, TeamSummary } from '../../../shared/api';
-import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, TEAMS_SET_REPO_PULL_REQUESTS, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/api';
-import { TEAM_LOCALHOST, TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/api';
-import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/api';
-import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW, type MakeMainResult } from '../../../shared/api';
+import type {
+  AgentCard, GitProvider, IntegrationInfo, RepoProviderInfo, RepoPullRequests, TeamQuiet, TeamSummary,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, TEAMS_SET_REPO_PULL_REQUESTS, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/coreTypes';
+import { TEAM_LOCALHOST } from '../../../shared/coreTypes';
+import { TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/uiText';
+import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/coreTypes';
+import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW, type MakeMainResult } from '../../../shared/coreTypes';
 import HireListEditor from './HireListEditor.vue';
 import { useAgentModels } from '../agentModels';
+import { hireRowOf } from '../hireRows';
 import { useAgentOptions } from '../agentOptions';
 import { openSkill } from '../skillLink';
 import RepoProviderFields from './RepoProviderFields.vue';
@@ -95,14 +100,14 @@ const hireRows = reactive<HireRow[]>([]);
 const hireMissing = ref(false);
 const hireSaved = ref(false);
 function applyHire(list: TeamHireRow[]) {
-  hireRows.splice(0, hireRows.length, ...list.map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })));
+  hireRows.splice(0, hireRows.length, ...list.map(hireRowOf));
 }
 async function loadHiring() {
   try { applyHire(await api.call('teams.hireList', { teamId: props.team.id, team: props.team.id })); hireMissing.value = false; }
   catch { hireMissing.value = true; } finally { ready.hiring = true; }
   try { roles.value = await api.call('roles.list'); } catch { roles.value = []; }
 }
-const saveHiring = () => act('teams.setHireList', { team: props.team.id, rows: hireRows.map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })) }, () => {
+const saveHiring = () => act('teams.setHireList', { team: props.team.id, rows: hireRows.map(hireRowOf) }, () => {
   hireSaved.value = true;
   void loadHiring();
 });

@@ -1,4 +1,4 @@
-import type { AgentModelShown } from '../../shared/api';
+import type { AgentModelShown } from '../../shared/coreTypes';
 import { ago } from './board/cards';
 import { cliName } from './agentClis';
 

@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import BoardCardItem from '../../src/renderer/src/board/BoardCardItem.vue';
 import BoardView from '../../src/renderer/src/board/BoardView.vue';
 import { retryDeliverables, retryLabel } from '../../src/renderer/src/board/cards';
-import type { BoardCard, YawbleApi } from '../../src/shared/api';
+import type { BoardCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A card the person's host allow retried (the core's board.card / board.list "retries": [{ deliverable, at }])
 // shows a small chip on the original card; the retry deliverable makes no card of its own. Fakes only.

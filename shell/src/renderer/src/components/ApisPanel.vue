@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { ApiRow, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { ApiRow, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { IntegrationDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';

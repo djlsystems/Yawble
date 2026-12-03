@@ -1,5 +1,5 @@
 import { effectScope, watch } from 'vue';
-import type { ConversationSummary, RunSlots, TeamSummary } from '../../shared/api';
+import type { ConversationSummary, RunSlots, TeamSummary } from '../../shared/coreTypes';
 import {
   EMBED_VERSION,
   type EmbedChatActionId, type EmbedIcon, type EmbedNav, type EmbedNavigateTarget, type EmbedPlaceId, type EmbedTheme,

@@ -389,6 +389,9 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// <summary>The folder asks (a folder an agent asked to read or write), behind the request_folder tool; null when not wired.</summary>
     public Integrations.FolderAskService? FolderAsks { get; set; }
 
+    /// <summary>The release setup checklists in Needs you (one per team and platform); null when there are no host tasks.</summary>
+    public Tasks.ReleaseSetupChecklist? ReleaseChecklist { get; set; }
+
     internal Task<Message> HandbackAsync(RunContext run, string delivered, CancellationToken ct) =>
         WithGate(() =>
         {
@@ -482,11 +485,11 @@ public sealed partial class BusEngine : IAsyncDisposable
                 throw new BusRefusal("busy", "deliverable completion refused because work is still in flight under this deliverable: " + string.Join("; ", busy));
             }
             // Never over a tester's FAIL, unless the person said yes to closing over it.
-            var fails = TesterVerdicts.Outstanding(_store.Deliverable(correlation), run.Member.Team, TestersOf(run.Member.TeamId));
+            var fails = OutstandingFails(correlation, run.Member);
             var open = fails.Where(f => f.Yes is null).ToList();
             if (open.Count != 0) throw TesterVerdicts.Refusal(open);
             var closedOverFail = fails.Count == 0 ? null
-                : fails.Select(f => new FailClosure(f.Card, f.Tester, f.FailLine, f.Yes!.Kind, f.Yes.Reason)).ToList();
+                : fails.Select(f => new FailClosure(f.Card, f.Tester, f.FailLine, f.Yes!.Kind, f.Yes.Reason, f.ToldCard)).ToList();
             _statusLines[run.Member.Id] = "declared complete: " + delivered;
             var conflict = check is { Clean: false } ? check : null;
             if (conflict is not null) delivered += $"\n\nNot ready to land: {conflict.Text}.";
@@ -499,10 +502,21 @@ public sealed partial class BusEngine : IAsyncDisposable
                 {
                     delivered, declaredBy = run.Member.Qualified, onBehalfOf = onBehalf ? owner.Qualified : null,
                     mergeConflict = conflict is null ? null : new { into = conflict.BaseBranch, files = conflict.Files },
-                    closedOverFail = closedOverFail?.Select(c => new { card = c.Card, tester = c.Tester, failLine = c.FailLine, kind = c.Kind, reason = c.Reason }),
+                    closedOverFail = closedOverFail?.Select(c => new { card = c.Card, tester = c.Tester, failLine = c.FailLine, kind = c.Kind, reason = c.Reason, toldCard = c.ToldCard }),
                 }),
                 run.Member.Qualified, run.Causation));
         }, ct);
+
+    /// <summary>The deliverable's cards whose latest tester verdict is FAIL (TesterVerdicts.Outstanding).</summary>
+    private IReadOnlyList<OutstandingFail> OutstandingFails(long correlation, MemberRef member)
+    {
+        var thread = _store.Deliverable(correlation);
+        return TesterVerdicts.Outstanding(thread, member.Team, TestersOf(member.TeamId), DeliverableCards(correlation, thread));
+    }
+
+    /// <summary>The deliverable's card ids: the board's cards of this deliverable, plus every card told in its thread with <c>card</c>.</summary>
+    private IReadOnlySet<long> DeliverableCards(long correlation, IReadOnlyList<Message> thread) =>
+        TesterVerdicts.CardsOf((Board?.Store.CardsOfDeliverable(correlation) ?? []).Select(c => c.Id), thread);
 
     /// <summary>The team's testers by name, by the rule BoardProjector.TestersOf uses (Board.TesterRule.IsTester).</summary>
     private IReadOnlySet<string> TestersOf(long teamId) =>
@@ -517,7 +531,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         {
             EnsureActive(run);
             var close = ask.Close!;
-            var fails = TesterVerdicts.Outstanding(_store.Deliverable(run.Correlation), run.Member.Team, TestersOf(run.Member.TeamId));
+            var fails = OutstandingFails(run.Correlation, run.Member);
             if (!fails.Any(f => f.Card == close.Card))
             {
                 throw new BusRefusal("no_fail",
@@ -801,6 +815,8 @@ public sealed partial class BusEngine : IAsyncDisposable
             OpenQuestions = [.. _store.OpenDecisions(member.Team)
                 .Where(q => q.CorrelationId == items[0].CorrelationId && string.Equals(q.Source, member.Qualified, StringComparison.OrdinalIgnoreCase))
                 .Select(q => (q.Seq, Text(q, "question") ?? ""))],
+            // The Manager is told where work piles up (a tester holding cards while developers sit idle), only when it does.
+            Bottleneck = member.Role == MemberRole.Manager ? Teams.Bottleneck.Line(TeamStatus(member.TeamId)) : null,
         };
         var cancel = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

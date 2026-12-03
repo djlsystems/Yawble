@@ -9,7 +9,8 @@ import App from '../../src/renderer/src/App.vue';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import TeamStateChip from '../../src/renderer/src/components/TeamStateChip.vue';
 import { buildNav, type EmbedNavState } from '../../src/renderer/src/embed';
-import type { TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 enableAutoUnmount(afterEach);
 

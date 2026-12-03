@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { ConciergeDefaults, TeamLessons, YawbleApi } from '../../../shared/api';
-import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../../../shared/api';
+import type { ConciergeDefaults, TeamLessons } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../../../shared/coreTypes';
 import { openSkill } from '../skillLink';
 import { errorText, resolveApi } from '../api';
 import { useAgentOptions } from '../agentOptions';

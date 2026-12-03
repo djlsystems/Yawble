@@ -7,7 +7,7 @@ import {
   formatSize, MaxAttachmentBytes, pastedImages, readFiles, screenshotName, thumbUrl, uniqueName,
 } from '../../src/renderer/src/board/backlogAttachments';
 import { remoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 /** A paste event carrying these clipboard entries (files, or a text entry). */
 function paste(entries: ({ file: File } | { text: string })[]) {

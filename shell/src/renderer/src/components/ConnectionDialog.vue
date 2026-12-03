@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import { useEscapeClose } from '../escapeClose';
-import type { Connection, YawbleApi } from '../../../shared/api';
+import type { Connection } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
 

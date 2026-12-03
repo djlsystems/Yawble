@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { IntegrationInfo, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { IntegrationInfo, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import { IntegrationDialog } from '../lazy';
 import ApisPanel from './ApisPanel.vue';

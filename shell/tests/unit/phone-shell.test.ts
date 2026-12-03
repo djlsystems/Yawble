@@ -20,7 +20,8 @@ import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { PHONE_BREAKPOINT, PHONE_QUERY, installTapTitles, keyboardInset, tapTitleTarget, usePhone } from '../../src/renderer/src/phone';
-import type { CoreEvent, NetworkAsk, ToolAsk, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
+import type { NetworkAsk, ToolAsk } from '../../src/shared/coreTypes';
 
 // ---- the fakes: a window width matchMedia answers for, and a visual viewport the keyboard shrinks
 type Listener = (e: { matches: boolean }) => void;

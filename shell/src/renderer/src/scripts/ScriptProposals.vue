@@ -3,7 +3,7 @@
 // work it replaces, with Create it (or Enable it, when the Manager proposes a script that exists for its team), Not now
 // and Don't suggest this again.
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { useBusy } from '../busy';
 import { vChange } from '../remoteAccess';

@@ -5,7 +5,8 @@ import App from '../../src/renderer/src/App.vue';
 import MemberPane from '../../src/renderer/src/components/MemberPane.vue';
 import BoardCardItem from '../../src/renderer/src/board/BoardCardItem.vue';
 import RunningOutline from '../../src/renderer/src/components/RunningOutline.vue';
-import type { AgentCard, BoardCard, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, BoardCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const teams = [
   { id: 1, name: 'busy', repoPath: null, members: 3, running: 2, queued: 1 },

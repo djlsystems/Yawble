@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, provide, reactive, ref, useId, watch } from 'vue';
 import { PaneHeaderKey } from '../terminalPane';
 import RunningOutline from './RunningOutline.vue';
-import { isStoppedRun, type AgentCard, type YawbleApi } from '../../../shared/api';
+import { isStoppedRun, type AgentCard } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import type { ActivityRow } from '../monitor/model';
 import { agentPillText, agentPillTitle } from '../memberModel';
 import { hireRoleOf } from '../agentModels';

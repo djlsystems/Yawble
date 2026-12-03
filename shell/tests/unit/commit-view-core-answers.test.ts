@@ -11,7 +11,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import CommitView from '../../src/renderer/src/components/CommitView.vue';
 import { closeCommit, gitRequest, mergeLine, whereLines } from '../../src/renderer/src/commitView';
-import type { CommitFound, CommitShow, YawbleApi } from '../../src/shared/api';
+import type { CommitFound, CommitShow } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const real = (name: string): CommitShow => JSON.parse(readFileSync(path.join(__dirname, 'fixtures', 'commit-view', `${name}.json`), 'utf8'));
 

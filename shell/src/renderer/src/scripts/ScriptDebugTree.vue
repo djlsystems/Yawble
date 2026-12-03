@@ -3,7 +3,7 @@
 // itself an object opens the same way when the person asks, so the run is asked for one level at a time. Also used for
 // a frame's group of variables (its "object" is the group).
 import { onMounted, ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import type { DebugProperty } from './scripts';
 

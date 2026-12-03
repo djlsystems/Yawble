@@ -12,7 +12,8 @@ import { feedKindOf, MonitorModel, type Effect, type FeedRow, type TeamSnapshot 
 import { MonitorSound } from '../../src/renderer/src/monitor/sound';
 import { ReplayStates, toneOfRow } from '../../src/renderer/src/monitor/timeline';
 import { Palette } from '../../src/renderer/src/monitor/scene';
-import { isStoppedRun, type AgentCard, type BoardCard, type TerminalBanner, type YawbleApi } from '../../src/shared/api';
+import { isStoppedRun, type AgentCard, type BoardCard, type TerminalBanner } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 /**
  * A run the person stopped shows as "Stopped" in a neutral colour everywhere a member's or a
