@@ -35,9 +35,12 @@ The probe line starts `limits: prlimit fallback, CPU not limited.`
 - When `systemd-run --user --scope -- true` does not succeed (no user manager, no D-Bus session) or `systemd-run`,
   `busctl` or `systemctl` is missing, and `prlimit` is installed, the core sets limits on each process of the run's tree
   right after the spawn, with the same repeat-until-nothing-new walk:
-  `prlimit --pid <pid> --nproc=<maxProcesses>:<maxProcesses> --as=<memoryMb in bytes>:<memoryMb in bytes>`.
-- Memory: `RLIMIT_AS` is per process and counts address space a process reserved, not only memory it uses. A program
-  that reserves a lot of address space can fail to start under a low limit.
+  `prlimit --pid <pid> --nproc=<maxProcesses>:<maxProcesses> --data=<memoryMb in bytes>:<memoryMb in bytes>`.
+  Each option is there only when its limit is set.
+- Memory: `RLIMIT_DATA` limits each process's data segment: its heap and private writable mappings (Linux 4.7 and
+  later). It is per process, not the run's total. The fallback does not use `RLIMIT_AS`: that counts address space a
+  process only reserves, so runtimes that reserve a lot up front (Node.js/V8, the JVM) would fail to start under a low
+  limit. Memory a process maps from files or shares is not counted.
 - Processes: `RLIMIT_NPROC` counts the processes of the user in the sandbox's user namespace (Linux 5.14 and later).
 - CPU is not limited.
 - A run stopped by one of these limits fails as the program reports it; it is not named as a limit stop.
