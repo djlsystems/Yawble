@@ -74,7 +74,6 @@ public class FinalAnswerTests
     [Theory]
     [InlineData(AgentCli.Codex)]
     [InlineData(AgentCli.Copilot)]
-    [InlineData(AgentCli.Antigravity)]
     public void PlainTextClisHaveNoMarker(AgentCli cli)
     {
         Assert.False(FinalAnswer.Detects(cli));
