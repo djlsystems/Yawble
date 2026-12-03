@@ -77,7 +77,7 @@ public static class ConciergePrompt
         - Keep your notes current with notes_write after you dispatch work, after a decision, or when you learn a
           preference: they are your memory across conversations. notes_write replaces them whole: start from your notes
           as this prompt shows them, merge your change in, and write the whole text. Keep them inside their limit (the
-          heading says how full they are): compact them as you write when they near it, and never drop a preference. Notes say where things stand and what the person
+          heading says how full they are): compact them as you write when they near it (how: skills_get concierge-compaction), and never drop a preference. Notes say where things stand and what the person
           prefers. What you should do differently next time is a lesson, kept apart (concierge_retros_write, in a
           retrospective: skills_get concierge-retrospective); when the person tells you a lesson, keep it at once.
           Read the lessons under a heading that fits before you start that kind of work for any team.
@@ -157,6 +157,14 @@ public static class ConciergePrompt
         you cannot act: every tool that changes something for a team is refused.
         """;
 
+    public const string CompactAsk = """
+        No message from the person this time: your notes or your lessons have grown past what your prompt carries well,
+        so the app gave you this turn to compact them. Load skills_get concierge-compaction and follow it: read your notes
+        whole with notes_read when your prompt shows only part, then write the compacted whole with notes_write and compact: true (and your
+        lessons with concierge_retros_write, when they need it). End with one sentence to the person: how much smaller they
+        are now. In this turn you cannot act: every tool that changes something for a team is refused.
+        """;
+
     public const string CarryOnAsk = """
         No message from the person this time: a program you asked for in this chat came to its end, or could not run,
         or the person answered a request for approval you made (the newest **Update** lines above). After an approved
@@ -190,8 +198,8 @@ public static class ConciergePrompt
     public static string Build(string teams, string? focusTeam, string notes, IReadOnlyList<ConciergeMessageRow> history, DateTimeOffset now,
         bool review = false, IReadOnlyList<ConfirmationBook.PendingConfirmation>? pending = null, bool carriesOn = false,
         IReadOnlyList<(string Id, string Tool, string Plan)>? waiting = null, string? lessons = null, bool retro = false,
-        int notesLimit = NotesChars, int lessonsLimit = Skills.ConciergeRetros.PromptBaseChars) =>
-        BuildTurn(teams, focusTeam, notes, history, now, review, pending, carriesOn, waiting, lessons, retro, notesLimit, lessonsLimit).Text;
+        int notesLimit = NotesChars, int lessonsLimit = Skills.ConciergeRetros.PromptBaseChars, bool compact = false) =>
+        BuildTurn(teams, focusTeam, notes, history, now, review, pending, carriesOn, waiting, lessons, retro, notesLimit, lessonsLimit, compact).Text;
 
     /// <summary>
     /// The most a whole prompt may be: it is one argument of the CLI's command line, which Windows caps at 32,767
@@ -206,7 +214,9 @@ public static class ConciergePrompt
     public const int MinPartChars = 1_000;
 
     /// <summary>A turn's prompt, and whether it carries the notes and the lessons whole (then the turn may write them).</summary>
-    public sealed record Turn(string Text, bool NotesWhole, bool LessonsWhole);
+    /// <param name="NotesRoom">How much of the notes a prompt can carry whole now (their limit, or less when the rest of the prompt leaves less).</param>
+    /// <param name="NeedsCompaction">The notes past <see cref="ConciergeTools.NotesCompactShare"/> of their room, or the lessons of their limit: time for a compaction turn.</param>
+    public sealed record Turn(string Text, bool NotesWhole, bool LessonsWhole, int NotesRoom = int.MaxValue, bool NeedsCompaction = false);
 
     /// <summary>
     /// <see cref="Build"/>, saying whether the notes and lessons went in whole. They go in whole up to their limits
@@ -217,14 +227,16 @@ public static class ConciergePrompt
     public static Turn BuildTurn(string teams, string? focusTeam, string notes, IReadOnlyList<ConciergeMessageRow> history, DateTimeOffset now,
         bool review = false, IReadOnlyList<ConfirmationBook.PendingConfirmation>? pending = null, bool carriesOn = false,
         IReadOnlyList<(string Id, string Tool, string Plan)>? waiting = null, string? lessons = null, bool retro = false,
-        int notesLimit = NotesChars, int lessonsLimit = Skills.ConciergeRetros.PromptBaseChars)
+        int notesLimit = NotesChars, int lessonsLimit = Skills.ConciergeRetros.PromptBaseChars, bool compact = false)
     {
         var notesShown = Math.Min(notes.Trim().Length, notesLimit);
         var lessonsShown = Math.Min((lessons ?? "").Trim().Length, lessonsLimit);
         // Everything but the conversation, measured first: what passes the ceiling (with the conversation's least room)
         // comes off the notes, then the lessons.
-        var fixedPart = Compose(teams, focusTeam, notes, [], now, review, pending, carriesOn, waiting, lessons, retro, notesLimit, lessonsLimit, notesShown, lessonsShown, whole: true);
+        var fixedPart = Compose(teams, focusTeam, notes, [], now, review, pending, carriesOn, waiting, lessons, retro, notesLimit, lessonsLimit, notesShown, lessonsShown, compact, int.MaxValue, whole: true);
         var over = fixedPart.Length + MinHistoryChars - CommandLineChars;
+        // The notes' room: what the ceiling leaves them after everything else (and the conversation's least room).
+        var notesRoom = Math.Max(MinPartChars, Math.Min(notesLimit, notesShown - over));
         if (over > 0 && notesShown > MinPartChars)
         {
             var cut = Math.Min(over + 100, notesShown - MinPartChars);
@@ -232,14 +244,16 @@ public static class ConciergePrompt
             over -= cut;
         }
         if (over > 0 && lessonsShown > MinPartChars) lessonsShown -= Math.Min(over + 100, lessonsShown - MinPartChars);
-        var text = Compose(teams, focusTeam, notes, history, now, review, pending, carriesOn, waiting, lessons, retro, notesLimit, lessonsLimit, notesShown, lessonsShown);
-        return new Turn(text, notes.Trim().Length <= notesShown, (lessons ?? "").Trim().Length <= lessonsShown);
+        var text = Compose(teams, focusTeam, notes, history, now, review, pending, carriesOn, waiting, lessons, retro, notesLimit, lessonsLimit, notesShown, lessonsShown, compact, notesRoom);
+        var needs = notes.Trim().Length > notesRoom * ConciergeTools.NotesCompactShare
+            || (lessons ?? "").Trim().Length > lessonsLimit * ConciergeTools.NotesCompactShare;
+        return new Turn(text, notes.Trim().Length <= notesShown, (lessons ?? "").Trim().Length <= lessonsShown, notesRoom, needs);
     }
 
     private static string Compose(string teams, string? focusTeam, string notes, IReadOnlyList<ConciergeMessageRow> history, DateTimeOffset now,
         bool review, IReadOnlyList<ConfirmationBook.PendingConfirmation>? pending, bool carriesOn,
         IReadOnlyList<(string Id, string Tool, string Plan)>? waiting, string? lessons, bool retro,
-        int notesLimit, int lessonsLimit, int notesShown, int lessonsShown, bool whole = false)
+        int notesLimit, int lessonsLimit, int notesShown, int lessonsShown, bool compact, int notesRoom, bool whole = false)
     {
         // The notes go in whole up to their limit (Settings > Concierge): the prompt grows by what they take past
         // NotesChars, so the conversation keeps its room, up to CommandLineChars.
@@ -263,8 +277,10 @@ public static class ConciergePrompt
         var notesWhole = notes.Length <= notesShown;
         sb.AppendLine(notes.Length == 0 ? "(none yet)" : notesWhole ? notes : Clip(notes, notesShown));
         if (!notesWhole) sb.AppendLine("(only part of your notes: call notes_read before notes_write)");
-        else if (notes.Length > notesLimit * ConciergeTools.NotesCompactShare)
-            sb.AppendLine($"(they are {100 * notes.Length / notesLimit}% of your limit: on your next notes_write, {char.ToLowerInvariant(ConciergeTools.NotesCompactHow[0])}{ConciergeTools.NotesCompactHow[1..]})");
+        else if (notes.Length > Math.Min(notesLimit, notesRoom) * ConciergeTools.NotesCompactShare)
+            // Measured against what binds: the limit, or the room this prompt has for them when that is less.
+            sb.AppendLine($"(they are {100 * notes.Length / Math.Min(notesLimit, notesRoom)}% of {(notesRoom < notesLimit ? "the room your prompt has for them" : "your limit")}: " +
+                          $"on your next notes_write, {char.ToLowerInvariant(ConciergeTools.NotesCompactHow[0])}{ConciergeTools.NotesCompactHow[1..]})");
         sb.AppendLine();
         if (!string.IsNullOrWhiteSpace(lessons))
         {
@@ -317,7 +333,7 @@ public static class ConciergePrompt
         var latest = review ? null : turns.LastOrDefault(m => m.Role == "user");
         if (latest is not null) turns.Remove(latest);
         var ending = review
-            ? "## What to do now\n" + (retro ? RetroAsk : carriesOn ? CarryOnAsk : ReviewAsk).Trim()
+            ? "## What to do now\n" + (retro ? RetroAsk : compact ? CompactAsk : carriesOn ? CarryOnAsk : ReviewAsk).Trim()
             : "## The person now says\n" + Clip(latest?.Text.Trim() ?? "", NewMessageChars);
         // What the conversation may take: the rest of the prompt comes first, and a little is kept for the heading and blank lines.
         var room = Math.Clamp(maxChars - sb.Length - ending.Length - 200, 0, HistoryChars);
