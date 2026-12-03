@@ -26,9 +26,11 @@ public sealed record DigestLease(string Member, string What, DateTimeOffset Aske
 /// <param name="State">open, completed, closed or expired.</param>
 /// <param name="Thread">The deliverable's messages, oldest first.</param>
 /// <param name="Testers">The team's testers by member name (Board.TesterRule): a tester's report is what sends work back.</param>
+/// <param name="MostWaitedOn">From the deliverable's time split (Board.TimelineCalculator): who it waited on most; null when nothing waited.</param>
 public sealed record DigestInput(
     long Deliverable, string Team, string State, IReadOnlyList<Message> Thread, IReadOnlyList<DigestRun> Runs,
-    IReadOnlyList<DigestAsk> Asks, IReadOnlyList<DigestLease> Leases, IReadOnlySet<string> Testers, DateTimeOffset Now, string Manager = "Manager");
+    IReadOnlyList<DigestAsk> Asks, IReadOnlyList<DigestLease> Leases, IReadOnlySet<string> Testers, DateTimeOffset Now, string Manager = "Manager",
+    WaitedOn? MostWaitedOn = null);
 
 /// <summary>The digest's own counts: what <see cref="Eventful"/> decides on, and what its first lines say.</summary>
 /// <param name="Cards">Pieces of work: each (member, card) a member other than the Manager was told about; a tell without a card is one piece per member.</param>
@@ -133,6 +135,8 @@ public static partial class DeliverableDigest
             $"Counts: runs not completed {counts.RunsNotCompleted}; failed commands {counts.FailedCommands}; told again {counts.Retold}; " +
             $"sent back {counts.SendBacks}; blocked {counts.Blocked}; questions to the person {counts.Questions}; host asks {counts.NetworkAsks}; tool asks {counts.ToolAsks}.",
         };
+        // Who the deliverable's Waiting on a teammate time was spent waiting on most; absent when it never waited.
+        if (input.MostWaitedOn is { } mostWaitedOn) lines.Add(mostWaitedOn.Text);
 
         // The cards the person accepted closing over a tester's FAIL, in the board's own words (the text quoted).
         if (ends is { Type: MessageTypes.DeliverableCompleted } && ClosedOverFail.Read(ends.Payload) is { Count: > 0 } overFail)

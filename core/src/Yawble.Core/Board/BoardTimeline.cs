@@ -216,6 +216,7 @@ public sealed class BoardTimeline(BoardStore store)
     public static string Describe(TimeSummary t) =>
         $"{Duration(t.OverallMs)}{(t.Open ? " so far, open" : $", {t.EndedHow}")}" +
         (t.Breakdown.Count == 0 ? "" : $" ({string.Join(", ", t.Breakdown.Select(b => $"{b.Category} {Duration(b.Ms)}"))})") +
+        (t.MostWaitedOn is { } w ? $"; {w.Text}" : "") +
         (t.Rebuilt ? " [rebuilt from history]" : "");
 
     // ---------------------------------------------------------------- plumbing

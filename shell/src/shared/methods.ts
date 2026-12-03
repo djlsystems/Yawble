@@ -336,6 +336,8 @@ export const CORE_METHODS = {
   'teams.agents': m<{ teamId: number }, any>(),
   'teams.approvals': m<{ teamId: number }, any>(),
   'teams.archive': m<{ teamId: number }, any>(),
+  /** The Team page's banner: where work piles up ("TesterWren has 3 cards queued; 2 developers idle: hire a tester?"), or null. */
+  'teams.bottleneck': m<{ teamId: number }, { bottleneck: string | null }>(),
   'teams.checkRepos': m<{ name?: string; repos: ({ url: string } | { path: string })[] }, { results: { ok: boolean; reason?: string }[] }>(),
   'teams.create': m<Loose, { teamId: number; main?: string | null; added?: string[] }>(),
   'teams.githubRepos': m<None, { github: { nameWithOwner: string; url: string }[]; recent: string[] }>(),

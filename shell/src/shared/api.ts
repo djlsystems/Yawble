@@ -468,6 +468,8 @@ export interface ItemTime {
   rebuilt: boolean;
   /** Adds up to overallMs exactly. */
   breakdown: { category: TimeCategory; ms: number }[];
+  /** A deliverable: the member its Waiting on a teammate time waited on most, and for how long; absent when nothing waited. */
+  mostWaitedOn?: { member: string; ms: number } | null;
 }
 export type TimelineMarkerKind = 'planned' | 'started' | 'reopen' | 'handback' | 'decision-asked' | 'decision-answered' | 'watchdog-end' | 'expired';
 /** One stretch of one category; end null (or absent) while it is still going. */
