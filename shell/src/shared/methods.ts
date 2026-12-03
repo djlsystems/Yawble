@@ -44,6 +44,7 @@ import type {
 import type { BranchRealignParams, CommitsResolveParams, GitDeleteBranchesParams, GitRepoParams, GitTeamRef, GitWebLinkParams } from './coreTypes';
 // link .. updates
 import type {
+  LogsCutoffParams, LogsPruneAnswer, LogsQueryParams, LogsRetentionAnswer, LogsValuesParams,
   ScriptAppSettings, ScriptBreakpoint, ScriptCodeChat, ScriptCodeMessage, ScriptDebugEvaluation, ScriptDebugMove,
   ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExport, ScriptFileContent,
   ScriptIntegration, ScriptOk, ScriptProposal, ScriptProposalAnswer, ScriptReadResult, ScriptRun, ScriptRunDetail,
@@ -285,13 +286,13 @@ export const CORE_METHODS = {
   'link.setDeviceAccess': m<{ user: string; access: 'full' | 'read' }, LinkDevices>(),
   'link.setSigning': m<{ mode: SigningMode }, LinkDevices>(),
 
-  'logs.prune': m<Loose, { deleted: number }>(),
-  'logs.prunePreview': m<Loose, LogPrunePreview>(),
-  'logs.query': m<Loose, LogPage>(),
-  'logs.setRetention': m<Loose, { retentionDays: number }>(),
-  'logs.sources': m<Loose, LogSourceInfo[]>(),
-  'logs.values': m<Loose, string[]>(),
-  'logs.who': m<Loose, LogWho>(),
+  'logs.prune': m<LogsCutoffParams & { confirm: true }, LogsPruneAnswer>(),
+  'logs.prunePreview': m<LogsCutoffParams, LogPrunePreview>(),
+  'logs.query': m<LogsQueryParams, LogPage>(),
+  'logs.setRetention': m<{ source: string; days: number }, LogsRetentionAnswer>(),
+  'logs.sources': m<None, LogSourceInfo[]>(),
+  'logs.values': m<LogsValuesParams, string[]>(),
+  'logs.who': m<None, LogWho>(),
 
   'members.add': m<{ teamId: number; name: string; cli: string }, any>(),
   'members.get': m<{ memberId: number }, MemberRow>(),

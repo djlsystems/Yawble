@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
-import type { LogColumn, LogPage, LogPrunePreview, LogSourceInfo, LogWho } from '../../../shared/coreTypes';
+import type { LogColumn, LogPage, LogPrunePreview, LogSourceInfo, LogsLevelFilter, LogWho } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import Modal from './Modal.vue';
@@ -31,7 +31,7 @@ const member = ref(props.member ?? '');
 /** All activity only: the app's own rows (backlog, settings, triggers, link, backups...), no team or member. */
 const app = ref(false);
 /** The Level filter (a source with levels: All activity, Diagnostics): '' every level but debug, 'all', or one level. */
-const level = ref('');
+const level = ref<LogsLevelFilter | ''>('');
 const filters = reactive<Record<string, string>>({});
 const values = reactive<Record<string, string[]>>({});
 const fromDay = ref('');
