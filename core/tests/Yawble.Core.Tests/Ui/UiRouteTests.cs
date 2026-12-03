@@ -110,6 +110,7 @@ public class UiRouteTests
         teams.agents: read
         teams.approvals: read
         teams.archive: change
+        teams.bottleneck: read
         teams.checkRepos: change
         teams.create: change
         teams.defaults: read

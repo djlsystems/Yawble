@@ -21,6 +21,7 @@ public static class TeamPrompt
             lines.Add($"Your standing job on the team: {run.Instructions.Trim()}");
         lines.AddRange(ApprovalLines(run.Approvals));
         lines.AddRange(OpenQuestionLines(run.OpenQuestions));
+        if (run.Member.Role == MemberRole.Manager && !string.IsNullOrWhiteSpace(run.Bottleneck)) lines.Add(run.Bottleneck);
         // team_retros is not offered by name: its text is in the prompt below.
         var skills = run.Skills().Where(x => x.Name != role && x.Name != Skills.TeamRetros.Name).ToList();
         if (skills.Count > 0)

@@ -8,11 +8,14 @@ export type { WorkBucket, WorkBucketSize };
 
 const Day = 86_400_000;
 
-/** The bucket a range gets until the person picks one: Day up to 30 days, Week up to about 6 months, Month up to 2 years, else Quarter. */
+/**
+ * The bucket a range gets until the person picks one: Day up to 30 days, Week up to 183 days (about 6 months), Month up to
+ * 731 days (2 years), else Quarter. The same edges as the core's WorkSeries.DefaultBucket.
+ */
 export function defaultBucket(from: Date | string | number, to: Date | string | number): WorkBucketSize {
   const days = (new Date(to).getTime() - new Date(from).getTime()) / Day;
   if (!Number.isFinite(days) || days <= 30) return 'day';
-  if (days <= 184) return 'week';
+  if (days <= 183) return 'week';
   if (days <= 731) return 'month';
   return 'quarter';
 }
