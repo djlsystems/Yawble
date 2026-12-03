@@ -950,9 +950,12 @@ public sealed class SandboxLauncher(
             // The team's documents, made on a member's first run (owner-only, like the member's own folders).
             if (synthetic is null && layout.TeamRoot.Length > 0)
                 layout = layout with { TeamDocuments = layout.TeamDocumentsCandidate };
+            // The deny list's look at the host (as DeniedLstat below): a denial through a dangling link then ".." that reads
+            // as a grant refuses the run (card 1037).
+            var deniedLstat = host.Os == TargetOs.Windows ? null : host.Lstat ?? DeniedLinks.HostLstat;
             var merged = synthetic is not null
-                ? PolicyMerger.Merge(policies.GetGlobal(), null, null, layout, host.Canonicalize)
-                : policies.Effective(member.Id, layout);
+                ? PolicyMerger.Merge(policies.GetGlobal(), null, null, layout, host.Canonicalize, deniedLstat: deniedLstat)
+                : policies.Effective(member.Id, layout, deniedLstat: deniedLstat);
             if (merged.Violations.Count > 0) return Fail("the effective policy is refused: " + string.Join("; ", merged.Violations));
             policy = merged.Policy;
         }
