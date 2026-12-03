@@ -161,6 +161,34 @@ describe('the You node gets the network and tool asks', () => {
     }
   });
 
+  // Certificate checks (OCSP/CRL to the built-in hosts) are forwarded by the gateway as counted "cert-check"
+  // rows, never an ask. Should such a row, or a decided ask for a cert-check host, reach the list, it is no network
+  // ask item and no "need you": only real pending asks count.
+  it('a cert-check gateway row or a decided ask never becomes a network ask entry or a "need you"', async () => {
+    const certRow = { id: 41, at: '2026-12-02T20:00:00Z', runId: 9, kind: 'cert-check', refused: false, vhost: 'ocsp.digicert.com',
+      method: 'POST', path: '/', status: 200, detail: 'certificate check', count: 6, team: 'payments', member: 'payments/Ana', memberName: 'Ana' };
+    netAsks = [
+      certRow as unknown as NetworkAsk,
+      { ...certRow, id: 42, vhost: 'r3.o.lencr.org', state: 'cert-check' } as unknown as NetworkAsk,
+      net({ id: 43, host: 'crl3.digicert.com', domain: 'digicert.com', state: 'allowed' } as Partial<NetworkAsk>),
+      null as unknown as NetworkAsk,
+      net({ id: 44, host: 'api.nuget.org' }),
+    ];
+    const w = await view();
+    expect(lastAsks()).toEqual([{ key: expect.stringMatching(/^n:/), kind: 'network', team: 'payments', member: 'Ana', label: 'api.nuget.org' }]);
+    expect(theModel().needYouItems().map((i) => [i.kind, i.label])).toEqual([['network', 'api.nuget.org']]);
+    expect(w.get('[data-test=monitor-counts]').text()).toContain('1 need you');
+
+    // Only cert-check rows: nothing needs the person.
+    netAsks = [certRow as unknown as NetworkAsk];
+    emit('network.asksChanged');
+    await settle();
+    expect(lastAsks()).toEqual([]);
+    expect(theModel().needYouItems()).toEqual([]);
+    expect(w.get('[data-test=monitor-counts]').text()).toContain('0 need you');
+    expect(youFx(theModel())).toHaveLength(0);
+  });
+
   it('unmounting stops listening', async () => {
     const w = await view();
     const before = unsubscribed;

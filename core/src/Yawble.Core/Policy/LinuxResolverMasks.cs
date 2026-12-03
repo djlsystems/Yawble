@@ -11,7 +11,8 @@ namespace Yawble.Core.Policy;
 /// and the seccomp filter still allows Unix sockets. With /etc/nsswitch.conf and /etc/resolv.conf masked, glibc loads no
 /// lookup module and asks the sandbox's own loopback. A user who exists only in sssd or LDAP has no passwd entry inside.
 /// Release 1.1.0 refuses to start on a denied path that is a dangling link or a loop (Linux and macOS), and
-/// <see cref="Present"/> never emits one. docs/architecture.md ("Linux name lookups") gives the reasoning.
+/// <see cref="Present"/> never emits one; every other denied path is walked by <see cref="DeniedLinks"/>.
+/// docs/architecture.md ("Linux name lookups", "Dangling links in the deny list") gives the reasoning.
 /// </summary>
 public static class LinuxResolverMasks
 {

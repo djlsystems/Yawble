@@ -51,9 +51,11 @@ public sealed class BusScriptTells(BusEngine bus) : IScriptTellBus
 ///   rule asks first for waits for the person's approval in Needs you, as an agent's call does: approved, it is sent
 ///   and the call returns; declined, the call fails with the person's note. That wait does not count toward the
 ///   script's timeout, and the run's log says what it waits for. A run that ends withdraws its waiting request;
-/// - a mailbox (an Email integration turned on for the team): list, get, search, thread, markRead or move, with the
+/// - a mailbox (an Email integration turned on for the team): list, get, search, thread, markRead, move or send, with the
 ///   arguments of <see cref="Yawble.Core.Email.MailOperations"/>; the result is the operation's own JSON (list:
-///   { messages, cursorReset }).
+///   { messages, cursorReset }). send goes under the team's send policy for the mailbox (IntegrationService.EmailSend.cs),
+///   attaches files only from the run's readable folders, and writes "sent mail through ... to ...: subject" in the run's
+///   log; a Test run's send writes "[test run] would send to &lt;recipients&gt;: &lt;subject&gt;" and sends nothing.
 /// A name is a mailbox when one has it; "email:name" and "api:name" say which is meant when both have it.
 ///
 /// hostTask.run { name, reason }: one of the team's host tasks (<see cref="IScriptHostTasks"/>), asked for as the
@@ -417,6 +419,8 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
             // An operation that asks first waits for the person: not the script's own time, and said in the run's log.
             Waiting = waits.Waiting,
             Said = what => store.AppendLog(run.RunId, $"[yawble] {what}\n"),
+            // A mailbox send attaches files only from where a tell may: the team's documents and the folders granted to the script or its team.
+            AttachRoots = readableRoots(script),
         };
         if (await IsMailboxAsync(name, ct)) return await MailboxAsync(run, caller, name, operation, callArgs, ct);
         if (api is null) throw new ScriptRefusal("integrations are not available on this computer");
@@ -456,7 +460,8 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         catch (ArgumentException e) { throw new ScriptRefusal($"{name} {operation}: {e.Message}"); }
         if (!result.Sent)
         {
-            store.AppendLog(run.RunId, $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}\n");
+            // a send says who it would go to and its subject; any other changing call its arguments
+            store.AppendLog(run.RunId, result.Would is { } would ? $"[test run] {would}\n" : $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}\n");
             return null;
         }
         return result.Value;

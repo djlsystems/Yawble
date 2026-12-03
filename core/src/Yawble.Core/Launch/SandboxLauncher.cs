@@ -23,6 +23,9 @@ namespace Yawble.Core.Launch;
 /// set, is read at every launch in place of both: its PATH folders and its read-only grants (<see cref="HostTools.DetectSet"/>).
 /// <paramref name="WindowsBuildNow"/> (Windows): this PC's build, read before every launch; a build below
 /// <see cref="WindowsBuildCheck"/>'s table ends the launch before the sandbox is called, with the build it needs. Null: no check.
+/// <paramref name="Lstat"/> (Linux and macOS): the lstat-like look at the host each run's deny list is walked with
+/// (<see cref="DeniedLinks"/>: a dangling link is denied as its would-be target, a loop is left out, each logged); the
+/// real disk when null, tests pass a fake.
 /// </summary>
 public sealed record LaunchHost(
     TargetOs Os,
@@ -38,7 +41,8 @@ public sealed record LaunchHost(
     string? UserTempDir = null,
     RunTempOwner? RunTempOwner = null,
     Func<HostToolSet>? ToolsNow = null,
-    Func<WindowsBuild?>? WindowsBuildNow = null);
+    Func<WindowsBuild?>? WindowsBuildNow = null,
+    Func<string, PathEntry>? Lstat = null);
 
 /// <summary>
 /// The host tools a run gets: the folders on its PATH (<see cref="RunLayout.HostToolFolders"/>) and what it may read of
@@ -395,7 +399,8 @@ public static class HostTools
     /// <item>Really in /usr/bin or /bin (<see cref="LinuxSandboxReads"/>, after links): nothing, as every run's PATH has it and
     /// every sandbox reads it. A link in a system folder that goes into the home is not system: it is granted as below.</item>
     /// <item>Really /usr/local/bin/node: on every run's PATH, but the sandbox does not mount /usr/local, so the program file
-    /// and /usr/local/lib/node_modules (when there) are granted read-only. A link there is skipped (it is not inside).</item>
+    /// and /usr/local/lib/node_modules (when there, by its real path, and only while that is still inside /usr/local and
+    /// no shared folder, the home or the app's root) are granted read-only. A link there is skipped (it is not inside).</item>
     /// <item>Elsewhere, real program &lt;prefix&gt;/bin/node: &lt;prefix&gt; read-only (~/.local/node,
     /// ~/.nvm/versions/node/v22.11.0, an fnm installation folder), and its real bin folder on PATH.</item>
     /// <item>When &lt;prefix&gt; is a folder that holds more than this Node.js (~/.local, /opt, /usr/local, an nvm, Volta or fnm
@@ -429,6 +434,26 @@ public static class HostTools
         foreach (var folder in shared.ToList())
             if (realPath(folder)?.Replace('\\', '/').TrimEnd('/') is { Length: > 0 } real && real != folder) shared.Add(real);
         bool IsShared(string prefix) => shared.Contains(prefix) || prefix.EndsWith("/node-versions", StringComparison.Ordinal);
+        // /usr/local as given and after links: a modules folder is granted only by its real path, and only while that is
+        // still at least two levels inside /usr/local (never /usr/local, /usr/local/lib or another folder of programs).
+        var usrLocal = new List<string> { "/usr/local" };
+        if (TryReal("/usr/local") is { } realLocal && realLocal != "/usr/local") usrLocal.Add(realLocal);
+        string? TryReal(string path)
+        {
+            try
+            {
+                var r = (realPath(path) ?? path).Replace('\\', '/');
+                return r.Length > 1 ? r.TrimEnd('/') : r;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; } // a loop, unreadable
+        }
+        string? UsrLocalModules(string given)
+        {
+            if (TryReal(given) is not { } real || !Safe(given) || !Safe(real) || IsShared(given) || IsShared(real)) return null;
+            foreach (var local in usrLocal)
+                if (real.StartsWith(local + "/", StringComparison.Ordinal) && real[(local.Length + 1)..].Contains('/')) return real;
+            return null;
+        }
         var dirs = folders.Select(d => d.Trim()).Where(d => d.StartsWith('/')).Select(d => d.Length > 1 ? d.TrimEnd('/') : d).Distinct(StringComparer.Ordinal);
         HostToolSet? first = null;
         foreach (var dir in dirs)
@@ -447,8 +472,11 @@ public static class HostTools
                 // the program file itself and /usr/local/lib/node_modules, read-only, never /usr/local. Only a real file
                 // called node: a link there (node -> node-22) is not in the sandbox, so node would not be found by name.
                 if (name != "node") continue;
-                var modules = "/usr/local/lib/node_modules";
-                set = new HostToolSet([], folderExists(modules) ? [real, modules] : [real]);
+                const string modules = "/usr/local/lib/node_modules";
+                var grants = new List<string> { real };
+                if (UsrLocalModules(modules) is { } realModules && folderExists(realModules)) grants.Add(realModules);
+                if (!grants.All(Safe)) continue;
+                set = new HostToolSet([], grants);
             }
             else if (system)
             {
@@ -980,15 +1008,27 @@ public sealed class SandboxLauncher(
                         TeamEnv = member.TeamEnv,
                         // The team's "Allow localhost (macOS)"; the compiler uses it for macOS requests only.
                         AllowLocalhost = member.AllowLocalhost,
+                        // Linux and macOS: the deny list is looked at on the host at every launch (a link mended or
+                        // broken since the last run counts).
+                        DeniedLstat = host.Os == TargetOs.Windows ? null : host.Lstat ?? DeniedLinks.HostLstat,
+                        // Read the web: the CA's public certificate and the env that points the run's clients at it,
+                        // only when this run's team has it on (the gateway factory decided, GatewayRunFactory).
+                        ReadWeb = gateway.ReadWeb,
                     };
                     Compiling?.Invoke(spec);
                     compiled = SandboxRequestCompiler.Compile(policy, spec, host.Canonicalize);
+                    foreach (var change in compiled.DeniedChanges) log?.Invoke($"{runKey}: {change.Describe()}");
                     // What this run really ran with, for the run's record (and cost over time): agent, resolved model, CLI version, argv.
                     records.RanWith(runKey, member.Agent ?? cliName, resolvedModel.Model, resolvedModel.Source, cliInstall.Version,
                         Agents.RunArgv.ForRecord(compiled.Argv, request.Prompt, [token, .. layout.CliInstall.SecretEnvironment.Values, AgentPresets.CopilotPlaceholder(token)]));
                     if (request.Bus?.Checkout?.CloneBaseCommit is { } cloneBase) records.BaseCommit(runKey, cloneBase);
                     gateway.Configure(compiled.Gateway);
                     RunFolders.Prepare(layout, compiled.Seeds);
+                    // Read the web off for this run: an earlier run's CA files (public certificates) are removed, so a
+                    // client that looks for them by name finds none.
+                    if (spec.ReadWeb is null)
+                        foreach (var file in new[] { SandboxRequestCompiler.ReadWebCaFile(layout), SandboxRequestCompiler.ReadWebBundleFile(layout) })
+                            if (Ops.HostWrites.Exists(layout.Workspace, file)) Ops.HostWrites.Delete(layout.Workspace, file);
                     if (spec.RunTemp is { } folder)
                     {
                         runTemp = folder;

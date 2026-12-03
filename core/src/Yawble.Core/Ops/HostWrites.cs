@@ -33,16 +33,29 @@ internal static class HostWrites
     /// </summary>
     public static void CreateDirectory(string root, string dir)
     {
-        var at = Path.GetFullPath(root);
+        var at = Full(root);
         foreach (var part in Parts(root, dir))
         {
             at = Path.Combine(at, part);
-            if (PathLinks.IsLink(at)) throw Link(at);
-            if (Directory.Exists(at)) continue;
-            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(at);
+            if (PathLinks.IsLink(at, N(at))) throw Link(at);
+            if (Directory.Exists(N(at))) continue;
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(N(at));
             else Directory.CreateDirectory(at, OwnerOnlyFolder);
         }
     }
+
+    /// <summary>
+    /// The full path of <paramref name="path"/>: a \\?\ path (Windows) is taken as it is, never normalised, and given in its
+    /// plain form (so "notes." stays "notes.", never "notes"); any other path is made full as before.
+    /// </summary>
+    private static string Full(string path) => WindowsDelete.Given(path);
+
+    /// <summary>
+    /// The form a file system call is made with: on Windows a path with a name ending in a dot or a space goes as \\?\ (which
+    /// keeps that name; a plain path would lose the dot or space and reach its neighbour); every other path as it is.
+    /// </summary>
+    private static string N(string path) =>
+        OperatingSystem.IsWindows() && path.Split('\\').Any(s => s.Length > 0 && (s[^1] is '.' or ' ')) ? WindowsDelete.Extended(path) : path;
 
     public static void WriteAllText(string root, string file, string text) =>
         WriteAllBytes(root, file, new System.Text.UTF8Encoding(false).GetBytes(text));
@@ -50,17 +63,17 @@ internal static class HostWrites
     /// <summary>Writes <paramref name="file"/> (owner-only on Unix), making its folder: temp file, then rename.</summary>
     public static void WriteAllBytes(string root, string file, byte[] bytes)
     {
-        var target = Path.GetFullPath(file);
+        var target = Full(file);
         var dir = Path.GetDirectoryName(target) ?? throw new HostWriteRefusedException($"'{file}' has no folder");
         CreateDirectory(root, dir);
-        var isLink = PathLinks.IsLink(target);
-        if (!isLink && Directory.Exists(target)) throw new HostWriteRefusedException($"'{target}' is a folder, so no file is written there");
+        var isLink = PathLinks.IsLink(target, N(target));
+        if (!isLink && Directory.Exists(N(target))) throw new HostWriteRefusedException($"'{target}' is a folder, so no file is written there");
         var temp = target + ".yawble-" + Guid.NewGuid().ToString("N")[..12];
         try
         {
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
             if (!OperatingSystem.IsWindows()) options.UnixCreateMode = OwnerOnlyFile;
-            using (var stream = new FileStream(temp, options))
+            using (var stream = new FileStream(N(temp), options))
             {
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
@@ -68,12 +81,12 @@ internal static class HostWrites
             BeforeRename.Value?.Invoke(target);
             // A second look with the temp file in place: a folder swapped for a link since the first one refuses the write.
             if (FirstLinkedFolder(root, dir) is { } linked) throw Link(linked);
-            if (PathLinks.IsLink(target)) RemoveLink(target);
-            File.Move(temp, target, overwrite: true);
+            if (PathLinks.IsLink(target, N(target))) RemoveLink(target);
+            File.Move(N(temp), N(target), overwrite: true);
         }
         catch
         {
-            try { File.Delete(temp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            try { File.Delete(N(temp)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             throw;
         }
     }
@@ -87,15 +100,15 @@ internal static class HostWrites
     /// </summary>
     public static byte[]? Read(string root, string file, long maxBytes)
     {
-        var target = Path.GetFullPath(file);
+        var target = Full(file);
         var dir = Path.GetDirectoryName(target) ?? throw new HostWriteRefusedException($"'{file}' has no folder");
         if (FirstLinkedFolder(root, dir) is { } linked) throw Link(linked);
-        if (PathLinks.IsLink(target)) throw Link(target);
-        if (Directory.Exists(target)) throw new HostWriteRefusedException($"'{target}' is a folder, not a file");
-        if (!File.Exists(target)) return null;
-        using var stream = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (PathLinks.IsLink(target, N(target))) throw Link(target);
+        if (Directory.Exists(N(target))) throw new HostWriteRefusedException($"'{target}' is a folder, not a file");
+        if (!File.Exists(N(target))) return null;
+        using var stream = new FileStream(N(target), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         // The name is looked at again once the file is open: the file read is the one that was checked.
-        if (PathLinks.IsLink(target)) throw Link(target);
+        if (PathLinks.IsLink(target, N(target))) throw Link(target);
         if (stream.Length > maxBytes) throw new HostWriteRefusedException($"'{target}' is larger than {maxBytes} bytes");
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
@@ -108,9 +121,9 @@ internal static class HostWrites
     /// </summary>
     public static bool Exists(string root, string file)
     {
-        var target = Path.GetFullPath(file);
+        var target = Full(file);
         if (FirstLinkedFolder(root, Path.GetDirectoryName(target)!) is { } linked) throw Link(linked);
-        return PathLinks.IsLink(target) || File.Exists(target);
+        return PathLinks.IsLink(target, N(target)) || File.Exists(N(target));
     }
 
     /// <summary>
@@ -119,10 +132,10 @@ internal static class HostWrites
     /// </summary>
     public static void Delete(string root, string file)
     {
-        var target = Path.GetFullPath(file);
+        var target = Full(file);
         if (FirstLinkedFolder(root, Path.GetDirectoryName(target)!) is { } linked) throw Link(linked);
-        if (PathLinks.IsLink(target)) RemoveLink(target);
-        else File.Delete(target);
+        if (PathLinks.IsLink(target, N(target))) RemoveLink(target);
+        else File.Delete(N(target));
     }
 
     /// <summary>Tests only: runs after the temp file is written and before the rename, with the target's path.</summary>
@@ -134,11 +147,11 @@ internal static class HostWrites
     /// <summary>The first folder from just below <paramref name="root"/> down to <paramref name="dir"/> that is a link; null when none is.</summary>
     private static string? FirstLinkedFolder(string root, string dir)
     {
-        var at = Path.GetFullPath(root);
+        var at = Full(root);
         foreach (var part in Parts(root, dir))
         {
             at = Path.Combine(at, part);
-            if (PathLinks.IsLink(at)) return at;
+            if (PathLinks.IsLink(at, N(at))) return at;
         }
         return null;
     }
@@ -146,8 +159,8 @@ internal static class HostWrites
     /// <summary>The folder names from <paramref name="root"/> down to <paramref name="path"/>; refused when the path is not inside the root.</summary>
     private static string[] Parts(string root, string path)
     {
-        var top = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var top = Path.TrimEndingDirectorySeparator(Full(root));
+        var full = Path.TrimEndingDirectorySeparator(Full(path));
         if (string.Equals(top, full, PathComparison)) return [];
         if (!full.StartsWith(top + Path.DirectorySeparatorChar, PathComparison))
             throw new HostWriteRefusedException($"'{path}' is not inside '{root}'");
@@ -157,7 +170,7 @@ internal static class HostWrites
     /// <summary>Removes a link itself. Windows deletes a folder link (a junction, a folder's symbolic link) as a folder.</summary>
     private static void RemoveLink(string path)
     {
-        if (OperatingSystem.IsWindows() && (File.GetAttributes(path) & FileAttributes.Directory) != 0) Directory.Delete(path);
-        else File.Delete(path);
+        if (OperatingSystem.IsWindows() && (File.GetAttributes(N(path)) & FileAttributes.Directory) != 0) Directory.Delete(N(path));
+        else File.Delete(N(path));
     }
 }

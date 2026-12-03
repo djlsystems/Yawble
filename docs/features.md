@@ -261,6 +261,22 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   was refused: the method and a short path, without its query), how many times it was refused since when, and what a
   package registry is for (api.nuget.org: NuGet; registry.npmjs.org: npm; pypi.org and files.pythonhosted.org: pip).
   The strip is one scrolling box at most half the window high (40% on a phone), so the view below stays usable.
+  - **One item per card**: a member's waiting requests from the same card (or, with no card, the same deliverable)
+    are one item, whatever their domains: "For card 12: api.nuget.org, registry.npmjs.org (2 hosts)". This
+    covers the refusals of the member's run going, its `request_host` calls and the card's named hosts. Two cards'
+    requests are never one item, even under one domain. A refusal with no run going is grouped by domain as above.
+  - **One answer for the item**: Allow (for the agent, the team or everywhere) allows every host the item lists, and
+    Deny denies each of them and tells the member once. Only the hosts the item listed when you clicked are answered:
+    a host that arrives after is its own answer. Each host's decision is stored on its own, as for a single request.
+    The domain allow is offered only when every host of the item is under one domain.
+  - **Several hosts in one request**: `request_host` takes a list (`hosts`), up to 50 hosts in one call, and they
+    are one item. Each entry is read as a host name: case and a trailing dot are normalised, a URL is read as its host
+    (https://x.com/a is x.com), a repeat counts once, an empty entry is skipped; a port, a path without a scheme, an IP
+    address, a private or vendor name is refused with its reason and not asked. More than 50 refuses the whole call.
+    A host already allowed for the member, or denied for it in the last 24 hours, is not asked again.
+  - **Hosts named on a card**: the Manager can list the hosts a card's work needs (`board` plan or edit with
+    `hosts`, checked the same way; edit replaces the list). When the Manager tells a member that card, the hosts not
+    already allowed for that member are asked at once, in one item, before the member's run is refused them.
   - **Answer all**: with two or more items waiting, a bar above them answers every item at once: **Allow all for
     their agents**, **Allow all for their teams**, **Allow all everywhere** or **Deny all**. The first click says what
     it will do; **Confirm** sends it. Each item is answered as its own buttons would with the host choice (never the
@@ -283,12 +299,24 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     listing all of them.
   Only the host or the domain allow you chose is added, only after your click, through the same checks as a policy
   change; it applies from the member's next run. A later refusal of a host the domain allow covers is not asked about:
-  the agent is told the host is allowed from its next run. After an allow the team's Manager is told "<host> is now allowed for <member>; retry what was
-  blocked"; allows within 5 s of each other reach it as one message listing every host ("crl3.digicert.com and
-  ocsp.digicert.com are now allowed for Priya; ..."), so it runs once. A domain allow is one message too, naming the
-  pattern and every member whose requests it closed ("*.digicert.com is now allowed for Priya and Bo; ..."). A member whose own override narrows the host list also gets the host in its loosen block for an everywhere
-  answer; a team's list is added after the override, so it reaches that member as it is. The Manager is told only once
-  the member's effective hosts include it. If the policy store refuses the change, the item stays and shows why: in a
+  the agent is told the host is allowed from its next run.
+  - **Retry in place:** after an allow, each member whose request it closed is told "<host> is now allowed for
+    <member>; retry what was blocked" itself, inside the work it already has open: its card not in Done in the
+    request's deliverable, a run going, or its newest card not in Done, in a deliverable not ended. No new deliverable
+    is started for it. Only when nothing of that member is open is the team's Manager told: in the request's
+    deliverable while it is open, else in one new deliverable that retries the blocked card ("This retries card N.").
+    A member removed from the team since it asked is told nothing.
+  - **30 s batching:** allows reaching one receiver (a member, or the Manager when nothing is open) within 30 seconds
+    of each other are one message listing every host ("crl3.digicert.com and ocsp.digicert.com are now allowed for
+    Priya; ..."), so it runs once. Who receives it is looked up again when the 30 seconds end. A domain allow is one
+    message too, naming the pattern and every member whose requests it closed ("*.digicert.com is now allowed for
+    Priya and Bo; ...").
+  - **Retry chip:** a deliverable started to retry a card makes no card of its own. The original card gets a "retry"
+    line in its trail and, on the board, a small chip "Retried in deliverable N" ("Retried in deliverables N and M"
+    for more than one).
+  A member whose own override narrows the host list also gets the host in its loosen block for an everywhere
+  answer; a team's list is added after the override, so it reaches that member as it is. The allow notice is sent only
+  once the member's effective hosts include it. If the policy store refuses the change, the item stays and shows why: in a
   remote view, a call the Cloud Link refuses says to answer it in the window, and any other failure shows its own
   error. **Allow for this team** is one write, checked against every member's run first, so a refusal changes nothing.
   - **The team's allow list** (see Sandbox and policy): a member's policy shows each team host as
@@ -303,6 +331,19 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     told to use the https:// address: plain http is refused even once the host is allowed. Only a refused plain-http
     request to a real outside host carries this note. A gateway virtual host (`*.yawble.internal`), a model vendor or
     sign-in host, and an https refusal (CONNECT or `https://` absolute-form) never do.
+  - **Certificate checks:** the one exception to "only https". A built-in list of certificate-revocation (OCSP and
+    CRL) hosts of the major certificate authorities (Let's Encrypt, DigiCert, Amazon Trust, GlobalSign, Google Trust
+    Services, Sectigo, Comodo, Entrust, IdenTrust, Microsoft) is reachable from every run without an ask: a plain-http
+    absolute-form GET or POST on port 80 to a listed host is forwarded, and for `*.microsoft.com` only under `/pki/`.
+    Names are compared after IDN and case normalisation, by label boundary; user info, a trailing dot, a Host header
+    naming another host, another port, CONNECT and other methods are handled as for any host. Each forward is a
+    counted `cert-check` row in the gateway log, never a refusal. The list is read with `network.certCheckHosts`.
+    A certificate check is never a network ask: it adds nothing to Needs you or to the Monitor's "need you" count.
+  - **Certificate-check list in Settings:** Settings > Network shows the list read-only: each host's pattern (an exact
+    name, or `*.suffix` for any name under it), its certificate authority, and "only /pki/" where a path limit applies,
+    with plain http on port 80, GET or POST. It states the known gap: `oneocsp.microsoft.com` is not listed, so its
+    checks (outside `/pki/`) are refused like any other plain-http request. When the list cannot be read, it says so in one line instead of
+    showing an empty list.
   - **Limit:** at most five different hosts wait per member at once, counted by host even when they are one grouped
     item. A repeat of a host already waiting only counts up.
   - **Domain allows in the policy editors:** the global allowed hosts (Settings > Guardrails) and a member's Loosen…
@@ -339,8 +380,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     its progress and result in the item and the **Approvals** log, like winget on Windows.
   - Closing the password window (pkexec exit code 126) or not being authorized (127) installs nothing: the item stays
     open and says so in plain words, with **Install** again; it is not reported as a package failure.
-  - Afterwards the app looks for the program again where a run's PATH looks (`/usr/local/bin`, `/usr/bin`, `/bin`,
-    which every sandbox reads). Found: every open request for that tool closes and each Manager is told
+  - Afterwards the app looks for the program again where every sandbox reads it (`/usr/bin`, `/bin`; `/usr/local/bin`
+    is on a run's PATH, but the sandbox does not mount `/usr/local`, so only a Node.js there counts, see Scripts). Found: every open request for that tool closes and each Manager is told
     "<tool> is installed; retry what was blocked". Not found: the item stays open with the package manager's output
     and **Try again**. A program found only under your home folder (such as `~/.dotnet/dotnet`) is not one a run can
     use: the item says the sandbox cannot see it.
@@ -464,6 +505,62 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - A member refused 3 times in one run for its rate gets one line in Logs > Audit (`bus.rateLimit`).
   - Agents write the team's documents as files, so a write there is not refused. A documents folder over 10,000
     files, 2 GB, or with a file over 25 MB gets one line in Logs > Audit (`bus.documentsLimit`).
+
+### Read the web
+
+**Read the web** is a per-team setting on the team's **Network** tab, off by default. With it on, the team's runs read
+public https sites that are not on their allowlist, without a network request for each one.
+
+- **What it allows.** A run's https connection to a host off its allowlist is read by the run's gateway instead of
+  refused. Inside it:
+  - only `GET` and `HEAD` pass, exactly as written, with no body and no method-override header (`X-HTTP-Method-Override`,
+    `X-HTTP-Method`, `X-Method-Override`);
+  - an address may be at most 2048 bytes, and the `Host` must be the host the connection was opened for;
+  - a response may be at most 20 MB, and a run may read at most 200 MB in all;
+  - the gateway follows no redirect itself: the agent's next request is a new connection, checked again;
+  - a site whose certificate this computer's trusted roots do not accept is refused.
+  Any other method, or a request that breaks one of these rules, is refused (403), and the person gets one network
+  request per host and run in **Needs you**, as for any refused host.
+- **Private addresses.** The gateway looks the name up once and checks every address: loopback, private, link-local
+  (169.254.169.254), CGNAT, ULA, multicast, reserved, and the IPv4-mapped and translated forms of those are refused.
+  It connects only to the addresses it checked.
+- **What it logs.** Each request is a row in the gateway log (Logs > Network, kind `read-web`, or `read-web-denied`
+  for a refused one): the run, the member, the method, the full address with secret-looking query values masked, the
+  status and the bytes passed back.
+- **A GET can carry data out in its address.** Its path and query reach the site, and any site can be read. When the
+  team works in a repository of yours (its main one is not the app's own empty one, or it has an added one), has
+  environment variables, or a Connection reaches its work (through an API, MCP server, mailbox or host task offered to
+  the team), turning it on shows a warning that names them. The person must tick "I understand a GET can carry this
+  team's data out in its address" before **Turn on** works. The core refuses an unconfirmed turn-on for such a team
+  too (`confirm_needed`). A team with none of these turns it on after the same list of what it allows. Turning it off
+  takes effect at once, with no confirmation.
+- **Sites this team read.** The **Network** tab lists each host the team's runs read through it, with the number of
+  requests and the bytes.
+- **Passthrough hosts.** A client that pins its certificates cannot read through the app's certificate. A host the
+  person lists under **Passthrough hosts** is a plain tunnel for that team instead: not read, not held to GET and HEAD,
+  and not logged per request. A host is added only by the person, never by an agent. It is read like a network
+  request's host: case and a trailing dot are normalised, and a URL is read as its host. A port, a path or a trailing
+  slash without a scheme, an IP address, an empty text, more than one host, or a private, vendor or app host is
+  refused, and nothing changes.
+- **The certificate.** The gateway answers these connections with a certificate for the host, signed by this
+  computer's Read the web CA. The CA is made on first use and kept in the credential store. Its key never enters a
+  run. Only the runs of a team with Read the web on trust it, through files and variables the app gives each run:
+  `.yawble/read-web-ca.pem` and `.yawble/read-web-bundle.pem` (the system's roots and the CA) in the member's home,
+  `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` (the bundle), `NODE_EXTRA_CA_CERTS` (the CA), and
+  git's `http.sslCAInfo` (with `http.schannelUseSSLCAInfo` on Windows). So curl, git, Node.js and npm, and
+  Python and other OpenSSL programs (also .NET on Linux) read these sites. No certificate store of this computer is
+  changed. Programs that use only the system's certificate store, .NET and PowerShell on Windows, and .NET on macOS,
+  are not given the CA, so they cannot read these sites (their connection fails; it is not read).
+- **Who may change it.** Turning it on or off, and adding or removing a passthrough host, are in the audit log with
+  who did it and from where (the window or a Cloud Link viewer). They are full-access changes: a Cloud Link Visitor
+  sees the setting and the lists and cannot change them, and the core refuses a Visitor's change.
+- **The Monitor.** The Monitor's activity list shows each run's requests to one host as one line ("docs.example.com:
+  12 reads, 1.5 MB", with how many were refused). The line's counts grow while the run reads; it is never one line
+  per request.
+- The RPCs: `teams.readWeb` (`{ teamId }` reads; `{ teamId, on, confirm? }` sets; `on` and `confirm` must be true
+  or false), `teams.addReadWebPassthrough` and `teams.removeReadWebPassthrough` (`{ teamId, host }`),
+  `teams.readWebSites` (`{ teamId }`) and `monitor.readWeb` (`{ sinceMinutes?, limit? }`, grouped per run and host,
+  at most four hours back).
 
 ## Concierge
 
@@ -823,7 +920,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
       clones of archived teams are not counted: they are checked and fetched before the member's next run. After that, a clone gets a line only when its state changes. A branch whose work does not merge
       cleanly is a warning. A failed push names the branch, git's exit code and the remote. A failed periodic check
       names the check and the error. When the Cloud Link connection ends, the line gives the exception, how long the
-      connection lasted, which connection it was and the delay before the next one.
+      connection lasted, which connection it was and the delay before the next one. When the cloud site closes the
+      connection because it is restarting (a deploy), the line says so; the app reconnects after 1 to 3 s and keeps
+      trying every 1 to 3 s while the new site starts (20 tries), then backs off as usual (1 s doubling to 30 s).
 - Filters: team, member, each log's own columns, a date range, and free text across every column. The Member filter
   picks a member (that member's entries only), a team as a whole (its members' entries and the team's own), or, in All
   activity, `app` (the app's own entries only); picking one clears the others. In Diagnostics the team and member
@@ -1042,9 +1141,11 @@ the part that needs judgment.
 Scripts need Node.js 22 or later; the app does not ship it. A run is refused with "Scripts need Node.js 22 or later"
 when none is found, or with the version it found when that is older. Where the app looks, and what a run may read:
 - **Windows**: the folder of the first `node.exe` on PATH, on the run's PATH and read-only.
-- **Linux**: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` first (every run reads these; nothing is
-  granted; it may really be `nodejs` or `node-22` behind a `node` link there, while a `node` link there that goes into
-  the home is granted like a per-user install). Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
+- **Linux**: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` first. In `/usr/bin` or `/bin` nothing is granted
+  (every run reads these; it may really be `nodejs` or `node-22` behind a `node` link there). The sandbox does not mount
+  `/usr/local`, so a `/usr/local/bin/node` is granted as that file and `/usr/local/lib/node_modules` (never `/usr/local`),
+  and a `node` link in `/usr/local/bin` to a differently named program is skipped. A `node` link in a system folder that
+  goes into the home is granted like a per-user install. Without one of 22 or later: the app's PATH, then a per-user install: `~/.local/bin`, `~/.local/node/bin`,
   nvm (`~/.nvm/versions/node/*/bin`), Volta (`~/.volta/tools/image/node/*/bin`; its `~/.volta/bin` shim is skipped)
   and fnm (`node-versions/*/installation/bin` under `$FNM_DIR`, `~/.local/share/fnm` or `~/.fnm`), newest version first, after
   links. Its real `bin` folder goes on the run's PATH and its own install folder is granted read-only (for example
@@ -1502,6 +1603,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Teams | **Default agents** for new teams (the Manager's name and agent, and optional members, each ticked **On new teams** or offered as a one-click add), and **Member names**: the list new members' first names come from, with **Generate** for a country |
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit |
+| Network | The built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http, read-only (see Network approvals) |
 | Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
 | Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
