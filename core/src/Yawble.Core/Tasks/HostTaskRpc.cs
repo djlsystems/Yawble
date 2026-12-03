@@ -39,6 +39,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.save" => await SaveAsync(Long(p, "teamId"), Def(p), ct),
                 "tasks.delete" => Then(() => tasks.Delete(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.revoke" => Then(() => tasks.RevokeApproval(Long(p, "teamId"), Str(p, "name"))),
+                "tasks.alwaysAllow" => await AlwaysAllowAsync(Long(p, "teamId"), Str(p, "name"), p!, ct),
                 "tasks.runNow" => Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct)),
                 "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(Long(p, "runId")) },
                 "tasks.asks" => Asks(Opt(p, "teamId")),
@@ -85,6 +86,40 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             ? null
             : Link.CloudAllows.Refusal(Link.CloudGroup.Credentials);
     }
+
+    /// <summary>
+    /// An entry's Always allow switch. Without "on": what turning it on would cover (nothing changes). "on": false turns
+    /// it off (Ask me each time). "on": true with the "key" the cover gave turns it on without a run; when what would
+    /// run changed since, it stays off and the new cover is returned ("changed": true) to be shown again.
+    /// </summary>
+    private async Task<JsonNode> AlwaysAllowAsync(long teamId, string name, JsonObject p, CancellationToken ct)
+    {
+        switch (p["on"])
+        {
+            case null:
+                return CoverAnswer(false, await tasks.AlwaysCoverAsync(teamId, name, ct), changed: false);
+            case JsonValue v when v.TryGetValue<bool>(out var on) && !on:
+                tasks.AlwaysOff(teamId, name);
+                return new JsonObject { ["on"] = false };
+            case JsonValue v when v.TryGetValue<bool>(out var on) && on:
+                var key = p["key"] is JsonValue k && k.TryGetValue<string>(out var s) && s.Length > 0
+                    ? s : throw new ArgumentException("key is required: the one the cover you confirmed gave");
+                var (stored, cover) = await tasks.AlwaysAllowAsync(teamId, name, key, ct);
+                return CoverAnswer(stored, cover, changed: !stored);
+            default:
+                throw new ArgumentException("on is true or false");
+        }
+    }
+
+    private static JsonObject CoverAnswer(bool on, AlwaysCover c, bool changed) => new()
+    {
+        ["on"] = on, ["changed"] = changed, ["key"] = c.Key,
+        ["covers"] = new JsonObject
+        {
+            ["lines"] = Arr(c.Lines), ["command"] = c.Command, ["commit"] = c.Commit, ["scripts"] = Arr(c.Scripts), ["files"] = Arr(c.Files),
+            ["secrets"] = new JsonArray(c.Secrets.Select(x => (JsonNode?)new JsonObject { ["env"] = x.Variable, ["connection"] = x.Connection, ["field"] = x.Field }).ToArray()),
+        },
+    };
 
     private async Task<JsonNode> SaveAsync(long teamId, HostTaskDef def, CancellationToken ct)
     {

@@ -231,6 +231,36 @@ public class RemoteAccessLevelTests
         Assert.Contains(audit, l => l.Contains("\tvisitor@example.com\tbus.tellManager\trefused: "));
     }
 
+    /// <summary>
+    /// A program's Always allow switch over the link: a Visitor's call (looking at what it covers, turning it on, turning
+    /// it off) is refused with the Visitor sentence before it reaches the core; the same calls of a full viewer reach it.
+    /// </summary>
+    [Fact]
+    public async Task TheAlwaysAllowSwitch_IsRefusedForAVisitor_AndReachesTheCoreForAFullViewer()
+    {
+        await using var fx = new Fixture();
+        JsonObject[] calls =
+        [
+            new() { ["teamId"] = 1, ["name"] = "release" },
+            new() { ["teamId"] = 1, ["name"] = "release", ["on"] = true, ["key"] = "k" },
+            new() { ["teamId"] = 1, ["name"] = "release", ["on"] = false },
+        ];
+        var id = 0;
+        foreach (var p in calls)
+        {
+            var refused = await fx.CallAsync("visitor", ++id, "tasks.alwaysAllow", (JsonObject)p.DeepClone(), "read");
+            Assert.Equal(Visitor, refused["error"]!["message"]!.GetValue<string>());
+        }
+        Assert.Empty(fx.Calls);
+        foreach (var p in calls)
+        {
+            var allowed = await fx.CallAsync("member", ++id, "tasks.alwaysAllow", (JsonObject)p.DeepClone(), "full");
+            Assert.Null(allowed["error"]);
+            Assert.Equal("tasks.alwaysAllow", allowed["result"]!["echo"]!.GetValue<string>());
+        }
+        Assert.Equal(3, fx.Calls.Count);
+    }
+
     [Fact]
     public async Task EachSessionKeepsItsAccess()
     {
