@@ -214,7 +214,10 @@ public sealed class ConciergeActions(
     /// <summary>The same actions for a new turn (the person's yes is a later turn than the list); with <paramref name="book"/>,
     /// bound to that book instead of these actions' own (the companion keeps its own, so neither accepts the other's tokens).</summary>
     public ConciergeActions ForTurn(ConciergeTurn turn, ConfirmationBook? book = null) =>
-        new(bus, ui, board, git, repos, book ?? _book, gh, audit, turn, cli) { HostTasks = HostTasks, Approvals = book is null ? Approvals : null };
+        new(bus, ui, board, git, repos, book ?? _book, gh, audit, turn, cli)
+        {
+            HostTasks = HostTasks, Approvals = book is null ? Approvals : null, ReleaseCheck = ReleaseCheck, Os = Os, ReleaseSetupHost = ReleaseSetupHost,
+        };
 
     /// <summary>
     /// Where a list that needs the person's yes waits for their click in the app's window; null: it waits for a yes typed
@@ -227,6 +230,48 @@ public sealed class ConciergeActions(
 
     /// <summary>The teams' host tasks (host_task_list / run / status), set by the app when this computer has them; null: none.</summary>
     public ConciergeHostTasks? HostTasks { get; set; }
+
+    /// <summary>
+    /// The last step of release_computer_setup: runs the team's check and posts its checklist (team id, platform). Set by
+    /// the app (CoreServices.BindActionsToConcierge); null: the setup is not offered.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task>? ReleaseCheck { get; set; }
+
+    /// <summary>This computer's OS, which gives the release platform (tests set another).</summary>
+    public Func<Policy.TargetOs> Os { get; set; } = () => Policy.TargetOsExtensions.Host;
+
+    /// <summary>What release_computer_setup reads and changes; null: the app's own (<see cref="ConciergeReleaseSetup.Host"/>). Tests give a fake.</summary>
+    public Tasks.IReleaseSetupHost? ReleaseSetupHost { get; set; }
+
+    /// <summary>The release computer setup for this computer, or null when it is not available here (no host tasks, no check).</summary>
+    public Tasks.ReleaseComputerSetup? ReleaseSetup()
+    {
+        if (ReleaseCheck is not { } check) return null;
+        var host = ReleaseSetupHost ?? (HostTasks is { } tasks ? new ConciergeReleaseSetup.Host(bus, ui, tasks.Service, repos) : null);
+        return host is null ? null : new Tasks.ReleaseComputerSetup(host, check);
+    }
+
+    /// <summary>
+    /// teams.releaseSetupPreview: the plan release_computer_setup would show for a team on this computer (nothing changes).
+    /// Refused with why on an OS that is not a release computer's.
+    /// </summary>
+    public async Task<JsonNode?> ReleaseSetupPreviewAsync(long teamId, string? repo, CancellationToken ct)
+    {
+        var setup = ReleaseSetup() ?? throw new RpcException("unavailable", "setting up a release computer is not available on this computer (no team repositories yet)");
+        try
+        {
+            var plan = await setup.PlanAsync(teamId, repo, Tasks.ReleaseComputer.PlatformOf(Os()), ct);
+            return new JsonObject
+            {
+                ["platform"] = plan.Platform, ["team"] = plan.Team, ["plan"] = plan.Text, ["nothingToChange"] = plan.NothingToChange,
+                ["steps"] = new JsonArray([.. plan.Steps.Select(s => (JsonNode)new JsonObject { ["title"] = s.Title, ["inPlace"] = s.InPlace })]),
+            };
+        }
+        catch (ArgumentException e)
+        {
+            throw new RpcException("refused", e.Message);
+        }
+    }
 
     /// <summary>
     /// What a turn started through the Cloud Link may not do unless the person allows "Concierge actions" for cloud viewers

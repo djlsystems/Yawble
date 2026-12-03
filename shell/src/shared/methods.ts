@@ -369,6 +369,7 @@ export const CORE_METHODS = {
   'teams.setRepoPullRequests': m<Loose, any>(),
   'teams.makeMainPreview': m<{ teamId: number; name: string }, import('./api').MakeMainPreview>(),
   'teams.makeMain': m<{ teamId: number; name: string }, import('./api').MakeMainResult>(),
+  'teams.releaseSetupPreview': m<{ teamId: number; repo?: string }, { platform: string; team: string; plan: string; nothingToChange: boolean; steps: { title: string; inPlace: boolean }[] }>(),
   'teams.syncToBase': m<Loose, TeamSyncState>(),
   'teams.unarchive': m<{ teamId: number }, any>(),
 
