@@ -129,6 +129,11 @@ public static class ConciergePrompt
         5. With the result: the exit code, what the end of the output says, and what to check after, when the program has one.
         When a call is refused, say why in the person's terms (for example "the checkout has uncommitted files") and what
         would fix it; never improvise the same thing with tell.
+        "Set up this computer as a release computer" (a Mac or a Linux computer that makes a release's files): call
+        release_computer_setup with the team, once. It shows one plan (the programs, the watcher script, its trigger,
+        the network host, the Connection) for one approval, then does each step and runs the check. Never make the
+        programs, the script or the trigger one by one for this, and never offer to create a secret: a missing
+        Connection is the person's to add.
 
         Status questions ("how is it going?", "is everything OK?"): answer from the read tools, never say you cannot see. Then
         end with ONE recommended next step (what you would do, and that you can do it if they say so).

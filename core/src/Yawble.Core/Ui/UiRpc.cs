@@ -58,7 +58,13 @@ public sealed class UiRpc
         new TerminalRoutes(bus, policies, layouts, machineMemoryMb, credentials, hostTerminals, interactive, terminals, stopSandbox).Register(_routes);
         new SkillRoutes(skills).Register(_routes);
         new TriggerRoutes(bus).Register(_routes);
+        _releaseSetup.Register(_routes);
     }
+
+    private readonly ReleaseSetupRoutes _releaseSetup = new();
+
+    /// <inheritdoc cref="ReleaseSetupRoutes.Preview"/>
+    public Func<long, string?, CancellationToken, Task<JsonNode?>>? ReleaseSetupPreview { get => _releaseSetup.Preview; set => _releaseSetup.Preview = value; }
 
     /// <summary>Every route of the screens' areas (the "scripts." methods are <see cref="ScriptsRpc"/>'s).</summary>
     internal IReadOnlyCollection<Route> Routes => _routes.All;

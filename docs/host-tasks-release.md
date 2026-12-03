@@ -42,8 +42,10 @@ page is about the shape a release or deploy job should have, so that the request
 - **The list.** What you allowed is in **Settings > Integrations > Programs agents may run**, per team. **Advanced**
   on an entry holds its name, time limit, secret, **What to check after it ran** (a health URL, a release page: it
   goes back to whoever asked with the result, so they know what to look at) and the extra files. Saving an entry asks
-  you again the next time. **Ask me each time** keeps the entry and asks before every run; **Revoke** takes it off
-  the list.
+  you again the next time. Each entry has three controls side by side: **Always allow**, **Ask me each time** and
+  **Revoke**. **Always allow** first shows what it covers (the program, its arguments, the folder, the script and the
+  files it pins, the secrets' places) and turns on only when you confirm; any later change to those asks again.
+  **Ask me each time** keeps the entry and asks before every run; **Revoke** takes it off the list.
 
 ## Asking for it
 
@@ -171,7 +173,74 @@ after** says where to confirm it is live.
 ## Example: the macOS and Linux parts of a desktop release, unattended
 
 `scripts/release.ps1` publishes a release with the Windows installer. A computer that builds another platform's files
-runs `scripts/release-platform.mjs` for it, started by a script instead of a person, so no one has to ask:
+runs `scripts/release-platform.mjs` for it, started by a script instead of a person, so no one has to ask.
+
+### Setting up a release computer in one request
+
+On the Mac or the Linux computer, make a team for it (for example **MacOS Deploy** or **Linux Deploy**) with the
+repository `djlsystems/Yawble`, add the Connection below, and ask the Concierge: "set up this computer as a release
+computer for MacOS Deploy". A paired companion client can ask for the same (`release_computer_setup`). The platform
+comes from the computer's OS: macOS gives `mac`, Linux gives `linux`; on any other OS the request is refused with why.
+
+You get **one plan** that lists exactly what it creates or changes, and it waits for one approval (Approve in the
+app's window, or your yes in the chat):
+- the team and the repository, with the commit its checkout is at;
+- the script `release-watcher`, made from `scripts/release-watcher` of that repository at that commit and saved as its
+  version;
+- its settings (`platform`, `task` = `release-<platform>`, `repo` = `djlsystems/Yawble`, `maxAttempts` = 3) and its
+  trigger, **Every 5 minutes**, on;
+- `api.github.com` on the team's network allow list;
+- each program with its full path, arguments, folder and time limit: `release-<platform>` (`node`,
+  `scripts/release-platform.mjs`, `--platform`, `<platform>`, folder `.`, 5400 s), `release-<platform>-check` (the same
+  with `--check-setup`, 600 s), and the watcher's own Node.js, which runs the script inside the team's sandbox;
+- the Connection the programs take their secrets from, found or missing.
+
+Once you approve, it does every step in order. What is already in place is kept, and the result says so for each
+step. A step that fails stops the rest: the result lists which steps are done and which are not, and asking again
+picks up from there. Asking again when everything is in place changes nothing. The last step runs
+`release-<platform>-check` once and posts its checklist in Needs you (below).
+
+It never answers a prompt of the OS, never runs `sudo` and never makes a secret: a missing Connection is a line in the
+plan and in the checklist, for you to add. A program it saves asks on its first run, like any other (Allow once or
+Always allow); set `release-<platform>` to **Always allow** so the watcher can start it unattended.
+
+### The Connection and its variables
+
+The programs read their secrets from Connection variables first; the key files below still work, and when both are
+set the variable wins. Add an **API key or token** Connection in **Settings > Integrations > Connections**:
+
+| Computer | Connection | Field | Variable | Replaces |
+|---|---|---|---|---|
+| Mac | `Release keys (Mac)` | `key` | `APPLE_NOTARY_KEY` (the `.p8` contents) | the `.p8` named by `key` in `~/.config/yawble-release/notary.json` |
+| Mac | `Release keys (Mac)` | `keyId` | `APPLE_NOTARY_KEY_ID` | `keyId` in `notary.json` |
+| Mac | `Release keys (Mac)` | `issuer` | `APPLE_NOTARY_ISSUER` | `issuer` in `notary.json` |
+| Mac | `Release keys (Mac)` | `githubToken` | `GH_TOKEN` | `gh`'s own sign-in |
+| Linux | `Release keys (Linux)` | `signingKey` | `LINUX_RELEASE_SIGNING_KEY` (PEM contents) | `~/.config/yawble-release/release-signing.pem` |
+| Linux | `Release keys (Linux)` | `githubToken` | `GH_TOKEN` | `gh`'s own sign-in |
+
+On the Mac the release key that signs `SHA256SUMS-mac` is read from `release-signing.pem`, or from
+`LINUX_RELEASE_SIGNING_KEY` when the program is given that variable too (**A secret from a Connection**). The `.p8` and
+the PEM from a variable go to a temporary file only you can read, removed when the run ends (success, failure, time
+limit or a stop). No value is ever shown in the output or the log. Replacing a value inside the Connection does not
+ask again; pointing a variable at another Connection or field does.
+
+### The checklist in Needs you
+
+`--check-setup` checks the computer and prints one line per check, `ok    <what>: <said>` or
+`FAIL  <what>: <message>`, each FAIL saying what to do ("Add the Connection Release keys (Mac) with fields key, keyId,
+issuer, githubToken", "At the Mac: answer Always Allow on the keychain prompt for codesign", "Install Xvfb: sudo dnf
+install xorg-x11-server-Xvfb"). Each secret is reported as found, with its source (the Connection variable or the
+file), or missing, never with its value.
+
+The result is one checklist entry under Needs you for the team and platform, updated in place: each line shows ok or
+the FAIL message as written. **Check again** runs the check once more; the entry closes when every line is ok. A
+watcher run that fails for a setup reason posts the same checklist. When `scripts/release-platform.mjs` changes on
+`main`, the checklist shows "the release script changed: update the checkout and approve it again", with one action
+that updates the team's checkout; the program then asks for your approval again as usual.
+
+### By hand (the alternative)
+
+The same setup can be made by hand, with the key files instead of a Connection. The release program's entry:
 
 | Field | Value |
 |---|---|
@@ -193,10 +262,11 @@ core, and `ELECTRON_RUN_AS_NODE=1` must not make it act as Node. Only then does 
 time per platform. Its programs get the `node` that runs it and `~/.dotnet` first on PATH (a host task's own PATH is
 small), so the build uses the same Node and .NET SDK as a build by hand.
 
-The computer needs, once:
-- `gh auth login` done for the account that may upload to the repository's releases; Node.js 22, .NET and git.
+The computer needs, once (the checklist names each one that is missing):
+- `GH_TOKEN` from the Connection, or `gh auth login` done for the account that may upload to the repository's
+  releases; Node.js 22, .NET and git.
 - macOS: the Developer ID Application identity in the login keychain, and an App Store Connect API key for
-  notarization in `~/.config/yawble-release/notary.json`: `{ "key": "<path of AuthKey_XXXX.p8>", "keyId": "<Key ID>",
+  notarization: the Connection's `key`, `keyId` and `issuer`, or the file `~/.config/yawble-release/notary.json`: `{ "key": "<path of AuthKey_XXXX.p8>", "keyId": "<Key ID>",
   "issuer": "<Issuer ID>" }`, the `.p8` readable only by you. The key needs no keychain, so notarization works with the
   screen locked. (`{ "profile": "<notarytool keychain profile>" }` works too, while the screen is unlocked.)
 - macOS: `codesign` may use the Developer ID key without asking. Each run first signs a scratch file with a one-minute
@@ -204,14 +274,15 @@ The computer needs, once:
   **Always Allow**.
 - Linux: `xvfb-run` (`sudo dnf install xorg-x11-server-Xvfb`) for the smoke check, since a host task has no display;
   without it, and without a display, nothing is uploaded.
-- Both: the release key (EC P-256) in `~/.config/yawble-release/release-signing.pem` (its first name,
-  `linux-signing.pem`, still works). The script signs the platform's checksum list (`SHA256SUMS-mac` or
+- Both: the release key (EC P-256), from `LINUX_RELEASE_SIGNING_KEY` or in `~/.config/yawble-release/release-signing.pem`
+  (its first name, `linux-signing.pem`, still works). The script signs the platform's checksum list (`SHA256SUMS-mac` or
   `SHA256SUMS-linux`) with it into `SHA256SUMS-mac.sig` or `SHA256SUMS-linux.sig`, checks that signature against the
   key the app pins (`ReleaseSignature.cs` at the tag), and checks the written files again just before the upload: a
   `.sig` that does not verify, or any of the platform's files missing, uploads nothing. The app offers a Mac or Linux
   update only with a valid `.sig`, so the same key must be on the Mac and on the Linux computer.
 
-The script `scripts/release-watcher` (import it on the Scripts page, enable it on the team) starts it: an **Every**
+The script `scripts/release-watcher` (the one-request setup makes it; by hand, import it on the Scripts page and
+enable it on the team) starts it: an **Every**
 trigger of 5 minutes asks GitHub's API for the releases (allow `api.github.com` for the team), and when the newest one
 has none of the platform's files it runs the host task named in its `task` setting, with `platform` set to `mac` or
 `linux`. It tries a release at most `maxAttempts` times (3); three failed runs in a row put a question in Needs you.
@@ -236,8 +307,9 @@ The watcher itself is a script, so it runs on Node.js 22 or later inside the tea
 The host task (`release-platform.mjs`) runs outside the sandbox with the `node` named in its Program field.
 A try by hand: `node scripts/release-platform.mjs --platform linux --dry-run` says what it would do and changes nothing.
 `--check-setup` checks the computer itself, with no release needed and nothing built or uploaded: gh signed in, git,
-Node.js 22, npm and .NET found on the PATH a host task gets, and on macOS that notarytool signs in with notary.json and
-`codesign` uses the Developer ID key without a prompt; on both that the release key's signature verifies with the
-pinned key; on Linux that `xvfb-run` is there. Add it as a second program on the team (`release-mac-check`, arguments
-`scripts/release-platform.mjs`, `--platform`, `mac`, `--check-setup`) and press **Run now** once while someone is at
+Node.js 22, npm and .NET found on the PATH a host task gets, `GH_TOKEN` (when given) able to see the repository's
+releases, and on macOS that notarytool signs in with the notary key and `codesign` uses the Developer ID key without
+a prompt; on both that the release key's signature verifies with the pinned key; on Linux that `xvfb-run` is there.
+The one-request setup adds it as the second program (`release-mac-check`, arguments `scripts/release-platform.mjs`,
+`--platform`, `mac`, `--check-setup`); by hand, add it the same way. Press **Run now** on it once while someone is at
 the Mac, to answer the keychain's **Always Allow** for the app.
