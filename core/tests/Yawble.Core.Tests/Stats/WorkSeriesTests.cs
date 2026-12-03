@@ -454,6 +454,39 @@ public class WorkSeriesTests
         Assert.Equal(WorkSeries.Wire(WorkSeries.LocalMidnight(new DateOnly(2026, 11, 18), TimeZoneInfo.Local)), StartsOf(local)[0]);
     }
 
+    /// <summary>
+    /// The fixed-offset zones Etc/GMT+N and Etc/GMT-N (sign inverted, POSIX) are taken on every system: Etc/GMT+5 is
+    /// UTC-05:00, so its days start at 05:00Z; Etc/GMT-14 is UTC+14:00, so they start at 10:00Z the day before.
+    /// </summary>
+    [Theory]
+    [InlineData("Etc/GMT+5", "2026-11-17T05:00:00Z", "2026-11-18T05:00:00Z", "2026-11-19T05:00:00Z")]
+    [InlineData("Etc/GMT-14", "2026-11-16T10:00:00Z", "2026-11-17T10:00:00Z", "2026-11-18T10:00:00Z")]
+    [InlineData("Etc/GMT0", "2026-11-17T00:00:00Z", "2026-11-18T00:00:00Z", "2026-11-19T00:00:00Z")]
+    public async Task AnEtcGmtZone_GivesDaysAtItsFixedOffset(string tz, string d1, string d2, string end)
+    {
+        await using var rig = await Rig.CreateAsync("Alpha:Ada");
+        var series = await rig.Series(new { bucket = "day", from = "2026-11-17", to = "2026-11-18", tz });
+        Assert.Equal(tz, series["tz"]!.GetValue<string>());
+        Assert.Equal([d1, d2], StartsOf(series));
+        Assert.Equal(end, series["end"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("Etc/GMT+13")]
+    [InlineData("Etc/GMT-15")]
+    [InlineData("Etc/GMT+05")]
+    [InlineData("Etc/GMT+5:30")]
+    [InlineData("etc/gmt+5")]
+    [InlineData("Etc/GMT++5")]
+    [InlineData("Etc/GMT+")]
+    [InlineData("Etc/GMT+5 ")]
+    public async Task AnEtcGmtZoneOutsideTheIanaOnes_IsBadParams(string tz)
+    {
+        await using var rig = await Rig.CreateAsync("Alpha:Ada");
+        var e = await Assert.ThrowsAsync<RpcException>(() => rig.Series(new { bucket = "day", from = "2026-11-17", to = "2026-11-18", tz }));
+        Assert.Equal("bad_params", e.Code);
+    }
+
     [Fact]
     public async Task TwoComputersAskedWithOneZone_GiveTheSameStarts_WhateverTheirOwnZone()
     {
