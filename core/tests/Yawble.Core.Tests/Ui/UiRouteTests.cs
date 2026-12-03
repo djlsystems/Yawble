@@ -77,6 +77,7 @@ public class UiRouteTests
         members.remove: change
         members.update: change
         monitor.codeEvents: read
+        monitor.message.get: read
         monitor.messages: read
         monitor.readWeb: read
         monitor.snapshot: read
