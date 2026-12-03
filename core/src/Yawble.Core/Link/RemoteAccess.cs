@@ -91,6 +91,8 @@ public static class RemoteAccess
             "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
             // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
             "monitor.readWeb", "teams.readWebSites",
+            // Needs you's release setup checklists (Check again and the checkout update are changes).
+            "teams.releaseChecklists",
             "teams.list", "teams.agents", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
@@ -169,6 +171,9 @@ public static class RemoteAccess
             "teams.create", "teams.pause", "teams.resume", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
+            // The release setup checklist: Check again asks for the check task as any program is asked for (the person's
+            // approval, its rules over the Cloud Link); the script-changed line's action is a fast-forward of the checkout.
+            "teams.releaseCheckAgain", "teams.releaseUpdateCheckout",
             // A Read the web passthrough host (a plain tunnel for a client that pins its certificates): added and removed by a full viewer only.
             "teams.addReadWebPassthrough", "teams.removeReadWebPassthrough",
             "teams.setDefaults", "teams.generateNames", "concierge.setDefaults",
