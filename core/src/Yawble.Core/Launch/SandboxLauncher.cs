@@ -967,6 +967,16 @@ public sealed class SandboxLauncher(
         }
 
         var resolvedModel = ResolveModel(member);
+        // A prompt too long for the command line goes to a file in the member's home; the CLI is told to read it.
+        string? prompt;
+        try
+        {
+            prompt = LongPrompt.Place(layout, request.Prompt);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Fail("the run's prompt is too long for a command line and could not be written to a file: " + ex.Message);
+        }
         var activity = new RunActivity(_clock);
         // The heavy-work lease holds this run's idle watchdog while the run waits in the lease's queue.
         if (request.Bus is { } busRun && probe is null) busRun.IdleClock = activity;
@@ -1003,7 +1013,7 @@ public sealed class SandboxLauncher(
                         Layout = layout,
                         Credential = mode,
                         Kind = kind,
-                        Prompt = request.Prompt,
+                        Prompt = prompt,
                         Model = string.IsNullOrEmpty(resolvedModel.Model) ? null : resolvedModel.Model,
                         Custom = member.Custom,
                         RunId = runKey,
@@ -1025,7 +1035,7 @@ public sealed class SandboxLauncher(
                     foreach (var change in compiled.DeniedChanges) log?.Invoke($"{runKey}: {change.Describe()}");
                     // What this run really ran with, for the run's record (and cost over time): agent, resolved model, CLI version, argv.
                     records.RanWith(runKey, member.Agent ?? cliName, resolvedModel.Model, resolvedModel.Source, cliInstall.Version,
-                        Agents.RunArgv.ForRecord(compiled.Argv, request.Prompt, [token, .. layout.CliInstall.SecretEnvironment.Values, AgentPresets.CopilotPlaceholder(token)]));
+                        Agents.RunArgv.ForRecord(compiled.Argv, prompt, [token, .. layout.CliInstall.SecretEnvironment.Values, AgentPresets.CopilotPlaceholder(token)]));
                     if (request.Bus?.Checkout?.CloneBaseCommit is { } cloneBase) records.BaseCommit(runKey, cloneBase);
                     gateway.Configure(compiled.Gateway);
                     RunFolders.Prepare(layout, compiled.Seeds);

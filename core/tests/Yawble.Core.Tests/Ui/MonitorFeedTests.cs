@@ -39,6 +39,17 @@ public class MonitorFeedTests
     }
 
     [Fact]
+    public void TheFeedCutsALongText_AndTheWholeRowKeepsIt()
+    {
+        var text = new string('a', 300) + " the end";
+        var m = M(MessageTypes.Handback, $$"""{"delivered":"{{text}}"}""", "payments/DeveloperPriya");
+        var cut = MonitorRoutes.MonitorRow(m)!["text"]!.GetValue<string>();
+        Assert.Equal(241, cut.Length);
+        Assert.EndsWith("…", cut);
+        Assert.Equal(text, MonitorRoutes.MonitorRow(m, whole: true)!["text"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void ThePersonIsNamedAsSuch_AndOtherMessagesAreLeftOut()
     {
         Assert.Equal("person", MonitorRoutes.MonitorRow(M("agent.instruction.payments/Manager", """{"text":"hi"}""", "person"))!["from"]!.GetValue<string>());

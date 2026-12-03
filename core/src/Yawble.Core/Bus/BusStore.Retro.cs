@@ -45,6 +45,30 @@ public sealed partial class BusStore
         return map;
     }
 
+    /// <summary>When the last lessons review was queued for this team (a Manager instruction whose payload's lessonsReview names it); null before the first.</summary>
+    public DateTimeOffset? LastLessonsReview(long teamId)
+    {
+        var at = Scalar<string?>(
+            "SELECT max(occurred_at) FROM messages WHERE type LIKE 'agent.instruction.%' AND instr(payload, '\"lessonsReview\"') > 0 " +
+            "AND json_valid(payload) AND json_extract(payload, '$.lessonsReview') = $t;", ("$t", teamId));
+        return at is null ? null : DateTimeOffset.Parse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
+    }
+
+    /// <summary>The team a lessons-review item is for, when this message is one (its payload's lessonsReview); null otherwise.</summary>
+    public static long? LessonsReviewOf(Message m) => LessonsReviewOf(m.Type, m.Payload);
+
+    /// <summary><see cref="LessonsReviewOf(Message)"/> from a message's type and payload.</summary>
+    public static long? LessonsReviewOf(string type, string payload)
+    {
+        if (!type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal) || !payload.Contains("\"lessonsReview\"", StringComparison.Ordinal)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(payload);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("lessonsReview", out var v) && v.TryGetInt64(out var id) ? id : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     /// <summary>The deliverable a retro item is for, when this message is one (its payload's retroOf); null otherwise.</summary>
     public static long? RetroOf(Message m) => RetroOf(m.Type, m.Payload);
 

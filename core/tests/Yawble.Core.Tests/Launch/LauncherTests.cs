@@ -182,6 +182,37 @@ public class LauncherTests
     }
 
     [Fact]
+    public async Task APromptTooLongForACommandLine_IsWrittenToAFileInTheMembersHome_AndTheCliIsToldToReadIt()
+    {
+        await using var kit = await LaunchKit.StartAsync();
+        JsonObject? seen = null;
+        var layout = kit.Layout("dev1", AgentCli.Claude);
+        kit.Backend.Script = (req, p) =>
+        {
+            if (LaunchKit.IsFor(req.ToJsonString(), "dev1")) seen = req;
+            p.Exit(0);
+            return Task.CompletedTask;
+        };
+        var instruction = "Build the parser. " + string.Join(" ", Enumerable.Range(1, 4_000).Select(i => $"step{i:D4}\"x\""));
+        Assert.True(instruction.Length > 40_000);
+        await kit.Bus.PersonTellAsync("alpha", "dev1", instruction, ct: Ct);
+        Assert.Equal(MessageTypes.Completed, (await kit.OutcomeAsync("dev1")).Type);
+
+        var commandLine = seen!["process"]!["commandLine"]!.GetValue<string>();
+        Assert.True(commandLine.Length < 32_767, $"{commandLine.Length:N0} characters");
+        var file = LongPrompt.FilePath(layout);
+        Assert.Contains("too long for a command line", commandLine);
+        Assert.Contains(file, commandLine.Replace("\\\\", "\\"));
+        Assert.DoesNotContain("step4000", commandLine);
+        var written = await File.ReadAllTextAsync(file, Ct);
+        Assert.Contains(instruction, written);
+
+        // A short one goes on the command line as before.
+        Assert.False(LongPrompt.TooLong("write hello.txt"));
+        Assert.Equal("write hello.txt", LongPrompt.Place(layout, "write hello.txt"));
+    }
+
+    [Fact]
     public async Task AClaudeMemberRunsHeadlessWithOnlyThePlaceholderAndTheSeed()
     {
         await using var kit = await LaunchKit.StartAsync();

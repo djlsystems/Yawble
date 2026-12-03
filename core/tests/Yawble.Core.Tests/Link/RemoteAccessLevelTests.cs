@@ -69,6 +69,7 @@ public class RemoteAccessLevelTests
     [InlineData("board.list")]
     [InlineData("backlog.item")]
     [InlineData("monitor.messages")]
+    [InlineData("monitor.message.get")]
     [InlineData("logs.query")]
     [InlineData("policy.getGlobal")]
     [InlineData("code.read")]
