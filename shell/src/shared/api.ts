@@ -327,10 +327,15 @@ export interface TeamDefaults {
  *  job becomes the hire's standing instructions; agent and model are the suggestion (model null: the agent's default). */
 export interface RoleRow { name: string; job: string; agent: string; model: string | null }
 
-/** A row of a hire list (who the Manager may hire): a role, its agent and model (null: the agent's default). */
-export interface HireRow { role: string; agent: string; model: string | null }
+/** A row of a hire list (who the Manager may hire): a role, its agent and model (null: the agent's default), and
+ *  optionally how many: count (1-20) of the role, or one per ratioEvery (1-10) busy members of ratioOf (another role on
+ *  the same list). Count and ratio are exclusive; absent: no setting (and an older core sends none). */
+export interface HireRow {
+  role: string; agent: string; model: string | null;
+  count?: number | null; ratioOf?: string | null; ratioEvery?: number | null;
+}
 
-/** teams.hireList: a team's rows (role, agent, model) with the role's job. There is no count or maximum per role. */
+/** teams.hireList: a team's rows (role, agent, model and the setting when it has one) with the role's job. */
 export interface TeamHireRow extends HireRow { job: string }
 
 /** teams.setDefaults: what was saved, and the member-name lines that were not (with why). */
