@@ -211,10 +211,24 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
         var a2 = await WaitingAskAsync(2);
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a1.Id }, Ct);
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a2.Id }, Ct);
-        Assert.True((bool)(await first)!["sent"]!);
-        Assert.Equal("refused: this run already sent 1 mail through Releases, the most one run may send; nothing was sent",
-            (await Assert.ThrowsAsync<ScriptRefusal>(() => second)).Message);
+        // both waits resume together after the approvals: which one takes the last place is a race, the cap is not
+        await OneSentOneRefused(first, second,
+            "refused: this run already sent 1 mail through Releases, the most one run may send; nothing was sent");
         Assert.Single(_mail.Smtp.Sent);
+    }
+
+    // Exactly one of two sends that waited together went (sent:true); the other was refused with the exact cap text.
+    private static async Task OneSentOneRefused(Task<JsonNode?> a, Task<JsonNode?> b, string refusal)
+    {
+        var outcomes = new List<(bool Sent, string? Refusal)>();
+        foreach (var send in new[] { a, b })
+        {
+            try { outcomes.Add(((bool)(await send)!["sent"]!, null)); }
+            catch (ScriptRefusal e) { outcomes.Add((false, e.Message)); }
+        }
+        Assert.False(outcomes.All(o => o.Sent), "the cap was exceeded: both sends went");
+        Assert.Single(outcomes, o => o.Sent);
+        Assert.Equal(refusal, Assert.Single(outcomes, o => !o.Sent).Refusal);
     }
 
     [Fact]
@@ -228,9 +242,9 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
         var a2 = await WaitingAskAsync(2);
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a2.Id }, Ct);
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a1.Id }, Ct);
-        Assert.True((bool)(await second)!["sent"]!);
-        Assert.Equal("refused: Alpha already sent 1 mail through Releases in the last 24 hours, its daily cap; nothing was sent",
-            (await Assert.ThrowsAsync<ScriptRefusal>(() => first)).Message);
+        // both waits resume together after the approvals: which one takes the last place is a race, the cap is not
+        await OneSentOneRefused(first, second,
+            "refused: Alpha already sent 1 mail through Releases in the last 24 hours, its daily cap; nothing was sent");
         Assert.Single(_mail.Smtp.Sent);
         // a new run of the same team is under the same daily cap
         await SetWire("""{"mode":"send"}""");
