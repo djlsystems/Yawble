@@ -161,12 +161,13 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
 
     /// <summary>
     /// The effective policy for a member's next run (changes never reach a running sandbox): with its team's network allow
-    /// list and its team's folder list.
+    /// list and its team's folder list. <paramref name="deniedLstat"/> (Linux and macOS, the launch's look at the host) lets
+    /// the merger refuse a denial through a dangling link then ".." that reads as a grant (card 1037).
     /// </summary>
-    public MergeResult Effective(long memberId, RunLayout layout, long? machineMemoryMb = null)
+    public MergeResult Effective(long memberId, RunLayout layout, long? machineMemoryMb = null, Func<string, PathEntry>? deniedLstat = null)
     {
         var m = GetMember(memberId);
-        return PolicyMerger.Merge(GetGlobal(), m.Override, m.Loosen, layout, canonicalize, machineMemoryMb, TeamHostsOfMember(memberId), TeamFoldersOfMember(memberId));
+        return PolicyMerger.Merge(GetGlobal(), m.Override, m.Loosen, layout, canonicalize, machineMemoryMb, TeamHostsOfMember(memberId), TeamFoldersOfMember(memberId), deniedLstat);
     }
 
     /// <summary>What every member of a team shares in its effective policy: the global policy, the team's network allow list and the team's folder list.</summary>
