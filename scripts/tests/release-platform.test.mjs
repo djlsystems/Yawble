@@ -783,6 +783,49 @@ test('spawnCmd with capture: true gives stderr apart (never straight to the term
   assert.deepEqual(spawnCmd(process.execPath, ['-e', script], { capture: 'all' }), { status: 0, stdout: 'OUTERR' });
 });
 
+test('Robert reverify: independent boundary, CR PEM and successful stderr bypasses', async () => {
+  const token = 'RobertFakeToken_9zQ7mK2pV6aN4sX8'.repeat(11);
+  const pem = '-----BEGIN PRIVATE KEY-----\rAa91Bb82Cc73Dd64\rEe55Ff46Gg37Hh28\rJk19Lm20\r-----END PRIVATE KEY-----';
+  for (const channel of ['stdout', 'stderr', 'both']) {
+    for (const text of [token + '.'.repeat(700), '.'.repeat(700) + token, '.'.repeat(90) + token + '.'.repeat(250)]) {
+      const said = { stdout: channel === 'stderr' ? '' : text, stderr: channel === 'stdout' ? '' : text };
+      assertNoSecretRun(await ghFailMessage({ GH_TOKEN: token }, said), [token]);
+    }
+  }
+  for (const eol of ['\n', '\r\n']) {
+    const echoed = pem.split('\r').join(eol);
+    const message = await ghFailMessage({ APPLE_NOTARY_KEY: pem, GH_TOKEN: token }, { stdout: echoed, stderr: token + echoed });
+    assertNoSecretRun(message, [pem.split('\r').join('\n'), token]);
+  }
+  const w = world({ env: { GH_TOKEN: token } });
+  try {
+    const cmd = w.opts.cmd;
+    w.opts.cmd = (p, args, opts) => {
+      const r = cmd(p, args, opts);
+      return p === 'gh' ? { ...r, stderr: `warning ${token}` } : r;
+    };
+    assert.equal(await run(['--platform', 'linux', '--dry-run'], w.opts), 0);
+    assertNoSecretRun(w.lines.join('\n'), [token]);
+    assert.deepEqual(readdirSync(w.tmp), []);
+  } finally { w.done(); }
+});
+
+test('Robert reverify: gh upload must capture output so a child cannot print the token directly', async () => {
+  const w = world({ env: { GH_TOKEN: 'RobertFakeUploadToken_1a2b3c4d' } });
+  try {
+    w.key('release-signing.pem');
+    const cmd = w.opts.cmd;
+    let uploadCapture;
+    w.opts.cmd = (p, args, opts) => {
+      if (p === 'gh' && args[1] === 'upload') uploadCapture = opts.capture;
+      return cmd(p, args, opts);
+    };
+    assert.equal(await run(['--platform', 'linux'], w.opts), 0);
+    assert.deepEqual(readdirSync(w.tmp), []);
+    assert.equal(uploadCapture, true, 'capture:false inherits stdout/stderr and bypasses masking');
+  } finally { w.done(); }
+});
+
 test('a timed run that hits its limit takes everything it started with it (POSIX)', { skip: process.platform === 'win32' && 'process groups are POSIX' }, async () => {
   // sh starts a background sleep (as xvfb-run starts Xvfb, or the app its core), prints its pid, and waits.
   const r = await spawnCmd('sh', ['-c', 'sleep 30 & echo $!; wait'], { capture: 'all', timeoutMs: 1500 });
