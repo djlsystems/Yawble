@@ -211,10 +211,26 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
         var a2 = await WaitingAskAsync(2);
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a1.Id }, Ct);
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a2.Id }, Ct);
-        Assert.True((bool)(await first)!["sent"]!);
-        Assert.Equal("refused: this run already sent 1 mail through Releases, the most one run may send; nothing was sent",
-            (await Assert.ThrowsAsync<ScriptRefusal>(() => second)).Message);
-        Assert.Single(_mail.Smtp.Sent);
+        // both waits resume together: which one takes the last place is a race, but only one may go
+        await OneSentOneRefused(first, "a@djlsystems.com", second, "b@djlsystems.com",
+            "refused: this run already sent 1 mail through Releases, the most one run may send; nothing was sent");
+    }
+
+    // Exactly one of two sends approved together is sent (to its own address) and the other is refused with the
+    // exact cap text; the SMTP fake saw exactly one mail. Either order is right; two sent is a cap failure.
+    private async Task OneSentOneRefused(Task<JsonNode?> first, string firstTo, Task<JsonNode?> second, string secondTo, string refusal)
+    {
+        async Task<(bool Sent, string? Refusal)> Outcome(Task<JsonNode?> send)
+        {
+            try { return ((bool)(await send)!["sent"]!, null); }
+            catch (ScriptRefusal e) { return (false, e.Message); }
+        }
+        var one = await Outcome(first);
+        var two = await Outcome(second);
+        Assert.True(one.Sent ^ two.Sent, $"exactly one send must go: first sent={one.Sent} ({one.Refusal}), second sent={two.Sent} ({two.Refusal})");
+        Assert.Equal(refusal, one.Sent ? two.Refusal : one.Refusal);
+        var sent = Assert.Single(_mail.Smtp.Sent);
+        Assert.Equal([one.Sent ? firstTo : secondTo], sent.Recipients);
     }
 
     [Fact]
@@ -228,10 +244,8 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
         var a2 = await WaitingAskAsync(2);
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a2.Id }, Ct);
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a1.Id }, Ct);
-        Assert.True((bool)(await second)!["sent"]!);
-        Assert.Equal("refused: Alpha already sent 1 mail through Releases in the last 24 hours, its daily cap; nothing was sent",
-            (await Assert.ThrowsAsync<ScriptRefusal>(() => first)).Message);
-        Assert.Single(_mail.Smtp.Sent);
+        await OneSentOneRefused(first, "a@djlsystems.com", second, "b@djlsystems.com",
+            "refused: Alpha already sent 1 mail through Releases in the last 24 hours, its daily cap; nothing was sent");
         // a new run of the same team is under the same daily cap
         await SetWire("""{"mode":"send"}""");
         Assert.StartsWith("refused: Alpha already sent 1 mail", await Refused(Run(), Mail("c@djlsystems.com")));
