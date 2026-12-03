@@ -23,6 +23,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createFakeCore, type Access } from './phone/fake-core';
 import { ORIGIN, buildRenderer, builtDir } from './phone/server';
+import { warmedUp } from './settle';
 
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
 test.setTimeout(150_000);
@@ -898,10 +899,11 @@ for (const W of [1280, 375]) {
       const tones0 = await tonesNeedYou(page);
       change();
       const said = await both(n);
-      // A measurement window: a flight's whole life and its ring (1.5 s) and more, in which exactly the wanted flights,
-      // rings and tones may start. (Waiting instead for the flights to land, by reading the frames while they flew, slowed
-      // the page enough that the arrival rings' few frames were dropped.)
-      await page.waitForTimeout(settle);
+      // Kept: a measurement window longer than a flight's whole life and its ring (1.5 s), in which exactly the wanted
+      // flights, rings and tones may start; a wait for "landed" would end before a late extra flight could show. (Waiting
+      // for the flights to land, by reading the frames while they flew, also slowed the page enough that the arrival
+      // rings' few frames were dropped.)
+      await page.waitForTimeout(settle); // a measurement window: exactly the wanted flights, rings and tones start in it
       const fs = await frames(page);
       const s = {
         name, want: n, ...said, flights: starts(fs, (f) => youHeads(f).length), flightColors: [...new Set(fs.flatMap(youHeads))],
@@ -1692,10 +1694,9 @@ for (const level of ['normal', 'lively'] as const)
       if (n % 3 === 0) feed.event({ kind: 'commit', team: t, member: who(t), sha: n.toString(16).padStart(40, '0'), message: `c${n}`, files: [{ path: `src/area1/f${n % 80}.ts`, status: 'M' }] });
       if (n % 7 === 0) feed.row('decision', who(t), who(t), 10, 0, 'Question', t);
     }, 600);
-    // A warm-up before the timed window. Not the settled attribute: the live load touches new files all the time, so the
-    // maps keep growing and the wall does not come to rest.
-    await page.waitForTimeout(5000);
-    await page.evaluate(() => { (window as any).__perf = []; });
+    // The warm-up before the timed window: until frames are drawn at the frame rate. Not the settled attribute: the live
+    // load touches new files all the time, so the maps keep growing and the wall does not come to rest.
+    await warmedUp(page);
     await page.waitForTimeout(10_000); // a measurement window: the frame rate over 10 s of live load
     const perf: { t: number; d: number }[] = await page.evaluate(() => (window as any).__perf);
     clearInterval(live);
