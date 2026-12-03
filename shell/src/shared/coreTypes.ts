@@ -1031,7 +1031,7 @@ export type RepoPullRequests = 'auto' | 'never';
  * a commit not on origin or a host with no provider and no pattern). */
 export const GIT_WEB_LINK = 'git.webLink';
 export type GitWebLinkKind = 'commit' | 'branch' | 'file' | 'compare' | 'pr';
-export interface GitWebLinkQuery { kind: GitWebLinkKind; commit?: string; branch?: string; file?: string; from?: string; to?: string; pr?: number }
+export type GitWebLinkQuery = { kind: GitWebLinkKind; commit?: string; branch?: string; file?: string; from?: string; to?: string; pr?: number };
 /** teams.setRepo {teamId, name? (an extra's; absent: the main one), provider (null: detect), linkPattern (null: none)}. */
 export const TEAMS_SET_REPO = 'teams.setRepo';
 /** teams.setRepoPullRequests {teamId, name? (an extra's; absent: the main one), pullRequests: 'auto' | 'never'}; answers
@@ -1070,7 +1070,10 @@ export interface TidyPlan { repos: TidyRepo[] }
 /** git.branchRealign {team, repo, member, expectOld?, expectNew?}: the old and new commit of the member branch in
  * the team repository (and origin). expectOld / expectNew bind the yes to the team and clone commits the person was
  * shown: the core refuses with code "stale" if either moved. Also refused (an error) while the member runs. */
-export interface BranchRealignResult { oldSha: string; newSha: string }
+export interface BranchRealignResult {
+  oldSha: string | null; newSha: string; branch: string; repo: string; member: string;
+  originOldSha: string | null; originUpdated: boolean; changed: boolean; message: string;
+}
 /**
  * git.commitShow {team | teamId, sha, repo?}: one commit of the team's repository, from plain git. sha: 4 to 64 hex
  * digits, else bad_params. found=false: git does not have it; the answer is then only {found, goneReason, sha}.
@@ -1107,7 +1110,7 @@ export type CommitShow = CommitGone | CommitFound;
 export const GIT_COMMITS_RESOLVE = 'git.commitsResolve';
 export const GIT_COMMITS_RESOLVE_MAX = 200;
 export interface CommitMatch { team: string; teamId?: number; repo: string | null; fullId: string; shortId?: string; title: string; pushed: boolean }
-export interface CommitsResolveParams { team?: string; teamId?: number; ids: string[] }
+export type CommitsResolveParams = { team?: string; teamId?: number; ids: string[] };
 export interface CommitsResolved {
   max?: number;
   results: { id: string; valid: boolean; matches: CommitMatch[] }[];
@@ -1558,3 +1561,16 @@ export type DeliverablesListParams = { teamId?: number; q?: string; state?: Deli
 export interface DocPathAnswer { path: string }
 /** docs.upload params: path is the folder (absent: the top); replace overwrites a same-named file. */
 export type DocUploadParams = { teamId: number; path?: string; name: string; base64: string; replace?: boolean };
+
+// ---- git ----
+
+/** A git call's team: its id, or its name (teamId wins when both are sent). */
+export type GitTeamRef = { teamId: number; team?: string } | { team: string; teamId?: number };
+/** A git call on one repository of the team: repo is a writable extra repository's name (absent: the main one). */
+export type GitRepoParams = { teamId: number; repo?: string };
+/** git.deleteBranches params: without confirm, a plan; with the plan's token, the delete. unmergedOk names the unmerged branches the person accepted losing. */
+export type GitDeleteBranchesParams = { teamId: number; repo?: string; branches: string[]; remote?: boolean; unmergedOk?: string[]; confirm?: string };
+/** git.branchRealign params: repo 'main' or absent is the main repository; expectOld/expectNew refuse a branch that moved since it was shown. */
+export type BranchRealignParams = GitTeamRef & { repo?: string; member: string; expectOld?: string; expectNew?: string };
+/** git.webLink params: team is an id or a name (a numeric text counts as an id). */
+export type GitWebLinkParams = ({ teamId: number; team?: string | number } | { team: string | number; teamId?: number }) & { repo?: string } & GitWebLinkQuery;

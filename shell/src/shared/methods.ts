@@ -34,6 +34,7 @@ import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsPa
 import type { DeliverablesListParams } from './coreTypes';
 import type { DocPathAnswer, DocUploadParams } from './coreTypes';
 import type { FolderAnswer, FolderAskChoice, FolderAskScope } from './coreTypes';
+import type { BranchRealignParams, CommitsResolveParams, GitDeleteBranchesParams, GitRepoParams, GitTeamRef, GitWebLinkParams } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
@@ -149,25 +150,27 @@ export const CORE_METHODS = {
   'folder.answer': m<{ id: number; choice: FolderAskChoice; note?: string; scope?: FolderAskScope }, FolderAnswer>(),
   'folder.asks': m<{ all?: boolean; teamId?: number }, FolderAsk[]>(),
 
-  'git.askTeam': m<{ teamId: number; repo?: string }, { seq: number; deliverable: number }>(),
-  'git.branchRealign': m<Loose, BranchRealignResult>(),
-  'git.bringCurrent': m<Loose, TeamGitResult>(),
-  'git.check': m<Loose, GitStatus>(),
-  'git.commitDiff': m<Loose, CommitDiff>(),
-  'git.commitRange': m<Loose, CommitRange>(),
-  'git.commitShow': m<Loose, CommitShow>(),
-  'git.commitsResolve': m<Loose, CommitsResolved>(),
-  'git.deleteBranches': m<Loose, GitDeletePlan | GitDeleteResult>(),
-  'git.deletePreview': m<Loose, DeletePreview>(),
-  'git.fetch': m<Loose, TeamGitResult>(),
-  'git.install': m<Loose, GitInstallResult>(),
-  'git.merge': m<Loose, TeamGitResult>(),
-  'git.mergeDiff': m<Loose, CommitDiff>(),
-  'git.mergePreview': m<Loose, MergePreview>(),
-  'git.status': m<Loose, TeamGitStatus>(),
-  'git.sync': m<Loose, BranchSyncResult>(),
-  'git.tidyPlan': m<Loose, TidyPlan>(),
-  'git.webLink': m<Loose, { url: string | null }>(),
+  'git.askTeam': m<{ teamId: number; repo?: string }, TellManagerResult>(),
+  'git.branchRealign': m<BranchRealignParams, BranchRealignResult>(),
+  'git.bringCurrent': m<GitRepoParams, TeamGitResult>(),
+  'git.check': m<None, GitStatus>(),
+  'git.commitDiff': m<GitTeamRef & { sha: string; path: string; repo?: string }, CommitDiff>(),
+  'git.commitRange': m<GitTeamRef & { repo?: string; from: string; to: string; limit?: number }, CommitRange>(),
+  'git.commitShow': m<GitTeamRef & { sha: string; repo?: string }, CommitShow>(),
+  'git.commitsResolve': m<CommitsResolveParams, CommitsResolved>(),
+  // Without confirm: the plan to show; with the plan's token: the delete's result.
+  'git.deleteBranches': m<GitDeleteBranchesParams, GitDeletePlan | GitDeleteResult>(),
+  'git.deletePreview': m<GitTeamRef & { repo?: string; branch: string }, DeletePreview>(),
+  'git.fetch': m<GitRepoParams, TeamGitResult>(),
+  'git.install': m<None, GitInstallResult>(),
+  'git.merge': m<GitRepoParams, TeamGitResult>(),
+  'git.mergeDiff': m<GitTeamRef & { repo?: string; from: string; to: string; path: string }, CommitDiff>(),
+  'git.mergePreview': m<GitTeamRef & { repo?: string }, MergePreview>(),
+  'git.status': m<GitRepoParams, TeamGitStatus>(),
+  // The main repository's member branch only: it reads no repo.
+  'git.sync': m<{ teamId: number }, BranchSyncResult>(),
+  'git.tidyPlan': m<GitTeamRef, TidyPlan>(),
+  'git.webLink': m<GitWebLinkParams, { url: string | null }>(),
 
   'goals.assign': m<Loose, GoalAssignAnswer>(),
   'goals.delete': m<{ id: number }, GoalDeleteAnswer>(),
