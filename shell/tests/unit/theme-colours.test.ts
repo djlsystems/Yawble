@@ -222,6 +222,10 @@ describe('the Monitor does not change with the theme', () => {
 
   it('the Monitor sources carry no theme switch of their own', () => {
     const dir = join(shellSrc, 'renderer/src/monitor');
-    for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), 'utf8'), f).not.toMatch(/data-theme|prefers-color-scheme/);
+    const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? files(join(d, e.name)) : e.isFile() ? [join(d, e.name)] : []);
+    for (const f of files(dir)) {
+      expect(readFileSync(f, 'utf8'), relative(dir, f).split(sep).join('/')).not.toMatch(/data-theme|prefers-color-scheme/);
+    }
   });
 });
