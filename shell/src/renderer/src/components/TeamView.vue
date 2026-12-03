@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import TeamStateChip from './TeamStateChip.vue';
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
 import type { AgentCard as Card, Decision, IntegrationAsk, TeamSummary } from '../../../shared/coreTypes';
@@ -77,16 +77,17 @@ const loaded = ref(false);
 /** Where work piles up (teams.bottleneck: a tester holding cards while developers sit idle), or null: the one-line banner. */
 const bottleneck = ref<string | null>(null);
 /** Read beside the cards, never holding them up: a core without teams.bottleneck (or one slow to answer) shows no banner. */
-function refreshBottleneck(id: number) {
+function refreshBottleneck(id: number): Promise<void> {
   try {
-    void Promise.resolve(api.call('teams.bottleneck', { teamId: id })).then(
+    return Promise.resolve(api.call('teams.bottleneck', { teamId: id })).then(
       (r) => { if (id === props.team.id) setIfChanged(bottleneck, typeof r?.bottleneck === 'string' && r.bottleneck ? r.bottleneck : null); },
       () => { /* no banner */ });
-  } catch { /* no banner */ }
+  } catch { return Promise.resolve(); /* no banner */ }
 }
-async function refresh() {
+/** Reads the cards, questions and asks; with `withBottleneck` (the default) the banner's line too, beside them. */
+async function refresh(withBottleneck = true) {
   const id = props.team.id;
-  refreshBottleneck(id);
+  if (withBottleneck) void refreshBottleneck(id);
   try {
     const got = await Promise.all([
       (api.call('teams.agents', { teamId: props.team.id }) as Promise<Card[]>),
@@ -245,7 +246,35 @@ watch([() => memberFocus(), () => props.team.name, () => cards.value.map((c) => 
 
 // Every second, or (a core that sends change events) when the bus moves or a tool call starts to wait for approval,
 // and every 15 s beside that.
-usePoll(refresh, props.pollMs ?? 1000, { on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED] } });
+// The bottleneck line is read at the poll's first run, then on its own when the core says the bus or the overview
+// moved (or a remote view reconnects), not on the poll's slow turns at rest. A core not known to send those events
+// gets it on every run of the poll, as the cards.
+let polledOnce = false;
+usePoll(() => {
+  const first = !polledOnce;
+  polledOnce = true;
+  return refresh(first || !sendsChangeEvents(api));
+}, props.pollMs ?? 1000, { on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED] } });
+// One read at a time: events that arrive while one is out ask once more when it is back.
+let bottleneckOut = false;
+let bottleneckAgain = false;
+async function bottleneckOnEvent() {
+  if (bottleneckOut) { bottleneckAgain = true; return; }
+  bottleneckOut = true;
+  try {
+    do {
+      bottleneckAgain = false;
+      await refreshBottleneck(props.team.id);
+    } while (bottleneckAgain);
+  } finally { bottleneckOut = false; }
+}
+let offBottleneckEvents: (() => void) | null = null;
+onMounted(() => {
+  offBottleneckEvents = api.onEvent?.((e) => {
+    if (sendsChangeEvents(api) && (e.event === TEAMS_CHANGED || e.event === OVERVIEW_CHANGED || e.event === RECONNECTED)) void bottleneckOnEvent();
+  }) ?? null;
+});
+onBeforeUnmount(() => { offBottleneckEvents?.(); offBottleneckEvents = null; });
 watch(() => props.team.id, () => {
   cancelAdd();
   told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; asks.value = []; bottleneck.value = null;
