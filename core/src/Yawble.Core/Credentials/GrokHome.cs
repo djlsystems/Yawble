@@ -200,6 +200,7 @@ public sealed class GrokHome
         GrokSession? best = null;
         foreach (var property in root.EnumerateObject())
         {
+            if (IsCursorEntry(property.Name)) continue;
             if (FromEntry(property.Value) is not { } session) continue;
             if (best is null || (session.ExpiresAt ?? DateTimeOffset.MaxValue) > (best.ExpiresAt ?? DateTimeOffset.MaxValue)) best = session;
         }
@@ -232,7 +233,13 @@ public sealed class GrokHome
     private static bool HoldsRefreshToken(JsonElement root) =>
         root.ValueKind == JsonValueKind.Object
         && (!string.IsNullOrEmpty(Text(root, "refresh_token"))
-            || root.EnumerateObject().Any(p => p.Value.ValueKind == JsonValueKind.Object && !string.IsNullOrEmpty(Text(p.Value, "refresh_token"))));
+            || root.EnumerateObject().Any(p => !IsCursorEntry(p.Name) && p.Value.ValueKind == JsonValueKind.Object && !string.IsNullOrEmpty(Text(p.Value, "refresh_token"))));
+
+    /// <summary>
+    /// An entry of Cursor's own session ("cursor::session"), which Grok CLI 2.x (the unified account) keeps beside the
+    /// xAI one. xAI's API refuses its token, so it is never the session the gateway sends, nor proof of a Grok sign-in.
+    /// </summary>
+    private static bool IsCursorEntry(string key) => key.StartsWith("cursor::", StringComparison.OrdinalIgnoreCase);
 
     private static string? Text(JsonElement entry, string name) =>
         entry.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
