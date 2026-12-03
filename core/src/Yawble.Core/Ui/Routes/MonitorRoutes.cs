@@ -17,6 +17,8 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
     {
         routes.Read("monitor.snapshot", async (p, ct) => await MonitorSnapshotAsync(ct));
         routes.Read("monitor.messages", async (p, ct) => await MonitorMessagesAsync(p.OptLong("after") ?? 0, (int)(p.OptLong("limit") ?? 200), ct));
+        // One feed row with its whole text (the feed cuts it at 240 characters): an activity line opened to read it all.
+        routes.Read("monitor.message.get", async (p, ct) => await bus.FindMessageAsync(p.Long("seq"), ct) is { } m ? MonitorRow(m, whole: true) : null);
         routes.Read("monitor.steps", (p, ct) => MonitorSteps(p.OptLong("after") ?? 0, (int)(p.OptLong("sinceMinutes") ?? 30), (int)(p.OptLong("limit") ?? 2000)));
         routes.Read("monitor.codeEvents", (p, ct) => MonitorCodeEvents(p));
         routes.Read("monitor.readWeb", async (p, ct) => await MonitorReadWebAsync(p, ct));
@@ -135,7 +137,8 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
         return array;
     }
 
-    internal static JsonObject? MonitorRow(Message m)
+    /// <summary>A bus message as a feed row, or null when the feed leaves it out; its text cut at 240 characters unless whole.</summary>
+    internal static JsonObject? MonitorRow(Message m, bool whole = false)
     {
         static (string? Team, string? Member) Split(string qualified) =>
             qualified.IndexOf('/') is > 0 and var i ? (qualified[..i], qualified[(i + 1)..]) : (null, null);
@@ -171,7 +174,7 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
         }
         if (about.team is null) return null;
         var from = m.Source is MessageTypes.PersonSource or MessageTypes.HostSource ? m.Source : Split(m.Source).Member ?? m.Source;
-        if (text is { Length: > 240 }) text = text[..240] + "…";
+        if (!whole && text is { Length: > 240 }) text = text[..240] + "…";
         var row = new JsonObject
         {
             ["seq"] = m.Seq, ["kind"] = kind, ["team"] = about.team, ["member"] = about.member, ["from"] = from,

@@ -46,8 +46,22 @@ with `team_retros_write`:
 - delete a lesson a later change made untrue (the build step was fixed, the tool is installed now) or that has not
   mattered for a long time;
 - keep a line the person wrote or edited: merge into it, never reset the text;
-- stay under the size cap (`team_retros_write` refuses above it and says the size): shorten or drop the oldest
-  lessons that matter least.
+- stay under the size cap (`team_retros_write` refuses above it and says the size). Keep each lesson's reason: never
+  squeeze lines into shorthand to make room. Make room by moving, not dropping (below).
+
+### Lesson topics: room for lessons only some work needs
+
+team_retros is for lessons most runs act on. A lesson only some work needs (one tool, one area of the repository,
+releases, the e2e tests) belongs in a lesson topic, the skill `lessons-<topic>`: every run sees the team's topics in
+its list of skills and loads one with `skills_get` when its work touches it.
+
+- When team_retros is near its cap, or a new lesson is about one area, put it in a topic with
+  `team_lessons_topic_write` (topic, about, text). Load the topic first with `skills_get lessons-<topic>` when it
+  exists and write its whole text; a new topic needs `about`, one line on what it covers (that line is all a run sees
+  before loading it).
+- Move a whole group, not a single line: e.g. the Git heading's lessons that only matter when merging become
+  `lessons-git`. Then write team_retros without them.
+- A few broad topics beat many narrow ones (at most 8). Reuse a topic that fits before making a new one.
 
 "Nothing worth keeping" is a valid outcome. Then do not write team_retros at all.
 

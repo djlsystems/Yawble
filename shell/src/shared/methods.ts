@@ -46,7 +46,7 @@ import type { BranchRealignParams, CommitsResolveParams, GitDeleteBranchesParams
 // link .. updates
 import type {
   LogsCutoffParams, LogsPruneAnswer, LogsQueryParams, LogsRetentionAnswer, LogsValuesParams,
-  MonitorCodeEvent, MonitorCodeEventsParams, MonitorFeedPage, MonitorSnapshotTeam, MonitorStepsPage,
+  MonitorCodeEvent, MonitorCodeEventsParams, MonitorFeedPage, MonitorFeedRow, MonitorSnapshotTeam, MonitorStepsPage,
   NetworkAnswerParams, NetworkAsksParams, NetworkCertCheckHosts,
   OpsDoctorFixAnswer, OpsDoctorFixParams, OpsRestoreAnswer,
   PolicyGlobalInput, PolicyPatchDoc,
@@ -315,6 +315,8 @@ export const CORE_METHODS = {
 
   'monitor.codeEvents': m<MonitorCodeEventsParams, MonitorCodeEvent[]>(),
   'monitor.messages': m<{ after?: number; limit?: number }, MonitorFeedPage>(),
+  /** One feed row with its whole text (null: no such message, or one the feed leaves out). */
+  'monitor.message.get': m<{ seq: number }, MonitorFeedRow | null>(),
   'monitor.snapshot': m<None, MonitorSnapshotTeam[]>(),
   'monitor.steps': m<{ after?: number; sinceMinutes?: number; limit?: number }, MonitorStepsPage>(),
   'monitor.readWeb': m<{ sinceMinutes?: number; limit?: number }, { groups: import('./coreTypes').ReadWebGroup[] }>(),

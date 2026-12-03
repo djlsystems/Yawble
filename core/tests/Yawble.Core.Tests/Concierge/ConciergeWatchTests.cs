@@ -313,6 +313,65 @@ public class ConciergeWatchTests
     }
 
     [Fact]
+    public async Task NotesPastTheirRoom_GetACompactionTurn_OncePerVersion_AndNotTwiceWithinSixHours()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Store.SetNotesLimit(32_000);
+        var big = string.Join("\n", Enumerable.Range(1, 260).Select(i => $"- done {i}: {new string('x', 50)}")); // ~16,000
+        rig.Store.SaveNotes(big, ConciergeStore.NotesWriterPerson);
+
+        // The person's turn finds the notes too long for its prompt: the next turn, the app's own, compacts them.
+        var id = await PersonSays(rig, "hello");
+        Assert.Contains("only part of your notes", rig.Launched[0].Prompt!);
+        await TurnStarts(rig, 2, "the compaction");
+        var compaction = rig.Launched[1];
+        Assert.Contains("compact them", compaction.Prompt!);
+        Assert.Contains("skills_get concierge-compaction", compaction.Prompt!);
+        var (how, _) = await InTurn(compaction, "skills_get", new JsonObject { ["name"] = "concierge-compaction" });
+        Assert.Contains("# The Concierge's compaction", how);
+
+        // It reads them whole, writes them shorter, and acts on nothing.
+        var (read, _) = await InTurn(compaction, "notes_read", new JsonObject());
+        Assert.Contains("- done 260:", read);
+        var (written, writeError) = await InTurn(compaction, "notes_write", new JsonObject { ["text"] = "## Done recently\n- 260 items done (see the backlog).", ["compact"] = true });
+        Assert.False(writeError, written);
+        var (tell, tellError) = await InTurn(compaction, "tell", new JsonObject { ["team"] = "alpha", ["instruction"] = "x" });
+        Assert.True(tellError, tell);
+        await TurnsOver(rig, id, 2);
+        await rig.Service.TickAsync(Ct);
+        await rig.Service.TickAsync(Ct);
+        Assert.Equal(2, Launches(rig));
+
+        // Long again within six hours: no second compaction yet; after them, one.
+        rig.Store.SaveNotes(big + "\n- one more", ConciergeStore.NotesWriterPerson);
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window))
+            await rig.Service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "and now?" }, Ct);
+        await TurnsOver(rig, id, 3);
+        await rig.Service.TickAsync(Ct);
+        await rig.Service.TickAsync(Ct);
+        Assert.Equal(3, Launches(rig));
+
+        rig.Clock.Now += ConciergeService.CompactEvery + TimeSpan.FromMinutes(1);
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window))
+            await rig.Service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "later" }, Ct);
+        await TurnsOver(rig, id, 4);
+        await TurnStarts(rig, 5, "the second compaction");
+        Assert.Contains("skills_get concierge-compaction", rig.Launched[4].Prompt!);
+    }
+
+    [Fact]
+    public async Task ShortNotes_GetNoCompactionTurn()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Store.SaveNotes("- the person likes short answers", ConciergeStore.NotesWriterPerson);
+        var id = await PersonSays(rig, "hello");
+        await rig.Service.TickAsync(Ct);
+        await rig.Service.TickAsync(Ct);
+        Assert.Equal(1, Launches(rig));
+        Assert.DoesNotContain("concierge-compaction and follow it", rig.Launched[0].Prompt!);
+    }
+
+    [Fact]
     public async Task APlanWhereNothingCostTime_HasNoRetrospective()
     {
         await using var rig = await Rig.StartAsync();
