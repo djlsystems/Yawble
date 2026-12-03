@@ -125,9 +125,10 @@ internal sealed class HiringRules(BusStore store, Func<string, string> checkCli,
     {
         if (original is null || string.Equals(original, name, StringComparison.Ordinal)) return;
         var rows = DefaultHireList();
-        if (!rows.Any(r => string.Equals(r.Role, original, StringComparison.OrdinalIgnoreCase))) return;
+        static bool Is(string? role, string original) => string.Equals(role, original, StringComparison.OrdinalIgnoreCase);
+        if (!rows.Any(r => Is(r.Role, original) || Is(r.RatioOf, original))) return;
         _store.SetAppDefault(HireListKey, JsonSerializer.Serialize(
-            rows.Select(r => string.Equals(r.Role, original, StringComparison.OrdinalIgnoreCase) ? r with { Role = name } : r).ToList(), DefaultsJson));
+            rows.Select(r => r with { Role = Is(r.Role, original) ? name : r.Role, RatioOf = Is(r.RatioOf, original) ? name : r.RatioOf }).ToList(), DefaultsJson));
     }
 
     /// <summary>
@@ -144,9 +145,49 @@ internal sealed class HiringRules(BusStore store, Func<string, string> checkCli,
                 ?? throw new BusRefusal("no_such_role", $"'{r.Role}' is not a role ({string.Join(", ", roles.Select(x => x.Name))})");
             if (saved.Any(s => string.Equals(s.Role, role.Name, StringComparison.OrdinalIgnoreCase)))
                 throw new BusRefusal("exists", $"the role {role.Name} is on the hire list twice");
-            saved.Add(new HireListRow(role.Name, CheckCli((r.Agent ?? "").Trim()), string.IsNullOrWhiteSpace(r.Model) ? null : r.Model.Trim()));
+            saved.Add(new HireListRow(role.Name, CheckCli((r.Agent ?? "").Trim()), string.IsNullOrWhiteSpace(r.Model) ? null : r.Model.Trim(),
+                r.Count, string.IsNullOrWhiteSpace(r.RatioOf) ? null : r.RatioOf.Trim(), r.RatioEvery));
         }
-        return saved;
+        return saved.Select(r => CheckBalance(r, saved)).ToList();
+    }
+
+    /// <summary>
+    /// The default hire list as a new team gets it: a row whose role or agent has gone since it was saved is left out
+    /// rather than refusing the team, and so is a ratio (or count) that no longer holds; the row itself stays.
+    /// </summary>
+    internal List<HireListRow> UsableDefaultHireList(IReadOnlyList<HireListRow> rows)
+    {
+        static HireListRow Plain(HireListRow r) => r with { Count = null, RatioOf = null, RatioEvery = null };
+        var usable = rows.Where(r => { try { CheckHireList([Plain(r)]); return true; } catch (BusRefusal) { return false; } }).ToList();
+        var plain = CheckHireList(usable.Select(Plain).ToList());
+        return plain.Select((p, i) =>
+        {
+            try { return CheckBalance(p with { Count = usable[i].Count, RatioOf = usable[i].RatioOf, RatioEvery = usable[i].RatioEvery }, plain); }
+            catch (BusRefusal) { return p; }
+        }).ToList();
+    }
+
+    /// <summary>
+    /// A row's count or ratio (0083): a count from 1 to 20, or one per 1-10 busy members of another role on the same list
+    /// (its spelling on the list); never both, and a ratio has both its role and its number. None: no setting.
+    /// </summary>
+    private static HireListRow CheckBalance(HireListRow r, IReadOnlyList<HireListRow> list)
+    {
+        static BusRefusal Bad(string message) => new("bad_hire_list", message);
+        if (r.Count is not null && (r.RatioOf is not null || r.RatioEvery is not null))
+            throw Bad($"the {r.Role} row has both a count and a ratio; give one or the other");
+        if (r.Count is { } n && n is < 1 or > HireListRow.MaxCount)
+            throw Bad($"the {r.Role} row's count must be from 1 to {HireListRow.MaxCount}: {n} is not");
+        if (r.RatioOf is null && r.RatioEvery is null) return r;
+        if (r.RatioOf is null) throw Bad($"the {r.Role} row's ratio needs the role it counts (ratioOf)");
+        if (r.RatioEvery is not { } every) throw Bad($"the {r.Role} row's ratio needs how many {r.RatioOf} members each one is for (ratioEvery)");
+        if (every is < 1 or > HireListRow.MaxRatioEvery)
+            throw Bad($"the {r.Role} row's ratio must be 1 per 1 to {HireListRow.MaxRatioEvery} {r.RatioOf}: {every} is not");
+        if (string.Equals(r.RatioOf, r.Role, StringComparison.OrdinalIgnoreCase))
+            throw Bad($"the {r.Role} row's ratio must count another role, not {r.Role} itself");
+        var of = list.FirstOrDefault(x => string.Equals(x.Role, r.RatioOf, StringComparison.OrdinalIgnoreCase))
+            ?? throw Bad($"the {r.Role} row's ratio counts {r.RatioOf}, which is not on this hire list ({string.Join(", ", list.Select(x => x.Role))})");
+        return r with { RatioOf = of.Role };
     }
 
     /// <summary>
