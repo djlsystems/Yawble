@@ -792,9 +792,11 @@ public sealed class CoreServices : IAsyncDisposable
                 new Yawble.Core.Provenance.AuditLog(_database));
         if (Concierge.Actions is not { } conciergeActions) return;
         conciergeActions.HostTasks = _conciergeHostTasks;
-        // WIRING (release setup check): the one line to change when ReleaseSetupChecklist (Tasks/ReleaseSetupChecklist.cs) is in
-        // this branch: give it ReleaseSetupChecklist.RunCheckAsync instead of the stand-in.
-        conciergeActions.ReleaseCheck = Yawble.Core.Tasks.ReleaseComputerSetup.CheckNotWiredYet;
+        // The release computer setup's last step: the release setup checklist's check (the team's release-<platform>-check,
+        // its checklist posted in Needs you). Read when the step runs: MakeHostTasks makes the checklist.
+        conciergeActions.ReleaseCheck = (team, platform, ct) =>
+            (Bus.ReleaseChecklist ?? throw new InvalidOperationException("the release setup checklist is not available: the app has no host tasks"))
+                .RunCheckAsync(team, platform, ct);
         Window.ReleaseSetupPreview = conciergeActions.ReleaseSetupPreviewAsync;
     }
 

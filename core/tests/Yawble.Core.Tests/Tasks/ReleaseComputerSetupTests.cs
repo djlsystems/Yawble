@@ -231,6 +231,54 @@ public sealed class ReleaseComputerSetupTests
         Assert.Equal("5", host.Programs.Single(p => p.Name == "release-mac-check").EnvFromConnections[0].ConnectionId);
     }
 
+    /// <summary>A check host for the real checklist: the team's release-&lt;platform&gt;-check "runs" and says what it is given.</summary>
+    private sealed class FakeCheckHost(string output) : IReleaseCheckHost
+    {
+        public readonly List<(long TeamId, string Task)> Runs = [];
+
+        public Task<long?> TeamIdAsync(string team, CancellationToken ct) => Task.FromResult<long?>(team is "7" ? 7 : null);
+
+        public string? TeamName(long teamId) => teamId == 7 ? "MacOS Deploy" : null;
+
+        public Task<ReleaseCheckRun> RunAsync(long teamId, string task, string requester, string reason, CancellationToken ct)
+        {
+            Runs.Add((teamId, task));
+            return Task.FromResult(new ReleaseCheckRun(ReleaseCheckRun.Ran, "started", 1, ReleaseSetupChecklist.SetupExitCode, output));
+        }
+
+        public Task<bool> ScriptChangedAsync(long teamId, string task, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<string> UpdateCheckoutAsync(long teamId, string task, CancellationToken ct) => throw new InvalidOperationException("not asked here");
+
+        public string OutputOf(TaskWake wake) => "";
+    }
+
+    [Fact]
+    public async Task TheLastStep_RunsTheReleaseSetupChecklist_ForThatTeamAndPlatform_AndItsFailLineIsInTheEntry()
+    {
+        // The app's wiring (CoreServices.BindActionsToConcierge): the setup's check is the checklist's RunCheckAsync.
+        var checkHost = new FakeCheckHost("""
+            ok    gh signed in: yes
+            FAIL  notary key: APPLE_NOTARY_KEY not set: Add the Connection Release keys (Mac) with fields key, keyId, issuer, githubToken
+            RESULT: setup has 1 problem(s): notary key
+            """);
+        var checklist = new ReleaseSetupChecklist(checkHost);
+        var host = new FakeHost { Connection = MacKeys };
+        var setup = new ReleaseComputerSetup(host, checklist.RunCheckAsync);
+
+        var answer = await setup.RequestAsync(7, null, "mac", new FakeApproval(yes: true).Approve, Ct);
+
+        Assert.Equal(AllSteps, host.Calls);
+        Assert.Equal([(7L, "release-mac-check")], checkHost.Runs);
+        Assert.Contains("- Run the check and post the checklist: done (the checklist is in Needs you)", answer);
+        var entry = Assert.Single(checklist.Entries());
+        Assert.Equal((7L, "mac", ReleaseChecklistResult.Failing), (entry.TeamId, entry.Platform, entry.State));
+        var fail = Assert.Single(entry.Lines, l => l.State == ReleaseCheckLine.Fail);
+        Assert.Equal("notary key", fail.What);
+        Assert.Contains("APPLE_NOTARY_KEY not set: Add the Connection Release keys (Mac)", fail.Text);
+        Assert.Null(checklist.Entry(7, "linux"));
+    }
+
     [Fact]
     public async Task WhatIsAlreadyInPlace_IsKept_AndTheResultSaysSo()
     {

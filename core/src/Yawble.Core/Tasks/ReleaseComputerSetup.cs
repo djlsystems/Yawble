@@ -310,11 +310,4 @@ public sealed class ReleaseComputerSetup(IReleaseSetupHost host, Func<string, st
     private static bool Same(JsonNode? a, JsonNode? b) => (a?.ToString() ?? "") == (b?.ToString() ?? "");
 
     private static string Short(string sha) => sha.Length > 12 ? sha[..12] : sha;
-
-    /// <summary>
-    /// Stands in for the checklist's check (ReleaseSetupChecklist.RunCheckAsync) until it is wired: the app's one wiring
-    /// line (CoreServices.BindActionsToConcierge) names it. It refuses with why, so the result says the check was not run.
-    /// </summary>
-    public static Task CheckNotWiredYet(string teamId, string platform, CancellationToken ct) =>
-        throw new InvalidOperationException($"the release setup checklist is not in this build yet: run {ReleaseComputer.CheckTask(platform)} with Run now in Settings > Integrations > Programs agents may run");
 }
