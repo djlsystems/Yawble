@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 import { deviceNameProblem, defaultDeviceName, localSigner, type CallSig, type DeviceKey, type DeviceSigner } from './deviceKey';
 import type { CallSigner } from './remoteApi';
+import type { YawbleApi } from '../../shared/ipc';
 
 // The remote view's device enrolment and call signing. On each connection the view asks the computer device.status for its key: "enrolled" turns
 // signing on (every call but device.enroll / device.status goes out with `sig`); anything else leaves calls unsigned
@@ -10,7 +11,8 @@ import type { CallSigner } from './remoteApi';
 // The key is a DeviceSigner: the local IndexedDB key, or in the cloud site's frame the site's page (parentSigner.ts);
 // the view enrols and signs the same way with either. A call the signer cannot sign now goes out unsigned.
 //
-// device.enroll and device.status are raw calls on the remote socket (not in shared/methods.ts), always unsigned.
+// device.enroll and device.status go through the remote view's own call, typed by their shared/methods.ts entries,
+// and are always unsigned.
 
 export const POLL_MS = 3_000;
 export const POLL_LIMIT_MS = 10 * 60_000;
@@ -49,8 +51,6 @@ export interface DeviceView {
   message: string | null;
 }
 
-type RawCall = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
-
 export interface DeviceSigningOptions {
   /** The local key's computer (instanceIdFromPath); null: the view does not know it (no-instance). */
   instanceId?: string | null;
@@ -71,8 +71,8 @@ export interface DeviceSigningOptions {
 export interface DeviceSigning {
   view: DeviceView;
   signer: CallSigner;
-  /** The remote socket's own call (any method by name). */
-  attach(call: RawCall): void;
+  /** The remote view's call (createRemoteApi's), which sends device.enroll and device.status. */
+  attach(call: YawbleApi['call']): void;
   /** Asks the computer where this device stands (on every connection). */
   check(): Promise<void>;
   /** Sends device.enroll with this name and waits for the person's answer on the computer. */
@@ -94,7 +94,7 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     phase: 'checking', show: false, fingerprint: null, computer: opts.computer ?? null,
     deviceName: defaultDeviceName(opts.userAgent), message: null,
   });
-  let raw: RawCall | null = null;
+  let call: YawbleApi['call'] | null = null;
   let key: DeviceSigner | null = null;
   let keyLoad: Promise<DeviceSigner | null> | null = null;
   let poll: ReturnType<typeof setTimeout> | null = null;
@@ -136,10 +136,10 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
   const pollStatus = (mine: number, until: number) => {
     poll = setTimeout(async () => {
       poll = null;
-      if (mine !== round || view.phase !== 'pending' || !key || !raw) return;
+      if (mine !== round || view.phase !== 'pending' || !key || !call) return;
       if (now() >= until) { set('expired', true); return; }
       try {
-        const answer = await raw('device.status', { kid: key.kid });
+        const answer = await call('device.status', { kid: key.kid });
         if (mine !== round) return;
         const state = stateOf(answer);
         if (state === 'pending') { pollStatus(mine, until); return; }
@@ -158,10 +158,10 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     const k = await loadKey();
     if (mine !== round) return;
     if (!k) { set('no-storage', false); return; }
-    if (!raw) return;
+    if (!call) return;
     let answer: unknown;
     try {
-      answer = await raw('device.status', { kid: k.kid });
+      answer = await call('device.status', { kid: k.kid });
     } catch {
       if (mine === round) set('unsupported', false);
       return;
@@ -180,12 +180,12 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     const k = await loadKey();
     if (mine !== round) return;
     if (!k) { set('no-storage', true); return; }
-    if (!raw) return;
+    if (!call) return;
     view.deviceName = name.trim();
     set('enrolling', true);
     let answer: unknown;
     try {
-      answer = await raw('device.enroll', { deviceName: name.trim(), publicKey: k.publicKey });
+      answer = await call('device.enroll', { deviceName: name.trim(), publicKey: k.publicKey });
     } catch (e) {
       if (mine === round) set('error', true, e instanceof Error ? e.message : String(e));
       return;
@@ -212,7 +212,7 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
   return {
     view,
     signer,
-    attach: (call) => { raw = call; },
+    attach: (c) => { call = c; },
     check,
     enrol,
     dismiss: () => { view.show = false; },

@@ -73,8 +73,11 @@ export type Loose = Record<string, unknown>;
 export type SigningMode = 'off' | 'warn' | 'required';
 /** Where a browser's key stands on this computer, for its own user (anyone else's is unknown). */
 export type DeviceState = 'pending' | 'enrolled' | 'denied' | 'unknown';
-/** device.enroll's answer: kid is the hex SHA-256 of the SPKI key; fingerprint A1B2-C3D4-E5F6-0718. */
-export interface DeviceEnrollAnswer { kid: string; fingerprint: string; state: DeviceState }
+/**
+ * device.enroll's answer: kid is the hex SHA-256 of the SPKI key; fingerprint A1B2-C3D4-E5F6-0718. Never unknown: the
+ * key is enrolled already, waits (a new or an earlier request), or was denied in the last 10 minutes.
+ */
+export interface DeviceEnrollAnswer { kid: string; fingerprint: string; state: Exclude<DeviceState, 'unknown'> }
 /** One enrolled device of a person. Times are ISO 8601; lastUsedAt null until a signed call used it. */
 export interface LinkDevice { kid: string; fingerprint: string; name: string; enrolledAt: string; lastUsedAt: string | null }
 /** A device that waits for approval in the window: user and cloudAccess are the cloud's word. */
@@ -180,7 +183,7 @@ export const CORE_METHODS = {
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
   'deliverables.list': m<DeliverablesListParams, DeliverablesListAnswer>(),
 
-  // Signed Cloud Link calls: a browser's own key, asked from the remote view (docs/cloud-link.md, "Signed calls").
+  // Signed Cloud Link calls: a browser's own key, asked from the remote view (deviceEnrol.ts), always unsigned.
   'device.enroll': m<{ deviceName: string; publicKey: string }, DeviceEnrollAnswer>(),
   'device.status': m<{ kid: string }, { state: DeviceState }>(),
 
