@@ -61,4 +61,19 @@ describe("a member's terminal header", () => {
     expect(localStorage.getItem('yawble.terminal.details')).toBeNull();
     again.unmount();
   });
+
+  it('says what work that has not started waits for, never Idle', async () => {
+    for (const [state, says] of [
+      ['waits-for-run', "Waits for another member's run to end"],
+      ['held', 'Waits: team paused'],
+      ['pending', 'Has work waiting'],
+    ] as const) {
+      const w = await mountTerm(banner({ state }));
+      const text = w.get('[data-test=terminal-state]').text();
+      expect(text).toContain(says);
+      expect(text).toContain('showing the last transcript');
+      expect(text).not.toContain('Idle');
+      w.unmount();
+    }
+  });
 });

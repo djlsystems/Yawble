@@ -433,11 +433,14 @@ export const CORE_METHODS = {
 
   'terminal.attach': m<{ channel: string }, TerminalSnapshot>(),
   'terminal.banner': m<{ memberId: number }, TerminalBanner>(),
-  'terminal.detach': m<Loose, any>(),
-  'terminal.input': m<{ channel: string; data: string }, any>(),
-  'terminal.openInteractive': m<{ memberId: number; cols?: number; rows?: number }, any>(),
-  'terminal.resize': m<{ channel: string; cols: number; rows: number }, any>(),
-  'terminal.stop': m<{ memberId: number }, any>(),
+  'terminal.detach': m<{ channel: string }, { ok: true }>(),
+  // accepted: the bytes reached a live session that takes input.
+  'terminal.input': m<{ channel: string; data: string }, { accepted: boolean }>(),
+  // The size is used only when both cols and rows are given.
+  'terminal.openInteractive': m<{ memberId: number; cols?: number; rows?: number }, TerminalSnapshot>(),
+  'terminal.resize': m<{ channel: string; cols: number; rows: number }, { ok: true }>(),
+  // stopped: whether anything was stopped (the sandbox, the member's run, or the channel's session, tried in that order).
+  'terminal.stop': m<{ memberId: number }, { stopped: boolean }>(),
 
   // A card's timeline, or a deliverable's (card wins when both are given; neither is refused).
   'timeline.get': m<{ card: number; deliverable?: number } | { deliverable: number; card?: undefined }, Timeline>(),
