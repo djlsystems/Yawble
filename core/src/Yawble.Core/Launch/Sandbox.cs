@@ -7,7 +7,7 @@ public readonly record struct PtySize(ushort Rows, ushort Cols)
 }
 
 /// <summary>How a sandbox process ended, as the sandbox reports it.</summary>
-public readonly record struct SandboxExit(int ExitCode, bool TimedOut);
+public readonly record struct SandboxExit(int ExitCode, bool TimedOut, SandboxLimitHit? Limit = null);
 
 /// <summary>
 /// Starts one sandbox from an exact compiled request. The request is the policy compiler's output, submitted
