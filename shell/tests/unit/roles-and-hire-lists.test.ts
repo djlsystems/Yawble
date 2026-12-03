@@ -155,7 +155,8 @@ describe('Settings > Teams: the default hire list', () => {
     await flushPromises();
     expect(val(w, 'default-hire-role-0')).toBe('Developer');
     expect(val(w, 'default-hire-model-0')).toBe('opus');
-    expect(w.find('[data-test=default-hire-max-0]').exists()).toBe(false); // no count per role
+    expect(w.find('[data-test=default-hire-max-0]').exists()).toBe(false);
+    expect(w.find('[data-test=default-hire-number-0]').exists()).toBe(false); // no setting: no number
     await w.get('[data-test=default-hire-add]').trigger('click');
     await flushPromises();
     // The first role not on the list yet, with its suggested agent and model.
@@ -297,7 +298,7 @@ describe('Team settings > Hiring', () => {
     return w;
   }
 
-  it('shows the rows (no count per role), changes them, and Save sends teams.setHireList', async () => {
+  it('shows the rows (no setting: no number), changes them, and Save sends teams.setHireList', async () => {
     const f = api([{ role: 'Developer', job: ROLES[0].job, agent: 'claude', model: 'opus' }]);
     const w = await openHiring(f.api);
     expect(w.get('[data-test=manage-tab-hiring]').text()).toBe('Hiring');
@@ -323,7 +324,7 @@ describe('Team settings > Hiring', () => {
     expect(w.get('[data-test=team-hiring]').text()).not.toContain('at most');
   });
 
-  it('shows rows of exactly role, agent and model, with no count per role, and sends them back as they are', async () => {
+  it('shows rows of exactly role, agent and model, with no setting, and sends them back as they are', async () => {
     const f = api([
       { role: 'Developer', job: ROLES[0].job, agent: 'claude', model: 'opus' },
       { role: 'Tester', job: '', agent: 'codex', model: null },
@@ -357,6 +358,88 @@ describe('Team settings > Hiring', () => {
     await w.get('[data-test=team-hire-save]').trigger('click');
     await flushPromises();
     expect(f.of('teams.setHireList')[0].params.rows).toEqual([]);
+  });
+
+  it('a row can set none, a count or a ratio of another role on the list; Save sends only the setting it has', async () => {
+    const f = api([
+      { role: 'Developer', job: ROLES[0].job, agent: 'claude', model: 'opus' },
+      { role: 'Tester', job: '', agent: 'codex', model: null },
+      { role: 'Reviewer', job: '', agent: 'claude', model: null },
+    ]);
+    const w = await openHiring(f.api);
+    expect(val(w, 'team-hire-balance-0')).toBe('none');
+    expect(w.findAll('[data-test=team-hire-balance-0] option').map((o) => o.text())).toEqual(['Any number', 'Count', 'Ratio']);
+    expect(w.find('[data-test=team-hire-number-0]').exists()).toBe(false);
+
+    // Developer: count 2. Tester: 1 per 3 Developer (the role picker offers the other rows). Reviewer: count, then back to none.
+    await w.get('[data-test=team-hire-balance-0]').setValue('count');
+    expect(val(w, 'team-hire-number-0')).toBe('1');
+    expect(w.get('[data-test=team-hire-number-0]').attributes()).toMatchObject({ min: '1', max: '20' });
+    await w.get('[data-test=team-hire-number-0]').setValue('2');
+    await w.get('[data-test=team-hire-balance-1]').setValue('ratio');
+    expect(w.findAll('[data-test=team-hire-ratio-of-1] option').map((o) => o.text())).toEqual(['Developer', 'Reviewer']);
+    expect(val(w, 'team-hire-ratio-of-1')).toBe('Developer');
+    expect(w.get('[data-test=team-hire-number-1]').attributes()).toMatchObject({ min: '1', max: '10' });
+    await w.get('[data-test=team-hire-number-1]').setValue('3');
+    expect(w.get('[data-test=team-hire-row-1]').text()).toContain('1 per');
+    await w.get('[data-test=team-hire-balance-2]').setValue('count');
+    await w.get('[data-test=team-hire-balance-2]').setValue('none');
+    expect(w.find('[data-test=team-hire-number-2]').exists()).toBe(false);
+
+    await w.get('[data-test=team-hire-save]').trigger('click');
+    await flushPromises();
+    expect(f.of('teams.setHireList')[0].params.rows).toEqual([
+      { role: 'Developer', agent: 'claude', model: 'opus', count: 2 },
+      { role: 'Tester', agent: 'codex', model: null, ratioOf: 'Developer', ratioEvery: 3 },
+      { role: 'Reviewer', agent: 'claude', model: null },
+    ]);
+  });
+
+  it('shows a saved count and ratio, a ratio\'s role can change, and a ratio whose role leaves the list is cleared', async () => {
+    const f = api([
+      { role: 'Developer', job: ROLES[0].job, agent: 'claude', model: 'opus', count: 4 },
+      { role: 'Tester', job: '', agent: 'codex', model: null, ratioOf: 'Developer', ratioEvery: 2 },
+      { role: 'Reviewer', job: '', agent: 'claude', model: null, ratioOf: 'Developer', ratioEvery: 5 },
+    ]);
+    const w = await openHiring(f.api);
+    expect([val(w, 'team-hire-balance-0'), val(w, 'team-hire-number-0')]).toEqual(['count', '4']);
+    expect([val(w, 'team-hire-balance-1'), val(w, 'team-hire-number-1'), val(w, 'team-hire-ratio-of-1')]).toEqual(['ratio', '2', 'Developer']);
+    await w.get('[data-test=team-hire-ratio-of-2]').setValue('Tester');
+    await w.get('[data-test=team-hire-remove-0]').trigger('click'); // Developer goes: the Tester ratio counted it
+    await flushPromises();
+    expect(val(w, 'team-hire-balance-0')).toBe('none');
+    expect([val(w, 'team-hire-balance-1'), val(w, 'team-hire-ratio-of-1')]).toEqual(['ratio', 'Tester']);
+    await w.get('[data-test=team-hire-save]').trigger('click');
+    await flushPromises();
+    expect(f.of('teams.setHireList')[0].params.rows).toEqual([
+      { role: 'Tester', agent: 'codex', model: null },
+      { role: 'Reviewer', agent: 'claude', model: null, ratioOf: 'Tester', ratioEvery: 5 },
+    ]);
+  });
+
+  it('a lone row cannot pick a ratio (there is no other role to count)', async () => {
+    const w = await openHiring(api([{ role: 'Tester', job: '', agent: 'codex', model: null }]).api);
+    const ratio = w.findAll('[data-test=team-hire-balance-0] option').find((o) => o.text() === 'Ratio')!;
+    expect((ratio.element as HTMLOptionElement).disabled).toBe(true);
+  });
+
+  it('the default hire list shows and sends the setting too', async () => {
+    const f = fakeApi({
+      'teams.defaults': () => defaults({ hireList: [{ role: 'Developer', agent: 'claude', model: 'opus', count: 3 }, { role: 'Tester', agent: 'codex', model: null, ratioOf: 'Developer', ratioEvery: 2 }] }),
+      'agentProfiles.list': () => [], 'agents.models': models, 'roles.list': () => ROLES,
+      'teams.setDefaults': () => ({ saved: true, rejected: [] }),
+    });
+    const w = keep(mount(SettingsView, { props: { api: f.api, tab: 'teams', teams: [] } }));
+    await flushPromises();
+    expect([val(w, 'default-hire-balance-0'), val(w, 'default-hire-number-0')]).toEqual(['count', '3']);
+    expect(val(w, 'default-hire-ratio-of-1')).toBe('Developer');
+    await w.get('[data-test=default-hire-number-0]').setValue('5');
+    await w.get('[data-test=team-defaults-save]').trigger('click');
+    await flushPromises();
+    expect(f.of('teams.setDefaults')[0].params.hireList).toEqual([
+      { role: 'Developer', agent: 'claude', model: 'opus', count: 5 },
+      { role: 'Tester', agent: 'codex', model: null, ratioOf: 'Developer', ratioEvery: 2 },
+    ]);
   });
 
   it('an older core without hire lists says so', async () => {
