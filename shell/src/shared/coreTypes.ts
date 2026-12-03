@@ -67,10 +67,8 @@ export interface AvailableBackend {
 // with "busy" while the member is running or queued.
 export type GuardrailVerdict = 'BLOCKED' | 'ALLOWED' | 'SKIP' | 'INFO' | 'MISSING';
 
-export interface GuardrailSubjectParams {
-  team?: string;
-  member?: string;
-}
+/** guardrail.get / start / stop: a member (team and member both), or neither (the global policy); the core refuses one alone. */
+export type GuardrailSubjectParams = { team: string; member: string } | { team?: undefined; member?: undefined };
 
 export interface GuardrailResult {
   id: string;            // e.g. "app.grok-home", "write.host-home", "gateway.connect-denied-host"

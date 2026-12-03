@@ -34,6 +34,7 @@ import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsPa
 import type { DeliverablesListParams } from './coreTypes';
 import type { DocPathAnswer, DocUploadParams } from './coreTypes';
 import type { FolderAnswer, FolderAskChoice, FolderAskScope } from './coreTypes';
+import type { GuardrailStarted, GuardrailStopped, GuardrailSubjectParams } from './coreTypes';
 import type { BranchRealignParams, CommitsResolveParams, GitDeleteBranchesParams, GitRepoParams, GitTeamRef, GitWebLinkParams } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
@@ -179,9 +180,9 @@ export const CORE_METHODS = {
   // No id: a new goal. The core refuses a blank name; an edit without description keeps the old one.
   'goals.save': m<{ id?: number; name: string; description?: string }, Goal>(),
 
-  'guardrail.get': m<Loose, GuardrailState>(),
-  'guardrail.start': m<Loose, any>(),
-  'guardrail.stop': m<Loose, any>(),
+  'guardrail.get': m<GuardrailSubjectParams, GuardrailState>(),
+  'guardrail.start': m<GuardrailSubjectParams, GuardrailStarted>(),
+  'guardrail.stop': m<GuardrailSubjectParams, GuardrailStopped>(),
 
   'integrations.apiDeleteRule': m<Loose, any>(),
   'integrations.apiEnable': m<Loose, any>(),
