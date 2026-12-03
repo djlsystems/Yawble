@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Yawble.Core.Agents;
+using Yawble.Core.Integrations;
 using Yawble.Core.Launch;
 using Yawble.Core.Policy;
 using Yawble.Core.Sandboxing;
@@ -75,6 +76,50 @@ public sealed class DeniedLinkVerifyTests
         }
 
         public string? RealPath(string path) => Walk(path).Real;
+
+        /// <summary>
+        /// HostPathCanonicalizer's POSIX walk on this disk: a link in any component followed, ".." to the real
+        /// parent of what is resolved so far (staying at /); at the first missing name the rest is appended, a ".." in it
+        /// collapsed by text and the result walked again. The path unchanged on a loop.
+        /// </summary>
+        public string Canonical(string path)
+        {
+            var current = "/";
+            var pending = Split(path).ToList();
+            var hops = 0;
+            while (pending.Count > 0)
+            {
+                var part = pending[0];
+                pending.RemoveAt(0);
+                if (part == ".") continue;
+                if (part == "..") { var cut = current.LastIndexOf('/'); current = cut <= 0 ? "/" : current[..cut]; continue; }
+                var next = (current == "/" ? "" : current) + "/" + part;
+                if (Links.TryGetValue(next, out var t))
+                {
+                    if (++hops > 40) return path;
+                    if (t.StartsWith('/')) current = "/";
+                    pending.InsertRange(0, Split(t));
+                    continue;
+                }
+                if (!Exists(next))
+                {
+                    List<string> tail = [part, .. pending];
+                    if (!tail.Contains("..")) return next + string.Concat(pending.Select(s => "/" + s));
+                    if (++hops > 40) return path;
+                    var stack = Split(current).ToList();
+                    foreach (var s in tail)
+                    {
+                        if (s == "..") { if (stack.Count > 0) stack.RemoveAt(stack.Count - 1); }
+                        else if (s != ".") stack.Add(s);
+                    }
+                    current = "/";
+                    pending = stack;
+                    continue;
+                }
+                current = next;
+            }
+            return current;
+        }
 
         /// <summary>lstat(2): the parent is followed (any link in it), the last component is not.</summary>
         private PathEntry Entry(string path)
@@ -1134,7 +1179,8 @@ public sealed class DeniedLinkVerifyTests
     private static (bool Refused, string Why, List<string> Denied, List<string> Rw, List<string> Ro) Production(
         GlobalPolicy global, Disk disk, TargetOs os = TargetOs.Linux)
     {
-        string Canon(string p) => disk.RealPath(p) ?? p;
+        // The production canonicaliser's walk (a missing tail appended to the real folder reached).
+        var Canon = disk.Canonical;
         var run = Run(os, disk);
         try
         {
@@ -1217,37 +1263,219 @@ public sealed class DeniedLinkVerifyTests
     [InlineData("~/l/../proj", Home + "/proj", false)]    // ~/proj not granted (missing): a plain missing path
     [InlineData("~/l/../proj/", Home + "/proj", false)]
     [InlineData("~/l/./../proj", Home + "/proj", false)]
-    public void Finding_ADotDotAfterALinkInAPolicyDenial_IsCollapsedByText_TheGrantItReachesStartsReadWrite(string denial, string lexical, bool roGrant)
+    public void ADotDotAfterALinkInAPolicyDenial_OntoAGrant_RefusesTheRun(string denial, string lexical, bool roGrant)
     {
-        // FINDING (pre-existing: PolicyPaths.Resolve normalises ".." by text BEFORE the canonicaliser, unchanged by the
-        // fix). l -> ~/src/x, so to the OS "~/l/../proj" is ~/src/proj,
-        // the read/write grant. Production (canonicaliser = realpath) collapses it to ~/proj first: the merger's as-given
-        // and canonical forms are both ~/proj (no link seen), the walk gets ~/proj (no link), so neither rule fires and the
-        // run starts with ~/src/proj read/write and not denied in any form. The rule (a denial whose real target is
-        // a grant refuses the run) is not met.
+        // Formerly a finding (".." collapsed by text before the canonicaliser): l -> ~/src/x, so to the OS "~/l/../proj" is ~/src/proj, the
+        // read/write grant. The ".." now reaches the canonicaliser, the merger compares the denial as written, and the run
+        // is refused naming the denial as written and where it points; the textual ~/proj is never what is decided on.
         var disk = Linux().Folder(Home + "/src/x").Link(Home + "/l", Home + "/src/x");
         if (roGrant) disk.Folder(Home + "/proj");
         Assert.Equal(Grant, disk.RealPath(Home + "/l/../proj"));
+        Assert.Equal(Grant, disk.Canonical(Home + "/l/../proj"));
         var r = Production(Policy([denial], ["~/src/proj"], roGrant ? ["~/proj"] : null), disk);
-        Assert.False(r.Refused, r.Why);
-        Assert.Contains(Grant, r.Rw);
-        Assert.DoesNotContain(r.Denied, d => d.TrimEnd('/') == Grant);
-        Assert.Contains(r.Denied, d => d.TrimEnd('/') == lexical);
-        // The walk alone, given the path as written, would refuse it (it resolves .. on the real folder).
+        Assert.True(r.Refused, $"the run started: rw=[{string.Join(", ", r.Rw)}] denied=[{string.Join(", ", r.Denied)}]");
+        Assert.Contains(Home + "/l/../proj", r.Why);
+        Assert.Contains(Grant, r.Why);
+        Assert.DoesNotContain(lexical + "'", r.Why);
+        // The walk alone, given the path as written, refuses it too.
         Assert.Throws<DeniedPathRefusedException>(() => DeniedLinks.Apply([Home + "/l/../proj"], disk.Lstat,
             new PolicyPaths(TargetOs.Linux, Home), [(Grant, "a read/write grant")]));
     }
 
     [Fact]
-    public void Finding_ADotDotAfterALinkInAPolicyDenial_DeniesTheTextualPlaceNotTheRealOne()
+    public void ADotDotAfterALinkInAPolicyDenial_DeniesTheRealPlaceNotTheTextualOne()
     {
-        // The same text collapse with no grant involved: "~/l/../secret" is denied as ~/secret, while the OS place
-        // ~/src/secret (the one the person named through the link) stays as open as the rest of the run's grants allow.
+        // The same with no grant involved: "~/l/../secret" is denied where the OS puts it, ~/src/secret, not ~/secret.
         var disk = Linux().Folder(Home + "/src/x").Folder(Home + "/src/secret").Link(Home + "/l", Home + "/src/x");
         var r = Production(Policy(["~/l/../secret"]), disk);
         Assert.False(r.Refused, r.Why);
-        Assert.Contains(Home + "/secret", r.Denied);
-        Assert.DoesNotContain(Home + "/src/secret", r.Denied);
+        Assert.Contains(Home + "/src/secret", r.Denied);
+        Assert.DoesNotContain(Home + "/secret", r.Denied);
+    }
+
+    // ---- bypass inputs for a ".." after a link (l -> ~/src/x unless said)
+
+    private static Disk DotDotDisk() => Linux().Folder(Home + "/src/x").Folder(Home + "/.local").Folder("/srv/a/b")
+        .Link(Home + "/l", Home + "/src/x")
+        .Link(Home + "/l2", Home + "/l")                 // two links
+        .Link(Home + "/lsrc", "src")                     // a linked parent (relative)
+        .Link(Home + "/deep", "/srv/a/b");
+
+    [Theory]
+    [InlineData("~/l/../proj", Grant)]
+    [InlineData("~/l//../proj", Grant)]
+    [InlineData("~/l/.././proj", Grant)]
+    [InlineData("~/l/../proj//", Grant)]
+    [InlineData("/home/alice/l/../proj", Grant)]
+    [InlineData("//home//alice/./l/../proj/.", Grant)]
+    [InlineData("~/l2/../proj", Grant)]                  // l2 -> l -> ~/src/x
+    [InlineData("~/lsrc/x/../proj", Grant)]              // a linked parent, then a real folder and ..
+    [InlineData("~/l/../../src/proj", Grant)]
+    [InlineData("~/l/../..", Home)]
+    [InlineData("~/l/../../", Home)]
+    [InlineData("~/l/../../.local/share/yawble", App)]
+    [InlineData("~/deep/../../..", "/")]
+    [InlineData("~/deep/../../../", "/")]
+    [InlineData("~/l/../../../..", "/")]
+    public void ADotDotAfterALinkInAPolicyDenial_OntoAGrantTheHomeTheAppRootOrTheRoot_RefusesTheRun(string denial, string place)
+    {
+        var disk = DotDotDisk();
+        Assert.Equal(place, disk.Canonical(new PolicyPaths(TargetOs.Linux, Home).Expand(denial)!));
+        foreach (var (grant, n) in new[] { ("~/src/proj", 0), ("~/src/proj", 1), ("~/lsrc/proj", 0), ("~/lsrc//proj/", 1) })
+        {
+            var r = Production(n == 0 ? Policy([denial], [grant]) : Policy([denial], null, [grant]), disk);
+            Assert.True(r.Refused, $"{denial} with grant {grant}: the run started: rw=[{string.Join(", ", r.Rw)}] ro=[{string.Join(", ", r.Ro)}] denied=[{string.Join(", ", r.Denied)}]");
+            Assert.Contains(place, r.Why);
+        }
+        // A grant written exactly as the denial (same text once tidied): the denial is the place itself, deny wins and the
+        // grant is dropped (the old rule), or the run is refused - never open.
+        if (place == Grant)
+        {
+            NeverOpen(Policy([denial], ["~/l/../proj"]), disk, Grant);
+            NeverOpen(Policy([denial], [denial]), disk, Grant);
+            NeverOpen(Policy([denial], null, [denial]), disk, Grant);
+        }
+    }
+
+    [Theory]
+    [InlineData("~/l/../PROJ")]
+    [InlineData("~/l/../Proj/")]
+    [InlineData("/Users/alice/l/../pRoJ/.")]
+    // (A link written in another case, /USERS/alice/l, is not followed by this case-sensitive fake disk; on APFS it is.)
+    public void OnMacOS_ADotDotAfterALinkInAPolicyDenial_OntoAGrantInAnotherCase_NeverOpensIt(string denial)
+    {
+        var disk = Mac().Folder(MacHome + "/src/proj").Folder(MacHome + "/src/x").Link(MacHome + "/l", MacHome + "/src/x");
+        NeverOpen(Policy([denial], ["~/src/proj"]), disk, MacHome + "/src/proj", TargetOs.MacOS);
+        NeverOpen(Policy([denial], null, ["~/src/proj"]), disk, MacHome + "/src/proj", TargetOs.MacOS);
+    }
+
+    [Theory]
+    [InlineData("~/src/x/../proj")]      // x a real folder: no link, deny wins (the grant dropped)
+    [InlineData("~/src/gone/../proj")]   // a missing name then ..
+    public void ADotDotWithNoLinkOrAfterAMissingName_IsUnchanged_DenyWins(string denial)
+    {
+        var disk = DotDotDisk();
+        var r = Production(Policy([denial], ["~/src/proj"]), disk);
+        Assert.False(r.Refused, r.Why);
+        Assert.Contains(r.Denied, d => d.TrimEnd('/') == Grant);
+        Assert.DoesNotContain(r.Rw.Concat(r.Ro), g => g.TrimEnd('/') == Grant);
+    }
+
+    [Fact]
+    public void ADanglingLinkThenDotDot_IsDeniedWhereTheLinkWouldLead_NotAtTheTextualPlace()
+    {
+        // DEFERRED (low): the verify listed "a dangling link then .. - unchanged". Before the fix,
+        // "~/dl/../src/proj" (dl -> ~/gone/y, gone missing) was collapsed by text to ~/src/proj, the grant: deny won and
+        // the grant was dropped. Now the canonicaliser takes dl first, so the denial is ~/gone/src/proj (where the path
+        // would lead once ~/gone exists) and ~/src/proj stays granted. That is where the OS puts it (today the path names
+        // nothing: ENOENT), so nothing reachable through the denied path is left open; pinned as it is.
+        var disk = DotDotDisk().Link(Home + "/dl", Home + "/gone/y");
+        Assert.Equal(Home + "/gone/src/proj", disk.Canonical(Home + "/dl/../src/proj"));
+        var r = Production(Policy(["~/dl/../src/proj"], ["~/src/proj"]), disk);
+        Assert.False(r.Refused, r.Why);
+        Assert.Contains(Home + "/gone/src/proj", r.Denied);
+        Assert.Contains(Grant, r.Rw);
+    }
+
+    /// <summary>Grants written with ".." after a link whose real place is excluded, and the same place written plainly.</summary>
+    public static TheoryData<string, string> ExcludedGrants => new()
+    {
+        { "~/l/../..", "~" },
+        { "~/l/../../", "~" },
+        { "~/l2/../..", "~" },
+        { "~/l/../../.local/share/yawble", "~/.local/share/yawble" },
+        { "~/l/../../.local", "~/.local" },
+        { "~/l/../../.local/share", "~/.local/share" },
+        { "~/deep/../../..", "/" },
+        { "~/l/../../..", "/home" },
+        { "~/l/../../.ssh", "~/.ssh" },
+        { "~/l/../../.claude", "~/.claude" },
+        { "~/l/../../.nvm", "~/.nvm" },
+        { "~/l/../../.local/share/yawble/teams", "~/.local/share/yawble/teams" },
+    };
+
+    private static readonly string[] AlwaysRefusedReal = ["~", "~/.local/share/yawble", "~/.local", "~/.local/share", "/", "/home",
+        "~/.ssh", "~/.claude", "~/.local/share/yawble/teams"];
+
+    private static Disk ExcludedDisk() =>
+        DotDotDisk().Folder(Home + "/.ssh").Folder(Home + "/.claude").Folder(Home + "/.nvm").Folder(App + "/teams");
+
+    [Theory]
+    [MemberData(nameof(ExcludedGrants))]
+    public void APolicyGrantWithADotDotAfterALink_IsTreatedAsItsRealPlace_AndAnExcludedOneIsRefused(string dotted, string literal)
+    {
+        var disk = ExcludedDisk();
+        var paths = new PolicyPaths(TargetOs.Linux, Home, disk.Canonical);
+        Assert.Equal(paths.Resolve(literal), paths.Resolve(dotted));
+        foreach (var (rw, ro) in new[] { ((string[]?)[dotted], (string[]?)null), (null, [dotted]) })
+        {
+            var r = Production(Policy([], rw, ro), disk);
+            var plain = Production(Policy([], rw is null ? null : [literal], ro is null ? null : [literal]), disk);
+            Assert.Equal(plain.Refused, r.Refused);
+            Assert.Equal(plain.Rw.Order(), r.Rw.Order());
+            Assert.Equal(plain.Ro.Order(), r.Ro.Order());
+            if (AlwaysRefusedReal.Contains(literal))
+            {
+                var real = paths.Resolve(literal)!;
+                Assert.True(r.Refused || !r.Rw.Concat(r.Ro).Any(g => paths.Same(g.Length > 1 ? g.TrimEnd('/') : g, real)),
+                    $"{dotted} granted as {real}: rw=[{string.Join(", ", r.Rw)}] ro=[{string.Join(", ", r.Ro)}]");
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ExcludedGrants))]
+    public void ATeamFolderWithADotDotAfterALink_IsTreatedAsItsRealPlace_AndAnExcludedOneIsDropped(string dotted, string literal)
+    {
+        var disk = ExcludedDisk();
+        var layout = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Claude);
+        var paths = new PolicyPaths(TargetOs.Linux, Home, disk.Canonical);
+        var global = Policy([]);
+        foreach (var write in new[] { true, false })
+        {
+            var m = PolicyMerger.Merge(global, null, null, layout, disk.Canonical, teamFolders: [new TeamFolderGrant(dotted, write)]);
+            var plain = PolicyMerger.Merge(global, null, null, layout, disk.Canonical, teamFolders: [new TeamFolderGrant(literal, write)]);
+            Assert.Equal(plain.Violations.Count, m.Violations.Count);
+            Assert.Equal(plain.Policy.Readwrite.Order(), m.Policy.Readwrite.Order());
+            Assert.Equal(plain.Policy.Readonly.Order(), m.Policy.Readonly.Order());
+            if (AlwaysRefusedReal.Contains(literal))
+            {
+                var real = paths.Resolve(literal)!;
+                Assert.False(m.Violations.Count == 0 && m.Policy.Readwrite.Concat(m.Policy.Readonly).Any(g => paths.Same(g, real)),
+                    $"team folder {dotted} granted as {real}");
+            }
+        }
+        // What the team's folder list refuses when it is written (the ask rules), as for the place written plainly.
+        Assert.Equal(FolderAskRules.Problem(paths, paths.Resolve(literal)!, FolderAccess.ReadWrite, layout, global, []),
+            FolderAskRules.Problem(paths, paths.Resolve(dotted)!, FolderAccess.ReadWrite, layout, global, []));
+    }
+
+    [Theory]
+    [MemberData(nameof(ExcludedGrants))]
+    public void AFolderAskWithADotDotAfterALink_IsRefusedWhenItsRealPlaceIsExcluded(string dotted, string literal)
+    {
+        var disk = ExcludedDisk();
+        var layout = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Claude);
+        var paths = new PolicyPaths(TargetOs.Linux, Home, disk.Canonical);
+        var resolved = paths.Resolve(Home + dotted[1..])!;   // an ask gives an absolute path
+        Assert.Equal(paths.Resolve(literal), resolved);
+        foreach (var access in new[] { FolderAccess.Read, FolderAccess.ReadWrite })
+        {
+            var problem = FolderAskRules.Problem(paths, resolved, access, layout, Policy([]), []);
+            if (AlwaysRefusedReal.Contains(literal)) Assert.NotNull(problem);
+            Assert.Equal(FolderAskRules.Problem(paths, paths.Resolve(literal)!, access, layout, Policy([]), []), problem);
+        }
+    }
+
+    [Fact]
+    public void AGrantWrittenWithADotDotAfterALink_IsGrantedAtItsRealPlace_NotTheTextualOne()
+    {
+        // ~/l/../proj is ~/src/proj: granted there, never ~/proj.
+        var disk = DotDotDisk().Folder(Home + "/proj");
+        var r = Production(Policy([], ["~/l/../proj"]), disk);
+        Assert.False(r.Refused, r.Why);
+        Assert.Contains(Grant, r.Rw);
+        Assert.DoesNotContain(Home + "/proj", r.Rw.Concat(r.Ro));
     }
 
     [Theory]
