@@ -290,6 +290,29 @@ public class SignedCallTests
     }
 
     [Fact]
+    public async Task InRequiredMode_TheHubsLiveLogs_RunUnsigned_ButAWriteFromTheHubIsRefused()
+    {
+        // The org dashboard's live logs: logs.tail and logs.untail from "org-hub" with read access.
+        await using var fx = new Fixture();
+        await fx.Window("link.setSigning", new JsonObject { ["mode"] = "required" });
+        Assert.Equal(new[] { "org.summary", "org.summary.watch", "org.summary.unwatch", "logs.tail", "logs.untail", "stats.workSeries" }.Order(),
+            DeviceKeys.SiteReads.Order());
+        Assert.Equal("org-hub", CloudLink.HubSession);
+
+        foreach (var m in new[] { "logs.tail", "logs.untail" })
+        {
+            var reply = await fx.AnswerAsync(fx.Call(m, null, "org dashboard", "read", session: CloudLink.HubSession));
+            Assert.Null(reply["error"]);
+        }
+        Assert.Equal(new[] { "logs.tail", "logs.untail" }, fx.Calls.Select(c => c.Method));
+
+        // Any other method from the hub's session is an unsigned call like any other: refused, and nothing runs.
+        var write = await fx.AnswerAsync(fx.Call("board.move", null, "org dashboard", "read", session: CloudLink.HubSession));
+        Assert.Equal("remote_unsigned", write["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(2, fx.Calls.Count);
+    }
+
+    [Fact]
     public async Task InRequiredMode_ASignedCall_Runs()
     {
         await using var fx = new Fixture();
