@@ -53,8 +53,16 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   - The Manager's `hiring` tool lists the rows (role, description, agent, model) and whether each agent can run on this
     computer now.
   - An empty hire list means any agent and free job text, as for teams made before hire lists.
-  - There is no count per role: the Manager hires as many members of a role as it has independent cards for, within
-    the computer's run slots.
+  - A row may set how many of its role to hire (in the hire list editor, per row: **none**, **count** or **ratio**):
+    - **Count** (1 to 20): hire this many of the role.
+    - **Ratio**: one of this role for every N (1 to 10) busy members of another role on the same list, for example one
+      Tester per 3 Developers.
+    - Count and ratio are exclusive, a ratio needs both its role and its number, and its role must be another row of the
+      list; anything else is refused when the list is saved, with the reason.
+    - The `hiring` tool shows the setting on the row as "count: 2" or "1 per 3 Developer", and nothing when unset.
+  - A row with no setting has no count: the Manager hires as many members of the role as it has independent cards
+    for, within the computer's run slots, and counts testers for the verify cards those make (one tester for every 2-3
+    developers busy at once, at least one whenever a verify card is planned; the same for a reviewer).
   - The member's tile shows its role, and the agent change log records the role with the hire.
 - On **New team**, each member row has a role picker beside its agent and model. Choosing a role fills in the role's
   agent and model, and both stay editable; a row with a role and no name is named for the role, and the member gets the
@@ -119,6 +127,15 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
 - Members ask you through the team page. **Approve** answers once; **Always approve for this team…** remembers it.
 - One global run limit (default 4) covers every team. Runs and interactive sessions wait in one first-come,
   first-served queue.
+- **Bottleneck line.** When the members who close cards (job word Tester or Reviewer) fall behind, one line says so:
+  "TesterWren has 4 cards queued; 5 developers idle: hire a tester?" ("1 developer idle" for one; "hire a reviewer?"
+  when the member is a Reviewer).
+  - It shows when a tester or reviewer has 2 or more instructions queued, at least one developer is idle, and no other
+    tester or reviewer is idle (two testers sharing the queue with one idle: no line). A team with no tester or reviewer
+    never gets it. It names the one with the most queued (a tie: by name).
+  - It is in the Manager's `status` (beside the run-slot line), as a banner on the team page, and in the Manager's
+    wake, only when present. The Manager then hires another tester (within the hire list and the run slots) or gives
+    an idle developer work that needs no verify; a developer never verifies its own card.
 - After a model usage limit, the Manager is told to pick the work up again once the limit resets, up to 3 times per
   deliverable.
 - When a run ends with its deliverable still open and nothing else working on it, the Manager gets one reminder.
@@ -667,6 +684,9 @@ public https sites that are not on their allowlist, without a network request fo
     not in Done (and the Manager's own runs), in the order Agent working, Waiting on you, Stalled, Waiting for a slot,
     Waiting on a teammate, Blocked, Scheduled, Not started, Idle, Was done. Its categories add up to its wall-clock
     time.
+  - A deliverable's time split, and the Manager's digest of it, also name who was waited on most: the member whose run
+    or hand-back the Waiting on a teammate time waited on longest, with that time, for example "Most waited on:
+    TesterWren (2 h 10 m)". The line is absent when nothing waited on a teammate.
   - A card's or a deliverable's timeline (timeline.get) gives one row of category bands per card, the deliverable's summary
     row, and markers for planned, started, reopen, hand-back, question asked and answered, a run ended by the idle
     watchdog, and expired. A Visitor can read it.
