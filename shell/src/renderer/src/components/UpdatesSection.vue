@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
 import type { UpdateStatus } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -8,6 +8,7 @@ import BusyLabel from './BusyLabel.vue';
 import OnlyOnComputer from './OnlyOnComputer.vue';
 import { cloudAllowed } from '../cloudAllows';
 import { vChange } from '../remoteAccess';
+import { downloadPercent, downloadingText, fastUpdateReads, noteUpdateActivity, updateBusy } from '../updateActivity';
 
 /** Settings > General, Updates: this version, the newest release, automatic checks, Check now. */
 const props = defineProps<{ api: YawbleApi; pollMs?: number }>();
@@ -23,9 +24,15 @@ async function load() {
   catch (e) { error.value = errorText(e); return false; }
 }
 
+// updates.check waits for the download and its checks: meanwhile the status is read every second, so its progress shows.
+const fast = fastUpdateReads(async () => { await load(); return status.value; });
+const percent = computed(() => (status.value?.state === 'downloading' ? downloadPercent(status.value) : null));
+
 async function check() {
   checking.value = true;
   error.value = null;
+  noteUpdateActivity();
+  fast.follow();
   try { status.value = await props.api.call('updates.check'); }
   catch (e) { error.value = errorText(e); }
   finally { checking.value = false; }
@@ -41,7 +48,7 @@ function line(s: UpdateStatus): string {
   switch (s.state) {
     case 'upToDate': return 'This is the latest version.';
     case 'available': return `Yawble ${s.latest} is available.`;
-    case 'downloading': return `Downloading Yawble ${s.latest}…`;
+    case 'downloading': return downloadingText(s);
     case 'ready': return `Yawble ${s.latest} is downloaded and ready: Restart to update, at the top of the window.`;
     case 'error': return s.error ?? 'The last check did not work.';
     case 'checking': return 'Checking…';
@@ -50,8 +57,14 @@ function line(s: UpdateStatus): string {
 }
 
 // The automatic check and its download change the state while this section is open: read it again every few seconds.
-onMounted(() => { void load(); });
-usePoll(() => (checking.value ? undefined : load()), props.pollMs ?? 5000, { immediate: false });
+onMounted(async () => { await load(); if (updateBusy(status.value)) fast.follow(); });
+onBeforeUnmount(() => fast.stop());
+usePoll(async () => {
+  if (checking.value) return;
+  const ok = await load();
+  if (updateBusy(status.value)) fast.follow();
+  return ok;
+}, props.pollMs ?? 5000, { immediate: false });
 </script>
 
 <template>
@@ -62,6 +75,8 @@ usePoll(() => (checking.value ? undefined : load()), props.pollMs ?? 5000, { imm
       Yawble {{ status.current }}. <span :class="{ error: status.state === 'error' }">{{ line(status) }}</span>
       <a v-if="status.available" :href="status.notesUrl" target="_blank" rel="noopener">What's new</a>
     </p>
+    <progress v-if="status?.state === 'downloading'" class="update-progress" data-test="updates-progress"
+      :value="percent ?? undefined" max="100" :aria-label="line(status)" />
     <p v-if="status && !status.managed && !status.canInstall && status.installProblem" data-test="updates-install-problem">
       This copy cannot update itself: {{ status.installProblem }}.
       <a :href="status.notesUrl" target="_blank" rel="noopener">Release page</a>
@@ -90,4 +105,5 @@ usePoll(() => (checking.value ? undefined : load()), props.pollMs ?? 5000, { imm
 .check > span { display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; }
 .muted { color: var(--muted); font-weight: 400; }
 .error { color: var(--bad); }
+.update-progress { display: block; width: min(420px, 100%); height: 8px; margin: 4px 0 8px; accent-color: var(--accent); }
 </style>
