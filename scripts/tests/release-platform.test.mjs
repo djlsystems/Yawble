@@ -621,6 +621,53 @@ test('masking: the whole value, each long line of a PEM, the longest first', () 
   assert.equal(maskSecrets('short-tok-and-more', secretValues({ GH_TOKEN: 'short-tok-and-more', APPLE_NOTARY_KEY_ID: 'short-tok' })), '***');
 });
 
+test('all partial notary variable combinations refuse and name every missing variable', async () => {
+  const names = SecretNames.slice(0, 3);
+  for (let bits = 1; bits < 7; bits++) {
+    const w = macWorld();
+    try {
+      w.key();
+      names.forEach((n, i) => { if (bits & (1 << i)) w.opts.env[n] = `test-value-${i}`; });
+      await assert.rejects(run(['--platform', 'mac'], w.opts), (e) => names.every((n, i) => (bits & (1 << i)) || e.message.includes(n)));
+      assert.deepEqual(readdirSync(w.tmp), []);
+    } finally { w.done(); }
+  }
+});
+
+test('mask bypasses: many PEM lines, substring, regex characters and empty values', () => {
+  const lines = Array.from({ length: 24 }, (_, i) => `${i}`.padStart(3, '0') + 'AbCd0123456789'.repeat(12));
+  const pem = `-----BEGIN PRIVATE KEY-----\n${lines.join('\n')}\n-----END PRIVATE KEY-----`;
+  const values = secretValues({ APPLE_NOTARY_KEY: pem, GH_TOKEN: 'a.*[x]($)^+?\\token', APPLE_NOTARY_KEY_ID: 'inside', APPLE_NOTARY_ISSUER: '' });
+  for (const line of lines) assert.equal(maskSecrets(`before ${line} after`, values), 'before *** after');
+  assert.equal(maskSecrets('prefixinsideSuffix a.*[x]($)^+?\\token', values), 'prefix***Suffix ***');
+  assert.equal(maskSecrets('ordinary output', secretValues({ GH_TOKEN: '' })), 'ordinary output');
+});
+
+test('a child throwing an error containing a secret is masked and cleans up', async () => {
+  const w = world({ platform: 'mac' });
+  try {
+    w.opts.env = { ...w.opts.env, ...macVars(w), GH_TOKEN: 'regex.*[secret]($)' };
+    const cmd = w.opts.cmd;
+    w.opts.cmd = (p, args, opts) => {
+      if (p === 'codesign') throw new Error(`child said ${w.opts.env.GH_TOKEN}`);
+      return cmd(p, args, opts);
+    };
+    await assert.rejects(run(['--platform', 'mac'], w.opts), { message: 'child said ***' });
+    assert.deepEqual(readdirSync(w.tmp), []);
+  } finally { w.done(); }
+});
+
+test('a child echoing a multi-line secret cannot leak a truncated line', async () => {
+  const token = Array.from({ length: 8 }, (_, i) => `${i}`.padStart(3, '0') + 'AbCd0123456789'.repeat(12)).join('\n');
+  const w = world({ env: { GH_TOKEN: token }, ghFails: (args) => args[1] === 'list' });
+  try {
+    await assert.rejects(run(['--platform', 'linux'], w.opts), (e) => {
+      assert.ok(!e.message.includes('AbCd0123456789'), 'a truncated secret line leaked in the error');
+      return true;
+    });
+  } finally { w.done(); }
+});
+
 test('a timed run that hits its limit takes everything it started with it (POSIX)', { skip: process.platform === 'win32' && 'process groups are POSIX' }, async () => {
   // sh starts a background sleep (as xvfb-run starts Xvfb, or the app its core), prints its pid, and waits.
   const r = await spawnCmd('sh', ['-c', 'sleep 30 & echo $!; wait'], { capture: 'all', timeoutMs: 1500 });
