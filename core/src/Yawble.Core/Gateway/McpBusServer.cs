@@ -213,12 +213,17 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
     private static string Woken(DateTimeOffset due) =>
         $"ok: you will be woken at {due:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";
 
-    /// <summary>status: the roster, then the computer's run slots (how many members can run at once: the limit on parallel work).</summary>
+    /// <summary>
+    /// status: the roster, then {"bottleneck": the team's bottleneck line or null} (Teams.Bottleneck), then the computer's
+    /// run slots (how many members can run at once: the limit on parallel work).
+    /// </summary>
     private async Task<string> StatusTextAsync(CancellationToken ct)
     {
-        var roster = JsonSerializer.Serialize(await run.StatusAsync(ct), RpcJson);
+        var members = await run.StatusAsync(ct);
+        var roster = JsonSerializer.Serialize(members, RpcJson);
+        var bottleneck = JsonSerializer.Serialize(new { bottleneck = Teams.Bottleneck.Line(members) }, RpcJson);
         var slots = await run.Engine.RunSlotsAsync(ct);
-        return roster + Environment.NewLine + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.";
+        return roster + Environment.NewLine + bottleneck + Environment.NewLine + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.";
     }
 
     /// <summary>

@@ -93,7 +93,7 @@ public static class RemoteAccess
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
             "teams.releaseChecklists",
-            "teams.list", "teams.agents", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
             // Settings > Teams and Settings > Concierge as saved (saving them and Generate are changes).
