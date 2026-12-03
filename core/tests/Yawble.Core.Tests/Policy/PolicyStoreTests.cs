@@ -46,6 +46,33 @@ public sealed class PolicyStoreTests : IDisposable
         Assert.Throws<PolicyException>(() => store.SaveGlobal(PolicyFixtures.Global with { App = new AppPolicy(0, "default") }));
     }
 
+    private static GlobalPolicy WithMemory(int mb) =>
+        PolicyFixtures.Global with { Compute = PolicyFixtures.Global.Compute with { MemoryMb = mb } };
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SavingAGlobalMemoryAboveTheMachineCeilingIsRefused(bool withSample)
+    {
+        var store = new PolicyStore(cs);
+        var sample = withSample ? Linux : null;
+        var e = Assert.Throws<PolicyException>(() => store.SaveGlobal(WithMemory(12289), sample, machineMemoryMb: 16384));
+        Assert.Contains(e.Errors, x => x.Contains("global compute.memoryMb: 12289 is above the hard ceiling 12288"));
+        Assert.NotEqual(12289, store.GetGlobal().Compute.MemoryMb);
+
+        // The allowed value at the ceiling saves.
+        store.SaveGlobal(WithMemory(12288), sample, machineMemoryMb: 16384);
+        Assert.Equal(12288, store.GetGlobal().Compute.MemoryMb);
+    }
+
+    [Fact]
+    public void SavingAGlobalMemoryWithTheMachineUnknownIsUnchanged()
+    {
+        var store = new PolicyStore(cs);
+        store.SaveGlobal(WithMemory(32768), Linux);
+        Assert.Equal(32768, store.GetGlobal().Compute.MemoryMb);
+    }
+
     [Fact]
     public void SavingAWideningOverrideIsRefused()
     {
