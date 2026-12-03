@@ -3,10 +3,10 @@ using Yawble.Core.Bus;
 namespace Yawble.Core.Teams;
 
 /// <summary>
-/// The team's bottleneck line (B231): work piles up at a member who closes it (a Tester or a Reviewer) while developers
+/// The team's bottleneck line: work piles up at a member who closes it (a Tester or a Reviewer) while developers
 /// sit idle. Pure: read from the members' <see cref="MemberStatus"/> rows only.
 /// <list type="bullet">
-/// <item>Closing members: those whose job word (the start of the member id, e.g. Tester in TesterWren) is Tester or
+/// <item>Closing members: those whose job word (the start of the member id, e.g. Tester in TesterAmy) is Tester or
 ///   Reviewer. Developers: job word Developer. The Manager is neither.</item>
 /// <item>Idle: state idle with no instruction waiting for it.</item>
 /// <item>The line is there when some closing member has <see cref="MemberStatus.QueuedInstructions"/> at least
@@ -54,7 +54,7 @@ public static class Bottleneck
 
     /// <summary>
     /// The member id's job word: Tester, Reviewer or Developer when the id starts with that word followed by the end or
-    /// an upper-case letter (TesterWren, Tester; not Testers or Testing); null otherwise.
+    /// an upper-case letter (TesterAmy, Tester; not Testers or Testing); null otherwise.
     /// </summary>
     public static string? JobWord(string name)
     {

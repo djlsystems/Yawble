@@ -75,6 +75,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "app.teamTiles",
         // Needs you's release setup checklists, polled (Check again and the checkout update are audited).
         "teams.releaseChecklists",
+        // The Team page's bottleneck banner, polled beside teams.agents.
+        "teams.bottleneck",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.
