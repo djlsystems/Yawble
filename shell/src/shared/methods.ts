@@ -28,6 +28,7 @@ import type { TeamTilesAnswer } from './coreTypes';
 import type { BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams } from './coreTypes';
 import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
+import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams, CodeReadAnswer } from './coreTypes';
 import type { WorkSeriesAnswer, WorkSeriesParams } from './workSeries';
 
 /** A method's params and answer. Only the types matter: every entry is the same empty object at run time. */
@@ -95,11 +96,11 @@ export const CORE_METHODS = {
   'bus.stopDeliverable': m<{ teamId: number; deliverable: number }, { stopped: number }>(),
   'bus.tellManager': m<{ teamId: number; text?: string; images?: MessageImage[] }, TellManagerResult>(),
 
-  'code.close': m<Loose, any>(),
-  'code.download': m<Loose, any>(),
-  'code.list': m<Loose, any>(),
-  'code.open': m<Loose, any>(),
-  'code.read': m<Loose, any>(),
+  'code.close': m<{ session: string }, Record<string, never>>(),
+  'code.download': m<{ session: string; path: string; offset?: number; version?: string }, CodeDownloadChunk>(),
+  'code.list': m<{ session: string; path?: string }, CodeListAnswer>(),
+  'code.open': m<CodeOpenParams, CodeOpenAnswer>(),
+  'code.read': m<{ session: string; path: string }, CodeReadAnswer>(),
 
   'companion.actionStatus': m<Loose, CompanionActionStatus>(),
   'companion.decideAction': m<Loose, CompanionActionStatus>(),

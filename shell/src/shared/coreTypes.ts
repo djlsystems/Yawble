@@ -1513,3 +1513,27 @@ export type BusAnswerParams =
 export interface BusAnswerResult { seq: number; applied?: string }
 /** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
 export interface TellManagerResult { seq: number; deliverable: number }
+
+// ---- code ----
+
+/** code.open params: team and member each by name or id (team/teamId, member/memberId); a member is required. */
+export type CodeOpenParams = { team?: string | number; teamId?: number; member?: string | number; memberId?: number };
+/** code.open: the session id, the clone's root (the member's name for a cloud viewer), the newest change, and whether the clone exists. */
+export interface CodeOpenAnswer { session: string; root: string; latest: { path: string; line: number } | null; clonePresent: boolean }
+/** One entry of code.list. */
+export interface CodeListEntry {
+  name: string; path: string; kind: 'dir' | 'file' | 'link'; size: number; mtime: string;
+  marker: 'live' | 'recent' | 'branch' | null; hidden: boolean; hiddenReason?: 'secrets';
+}
+/** code.list: the folder (clone-relative, "" = root) and its entries. */
+export interface CodeListAnswer { path: string; entries: CodeListEntry[] }
+/** A changed line range in code.read (live and recent changes carry `at`; branch markers do not). */
+export type CodeLineMark = { from: number; to: number; kind: 'added' | 'changed'; at: string } | { from: number; to: number; kind: 'branch' };
+/** code.read: one file (text in content, an image in base64 + mime, or notShown with a reason) and its change markers. */
+export interface CodeReadAnswer {
+  path: string; type: 'text' | 'markdown' | 'image' | 'json' | 'yaml' | 'xml' | 'notShown'; language?: string; size: number;
+  content?: string; base64?: string; mime?: string | null; notShownReason?: 'binary' | 'tooLarge' | 'secrets';
+  lines: CodeLineMark[]; removed: { afterLine: number; text: string; at: string }[]; linesUnknown: boolean;
+}
+/** code.download: one chunk (at most 4 MiB) of a file; ask again from offset + length with the same version until done. */
+export interface CodeDownloadChunk { name: string; base64: string; size: number; offset: number; length: number; version: string; done: boolean }
