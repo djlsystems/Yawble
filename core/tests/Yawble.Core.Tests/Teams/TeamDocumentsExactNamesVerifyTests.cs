@@ -123,18 +123,167 @@ public sealed class TeamDocumentsExactNamesVerifyTests : IDisposable
     }
 
     /// <summary>
-    /// Finding pinned (outside the exact-names fix): Write("NUL") fails with a raw IOException naming \\.\NUL (no
-    /// DocumentsException): HostWrites takes the plain path for a name not ending in a dot or space, the link check sees the
-    /// device, and RemoveLink's File.GetAttributes reaches \\.\NUL. Nothing is written inside or outside.
+    /// The finding once pinned here turned over: Write("NUL") on Windows is refused as bad_name before
+    /// HostWrites runs (it used to fail with a raw IOException naming \\.\NUL). Nothing is written inside or outside.
     /// </summary>
     [Fact]
-    public void Pinned_WritingANameNUL_FailsWithARawIOExceptionOnTheDevice_NothingWritten()
+    public void WritingANameNUL_IsRefusedBadName_NothingWritten()
     {
         Windows();
-        var e = Assert.Throws<IOException>(() => _docs.Write("Alpha", "NUL", "w"));
-        Assert.Contains(@"\\.\NUL", e.Message);
+        Assert.Equal("bad_name", Code(() => _docs.Write("Alpha", "NUL", "w")));
         Assert.False(There(Path.Combine(_root, "NUL")));
         Assert.Equal(["x"], Directory.GetFileSystemEntries(Raw(_root)).Select(Path.GetFileName).ToArray());
+        OutsideUntouched();
+    }
+
+    // ------------------------------------------------------------------ Windows device names
+
+    public static TheoryData<string> DeviceNames() => new()
+    {
+        "NUL", "nul", "Nul", "CON", "PRN", "AUX", "CONIN$", "conout$", "COM1", "COM9", "LPT1", "COM\u00b9", "LPT\u00b2", "COM\u00b3", "COM0",
+        "NUL.txt", "nul.tar.gz", "NUL .txt", "CON /x", "con.", "aux ",
+    };
+
+    private string[] Entries(string dir) =>
+        Directory.GetFileSystemEntries(Raw(Path.Combine(_root, dir)), "*", SearchOption.AllDirectories)
+            .Select(e => Path.GetRelativePath(Raw(_root), e).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
+
+    /// <summary>A new device name is refused by every call that makes a name, the file or a folder above it, nothing made.</summary>
+    [Theory]
+    [MemberData(nameof(DeviceNames))]
+    public void ANewDeviceName_IsRefusedBadName_ByWriteMakeFolderUploadAndRename_NothingMade(string name)
+    {
+        Windows();
+        Directory.CreateDirectory(Path.Combine(_root, "d"));
+        File.WriteAllText(Path.Combine(_root, "d", "f"), "f");
+        var before = Entries("");
+
+        Assert.Equal("bad_name", Code(() => _docs.Write("Alpha", name, "w")));
+        Assert.Equal("bad_name", Code(() => _docs.Write("Alpha", "d/" + name, "w")));
+        Assert.Equal("bad_name", Code(() => _docs.Write("Alpha", "new/" + name, "w")));
+        Assert.Equal("bad_name", Code(() => _docs.Write("Alpha", name + "/x", "w")));
+        Assert.Equal("bad_name", Code(() => _docs.Write("Alpha", "d/" + name + "/x", "w")));
+        Assert.Equal("bad_name", Code(() => _docs.MakeFolder("Alpha", null, name)));
+        Assert.Equal("bad_name", Code(() => _docs.MakeFolder("Alpha", "d", name)));
+        Assert.Equal("bad_name", Code(() => _docs.Upload("Alpha", null, name, "dw==", replace: false)));
+        Assert.Equal("bad_name", Code(() => _docs.Upload("Alpha", "d", name, "dw==", replace: true)));
+        Assert.Equal("bad_name", Code(() => _docs.Rename("Alpha", "x", name)));
+        Assert.Equal("bad_name", Code(() => _docs.Rename("Alpha", "d/f", name)));
+        Assert.Equal("bad_name", Code(() => _docs.Rename("Alpha", "d", name)));
+
+        Assert.Equal(before, Entries(""));
+        Assert.Equal("f", Text(Path.Combine(_root, "d", "f")));
+        OutsideUntouched();
+    }
+
+    public static TheoryData<string> NotDeviceNames() => new() { "NULL", "NULx", "xNUL", "a.NUL", "CONSOLE", "COM", "COM10", "LPT", "LPT10", "CONIN", "AUXI" };
+
+    /// <summary>A name that only looks like a device name is an ordinary new name for every call.</summary>
+    [Theory]
+    [MemberData(nameof(NotDeviceNames))]
+    public void ANameLikeADeviceName_IsAPlainNewName_ForEveryCall(string name)
+    {
+        Windows();
+        _docs.Write("Alpha", "w/" + name, "w");
+        Assert.Equal("w", Text(Path.Combine(_root, "w", name)));
+        Assert.Equal("w", (string)_docs.Read("Alpha", "w/" + name)["text"]!);
+        _docs.Write("Alpha", name + "/x", "under");
+        Assert.Equal("under", Text(Path.Combine(_root, name, "x")));
+        _docs.MakeFolder("Alpha", "w", name + "-dir");
+        _docs.MakeFolder("Alpha", name, name);
+        Assert.True(Directory.Exists(Raw(Path.Combine(_root, name, name))));
+        Directory.CreateDirectory(Path.Combine(_root, "u"));
+        Assert.Equal($"u/{name}", (string)_docs.Upload("Alpha", "u", name, "dw==", replace: false)["path"]!);
+        Assert.Equal("w", Text(Path.Combine(_root, "u", name)));
+        File.WriteAllText(Path.Combine(_root, "u", "r"), "r");
+        Assert.Equal($"u/{name}-r", (string)_docs.Rename("Alpha", "u/r", name + "-r")["path"]!);
+        Directory.CreateDirectory(Path.Combine(_root, "v"));
+        File.WriteAllText(Path.Combine(_root, "v", "r"), "r");
+        Assert.Equal($"v/{name}", (string)_docs.Rename("Alpha", "v/r", name)["path"]!);
+        Assert.Equal("r", Text(Path.Combine(_root, "v", name)));
+        OutsideUntouched();
+    }
+
+    /// <summary>An entry an agent already made by a device name (through \\?\) keeps working by its own name.</summary>
+    [Theory]
+    [InlineData("NUL")]
+    [InlineData("nul.txt")]
+    [InlineData("COM1")]
+    [InlineData("CON")]
+    public void AnExistingDeviceNamedEntry_IsReadWrittenRenamedAndDeletedByItsOwnName(string name)
+    {
+        Windows();
+        Put(Path.Combine(_root, name), "agent");
+        Put(Path.Combine(_root, "d" + name, name, "f"), "deep");
+        Assert.Equal("agent", (string)_docs.Read("Alpha", name)["text"]!);
+        if (name == "NUL") Put(Path.Combine(_root, name), "edited"); // pinned below: HostWrites cannot edit an existing "NUL"
+        else _docs.Write("Alpha", name, "edited");
+        Assert.Equal("edited", Text(Path.Combine(_root, name)));
+        Assert.Equal("deep", (string)_docs.Read("Alpha", $"d{name}/{name}/f")["text"]!);
+        if (name != "NUL") // pinned below: HostWrites cannot write below an existing folder "NUL"
+        {
+            _docs.Write("Alpha", $"d{name}/{name}/f", "deep2");
+            Assert.Equal("deep2", Text(Path.Combine(_root, "d" + name, name, "f")));
+            _docs.Write("Alpha", $"d{name}/{name}/g", "new");
+            Assert.Equal("new", Text(Path.Combine(_root, "d" + name, name, "g")));
+        }
+        Assert.Contains(_docs.List("Alpha", "")["entries"]!.AsArray(), e => (string)e!["name"]! == name);
+        _docs.Rename("Alpha", name, "plain");
+        Assert.False(There(Path.Combine(_root, name)));
+        Assert.Equal("edited", Text(Path.Combine(_root, "plain")));
+        Put(Path.Combine(_root, name), "again");
+        _docs.Delete("Alpha", name);
+        Assert.False(There(Path.Combine(_root, name)));
+        _docs.Delete("Alpha", $"d{name}/{name}");
+        Assert.False(There(Path.Combine(_root, "d" + name, name)));
+        OutsideUntouched();
+    }
+
+    /// <summary>
+    /// Finding pinned (HostWrites is not changed by the device-name rule): editing an EXISTING file named exactly "NUL" (an agent
+    /// made it through \\?\) still fails with a raw IOException naming \\.\NUL: HostWrites.RemoveLink's File.GetAttributes
+    /// takes the plain path. Its bytes are kept and nothing else is written. (CON, COM1, nul.txt are edited by their name.)
+    /// Writing below an existing FOLDER "NUL" fails too (HostWrites.Parts refuses it as not inside, HostWriteRefusedException).
+    /// </summary>
+    [Fact]
+    public void Pinned_EditingAnExistingFileNUL_OrBelowAFolderNUL_FailsRaw_NothingWritten()
+    {
+        Windows();
+        Put(Path.Combine(_root, "NUL"), "agent");
+        Put(Path.Combine(_root, "d", "NUL", "f"), "deep");
+        var e = Assert.Throws<IOException>(() => _docs.Write("Alpha", "NUL", "w"));
+        Assert.Contains(@"\\.\NUL", e.Message);
+        Assert.Throws<HostWriteRefusedException>(() => _docs.Write("Alpha", "d/NUL/f", "w"));
+        Assert.Throws<HostWriteRefusedException>(() => _docs.Write("Alpha", "d/NUL/g", "w"));
+        Assert.Equal("agent", Text(Path.Combine(_root, "NUL")));
+        Assert.Equal("deep", Text(Path.Combine(_root, "d", "NUL", "f")));
+        Assert.Equal(["NUL", "d", "d/NUL", "d/NUL/f", "x"], Entries(""));
+        OutsideUntouched();
+    }
+
+    /// <summary>Off Windows a device name is an ordinary name: written, read, folder made, uploaded, renamed onto.</summary>
+    [Theory]
+    [InlineData("NUL")]
+    [InlineData("con")]
+    [InlineData("COM1")]
+    [InlineData("NUL.txt")]
+    [InlineData("CONIN$")]
+    [InlineData("COM\u00b9")]
+    public void OffWindows_ADeviceName_IsAnOrdinaryName(string name)
+    {
+        if (OperatingSystem.IsWindows()) Assert.Skip("device names are a Windows rule");
+        _docs.Write("Alpha", name, "w");
+        Assert.Equal("w", (string)_docs.Read("Alpha", name)["text"]!);
+        _docs.Write("Alpha", name + "-d/" + name, "w2");
+        Assert.Equal("w2", Text(Path.Combine(_root, name + "-d", name)));
+        _docs.MakeFolder("Alpha", null, name + "-f");
+        Directory.CreateDirectory(Path.Combine(_root, "u"));
+        _docs.Upload("Alpha", "u", name, "dw==", replace: true);
+        Assert.Equal("w", Text(Path.Combine(_root, "u", name)));
+        Directory.CreateDirectory(Path.Combine(_root, "v"));
+        File.WriteAllText(Path.Combine(_root, "v", "r"), "r");
+        _docs.Rename("Alpha", "v/r", name);
+        Assert.Equal("r", Text(Path.Combine(_root, "v", name)));
         OutsideUntouched();
     }
 
@@ -344,7 +493,7 @@ public sealed class TeamDocumentsExactNamesVerifyTests : IDisposable
     }
 
     /// <summary>
-    /// A new name with a trailing space is never trimmed (card 1015): "notes " uploaded with replace is refused bad_name, so
+    /// A new name with a trailing space is never trimmed: "notes " uploaded with replace is refused bad_name, so
     /// neither the neighbour "notes" nor the existing "notes " is written.
     /// </summary>
     [Fact]

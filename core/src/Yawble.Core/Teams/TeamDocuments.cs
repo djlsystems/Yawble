@@ -227,6 +227,8 @@ public sealed class TeamDocuments(TeamRepos repos)
             if (File.Exists(N(at)) || Directory.Exists(N(at))) continue;
             if (part.EndsWith('.') || part.EndsWith(' '))
                 throw new DocumentsException("bad_name", $"'{path}': a new name cannot end in a dot or a space");
+            if (TeamRepos.IsWindowsDeviceName(part))
+                throw new DocumentsException("bad_name", $"'{path}': '{part}' is a Windows device name");
         }
     }
 
@@ -245,6 +247,9 @@ public sealed class TeamDocuments(TeamRepos repos)
         // A new name ending in a dot is refused on Windows, never made into the name without it (a neighbour, perhaps).
         if (OperatingSystem.IsWindows() && n.EndsWith('.'))
             throw new DocumentsException("bad_name", $"'{name}' is not a usable name (it cannot end in a dot)");
+        // A new device name (NUL, CON, COM1, NUL.txt...) is refused on Windows: writing it reaches the device, not a file.
+        if (OperatingSystem.IsWindows() && TeamRepos.IsWindowsDeviceName(n))
+            throw new DocumentsException("bad_name", $"'{name}' is a Windows device name");
         return n;
     }
 

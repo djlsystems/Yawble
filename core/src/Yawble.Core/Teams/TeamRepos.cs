@@ -149,7 +149,8 @@ public sealed partial class TeamRepos
     private static readonly char[] ForbiddenNameChars =
         ['/', '\\', ':', '<', '>', '"', '|', '?', '*', .. Enumerable.Range(0, 32).Select(i => (char)i)];
 
-    private static bool IsWindowsDeviceName(string name)
+    /// <summary>A Windows device name (CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM0-9, LPT0-9, ¹²³ forms), by the stem before the first dot, any case.</summary>
+    internal static bool IsWindowsDeviceName(string name)
     {
         var stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();
         return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
