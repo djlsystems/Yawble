@@ -172,10 +172,12 @@ export const CORE_METHODS = {
   'git.tidyPlan': m<GitTeamRef, TidyPlan>(),
   'git.webLink': m<GitWebLinkParams, { url: string | null }>(),
 
-  'goals.assign': m<Loose, GoalAssignAnswer>(),
+  // goal null: Unassigned (the key itself is required).
+  'goals.assign': m<{ deliverable: number; goal: number | null }, GoalAssignAnswer>(),
   'goals.delete': m<{ id: number }, GoalDeleteAnswer>(),
   'goals.list': m<None, GoalsListAnswer>(),
-  'goals.save': m<{ id?: number; name?: string; description?: string }, Goal>(),
+  // No id: a new goal. The core refuses a blank name; an edit without description keeps the old one.
+  'goals.save': m<{ id?: number; name: string; description?: string }, Goal>(),
 
   'guardrail.get': m<Loose, GuardrailState>(),
   'guardrail.start': m<Loose, any>(),
