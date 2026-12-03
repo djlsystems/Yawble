@@ -454,7 +454,8 @@ export const CORE_METHODS = {
   'terminal.resize': m<{ channel: string; cols: number; rows: number }, any>(),
   'terminal.stop': m<{ memberId: number }, any>(),
 
-  'timeline.get': m<Loose, Timeline>(),
+  // A card's timeline, or a deliverable's (card wins when both are given; neither is refused).
+  'timeline.get': m<{ card: number; deliverable?: number } | { deliverable: number; card?: undefined }, Timeline>(),
 
   'tools.asks': m<Loose, ToolAsk[]>(),
   'tools.checkAgain': m<Loose, ToolInstallResult>(),
