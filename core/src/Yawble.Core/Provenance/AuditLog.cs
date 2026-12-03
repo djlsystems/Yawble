@@ -100,6 +100,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.hireList",
         // What Make main would change (teams.makeMain is audited).
         "teams.makeMainPreview",
+        // The plan the release computer setup would show (the setup runs through the Concierge's approved call).
+        "teams.releaseSetupPreview",
         // Opening and closing the read-only Code view change nothing (a download is recorded).
         "code.open", "code.close",
         // Settings > Scripts read-out (tellOtherTeams, runLimit); scripts.setAppSettings is audited.
