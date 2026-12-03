@@ -579,7 +579,9 @@ public sealed class TreeRemovalNamesAndLinksVerifyTests : IDisposable
     /// name) goes by the documented fallback: ReadOnly cleared on "ro." itself, then deleted by "ro.". The SetAttributes
     /// recorder therefore makes the real call (it was a no-op, so the fallback's File.Delete met a still read-only file:
     /// "Access to the path '\\?\UNC\...\ro.' is denied"), and the attribute call is allowed only for "ro." and only after
-    /// its handle delete came back unsupported. "ro" is refused by the test (error 32 injected) and keeps ReadOnly and bytes.
+    /// its handle delete came back unsupported (guarded inside the callback, before the real call: a wrong name, a second
+    /// call or one before that result throws InvalidOperationException, which the walk does not catch); the real delete
+    /// likewise only for "ro.", once, after its attribute call. "ro" is refused by the test (error 32 injected) and keeps ReadOnly and bytes.
     /// </summary>
     [Fact]
     public void Real_AUncRoot_DottedNeighbours_EachByItsOwnName()
@@ -594,11 +596,30 @@ public sealed class TreeRemovalNamesAndLinksVerifyTests : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Assert.Skip("the administrative share is refused here: " + e.Message); }
         var calls = new List<string>();
         var results = new Dictionary<string, TreeRemoval.DisposeResult>();
+        var deletes = 0;
+        // Each guard runs BEFORE the real call: a call on any other name, or out of order, throws and never reaches the share.
         TreeRemoval.Files.Value = new TreeRemoval.FileOps
         {
             Windows = true,
-            DeleteFile = p => { calls.Add(p); TreeRemoval.FileOps.Real.DeleteFile(p); },
-            SetAttributes = (p, a) => { calls.Add(p); _setAttributes.Add(p); TreeRemoval.FileOps.Real.SetAttributes(p, a); },
+            DeleteFile = p =>
+            {
+                var order = $"delete call {deletes + 1} on '{p}' after attribute calls [{string.Join(", ", _setAttributes)}]";
+                if (!p.EndsWith(@"\ro.", StringComparison.Ordinal) || deletes > 0 || _setAttributes.Count != 1 || !string.Equals(_setAttributes[0], p, StringComparison.Ordinal))
+                    throw new InvalidOperationException("refused by the test, the real delete was not made: " + order);
+                deletes++;
+                calls.Add(p);
+                TreeRemoval.FileOps.Real.DeleteFile(p);
+            },
+            SetAttributes = (p, a) =>
+            {
+                var order = $"attribute call {_setAttributes.Count + 1} on '{p}' with handle results [{string.Join(", ", results.Select(r => $"{r.Key}={r.Value}"))}]";
+                if (!p.EndsWith(@"\ro.", StringComparison.Ordinal) || _setAttributes.Count > 0
+                    || !results.TryGetValue(p, out var r) || r.Deleted || r.LinkCount != 1)
+                    throw new InvalidOperationException("refused by the test, the real attribute call was not made: " + order);
+                calls.Add(p);
+                _setAttributes.Add(p);
+                TreeRemoval.FileOps.Real.SetAttributes(p, a);
+            },
             DisposeIgnoringReadOnly = p =>
             {
                 calls.Add(p);
