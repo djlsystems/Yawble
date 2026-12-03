@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
-import { deliverableTime, type AgentCard, type NetworkAsk, type ToolAsk, type YawbleApi, type Overview, type DeliverableItem, type DeliverableSummary } from '../../../shared/api';
+import {
+  deliverableTime, type AgentCard, type NetworkAsk, type ToolAsk, type Overview, type DeliverableItem,
+  type DeliverableSummary,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { openDeliverablesPage, deliverableItems } from '../deliverables/page';
 import { groupAsks, hostsLabel } from '../networkAskGroups';
 import { FOLDER_ASKS_CHANGED, folderAskMember, pendingFolderAsks, type FolderAsk } from '../folderAsks';
 import { resolveApi } from '../api';
-import { MONITOR_READ_WEB } from '../../../shared/api';
+import { MONITOR_READ_WEB } from '../../../shared/coreTypes';
 import { readReadWebGroup } from '../readWeb';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { MemberStateLabel, memberStateOf, type MemberState } from '../faces/faces';

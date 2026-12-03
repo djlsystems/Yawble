@@ -1,4 +1,4 @@
-import type { MemberPolicyView } from '../../shared/api';
+import type { MemberPolicyView } from '../../shared/coreTypes';
 
 // The policy fields the screens edit. "override": may appear in a per-agent override (tighten
 // only); "loosen": may appear in the loosen block.

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { CommitRow } from '../../../shared/api';
+import type { CommitRow } from '../../../shared/coreTypes';
 import { moreText } from '../gitRange';
 import { LOCAL_MARK, commitLocalOnly } from '../localMark';
 import CommitLink from './CommitLink.vue';

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { createPoll, type Poll } from '../usePoll';
-import { AGENT_TEST_CHANGED } from '../../../shared/api';
-import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, DetectedCli, YawbleApi } from '../../../shared/api';
+import { AGENT_TEST_CHANGED } from '../../../shared/coreTypes';
+import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { cliLabel } from '../agentClis';
 import { freeCopyName, type AgentDraft } from '../agentArgs';
@@ -190,9 +191,7 @@ async function session(t: Tile, diagnostic: boolean) {
   if (testing.value?.cliId === cliId) await stop();
   else if (sessions.value.some((s) => s.cli === cliId)) await stopper(cliId)();
   try {
-    const params: Record<string, unknown> = { cli: cliId, diagnostic };
-    if (t.custom) params.agent = t.profile.name;
-    const started = await api.call('agents.test', params);
+    const started = await api.call('agents.test', { cli: cliId, diagnostic, ...(t.custom ? { agent: t.profile.name } : {}) });
     testing.value = { cliId, channel: started.channel, runId: started.runId };
     // Shown in the window's terminal pane, like every other terminal; its Stop (and ✕) ends this session.
     showChannelTerminal(started.channel, paneTitle(diagnostic, t.title), stopper(cliId, started.runId));

@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CodeBrowser, type CodeBrowserApi } from '@yawble/code-browser';
 import AgentCardView from '../../src/renderer/src/components/MemberPane.vue';
 import CodeDialog from '../../src/renderer/src/components/CodeDialog.vue';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import LinkDialog from '../../src/renderer/src/components/LinkDialog.vue';
 import { closeCode, codeTarget, openCode } from '../../src/renderer/src/codeDialog';
-import { type AgentCard, type CoreEvent, type LinkStatus, type YawbleApi } from '../../src/shared/api';
+import type { AgentCard, LinkStatus } from '../../src/shared/coreTypes';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
 
 // The shell side of the Code browser: the card's Code icon, the one dialog, the Cloud Link setting.
@@ -84,6 +86,22 @@ describe('the Code browser in the shell', () => {
     await flushPromises();
     expect(w.get('[data-test=code-dialog]').attributes('data-member')).toBe('DeveloperAda');
     expect(core.called('code.open')[0].params).toEqual({ team: 'payments', member: 'DeveloperAda' });
+  });
+
+  it("the package's by-name call: a code.* name goes to the core with its params; an unknown name is refused before the core", async () => {
+    const core = fakeCore();
+    const w = keep(mount(CodeDialog, { props: { api: core.api }, attachTo: document.body }));
+    openCode('payments', 'DeveloperAda');
+    await flushPromises();
+    const browserApi: CodeBrowserApi = w.getComponent(CodeBrowser).props('api');
+    const before = core.calls.length;
+    await expect(browserApi.call('code.list', { session: 's1-DeveloperAda', path: 'docs' })).resolves.toEqual(expect.objectContaining({ path: 'docs' }));
+    expect(core.calls.slice(before)).toEqual([{ method: 'code.list', params: { session: 's1-DeveloperAda', path: 'docs' } }]);
+    const after = core.calls.length;
+    await expect(browserApi.call('nope.nothing', { x: 1 })).rejects.toThrow('nope.nothing');
+    // A map name the package has no use for is refused the same way.
+    await expect(browserApi.call('teams.pause', { team: 'payments' })).rejects.toThrow('teams.pause');
+    expect(core.calls.length).toBe(after);
   });
 
   it('one dialog at a time: opening another member replaces it (and closes its session); Escape closes it', async () => {

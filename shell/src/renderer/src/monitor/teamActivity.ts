@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { TEAMS_CHANGED, usePoll } from '../usePoll';
-import { MONITOR_READ_WEB, type ReadWebGroup, type YawbleApi } from '../../../shared/api';
+import { MONITOR_READ_WEB, type ReadWebGroup } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { readReadWebGroup } from '../readWeb';
 import { MonitorModel, type ActivityRow, type FeedRow } from './model';
 import { readStep, type StepRow } from './steps';

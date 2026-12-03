@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import mark from '../assets/yawble-mark.png';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { ConciergeMessage, ConciergeTurnEvent, ConciergeUpdateEvent, ConciergeWatch, Conversation, YawbleApi, TeamSummary } from '../../../shared/api';
+import type {
+  ConciergeMessage, ConciergeTurnEvent, ConciergeUpdateEvent, ConciergeWatch, Conversation, TeamSummary,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import ChatMessage from './ChatMessage.vue';
 import Composer, { type AgentOption } from './Composer.vue';
@@ -161,8 +164,10 @@ async function refreshWatches() {
 
 const unwatch = (w: ConciergeWatch) => work.run(`watch-${w.id}`, () => doUnwatch(w), 'stop');
 async function doUnwatch(w: ConciergeWatch) {
+  const id = props.conversationId;
+  if (!id) return; // a watch shows only in an open chat
   try {
-    await api.call('concierge.unwatch', { id: props.conversationId, watchId: w.id });
+    await api.call('concierge.unwatch', { id, watchId: w.id });
     if (conversation.value) conversation.value.watches = conversation.value.watches.filter((x) => x.id !== w.id);
     emit('changed');
   } catch (e) { error.value = errorText(e); }
@@ -170,8 +175,10 @@ async function doUnwatch(w: ConciergeWatch) {
 
 const toggleReview = (w: ConciergeWatch) => work.run(`watch-${w.id}`, () => doToggleReview(w), 'review');
 async function doToggleReview(w: ConciergeWatch) {
+  const id = props.conversationId;
+  if (!id) return; // a watch shows only in an open chat
   try {
-    const updated = await api.call('concierge.setWatch', { id: props.conversationId, watchId: w.id, followUp: !w.followUp });
+    const updated = await api.call('concierge.setWatch', { id, watchId: w.id, followUp: !w.followUp });
     w.followUp = updated.followUp;
   } catch (e) { error.value = errorText(e); }
 }

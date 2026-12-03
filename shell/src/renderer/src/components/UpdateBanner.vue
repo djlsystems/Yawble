@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { UpdateInfo, UpdateStatus, YawbleApi } from '../../../shared/api';
+import type { UpdateInfo, YawbleApi } from '../../../shared/ipc';
+import type { UpdateStatus } from '../../../shared/coreTypes';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import { cloudAllowed, cloudLine } from '../cloudAllows';

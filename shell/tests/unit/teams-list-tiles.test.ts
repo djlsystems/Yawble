@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import { availableWidth, reloadTileSize, resetTileSize, setTileSize, tileSize } from '../../src/renderer/src/teamTileSize';
-import type { YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
+import type { TeamSummary } from '../../src/shared/coreTypes';
 
 const mk = (id: number, name: string, over: Partial<TeamSummary> = {}) =>
   ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over }) as TeamSummary;

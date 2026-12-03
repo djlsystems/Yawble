@@ -1,4 +1,4 @@
-import type { Skill } from '../../../shared/api';
+import type { Skill } from '../../../shared/coreTypes';
 
 // Settings > Skills' origin filter. A skill's origin is what its tag says (SkillsDialog's scope()):
 //   builtin  - comes with the app ("built-in")

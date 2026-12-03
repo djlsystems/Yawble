@@ -5,7 +5,7 @@ declare module '*.vue' {
 }
 
 interface Window {
-  yawble: import('../../shared/api').YawbleApi;
+  yawble: import('../../shared/ipc').YawbleApi;
 }
 
 declare module '*.css';

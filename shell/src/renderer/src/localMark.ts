@@ -1,4 +1,4 @@
-import type { BranchPush } from '../../shared/api';
+import type { BranchPush } from '../../shared/coreTypes';
 
 // The one "not pushed" mark, for every branch and commit the app shows that origin does not have (the
 // Git dialog's branches, the commit lists, the Tidy panel, the Commit view). LocalMark.vue renders it; whereLines uses the

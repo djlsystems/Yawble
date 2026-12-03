@@ -13,7 +13,8 @@ import ConciergeView from '../../src/renderer/src/components/ConciergeView.vue';
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
 import HealthPanel from '../../src/renderer/src/components/HealthPanel.vue';
 import CardPanel from '../../src/renderer/src/board/CardPanel.vue';
-import type { BacklogItem, YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { BacklogItem, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 beforeEach(screensLoaded);
 

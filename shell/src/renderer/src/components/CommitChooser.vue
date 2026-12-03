@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { CommitMatch } from '../../../shared/api';
+import type { CommitMatch } from '../../../shared/coreTypes';
 import { openCommit } from '../commitView';
 import { closeChoice, commitChoice, commitTitle, repoName } from '../commitResolve';
 import Modal from './Modal.vue';

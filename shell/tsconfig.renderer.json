@@ -16,5 +16,5 @@
       "highlight.js/*": ["./node_modules/highlight.js/*"]
     }
   },
-  "include": ["src/renderer/**/*.ts", "src/renderer/**/*.vue", "src/shared/api.ts", "../code-browser/src/**/*.ts", "../code-browser/src/**/*.vue"]
+  "include": ["src/renderer/**/*.ts", "src/renderer/**/*.vue", "src/shared/ipc.ts", "src/shared/coreTypes.ts", "src/shared/uiText.ts", "../code-browser/src/**/*.ts", "../code-browser/src/**/*.vue"]
 }

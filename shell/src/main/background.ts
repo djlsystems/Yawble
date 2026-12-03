@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { PRIVATE_DIR, PRIVATE_FILE } from './private-files';
-import { runningWords } from '../shared/api';
+import { runningWords } from '../shared/uiText';
 
 /**
  * Running in the background: the app stays in the system tray when its window is closed, so the teams' work, schedules

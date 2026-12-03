@@ -1,4 +1,4 @@
-import type { YawbleApi } from '../../shared/api';
+import type { YawbleApi } from '../../shared/ipc';
 
 // A terminal channel's output is pushed to a page only while the page shows that channel: from a terminal's
 // terminal.attach until the page says terminal.detach. A page can show one channel in more than one terminal, so

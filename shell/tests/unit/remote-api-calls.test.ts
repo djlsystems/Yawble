@@ -40,13 +40,13 @@ describe('remote calls and the connection', () => {
     last().open();
     last().close();
 
-    const failed = await api.call('bus.answer', { id: 7, answer: 'approve' }).catch((e: Error) => e);
+    const failed = await api.call('bus.answer', { teamId: 1, seq: 7, text: 'approve' }).catch((e: Error) => e);
     expect((failed as Error).message).toBe(CLOSED);
 
     await vi.advanceTimersByTimeAsync(500);
     expect(FakeSocket.all).toHaveLength(2);
     // Still opening: the screen is told "closed", so this one is not kept either.
-    const whileOpening = await api.call('board.move', { id: 1 }).catch((e: Error) => e);
+    const whileOpening = await api.call('board.move', { id: 1, lane: 'done' }).catch((e: Error) => e);
     expect((whileOpening as Error).message).toBe(CLOSED);
     last().open();
     expect(allSent()).toEqual([]);
@@ -65,9 +65,9 @@ describe('remote calls and the connection', () => {
     last().close('gone');
     expect(((await out) as Error).message).toBe('gone'); // sent, unanswered: fails with the close's reason
 
-    const first = await api.call('bus.answer', { id: 7 }).catch((e: Error) => e);
+    const first = await api.call('bus.answer', { teamId: 1, seq: 7, text: 'yes' }).catch((e: Error) => e);
     await vi.advanceTimersByTimeAsync(500);
-    const second = await api.call('bus.answer', { id: 7 }).catch((e: Error) => e);
+    const second = await api.call('bus.answer', { teamId: 1, seq: 7, text: 'yes' }).catch((e: Error) => e);
     last().close(); // the reconnect fails
     await vi.advanceTimersByTimeAsync(1000);
     expect(FakeSocket.all).toHaveLength(3);
@@ -88,7 +88,7 @@ describe('remote calls and the connection', () => {
 
   it('a first connection that fails drops the calls that waited for it: they fail and are never sent', async () => {
     const api = createRemoteApi('ws://example.invalid/rpc');
-    const waited = api.call('bus.answer', { id: 7 }).catch((e: Error) => e);
+    const waited = api.call('bus.answer', { teamId: 1, seq: 7, text: 'yes' }).catch((e: Error) => e);
     last().close();
     expect(((await waited) as Error).message).toBe(CLOSED);
     await vi.advanceTimersByTimeAsync(500);

@@ -5,7 +5,8 @@ import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import McpAddDialog from '../../src/renderer/src/components/McpAddDialog.vue';
 import McpServersPanel from '../../src/renderer/src/components/McpServersPanel.vue';
-import type { McpServerInfo, YawbleApi } from '../../src/shared/api';
+import type { McpServerInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>, remote = false) {
   const calls: { method: string; params: any }[] = [];
@@ -218,7 +219,7 @@ describe('McpAddDialog', () => {
 
 const remoteServer = (o: Partial<McpServerInfo> = {}): McpServerInfo => ({
   name: 'linear', command: '', args: [], status: 'running: 4 tools', all: false, teams: [], transport: 'http', url: 'https://mcp.linear.test/mcp',
-  auth: { type: 'oauth' }, env: [], connection: { id: 5, name: 'linear sign-in', status: 'needs_reconnect', statusReason: 'refused' }, sources: ['Cursor'],
+  auth: { type: 'oauth', header: null }, env: [], connection: { id: 5, name: 'linear sign-in', status: 'needs_reconnect', statusReason: 'refused' }, sources: ['Cursor'],
   counts: null, tools: [], rules: [], ...o,
 });
 

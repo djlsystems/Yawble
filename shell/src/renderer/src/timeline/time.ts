@@ -1,5 +1,5 @@
 import { onBeforeUnmount, readonly, ref, shallowRef, type Ref } from 'vue';
-import type { ItemTime, TimeCategory, TimeEndedHow, TimelineBand, TimelineMarkerKind } from '../../../shared/api';
+import type { ItemTime, TimeCategory, TimeEndedHow, TimelineBand, TimelineMarkerKind } from '../../../shared/coreTypes';
 
 // A card's or deliverable's overall time, said in words. The core computes every time (BoardCard.time, a deliverable
 // item's time, timeline.get); the screens only format them. The one thing the screens add is the tick of an OPEN item:

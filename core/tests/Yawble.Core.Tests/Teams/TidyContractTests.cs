@@ -8,12 +8,12 @@ namespace Yawble.Core.Tests.Teams;
 
 /// <summary>
 /// The core's git.tidyPlan answer (GitRoutes.TidyPlanJson) in the window's contract, as
-/// shell/src/shared/api.ts TidyPlan / TidyBranch / TidyClass declare it: the same field names, the same seven classes,
+/// shell/src/shared/coreTypes.ts TidyPlan / TidyBranch / TidyClass declare it: the same field names, the same seven classes,
 /// optional fields left out when absent, and no local path in the answer. No git needed.
 /// </summary>
 public sealed class TidyContractTests
 {
-    // shell/src/shared/api.ts: TidyClass and TidyBranch's keys.
+    // shell/src/shared/coreTypes.ts: TidyClass and TidyBranch's keys.
     private static readonly string[] ShellClasses = ["merged", "contained", "working", "moved", "own-work", "origin-only", "scratch"];
     private static readonly string[] ShellBranchKeys = ["name", "where", "class", "proof", "commits", "teamSha", "cloneSha", "member"];
 

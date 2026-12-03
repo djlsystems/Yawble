@@ -5,7 +5,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import BacklogView from '../../src/renderer/src/board/BacklogView.vue';
 import { resetBacklogDraft } from '../../src/renderer/src/board/backlogDraft';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // An archived item keeps its files (they can be opened) but takes no more and loses none; the phone's file rows and
 // × are a finger's size.

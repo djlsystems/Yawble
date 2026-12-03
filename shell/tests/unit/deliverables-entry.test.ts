@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import BoardView from '../../src/renderer/src/board/BoardView.vue';
 import BacklogView from '../../src/renderer/src/board/BacklogView.vue';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';

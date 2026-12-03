@@ -1,4 +1,4 @@
-import type { NetworkAsk } from '../../shared/api';
+import type { NetworkAsk } from '../../shared/coreTypes';
 
 /**
  * One item in Needs you: one member's waiting network asks from one card or deliverable (the core's `group`, e.g.

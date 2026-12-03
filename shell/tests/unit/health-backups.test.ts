@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import BackupsSection from '../../src/renderer/src/components/BackupsSection.vue';
 import HealthPanel from '../../src/renderer/src/components/HealthPanel.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A fake API only: no core, no network. Each method answers from `answers`; anything else fails the test.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {

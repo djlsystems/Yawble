@@ -9,7 +9,8 @@ afterEach(() => { stopConfirmStubs(); });
 import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel.vue';
 import TaskAskCard from '../../src/renderer/src/components/TaskAskCard.vue';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
-import type { Connection, HostTaskInfo, IntegrationAsk, TaskRun, YawbleApi } from '../../src/shared/api';
+import type { Connection, HostTaskInfo, IntegrationAsk, TaskRun } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];

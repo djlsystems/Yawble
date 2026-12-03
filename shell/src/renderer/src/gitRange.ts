@@ -1,4 +1,4 @@
-import type { CommitRangeRef, DeletePreview, DeletePreviewCommit, MergePreview, TeamGitStatus } from '../../shared/api';
+import type { CommitRangeRef, DeletePreview, DeletePreviewCommit, MergePreview, TeamGitStatus } from '../../shared/coreTypes';
 
 // The Git dialog's clickable counts and previews, in words (pure, so each case is tested without
 // mounting). The RPCs are the core's: git.commitRange,

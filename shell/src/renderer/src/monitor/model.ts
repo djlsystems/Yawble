@@ -1,4 +1,4 @@
-import type { DeliverableSummary, ReadWebGroup } from '../../../shared/api';
+import type { DeliverableSummary, ReadWebGroup } from '../../../shared/coreTypes';
 import { readWebGroupText } from '../readWeb';
 import type { MemberState } from '../faces/faces';
 import { changesFile, fileName, stepCaption, stepDoing, type StepKind, type StepRow } from './steps';

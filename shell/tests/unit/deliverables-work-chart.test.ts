@@ -5,7 +5,8 @@
 // and no error. Fakes only.
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DeliverableCounts, DeliverableRow, DeliverablesListAnswer, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { DeliverableCounts, DeliverableRow, DeliverablesListAnswer, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import type { WorkBucket } from '../../src/shared/workSeries';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import { rememberBucket } from '../../src/renderer/src/charts/workChart';

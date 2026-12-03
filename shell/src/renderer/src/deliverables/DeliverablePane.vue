@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
-import { DELIVERABLE_EXTEND, DELIVERABLES_GET, type Goal, type LaneId, type DeliverableDetail, type DeliverableRow, type YawbleApi } from '../../../shared/api';
+import {
+  DELIVERABLE_EXTEND, DELIVERABLES_GET, type Goal, type LaneId, type DeliverableDetail, type DeliverableRow,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { ago } from '../board/cards';
 import { displayName } from '../faces/faces';

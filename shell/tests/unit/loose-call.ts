@@ -1,4 +1,4 @@
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 /** A core call as a fake core writes it: any method name, any params. */
 export type LooseCall = (method: string, params?: any) => Promise<any>;

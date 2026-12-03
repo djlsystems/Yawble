@@ -1,4 +1,5 @@
-import type { AvailableBackend, CoreEvent, CoreInfo, YawbleApi } from '../../shared/api';
+import type { AvailableBackend, CoreInfo } from '../../shared/coreTypes';
+import type { CoreEvent, YawbleApi } from '../../shared/ipc';
 import { createChunkedCall } from './chunkedCall';
 import type { CallSig } from './deviceKey';
 import { openMemberTerminalById } from './memberTerminal';

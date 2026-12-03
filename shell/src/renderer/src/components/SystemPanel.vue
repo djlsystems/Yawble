@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { AvailableBackend, CoreInfo, YawbleApi } from '../../../shared/api';
+import type { AvailableBackend, CoreInfo } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import AboutSection from './AboutSection.vue';
 import LoadingNote from './LoadingNote.vue';
 

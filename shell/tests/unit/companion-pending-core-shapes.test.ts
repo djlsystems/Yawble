@@ -6,7 +6,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import { askedAgo } from '../../src/renderer/src/companionAge';
 import CompanionAsks from '../../src/renderer/src/components/CompanionAsks.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 /** A time as the core writes it: DateTimeOffset.ToUniversalTime().ToString("O"). */
 const coreIso = (ms: number) => new Date(ms).toISOString().replace(/\.(\d{3})Z$/, '.$10000+00:00');

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue';
 import { DiffView } from '@yawble/code-browser';
-import type { CommitDiff, CommitFile, CommitFound, CommitShow, YawbleApi } from '../../../shared/api';
+import type { CommitDiff, CommitFile, CommitFound, CommitShow } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { resolveApi } from '../api';
 import { copyText } from '../markdown';
 import { differentCommitter, fileStatusWord, gitRequest, itsBranch, mergeLine, spaced, whereLines } from '../commitView';

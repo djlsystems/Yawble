@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { usePhone } from '../phone';
-import type { YawbleApi, ShellSettings, TeamSummary } from '../../../shared/api';
+import type { YawbleApi, ShellSettings } from '../../../shared/ipc';
+import type { TeamSummary } from '../../../shared/coreTypes';
 import { errorText, resolveApi } from '../api';
 import { AgentsDialog, SkillsDialog, GlobalPolicyDialog, LinkPanel, IntegrationsPanel } from '../lazy';
 import SystemPanel from './SystemPanel.vue';

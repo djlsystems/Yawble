@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import TriggersDialog from '../../src/renderer/src/components/TriggersDialog.vue';
-import type { AgentCard, YawbleApi, Trigger, WatchFireOn } from '../../src/shared/api';
+import type { AgentCard, Trigger, WatchFireOn } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];

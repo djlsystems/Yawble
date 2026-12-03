@@ -8,7 +8,8 @@ import {
   codePaneShown, paneRowWidth, reloadScriptPanes, renderedPanes, scriptPanes, setScriptPane,
 } from '../../src/renderer/src/scripts/scriptPaneSize';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // The designer's side panes on the Scripts page: the files list and the code concierge are dragged wider or narrower by
 // the handle in the gap beside each (the Teams list's TileGrip), stepped with the arrow keys, put back by a double-click,

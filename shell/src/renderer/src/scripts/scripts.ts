@@ -1,7 +1,7 @@
 // Scripts as the window reads them (the core's scripts.* calls, Ui/ScriptsRpc.cs), and what the designer works out
 // itself: the files as a tree, script.json as a form, setting values by type.
 import { ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 
 /** Settings > Scripts: what applies to every script. tellOtherTeams: a tell may name another team (on by default). */
 export interface ScriptsAppSettings { tellOtherTeams: boolean }

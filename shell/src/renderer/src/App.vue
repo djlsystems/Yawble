@@ -8,7 +8,8 @@ import {
 import { skillLink } from './skillLink';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
-import type { ConversationSummary, LinkStatus, YawbleApi, Overview, TeamAlert, TeamSummary } from '../../shared/api';
+import type { ConversationSummary, LinkStatus, Overview, TeamAlert, TeamSummary } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
@@ -24,7 +25,7 @@ import MenuBar, { type Menu, type MenuItem as MenuBarItem } from './components/M
 import { terminalPane } from './terminalPane';
 import { openMemberTerminal, registerTeamPage } from './memberTerminal';
 import { backlogRequest, isDeliverablesHash, openDeliverablesPage, deliverablesRequest } from './deliverables/page';
-import { DELIVERABLES_GET, DELIVERABLES_LIST } from '../../shared/api';
+import { DELIVERABLES_GET, DELIVERABLES_LIST } from '../../shared/coreTypes';
 import Sidebar, { type View } from './components/Sidebar.vue';
 import type { SettingsTab } from './components/SettingsView.vue';
 import Icon from './components/Icon.vue';

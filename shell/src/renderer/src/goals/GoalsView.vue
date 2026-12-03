@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import { DELIVERABLES_LIST, type DeliverableRow, type Goal, type GoalsListAnswer, type GoalTotals, type YawbleApi } from '../../../shared/api';
+import {
+  DELIVERABLES_LIST, type DeliverableRow, type Goal, type GoalsListAnswer, type GoalTotals,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import LoadingNote from '../components/LoadingNote.vue';
 import Icon from '../components/Icon.vue';

@@ -6,7 +6,8 @@ import ConnectionDialog from '../../src/renderer/src/components/ConnectionDialog
 import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
-import type { ApiRow, Connection, YawbleApi } from '../../src/shared/api';
+import type { ApiRow, Connection } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>, remote = false) {
   const calls: { method: string; params: any }[] = [];
