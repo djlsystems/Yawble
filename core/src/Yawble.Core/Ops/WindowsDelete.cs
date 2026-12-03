@@ -24,29 +24,56 @@ internal static partial class WindowsDelete
     /// </summary>
     public static TreeRemoval.DisposeResult IgnoringReadOnly(string path)
     {
-        // FILE_WRITE_ATTRIBUTES is required by IGNORE_READONLY_ATTRIBUTE (without it the call fails with error 5); holding
-        // it changes nothing: no attribute is ever set through this handle.
-        using var handle = CreateFile(Native(path), Delete | ReadAttributes | WriteAttributes, ShareAll, 0, OpenExisting, OpenReparsePoint | BackupSemantics, 0);
+        var open = HandleOpen(path);
+        using var handle = CreateFile(open.Path, open.Access, open.Share, 0, open.Creation, open.Flags, 0);
         if (handle.IsInvalid) throw Failure(path, Marshal.GetLastPInvokeError());
-        uint flags = DispositionDelete | DispositionPosix | DispositionIgnoreReadOnly;
+        uint flags = DisposeFlags;
         if (SetFileInformationByHandle(handle, FileDispositionInfoEx, ref flags, sizeof(uint))) return new(true, 0);
         var error = Marshal.GetLastPInvokeError();
-        if (error is not (ErrorInvalidParameter or ErrorNotSupported or ErrorInvalidFunction)) throw Failure(path, error);
+        if (!Unsupported(error)) throw Failure(path, error);
         if (!GetFileInformationByHandle(handle, out var info)) throw Failure(path, Marshal.GetLastPInvokeError());
         return new(false, (int)info.NumberOfLinks);
     }
+
+    /// <summary>The CreateFileW call <see cref="IgnoringReadOnly"/> makes, apart from the handle (tests pin it).</summary>
+    internal readonly record struct OpenCall(string Path, uint Access, uint Share, uint Creation, uint Flags);
+
+    /// <summary>
+    /// The open of <see cref="IgnoringReadOnly"/>: the name in its <see cref="Extended"/> form (\\?\UNC\server\share\... for a
+    /// UNC path, never normalised), DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | WRITE | DELETE,
+    /// OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT (the link itself, never its target) | FILE_FLAG_BACKUP_SEMANTICS (a
+    /// folder or a folder link opens too). FILE_WRITE_ATTRIBUTES is required by IGNORE_READONLY_ATTRIBUTE (without it the
+    /// call fails with error 5); holding it changes nothing: no attribute is ever set through this handle.
+    /// </summary>
+    internal static OpenCall HandleOpen(string path) =>
+        new(Native(path), Delete | ReadAttributes | WriteAttributes, ShareAll, OpenExisting, OpenReparsePoint | BackupSemantics);
+
+    /// <summary>FILE_DISPOSITION_INFO_EX flags set on the handle: DELETE | POSIX_SEMANTICS | IGNORE_READONLY_ATTRIBUTE.</summary>
+    internal const uint DisposeFlags = DispositionDelete | DispositionPosix | DispositionIgnoreReadOnly;
+
+    /// <summary>
+    /// The errors that mean "this file system (or redirector) does not take FileDispositionInfoEx or one of its flags":
+    /// 87 (ERROR_INVALID_PARAMETER: FAT, old Windows, and the SMB redirector, which does not pass the class over SMB2/3),
+    /// 50 (ERROR_NOT_SUPPORTED), 1 (ERROR_INVALID_FUNCTION). Only these lead to the link-count fallback; any other error
+    /// (5, 32, ...) is a refusal and is thrown.
+    /// </summary>
+    internal static bool Unsupported(int error) => error is ErrorInvalidParameter or ErrorNotSupported or ErrorInvalidFunction;
 
     /// <summary>
     /// The path as Windows takes it beyond MAX_PATH and WITHOUT normalising it: \\?\C:\... or \\?\UNC\server\share\... A
     /// \\?\ path is passed to the file system as it is, so a name ending in a dot or a space ("ro.", "sp ", ".. ") stays that
     /// name; a plain path loses the dot or space (Win32 normalisation), and "ro." reaches "ro", ".. " the parent folder.
     /// A path already fully qualified, with backslashes only and no "." or ".." segment (what a folder walk joins), is
-    /// prefixed as it is; any other path is made full first (it is the caller's own, normalised as before). Off Windows the
-    /// path is returned unchanged.
+    /// prefixed as it is; any other path is made full first (it is the caller's own, normalised as before). A \\.\UNC\
+    /// path is a device path Win32 still normalises, so "\\.\UNC\srv\sh\ro." would reach "ro": when its UNC part
+    /// is a walked path it is given in the \\?\UNC\ form instead; any other \\.\ path (\\.\C:\..., \\.\pipe\...) is
+    /// returned as it is, as before. Off Windows the path is returned unchanged.
     /// </summary>
     internal static string Extended(string path)
     {
         if (!OperatingSystem.IsWindows()) return path;
+        if (path.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase) && @"\\" + path[8..] is var unc && AsWalked(unc))
+            return @"\\?\UNC\" + path[8..];
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)) return path;
         var full = AsWalked(path) ? path : Path.GetFullPath(path);
         if (full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal)) return full;
