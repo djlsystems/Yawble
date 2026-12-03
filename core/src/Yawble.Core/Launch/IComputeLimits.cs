@@ -2,7 +2,7 @@ namespace Yawble.Core.Launch;
 
 /// <summary>
 /// The job calls the run limits make, over the one Windows Job Object that holds a run's wxc-exec.exe and everything it
-/// starts (<see cref="WindowsComputeLimits"/>). <see cref="RunLimits"/> decides what to set and what a message means.
+/// starts (<see cref="WindowsComputeLimits"/>). <see cref="WindowsRunLimits"/> decides what to set and what a message means.
 /// </summary>
 public interface IComputeLimits : IDisposable
 {
