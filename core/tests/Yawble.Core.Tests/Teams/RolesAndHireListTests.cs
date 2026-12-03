@@ -522,6 +522,12 @@ public class RolesAndHireListTests
     [Theory]
     [InlineData("")]
     [InlineData("  ")]
+    [InlineData("\t")]
+    [InlineData("\r\n")]
+    [InlineData("\u00a0")]
+    [InlineData("\u3000")]
+    [InlineData("\u2028")]
+    [InlineData("\u200b")]
     public async Task Card1030_BlankRatioRoles_AreRefusedWithoutChangingState(string ratioOf)
     {
         await using var rig = await Rig.StartAsync();
@@ -539,7 +545,15 @@ public class RolesAndHireListTests
                 ("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows }) })
             {
                 var refused = await rig.Refused(call.Method, call.Args);
-                Assert.Contains(refused.Code, new[] { "bad_hire_list", "bad_params" });
+                if (ratioOf == "\u200b")
+                {
+                    Assert.Equal("bad_hire_list", refused.Code);
+                    Assert.Equal(rows.Length == 2 && rows[1].GetType().GetProperty("ratioEvery") is not null
+                        ? "the Tester row's ratio counts \u200b, which is not on this hire list (Developer, Tester)"
+                        : "the Tester row's ratio needs how many \u200b members each one is for (ratioEvery)", refused.Message);
+                }
+                else
+                    Assert.Equal(("bad_params", "the Tester hire list row's ratioOf must name a role"), (refused.Code, refused.Message));
                 Assert.Equal(list, (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
                 Assert.Equal(defaults, (await rig.Call("teams.defaults"))!.ToJsonString());
                 Assert.Equal(teams, (await rig.Call("teams.list"))!.ToJsonString());
