@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import type {
-  GitDeletePlan, GitDeleteResult, YawbleApi, TeamGitBranch, TeamGitOldBranch, TeamGitResult, TeamGitStatus, TeamSummary,
-} from '../../../shared/api';
+  GitDeletePlan, GitDeleteResult, TeamGitBranch, TeamGitOldBranch, TeamGitResult, TeamGitStatus, TeamSummary,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import TidyPanel from './TidyPanel.vue';
-import type { GitWebLinkQuery, RepoProviderInfo } from '../../../shared/api';
+import type { GitWebLinkQuery, RepoProviderInfo } from '../../../shared/coreTypes';
 import { PROVIDER_LABELS, effectiveProvider, fetchWebLinks, linkKey, openOnText } from '../gitWebLinks';
 import CommitLink from './CommitLink.vue';
 import CommitList from './CommitList.vue';
 import LocalMark from './LocalMark.vue';
 import MergePreviewPanel from './MergePreviewPanel.vue';
-import { GIT_COMMIT_RANGE, GIT_DELETE_PREVIEW, GIT_MERGE_PREVIEW } from '../../../shared/api';
-import type { CommitRange, CommitRow, DeletePreview, MergePreview } from '../../../shared/api';
+import { GIT_COMMIT_RANGE, GIT_DELETE_PREVIEW, GIT_MERGE_PREVIEW } from '../../../shared/coreTypes';
+import type { CommitRange, CommitRow, DeletePreview, MergePreview } from '../../../shared/coreTypes';
 import { commits, commitsInHeading, deletePreviewView, mergePreviewView, rangeFor, type CountKind, type RangeAsk } from '../gitRange';
 import { branchLocalOnly, branchLocalTitle } from '../localMark';
 

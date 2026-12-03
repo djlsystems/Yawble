@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The documents browser, shared by a team's Documents dialog and the Documents page.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { BacklogItem, DocEntry, DocFile, DocList, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { BacklogItem, DocEntry, DocFile, DocList, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import { confirmDialog } from '../confirm';

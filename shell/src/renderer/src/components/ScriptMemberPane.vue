@@ -2,7 +2,8 @@
 // A script's tile on a team's page (the script is enabled on the team, and this is the team's member for it): what it
 // is, how its last run on this team went, and the way to its editor on the Scripts page.
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import type { AgentCard, YawbleApi } from '../../../shared/api';
+import type { AgentCard } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { resolveApi } from '../api';
 import { openScript, runStatusText, type ScriptSummary, type ScriptTeam } from '../scripts/scripts';
 

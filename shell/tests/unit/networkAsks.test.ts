@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import NetworkAskCard from '../../src/renderer/src/components/NetworkAskCard.vue';
 import NetworkAsks from '../../src/renderer/src/components/NetworkAsks.vue';
-import type { CoreEvent, NetworkAsk, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
+import type { NetworkAsk } from '../../src/shared/coreTypes';
 import { groupAsks, hostsLabel } from '../../src/renderer/src/networkAskGroups';
 
 // A fake API only: no core, no network. Each method answers from `answers`; anything else fails the call.

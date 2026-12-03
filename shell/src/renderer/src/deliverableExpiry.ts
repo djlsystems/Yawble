@@ -1,4 +1,4 @@
-import type { DeliverableSummary } from '../../shared/api';
+import type { DeliverableSummary } from '../../shared/coreTypes';
 import { errorCode, errorText } from './api';
 
 /**

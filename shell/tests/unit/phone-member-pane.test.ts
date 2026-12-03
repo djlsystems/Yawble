@@ -12,7 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import { OUTPUT_DEFAULT, setOutputHeight } from '../../src/renderer/src/agentOutputHeight';
 import { focusMemberTerminal, getMemberView, resetMemberViews, setMemberView } from '../../src/renderer/src/memberPaneView';
-import type { AgentCard, YawbleApi } from '../../src/shared/api';
+import type { AgentCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function screen(width: number) {
   vi.stubGlobal('matchMedia', vi.fn((query: string) => {

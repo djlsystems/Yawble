@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import type { AppVersion, YawbleApi } from '../../../shared/api';
+import type { AppVersion } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { shellBuild } from '../buildVersion';
 
 /**

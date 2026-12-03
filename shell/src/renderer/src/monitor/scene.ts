@@ -3,7 +3,7 @@ import { LayoutDefaults, type LayoutSettings } from './layout';
 import { Palette } from './palette';
 import { avatarSheet, initials, loadAvatarSheet, memberAvatar, tileSource, type MemberState } from '../faces/faces';
 import { DoingMs, memberKey, RunEndShowMs, teamKey, spaced, deliverableKey, type Effect, type MonitorModel, type TeamSnapshot } from './model';
-import type { DeliverableSummary } from '../../../shared/api';
+import type { DeliverableSummary } from '../../../shared/coreTypes';
 import { drawHandbackMark, drawStepIcon, drawDeliverableIcon } from './icons';
 import { StepLook } from './steps';
 import {

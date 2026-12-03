@@ -5,7 +5,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, Decision, IntegrationAsk, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { AgentCard as Card, Decision, IntegrationAsk, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
@@ -181,8 +182,11 @@ const md = (text: string) => renderMarkdown(questionMarkdown(text));
 type Scope = 'team' | 'all';
 const askScope = ref<Record<number, Scope>>({});
 const scopeOf = (a: IntegrationAsk): Scope => askScope.value[a.id] ?? 'team';
-const approve = (a: IntegrationAsk, remember: 'once' | 'always' | 'ask', scope: Scope = 'team') => busyFor(`ask-${a.id}`, () => api.call('integrations.approve',
-  remember === 'once' ? { id: a.id, remember } : { id: a.id, remember, scope }), remember)();
+// A host task's approval that could not run answers "refused" (it does not fail): its words show as the error.
+const approve = (a: IntegrationAsk, remember: 'once' | 'always' | 'ask', scope: Scope = 'team') => busyFor(`ask-${a.id}`, async () => {
+  const r = await api.call('integrations.approve', remember === 'once' ? { id: a.id, remember } : { id: a.id, remember, scope });
+  if (r.kind === 'refused') throw new Error(r.text);
+}, remember)();
 const decline = (a: IntegrationAsk, remember?: 'never', scope?: Scope) => busyFor(`ask-${a.id}`, () => api.call('integrations.decline',
   { id: a.id, note: declineNote.value[a.id] || undefined, ...(remember ? { remember, scope: scope ?? 'team' } : {}) }), remember ?? 'decline')();
 const declineTask = (a: IntegrationAsk, note: string) => busyFor(`ask-${a.id}`, () => api.call('integrations.decline', { id: a.id, note: note || undefined }), 'decline')();

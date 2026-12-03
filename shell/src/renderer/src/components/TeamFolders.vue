@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import type { TeamFolder, YawbleApi } from '../../../shared/api';
+import type { TeamFolder } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { addTeamFolder, errorText, removeTeamFolder, resolveApi, teamFolders, when } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';

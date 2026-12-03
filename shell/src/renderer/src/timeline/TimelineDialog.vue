@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { TIMELINE_GET, type Timeline, type TimelineBand, type YawbleApi } from '../../../shared/api';
+import { TIMELINE_GET, type Timeline, type TimelineBand } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { displayName } from '../faces/faces';
 import Modal from '../components/Modal.vue';

@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import BacklogView from '../../src/renderer/src/board/BacklogView.vue';
 import DocumentsView from '../../src/renderer/src/components/DocumentsView.vue';
-import type { YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
+import type { TeamSummary } from '../../src/shared/coreTypes';
 
 // The Documents and Backlog pages use the whole page height (as Settings > Skills does). happy-dom has no layout and
 // applies no SFC styles, so this checks the structure (classes, wrappers). Fakes only.

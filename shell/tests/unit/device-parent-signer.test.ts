@@ -123,7 +123,7 @@ function frameView(status = 'enrolled', siteOpts: Parameters<typeof site>[2] = {
   const s = site(frame, parent, siteOpts);
   const device = createDeviceSigning({ loadSigner: chooseSigner(frame.win) });
   const api = createRemoteApi('ws://example.invalid/i/frame-inst/ui/rpc', undefined, device.signer);
-  device.attach(asLoose(api.call));
+  device.attach(api.call);
   sock().reply = (m) => {
     if (m.method === 'device.status') return { result: { state: status } };
     if (m.method === 'device.enroll') return { result: { state: 'pending' } };
@@ -319,7 +319,7 @@ describe('outside the site frame', () => {
       expect(inSiteFrame(frame.win)).toBe(false);
       const device = createDeviceSigning({ loadSigner: chooseSigner(frame.win) });
       const api = createRemoteApi('ws://example.invalid/rpc', undefined, device.signer);
-      device.attach(asLoose(api.call));
+      device.attach(api.call);
       sock().reply = (m) => ({ result: { ok: m.method } });
       sock().open();
       await device.check();

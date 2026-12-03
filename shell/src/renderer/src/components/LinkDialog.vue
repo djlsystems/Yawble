@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { CloudAllows, CloudGroup, LinkStatus, YawbleApi } from '../../../shared/api';
+import type { CloudAllows, CloudGroup, LinkStatus } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import type { CoreArgs } from '../../../shared/methods';
 import Modal from './Modal.vue';

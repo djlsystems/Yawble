@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The Git dialog fed the core's own answers. tests/unit/fixtures/git-previews/*.json are written by
 // core/tests/Yawble.Core.Tests/Teams/MergeDeletePreviewTests.cs (GIT_PREVIEWS_FIXTURE_OUT set) from fixture repositories
-// (base trunk), serialized as UiRpc sends them. Checks: the shapes are api.ts's; every count asks for the exact pair git.status gave and shows that
+// (base trunk), serialized as UiRpc sends them. Checks: the shapes are coreTypes.ts's; every count asks for the exact pair git.status gave and shows that
 // many rows, each opening the Commit view; the merge and delete previews show the core's words; Merge is offered only when
 // the core says it merges; Sync and Merge list what came in; the deleted branch's commit opens as "it was on X".
 import { flushPromises, mount } from '@vue/test-utils';
@@ -13,7 +13,10 @@ import CommitView from '../../src/renderer/src/components/CommitView.vue';
 import { closeCommit, commitTarget } from '../../src/renderer/src/commitView';
 import { mergePreviewView } from '../../src/renderer/src/gitRange';
 import { LOCAL_MARK } from '../../src/renderer/src/localMark';
-import type { BranchSyncResult, CommitRange, CommitShow, DeletePreview, MergePreview, TeamGitResult, TeamGitStatus, YawbleApi } from '../../src/shared/api';
+import type {
+  BranchSyncResult, CommitRange, CommitShow, DeletePreview, MergePreview, TeamGitResult, TeamGitStatus,
+} from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const real = <T = any>(name: string): T => JSON.parse(readFileSync(path.join(__dirname, 'fixtures', 'git-previews', `${name}.json`), 'utf8'));
 
@@ -49,7 +52,7 @@ async function dialog(answers: Record<string, (params: any) => unknown>) {
 const keys = (o: object) => Object.keys(o).sort();
 const ROW = ['author', 'date', 'isMerge', 'notPushed', 'sha', 'shortSha', 'subject'];
 
-describe('git previews: the real core\'s shapes are api.ts\'s', () => {
+describe('git previews: the real core\'s shapes are coreTypes.ts\'s', () => {
   it('CommitRow, CommitRange, MergePreview, DeletePreview, status ranges/push, sync incoming, merge commits', () => {
     const range = real<CommitRange>('range-team-ahead');
     expect(keys(range)).toEqual(['commits', 'count', 'from', 'fromSha', 'hasOrigin', 'to', 'toSha', 'truncated']);

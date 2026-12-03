@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { GitDeletePlan, GitDeleteResult, TeamSummary, TidyPlan, YawbleApi } from '../../../shared/api';
+import type { GitDeletePlan, GitDeleteResult, TeamSummary, TidyPlan } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import { canDelete, defaultSelection, deleteRequests, groupTidy, keptReport, whereText, type DeleteRequest, type TidyRow } from '../tidyPlan';
 import CommitLink from './CommitLink.vue';
@@ -139,14 +140,16 @@ function startRealign(row: TidyRow) {
 }
 async function confirmRealign() {
   const r = realigning.value;
-  if (!r || busy.value) return;
+  // Realign is offered on a moved row only, which always names its member.
+  const member = r?.row.branch.member;
+  if (!r || !member || busy.value) return;
   busy.value = 'realign';
   r.error = null;
   const b = r.row.branch;
   try {
     // The yes is for the two commits the confirm shows: the core refuses ("stale") if either moved since.
     const res = await api.call('git.branchRealign', {
-      ...teamParams(), repo: r.row.repo, member: b.member,
+      ...teamParams(), repo: r.row.repo, member,
       ...(b.teamSha ? { expectOld: b.teamSha } : {}), ...(b.cloneSha ? { expectNew: b.cloneSha } : {}),
     });
     realigning.value = null;

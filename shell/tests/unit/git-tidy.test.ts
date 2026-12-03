@@ -6,7 +6,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import GitDialog from '../../src/renderer/src/components/GitDialog.vue';
 import TidyPanel from '../../src/renderer/src/components/TidyPanel.vue';
-import type { TeamGitStatus, TidyPlan, YawbleApi } from '../../src/shared/api';
+import type { TeamGitStatus, TidyPlan } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { defaultSelection, deleteRequests, groupTidy, keptReport, repoParam, rowKey, whereText } from '../../src/renderer/src/tidyPlan';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {

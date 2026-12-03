@@ -8,7 +8,8 @@ import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog
 import TeamMembers from '../../src/renderer/src/components/TeamMembers.vue';
 import { hireRoleOf } from '../../src/renderer/src/agentModels';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { HireRow, RoleRow, TeamDefaults, TeamHireRow, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { HireRow, RoleRow, TeamDefaults, TeamHireRow, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Roles and hire lists: the role catalog (Settings > Teams > Roles), the default hire list (Settings > Teams), a team's hire list (Team
 // settings > Hiring), the role picker and "Who the Manager may hire" on New team, and the role on a member's tile.

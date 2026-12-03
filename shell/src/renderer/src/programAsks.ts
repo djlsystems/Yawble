@@ -2,7 +2,7 @@
 // programs agents may run (TasksPanel). The core says who asks (ask.asker: concierge, manager, member, script or
 // companion) and what would run (ask.detail); an ask from a core that does not say who asks is read from its requester key.
 import { requesterName } from './requester';
-import type { IntegrationAsk, TaskAskSecret } from '../../shared/api';
+import type { IntegrationAsk, TaskAskSecret } from '../../shared/coreTypes';
 
 /** Who asks, by kind: the core's word, else read from the requester key ("_concierge/...", "_companion/...", "Team/Member"). */
 export function askerKind(a: Pick<IntegrationAsk, 'member' | 'asker'>): string {

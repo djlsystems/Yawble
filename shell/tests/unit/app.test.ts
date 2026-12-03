@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import HostChecksBanner from '../../src/renderer/src/components/HostChecksBanner.vue';
 import SystemPanel from '../../src/renderer/src/components/SystemPanel.vue';
-import type { CoreInfo, YawbleApi } from '../../src/shared/api';
+import type { CoreInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const ui = {
   call: async () => { throw new Error('not used'); },

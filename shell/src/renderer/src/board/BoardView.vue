@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { BoardCard, BoardList, ConnectionAttention, YawbleApi } from '../../../shared/api';
+import type { BoardCard, BoardList, ConnectionAttention } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { displayName } from '../faces/faces';
 import BoardCardItem from './BoardCardItem.vue';
@@ -135,7 +136,7 @@ function openDeliverables() { openDeliverablesPage({ teamId: board.value?.teams.
 const runLimit = ref<number | null>(null);
 const editLimit = ref(false);
 async function loadLimit() {
-  try { runLimit.value = (await (api.call('app.overview') as Promise<{ slots?: { limit?: number } }>))?.slots?.limit ?? runLimit.value; }
+  try { runLimit.value = (await api.call('app.overview')).slots.limit; }
   catch { /* keeps what it showed */ }
 }
 

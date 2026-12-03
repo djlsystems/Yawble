@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import ConnectionDialog from '../../src/renderer/src/components/ConnectionDialog.vue';
 import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel.vue';
-import type { Connection, YawbleApi } from '../../src/shared/api';
+import type { Connection } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];

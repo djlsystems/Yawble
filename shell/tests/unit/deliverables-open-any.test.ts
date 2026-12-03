@@ -6,7 +6,8 @@
 import { asLoose } from './loose-call';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DeliverableRow, YawbleApi } from '../../src/shared/api';
+import type { DeliverableRow } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
 

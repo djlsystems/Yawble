@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { AgentCard, YawbleApi, TeamSummary, Trigger, WakeManager, WatchFireOn } from '../../../shared/api';
-import { WATCH_FIRE_ON_LABELS, fireOnOf } from '../../../shared/api';
+import type { AgentCard, TeamSummary, Trigger, WakeManager, WatchFireOn } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { WATCH_FIRE_ON_LABELS } from '../../../shared/uiText';
+import { fireOnOf } from '../../../shared/coreTypes';
 import { errorText, resolveApi } from '../api';
 import Modal from './Modal.vue';
 import WatchesSection from './WatchesSection.vue';
@@ -138,7 +140,7 @@ const runNow = (t: Trigger) => work.run(`trigger-${t.id}`, () => doRunNow(t), 'r
 async function doRunNow(t: Trigger) {
   try {
     const f = await api.call('triggers.runNow', { id: t.id });
-    note.value = f.outcome === 'fired' ? `${t.name}: told ${nameOf(t.memberId)} now.` : `${t.name}: ${f.outcome} (${f.reason ?? ''}).`;
+    note.value = f.outcome === 'fired' ? `${t.name}: told ${nameOf(t.memberId)} now.` : `${t.name}: ${f.outcome}${f.reason ? ` (${f.reason})` : ''}.`;
     await load();
   } catch (e) {
     error.value = errorText(e);

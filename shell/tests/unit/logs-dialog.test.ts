@@ -9,7 +9,8 @@ import path from 'node:path';
 import LogsDialog from '../../src/renderer/src/components/LogsDialog.vue';
 import AgentCard from '../../src/renderer/src/components/MemberPane.vue';
 import { diagnosticLog } from '../../src/main/diagnostic-log';
-import type { LogSourceInfo, YawbleApi } from '../../src/shared/api';
+import type { LogSourceInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A fake core only: the logs below are made up here, and nothing is pruned anywhere.
 const col = (key: string, label: string, kind: 'time' | 'text' | 'number' = 'text', filter = false) => ({ key, label, kind, filter });

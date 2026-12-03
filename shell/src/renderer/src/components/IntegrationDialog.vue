@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
 import { useEscapeClose } from '../escapeClose';
-import type { ApiPeekResult, ApiRow, Connection, IntegrationInfo, McpServerInfo, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { ApiPeekResult, ApiRow, Connection, IntegrationInfo, McpSaveParams, McpServerInfo, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ConnectionDialog } from '../lazy';
 import DiscoverChecklist from './DiscoverChecklist.vue';
@@ -82,11 +83,11 @@ function syncEdit() {
   }
 }
 /** What mcpSave needs to keep a server as it is (a local one needs its command; its args are left as stored, the list shows them masked; the transport is never sent). */
-function keepParams(): Record<string, unknown> {
+function keepParams(): McpSaveParams {
   const m = mcpInfo.value!;
   return m.transport === 'http' ? { name: props.name } : { name: props.name, command: m.command };
 }
-async function saveSecret(params: Record<string, unknown>, what = 'signin-save') {
+async function saveSecret(params: Omit<McpSaveParams, 'name'>, what = 'signin-save') {
   if (busy.value) return;
   error.value = null;
   busy.value = true;
@@ -107,7 +108,7 @@ async function saveSignIn() {
   if (choice === 'token' && !replaceToken.value) { error.value = 'Paste the token first.'; return; }
   // the browser sign-in: nothing is saved first; the core sets the server's sign-in to oauth only when it succeeds
   if (choice === 'oauth' && !same) { await signInAgain(); return; }
-  const params: Record<string, unknown> = {};
+  const params: Omit<McpSaveParams, 'name'> = {};
   if (!same) params.auth = choice === 'oauth' ? { type: 'oauth' } : choice === 'none' ? { type: 'none' }
     : (editOtherHeader.value && editHeader.value.trim() ? { type: 'header', header: editHeader.value.trim() } : { type: 'bearer' });
   if (choice === 'token') params.secrets = { token: replaceToken.value };

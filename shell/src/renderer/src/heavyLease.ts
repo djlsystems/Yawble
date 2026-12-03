@@ -1,4 +1,4 @@
-import type { AgentCard, LeaseSnapshot } from '../../shared/api';
+import type { AgentCard, LeaseSnapshot } from '../../shared/coreTypes';
 
 /** "09:05" in the person's own time zone. */
 export function clockTime(iso: string): string {

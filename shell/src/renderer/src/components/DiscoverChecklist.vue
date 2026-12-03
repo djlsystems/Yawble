@@ -3,7 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
-import type { ChoiceState, DiscoverChecklistData, DiscoverJobData, DiscoverNode, YawbleApi, RowState, TeamSummary } from '../../../shared/api';
+import type {
+  ChoiceState, DiscoverChecklistData, DiscoverJobData, DiscoverNode, RowState, TeamSummary,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { cloudAllowed, cloudLine } from '../cloudAllows';
 

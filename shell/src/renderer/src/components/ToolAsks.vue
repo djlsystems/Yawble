@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
-import type { ToolAsk, ToolInstallResult, YawbleApi } from '../../../shared/api';
+import type { ToolAsk, ToolInstallResult } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import ToolAskCard from './ToolAskCard.vue';
 import { usePhone } from '../phone';
 
