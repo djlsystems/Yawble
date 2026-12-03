@@ -49,6 +49,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/**
+ * The smoke checks' scratch folder. macOS keeps a Unix socket's path under 104 bytes, and a host task's os.tmpdir() there
+ * is /var/folders/<..>/T/ (49 characters): the started app's core socket under TMPDIR would pass the limit, and the app
+ * then shows no window. So on macOS the folder is short and in /tmp; elsewhere it is in the system's temp folder.
+ */
+export function checksScratch(hostPlatform, tmpdir, pid) {
+  return hostPlatform === 'darwin' ? path.posix.join('/tmp', `yawble-rc-${pid}`) : path.join(tmpdir, `yawble-release-checks-${pid}`);
+}
+
 export const Repo = 'djlsystems/Yawble';
 export const TagPattern = /^v\d{4}\.\d{2}\.\d{2}\.\d+$/;
 
@@ -614,7 +623,7 @@ async function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exist
     }
     // The started apps get a scratch companion home (YAWBLE_HOME: their core never replaces the person's control.json)
     // and a scratch TMPDIR (xvfb-run's own folder and the smoke check's go there), all deleted after the checks.
-    const scratch = path.join(os.tmpdir(), `yawble-release-checks-${process.pid}`);
+    const scratch = checksScratch(process.platform, os.tmpdir(), process.pid);
     rmSync(scratch, { recursive: true, force: true });
     for (const d of ['companion', 'tmp', 'data']) mkdirSync(path.join(scratch, d), { recursive: true });
     const checkEnv = { ...childEnv, YAWBLE_HOME: path.join(scratch, 'companion'), TMPDIR: path.join(scratch, 'tmp') };
