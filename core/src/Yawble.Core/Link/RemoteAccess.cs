@@ -203,6 +203,8 @@ public static class RemoteAccess
             "integrations.websiteSignInDone",
             // A preview evaluates the definition against the checkout: part of editing a task, which a reader cannot save.
             "tasks.preview", "tasks.approve", "tasks.cancel", "tasks.decline", "tasks.delete", "tasks.revoke", "tasks.runNow", "tasks.save",
+            // An entry's Always allow switch, what it covers included: a full viewer only (a Visitor is not shown the switch).
+            "tasks.alwaysAllow",
             "network.answer",
             "tools.notNow", "tools.checkAgain", "tools.install",
             "folder.answer",
