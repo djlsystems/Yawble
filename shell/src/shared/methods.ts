@@ -46,6 +46,7 @@ import type { BranchRealignParams, CommitsResolveParams, GitDeleteBranchesParams
 import type {
   LogsCutoffParams, LogsPruneAnswer, LogsQueryParams, LogsRetentionAnswer, LogsValuesParams,
   MonitorCodeEvent, MonitorCodeEventsParams, MonitorFeedPage, MonitorSnapshotTeam, MonitorStepsPage,
+  NetworkAnswerParams, NetworkAsksParams, NetworkCertCheckHosts,
   ScriptAppSettings, ScriptBreakpoint, ScriptCodeChat, ScriptCodeMessage, ScriptDebugEvaluation, ScriptDebugMove,
   ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExport, ScriptFileContent,
   ScriptIntegration, ScriptOk, ScriptProposal, ScriptProposalAnswer, ScriptReadResult, ScriptRun, ScriptRunDetail,
@@ -306,9 +307,9 @@ export const CORE_METHODS = {
   'monitor.steps': m<{ after?: number; sinceMinutes?: number; limit?: number }, MonitorStepsPage>(),
   'monitor.readWeb': m<{ sinceMinutes?: number; limit?: number }, { groups: import('./coreTypes').ReadWebGroup[] }>(),
 
-  'network.answer': m<Loose, NetworkAnswer>(),
-  'network.asks': m<Loose, NetworkAsk[]>(),
-  'network.certCheckHosts': m<None, { port: number; methods: string[]; hosts: { pattern: string; authority: string; pathPrefix: string | null }[] }>(),
+  'network.answer': m<NetworkAnswerParams, NetworkAnswer>(),
+  'network.asks': m<NetworkAsksParams, NetworkAsk[]>(),
+  'network.certCheckHosts': m<None, NetworkCertCheckHosts>(),
 
   'ops.backupNow': m<Loose, BackupItem>(),
   'ops.backups': m<Loose, BackupItem[]>(),
