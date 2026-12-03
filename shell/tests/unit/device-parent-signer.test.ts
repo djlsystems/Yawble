@@ -278,10 +278,13 @@ describe('in the site frame', () => {
     const hold: { late?: () => void; frame?: FakeFrame; parent?: FakeOther } = {};
     const { parent, frame, device, api } = frameView('enrolled', {
       signAnswer: async (ask, n) => {
-        const sig = await signCall(siteKey, 'site-inst', ask.method as string, ask.params);
-        const a = { type: 'yawble.sign', id: ask.id, sig };
-        if (n === 1) { hold.late = () => hold.frame!.deliver(hold.parent, SITE, a); return undefined; }
-        return a;
+        if (n === 1) {
+          // Set at once (not after WebCrypto): the answer comes only after the 5 s have passed.
+          const lateSig: CallSig = { v: 1, kid: siteKey.kid, nonce: 'late', ts: 1, p: '{"a":1}', s: 'late' };
+          hold.late = () => hold.frame!.deliver(hold.parent, SITE, { type: 'yawble.sign', id: ask.id, sig: lateSig });
+          return undefined;
+        }
+        return { type: 'yawble.sign', id: ask.id, sig: await signCall(siteKey, 'site-inst', ask.method as string, ask.params) };
       },
     });
     hold.frame = frame;
