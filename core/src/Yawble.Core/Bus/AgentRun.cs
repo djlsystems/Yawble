@@ -167,6 +167,9 @@ public sealed class RunContext
 
     /// <summary>The member's questions to the person in this deliverable that are not answered yet (seq, question).</summary>
     public IReadOnlyList<(long Seq, string Question)> OpenQuestions { get; internal set; } = [];
+
+    /// <summary>The team's bottleneck line (Teams.Bottleneck) when this Manager's run was admitted; null for a member or when there is none.</summary>
+    public string? Bottleneck { get; internal set; }
 }
 
 /// <summary>A run's idle watchdog as the bus sees it: held while the run waits for the heavy-work lease.</summary>
