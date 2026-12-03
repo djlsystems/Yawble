@@ -176,6 +176,41 @@ native library.
   who exists only in sssd or LDAP has no passwd entry inside (`id -un` prints the number). The launcher writes no
   passwd file: the request can only grant a host path at its own place or mask it, and `passwd: sss` would reopen a
   host route through sssd's socket. `HOME` is set, git takes its identity from config, and nothing inside logs in.
+- **Dangling links in the deny list (Linux and macOS).** Sandbox release 1.1.0 refuses to start when a denied path is a
+  dangling link or a link loop (1.0.1 masked it), so a broken `~/.ssh` or `~/.claude` dotfile link would stop every run.
+  Before the request is built, every denied path (implicit and policy) is walked on the host with an lstat-like look,
+  following a link in any component as realpath(3) does (`DeniedLinks`, called from `SandboxRequestCompiler`; the
+  launcher and the policy dry run give it the real disk, tests a fake). A real folder or file, also one reached through
+  valid links, is kept as given, and so is a plain missing path (1.1.0 allows missing trailing names). A path that
+  runs through a dangling link is denied as its would-be target, the real folder the links lead to plus the missing
+  names (a trailing slash given is kept), so that place stays denied if it appears during the run; a dangling link
+  never turns into an open door. Names are taken one at a time as realpath(3) takes them, never collapsed by text:
+  `.` stays, `..` goes to the parent of the real folder reached (at `/` it stays `/`). A `..` after a missing name
+  (`~/.ssh -> gone/..`) has no would-be form, as the OS stops at the missing name: that path is left out, like a loop
+  (more than 40 links) or a link that cannot be read. A denied path (policy or implicit, `~/.ssh`, `~/.claude`, the
+  app's credential folder, macOS `~/Library/Keychains`) whose place is `/`, the home, the app root or a grant (a
+  read/write or read-only one) refuses the run: a dangling link's would-be target, a valid link's real target (a link
+  in any component, through a second link or a linked parent, the target written with `//`, `/./` or a trailing slash,
+  macOS in any case), or a path not in normal form that resolves there. Denying that place would shut the run out of
+  it and leaving the path out would leave it open, so it is never dropped and never denied as that place; the reason
+  names the denied path and where it points (`DeniedPathRefusedException` from the walk; the policy dry run shows it).
+  The production canonicaliser resolves a valid link before the walk sees it, so `PolicyMerger`, which still has each
+  denial as given, refuses the same case as a policy violation ("the denied '~/.ssh' is a link to '/home/alice' (the
+  home)"). A denial given as the place itself, with no link on the way, keeps the old rule (deny wins; a denied grant is
+  dropped with a note). A link onto a path inside a grant is still denied at its target. On Linux and macOS a `..` in
+  a policy path (a denial, a grant, a team folder or a FolderAsk) is resolved where the OS resolves it: `PolicyPaths.
+  Resolve` tidies only `~`, separators, `.`, empty segments and a trailing slash (`PolicyPaths.Expand`) and hands the
+  `..` to the canonicaliser, which follows a link before the `..` after it (realpath(3)); only what it leaves (a `..`
+  after a missing name, or no canonicaliser as in the golden tests) is collapsed by text. So with `~/l -> ~/src/x`,
+  `~/l/../proj` is `~/src/proj`, never `~/proj`: a grant written so is granted at `~/src/proj`, and a denial written so
+  onto a grant, the home, the app root or `/` refuses the run (the merger compares the given form with each `..` kept;
+  a denial whose real place is its text collapsed, such as `x/..` with `x` a real folder, met no link and keeps the old
+  rule). Windows collapses `..` first, as before. The invariants refuse a
+  request whose `deniedPaths` holds `/`, the home, the app root or a grant, and every path the request carries is
+  absolute and normal (no `.`, `..` or `//`). Each path
+  rewritten or left out is named in the launcher's log with the reason, and the invariants accept an implicit denial
+  only in its listed form. A link mended later is denied as given from the next launch on. Windows is unchanged.
+  `LinuxResolverMasks.Present` still leaves out a missing or dangling resolver path on its own.
 - **macOS run temp folder.** Each macOS run gets its own folder, `<DARWIN_USER_TEMP_DIR>yr-<8 hex>` (the hex is from
   the SHA-256 of the run id). It is granted read-write to that run only, which also lets a Unix socket bind in it.
   `TMPDIR` points at it and `TMPPREFIX` is `<folder>/zsh`; `CLAUDE_CODE_TMPDIR` stays the member's `tmp/`. The point is
@@ -292,6 +327,26 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
   `model.yawble.internal` forward to the vendor's API: each forward checks the token and a path allowlist, swaps in the
   real credential, passes headers through and streams the response. `CONNECT host:443` is allowed only for the run's
   allowed hosts and never for vendor API or sign-in hosts or private addresses. Denials go to the gateway log.
+- **Read the web.** For a team with it on (`teams.read_web`, 0081, off by default; set with `teams.readWeb`), a
+  `CONNECT` to an https host off the run's allowlist is read by the gateway (`RunGateway.ReadWeb.cs`) instead of
+  refused. The name is resolved once and every address checked (`ReadWebAddressProblem`: loopback, private,
+  link-local, CGNAT, ULA, multicast, reserved and their mapped or translated forms are refused); only those addresses
+  are dialed. The gateway answers TLS with a site certificate signed by the per-computer Read the web CA (`ReadWebCa`,
+  key and certificate in the credential store, never in a run) and forwards only `GET` and `HEAD` with no body, no
+  method-override header, a URL of at most 2048 bytes and the tunnel's own Host, over TLS validated against the
+  system's roots, with no redirect followed, 20 MB per response and 200 MB per run. Anything else is a 403 with one
+  network ask per host and run. Each request is a `read-web` or `read-web-denied` row in `gateway_events` with the
+  masked URL, status and bytes (`gateway_events.bytes`). A GET carries data out in its address, so turning it on for a
+  team whose runs hold a repository of the person's, environment variables or a Connection needs an explicit
+  confirmation (`confirm: true`, else `confirm_needed`; `BusStore.TeamReadWebRisks`). A passthrough host
+  (`teams.read_web_passthrough`, added only by the person, read as a network ask's host) is a plain tunnel. Only that
+  team's runs trust the CA, through PEM files in the member's home and `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
+  `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS` and git's `http.sslCAInfo` (`SandboxRequestCompiler.ReadWebEnvironment`).
+  No certificate store is written: the only Windows store a run could use, `CurrentUser\Root`, would make every
+  program of the user and every other team's runs trust it. So .NET and PowerShell on Windows, and .NET on macOS,
+  are not given the CA and cannot read these sites. Setting it and changing a passthrough host are audited full-access
+  changes (a Cloud Link Visitor only reads them). The Monitor reads the requests grouped per run and host
+  (`monitor.readWeb`), one activity line each.
 - **Allow matching.** An allowHosts entry is an exact host name or a domain allow, `*.<domain>`. An exact entry matches
   that name only (case-insensitive, compared as sent, so a trailing dot is another name). `*.digicert.com` matches every
   subdomain at any depth (`crl3.digicert.com`, `a.b.digicert.com`) and never the apex `digicert.com`, which is listed
