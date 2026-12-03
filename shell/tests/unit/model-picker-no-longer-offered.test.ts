@@ -146,3 +146,67 @@ describe('Member settings: a member model the agent no longer offers', () => {
     expect(q('member-model-stale')).toBeNull();
   });
 });
+
+describe('Refresh list judges the stored name again', () => {
+  async function refresh() { q<HTMLButtonElement>('model-dialog-refresh')!.click(); await flushPromises(); }
+
+  it('marks a previously offered name stale after refresh', async () => {
+    const { api } = fakeApi({ 'agents.models': (p) => p.refresh ? { ...listed, models: ['grok-4.6'], items: [] } : listed });
+    await mounted(AgentModelDialog, { api, agent: grok('grok-4.7'), title: 'Grok' });
+    await refresh();
+    expect(q('model-dialog-pick-stale')?.textContent).toBe('grok-4.7 (no longer offered)');
+  });
+
+  it('marks a Custom… name stale when refresh first gets a CLI list', async () => {
+    const { api } = fakeApi({ 'agents.models': (p) => p.refresh ? listed : unlisted });
+    await mounted(AgentModelDialog, { api, agent: grok('my-custom-model'), title: 'Grok' });
+    expect(q('model-dialog-pick-text')).not.toBeNull();
+    await refresh();
+    expect(q('model-dialog-pick-stale')?.textContent).toBe('my-custom-model (no longer offered)');
+    expect(picked('model-dialog-pick')).toBe('__stale__');
+    expect(q('model-dialog-pick-text')).toBeNull();
+  });
+
+  it('a name the person typed in Custom… goes stale too when refresh brings a CLI list without it', async () => {
+    const { api } = fakeApi({ 'agents.models': (p) => p.refresh ? listed : unlisted });
+    await mounted(AgentModelDialog, { api, agent: grok(''), title: 'Grok' });
+    await choose('model-dialog-pick', '__custom__');
+    const input = q<HTMLInputElement>('model-dialog-pick-text')!;
+    input.value = 'typed-model'; input.dispatchEvent(new Event('input')); await flushPromises();
+    await refresh();
+    expect(q('model-dialog-pick-stale')?.textContent).toBe('typed-model (no longer offered)');
+  });
+
+  it('without a CLI list after refresh a Custom… name stays as typed', async () => {
+    const { api } = fakeApi({ 'agents.models': () => unlisted });
+    await mounted(AgentModelDialog, { api, agent: grok('my-custom-model'), title: 'Grok' });
+    await refresh();
+    expect(q('model-dialog-pick')!.value).toBe('__custom__');
+    expect(q<HTMLInputElement>('model-dialog-pick-text')!.value).toBe('my-custom-model');
+    expect(q('model-dialog-pick-stale')).toBeNull();
+  });
+
+  it('a Custom… name the new list offers is selected from the list', async () => {
+    const newer = { ...listed, models: ['grok-4.8', 'grok-4.7'], items: [{ model: 'grok-4.8', from: 'cli', fromLabel: 'the CLI' }, { model: 'grok-4.7', from: 'cli', fromLabel: 'the CLI' }] };
+    const { api } = fakeApi({ 'agents.models': (p) => p.refresh ? newer : unlisted });
+    await mounted(AgentModelDialog, { api, agent: grok('grok-4.8'), title: 'Grok' });
+    expect(q('model-dialog-pick')!.value).toBe('__custom__');
+    await refresh();
+    expect(q('model-dialog-pick')!.value).toBe('grok-4.8');
+    expect(q('model-dialog-pick-text')).toBeNull();
+    expect(q('model-dialog-pick-stale')).toBeNull();
+  });
+
+  it('typing in Custom… with a CLI list keeps the picker in Custom… whatever the name', async () => {
+    const { api, of } = fakeApi({ 'agents.models': () => listed, 'agentProfiles.setDefaultModel': () => ({}) });
+    await mounted(AgentModelDialog, { api, agent: grok(''), title: 'Grok' });
+    await choose('model-dialog-pick', '__custom__');
+    const input = q<HTMLInputElement>('model-dialog-pick-text')!;
+    for (const v of ['grok-4', 'grok-4.7', 'grok-4.7x']) { input.value = v; input.dispatchEvent(new Event('input')); await flushPromises(); }
+    expect(q('model-dialog-pick')!.value).toBe('__custom__');
+    expect(q('model-dialog-pick-stale')).toBeNull();
+    q<HTMLButtonElement>('model-dialog-save')!.click();
+    await flushPromises();
+    expect(of('agentProfiles.setDefaultModel')[0].params).toEqual({ baseCli: 'grok', model: 'grok-4.7x' });
+  });
+});

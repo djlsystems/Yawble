@@ -20,17 +20,24 @@ const text = ref('');
 const stale = ref('');
 const names = computed(() => props.models.map((o) => o.model));
 
-function sync() {
+function sync(listChanged: boolean) {
   const m = props.modelValue;
   // While the person is in Custom…, their own typing never switches the picker (typing "sonnet-4-5" passes "sonnet").
-  if (pick.value === CUSTOM && m === text.value.trim()) return;
+  // A new list (Refresh list) judges the same name again, so a Custom… name it does not offer goes stale.
+  if (!listChanged && pick.value === CUSTOM && m === text.value.trim()) return;
   if (m && props.offered && !props.offered(m)) { stale.value = m; pick.value = STALE; return; }
   if (!m) { if (pick.value !== CUSTOM) pick.value = ''; return; }
   if (names.value.includes(m)) { pick.value = m; return; }
   pick.value = CUSTOM;
   text.value = m;
 }
-watch(() => [props.modelValue, names.value], sync, { immediate: true, deep: true });
+// The value, the listed names and whether the list offers the value. The list changed when the value did not but
+// the names or the verdict did; when the value changed (typing) the verdict changes with it and is not a new list.
+watch(
+  () => [props.modelValue, names.value.join('\n'), props.offered ? props.offered(props.modelValue) : true] as const,
+  (now, before) => sync(!!before && now[0] === before[0] && (now[1] !== before[1] || now[2] !== before[2])),
+  { immediate: true },
+);
 // Custom… with no name yet is not a choice: the dialog's Save waits for one.
 watch([pick, text], () => emit('incomplete', pick.value === CUSTOM && !text.value.trim()), { immediate: true });
 
