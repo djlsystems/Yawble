@@ -265,7 +265,7 @@ export interface HireRow {
 export interface TeamHireRow extends HireRow { job: string }
 
 /** teams.setDefaults: what was saved, and the member-name lines that were not (with why). */
-export interface TeamDefaultsSaved { saved: unknown; rejected: { line: string; reason: string }[] }
+export interface TeamDefaultsSaved { saved: TeamDefaults; rejected: { line: string; reason: string }[] }
 
 /** updates.status: the app's own updates (core Updates/UpdateService.cs). */
 export interface UpdateStatus {
@@ -1252,6 +1252,8 @@ export interface AgentCard {
   kind?: 'agent' | 'script';
   /** The deliverables the member's current run works on (their numbers), oldest first; [] when not running; absent from an older core. */
   runDeliverables?: number[];
+  /** The member holds or waits for an interactive terminal session (not a headless run); absent from an older core. */
+  interactive?: boolean;
 }
 
 /**
@@ -1874,6 +1876,119 @@ export type TriggerSaveParams = {
 
 /** triggers.preview reads only the schedule (kind, intervalSec, cron, timezone, fireAt); the rest of a save's params may ride along. */
 export type TriggerPreviewParams = Partial<TriggerSaveParams> & Pick<TriggerSaveParams, 'kind'>;
+
+// ---- teams ----
+
+/** A team's standing approval ("Always approve for this team"). createdBy: who added it; null on an older row. */
+export interface TeamApproval { id: number; teamId: number; text: string; createdAt: string; createdBy: string | null }
+
+/** One repository of the New team dialog's list: an address the app clones with the person's git, or a folder on this computer. */
+export type TeamNewRepo = { url: string } | { path: string };
+
+/** teams.checkRepos: one result per repository, in order; reason only when refused. */
+export interface TeamRepoCheck { ok: boolean; reason?: string }
+
+/**
+ * A member row of teams.create. name: a job word alone gets a first name from the member-name list; absent with a role:
+ * the role names it. cli absent: the role's agent, else the default. model absent or '': the agent's default.
+ */
+export type TeamCreateMember = { name?: string; cli?: string; model?: string; role?: string };
+
+/**
+ * teams.create. repos: the first is the main repository, the rest are added (writable); repoUrl / repoPath are the older
+ * one-item form, read only when repos is absent. Neither a repository nor noRepo is refused (no_repo), both is bad_params.
+ * What is not given comes from Settings > Teams (teams.defaults).
+ */
+export type TeamCreateParams = {
+  name: string;
+  managerName?: string; managerCli?: string; managerModel?: string;
+  members?: TeamCreateMember[];
+  hireList?: HireRow[];
+  repos?: TeamNewRepo[];
+  repoUrl?: string; repoPath?: string;
+  noRepo?: boolean;
+};
+
+/** teams.create: main = the first repository as given (an address redacted), null with noRepo; added = the names the other repositories got. */
+export interface TeamCreateResult { teamId: number; main: string | null; added: string[] }
+
+/** teams.githubRepos: the person's GitHub repositories from their own gh ([] when gh is missing or signed out), and the addresses the teams already use (redacted). */
+export interface TeamGitHubRepos { github: { nameWithOwner: string; url: string }[]; recent: string[] }
+
+/** teams.setDefaults. A field left out is not changed. A member's cli defaults to 'claude' and onNewTeams to false. */
+export type TeamSetDefaultsParams = {
+  manager?: { name?: string; cli?: string };
+  members?: { name?: string; cli?: string; onNewTeams?: boolean }[];
+  memberNamesText?: string;
+  country?: string;
+  hireList?: HireRow[];
+};
+
+/** teams.hireList / teams.setHireList name the team by teamId, or by team (its id, or its name, case-insensitive). With both, teamId wins. */
+export type TeamHireListTeam = { teamId: number; team?: number | string } | { team: number | string };
+
+/** teams.delete: the deleted team's name, and what could not be removed from this computer. */
+export interface TeamDeleteResult { deleted: string; left: string[] }
+
+/** teams.reset: the members to reset (by name) and what to clear for each; every flag absent = false. */
+export type TeamResetParams = {
+  teamId: number; members?: string[];
+  dropWaiting?: boolean; clearHome?: boolean; removeClone?: boolean; clearDocuments?: boolean;
+};
+
+/** teams.reset: what was done, and what was left (could not be removed), one line each. */
+export interface TeamResetResult { done: string[]; left: string[] }
+
+/** One row of the env editor (teams.setEnv entries), in order. A blank name is skipped. */
+export interface TeamEnvEntry { name: string; value: string }
+
+/**
+ * teams.push: whether the team's branches are pushed to origin after runs. origin is the team's main repository FOLDER
+ * (despite the name), null before it is made.
+ */
+export interface TeamPushState { on: boolean; origin: string | null }
+
+/** The provider fields every teams.repos entry has. provider: the person's override (null: detection is used). */
+export interface TeamRepoHost {
+  provider: GitProvider | null;
+  providerDetected: GitProvider;
+  linkPattern: string | null;
+  prSupported: boolean;
+  /** Why pull requests are not possible, shown as is; null when they are. */
+  prUnavailable: string | null;
+  pullRequests: RepoPullRequests;
+}
+
+/**
+ * teams.repos' main repository. origin: its origin, redacted (null: none); name: suggested from origin (null without one);
+ * hidden: the unused app-made repository while the team works in an added one.
+ */
+export interface TeamRepoMain extends TeamRepoHost {
+  path: string; baseBranch: string; managed: boolean; origin: string | null; name: string | null; hidden: boolean;
+}
+
+/** teams.repos' added repository. source: the address or folder it was added from (null: unknown). */
+export interface TeamRepoExtra extends TeamRepoHost {
+  name: string; path: string; writable: boolean; baseBranch: string; source: string | null;
+}
+
+/** teams.repos: the main repository (null before it is made) and the added ones. */
+export interface TeamRepoList { main: TeamRepoMain | null; extras: TeamRepoExtra[] }
+
+/** teams.addRepo: only these four fields (no provider fields: read teams.repos again). */
+export interface TeamRepoAdded { name: string; path: string; writable: boolean; baseBranch: string }
+
+/** teams.setRepo / teams.setRepoPullRequests: the changed repository's entry as in teams.repos, or {} when the main repository is not made yet. */
+export type TeamRepoChanged = TeamRepoMain | TeamRepoExtra | Record<string, never>;
+
+/**
+ * teams.releaseSetupPreview: the plan release_computer_setup would show for the team on this computer (nothing changes).
+ * nothingToChange: every step is already in place. Refused on an OS that is not a release computer's.
+ */
+export interface TeamReleaseSetupPreview {
+  platform: 'mac' | 'linux'; team: string; plan: string; nothingToChange: boolean;
+  steps: { title: string; inPlace: boolean }[];
+}
 
 // ---- scripts ----
 
