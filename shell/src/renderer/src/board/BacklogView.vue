@@ -192,10 +192,14 @@ async function move(id: number, target: BacklogItem) {
 const adding = computed({ get: () => backlogDraft.adding, set: (v: boolean) => { backlogDraft.adding = v; } });
 const draft = computed({ get: () => backlogDraft.draft, set: (v: { title: string; body: string }) => { backlogDraft.draft = v; } });
 const picker = ref<HTMLInputElement | null>(null);
-// The dialog's own error: a failed add keeps the dialog open with it.
+// The dialog's own error: a failed add keeps the dialog open with it. Each opening starts without one.
 const addError = ref<string | null>(null);
 const newTitle = ref<HTMLInputElement | null>(null);
-watch(adding, (on) => { if (on) void nextTick(() => newTitle.value?.focus()); }, { immediate: true });
+watch(adding, (on) => {
+  if (!on) return;
+  addError.value = null;
+  void nextTick(() => newTitle.value?.focus());
+}, { immediate: true });
 async function add() {
   if (busy.value || !draft.value.title.trim()) return;
   busy.value = true;
@@ -215,7 +219,9 @@ async function add() {
   // The new item's files go now that it has an id, one by one; one the core refuses is named beside its list.
   if (files.length) await sendFiles(item.id, files);
 }
-function cancelAdd() { adding.value = false; draft.value = { title: '', body: '' }; newFiles.value = []; newProblem.value = null; addError.value = null; }
+// While an add is running the dialog stays open (Cancel, Escape, the close button and the backdrop do nothing), so
+// its error shows in it and a late success still sends the attachments typed with it.
+function cancelAdd() { if (doing.value === 'backlog.add') return; adding.value = false; draft.value = { title: '', body: '' }; newFiles.value = []; newProblem.value = null; addError.value = null; }
 async function upload(files: FileList | null) {
   const f = files?.[0];
   if (picker.value) picker.value.value = '';
