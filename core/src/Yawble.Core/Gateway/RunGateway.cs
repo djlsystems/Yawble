@@ -191,14 +191,26 @@ public sealed partial class RunGateway : IAsyncDisposable
     private async Task<bool> HandleAsync(Stream s, WireRequest head, CancellationToken ct)
     {
         string vhost, pathAndQuery;
-        if (head.Target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(head.Target, UriKind.Absolute, out var uri))
+        var absolute = head.Target.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+        var originForm = !absolute && head.Target.StartsWith('/');
+        // The host text as sent is checked before anything parses it (Uri may unescape or map it to another name), and
+        // before the certificate checks, the floor, the allowlist or any connection see it.
+        var rawHost = absolute || originForm ? PlainHttpHost(head.Target, head.Header("Host")) : null;
+        if ((absolute || originForm) && rawHost is null)
+        {
+            const string why = "the host is missing, carries user info or a bad port, or is not plain ASCII letters, digits, '-' and '.' or a bracketed IPv6 literal";
+            Write(GatewayEventKinds.BadRequest, true, null, head.Method, Redact(head.Target), 400, why);
+            await DrainAndRespondAsync(s, head, 400, why, ct);
+            return false;
+        }
+        if (absolute && Uri.TryCreate(head.Target, UriKind.Absolute, out var uri))
         {
             vhost = uri.Host;
             pathAndQuery = uri.PathAndQuery;
         }
-        else if (head.Target.StartsWith('/'))
+        else if (originForm && rawHost is not null)
         {
-            vhost = (head.Header("Host") ?? "").Split(':')[0];
+            vhost = rawHost;
             pathAndQuery = head.Target;
         }
         else
@@ -836,15 +848,57 @@ public sealed partial class RunGateway : IAsyncDisposable
             host = target[..colon];
             portText = target[(colon + 1)..];
         }
-        if (!IsConnectHostText(host, bracketed)) return (null, null);
+        if (!IsPlainHostText(host, bracketed)) return (null, null);
         return int.TryParse(portText, out var port) && port is > 0 and < 65536 && host.Length > 0 ? (host, port) : (null, null);
     }
 
-    // A CONNECT host is plain ASCII letters, digits, '-' and '.', or inside brackets an IPv6 literal (hex digits, ':'
-    // and '.' only). Anything else (a NUL, a control character, a space, '%', a non-ASCII character) is refused before
-    // the floor and the allowlist see it: the system resolver stops reading at a NUL, so the name it looks up could
-    // differ from the name the floor checked.
-    private static bool IsConnectHostText(string host, bool bracketed)
+    /// <summary>
+    /// The host a plain-http request names, as sent: for absolute-form the authority of the target (after "http://", up
+    /// to the first '/', '?' or '#'), for origin-form the Host header. Split as <see cref="SplitAuthority"/> splits a
+    /// CONNECT target, except that the port may be left out (80). Null when the host is missing, carries user info,
+    /// has a malformed port, or fails <see cref="IsPlainHostText"/>. A bracketed IPv6 literal comes back in brackets.
+    /// </summary>
+    internal static string? PlainHttpHost(string target, string? hostHeader)
+    {
+        string authority;
+        if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = target[7..];
+            var end = rest.IndexOfAny(['/', '?', '#']);
+            authority = end < 0 ? rest : rest[..end];
+        }
+        else
+        {
+            authority = hostHeader ?? "";
+        }
+        if (authority.Length == 0 || authority.Contains('@')) return null;
+        string host, portText;
+        var bracketed = authority.StartsWith('[');
+        if (bracketed)
+        {
+            var close = authority.IndexOf(']');
+            if (close < 0) return null;
+            host = authority[1..close];
+            if (close + 1 == authority.Length) portText = "80";
+            else if (authority[close + 1] == ':') portText = authority[(close + 2)..];
+            else return null;
+        }
+        else
+        {
+            var colon = authority.LastIndexOf(':');
+            host = colon < 0 ? authority : authority[..colon];
+            portText = colon < 0 ? "80" : authority[(colon + 1)..];
+        }
+        if (!IsPlainHostText(host, bracketed)) return null;
+        if (!int.TryParse(portText, out var port) || port is <= 0 or >= 65536) return null;
+        return bracketed ? "[" + host + "]" : host;
+    }
+
+    // A host the gateway takes is plain ASCII letters, digits, '-' and '.', or inside brackets an IPv6 literal (hex
+    // digits, ':' and '.' only). Anything else (a NUL, a control character, a space, '%', a non-ASCII character) is
+    // refused before the floor and the allowlist see it: the system resolver stops reading at a NUL, so the name it
+    // looks up could differ from the name the floor checked.
+    private static bool IsPlainHostText(string host, bool bracketed)
     {
         if (host.Length == 0) return false;
         if (bracketed)
