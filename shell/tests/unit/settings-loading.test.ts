@@ -142,12 +142,12 @@ describe('settings tabs: a loading state until the first answer', () => {
     expect(w.find('[data-test=skills-error]').exists()).toBe(true);
   });
 
-  it('Health: shown until ops.doctor answers', async () => {
+  it('Health: shown until ops.doctorLast answers with the kept checks', async () => {
     const f = pendingApi();
     const w = keep(mount(HealthPanel, { props: { api: f.api } }));
     await flushPromises();
     expect(notes(w)).toEqual(['Loading health checks…']);
-    await f.answer('ops.doctor', { checks: [{ id: 'db', title: 'Database', status: 'ok', detail: 'fine', fix: null, fixes: [] }] });
+    await f.answer('ops.doctorLast', { checks: [{ id: 'db', title: 'Database', status: 'ok', detail: 'fine', fix: null, fixes: [] }], checkedAt: new Date().toISOString() });
     expect(notes(w)).toEqual([]);
     expect(w.findAll('[data-test=health-check]')).toHaveLength(1);
   });

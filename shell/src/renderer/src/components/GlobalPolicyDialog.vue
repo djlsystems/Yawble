@@ -50,6 +50,8 @@ const snapshot = () => JSON.stringify({
 });
 const dirty = computed(() => doc.value !== null && (snapshot() !== pristine.value || LIST_KEYS.some((k) => hasEntries(pending[k]))));
 watch(dirty, (d) => { if (d) saved.value = false; });
+/** The save bar shows only with something to save, while a save runs, or with a save's error. */
+const showBar = computed(() => dirty.value || saving.value || !!error.value);
 
 /** The allowed hosts the core refuses (FloorRules.HostProblem), in its words: shown under the list before Save. */
 const hostProblems = useHostProblems(api, () => f.allowHosts);
@@ -254,16 +256,18 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         <GuardrailPanel :api="api" :poll-ms="pollMs" run-label="Run check" />
       </section>
 
-      <footer class="savebar" data-test="global-savebar">
+      <!-- The save bar ends the page in its own place (never over a field), and only while there is something to save,
+           a save runs, or a save was refused. -->
+      <footer v-show="showBar" class="savebar" data-test="global-savebar">
         <span class="hint grow">Saving is refused if any rule breaks a floor (vendor hosts, IP literals, app folders) or the sandbox rejects the compiled request.</span>
         <span class="status">
           <span v-if="error" class="error" data-test="global-error">{{ error }}</span>
           <span v-else-if="dirty" class="hint" data-test="global-dirty">Unsaved changes</span>
-          <span v-else-if="saved" class="ok" data-test="global-saved"
-            title="The run limit applies to the next admission at once; other changes apply from each agent's next run.">Saved</span>
         </span>
         <button class="primary" data-test="save-global" :disabled="!dirty || saving" :aria-busy="saving" @click="save"><BusyLabel :busy="saving" text="Saving…">Save global policy</BusyLabel></button>
       </footer>
+      <p v-if="saved && !showBar" class="ok saved" data-test="global-saved"
+        title="The run limit applies to the next admission at once; other changes apply from each agent's next run.">Saved</p>
     </div>
   </Modal>
 </template>
@@ -284,10 +288,11 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
 .pctl.col { flex-direction: column; align-items: stretch; }
 .num { width: 90px; }
 .presets { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.savebar { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 -4px 12px color-mix(in srgb, var(--ink) 8%, transparent); }
+/* In the page's flow after the last card: it never floats over a field. */
+.savebar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .savebar .status:empty { display: none; }
 .savebar .error { font-size: 12.5px; }
-.savebar .ok { font-weight: 600; font-size: 12.5px; }
+.saved { margin: 0; padding: 0 16px; font-weight: 600; font-size: 12.5px; color: var(--ok); }
 /* Narrow: the control drops below its label. */
 @container (max-width: 560px) {
   .prow { grid-template-columns: 1fr; }

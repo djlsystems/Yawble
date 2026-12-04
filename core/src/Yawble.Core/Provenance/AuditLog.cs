@@ -67,6 +67,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     /// </summary>
     private static readonly HashSet<string> ReadMethods = new(StringComparer.Ordinal)
     {
+        // Settings > Health's last run as kept (running the checks, ops.doctor, is a read too).
+        "ops.doctorLast",
         // The Monitor's wall and its code map, each polled about once a second.
         "monitor.snapshot", "monitor.codeEvents",
         // The Monitor's Read the web lines (polled) and the sites a team read (adding and removing a passthrough host are audited).

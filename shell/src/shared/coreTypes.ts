@@ -204,6 +204,10 @@ export interface GitStatus {
 export interface GitInstallResult { done: boolean; message: string; status: GitStatus }
 
 export interface DoctorCheck { id: string; title: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix: DoctorFix | null; fixes: DoctorFix[] }
+/** ops.doctor: the checks just run and when they finished (ISO time; absent from an older core). */
+export interface DoctorRun { checks: DoctorCheck[]; checkedAt?: string | null }
+/** ops.doctorLast: the latest run the core kept, without running anything; both null before the first run. */
+export interface DoctorLast { checks: DoctorCheck[] | null; checkedAt: string | null }
 /** One backup (ops.backups). */
 export interface BackupItem { name: string; size: number; reason: string; time: string }
 
