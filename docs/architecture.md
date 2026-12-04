@@ -294,7 +294,7 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
 - **Where a sign-in is.** The launcher picks one credential mode per run (`SandboxLauncher.ModeFor`):
   - **Held by the gateway, nothing inside:** Claude Code, Grok, GitHub Copilot, and Codex (headless runs and terminal
     sessions alike). The sandbox gets the run token in the CLI's credential variable or a placeholder file (Codex: an
-    `auth.json` whose tokens are the run token; Grok: a command that prints it). The gateway reads the person's
+    `auth.json` whose tokens are the run token, or in a terminal session whose API key is; Grok: a command that prints it). The gateway reads the person's
     sign-in on the host at each model request and puts it on the request. No sign-in file is granted.
   - **Grok (unified)** (`grok-unified`, mode `GrokUnifiedGatewaySignIn`) runs xAI's grok 2.x the same way as the Grok agent
     (1.0.x): `GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth`, the three `*_BASE_URL` variables and, in the member's own
@@ -314,11 +314,16 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     (403) before it goes upstream.
   - **Codex's terminal UI** reads the same `config.toml` as `codex exec`: `chatgpt_base_url` and a model provider with
     `requires_openai_auth = true` and `supports_websockets = false`, both on the gateway's plain-HTTP
-    `codex.yawble.internal`. Codex's configuration reference documents both keys with no scheme requirement, and its
-    source has no HTTPS check on them (its own TUI tests point `chatgpt_base_url` at a plain-HTTP mock server). Calls
-    the TUI makes beyond the gateway's path allowlist (usage, workspace messages) are refused and logged; the TUI shows
-    them as unavailable. A copy left in a member's `home/.codex/auth.json` by an earlier session is overwritten by the
-    placeholder at the next launch.
+    `codex.yawble.internal`. Its `auth.json` is not the ChatGPT-shaped placeholder of a headless run but the run token
+    as an API key (`{"auth_mode":"apikey","OPENAI_API_KEY":"<run token>"}`, `CodexHostSession.TerminalPlaceholderAuthJson`):
+    from 0.163.0 the TUI reads the account of a ChatGPT sign-in before it opens (`wham/accounts/check`, then the
+    workspace's backend, which for an account with no constraint is `chatgpt_base_url` and must be https) and exits
+    when that fails, while `codex exec` goes on without it. With an API key the TUI skips that read; it sends the key as
+    its Bearer token, which the gateway checks and replaces with the person's token, as for the placeholder's access
+    token. Calls the TUI makes beyond the gateway's path allowlist (usage, workspace messages) are refused and logged;
+    the TUI shows them as unavailable. A copy left in a member's `home/.codex/auth.json` by an earlier session is
+    overwritten by the placeholder at the next launch, and the post-run check accepts either placeholder shape with
+    this run's token only.
   - **Antigravity (Windows):** its sign-in is in Windows Credential Manager, which a sandbox cannot read. The launcher
     reads the entry at each launch and writes it to the member's `home/.gemini/antigravity-cli/antigravity-oauth-token`,
     where the CLI reads it. It holds the real tokens and the agent can read it. `AntigravitySignInFile` removes it when
