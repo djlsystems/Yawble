@@ -248,6 +248,29 @@ public sealed class PolicyDomainPatternTests : IDisposable
     private static PolicyPatch L(string json) => PolicyPatch.Parse(json, PatchKind.Loosen);
 
     [Fact]
+    public void AGlobalListStoredBeforeAHostJoinedTheFloor_StillLaunchesEveryMember_WithoutThatHost()
+    {
+        var stored = PolicyFixtures.Global with { Network = new NetworkPolicy(["registry.npmjs.org", "cursor.com"]) };
+        using (var c = new SqliteConnection(cs))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "INSERT INTO policy_global (id, policy_json, updated_at) VALUES (1, $j, '2026-12-01T00:00:00Z') " +
+                              "ON CONFLICT(id) DO UPDATE SET policy_json = excluded.policy_json;";
+            cmd.Parameters.AddWithValue("$j", stored.ToJson().ToJsonString());
+            cmd.ExecuteNonQuery();
+        }
+        var store = new PolicyStore(cs);
+        var r = store.Effective(7, Linux);
+        Assert.Empty(r.Violations);
+        Assert.Equal(["registry.npmjs.org"], r.Policy.AllowHosts);
+        Assert.Contains(r.Policy.Notes, n => n.Contains("'cursor.com'", StringComparison.Ordinal));
+        // Saving it again as it is stays refused, so the person removes it in Settings.
+        var e = Assert.Throws<PolicyException>(() => store.SaveGlobal(stored, Linux));
+        Assert.Contains(e.Errors, x => x.Contains("'cursor.com'", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void TheGlobalHosts_TakeADomainAllow_AndRefuseABadOne()
     {
         var store = new PolicyStore(cs);

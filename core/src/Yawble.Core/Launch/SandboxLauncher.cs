@@ -978,7 +978,7 @@ public sealed class SandboxLauncher(
             // as a grant refuses the run (card 1037).
             var deniedLstat = host.Os == TargetOs.Windows ? null : host.Lstat ?? DeniedLinks.HostLstat;
             var merged = synthetic is not null
-                ? PolicyMerger.Merge(policies.GetGlobal(), null, null, layout, host.Canonicalize, deniedLstat: deniedLstat)
+                ? PolicyMerger.Merge(policies.GetGlobal(), null, null, layout, host.Canonicalize, deniedLstat: deniedLstat, atLaunch: true)
                 : policies.Effective(member.Id, layout, deniedLstat: deniedLstat);
             if (merged.Violations.Count > 0) return Fail("the effective policy is refused: " + string.Join("; ", merged.Violations));
             policy = merged.Policy;

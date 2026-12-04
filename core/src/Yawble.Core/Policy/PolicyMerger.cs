@@ -38,7 +38,7 @@ public static class PolicyMerger
     public static MergeResult Merge(
         GlobalPolicy global, PolicyPatch? overridePatch, PolicyPatch? loosen, RunLayout layout,
         Func<string, string>? canonicalize = null, long? machineMemoryMb = null, IReadOnlyList<string>? teamHosts = null,
-        IReadOnlyList<TeamFolderGrant>? teamFolders = null, Func<string, PathEntry>? deniedLstat = null)
+        IReadOnlyList<TeamFolderGrant>? teamFolders = null, Func<string, PathEntry>? deniedLstat = null, bool atLaunch = false)
     {
         overridePatch ??= PolicyPatch.Empty;
         loosen ??= PolicyPatch.Empty;
@@ -48,7 +48,13 @@ public static class PolicyMerger
         var loosened = new List<string>();
         var notes = new List<string>();
 
-        violations.AddRange(CheckGlobal(global, machineMemoryMb));
+        // A host the floor refuses in a stored list (global always; override and loosen at launch) is dropped with a note,
+        // never a violation: each list is checked when it is written, and a later floor change (a vendor host joining the
+        // floor) must not stop every run from launching. Writes still refuse one: SaveGlobal through CheckGlobal, and the
+        // override and loosen writes through this merge's violations (atLaunch false).
+        violations.AddRange(CheckGlobal(global, machineMemoryMb, hosts: false));
+        foreach (var h in global.Network.AllowHosts)
+            if (FloorRules.HostProblem(h) is { } problem) notes.Add($"network.allowHosts: the global host is dropped: {problem}");
 
         // ---- network.allowHosts: intersection with global; loosen may add; vendor hosts never.
         // "*.domain" needs no check of its own here: every host path (global, override, loosen, team) goes through
@@ -61,7 +67,8 @@ public static class PolicyMerger
             hosts = hosts.Where(h => oHosts.Contains(h, StringComparer.Ordinal)).ToList();
         }
         foreach (var h in (overridePatch.Network?.AllowHosts ?? []).Concat(loosen.Network?.AllowHosts ?? []))
-            if (FloorRules.HostProblem(h) is { } problem) violations.Add($"network.allowHosts: {problem}");
+            if (FloorRules.HostProblem(h) is { } problem)
+                (atLaunch ? notes : violations).Add(atLaunch ? $"network.allowHosts: the member's host is dropped: {problem}" : $"network.allowHosts: {problem}");
         foreach (var h in loosen.Network?.AllowHosts ?? [])
         {
             if (FloorRules.HostProblem(h) is not null || hosts.Contains(h, StringComparer.Ordinal)) continue;
@@ -238,11 +245,12 @@ public static class PolicyMerger
     /// Validation of the global document on its own (not layout-dependent). With the machine's memory known, a global
     /// memoryMb above the ceiling (75% of it) is refused; unknown (null), only its sign is checked.
     /// </summary>
-    public static IReadOnlyList<string> CheckGlobal(GlobalPolicy g, long? machineMemoryMb = null)
+    public static IReadOnlyList<string> CheckGlobal(GlobalPolicy g, long? machineMemoryMb = null, bool hosts = true)
     {
         var errors = new List<string>();
-        foreach (var h in g.Network.AllowHosts)
-            if (FloorRules.HostProblem(h) is { } p) errors.Add($"global network.allowHosts: {p}");
+        if (hosts)
+            foreach (var h in g.Network.AllowHosts)
+                if (FloorRules.HostProblem(h) is { } p) errors.Add($"global network.allowHosts: {p}");
         if (g.Compute.IdleTimeoutSec is < 60 or > FloorRules.TimeoutCeilingSec)
             errors.Add($"global compute.idleTimeoutSec must be 60..{FloorRules.TimeoutCeilingSec}");
         if (g.Compute.WallTimeoutSec is < 60 or > FloorRules.TimeoutCeilingSec)

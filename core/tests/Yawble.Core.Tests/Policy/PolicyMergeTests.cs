@@ -179,7 +179,39 @@ public class PolicyMergeTests
 
         var global = PolicyFixtures.Global with { Network = new NetworkPolicy([host]) };
         Assert.NotEmpty(PolicyMerger.CheckGlobal(global));
-        Assert.Throws<PolicyException>(() => SandboxRequestCompiler.Compile(global, null, null, PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription)));
+        // A stored global list that holds one (written before the host joined the floor) never reaches a run.
+        var compiled = SandboxRequestCompiler.Compile(global, null, null, PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription));
+        Assert.DoesNotContain(host, compiled.Gateway.AllowHosts);
+    }
+
+    // ---- A host that joins the floor after it was stored: dropped at launch with a note, never a refused run.
+
+    [Fact]
+    public void AStoredGlobalHostTheFloorNowRefuses_IsDroppedWithANote_AndTheRunStillLaunches()
+    {
+        var global = PolicyFixtures.Global with { Network = new NetworkPolicy(["registry.npmjs.org", "cursor.com"]) };
+        var r = PolicyMerger.Merge(global, null, null, Linux, atLaunch: true);
+        Assert.Empty(r.Violations);
+        Assert.Equal(["registry.npmjs.org"], r.Policy.AllowHosts);
+        Assert.Contains(r.Policy.Notes, n => n.StartsWith("network.allowHosts: the global host is dropped: 'cursor.com'", StringComparison.Ordinal));
+        // Not only at launch: a team host or folder write merges the global too and must not be refused over it.
+        Assert.Empty(PolicyMerger.Merge(global, null, null, Linux).Violations);
+        // Saving a global list with it is still refused.
+        Assert.Contains(PolicyMerger.CheckGlobal(global), e => e.Contains("'cursor.com'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AStoredMemberHostTheFloorNowRefuses_IsDroppedAtLaunch_ButAWriteOfItIsRefused()
+    {
+        var global = PolicyFixtures.Global with { Network = new NetworkPolicy(["registry.npmjs.org"]) };
+        var loosen = L("""{"network":{"allowHosts":["cursor.com","example.org"]}}""");
+        var atLaunch = PolicyMerger.Merge(global, null, loosen, Linux, atLaunch: true);
+        Assert.Empty(atLaunch.Violations);
+        Assert.Equal(["registry.npmjs.org", "example.org"], atLaunch.Policy.AllowHosts);
+        Assert.Contains(atLaunch.Policy.Notes, n => n.StartsWith("network.allowHosts: the member's host is dropped: 'cursor.com'", StringComparison.Ordinal));
+
+        var written = PolicyMerger.Merge(global, null, loosen, Linux);
+        Assert.Contains(written.Violations, v => v.Contains("'cursor.com'", StringComparison.Ordinal));
     }
 
     // ---- Filesystem.
