@@ -279,7 +279,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   Settings > Agents shows Claude Code as signed in when that item exists.
 - **Settings > Agents** lists detected CLIs (**Detect again**), each with whether you are signed in to it on this
   computer (or how to sign in), and custom agents. A custom agent copies a built-in
-  with its own name, default model and command-line arguments.
+  with its own name, default model and command-line arguments. The list is sorted A to Z by each agent's name, whatever
+  its letter case.
 - **Models.** The model pickers list, in this order and each model once, with where each one comes from:
   - **the CLI**: the CLI's own list, where it gives one without a prompt or a sign-in. Grok: what the app's last
     `grok models` printed (the run that keeps your Grok sign-in fresh; it is never run just for the list) and the
@@ -478,7 +479,9 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 - Files: each member reads and writes only its own clone, home and temp folders. The app's data, the credential
   store, and other members and teams are denied.
 - **Settings > Guardrails** is the global policy: Sandbox, Limits (idle and wall-clock timeouts), Files and folders,
-  Network (allowed hosts, package restore for .NET, npm and Python) and Desktop.
+  Network (allowed hosts, package restore for .NET, npm and Python) and Desktop. Its **Save global policy** bar
+  shows at the end of the page, after the last card, only while there are unsaved changes (or a save's error), so it
+  never covers a field.
 - A member's **Override** can only tighten the global policy. Widening one agent goes through **Loosen…**: you
   preview the exact list and confirm it.
 - A team's **network allow list** holds the hosts allowed for the whole team, each with who added it and when. Each
@@ -1674,8 +1677,14 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - Old log entries are deleted daily, by each log's retention (see [Logs](#logs)).
   The disk space they took is given back at a later start of the app, when more than a fifth of a database file over
   50 MB is free. A backup is made first when none is recent.
-- **Settings > Health** runs the doctor. Its checks are Database, Disk space, Sandbox, Git, Agent CLIs, Cloud Link,
-  Connections, Teams and Logs.
+- **Settings > Health** shows the doctor's checks: Database, Disk space, Sandbox, Git, Agent CLIs, Cloud Link,
+  Connections, Teams and Logs. Opening it runs nothing: it shows the last result and when it was checked ("Checked
+  14:02, 3 hours ago", local time). **Run checks** runs them again. The last result is any finished run's, the app's own
+  ones at start-up and every 15 minutes included. The core keeps it in memory only, so a restart forgets it until the
+  next run.
+- Each warning says what is wrong and where to fix it. Teams: "N open deliverables nobody is working", with a link
+  that opens that team's deliverables. Logs: how much space the logs take over the limit, with a link to the Logs
+  page's **Retention**.
 - Fixes it offers: open a Connection to reconnect it, remove unused credentials, sync a team that is behind, archive
   a team that is quiet, install or update Git (Windows). Fixes that change something ask first.
 - A banner at start-up says when this computer is not ready to run agents, and how to fix it.

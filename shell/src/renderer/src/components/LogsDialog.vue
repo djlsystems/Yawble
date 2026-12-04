@@ -17,7 +17,8 @@ import { readOnly } from '../remoteAccess';
  * cloud viewer reads only.
  */
 // page: drawn as the app's Logs place (inline, filling it) instead of a dialog; a member's logs stay a dialog.
-const props = defineProps<{ api: YawbleApi; source?: string; team?: string; member?: string; page?: boolean }>();
+// retention: a link's number (a new one each time it is followed) that opens the Retention panel.
+const props = defineProps<{ api: YawbleApi; source?: string; team?: string; member?: string; page?: boolean; retention?: number | null }>();
 const emit = defineEmits<{ close: [] }>();
 
 /** A phone: each entry is a card of its columns' values (tap for them in full), sorted with a select. */
@@ -282,6 +283,8 @@ const pruning = ref<LogPrunePreview | null>(null);
 const pruneBusy = ref(false);
 const pruneDone = ref<string | null>(null);
 const panel = ref<'prune' | 'retention' | null>(null);
+// A link to Retention (Health's Logs warning) opens the page with that panel open; each new link opens it again.
+watch(() => props.retention, (r) => { if (r && local.value) panel.value = 'retention'; }, { immediate: true });
 
 function cutoff() { return pruneAge.value === 'all' ? { all: true } : { olderThanDays: pruneAge.value }; }
 

@@ -4,6 +4,7 @@ import type { View } from './components/Sidebar.vue';
 import type { SettingsTab } from './components/SettingsView.vue';
 import { backlogRequest, deliverablesRequest, isDeliverablesHash } from './deliverables/page';
 import { scriptRequest } from './scripts/scripts';
+import { logsRetentionRequest } from './logsLink';
 import { loadConciergeDefault } from './conciergeDefault';
 
 /** Which Integrations tab Settings opens at. */
@@ -70,6 +71,7 @@ export function useNavigation(api: YawbleApi, phone: Readonly<Ref<boolean>>) {
     // A place chosen here opens as it was left, not at what a link last asked for.
     deliverablesRequest.value = null;
     backlogRequest.value = null;
+    logsRetentionRequest.value = null;
     if (place === 'settings') { settingsLanding.value = true; if (phone.value) settingsKey.value++; }
     view.value = place;
     if (place === 'teams') selected.value = null;
@@ -96,6 +98,8 @@ export function useNavigation(api: YawbleApi, phone: Readonly<Ref<boolean>>) {
   // link). The page / the Backlog take the request as a prop.
   watch(deliverablesRequest, (r) => { if (!r) return; view.value = 'deliverables'; });
   watch(backlogRequest, (r) => { if (!r) return; view.value = 'backlog'; });
+  // Health's Logs warning: the Logs page with its Retention panel open.
+  watch(logsRetentionRequest, (r) => { if (!r) return; view.value = 'logs'; });
   // A script's tile on its team's page: the Scripts page opens with that script.
   watch(scriptRequest, (r) => { if (!r) return; view.value = 'scripts'; });
 

@@ -14,7 +14,7 @@ import type {
   CompanionActionStatus, CompanionList, CompanionStatus, ConciergeDefaults, ConciergeWatch, Connection,
   ConnectionAttention, Conversation, ConversationSummary, CredentialStatus, Decision, DeletePreview,
   DeliverableDetail, DeliverableSummary, DeliverablesListAnswer, DetectedCli, DiscoverChecklistData, DiscoverJobData,
-  DocFile, DocList, DoctorCheck, EmailIntegration, EmailSendPolicy, EmailSendPolicySet, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
+  DocFile, DocList, DoctorLast, DoctorRun, EmailIntegration, EmailSendPolicy, EmailSendPolicySet, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
   GitStatus, GlobalPolicyDoc, Goal, GoalAssignAnswer, GoalDeleteAnswer, GoalsListAnswer, GuardrailState, HostProblem,
   HostTaskInfo, IntegrationAsk, LinkStatus, LogPage, LogPrunePreview, LogSourceInfo, LogWho,
   McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult,
@@ -327,7 +327,8 @@ export const CORE_METHODS = {
 
   'ops.backupNow': m<None, BackupItem>(),
   'ops.backups': m<None, BackupItem[]>(),
-  'ops.doctor': m<None, { checks: DoctorCheck[] }>(),
+  'ops.doctor': m<None, DoctorRun>(),
+  'ops.doctorLast': m<None, DoctorLast>(),
   'ops.doctorFix': m<OpsDoctorFixParams, OpsDoctorFixAnswer>(),
   'ops.keepDaily': m<None, { keepDaily: number }>(),
   'ops.restore': m<{ backup: string; confirm: true }, OpsRestoreAnswer>(),
