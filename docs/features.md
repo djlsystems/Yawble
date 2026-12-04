@@ -41,7 +41,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   saved with the list.
 - **Roles** (Settings > Teams > Roles) is the role catalog. A role has a name (one word, which is also the name word a
   member of it gets), a short job description (the member's standing instructions), a suggested agent and a suggested
-  model. It starts with Developer, Tester, Reviewer, Researcher, Architect and Writer. You add, edit and remove roles;
+  model. It starts with Developer, Tester, Reviewer, Researcher, Architect and Writer. You add, edit and remove roles:
+  **+ Add a role** and a role's **Edit** open the role in a dialog (**Add a role**, or **Edit role** and its name), whose
+  Save keeps it and closes the dialog, and a refused save keeps the dialog open with the reason;
   renaming one renames it in every hire list and on every member hired as it. Removing a role that a team's hire list
   (or the default hire list) uses is refused, and the message names those teams.
 - A team's **hire list** (Team settings > Hiring, and "Who the Manager may hire" on New team) says who its Manager may
@@ -119,8 +121,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     The gaps right of and below the tiles are width and height handles (drag, or the arrow keys on a focused handle;
     double-click for the default) that resize every tile at once. The size is the team page's own, kept by this
     computer or browser (each remote viewer keeps theirs). The pane fills its tile and its view scrolls inside it.
-  - The last tile is **New member**: its **+** opens a small form in the tile: **Job and first name**, the **CLI**, and
-    **Add** (or **Cancel**, or Escape). Add is offered once a name is typed; a refused add keeps the form and shows why.
+  - The last tile is **New member**: its **+** opens the **New member** dialog: **Job and first name**, the **CLI**, and
+    **Add** (or **Cancel**, Escape or the dialog's close). Add is offered once a name is typed; a refused add keeps the
+    dialog open and shows why in it.
     The remote view has the same grid; a read-only (Visitor) viewer cannot add.
   - On a phone the tiles are one per row, full width, each as tall as its content, with no handles, New member last;
     a pane is stacked the same way, the view at its own height. The Terminal tab opens the terminal full
@@ -613,7 +616,8 @@ public https sites that are not on their allowlist, without a network request fo
   requests and the bytes.
 - **Passthrough hosts.** A client that pins its certificates cannot read through the app's certificate. A host the
   person lists under **Passthrough hosts** is a plain tunnel for that team instead: not read, not held to GET and HEAD,
-  and not logged per request. A host is added only by the person, never by an agent. It is read like a network
+  and not logged per request. **+ Add a passthrough host** opens the **Add a passthrough host** dialog for the host
+  name; a host the core refuses keeps the dialog open with the reason. A host is added only by the person, never by an agent. It is read like a network
   request's host: case and a trailing dot are normalised, and a URL is read as its host. A port, a path or a trailing
   slash without a scheme, an IP address, an empty text, more than one host, or a private, vendor or app host is
   refused, and nothing changes.
@@ -1218,6 +1222,9 @@ Connection (such as `GH_TOKEN` for a release script); the value is hidden in the
 
 - **⏰ Triggers** on a team's page sends an instruction to a chosen agent as a new piece of work when the trigger
   fires.
+- In the Triggers dialog, **+ New trigger** and a trigger's **Edit** open the trigger in a dialog over the list (**New
+  trigger**, or **Edit trigger** and its name); Save keeps it and closes that dialog, a refused save keeps it open with
+  the reason. **+ New watch** under **Watches** opens the **New watch** dialog the same way.
 - Kinds:
   - **Every**: an interval of at least 10 seconds.
   - **Cron**: 5 or 6 fields, with a timezone.

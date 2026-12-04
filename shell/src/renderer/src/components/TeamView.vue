@@ -20,6 +20,8 @@ import { closePhoneTerminals, memberFocus, takeMemberFocus } from '../memberPane
 import Icon from './Icon.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import Modal from './Modal.vue';
+import { vAutofocus } from '../autofocus';
 import { useBusy } from '../busy';
 import { closeCode, codeTarget, openCode } from '../codeDialog';
 import { gitRequest } from '../commitView';
@@ -190,23 +192,31 @@ const approve = (a: IntegrationAsk, remember: 'once' | 'always' | 'ask', scope: 
 const decline = (a: IntegrationAsk, remember?: 'never', scope?: Scope) => busyFor(`ask-${a.id}`, () => api.call('integrations.decline',
   { id: a.id, note: declineNote.value[a.id] || undefined, ...(remember ? { remember, scope: scope ?? 'team' } : {}) }), remember ?? 'decline')();
 const declineTask = (a: IntegrationAsk, note: string) => busyFor(`ask-${a.id}`, () => api.call('integrations.decline', { id: a.id, note: note || undefined }), 'decline')();
-// The "New member" tile, last in the grid: its + opens the add form in the tile; Add closes it once the member is
-// there (a refused add keeps the form and what was typed, the error shows above), Cancel or Escape closes it.
+// The "New member" tile, last in the grid: its + opens the New member dialog; Add closes it once the member is
+// there (a refused add keeps the dialog and what was typed, the error shows in it), Cancel, Escape or its close closes it.
 const adding = ref(false);
-const addName = ref<HTMLInputElement | null>(null);
-async function openAdd() {
+const addError = ref<string | null>(null);
+function openAdd() {
+  addError.value = null;
   adding.value = true;
-  await nextTick();
-  addName.value?.focus();
 }
 function cancelAdd() {
+  if (busy.is('add-agent')) return;
   adding.value = false;
+  addError.value = null;
   newAgent.value = { name: '', cli: 'claude' };
 }
-const addAgent = busyFor('add-agent', async () => {
-  await api.call('members.add', { teamId: props.team.id, name: newAgent.value.name.trim(), cli: newAgent.value.cli });
+const addAgent = () => busy.run('add-agent', async () => {
+  addError.value = null;
+  try {
+    await api.call('members.add', { teamId: props.team.id, name: newAgent.value.name.trim(), cli: newAgent.value.cli });
+  } catch (e) {
+    addError.value = errorText(e);
+    return;
+  }
   newAgent.value = { name: '', cli: 'claude' };
   adding.value = false;
+  await act(() => Promise.resolve());
 });
 const canAdd = computed(() => !!newAgent.value.name.trim() && !busy.is('add-agent'));
 
@@ -432,26 +442,28 @@ defineExpose({ refresh, openDocuments });
         <template v-if="!phone"><TileGrip axis="w" :store="memberTilesStore" /><TileGrip axis="h" :store="memberTilesStore" /></template>
       </div>
       <div class="member-cell new-cell">
-        <div class="new-tile" :class="{ open: adding }" data-test="member-card-new-tile">
-          <button v-if="!adding" v-change class="new-open" data-test="member-card-new" title="Add a member to this team" @click="openAdd"><Icon name="plus" />New member</button>
-          <form v-else class="add" data-test="add-agent-form" @submit.prevent="canAdd && addAgent()" @keydown.esc.stop="cancelAdd">
-            <strong class="add-title">New member</strong>
-            <label>Job and first name
-              <input ref="addName" v-model="newAgent.name" placeholder="e.g. Developer Priya" title="Named for the job, a space, then a first name. Its id is the name without the space (DeveloperPriya)." maxlength="60" data-test="add-agent-name" />
-            </label>
-            <label>CLI
-              <select v-model="newAgent.cli" data-test="add-agent-cli"><option v-for="o in agentOptions" :key="o.id" :value="o.id">{{ o.label }}</option></select>
-            </label>
-            <div class="add-buttons">
-              <button type="submit" class="primary" v-change data-test="add-agent" :disabled="!canAdd" :aria-busy="busy.is('add-agent')"><BusyLabel :busy="busy.is('add-agent')" text="Adding…">Add</BusyLabel></button>
-              <button type="button" data-test="add-agent-cancel" :disabled="busy.is('add-agent')" @click="cancelAdd">Cancel</button>
-            </div>
-          </form>
+        <div class="new-tile" data-test="member-card-new-tile">
+          <button v-change class="new-open" data-test="member-card-new" title="Add a member to this team" @click="openAdd"><Icon name="plus" />New member</button>
         </div>
         <template v-if="!phone"><TileGrip axis="w" :store="memberTilesStore" /><TileGrip axis="h" :store="memberTilesStore" /></template>
       </div>
     </div>
     <LogsDialog v-if="logsFor" :api="api" source="activity" :member="logsFor" @close="logsFor = null" />
+    <Modal v-if="adding" :title="`New member · ${team.name}`" @close="cancelAdd">
+      <form class="add" data-test="add-agent-form" @submit.prevent="canAdd && addAgent()">
+        <label>Job and first name
+          <input v-model="newAgent.name" v-autofocus placeholder="e.g. Developer Priya" title="Named for the job, a space, then a first name. Its id is the name without the space (DeveloperPriya)." maxlength="60" data-test="add-agent-name" />
+        </label>
+        <label>CLI
+          <select v-model="newAgent.cli" data-test="add-agent-cli"><option v-for="o in agentOptions" :key="o.id" :value="o.id">{{ o.label }}</option></select>
+        </label>
+        <p v-if="addError" class="error" data-test="add-agent-error">{{ addError }}</p>
+        <div class="add-buttons">
+          <button type="button" data-test="add-agent-cancel" :disabled="busy.is('add-agent')" @click="cancelAdd">Cancel</button>
+          <button type="submit" class="primary" v-change data-test="add-agent" :disabled="!canAdd" :aria-busy="busy.is('add-agent')"><BusyLabel :busy="busy.is('add-agent')" text="Adding…">Add</BusyLabel></button>
+        </div>
+      </form>
+    </Modal>
   </section>
 </template>
 
@@ -488,10 +500,10 @@ h2 { font-size: 16px; margin: 0; }
 .new-tile:hover { border-color: var(--line-strong); }
 .new-open { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: transparent; color: var(--muted); }
 .new-open:hover:not(:disabled) { color: var(--accent); }
-.add { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+.add { display: flex; flex-direction: column; gap: 8px; }
 .add label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-soft); }
 .add input, .add select { font: inherit; font-size: 13px; }
-.add-buttons { display: flex; gap: 6px; }
+.add-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .decision { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; }
 .decision p { margin: 0 0 6px; }
 .decision > .row { margin-top: 6px; }
