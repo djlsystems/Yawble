@@ -74,7 +74,7 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
           </select></label>
         <label>Suggested model
           <AgentModelPicker :key="`${draft.agent}-${models.modelsOf(draft.agent).length}`" v-model="draft.model" test-id="role-model" :models="models.modelsOf(draft.agent)"
-            :default-label="models.defaultLabel(draft.agent)" :note="false" @incomplete="incomplete = $event" /></label>
+            :default-label="models.defaultLabel(draft.agent)" :offered="models.offeredOf(draft.agent)" :note="false" @incomplete="incomplete = $event" /></label>
       </div>
       <div class="row">
         <button v-change class="primary" data-test="role-save" :disabled="busy || !nameOk() || incomplete" :aria-busy="busy" @click="save">
