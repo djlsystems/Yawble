@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // A script's tile on a team's page (the script is enabled on the team, and this is the team's member for it): what it
-// is, how its last run on this team went, and the way to its editor on the Scripts page.
+// is, how its last run on this team went, what its runs reported (report()), and the way to its editor on the Scripts page.
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { AgentCard } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { resolveApi } from '../api';
 import { openScript, runStatusText, type ScriptSummary, type ScriptTeam } from '../scripts/scripts';
+import { agoWords } from '../programAsks';
 
 const props = defineProps<{ card: AgentCard; api?: YawbleApi }>();
 const api = resolveApi(props.api);
@@ -27,6 +28,13 @@ onMounted(() => {
   unsubscribe = api.onEvent((e) => { if (e.event === 'scripts.runChanged' && (!script.value || e.data?.scriptId === script.value.id)) void load(); });
 });
 onBeforeUnmount(() => unsubscribe?.());
+
+/** A report's time: the clock time today, else the date and time. */
+function reportTime(at: string): string {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+}
 </script>
 
 <template>
@@ -46,6 +54,13 @@ onBeforeUnmount(() => unsubscribe?.());
       <span v-if="use.lastRun.reason" class="muted"> · {{ use.lastRun.reason }}</span>
     </p>
     <p v-else-if="script" class="muted small">No run yet.</p>
+    <ul v-if="use?.reports?.length" class="reports" data-test="script-member-reports" aria-label="What the script reported">
+      <li v-for="r in use.reports" :key="r.id" class="small" data-test="script-member-report">
+        <time :datetime="r.at" :title="`${new Date(r.at).toLocaleString()} (${agoWords(r.at)}) · run ${r.runId}`">{{ reportTime(r.at) }}</time>
+        <span class="report-text">{{ r.text }}</span>
+        <span v-if="r.test" class="chip">Test run</span>
+      </li>
+    </ul>
   </section>
 </template>
 
@@ -65,4 +80,8 @@ onBeforeUnmount(() => unsubscribe?.());
 .muted { color: var(--muted); }
 .small { font-size: 12px; margin: 0; }
 p { margin: 0; }
+.reports { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.reports li { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.reports time { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.report-text { overflow-wrap: anywhere; }
 </style>
