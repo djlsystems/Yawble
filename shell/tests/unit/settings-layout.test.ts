@@ -10,7 +10,7 @@ import { fromSeconds, toSeconds } from '../../src/renderer/src/timeUnits';
 import type { GlobalPolicyDoc } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-// Settings > Skills fills the page; Settings > Guardrails is one column of section cards with a sticky Save bar.
+// Settings > Skills fills the page; Settings > Guardrails is one column of section cards with a Save bar at the end, shown only with unsaved changes.
 // A scripted fake API answers every call: no core, no CLI, no network.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];
@@ -240,6 +240,33 @@ describe('Settings > Guardrails', () => {
     expect(w.find('[data-test=global-dirty]').exists()).toBe(false);
     expect(save.attributes('disabled')).toBeDefined();
     expect(w.emitted('changed')).toHaveLength(1);
+  });
+
+  it('the save bar shows only while there are unsaved changes, and sits after the last card, never over a field', async () => {
+    const { w } = await mountPolicy(policy());
+    const bar = w.get('[data-test=global-savebar]');
+    // v-show: hidden is display none on the bar itself.
+    const shown = () => (bar.element as HTMLElement).style.display !== 'none';
+    expect(shown()).toBe(false);
+    await w.get('[data-test=global-maxConcurrentAgents]').setValue('3');
+    expect(shown()).toBe(true);
+    expect(w.get('[data-test=global-dirty]').text()).toBe('Unsaved changes');
+    // Back to the saved value: the bar goes again.
+    await w.get('[data-test=global-maxConcurrentAgents]').setValue('4');
+    expect(shown()).toBe(false);
+    // Text typed in an Add field is a change too.
+    await w.get('[data-test=global-denied] [data-test=list-input]').setValue('~/secret');
+    expect(shown()).toBe(true);
+    await w.get('[data-test=save-global]').trigger('click');
+    await flushPromises();
+    expect(shown()).toBe(false);
+    expect(w.get('[data-test=global-saved]').text()).toBe('Saved');
+    // The bar is the form's last part in its own place: no sticky or fixed position, so it covers nothing.
+    const kids = w.findAll('[data-test=global-form] > *').map((e) => e.attributes('data-test'));
+    expect(kids.indexOf('global-savebar')).toBe(kids.indexOf('global-guardrail') + 1);
+    const css = readFileSync(resolve(__dirname, '../../src/renderer/src/components/GlobalPolicyDialog.vue'), 'utf8');
+    const rule = /\.savebar\s*\{([^}]*)\}/.exec(css)![1];
+    expect(rule).not.toMatch(/position\s*:\s*(sticky|fixed|absolute)/);
   });
 
   it('sends every field in one payload, with the stored caps sent back exactly as loaded', async () => {

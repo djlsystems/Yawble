@@ -182,21 +182,32 @@ describe('Team settings > Network: Read the web', () => {
     const { api, calls, state } = fakeCore();
     const w = await mountIt(api);
     expect(w.find('[data-test=read-web-passthrough-empty]').exists()).toBe(true);
+    // No field on the page: Add a passthrough host opens a dialog.
+    expect(w.find('[data-test=read-web-passthrough-host]').exists()).toBe(false);
+    await w.get('[data-test=read-web-passthrough-new]').trigger('click');
+    expect(w.get('[role=dialog]').attributes('aria-label')).toBe('Add a passthrough host');
     expect((w.get('[data-test=read-web-passthrough-add]').element as HTMLButtonElement).disabled).toBe(true);
 
     await w.get('[data-test=read-web-passthrough-host]').setValue('Pinned.Example.com.');
-    await w.get('form.add').trigger('submit');
+    await w.get('[data-test=read-web-passthrough-form]').trigger('submit');
     await flushPromises();
     expect(calls.filter((c) => c.method === TEAM_READ_WEB_ADD_PASSTHROUGH).map((c) => c.params)).toEqual([{ teamId: 4, host: 'Pinned.Example.com.' }]);
     expect(state.passthrough).toEqual(['pinned.example.com']);
     expect(w.find('[data-test="read-web-passthrough-pinned.example.com"]').exists()).toBe(true);
-    expect((w.get('[data-test=read-web-passthrough-host]').element as HTMLInputElement).value).toBe('');
+    expect(w.find('[role=dialog]').exists()).toBe(false);
 
+    // Reopened it is empty; a refused host keeps the dialog open with the reason in it.
+    await w.get('[data-test=read-web-passthrough-new]').trigger('click');
+    expect((w.get('[data-test=read-web-passthrough-host]').element as HTMLInputElement).value).toBe('');
     await w.get('[data-test=read-web-passthrough-host]').setValue('pinned.example.com:443');
-    await w.get('form.add').trigger('submit');
+    await w.get('[data-test=read-web-passthrough-form]').trigger('submit');
     await flushPromises();
-    expect(w.get('[data-test=read-web-error]').text()).toContain('bad_host');
+    expect(w.get('[role=dialog] [data-test=read-web-passthrough-error]').text()).toContain('bad_host');
+    expect(w.find('[data-test=read-web-error]').exists()).toBe(false);
+    expect((w.get('[data-test=read-web-passthrough-host]').element as HTMLInputElement).value).toBe('pinned.example.com:443');
     expect(state.passthrough).toEqual(['pinned.example.com']);
+    await w.get('[data-test=read-web-passthrough-cancel]').trigger('click');
+    expect(w.find('[role=dialog]').exists()).toBe(false);
 
     await w.get('[data-test="read-web-passthrough-remove-pinned.example.com"]').trigger('click');
     await flushPromises();
@@ -211,7 +222,7 @@ describe('Team settings > Network: Read the web', () => {
     applyRemoteAccess('read');
     const w = await mountIt(api);
     expect(toggle(w).disabled).toBe(true);
-    expect((w.get('[data-test=read-web-passthrough-host]').element as HTMLInputElement).disabled).toBe(true);
+    expect((w.get('[data-test=read-web-passthrough-new]').element as HTMLButtonElement).disabled).toBe(true);
     expect((w.get('[data-test="read-web-passthrough-remove-pinned.example.com"]').element as HTMLButtonElement).disabled).toBe(true);
     w.unmount();
   });

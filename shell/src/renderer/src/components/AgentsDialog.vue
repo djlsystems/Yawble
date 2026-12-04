@@ -59,6 +59,7 @@ const builtInRow = (cliId: string): AgentProfileRow =>
   profiles.value.find((p) => !p.custom && p.name === cliId)
   ?? { id: 0, name: cliId, baseCli: cliId, custom: false, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] };
 
+const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 const tiles = computed<Tile[]>(() => {
   const ids = (clis.value ?? []).map((c) => c.cliId);
   for (const p of profiles.value) if (!p.custom && !ids.includes(p.name)) ids.push(p.name);
@@ -72,7 +73,8 @@ const tiles = computed<Tile[]>(() => {
     for (const c of customs.filter((x) => x.baseCli === id))
       list.push({ key: `custom:${c.id}`, dataTest: `agent-custom-${c.name}`, title: c.name, cliId: id, custom: true, detected, profile: c });
   }
-  return list;
+  // A to Z by the name shown, whatever its letter case; the same name twice keeps a fixed order (its key).
+  return list.sort((a, b) => byName.compare(a.title, b.title) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 });
 
 /** Detects the CLIs again. quiet: in the background (after Install, or back in the window), without the busy label. */

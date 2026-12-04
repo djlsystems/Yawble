@@ -151,8 +151,9 @@ public sealed partial class CliModelSettings(string home, Func<string, string?> 
 /// <summary>
 /// Each CLI's own list of models, where it gives one without a prompt or a sign-in:
 /// <list type="bullet">
-/// <item>Grok: what the keeper's own <c>grok models</c> run printed last (<see cref="Credentials.GrokKeeper.ModelsOutput"/>; it is
-/// never run for a list), and the <c>models_cache.json</c> grok keeps in its home.</item>
+/// <item>Grok: the Grok-only list its last run was answered through the gateway (<see cref="Gateway.ModelListsSeen"/>, Grok
+/// 1.0.x only), else what the keeper's own <c>grok models</c> run printed last (<see cref="Credentials.GrokKeeper.ModelsOutput"/>;
+/// it is never run for a list), and the <c>models_cache.json</c> grok keeps in its home.</item>
 /// <item>Codex: the <c>models_cache.json</c> Codex keeps in <c>$CODEX_HOME</c> (else <c>~/.codex</c>): each model's
 /// <c>slug</c>, the ones Codex lists (visibility "list"), by Codex's own priority. Codex has no listing command.</item>
 /// <item>GitHub Copilot: the list its last run fetched through the gateway (<see cref="Gateway.ModelListsSeen"/>; Copilot
@@ -182,7 +183,9 @@ public sealed partial class CliModelListing(
     {
         IReadOnlyList<string>? list = cli switch
         {
-            AgentCli.Grok => Grok(),
+            // Grok 1.0.x picks its model from the list the gateway answers its runs: that list, once one was seen, is
+            // what it offers (a model missing there is an unknown id to it), else its own listing and cache.
+            AgentCli.Grok => seen?.Invoke(cli) is { Count: > 0 } answered ? answered : Grok(),
             AgentCli.GrokUnified => Grok()?.Where(CliModelSettings.IsGrokModel).ToList(),
             AgentCli.Codex => CodexCache(Path.Combine(Dir("CODEX_HOME", ".codex"), "models_cache.json")),
             AgentCli.Copilot => [.. (seen?.Invoke(cli) ?? []).Concat(await CopilotHelpAsync(ct) ?? []).Distinct(StringComparer.Ordinal)],
