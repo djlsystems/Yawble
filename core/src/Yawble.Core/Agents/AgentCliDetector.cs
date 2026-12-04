@@ -105,12 +105,18 @@ public abstract partial class AgentCliDetector
             else if (!folders.Any(f => h.Paths.Same(f, nodeDir))) folders.Add(nodeDir);
         }
 
-        var version = await ProbeVersionAsync(h, launcher!, program, problems, ct);
-        return new DetectedCli(CliId, true, launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
+        var (version, output) = await ProbeVersionAsync(h, launcher!, program, problems, ct);
+        return WithVersionOutput(new DetectedCli(CliId, true, launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
         {
             SignIn = SignIn(h),
-        };
+        }, output);
     }
+
+    /// <summary>
+    /// A found CLI, completed from what its --version printed (null when the probe failed): which build it is, and whether
+    /// this agent can run it. Unchanged by default.
+    /// </summary>
+    protected virtual DetectedCli WithVersionOutput(DetectedCli found, string? versionOutput) => found;
 
     /// <summary>
     /// A read-only grant must never be the home folder, anything above it, a filesystem root, or a config folder (or
@@ -176,12 +182,12 @@ public abstract partial class AgentCliDetector
 
     // -------------------------------------------------------------- version
 
-    private async Task<string?> ProbeVersionAsync(DetectionHost h, string launcher, ResolvedProgram p, List<string> problems, CancellationToken ct)
+    private async Task<(string? Version, string? Output)> ProbeVersionAsync(DetectionHost h, string launcher, ResolvedProgram p, List<string> problems, CancellationToken ct)
     {
         CliProbeCommand command;
         if (p.Kind == ProgramKind.NodeScript)
         {
-            if (p.NodeExecutable is null) return null; // already a problem: no Node.js
+            if (p.NodeExecutable is null) return (null, null); // already a problem: no Node.js
             command = new CliProbeCommand(p.NodeExecutable, [p.Executable, .. VersionArguments], VersionEnvironment, VersionTimeout);
         }
         else if (p.Kind == ProgramKind.Native)
@@ -202,27 +208,27 @@ public abstract partial class AgentCliDetector
         if (result.StartError is not null)
         {
             problems.Add($"{shown} could not start: {result.StartError}");
-            return null;
+            return (null, null);
         }
         if (result.TimedOut)
         {
             problems.Add($"{shown} did not answer within {VersionTimeout.TotalSeconds:0} s");
-            return null;
+            return (null, null);
         }
         if (result.ExitCode != 0)
         {
             var why = FirstLine(result.Stderr) ?? FirstLine(result.Stdout);
             problems.Add($"{shown} failed with exit code {result.ExitCode}" + (why is null ? "" : $": {why}"));
-            return null;
+            return (null, null);
         }
         if (CheckVersionOutput(result.Stdout) is { } notIt) problems.Add(notIt);
         var match = VersionNumber().Match(result.Stdout);
         if (!match.Success)
         {
             problems.Add($"{shown} printed no version number");
-            return null;
+            return (null, result.Stdout);
         }
-        return match.Value;
+        return (match.Value, result.Stdout);
     }
 
     private static string? FirstLine(string text) =>

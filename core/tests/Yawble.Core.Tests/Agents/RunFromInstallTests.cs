@@ -120,8 +120,8 @@ public class RunFromInstallTests
         Assert.NotEmpty(install.ConfigDenied);
         Assert.All(install.ConfigDenied, d => Assert.Contains(d, denied));
         Assert.DoesNotContain(ro.Concat(rw), g => p.IsWithin(p.Home, g));
-        // The CLI itself, or (Windows, Grok) the app's own yawble-run directly in front of it.
-        IReadOnlyList<string> launch = c.Os == TargetOs.Windows && AgentPresets.CliOf(c.Mode) == AgentCli.Grok
+        // The CLI itself, or (Windows, either Grok agent) the app's own yawble-run directly in front of it.
+        IReadOnlyList<string> launch = c.Os == TargetOs.Windows && AgentPresets.CliOf(c.Mode).IsGrok()
             ? [@"C:\Program Files\Yawble\resources\bin\yawble-run.exe", .. install.Command]
             : install.Command;
         Assert.StartsWith(CommandLine.Join(c.Os, launch), compiled.Request["process"]!["commandLine"]!.GetValue<string>());

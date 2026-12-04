@@ -136,12 +136,12 @@ public class SandboxRequestValidatorTests
     [Fact]
     public void TheLinuxGoldenFiles_DoNotMakeBwrapExitBeforeTheReadinessQuery()
     {
-        Assert.Equal(10, LinuxGoldens.Count());
+        Assert.Equal(11, LinuxGoldens.Count());
         // A golden policy submitted unchanged: its fictional /home/alice grants make bwrap exit at mount, once per
         // Linux golden file. The validator's dry run must not submit the golden file's own binds.
         var before = new FakeBubblewrap();
         foreach (var name in LinuxGoldens) before.Run(OnThisHost(name));
-        Assert.Equal(10, before.Lines);
+        Assert.Equal(11, before.Lines);
 
         var after = new FakeBubblewrap(pollsUntilLoopbackUp: 3);
         foreach (var name in LinuxGoldens)
