@@ -1089,10 +1089,14 @@ public sealed class SandboxLauncher(
                         RunTempFolder.Create(folder, host.RunTempOwner);
                     }
                     // Codex, gateway-held: the placeholder replaces whatever is there (an earlier run's copy of the real sign-in).
+                    // A terminal session gets the run token as an API key: Codex's terminal UI exits on the ChatGPT-shaped
+                    // one, whose account it cannot read through the plain-http gateway host (TerminalPlaceholderAuthJson).
                     if (mode == CredentialMode.CodexGatewaySignIn)
                     {
-                        var placeholder = codexHostAuth is null ? null : new Credentials.CodexHostSession(codexHostAuth, () => null).PlaceholderAuthJson(token)
-                            ?? throw new InvalidOperationException("Codex's sign-in on this computer could not be read: run 'codex login' in your own terminal");
+                        var hostSession = codexHostAuth is null ? null : new Credentials.CodexHostSession(codexHostAuth, () => null);
+                        var placeholder = hostSession is null ? null
+                            : (kind == RunKind.Interactive ? hostSession.TerminalPlaceholderAuthJson(token) : hostSession.PlaceholderAuthJson(token))
+                              ?? throw new InvalidOperationException("Codex's sign-in on this computer could not be read: run 'codex login' in your own terminal");
                         Ops.HostWrites.WriteAllText(layout.Workspace, AgentPresets.CodexAuthFile(layout), placeholder ?? "{}");
                     }
                     // Codex: a copy of the person's sign-in in the member's own Codex home (copied back if refreshed).
