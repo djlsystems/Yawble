@@ -45,11 +45,39 @@ public class GrokUnifiedVerifyTests
     [InlineData("grok \uFF12.0.0", null)]
     [InlineData("grok\t2.0.9", null)]
     [InlineData("grok-unified 2.0.9", null)]
-    // Text before the version line (a BOM, a warning line) names no build either: neither agent is refused then.
-    [InlineData("\uFEFFgrok 2.0.9 (x) [unified]", null)]
-    [InlineData("WARNING: something\ngrok 2.0.9 (x) [unified]", null)]
+    // A BOM, blank lines and warning lines before the version line are passed over: the build is still named.
+    [InlineData("\uFEFFgrok 2.0.9 (x) [unified]", GrokDetector.Unified)]
+    [InlineData("\uFEFFgrok 1.0.100 (x) [stable]", GrokDetector.Legacy)]
+    [InlineData("\uFEFF2.0.9", null)]
+    [InlineData("\uFEFFWARNING: something\ngrok 2.0.9 (x)", GrokDetector.Unified)]
+    [InlineData("WARNING: something\ngrok 2.0.9 (x) [unified]", GrokDetector.Unified)]
+    [InlineData("warning: one\nwarning: two\n\n  \nnote: three\ngrok 2.0.9 (x)", GrokDetector.Unified)]
+    [InlineData("WARNING: a\r\nWARNING: b\r\ngrok 1.0.100 (x) [stable]\r\n", GrokDetector.Legacy)]
+    [InlineData("\r\n\r\ngrok 2.0.9 (x)\r\n", GrokDetector.Unified)]
+    // A warning that carries a version-looking number is not the version line.
+    [InlineData("WARNING: grok 2.1.0 is available\ngrok 1.0.100 (x)", GrokDetector.Legacy)]
+    [InlineData("update 3.0.0 available (you have 1.0.100)\ngrok 1.0.100 (x) [stable]", GrokDetector.Legacy)]
+    [InlineData("WARNING: config v9.9.9 is deprecated\ngrok 2.0.9 (x, public 1.0.100)", GrokDetector.Unified)]
+    // A "grok x.y.z" notice before the marked version line: the marked line decides.
+    [InlineData("grok 3.0.0 is available\ngrok 1.0.100 (x) [stable]", GrokDetector.Legacy)]
+    // No version line at all: still no build.
+    [InlineData("WARNING: something\nsomething else", null)]
+    [InlineData("WARNING: 2.0.9\n", null)]
+    [InlineData("\uFEFF", null)]
+    [InlineData("\n\r\n  \n", null)]
+    [InlineData("WARNING: x\ngrok 1.0", null)]
+    [InlineData("WARNING: x\ngrok public 2.0.0", null)]
     public void KindOf_OddVersionStrings(string output, string? expected) =>
         Assert.Equal(expected, GrokDetector.KindOf(output));
+
+    [Theory]
+    [InlineData("\uFEFFgrok 2.0.9 (x) [unified]", "grok 2.0.9 (x) [unified]")]
+    [InlineData("WARNING: v9.9.9\r\ngrok 1.0.100 (x)\r\n", "grok 1.0.100 (x)")]
+    [InlineData("WARNING: only", "WARNING: only")]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void VersionLine_IsTheGrokLine_WithoutBomOrPadding(string? output, string? expected) =>
+        Assert.Equal(expected, GrokDetector.VersionLine(output));
 
     // ================================================================ grok's commands
 
@@ -251,19 +279,112 @@ public class GrokUnifiedVerifyTests
 
     // ================================================================ models outside the built-in list
 
-    [Fact]
-    public void AModelOutsideTheList_IsPassedOn_WithNoBaseUrlEntryOfItsOwn()
+    private const string Entry = "]\nbase_url = \"http://grok.yawble.internal/v1\"\nenv_key = \"YAWBLE_RUN_TOKEN\"\n";
+
+    private static string BuiltInEntries() =>
+        string.Concat(AgentPresets.GrokUnifiedModels.Select(m => $"\n[model.\"{m}\"" + Entry));
+
+    private static string UnifiedConfig(TargetOs os, string? model) =>
+        Assert.Single(AgentPresets.Seeds(PolicyFixtures.Layout(os, AgentCli.GrokUnified), CredentialMode.GrokUnifiedGatewaySignIn, model)).Content;
+
+    [Theory]
+    [InlineData("grok-4.7-build-fast")]
+    [InlineData("grok-5-preview")]
+    [InlineData("gpt-6.1-sol")]
+    [InlineData("  grok-4.7-build-fast\t")]
+    public void AModelOutsideTheList_GetsAGatewayEntryOfItsOwn_AfterTheBuiltInOnes(string model)
     {
-        // What the agent does today with a model the person's own grok lists but the app does not (seen by this test so a
-        // change is noticed): it is the run's model, and only the env base URLs move it to the gateway.
         var l = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.GrokUnified);
-        var env = AgentPresets.Environment(l, CredentialMode.GrokUnifiedGatewaySignIn, "t", "grok-4.7-build-fast");
-        Assert.Equal("grok-4.7-build-fast", env["GROK_DEFAULT_MODEL"]);
-        var seed = Assert.Single(AgentPresets.Seeds(l, CredentialMode.GrokUnifiedGatewaySignIn));
-        Assert.DoesNotContain("grok-4.7-build-fast", seed.Content);
+        var env = AgentPresets.Environment(l, CredentialMode.GrokUnifiedGatewaySignIn, "t", model);
+        Assert.Equal(model.Trim(), env["GROK_DEFAULT_MODEL"]);
+        var config = UnifiedConfig(TargetOs.Linux, model);
+        Assert.EndsWith(BuiltInEntries() + $"\n[model.\"{model.Trim()}\"" + Entry, config);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(config, System.Text.RegularExpressions.Regex.Escape($"[model.\"{model.Trim()}\"]")));
+        Assert.DoesNotContain("golden-run-token", config);
+        Assert.DoesNotContain(PolicyFixtures.Token, config);
         foreach (var k in new[] { "GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL" })
             Assert.Equal("http://grok.yawble.internal/v1", env[k]);
-        Assert.Equal("  grok-4.6 ".Trim(), AgentPresets.GrokUnifiedModel("  grok-4.6 "));
+        Assert.Equal("grok-4.6", AgentPresets.GrokUnifiedModel("  grok-4.6 "));
         Assert.Equal("grok-4.7", AgentPresets.GrokUnifiedModel(" \t"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("grok-4.7")]
+    [InlineData("grok-4.6")]
+    [InlineData("grok-4.5")]
+    [InlineData("GROK-4.7")]
+    [InlineData("Grok-4.6")]
+    [InlineData(" grok-4.5 ")]
+    [InlineData("\tGROK-4.7\n")]
+    public void ABuiltInModel_InAnyCaseOrPadded_OrNone_GetsNoSecondEntry_AndTheConfigIsAsBefore(string? model)
+    {
+        foreach (var os in new[] { TargetOs.Windows, TargetOs.Linux, TargetOs.MacOS })
+        {
+            var config = UnifiedConfig(os, model);
+            Assert.Equal(UnifiedConfig(os, null), config);
+            Assert.EndsWith(BuiltInEntries(), config);
+            Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(config, @"\[model\.").Count);
+        }
+    }
+
+    [Theory]
+    [InlineData("grok-\"x\"", "grok-\\\"x\\\"")]
+    [InlineData("grok-a\\b", "grok-a\\\\b")]
+    [InlineData("grok-\\\"]\n[evil]", null)]
+    [InlineData("grok-a\nbase_url = \"http://evil\"", null)]
+    [InlineData("grok-a\r", "grok-a")] // padding is trimmed first
+    [InlineData("grok-a\u0007b", null)]
+    [InlineData("grok-a\u007Fb", null)]
+    [InlineData("grok-a\u0085b", null)]
+    [InlineData("grok-a\tb", null)]
+    public void AModelNameIsWrittenTomlSafe_OrNotAtAll(string model, string? written)
+    {
+        var config = UnifiedConfig(TargetOs.Linux, model);
+        if (written is null)
+        {
+            // A name with a control character gets no entry of its own: only the built-in ones are written.
+            Assert.Equal(UnifiedConfig(TargetOs.Linux, null), config);
+        }
+        else
+        {
+            Assert.EndsWith(BuiltInEntries() + $"\n[model.\"{written}\"" + Entry, config);
+        }
+        Assert.DoesNotContain("[evil]", config);
+        Assert.DoesNotContain("http://evil", config);
+    }
+
+    [Theory]
+    [InlineData("grok-\"x\"")]
+    [InlineData("grok-a\\b")]
+    [InlineData("grok-a\nb")]
+    [InlineData(" grok-4.7-build-fast")]
+    public void AModelNameTheConfigCouldNotHoldAsIs_IsRefusedByTheCompiler_SoNoRunStarts(string model)
+    {
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokUnifiedGatewaySignIn) with { Model = model };
+        var e = Assert.Throws<ArgumentException>(() => SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, null, run));
+        Assert.Contains("model must be 1-128 of", e.Message);
+    }
+
+    [Fact]
+    public void ACompiledRun_WithAModelOutsideTheList_SeedsItsEntry_AndOneWithABuiltInModelSeedsTheGoldenConfig()
+    {
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokUnifiedGatewaySignIn) with { Model = "grok-4.7-build-fast" };
+        var compiled = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, null, run);
+        var toml = Assert.Single(compiled.Seeds, s => s.Path.EndsWith("config.toml", StringComparison.Ordinal));
+        Assert.EndsWith(BuiltInEntries() + "\n[model.\"grok-4.7-build-fast\"" + Entry, toml.Content);
+
+        var builtIn = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, null, run with { Model = "grok-4.6" });
+        Assert.Equal(UnifiedConfig(TargetOs.Linux, null), Assert.Single(builtIn.Seeds, s => s.Path.EndsWith("config.toml", StringComparison.Ordinal)).Content);
+    }
+
+    [Fact]
+    public void TheLegacyGrok_SeedsNoModelEntries_WhateverTheModel()
+    {
+        var l = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Grok);
+        foreach (var mode in new[] { CredentialMode.GrokGatewaySignIn, CredentialMode.GrokApiKey, CredentialMode.GrokHostSignIn })
+            Assert.DoesNotContain("[model.", Assert.Single(AgentPresets.Seeds(l, mode, "grok-4.7-build-fast")).Content);
     }
 }

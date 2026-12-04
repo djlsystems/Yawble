@@ -85,6 +85,8 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
 
         public string RunToken => gateway.Token.Value;
 
+        public string? ModelUsed => gateway.GrokModelUsed;
+
         /// <summary>
         /// The gateway was bound with the run's vhosts and allowlist before the compiler ran (it needs the port and
         /// token); the compiled plan must say the same, or the request and the gateway would disagree.

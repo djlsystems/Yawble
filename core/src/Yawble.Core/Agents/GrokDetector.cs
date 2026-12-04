@@ -30,7 +30,7 @@ namespace Yawble.Core.Agents;
 /// which build it is, and the agent that cannot run it gets <see cref="DetectedCli.WrongAgent"/>.
 /// </para>
 /// </summary>
-public class GrokDetector : AgentCliDetector
+public partial class GrokDetector : AgentCliDetector
 {
     /// <summary><see cref="DetectedCli.Variant"/> of the 1.0.x CLI.</summary>
     public const string Legacy = "legacy";
@@ -53,21 +53,45 @@ public class GrokDetector : AgentCliDetector
 
     /// <summary>
     /// Which build printed this --version output: <see cref="Unified"/> or <see cref="Legacy"/>, or null when it is not
-    /// "grok &lt;version&gt; ...". A trailing [unified] or [stable] marker decides; without one, the first version after
-    /// "grok " (the CLI's own; 2.x also prints the public version it matches) is unified from major 2 up.
+    /// "grok &lt;version&gt; ...". The version line is read (<see cref="VersionLine"/>): the first line that is "grok x.y.z",
+    /// or else the first line when none is. A trailing [unified] or [stable] marker on it decides; without one, the first
+    /// version after "grok " (the CLI's own; 2.x also prints the public version it matches) is unified from major 2 up.
     /// </summary>
     public static string? KindOf(string? output)
     {
-        var text = (output ?? "").Trim();
-        if (!text.StartsWith("grok ", StringComparison.OrdinalIgnoreCase)) return null;
-        var first = text.Split('\n')[0].TrimEnd();
-        if (first.EndsWith("[unified]", StringComparison.OrdinalIgnoreCase)) return Unified;
-        if (first.EndsWith("[stable]", StringComparison.OrdinalIgnoreCase)) return Legacy;
-        var version = System.Text.RegularExpressions.Regex.Match(first[5..], @"^\s*v?(\d+)\.\d+\.\d+");
+        var line = VersionLine(output);
+        if (line is null || !line.StartsWith("grok ", StringComparison.OrdinalIgnoreCase)) return null;
+        if (line.EndsWith("[unified]", StringComparison.OrdinalIgnoreCase)) return Unified;
+        if (line.EndsWith("[stable]", StringComparison.OrdinalIgnoreCase)) return Legacy;
+        var version = GrokVersion().Match(line);
         if (!version.Success || !int.TryParse(version.Groups[1].Value, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var major)) return null;
         return major >= 2 ? Unified : Legacy;
     }
+
+    /// <summary>
+    /// The line of a --version output that names the build, trimmed: a leading byte order mark is dropped, and blank lines
+    /// and lines that are not "grok x.y.z ..." (a warning, a notice) are skipped. A "grok x.y.z" line ending in a
+    /// [unified] or [stable] marker comes before one without (a notice such as "grok 3.0.0 is available" has none). With
+    /// no such line, the first non-blank line (which then names no build); null for empty output.
+    /// </summary>
+    public static string? VersionLine(string? output)
+    {
+        var lines = (output ?? "").Split('\n')
+            .Select(l => l.TrimStart(Bom).Trim()).Where(l => l.Length > 0).ToList();
+        if (lines.Count == 0) return null;
+        var versions = lines.Where(l => GrokVersion().IsMatch(l)).ToList();
+        return versions.FirstOrDefault(l => l.EndsWith("[unified]", StringComparison.OrdinalIgnoreCase) || l.EndsWith("[stable]", StringComparison.OrdinalIgnoreCase))
+            ?? versions.FirstOrDefault() ?? lines[0];
+    }
+
+    private const char Bom = '\uFEFF';
+
+    /// <summary>"grok " then the CLI's own version (an optional v, then x.y.z in ASCII digits), at the start of a line.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^grok \s*v?([0-9]+)\.[0-9]+\.[0-9]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex GrokVersion();
+
+    protected override string VersionSource(string stdout) => VersionLine(stdout) is { } line && GrokVersion().IsMatch(line) ? line : stdout;
 
     protected override DetectedCli WithVersionOutput(DetectedCli found, string? versionOutput)
     {
@@ -123,7 +147,7 @@ public class GrokDetector : AgentCliDetector
             : null;
 
     protected override string? CheckVersionOutput(string stdout) =>
-        stdout.TrimStart().StartsWith("grok ", StringComparison.OrdinalIgnoreCase)
+        VersionLine(stdout) is { } line && line.StartsWith("grok ", StringComparison.OrdinalIgnoreCase)
             ? null
             : "Its --version output does not look like xAI's Grok Build CLI ('grok <version> ...').";
 
