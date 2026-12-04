@@ -145,6 +145,34 @@ describe('no hard-coded colours in components', () => {
   });
 });
 
+describe('the agent CLI chips', () => {
+  /** The background and colour of the rule whose selector list names exactly this chip selector. */
+  function chipColours(selector: string): { background?: string; color?: string } {
+    for (const m of stylesCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!m[1]!.split(',').map((s) => s.trim()).includes(selector)) continue;
+      const decl = (p: string) => new RegExp(`(?:^|;)\\s*${p}\\s*:\\s*([^;]+)`).exec(m[2]!)?.[1]?.trim();
+      return { background: decl('background'), color: decl('color') };
+    }
+    return {};
+  }
+
+  it('Grok (unified) has a chip rule with theme colours, the same as Grok\'s', () => {
+    const { light, dark } = lightAndDark(stylesCss);
+    const unified = chipColours('.chip.cli-grok-unified');
+    expect(unified.background).toMatch(/^var\(--[\w-]+\)$/);
+    expect(unified.color).toMatch(/^var\(--[\w-]+\)$/);
+    for (const v of [unified.background!, unified.color!]) {
+      const name = /^var\((--[\w-]+)\)$/.exec(v)![1]!;
+      expect(light.has(name) && dark.has(name), name).toBe(true);
+    }
+    expect(unified).toEqual(chipColours('.chip.cli-grok'));
+  });
+
+  it('does not take Grok (unified) as a match for another selector', () => {
+    expect(chipColours('.chip.cli-grok-unified-x')).toEqual({});
+  });
+});
+
 describe('the dark palette', () => {
   it('gives every :root variable in styles.css a dark value', () => {
     const { light, dark } = lightAndDark(stylesCss);
