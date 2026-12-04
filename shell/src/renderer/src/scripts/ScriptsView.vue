@@ -456,7 +456,7 @@ watch(scriptRequest, (r) => { if (r) void openScript(r.id, r.teamId); }, { immed
       <div ref="work" class="work" :class="{ 'with-code': codeShown }" :style="workColumns" data-test="script-work">
         <div v-show="!phone || pane === 'files'" class="side">
           <ScriptFilesTree :files="open.files" :selected="file" :busy="busy.is('file') || codeWorking"
-            @pick="pick" @create="addFile" @folder="addFolder" @rename="renameFile" @remove="removeFile" @upload="upload" />
+            :create="addFile" :folder="addFolder" @pick="pick" @rename="renameFile" @remove="removeFile" @upload="upload" />
           <TileGrip v-if="!phone" axis="w" :store="filesPaneStore" />
         </div>
         <div v-show="!phone || pane === 'editor' || pane === 'output'" class="middle">
