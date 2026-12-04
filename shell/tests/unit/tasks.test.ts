@@ -163,8 +163,11 @@ describe('Settings > Integrations: programs agents may run', () => {
     await flushPromises();
     await w.find('[data-test=task-pwsh-deploy] [data-test=task-advanced]').trigger('click');
     await flushPromises();
-    const form = w.find('[data-test=task-pwsh-deploy] [data-test=task-form]');
-    expect(form.find('h4').text()).toBe('Advanced');
+    // The options open in a dialog named after the entry, not inside its row.
+    expect(w.find('[data-test=task-pwsh-deploy] [data-test=task-form]').exists()).toBe(false);
+    const dialog = w.find('[role=dialog]');
+    expect(dialog.find('h2').text()).toBe('Advanced options of pwsh-deploy');
+    const form = dialog.find('[data-test=task-form]');
     for (const field of ['task-name', 'task-timeout', 'task-bindings', 'task-check-after', 'task-watch']) expect(form.find(`[data-test=${field}]`).exists()).toBe(true);
     for (const gone of ['task-pinmode', 'task-env', 'task-cmdonly', 'task-description']) expect(form.find(`[data-test=${gone}]`).exists()).toBe(false);
     expect((form.find('[data-test=task-name]').element as HTMLInputElement).value).toBe('pwsh-deploy');
@@ -218,8 +221,9 @@ describe('Settings > Integrations: programs agents may run', () => {
     await flushPromises();
     await w.find('[data-test=task-add]').trigger('click');
     await flushPromises();
-    const form = w.find('[data-test=task-form]');
-    expect(form.find('h4').text()).toBe('Add a program yourself');
+    const dialog = w.find('[role=dialog]');
+    expect(dialog.find('h2').text()).toBe('Add a program yourself');
+    const form = dialog.find('[data-test=task-form]');
     expect((form.find('[data-test=task-program]').element as HTMLInputElement).value).toBe('');
     expect(form.find('[data-test=task-save]').attributes('disabled')).toBeDefined(); // nothing to save yet
     expect(calls.some((c) => c.method === 'tasks.save')).toBe(false);
