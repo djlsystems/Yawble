@@ -751,6 +751,13 @@ public sealed class SandboxLauncher(
             () => cliSettings?.DefaultModel(member.Cli), offered);
     }
 
+    /// <summary>
+    /// The model a run's record names at launch: the resolved one, except that a Grok (unified) run with none is given
+    /// <see cref="AgentPresets.GrokUnifiedModel"/> (its --model and GROK_DEFAULT_MODEL), so it records that.
+    /// </summary>
+    public static string RecordedModel(AgentCli cli, string resolved) =>
+        cli == AgentCli.GrokUnified ? AgentPresets.GrokUnifiedModel(resolved) : resolved;
+
     /// <summary>The credential mode a run of this CLI and kind uses (the one place it is decided; Describe uses it too).</summary>
     private CredentialMode ModeFor(AgentCli cli, RunKind kind, CredentialMode? configured)
     {
@@ -1066,7 +1073,7 @@ public sealed class SandboxLauncher(
                     compiled = SandboxRequestCompiler.Compile(policy, spec, host.Canonicalize);
                     foreach (var change in compiled.DeniedChanges) log?.Invoke($"{runKey}: {change.Describe()}");
                     // What this run really ran with, for the run's record (and cost over time): agent, resolved model, CLI version, argv.
-                    records.RanWith(runKey, member.Agent ?? cliName, resolvedModel.Model, resolvedModel.Source, cliInstall.Version,
+                    records.RanWith(runKey, member.Agent ?? cliName, RecordedModel(member.Cli, resolvedModel.Model), resolvedModel.Source, cliInstall.Version,
                         Agents.RunArgv.ForRecord(compiled.Argv, prompt, [token, .. layout.CliInstall.SecretEnvironment.Values, AgentPresets.CopilotPlaceholder(token)]));
                     if (request.Bus?.Checkout?.CloneBaseCommit is { } cloneBase) records.BaseCommit(runKey, cloneBase);
                     gateway.Configure(compiled.Gateway);
@@ -1188,6 +1195,9 @@ public sealed class SandboxLauncher(
 
                     guardrails.AddRange(PostRunChecks.Run(layout, mode, token));
                     var verdict = gateway.Verdict();
+                    // A Grok run launched on the CLI's own default: the record names the model its model requests used.
+                    if (member.Cli is AgentCli.Grok or AgentCli.GrokUnified && gateway.ModelUsed is { Length: > 0 } used)
+                        records.ModelUsed(runKey, used);
                     var end = exit.End;
                     // wxc-exec refuses a request with a structured error line on stderr and its code's exit code; it
                     // shares stderr with the workload, so only the last such line that agrees with the exit code counts.

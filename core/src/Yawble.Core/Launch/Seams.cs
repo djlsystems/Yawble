@@ -61,6 +61,12 @@ public interface IRunGateway : IAsyncDisposable
     /// reads https for it (public certificates only); null otherwise, and the run gets none of it.
     /// </summary>
     ReadWebTrust? ReadWeb => null;
+
+    /// <summary>
+    /// The model this run's first Grok model request used, as the provider reported it, else as the request named it;
+    /// null when none went through (or the run is not Grok's).
+    /// </summary>
+    string? ModelUsed => null;
 }
 
 /// <summary>

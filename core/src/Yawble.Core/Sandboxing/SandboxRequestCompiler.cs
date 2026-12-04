@@ -320,7 +320,7 @@ public static partial class SandboxRequestCompiler
                 policy.Compute.DiskMb),
             new GatewayPlan(run.GatewayPort, [.. policy.AllowHosts, .. AgentPresets.PassthroughHosts(run.Credential)],
                 AgentPresets.Vhosts(run.Credential)),
-            [.. AgentPresets.Seeds(l, run.Credential), .. ReadWebSeeds(l, run.ReadWeb)],
+            [.. AgentPresets.Seeds(l, run.Credential, run.Model), .. ReadWebSeeds(l, run.ReadWeb)],
             policy)
         { Argv = argv, DeniedChanges = deniedChanges };
 

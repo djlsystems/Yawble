@@ -45,6 +45,9 @@ public abstract partial class AgentCliDetector
     /// <summary>A problem with output that does not look like this CLI's own "--version".</summary>
     protected virtual string? CheckVersionOutput(string stdout) => null;
 
+    /// <summary>The part of the --version output the version number is read from (the first x.y.z in it): all of it by default.</summary>
+    protected virtual string VersionSource(string stdout) => stdout;
+
     /// <summary>Extra problems for a layout that works but should be changed (Claude's old ~/.claude/local install).</summary>
     protected virtual IEnumerable<string> LayoutWarnings(DetectionHost h, ResolvedProgram program) => [];
 
@@ -222,7 +225,7 @@ public abstract partial class AgentCliDetector
             return (null, null);
         }
         if (CheckVersionOutput(result.Stdout) is { } notIt) problems.Add(notIt);
-        var match = VersionNumber().Match(result.Stdout);
+        var match = VersionNumber().Match(VersionSource(result.Stdout));
         if (!match.Success)
         {
             problems.Add($"{shown} printed no version number");

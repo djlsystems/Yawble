@@ -148,7 +148,12 @@ native library.
   and a member hired later has both lists from its first run. A denial still wins over a team folder.
 - **Floor rules** nobody can loosen: no model-vendor API or sign-in host, no `*.yawble.internal`, no IP literals, no
   wildcard other than one domain allow (below), no grant that equals, contains or lies inside an implicit denial or the
-  app folder.
+  app folder. Cursor's domains (`cursor.com`, `cursor.sh`, `cursorapi.com`) are in `FloorRules.VendorDomains` and
+  `Vhosts.NeverConnect`, so no run reaches them. An exact host is plain ASCII letters, digits, `-` and `.`. The
+  gateway takes a host as sent only in those characters (or a bracketed IPv6 literal) and a port only as 1 to 5 ASCII
+  digits in 1..65535 (`RunGateway.ParsePort`), for CONNECT and plain HTTP alike; anything else is refused before any
+  lookup or dial. A host the floor refuses in a stored list (the global list, a member's override or loosen block) is
+  dropped at launch with a note in the effective policy (`PolicyMerger`); writing one is refused.
 - **Implicit grants and denials.** Read/write: the member's `repo/`, `home/` and `tmp/`. Read-only: the detected CLI's
   install folders, the app's `bin/` and `roles/`. Denied: `data/`, the database, credentials, `grok-home/`, every
   other member and team, the CLI's own config and credential folders, and on macOS `~/.ssh` and `~/Library/Keychains`.
@@ -294,7 +299,8 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
   - **Grok (unified)** (`grok-unified`, mode `GrokUnifiedGatewaySignIn`) runs xAI's grok 2.x the same way as the Grok agent
     (1.0.x): `GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth`, the three `*_BASE_URL` variables and, in the member's own
     `GROK_HOME/config.toml`, a `[model."<id>"]` entry per Grok model (`grok-4.7`, `grok-4.6`, `grok-4.5`) whose
-    `base_url` is `http://grok.yawble.internal/v1` and whose `env_key` is `YAWBLE_RUN_TOKEN`. The gateway puts the
+    `base_url` is `http://grok.yawble.internal/v1` and whose `env_key` is `YAWBLE_RUN_TOKEN`, plus one such entry for
+    the run's own model when it is not one of those (`AgentPresets.Seeds`). The gateway puts the
     person's xAI/Grok session (the one `GrokHome` reads, renewed by `GrokKeeper`) on each request. It is never a Cursor
     sign-in: on one, grok 2.x sends model turns to `api2.cursor.sh` whatever `GROK_CLI_CHAT_PROXY_BASE_URL` says.
     `GROK_CLOUD_AGENTS=0`, `GROK_CURSOR_RELAY_LOGIN=0`, `GROK_SIGN_IN_CHOOSER=0` and `GROK_DISABLE_EXPERIMENTS=1` keep
@@ -302,7 +308,10 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     `{"access_token":"<run token>","expires_in":3600,"issuer":"https://auth.x.ai"}` on every call. A `grok -p` run
     exits and leaves no daemon behind. `GrokDetector.KindOf` tells the two CLIs apart from `grok --version` (a trailing
     `[unified]` or `[stable]`, else the first version after `grok `, major 2 and up being 2.x); the agent that cannot run
-    the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start.
+    the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start. For both Grok agents
+    `grok.yawble.internal` offers and allows Grok models only (`RunGateway.GrokOnly.cs`): a `/v1/models` reply keeps
+    only entries whose every id, model and name is a `grok-*` id, and a request whose `model` is not one is refused
+    (403) before it goes upstream.
   - **Codex's terminal UI** reads the same `config.toml` as `codex exec`: `chatgpt_base_url` and a model provider with
     `requires_openai_auth = true` and `supports_websockets = false`, both on the gateway's plain-HTTP
     `codex.yawble.internal`. Codex's configuration reference documents both keys with no scheme requirement, and its
@@ -312,7 +321,8 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     placeholder at the next launch.
   - **Antigravity (Windows):** its sign-in is in Windows Credential Manager, which a sandbox cannot read. The launcher
     reads the entry at each launch and writes it to the member's `home/.gemini/antigravity-cli/antigravity-oauth-token`,
-    where the CLI reads it. It holds the real tokens, the agent can read it, and it is not removed after the run. The
+    where the CLI reads it. It holds the real tokens and the agent can read it. `AntigravitySignInFile` removes it when
+    the run ends, and before any run of that member on another CLI. The
     only check is on the entry read: a run whose entry is empty or not JSON text (not starting with `{`) is refused
     (`SandboxLauncher`). Nothing is copied back: `agy` refreshes the access token in that file itself and Google's
     refresh tokens do not rotate, so the credential store is never written from a run. On
