@@ -778,6 +778,10 @@ public https sites that are not on their allowlist, without a network request fo
   - Time only: no tokens or cost.
 - **Backlog**: work you want done, most important first.
   - Add an item, read it and mark it ready, then dispatch it to a team's Manager or to **A new team…**.
+  - **+ Add item** opens the **New backlog item** dialog: a title, the spec in Markdown and its attachments (attach,
+    drop or paste them on the dialog). **Upload document** opens the same dialog filled from a Markdown or text file
+    (its first `#` heading is the title). Cancel, Escape or the close button closes it without adding; if the add
+    fails, the dialog stays open with the error. What you typed is kept while you visit other pages.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
@@ -1200,7 +1204,9 @@ Typing yes in the chat still works. When a program fails and its output does not
 Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
 waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
 holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
-**Revoke** and **Advanced** on each entry and **Add a program yourself**. A program can take a secret from a
+**Revoke** and **Advanced** on each entry and **Add a program yourself**. **Advanced** opens the entry's options in
+a dialog; **Add a program yourself** opens the same dialog empty. Cancel or Escape closes it without saving; if Save
+fails, the dialog stays open with the error. A program can take a secret from a
 Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
 [Connections and integrations](connections-and-integrations.md#programs-agents-may-run).
 
@@ -1276,12 +1282,15 @@ when none is found, or with the version it found when that is older. Where the a
   Scripts page and the editor work without it.
 - **The Scripts page** (sidebar) lists every script with the teams that use it (or **Unassigned**) and how the last
   run went.
-  - **New script** asks for the team, a name and what to start from: **Describe it**, a blank script, or a starter
+  - **New script** and **Import…** each open a dialog. Cancel, Escape or the close button closes it without making
+    anything; if making the script fails, the dialog stays open with the error.
+  - **New script** asks for a name, what it does, the team and what to start from: **Describe it**, a blank script, or a starter
     (watch a folder, poll a page, ask an agent about each new item, a daily report). The team list has
     **Unassigned**: with a team the script is made and enabled on it in one step; with Unassigned no team uses it
     yet. A starter declares the settings it reads; set them in the script's Settings. With **Describe it** you type
     what the script should do: the script opens in the designer and its Concierge writes it from your description.
-  - **Import…** makes a new script from an exported script file, enabled on the team you pick or Unassigned. It
+  - **Import…** makes a new script from an exported script file, enabled on the team you pick or Unassigned; picking
+    the file imports it. It
     arrives as working files, not saved: nothing runs it until you read it and press Save, and Save checks it like
     any other script.
 - **A script's tile** on a team's page shows that team's last run of it, names the other teams that use it, and
