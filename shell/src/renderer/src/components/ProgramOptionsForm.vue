@@ -47,13 +47,22 @@ const tips = {
 
 /** Whether a command runs a script of a repository: the program, or its first argument that is not an option, is a relative path or a script file. */
 const SCRIPT = /\.(ps1|psm1|sh|bash|py|js|mjs|cjs|ts|rb|pl|cmd|bat)$/i;
-function isRelativePath(p: string): boolean {
-  return !/^([A-Za-z]:|[\\/]|~)/.test(p) && (/[\\/]/.test(p) || SCRIPT.test(p));
+/** A path that is not inside a repository: a drive or root path, UNC, ~, a URL, or one that starts with a variable. */
+const NOT_IN_A_REPO = /^([A-Za-z]:|[\\/]|~|%[^%]*%|\$)|:\/\//;
+/** The text without the spaces around it and one pair of matching quotes around it. */
+function unquoted(s: string): string {
+  const t = s.trim();
+  const m = /^(["'])(.*)\1$/s.exec(t);
+  return (m ? m[2] : t).trim();
+}
+function isRelativePath(text: string): boolean {
+  const p = unquoted(text);
+  if (!p || NOT_IN_A_REPO.test(p) || p.includes('=')) return false;
+  return /[\\/]/.test(p) || SCRIPT.test(p);
 }
 function runsARepositoryScript(program: string, args: string): boolean {
-  const p = program.trim();
-  if (p && isRelativePath(p)) return true;
-  const first = lines(args).find((a) => !a.startsWith('-'));
+  if (isRelativePath(program)) return true;
+  const first = lines(args).find((a) => !unquoted(a).startsWith('-'));
   return first !== undefined && isRelativePath(first);
 }
 

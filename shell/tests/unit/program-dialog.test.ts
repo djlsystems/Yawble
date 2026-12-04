@@ -107,8 +107,24 @@ describe('Repository: No repository', () => {
     w.unmount();
   });
 
-  for (const [program, args] of [['az', 'account\nshow'], ['npm', 'test'], ['C:\\tools\\report.exe', ''], ['/usr/bin/env', 'python3'], ['~/bin/tidy', '']] as const) {
-    it(`a program that is no script of a repository (${program}) saves with No repository and no folder`, async () => {
+  it('az with a quoted absolute path argument stays with No repository and saves without one', async () => {
+    const { api, saved } = fakeApi();
+    const w = await open(api);
+    await w.get('[data-test=task-program]').setValue('az');
+    await w.get('[data-test=task-args]').setValue('"C:\\Program Files\\input.txt"');
+    await flushPromises();
+    expect(value(w, 'task-repo')).toBe('');
+    await save(w);
+    expect(saved()[0]).toMatchObject({ program: 'az', repo: '', args: ['"C:\\Program Files\\input.txt"'] });
+    w.unmount();
+  });
+
+  for (const [program, args] of [['az', 'account\nshow'], ['npm', 'test'], ['C:\\tools\\report.exe', ''], ['/usr/bin/env', 'python3'], ['~/bin/tidy', ''],
+    ['az', '"C:\\Program Files\\input.txt"'], ['az', "'C:\\data\\in.json'"], ['"C:\\Program Files\\Tools\\report.exe"', ''], ['tool', '"/etc/app/conf.d/x"'],
+    ['curl', 'https://example.org/a/b'], ['robocopy', '\\\\server\\share\\x'], ['tidy', '~/x'], ['tidy', '"~/x.ps1"'],
+    ['tidy', '%USERPROFILE%\\x'], ['tidy', '$env:HOME/x'], ['tidy', '$HOME/x'], ['"%USERPROFILE%\\bin\\run.ps1"', ''],
+    ['tool', '--opt=path/x'], ['tool', '"--opt=path/x"'], ['tool', 'key=value/x']] as const) {
+    it(`a program that is no script of a repository (${program} ${args.replace('\n', ' ')}) saves with No repository and no folder`, async () => {
       const { api, saved } = fakeApi();
       const w = await open(api);
       await w.get('[data-test=task-program]').setValue(program);
@@ -124,7 +140,8 @@ describe('Repository: No repository', () => {
     });
   }
 
-  for (const [program, args] of [['scripts/deploy.ps1', ''], ['pwsh', '-File\ndeploy.ps1'], ['node', 'build.js'], ['.\\tools\\run.cmd', ''], ['bash', 'packaging/release.sh']] as const) {
+  for (const [program, args] of [['scripts/deploy.ps1', ''], ['pwsh', '-File\ndeploy.ps1'], ['node', 'build.js'], ['.\\tools\\run.cmd', ''], ['bash', 'packaging/release.sh'],
+    ['node', '"build.js"'], ['pwsh', "-File\n'scripts/deploy.ps1'"], ['"scripts/deploy.ps1"', ''], ['  \'tools\\run.cmd\'  ', '']] as const) {
     it(`a script of a repository (${program} ${args.replace('\n', ' ')}) takes the team's first repository`, async () => {
       const { api, saved } = fakeApi();
       const w = await open(api);
