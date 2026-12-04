@@ -66,7 +66,7 @@ function reportTime(at: string): string {
 
 <style scoped>
 .pane { width: 100%; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 14px;
-  padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+  padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: hidden; }
 .pane.running { border-left-color: var(--ok); }
 .title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .title strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -80,8 +80,11 @@ function reportTime(at: string): string {
 .muted { color: var(--muted); }
 .small { font-size: 12px; margin: 0; }
 p { margin: 0; }
-.reports { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+/* The reports take the pane's room that is left and scroll inside it: the pane keeps its height on the team's grid. */
+.reports { list-style: none; margin: 2px 0 0; padding: 0 2px 0 0; display: flex; flex-direction: column; gap: 4px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .reports li { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
 .reports time { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
-.report-text { overflow-wrap: anywhere; }
+.report-text { overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.reports .chip { flex: none; white-space: nowrap; }
 </style>
