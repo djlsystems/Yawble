@@ -276,14 +276,14 @@ public class ForwardHostTextTests
     public void PlainHttpHost_ReadsTheHostAsSent(string target, string? hostHeader, string? expected) =>
         Assert.Equal(expected, RunGateway.PlainHttpHost(target, hostHeader));
 
-    // ------------------------------------------------------------------ CONNECT is unchanged
+    // ------------------------------------------------------------------ CONNECT's host check is unchanged
 
     [Theory]
     [InlineData("ok.example.org:443", "HTTP/1.1 200")]
     [InlineData("[::1]:443", "HTTP/1.1 200")]
     [InlineData("cursor.com\0.example.org:443", "HTTP/1.1 403")]
     [InlineData("cursor.com%00.example.org:443", "HTTP/1.1 403")]
-    [InlineData("[::1]:443:443", "HTTP/1.1 403")]
+    [InlineData("[::1]443", "HTTP/1.1 403")]
     [InlineData("ok.example.org", "HTTP/1.1 403")] // CONNECT still needs a port
     public async Task Connect_IsUnchanged(string target, string expected)
     {
@@ -304,4 +304,223 @@ public class ForwardHostTextTests
             Assert.Single(f.Dialer!.Dialed);
         }
     }
+
+    // ------------------------------------------------------------------ the port: 1 to 5 ASCII digits, 1..65535
+
+    // Port texts that reach the gateway as sent (no space, CR or LF to break the request line).
+    private static readonly string[] BadPortsOnTheWire =
+        ["+80", "-80", "80\0", "%38%30", "0x50", "8_0", "٨٠", "８０", "", "0", "65536", "123456", "000080", "99999"];
+
+    public static TheoryData<string> BadPorts() => [.. BadPortsOnTheWire];
+
+    // A CONNECT whose request line carries a run token, sent as UTF-8 so a non-ASCII port arrives as its own bytes.
+    private static async Task<string> ConnectAsync(RunGateway gateway, string target)
+    {
+        var request = $"CONNECT {target} HTTP/1.1\r\n{ProxyClient.ProxyAuthorizationLine(gateway.ProxyUrl)}Host: x\r\n\r\n";
+        var (status, _) = await SendAsync(gateway, request);
+        return status;
+    }
+
+    private static void AssertBadConnectPort(GatewayFixture f, long run, string status)
+    {
+        Assert.StartsWith("HTTP/1.1 400", status);
+        var rows = f.Log.Read(run);
+        Assert.Contains(rows, e => e.Kind == GatewayEventKinds.BadRequest && e.Status == 400 && e.Detail!.Contains("port"));
+        Assert.DoesNotContain(rows, e => e.Kind is GatewayEventKinds.ConnectDenied or GatewayEventKinds.ConnectAllowed);
+        Assert.Empty(f.Dialer!.Resolved);
+        Assert.Empty(f.Dialer.Dialed);
+    }
+
+    [Theory]
+    [MemberData(nameof(BadPorts))]
+    public async Task Connect_AnAllowedHostWithABadPort_Is400_NothingResolvedOrDialed(string port)
+    {
+        await using var f = await FixtureAsync();
+        await using var gateway = f.StartRun(10, allowHosts: Allow);
+
+        AssertBadConnectPort(f, 10, await ConnectAsync(gateway, "ok.example.org:" + port));
+    }
+
+    // After a bracketed literal everything past "]:" is the port text, so a second port is a bad port.
+    [Theory]
+    [MemberData(nameof(BadPorts))]
+    [InlineData("443:443")]
+    public async Task Connect_ABracketedIpv6WithABadPort_Is400_NothingDialed(string port)
+    {
+        await using var f = await FixtureAsync();
+        await using var gateway = f.StartRun(11, allowHosts: [.. Allow, "::1"]);
+
+        AssertBadConnectPort(f, 11, await ConnectAsync(gateway, "[::1]:" + port));
+    }
+
+    [Theory]
+    [InlineData("cursor.com:443\0")]
+    [InlineData("cursor.com:+443")]
+    [InlineData("api.anthropic.com:0443\0")]
+    public async Task Connect_AFloorHostWithABadPort_Is400_NeverDialed(string target)
+    {
+        await using var f = await FixtureAsync();
+        await using var gateway = f.StartRun(12, allowHosts: [.. Allow, "cursor.com", "api.anthropic.com"]);
+
+        AssertBadConnectPort(f, 12, await ConnectAsync(gateway, target));
+    }
+
+    // A well-formed port is judged as before: 443 (with or without leading zeros) tunnels, any other is refused by the
+    // port allowlist; a bad host or a missing port is still the 403 malformed authority.
+    [Theory]
+    [InlineData("ok.example.org:443", "HTTP/1.1 200", null)]
+    [InlineData("ok.example.org:00443", "HTTP/1.1 200", null)]
+    [InlineData("ok.example.org:1", "HTTP/1.1 403", "port 1 is not allowed")]
+    [InlineData("ok.example.org:80", "HTTP/1.1 403", "port 80 is not allowed")]
+    [InlineData("ok.example.org:00080", "HTTP/1.1 403", "port 80 is not allowed")]
+    [InlineData("ok.example.org:65535", "HTTP/1.1 403", "port 65535 is not allowed")]
+    [InlineData("ok.example.org\0:+443", "HTTP/1.1 403", "malformed authority")]
+    [InlineData("[::1]", "HTTP/1.1 403", "malformed authority")]
+    [InlineData("[cursor.com]:+443", "HTTP/1.1 403", "malformed authority")]
+    [InlineData(":443", "HTTP/1.1 403", "malformed authority")]
+    [InlineData("ok.example.org:443:443", "HTTP/1.1 403", "malformed authority")] // split at the last ':', the host keeps a ':'
+    public async Task Connect_AWellFormedPortOrABadHost_IsJudgedAsBefore(string target, string expected, string? detail)
+    {
+        await using var f = await FixtureAsync();
+        await using var gateway = f.StartRun(13, allowHosts: Allow);
+
+        var status = await ConnectAsync(gateway, target);
+
+        Assert.StartsWith(expected, status);
+        var rows = f.Log.Read(13);
+        Assert.DoesNotContain(rows, e => e.Kind == GatewayEventKinds.BadRequest);
+        if (detail is null)
+        {
+            Assert.Single(f.Dialer!.Dialed);
+            Assert.Equal(443, f.Dialer.Dialed.Single().Port);
+        }
+        else
+        {
+            Assert.Empty(f.Dialer!.Dialed);
+            Assert.Contains(rows, e => e.Kind == GatewayEventKinds.ConnectDenied && e.Detail == detail);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(BadPorts))]
+    public async Task PlainHttp_AnAbsoluteFormTargetWithABadPort_Is400_NothingDialed(string port)
+    {
+        await using var f = await FixtureAsync();
+        await using var gateway = f.StartRun(14, allowHosts: Allow);
+
+        var (status, _) = await SendAsync(gateway, $"GET http://ok.example.org:{port}/x HTTP/1.1\r\nHost: ok.example.org\r\n\r\n");
+
+        AssertRefused(f, 14, status);
+    }
+
+    [Theory]
+    [MemberData(nameof(BadPorts))]
+    [InlineData(" 80")]
+    public async Task PlainHttp_AHostHeaderWithABadPort_Is400_NothingDialed(string port)
+    {
+        await using var f = await FixtureAsync();
+        await using var gateway = f.StartRun(15, allowHosts: Allow);
+
+        var (status, _) = await SendAsync(gateway, $"GET /x HTTP/1.1\r\nHost: ok.example.org:{port}\r\n\r\n");
+
+        AssertRefused(f, 15, status);
+    }
+
+    [Theory]
+    [InlineData("GET http://cursor.com:80\0/ HTTP/1.1\r\nHost: x\r\n\r\n")]
+    [InlineData("GET / HTTP/1.1\r\nHost: cursor.com:+80\r\n\r\n")]
+    [InlineData("GET http://{0}:+80/v1/models HTTP/1.1\r\nHost: x\r\n\r\n")]
+    [InlineData("GET /v1/models HTTP/1.1\r\nHost: {0}:80\0\r\n\r\n")]
+    public async Task PlainHttp_AFloorOrModelHostWithABadPort_Is400_NothingReached(string request)
+    {
+        await using var f = await FixtureAsync();
+        await using var gateway = f.StartRun(16, allowHosts: Allow);
+
+        var (status, _) = await SendAsync(gateway, string.Format(request, Vhosts.Model));
+
+        AssertRefused(f, 16, status);
+    }
+
+    [Theory]
+    [InlineData("GET http://{0}:1/v1/models HTTP/1.1\r\nHost: {0}\r\n")]
+    [InlineData("GET http://{0}:00080/v1/models HTTP/1.1\r\nHost: {0}\r\n")]
+    [InlineData("GET http://{0}:65535/v1/models HTTP/1.1\r\nHost: {0}\r\n")]
+    [InlineData("GET /v1/models HTTP/1.1\r\nHost: {0}:00080\r\n")]
+    [InlineData("GET /v1/models HTTP/1.1\r\nHost: {0}:65535\r\n")]
+    public async Task PlainHttp_AModelVhostWithAWellFormedPort_IsStillServed(string requestLine)
+    {
+        await using var f = await FixtureAsync();
+        await using var gateway = f.StartRun(17, allowHosts: Allow);
+
+        var request = string.Format(requestLine, Vhosts.Model) + $"Authorization: Bearer {gateway.Token.Value}\r\nConnection: close\r\n\r\n";
+        var (status, _) = await SendAsync(gateway, request);
+
+        Assert.StartsWith("HTTP/1.1 200", status);
+        Assert.Single(f.Upstream.Requests);
+        Assert.DoesNotContain(f.Log.Read(17), e => e.Kind == GatewayEventKinds.BadRequest);
+    }
+
+    [Theory]
+    [InlineData("GET http://example.com:1/ HTTP/1.1\r\nHost: x\r\n\r\n")]
+    [InlineData("GET http://example.com:00080/ HTTP/1.1\r\nHost: x\r\n\r\n")]
+    [InlineData("GET http://example.com:65535/ HTTP/1.1\r\nHost: x\r\n\r\n")]
+    [InlineData("GET / HTTP/1.1\r\nHost: example.com:00080\r\n\r\n")]
+    public async Task PlainHttp_AnOutsideHostWithAWellFormedPort_IsRefused403AsBefore(string request)
+    {
+        await using var f = await FixtureAsync();
+        await using var gateway = f.StartRun(18, allowHosts: Allow);
+
+        var (status, _) = await SendAsync(gateway, request);
+
+        Assert.StartsWith("HTTP/1.1 403", status);
+        var rows = f.Log.Read(18);
+        Assert.Contains(rows, e => e.Kind == GatewayEventKinds.HostDenied);
+        Assert.DoesNotContain(rows, e => e.Kind == GatewayEventKinds.BadRequest);
+        Assert.Empty(f.Dialer!.Dialed);
+    }
+
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("80", 80)]
+    [InlineData("00080", 80)]
+    [InlineData("443", 443)]
+    [InlineData("65535", 65535)]
+    [InlineData("+80", null)]
+    [InlineData("-80", null)]
+    [InlineData(" 80", null)]
+    [InlineData("80 ", null)]
+    [InlineData("80\0", null)]
+    [InlineData("\080", null)]
+    [InlineData("8\t0", null)]
+    [InlineData("%38%30", null)]
+    [InlineData("0x50", null)]
+    [InlineData("8_0", null)]
+    [InlineData("8,0", null)]
+    [InlineData("8.0", null)]
+    [InlineData("٨٠", null)]
+    [InlineData("８０", null)]
+    [InlineData("", null)]
+    [InlineData("0", null)]
+    [InlineData("00000", null)]
+    [InlineData("65536", null)]
+    [InlineData("99999", null)]
+    [InlineData("123456", null)]
+    [InlineData("000080", null)]
+    public void ParsePort_TakesOneToFiveAsciiDigitsInRange(string text, int? expected) =>
+        Assert.Equal(expected, RunGateway.ParsePort(text));
+
+    [Theory]
+    [InlineData("/x", "ok.example.org:00080", "ok.example.org")]
+    [InlineData("/x", "ok.example.org:65535", "ok.example.org")]
+    [InlineData("http://ok.example.org:1/", null, "ok.example.org")]
+    [InlineData("/x", "ok.example.org:+80", null)]
+    [InlineData("/x", "ok.example.org: 80", null)]
+    [InlineData("/x", "ok.example.org:80 ", null)]
+    [InlineData("/x", "ok.example.org:80\0", null)]
+    [InlineData("/x", "[::1]:+80", null)]
+    [InlineData("/x", "[::1]:", null)]
+    [InlineData("http://ok.example.org:000080/", null, null)]
+    [InlineData("http://ok.example.org:٨٠/", null, null)]
+    public void PlainHttpHost_ABadPortIsNull(string target, string? hostHeader, string? expected) =>
+        Assert.Equal(expected, RunGateway.PlainHttpHost(target, hostHeader));
 }
