@@ -16,7 +16,8 @@ import { vChange } from '../remoteAccess';
  * entry that is always allowed asks again the next time. What an entry holds that the form does not offer (variables
  * of the person's passed on, asking again after every commit, its note) is kept as it is.
  */
-const props = defineProps<{ api: YawbleApi; teamId: number; repos: string[]; entry: HostTaskInfo | null; busy?: boolean; saving?: boolean }>();
+// Shown in the program dialog (TasksPanel.vue); saveError: why its last Save or Ask me each time failed.
+const props = defineProps<{ api: YawbleApi; teamId: number; repos: string[]; entry: HostTaskInfo | null; busy?: boolean; saving?: boolean; saveError?: string | null }>();
 const emit = defineEmits<{ (e: 'save', def: HostTaskDef): void; (e: 'cancel'): void; (e: 'ask-each-time'): void }>();
 
 /** One "secret from a Connection" row: the variable, the Connection and which of its secret fields. */
@@ -96,16 +97,16 @@ async function refreshPreview() {
 }
 function save() { emit('save', defOf(form.value)); }
 
-onMounted(() => { void loadConnections(); void refreshPreview(); });
+const programBox = ref<HTMLInputElement | null>(null);
+onMounted(() => { programBox.value?.focus(); void loadConnections(); void refreshPreview(); });
 </script>
 
 <template>
   <div class="form" data-test="task-form">
-    <h4>{{ entry ? 'Advanced' : 'Add a program yourself' }}</h4>
     <p v-if="!entry" class="muted small" data-test="task-form-intro">You only need this to set one up by hand. An agent that needs a program asks you, and it appears here once you allow it.</p>
     <p v-if="error" class="error small" data-test="task-form-error">{{ error }}</p>
     <div class="grid">
-      <label>Program <input v-model="form.program" class="mono" data-test="task-program" placeholder="az, npm, or scripts/deploy.ps1" @input="refreshPreview" /></label>
+      <label>Program <input ref="programBox" v-model="form.program" class="mono" data-test="task-program" placeholder="az, npm, or scripts/deploy.ps1" @input="refreshPreview" /></label>
       <label>Name (agents run it by this name)<input v-model="form.name" class="mono" :disabled="!!entry" data-test="task-name" placeholder="deploy" @input="refreshPreview" /></label>
       <label v-if="!kept?.folder">Repository <select v-model="form.repo" data-test="task-repo" @change="refreshPreview"><option v-for="r in repos" :key="r" :value="r">{{ r }}</option></select></label>
       <label v-if="!kept?.folder">Folder inside it <input v-model="form.workdir" class="mono" data-test="task-workdir" @input="refreshPreview" /></label>
@@ -158,7 +159,8 @@ onMounted(() => { void loadConnections(); void refreshPreview(); });
         <p v-for="w in preview.warnings" :key="w" class="small warn">{{ w }}</p>
       </template>
     </div>
-    <div class="row">
+    <p v-if="saveError" class="error" data-test="task-form-save-error">{{ saveError }}</p>
+    <div class="row foot">
       <OnlyOnComputer :api="api" group="hostPrograms" />
       <button class="primary" v-change :disabled="!maySave || busy || !form.program.trim() || bindingsProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
       <button :disabled="busy" data-test="task-cancel-edit" @click="emit('cancel')">Cancel</button>
@@ -168,7 +170,7 @@ onMounted(() => { void loadConnections(); void refreshPreview(); });
 </template>
 
 <style scoped>
-.form { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 10px 0; background: var(--surface); }
+.foot { margin-top: 10px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 .wide { grid-column: 1 / -1; }
@@ -186,6 +188,5 @@ input, select, textarea { font: inherit; font-size: 13px; padding: 4px 7px; bord
 .bindings .label { font-size: 12.5px; }
 .binding { margin: 4px 0; }
 .small-btn { font-size: 12.5px; margin-top: 2px; }
-h4 { margin: 0 0 6px; font-size: 13px; }
 @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
 </style>
