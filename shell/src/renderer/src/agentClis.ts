@@ -26,6 +26,16 @@ export function cliVariantLabel(variant: string | null | undefined): string | nu
 }
 
 /**
+ * The status chip of an agent whose CLI is installed in the other build (agents.detect's wrongAgent is set: Grok 1.0.x for
+ * "Grok (unified)", 2.x for "Grok"). Its runs stop before they start, so the tile says what it needs instead of "Found".
+ */
+export function wrongBuildLabel(cliId: string): string {
+  if (cliId === 'grok-unified') return 'Needs Grok 2.x';
+  if (cliId === 'grok') return 'Needs Grok 1.0.x';
+  return 'Cannot run this build';
+}
+
+/**
  * Where an agent's model sign-in is during its runs, as agents.commandLine's signInMode says it: "held" (the run's gateway
  * holds it; the run has a run token only) or "copied" (the sign-in itself is inside the run). Antigravity's says why.
  * Any other value (an older core sends none) shows nothing.

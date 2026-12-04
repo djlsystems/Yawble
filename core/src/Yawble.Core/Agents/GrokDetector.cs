@@ -113,12 +113,11 @@ public partial class GrokDetector : AgentCliDetector
     {
         if (KindOf(versionOutput) is not { } kind) return found;
         if (kind == Runs) return found with { Variant = kind };
-        var version = found.Version ?? "of unknown version";
         var wrong = kind == Unified
-            ? $"The Grok CLI on this computer is {version}, the unified CLI (grok 2.x). The 'Grok' agent runs the 1.0.x CLI: "
+            ? $"The Grok CLI on this computer is {found.Version ?? "of unknown version"}, the unified CLI (grok 2.x). The 'Grok' agent runs the 1.0.x CLI: "
               + "set the team or member to the 'Grok (unified)' agent, or reinstall Grok 1.0.x."
-            : $"The Grok CLI on this computer is {version}, the 1.0.x CLI. The 'Grok (unified)' agent runs grok 2.x: "
-              + "set the team or member to the 'Grok' agent, or install grok 2.x.";
+            : $"grok {found.Version ?? "1.0.x"} is installed; Grok (unified) needs Grok 2.x. "
+              + "Install grok 2.x, or set the team or member to the 'Grok' agent, which runs 1.0.x.";
         return found with { Variant = kind, WrongAgent = wrong, Problems = [.. found.Problems, wrong] };
     }
 
