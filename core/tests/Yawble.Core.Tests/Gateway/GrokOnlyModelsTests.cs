@@ -162,6 +162,13 @@ public class GrokOnlyModelsTests
         """{"model":"claude-x","model":"grok-x"}""",
         """{"id":"grok-x","m""" + Backslash + """u006fdel":"claude-x"}""", // an escaped key is the same key
         """{"object":"model","owned_by":"claude-x"}""",
+        """{"id":"grok-x","slug":"claude-x"}""",
+        """{"slug":"claude-x","name":"grok-x"}""",
+        """{"id":"grok-x","model_id":"claude-x"}""",
+        """{"id":"grok-x","name":null}""",
+        """{"id":"grok-x","display_name":"claude-x"}""",
+        """{"id":"Claude Sonnet","name":"grok-x"}""", // a label is never an id
+        """{"name":"Grok 4.7 Build Fast"}""",         // a label alone names no model
     };
 
     [Theory]
@@ -397,6 +404,112 @@ public class GrokOnlyModelsTests
         Assert.Equal(HttpStatusCode.OK, (await PostAsync(http, gateway, Json("""{"model":"gpt-5.6"}"""), vhost: Vhosts.Xai)).Status);
         Assert.Equal(2, f.Upstream.Requests.Count);
     }
+
+    // ------------------------------------------------------------------ Grok Build 1.0.x asking for its models
+
+    /// <summary>GET /v1/models as the legacy 1.0.x CLI sends it: JSON wanted, and zstd offered beside gzip, deflate and br.</summary>
+    private static async Task<(HttpStatusCode Status, string Body)> LegacyListAsync(HttpClient http, RunGateway gateway)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"http://{Vhosts.Grok}/v1/models");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", gateway.Token.Value);
+        req.Headers.Accept.ParseAdd("application/json");
+        req.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip, deflate, br, zstd");
+        req.Headers.TryAddWithoutValidation("User-Agent", "grok/1.0.100");
+        req.Headers.TryAddWithoutValidation("x-grok-client-version", "1.0.100");
+        using var resp = await http.SendAsync(req, Ct);
+        return (resp.StatusCode, await resp.Content.ReadAsStringAsync(Ct));
+    }
+
+    /// <summary>The account's list as the Grok upstream names its models: an id and a display name each.</summary>
+    private const string NamedList =
+        """{"object":"list","data":[{"id":"grok-4.7","name":"Grok 4.7","object":"model"},""" +
+        """{"id":"grok-4.7-build-fast","name":"Grok 4.7 Build Fast","object":"model"},""" +
+        """{"id":"claude-sonnet-5-5","name":"Claude Sonnet 5.5","object":"model"},{"id":"gpt-5.6","name":"GPT 5.6"}]}""";
+
+    [Theory]
+    [InlineData(true, false)]  // the upstream answers zstd when the CLI offers it
+    [InlineData(false, true)]  // each model carries a display name
+    [InlineData(true, true)]
+    public async Task LegacyCli_ModelList_OffersTheAccountsGrokModels_AndKeepsThem(bool zstdWhenOffered, bool displayNames)
+    {
+        await using var f = await GrokFixtureAsync();
+        f.Upstream.V1ModelsZstdWhenAccepted = zstdWhenOffered;
+        if (displayNames) f.Upstream.V1ModelsJson = NamedList;
+        await using var gateway = f.StartRun(41);
+        using var http = ProxyClient.For(gateway);
+
+        var (status, body) = await LegacyListAsync(http, gateway);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(displayNames ? ["grok-4.7", "grok-4.7-build-fast"] : ["grok-4.7", "grok-4.7-build-fast", "GROK-4.6", "grok-4.5"], Ids(body));
+        foreach (var other in new[] { "claude", "gpt-", "composer" }) Assert.DoesNotContain(other, body, StringComparison.OrdinalIgnoreCase);
+        if (displayNames) Assert.Contains("\"name\":\"Grok 4.7 Build Fast\"", body);
+
+        // Upstream was asked only in encodings the gateway reads; the CLI's other headers went as sent.
+        var seen = Assert.Single(f.Upstream.Requests);
+        static string[] Codings(string list) => [.. list.Split(',').Select(c => c.Trim())];
+        Assert.Equal(["gzip", "deflate", "br"], Codings(seen.Headers["Accept-Encoding"]));
+        Assert.Equal(Codings(RunGateway.GrokModelsAcceptEncoding), Codings(seen.Headers["Accept-Encoding"]));
+        Assert.Equal("1.0.100", seen.Headers["x-grok-client-version"]);
+        Assert.Equal("Bearer " + FakeSecrets.GrokSession1, seen.Authorization);
+
+        // The list the run was answered is what Grok (1.0.x) offers now; Grok (unified) is not listed from it.
+        Assert.Equal(displayNames ? ["grok-4.7", "grok-4.7-build-fast"] : ["grok-4.7", "grok-4.7-build-fast", "GROK-4.6", "grok-4.5"],
+            f.Host.ModelLists.For(Yawble.Core.Policy.AgentCli.Grok));
+        Assert.Null(f.Host.ModelLists.For(Yawble.Core.Policy.AgentCli.GrokUnified));
+    }
+
+    [Fact]
+    public async Task LegacyCli_ModelList_WithoutTheDefault_IsKeptAsTheUpstreamListsIt()
+    {
+        await using var f = await GrokFixtureAsync();
+        f.Upstream.V1ModelsJson = """{"object":"list","data":[{"id":"grok-4.7","name":"Grok 4.7"},{"id":"grok-4.6","name":"Grok 4.6"},{"id":"claude-sonnet-5-5"}]}""";
+        await using var gateway = f.StartRun(42);
+        using var http = ProxyClient.For(gateway);
+
+        var (status, body) = await LegacyListAsync(http, gateway);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(["grok-4.7", "grok-4.6"], Ids(body));
+        Assert.Equal(["grok-4.7", "grok-4.6"], f.Host.ModelLists.For(Yawble.Core.Policy.AgentCli.Grok));
+    }
+
+    [Fact]
+    public async Task LegacyCli_ModelList_EmptyOrUnreachable_LeavesTheLastListOffered()
+    {
+        await using var f = await GrokFixtureAsync();
+        await using var gateway = f.StartRun(43);
+        using var http = ProxyClient.For(gateway);
+        Assert.Equal(HttpStatusCode.OK, (await LegacyListAsync(http, gateway)).Status);
+        string[] before = ["grok-4.7", "grok-4.7-build-fast", "GROK-4.6", "grok-4.5"];
+        Assert.Equal(before, f.Host.ModelLists.For(Yawble.Core.Policy.AgentCli.Grok));
+
+        // An empty list, or one with no Grok model, is passed on as it is and keeps no list.
+        foreach (var empty in new[] { """{"object":"list","data":[]}""", """{"data":[{"id":"claude-sonnet-5-5","name":"Claude"}]}""" })
+        {
+            f.Upstream.V1ModelsJson = empty;
+            var (status, body) = await LegacyListAsync(http, gateway);
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.Empty(Ids(body));
+            Assert.Equal(before, f.Host.ModelLists.For(Yawble.Core.Policy.AgentCli.Grok));
+        }
+
+        // An upstream that drops the connection: 502, logged, and the last list stands.
+        f.Upstream.V1ModelsJson = null;
+        f.Upstream.V1ModelsAbort = true;
+        using var fresh = ProxyClient.For(gateway);
+        var (down, answer) = await LegacyListAsync(fresh, gateway);
+        Assert.Equal(HttpStatusCode.BadGateway, down);
+        Assert.Contains("could not be reached", answer);
+        Assert.Contains(f.Log.Read(43), e => e.Kind == GatewayEventKinds.UpstreamError && e.Vhost == Vhosts.Grok && e.Status == 502);
+        Assert.Equal(before, f.Host.ModelLists.For(Yawble.Core.Policy.AgentCli.Grok));
+    }
+
+    [Theory]
+    [InlineData("""{"data":[{"slug":"grok-4.7"},{"model_id":"grok-4.6","display_name":"Grok 4.6"},{"id":"grok-4.5","name":"grok-4.5"}]}""", new[] { "grok-4.7", "grok-4.6", "grok-4.5" })]
+    [InlineData("""["grok-4.7","claude-x","grok-4.7"]""", new[] { "grok-4.7" })]
+    [InlineData("""{"models":[{"name":"grok-4.5"}],"data":[{"id":"grok-4.7","name":"Grok 4.7"}]}""", new[] { "grok-4.5", "grok-4.7" })]
+    [InlineData("""{"data":[{"id":"grok-4.7[fast=true]"}]}""", new string[0])] // not a plain id: not kept for a run's --model
+    public void GrokListIds_AreThePlainGrokIdsOffered(string filtered, string[] expected) =>
+        Assert.Equal(expected, RunGateway.GrokListIds(Encoding.UTF8.GetBytes(filtered)));
 
     [Fact]
     public void IsGrokModel_Decisions()

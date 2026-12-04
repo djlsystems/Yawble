@@ -266,6 +266,81 @@ public sealed class GrokRunModelTests
         Assert.Null(gateway.GrokModelUsed);
     }
 
+    // ------------------------------------------------------------------ a legacy run's model against the list its runs are answered
+
+    /// <summary>Runs nothing: Grok's listing never starts a process.</summary>
+    private sealed class NoRunner : ICliProcessRunner
+    {
+        public Task<CliProbeResult> RunAsync(CliProbeCommand command, CancellationToken ct) => throw new InvalidOperationException("no process in this test");
+    }
+
+    /// <summary>The catalog as the app builds it: the keeper's last `grok models` names the default, the gateway's list is <paramref name="answered"/>.</summary>
+    private static (ModelCatalog Catalog, ModelListsSeen Lists, string Home) Catalog(params string[] answered)
+    {
+        var home = Directory.CreateDirectory(Path.Combine(TestTemp.Root, "yawble-grok-list-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        var lists = new ModelListsSeen();
+        if (answered.Length > 0) lists.Record(Vhosts.Grok, answered);
+        var listing = new CliModelListing(home, _ => null, new NoRunner(), _ => null, () => "grok-4.7-build-fast\ngrok-4.7\n", seen: lists.For);
+        return (new ModelCatalog(listing), lists, home);
+    }
+
+    [Fact]
+    public async Task ALegacyRun_WhoseDefaultTheGatewayListDoesNotOffer_FallsBackToTheClisDefault_AndSaysSo()
+    {
+        var (catalog, _, home) = Catalog("grok-4.7", "grok-4.6");
+        try
+        {
+            var offered = await catalog.OfferedAsync(AgentCli.Grok, Ct);
+            var r = AgentModels.Resolve(null, "grok-4.7-build-fast", () => null, offered);
+            Assert.Equal(("", ModelSources.Cli, "grok-4.7-build-fast"), (r.Model, r.Source, r.Replaced));
+            Assert.Equal("The model grok-4.7-build-fast is no longer offered by Grok; this run uses the CLI's default.", AgentModels.ReplacedNote(r, AgentCli.Grok));
+
+            // A member's own model the list offers is kept.
+            var kept = AgentModels.Resolve("grok-4.6", "grok-4.7-build-fast", () => null, offered);
+            Assert.Equal(("grok-4.6", ModelSources.Member, (string?)null), (kept.Model, kept.Source, kept.Replaced));
+            Assert.Equal(["grok-4.7", "grok-4.6"], (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
+        }
+        finally { Directory.Delete(home, true); }
+    }
+
+    [Fact]
+    public async Task ALegacyRun_WhoseDefaultTheGatewayListOffers_KeepsIt()
+    {
+        var (catalog, _, home) = Catalog("grok-4.7", "grok-4.7-build-fast");
+        try
+        {
+            var r = AgentModels.Resolve(null, "grok-4.7-build-fast", () => null, await catalog.OfferedAsync(AgentCli.Grok, Ct));
+            Assert.Equal(("grok-4.7-build-fast", ModelSources.Agent, (string?)null), (r.Model, r.Source, r.Replaced));
+        }
+        finally { Directory.Delete(home, true); }
+    }
+
+    [Fact]
+    public async Task BeforeAnyListWasSeen_ALegacyRun_IsCheckedAgainstTheKeepersListingAsBefore()
+    {
+        var (catalog, _, home) = Catalog();
+        try
+        {
+            var r = AgentModels.Resolve(null, "grok-4.7-build-fast", () => null, await catalog.OfferedAsync(AgentCli.Grok, Ct));
+            Assert.Equal(("grok-4.7-build-fast", (string?)null), (r.Model, r.Replaced));
+        }
+        finally { Directory.Delete(home, true); }
+    }
+
+    [Fact]
+    public async Task AGrokUnifiedRun_IsNotCheckedAgainstTheGatewayList()
+    {
+        // Grok (unified) gets each model's gateway entry in its config, so a custom model the list lacks still runs.
+        var (catalog, lists, home) = Catalog("grok-4.7");
+        try
+        {
+            Assert.Null(lists.For(AgentCli.GrokUnified));
+            var r = AgentModels.Resolve("grok-4.7-build-fast", null, () => null, await catalog.OfferedAsync(AgentCli.GrokUnified, Ct));
+            Assert.Equal(("grok-4.7-build-fast", (string?)null), (r.Model, r.Replaced));
+        }
+        finally { Directory.Delete(home, true); }
+    }
+
     // ------------------------------------------------------------------ the request's model
 
     [Theory]

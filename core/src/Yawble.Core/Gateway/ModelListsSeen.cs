@@ -31,7 +31,13 @@ public sealed class ModelListsSeen(string? file = null)
         string text;
         try { text = Provenance.UsageMeter.Decode(reply, contentEncoding); }
         catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException) { return; }
-        var ids = CopilotIds(text);
+        Record(vhost, CopilotIds(text));
+    }
+
+    /// <summary>The ids a list offered, as the gateway read them (Grok's filtered list); nothing is kept when there are none.</summary>
+    public void Record(string vhost, IReadOnlyList<string> ids)
+    {
+        ids = [.. ids.Where(AgentModels.IsValidModel).Distinct(StringComparer.Ordinal)];
         if (ids.Count == 0) return;
         lock (_lock)
         {
@@ -42,10 +48,13 @@ public sealed class ModelListsSeen(string? file = null)
         }
     }
 
-    /// <summary>The latest list <paramref name="cli"/>'s runs were answered, or null.</summary>
+    /// <summary>
+    /// The latest list <paramref name="cli"/>'s runs were answered, or null. Grok (1.0.x) picks its model from the
+    /// grok.yawble.internal list; Grok (unified) is given its models in its config, so its list is not asked here.
+    /// </summary>
     public IReadOnlyList<string>? For(AgentCli cli)
     {
-        var vhost = cli switch { AgentCli.Copilot => Vhosts.Copilot, _ => null };
+        var vhost = cli switch { AgentCli.Copilot => Vhosts.Copilot, AgentCli.Grok => Vhosts.Grok, _ => null };
         if (vhost is null) return null;
         lock (_lock) return Load().TryGetValue(vhost, out var ids) ? ids : null;
     }
