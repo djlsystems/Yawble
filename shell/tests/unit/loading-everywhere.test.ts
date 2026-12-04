@@ -342,12 +342,12 @@ describe('a Save button in a dialog (Triggers)', () => {
     expect(w.get('[data-test=triggers-note]').text()).toContain('Saved nightly');
   });
 
-  it('a failed save restores the button and shows the error', async () => {
+  it('a failed save restores the button and shows the error in the trigger dialog, which stays open', async () => {
     const { f, w } = await editing();
     await w.get('[data-test=trigger-save]').trigger('click');
     await f.fail('triggers.save', 'cron is not valid');
     expect(busyOf(w, '[data-test=trigger-save]')).toEqual({ disabled: false, spinner: false, text: 'Save' });
-    expect(w.get('[data-test=triggers-error]').text()).toContain('cron is not valid');
+    expect(w.get('[data-test=trigger-form-error]').text()).toContain('cron is not valid');
   });
 });
 

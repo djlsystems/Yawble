@@ -247,23 +247,21 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-test('1280: New member opens the form; validation, Adding…, a refused add keeps the form, Cancel and Escape, an add closes it', async ({ browser }) => {
+test('1280: New member opens its dialog; validation, Adding…, a refused add keeps the dialog, Cancel and Escape, an add closes it', async ({ browser }) => {
   const { page, ctx, errors, adds, hold, release, refuse } = await open(browser);
   await page.locator('[data-test=member-card-new]').click();
   const form = page.locator('[data-test=add-agent-form]');
   await expect(form).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /^New member · / })).toBeVisible();
   await expect(page.locator('[data-test=add-agent-name]')).toBeFocused();
   const add = page.locator('[data-test=add-agent]');
   await expect(add, 'empty name: Add disabled').toBeDisabled();
   await page.locator('[data-test=add-agent-name]').fill('   ');
   await expect(add, 'blank name: Add disabled').toBeDisabled();
-  // The form fits the default tile: Add and Cancel visible inside it.
+  // A dialog, not a form in the tile: Add and Cancel are in the dialog, the tile holds none of it.
   for (const b of ['add-agent', 'add-agent-cancel']) {
-    const inside = await page.locator(`[data-test=${b}]`).evaluate((el) => {
-      const t = el.closest('.new-tile')!.getBoundingClientRect(); const r = el.getBoundingClientRect();
-      return r.top >= t.top && r.bottom <= t.bottom && r.left >= t.left && r.right <= t.right;
-    });
-    expect.soft(inside, `${b} inside the New member tile`).toBe(true);
+    const where = await page.locator(`[data-test=${b}]`).evaluate((el) => ({ dialog: !!el.closest('[role=dialog]'), tile: !!el.closest('.new-tile') }));
+    expect.soft(where, `${b} in the New member dialog`).toEqual({ dialog: true, tile: false });
   }
   // Escape cancels.
   await page.locator('[data-test=add-agent-name]').fill('Developer Priya');
