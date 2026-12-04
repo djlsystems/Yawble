@@ -36,6 +36,14 @@ const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, que
 const dialog = (w: VueWrapper) => w.find('[role=dialog]');
 const escape = async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await flushPromises(); };
 const focused = (test: string) => (document.activeElement as HTMLElement | null)?.getAttribute('data-test') === test;
+/** A call that stays pending until the test settles it. */
+function pending<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: Error) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+async function settle() { for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 5)); await flushPromises(); } }
 
 beforeEach(() => resetBacklogDraft());
 afterEach(() => { document.body.innerHTML = ''; resetBacklogDraft(); });
@@ -105,6 +113,54 @@ describe('Backlog: + Add item', () => {
     expect(dialog(w).find('[data-test=backlog-new-error]').text()).toContain('The title is taken.');
     expect((w.get('[data-test=backlog-new-title]').element as HTMLInputElement).value).toBe('Faster search');
     expect(w.find('[data-test=backlog-error]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('Escape and the close button do nothing while the add runs; its failure then shows in the dialog, and the next open starts without it', async () => {
+    const call = pending<unknown>();
+    const { api } = backlog(() => call.promise);
+    const w = await open(api);
+    await w.get('[data-test=backlog-new-title]').setValue('Faster search');
+    await w.get('[data-test=backlog-new-save]').trigger('click');
+    await escape();
+    expect(dialog(w).exists()).toBe(true);
+    await w.get('[data-test=modal-close]').trigger('click');
+    expect(dialog(w).exists()).toBe(true);
+    call.reject(new Error('The title is taken.'));
+    await flushPromises();
+    expect(dialog(w).find('[data-test=backlog-new-error]').text()).toContain('The title is taken.');
+    expect((w.get('[data-test=backlog-new-title]').element as HTMLInputElement).value).toBe('Faster search');
+
+    await escape();
+    expect(dialog(w).exists()).toBe(false);
+    await w.get('[data-test=backlog-add]').trigger('click');
+    await flushPromises();
+    expect(dialog(w).exists()).toBe(true);
+    expect(w.find('[data-test=backlog-new-error]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('an add that succeeds after Escape was pressed still sends its attachments', async () => {
+    const call = pending<unknown>();
+    const { api, sent } = fakeApi({
+      'backlog.list': () => [], 'backlog.item': () => ({ ...item, dispatches: [] }), 'backlog.add': () => call.promise,
+      'backlog.attach': () => ({ ...item, attachments: [] }),
+    });
+    const w = await open(api);
+    await w.get('[data-test=backlog-new-title]').setValue('Faster search');
+    const input = w.get('[data-test=backlog-new-attach-input]').element as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File(['one'], 'one.txt')], configurable: true });
+    input.dispatchEvent(new Event('change'));
+    await settle();
+    expect(w.findAll('[data-test=backlog-new-attachment]')).toHaveLength(1);
+    await w.get('[data-test=backlog-new-save]').trigger('click');
+    await escape();
+    expect(dialog(w).exists()).toBe(true);
+    expect(w.findAll('[data-test=backlog-new-attachment]')).toHaveLength(1);
+    call.resolve(item);
+    await settle();
+    expect(dialog(w).exists()).toBe(false);
+    expect(sent('backlog.attach').map((c) => c.params)).toEqual([{ id: 11, name: 'one.txt', base64: btoa('one') }]);
     w.unmount();
   });
 });
@@ -196,6 +252,50 @@ describe('Tasks: Add a program yourself and Advanced', () => {
     await w.get('[data-test=task-add]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=task-form-save-error]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  for (const [what, button] of [['Add a program yourself', '[data-test=task-add]'], ['Advanced', '[data-test=task-deploy] [data-test=task-advanced]']] as const) {
+    it(`${what}: Escape and the close button do nothing while the save runs; its failure then shows in the dialog`, async () => {
+      const call = pending<unknown>();
+      const { api } = tasks(() => call.promise);
+      const w = await open(api, button);
+      if (what === 'Add a program yourself') {
+        await w.get('[data-test=task-program]').setValue('npm');
+        await flushPromises();
+      }
+      await w.get('[data-test=task-save]').trigger('click');
+      await flushPromises();
+      await escape();
+      expect(dialog(w).exists()).toBe(true);
+      await w.get('[data-test=modal-close]').trigger('click');
+      expect(dialog(w).exists()).toBe(true);
+      call.reject(new Error('The name is taken.'));
+      await flushPromises();
+      expect(dialog(w).find('[data-test=task-form-save-error]').text()).toContain('The name is taken.');
+      expect(w.find('[data-test=tasks-error]').exists()).toBe(false);
+
+      await escape();
+      expect(dialog(w).exists()).toBe(false);
+      w.unmount();
+    });
+  }
+
+  it('Advanced: Escape does nothing while Ask me each time runs; its failure then shows in the dialog', async () => {
+    const call = pending<unknown>();
+    const { api } = fakeApi({
+      'tasks.list': () => ({ tasks: [entry], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.asks': () => [], 'integrations.connections': () => [],
+      'tasks.preview': () => ({ problem: null, programResolved: 'C:\\pwsh.exe', commit: 'abc', pinned: [], warnings: [], commandLineOnly: false }),
+      'tasks.revoke': () => call.promise,
+    });
+    const w = await open(api, '[data-test=task-deploy] [data-test=task-advanced]');
+    await dialog(w).get('[data-test=task-ask-each-time]').trigger('click');
+    await flushPromises();
+    await escape();
+    expect(dialog(w).exists()).toBe(true);
+    call.reject(new Error('Not now.'));
+    await flushPromises();
+    expect(dialog(w).find('[data-test=task-form-save-error]').text()).toContain('Not now.');
     w.unmount();
   });
 });

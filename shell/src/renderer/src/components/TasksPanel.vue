@@ -75,7 +75,9 @@ async function act(work: () => Promise<unknown>, done?: string, label = '', inFo
 /** The entry the program dialog edits; null for "Add a program yourself" (or an entry no longer listed). */
 const editedTask = computed(() => (editing.value ? allowed.value.find((t) => t.def.name === editing.value) ?? null : null));
 const formOpen = computed(() => teamId.value !== null && (editing.value === '' || !!editedTask.value));
-function closeForm() { editing.value = null; formError.value = null; }
+/** While a save or Ask me each time runs, the dialog stays open (Cancel, Escape, the close button and the backdrop do nothing), so its error shows in it. */
+function closeForm() { if (busy.value) return; resetForm(); }
+function resetForm() { editing.value = null; formError.value = null; }
 function openForm(name: string) { formError.value = null; editing.value = name; }
 
 /** The team the panel shows, for a change: every action needs one (the core refuses teamId null). */
@@ -179,7 +181,7 @@ const lastText = (t: HostTaskInfo) => {
 };
 const durationOf = (r: TaskRun) => (r.endedAt ? `${Math.round((Date.parse(r.endedAt) - Date.parse(r.startedAt)) / 1000)} s` : '');
 
-watch(teamId, () => { closeForm(); covering.value = null; void load(); });
+watch(teamId, () => { resetForm(); covering.value = null; void load(); });
 onMounted(load);
 </script>
 
