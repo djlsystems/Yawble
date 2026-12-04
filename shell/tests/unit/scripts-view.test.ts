@@ -379,13 +379,16 @@ describe('the Scripts page', () => {
     expect(f.of('scripts.write').at(-1)!.params).toEqual({ id: 9, path: 'lib/tools.js', text: '' });
     expect(w.get('[data-test=script-files] li.on .name').text()).toBe('tools.js');
 
-    // A name already there is not written over.
+    // A name already there is not written over: the New file dialog stays open and says why.
     await w.get('[data-test=script-new-file]').trigger('click');
     await w.get('[data-test=script-new-file-name]').setValue('main.js');
     await w.get('[data-test=script-naming]').trigger('submit');
     await flushPromises();
-    expect(w.get('[data-test=scripts-error]').text()).toBe('There is already a main.js.');
+    expect(w.get('[data-test=script-naming-error]').text()).toBe('There is already a main.js.');
+    expect(w.find('[data-test=scripts-error]').exists()).toBe(false);
     expect(f.files['main.js']).toContain("log('hi')");
+    await w.get('[data-test=script-naming-cancel]').trigger('click');
+    expect(w.find('[data-test=script-naming]').exists()).toBe(false);
 
     await w.get('[data-test=script-new-folder]').trigger('click');
     await w.get('[data-test=script-new-file-name]').setValue('data');

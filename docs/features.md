@@ -876,6 +876,10 @@ public https sites that are not on their allowlist, without a network request fo
   size and when it was last modified.
   - Every member reads and writes it as plain files.
   - You can browse, read, edit, upload (up to 25 MB), rename and delete there.
+  - **New file** and **New folder** open a dialog ("New file" / "New folder") with one name field, which has the
+    focus, and Cancel and Create. Cancel, Escape or the close button make nothing; a name that cannot be made keeps
+    the dialog open with the reason in it. A new file with no extension gets `.md` and opens for editing. **Rename**
+    stays a box above the list, filled with the entry's name.
   - An open file has one menu button (☰) in its preview: **Edit**, **View source** (HTML), **Open with default
     program** and **Move to Backlog**.
   - An **HTML** document is shown formatted. It runs no script and loads nothing from the network, so a page that
@@ -1317,8 +1321,11 @@ when none is found, or with the version it found when that is older. Where the a
   - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
     (up to 1 MB each, at most 500 files); each row has Rename and Delete. A run and the code concierge are given every
     file and folder, however many folders the script has; a script's folder that holds more than 20,000 files and
-    folders together is not listed, run or copied, and the error says so. A new file's path starts in the folder of the open file,
-    and an upload goes there. Renaming to a path in another folder moves the file.
+    folders together is not listed, run or copied, and the error says so. **New file** and **New folder** open a dialog
+    ("New file" / "New folder") with one path field, which has the focus, and Cancel and Add file / Add folder; Cancel,
+    Escape or the close button make nothing, and a path that cannot be made (one already there, say) keeps the dialog
+    open with the reason in it. A new file's path starts in the folder of the open file, and an upload goes there.
+    Rename edits the row's path in place; renaming to a path in another folder moves the file.
   - **The editor** colours JavaScript and JSON, numbers the lines and finds text with Ctrl+F (Cmd+F on a Mac). What
     you type is written to the script's working files as you go. **Tab** indents the line or the selected lines and
     **Shift+Tab** outdents them; to leave the editor with the keyboard, press **Esc** and then Tab.

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-// Board, Tasks and Scripts: every Add or Edit button opens a dialog (components/Modal.vue) with the form, never a form
-// inline. For each: the button opens the dialog with its title and the focus in its first field; Save calls the same
-// method and closes it; Cancel, Escape and the close button close it without saving; a failed save keeps it open with
-// the error inside it.
+// Board, Tasks, Scripts (and a script's files) and Documents: every Add, New or Edit button opens a dialog
+// (components/Modal.vue) with the form, never a form inline. For each: the button opens the dialog with its title and
+// the focus in its first field; Save calls the same method and closes it; Cancel, Escape and the close button close it
+// without saving; a failed save keeps it open with the error inside it. Only an in-place rename of a row stays inline.
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { reactive } from 'vue';
@@ -10,6 +10,8 @@ import BacklogView from '../../src/renderer/src/board/BacklogView.vue';
 import { resetBacklogDraft } from '../../src/renderer/src/board/backlogDraft';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
 import ScriptLibrary, { type LibraryForms } from '../../src/renderer/src/scripts/ScriptLibrary.vue';
+import ScriptFilesTree from '../../src/renderer/src/scripts/ScriptFilesTree.vue';
+import DocumentsBrowser from '../../src/renderer/src/components/DocumentsBrowser.vue';
 import { useBusy } from '../../src/renderer/src/busy';
 import type { HostTaskInfo } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -297,6 +299,164 @@ describe('Scripts: New script and Import…', () => {
     await pickFile(w);
     expect(dialog(w).find('[data-test=scripts-import-error]').text()).toContain('This is not a script file.');
     expect(failed).toEqual([]);
+    w.unmount();
+  });
+});
+
+describe("Scripts: a script's files, New file and New folder", () => {
+  const files = [{ path: 'lib', size: 0, folder: true }, { path: 'lib/pipes.js', size: 3, folder: false }, { path: 'main.js', size: 5, folder: false }];
+  /** The tree with an owner that answers like the Scripts page: null when made, else why not. */
+  function tree(fail: Record<string, string> = {}) {
+    const asked: string[] = [];
+    const answer = (kind: string) => async (path: string) => { asked.push(`${kind} ${path}`); await Promise.resolve(); return fail[path] ?? null; };
+    const w = mount(ScriptFilesTree, { attachTo: document.body, props: { files, selected: 'lib/pipes.js', create: answer('file'), folder: answer('folder') } });
+    return { w, asked };
+  }
+  const box = (w: VueWrapper) => w.get('[data-test=script-new-file-name]').element as HTMLInputElement;
+
+  for (const [button, title, kind] of [['script-new-file', 'New file', 'file'], ['script-new-folder', 'New folder', 'folder']] as const) {
+    it(`${title} opens the ${title} dialog with the focus in its path; Save asks for it and closes the dialog`, async () => {
+      const { w, asked } = tree();
+      await w.get(`[data-test=${button}]`).trigger('click');
+      await flushPromises();
+      expect(dialog(w).find('h2').text()).toBe(title);
+      expect(dialog(w).find('[data-test=script-naming]').exists()).toBe(true);
+      expect(focused('script-new-file-name')).toBe(true);
+      expect(box(w).value).toBe('lib/');
+      await w.get('[data-test=script-new-file-name]').setValue('lib/tools');
+      await w.get('[data-test=script-naming]').trigger('submit');
+      await flushPromises();
+      expect(asked).toEqual([`${kind} lib/tools`]);
+      expect(dialog(w).exists()).toBe(false);
+      w.unmount();
+    });
+
+    it(`${title}: Cancel, Escape and the close button close it without asking`, async () => {
+      const { w, asked } = tree();
+      for (const close of ['cancel', 'escape', 'x'] as const) {
+        await w.get(`[data-test=${button}]`).trigger('click');
+        await flushPromises();
+        await w.get('[data-test=script-new-file-name]').setValue('lib/tools');
+        if (close === 'cancel') await w.get('[data-test=script-naming-cancel]').trigger('click');
+        else if (close === 'escape') await escape();
+        else await w.get('[data-test=modal-close]').trigger('click');
+        expect(dialog(w).exists(), close).toBe(false);
+      }
+      expect(asked).toEqual([]);
+      w.unmount();
+    });
+
+    it(`${title}: a failed create keeps the dialog open with the error and the path typed`, async () => {
+      const { w, asked } = tree({ 'main.js': 'There is already a main.js.' });
+      await w.get(`[data-test=${button}]`).trigger('click');
+      await w.get('[data-test=script-new-file-name]').setValue('main.js');
+      await w.get('[data-test=script-naming]').trigger('submit');
+      await flushPromises();
+      expect(asked).toEqual([`${kind} main.js`]);
+      expect(dialog(w).find('[data-test=script-naming-error]').text()).toBe('There is already a main.js.');
+      expect(box(w).value).toBe('main.js');
+      w.unmount();
+    });
+  }
+
+  it("a row's rename stays in place in its row, not in a dialog", async () => {
+    const { w } = tree();
+    await w.get('[data-test="script-file-rename-main.js"]').trigger('click');
+    expect(dialog(w).exists()).toBe(false);
+    expect(w.find('li [data-test=script-rename-name]').exists()).toBe(true);
+    await w.get('[data-test=script-rename-name]').setValue('start.js');
+    await w.get('[data-test=script-rename-ok]').trigger('submit');
+    expect(w.emitted('rename')).toEqual([['main.js', 'start.js']]);
+    w.unmount();
+  });
+});
+
+describe('Documents: New file and New folder', () => {
+  const team = teams[0]!;
+  const notes = { name: 'notes.md', path: 'notes.md', folder: false, size: 9, modified: '' };
+  function docs(answers: Record<string, (params: Record<string, unknown>) => unknown> = {}) {
+    return fakeApi({
+      'docs.list': (p) => ({ path: p.path ?? '', entries: [notes] }),
+      'docs.mkdir': () => ({ ok: true }),
+      'docs.write': (p) => ({ path: p.path, name: String(p.path), size: 0, modified: '', kind: 'markdown', text: p.text }),
+      'docs.rename': () => ({ path: 'todo.md' }),
+      ...answers,
+    });
+  }
+  async function open(api: YawbleApi, button: string) {
+    const w = mount(DocumentsBrowser, { props: { team, api }, attachTo: document.body });
+    await flushPromises();
+    await w.get(`[data-test=${button}]`).trigger('click');
+    await flushPromises();
+    return w;
+  }
+
+  it('New file opens the New file dialog with the focus in its name; Create sends docs.write, closes it and opens the file', async () => {
+    const { api, sent } = docs();
+    const w = await open(api, 'docs-new-file');
+    expect(dialog(w).find('h2').text()).toBe('New file');
+    expect(dialog(w).find('[data-test=docs-new]').exists()).toBe(true);
+    expect(focused('docs-name')).toBe(true);
+    await w.get('[data-test=docs-name]').setValue('plan');
+    await w.get('[data-test=docs-new]').trigger('submit');
+    await flushPromises();
+    expect(sent('docs.write').map((c) => c.params)).toEqual([{ teamId: 3, path: 'plan.md', text: '# plan\n\n' }]);
+    expect(dialog(w).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('New folder opens the New folder dialog with the focus in its name; Create sends docs.mkdir and closes it', async () => {
+    const { api, sent } = docs();
+    const w = await open(api, 'docs-new-folder');
+    expect(dialog(w).find('h2').text()).toBe('New folder');
+    expect(focused('docs-name')).toBe(true);
+    await w.get('[data-test=docs-name]').setValue('specs');
+    await w.get('[data-test=docs-new]').trigger('submit');
+    await flushPromises();
+    expect(sent('docs.mkdir').map((c) => c.params)).toEqual([{ teamId: 3, path: '', name: 'specs' }]);
+    expect(dialog(w).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('Cancel, Escape and the close button close it without making anything', async () => {
+    const { api, sent } = docs();
+    const w = await open(api, 'docs-new-file');
+    for (const close of ['cancel', 'escape', 'x'] as const) {
+      if (close !== 'cancel') { await w.get('[data-test=docs-new-folder]').trigger('click'); await flushPromises(); }
+      await w.get('[data-test=docs-name]').setValue('specs');
+      if (close === 'cancel') await w.get('[data-test=docs-new-cancel]').trigger('click');
+      else if (close === 'escape') await escape();
+      else await w.get('[data-test=modal-close]').trigger('click');
+      expect(dialog(w).exists(), close).toBe(false);
+    }
+    expect(sent('docs.mkdir')).toHaveLength(0);
+    expect(sent('docs.write')).toHaveLength(0);
+    w.unmount();
+  });
+
+  it('a failed create keeps the dialog open with the error in it, not on the page', async () => {
+    const { api } = docs({ 'docs.mkdir': () => { throw new Error('specs already exists.'); } });
+    const w = await open(api, 'docs-new-folder');
+    await w.get('[data-test=docs-name]').setValue('specs');
+    await w.get('[data-test=docs-new]').trigger('submit');
+    await flushPromises();
+    expect(dialog(w).find('[data-test=docs-new-error]').text()).toBe('specs already exists.');
+    expect(w.find('[data-test=docs-error]').exists()).toBe(false);
+    expect((w.get('[data-test=docs-name]').element as HTMLInputElement).value).toBe('specs');
+    w.unmount();
+  });
+
+  it("Rename keeps its inline box above the list and sends docs.rename", async () => {
+    const { api, sent } = docs();
+    const w = mount(DocumentsBrowser, { props: { team, api }, attachTo: document.body });
+    await flushPromises();
+    await w.get('.mini[title=Rename]').trigger('click');
+    expect(dialog(w).exists()).toBe(false);
+    await w.get('[data-test=docs-rename-name]').setValue('todo.md');
+    await w.get('[data-test=docs-rename-ok]').trigger('click');
+    await flushPromises();
+    expect(sent('docs.rename').map((c) => c.params)).toEqual([{ teamId: 3, path: 'notes.md', name: 'todo.md' }]);
+    expect(w.find('[data-test=docs-rename-name]').exists()).toBe(false);
     w.unmount();
   });
 });
