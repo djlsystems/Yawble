@@ -32,13 +32,22 @@ if [ -L "$staged" ] || [ ! -d "$staged" ] || [ ! -f "$staged/Contents/Info.plist
 if [ -L "$target" ] || [ ! -d "$target" ]; then say "no installed bundle at $target; nothing changed"; exit 1; fi
 
 # Wait for the app and the core (the given pids, and anything still running from the installed bundle) to end.
+# The first executable path read from stdin that lies inside the target bundle. A function, so that no case pattern
+# sits inside $( ): macOS /bin/sh is bash 3.2, which takes a case pattern's ")" there as the end of the substitution.
+first_in_target() {
+  while IFS= read -r c; do
+    case "$c" in "$target"/*) echo "$c"; return 0 ;; esac
+  done
+  return 0
+}
+
 deadline=$(( $(date +%s) + ${YAWBLE_UPDATE_WAIT:-60} ))
 while :; do
   busy=
   for p in "$@"; do if kill -0 "$p" 2>/dev/null; then busy="process $p"; break; fi; done
   if [ -z "$busy" ]; then
     # macOS ps prints each process's executable path in comm.
-    running=$(ps -axww -o comm= 2>/dev/null | while IFS= read -r c; do case "$c" in "$target"/*) echo "$c"; break ;; esac; done)
+    running=$(ps -axww -o comm= 2>/dev/null | first_in_target)
     [ -n "$running" ] && busy=$running
   fi
   [ -z "$busy" ] && break
