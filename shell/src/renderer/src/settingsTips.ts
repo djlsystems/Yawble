@@ -27,13 +27,14 @@ export const agentsTips = {
     'The model this agent uses when the member, role or team does not pick one ("Default model" on its tile). ' +
     'For example, pick a faster, cheaper model for an agent you use for routine reviews.',
   duplicate:
-    'Makes your own agent based on this one, with its own name, default model and extra arguments; the original stays as it is. ' +
-    'For example, duplicate Claude Code as "Claude review" on another model and give it to your reviewers.',
+    'Makes your own agent based on this one, with its own name, default model and arguments: you may add arguments and remove built-in ones; ' +
+    'the original stays as it is. For example, duplicate Claude Code as "Claude review" on another model and give it to your reviewers.',
 };
 
 export const conciergeTips = {
   defaultAgent:
-    'The agent CLI a new Concierge conversation runs on. "First available on this computer" takes the first agent CLI that is installed. ' +
+    'The agent CLI a new Concierge conversation runs on. "First available on this computer" takes, in a fixed order (Claude Code, Codex, Grok, ' +
+    'Copilot, Antigravity), the first agent CLI that is installed and signed in; when none is, Claude Code. ' +
     'Conversations you already have keep their own agent. For example, pick Codex here and your next new conversation runs on Codex.',
   notesLimit:
     "The Concierge's notes are its memory between conversations: where your work stands and what you prefer. Every turn reads them whole, " +
@@ -50,9 +51,9 @@ export const teamsTips = {
     "team's list; one not ticked is offered there with one click. For example, a ticked row Tester on Codex puts a Codex tester in every new " +
     'team, given a first name from Member names below.',
   hireList:
-    'The roles the Manager of a new team may hire, each on an agent and model. How many: Any number; Count, at most that many of the role; ' +
-    'Ratio, one of the role per so many busy members of another role. With no rows the Manager may hire anyone. ' +
-    'For example, Tester with Ratio "1 per 3 Developer busy" allows one tester for every three busy developers.',
+    'The roles the Manager of a new team may hire, each on an agent and model; a role not on the list cannot be hired. How many is guidance: ' +
+    'the Manager is told the number you want (Count) or how many per busy member of another role (Ratio), but Yawble does not stop it hiring more. ' +
+    'With no rows the Manager may hire anyone. For example, Tester with Ratio "1 per 3 Developer busy" asks the Manager for about one tester per three busy developers.',
   country:
     "The country Generate takes first names from: it asks the Concierge's default agent for 100 popular first names there, which replace the list. " +
     'For example, pick Japan to get names such as Haruto and Yui. Nothing is kept until you press Save.',
@@ -97,7 +98,8 @@ export const skillsTips = {
 
 export const guardrailsTips = {
   maxConcurrent:
-    'The most agent sandboxes running at the same time on this computer, counting every team and your own terminal sessions. ' +
+    'The most agent sandboxes running at the same time on this computer, counting the runs of every team; ' +
+    'the Terminal and Test sessions on the Agents tab take no place. ' +
     "A run beyond it waits its turn. For example, with 4, a fifth member's run starts when one of the four finishes.",
   heavyWork:
     'Agents take a turn before heavy work such as a full test suite or a full build, so the computer is not overloaded. This is how many may do ' +
@@ -106,14 +108,16 @@ export const guardrailsTips = {
     'The longest one run may last, from start to finish, whatever it is doing; then it is stopped. ' +
     'For example, with 2 hours, a run still going after 2 hours is stopped even if it is busy.',
   idleTimeout:
-    'A headless run is a member working on its own, with no terminal window. If it shows no progress for this long, it is likely stuck and is stopped. ' +
-    'For example, with 15 minutes, a run that has done nothing for 15 minutes is stopped.',
+    'A headless run is a member working on its own, with no terminal window. If it makes no call to the team bus (progress, the board, a tell and so on) ' +
+    'for this long, it is stopped as stuck; time spent only working with the model does not count as activity. ' +
+    'For example, with 15 minutes, a run that works with the model for 15 minutes without reporting progress is stopped.',
   allowHosts:
     "Agents' sandboxes reach the internet only through Yawble's gateway, which lets through these hosts besides the model's own service and the team bus. " +
-    'A host is a name like api.github.com; *.digicert.com allows every name under digicert.com. For example, add registry.npmjs.org so agents can run npm ci.',
+    'A host is a name like api.github.com; *.digicert.com allows every name under digicert.com but not digicert.com itself. For example, add registry.npmjs.org so agents can run npm ci.',
   grantableRoots:
-    "The outer folders a team's settings may give its agents. A team can be granted a folder only inside one of these. " +
-    'For example, with D:\\Projects here, a team may be granted D:\\Projects\\website, but not C:\\Users.',
+    "The outer folders a team's policy override may grant its agents; a folder the override adds outside these is refused. " +
+    "A team's own folder list and folders granted through the loosen block are not limited by this list. " +
+    'For example, with D:\\Projects here, a team override may add D:\\Projects\\website, but not C:\\Users.',
   readonly:
     'Folders every agent may open and read but never change. For example, a folder of reference documents or a shared SDK.',
   readwrite:
@@ -121,8 +125,8 @@ export const guardrailsTips = {
   denied:
     'Folders no agent may read or write, even inside a folder allowed elsewhere. For example, the folder with your private keys or tax papers.',
   clipboard:
-    'Whether a program in a sandbox may use your clipboard: none; read (it may read what you copied); write (it may put text there); all (both). ' +
-    'For example, read lets an agent see a password you just copied, so none is the safe choice.',
+    'Whether a program in a sandbox may use your clipboard. Only none is accepted for now: saving any other choice is refused, so a sandboxed ' +
+    'program never reads or writes your clipboard. For example, an agent cannot see a password you just copied.',
   backend:
     "The part of the operating system that walls each run off from the rest of this computer: ProcessContainer on Windows, bubblewrap on Linux, " +
     'Seatbelt on macOS. For example, on Windows every run is a ProcessContainer.',
