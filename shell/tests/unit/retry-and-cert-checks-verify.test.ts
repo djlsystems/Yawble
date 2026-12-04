@@ -99,7 +99,8 @@ describe('Settings > Network', () => {
     expect(w.findAll('[data-test=cert-check-path]').map((p) => p.text())).toEqual(['only /pki/']);
     expect(w.get('[data-test=cert-check-how]').text()).toContain('port 80');
     expect(w.get('[data-test=cert-check-how]').text()).toContain('GET or POST');
-    expect(w.findAll('input, textarea, select, button')).toHaveLength(0);
+    // Read-only: no field and no button, apart from the (i) that explains.
+    expect(w.findAll('input, textarea, select, button:not(.infotip-btn)')).toHaveLength(0);
     w.unmount();
   });
 
