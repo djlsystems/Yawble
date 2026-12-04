@@ -12,6 +12,24 @@ public static class CopilotSignInCheck
 {
     private static readonly HttpClient s_http = new() { Timeout = TimeSpan.FromSeconds(10) };
 
+    private static int s_realRequests;
+
+    /// <summary>The check's one HTTP send: the real client, counting each request it is given.</summary>
+    internal static readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> RealSend = (request, ct) =>
+    {
+        Interlocked.Increment(ref s_realRequests);
+        return s_http.SendAsync(request, ct);
+    };
+
+    /// <summary>
+    /// How the check sends its request: <see cref="RealSend"/> unless a test put a fake in its place (and puts the real
+    /// one back when done), so a test can drive a Copilot launch with GitHub's answer faked and no request leaving.
+    /// </summary>
+    internal static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Send { get; set; } = RealSend;
+
+    /// <summary>How many requests have gone to the real client in this process.</summary>
+    internal static int RealRequests => Volatile.Read(ref s_realRequests);
+
     public const string Expired =
         "GitHub Copilot's sign-in on this computer has expired or was revoked (GitHub answered 401). Run 'copilot' in your own terminal and sign in again with /login.";
 
@@ -23,7 +41,7 @@ public static class CopilotSignInCheck
             using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/user");
             request.Headers.Authorization = new AuthenticationHeaderValue("token", token);
             request.Headers.UserAgent.Add(new ProductInfoHeaderValue("yawble", CoreInfo.Version));
-            using var response = await s_http.SendAsync(request, ct);
+            using var response = await Send(request, ct);
             return response.StatusCode == HttpStatusCode.Unauthorized;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
