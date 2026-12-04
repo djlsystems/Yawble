@@ -13,7 +13,7 @@ public sealed partial class BusScreens
     /// <summary>
     /// stats.workSeries: the deliverables deliverables.list shows for the same filter (<paramref name="teamId"/>,
     /// <paramref name="q"/>, <paramref name="state"/>, <paramref name="include"/>, <paramref name="retros"/>; the same reader,
-    /// without its row cap), counted per bucket, with their agents' run time; and the script run time of those deliverables, or
+    /// without its row cap), counted per bucket, with their agents' run time, busy time, distinct members and most runs at once; and the script run time of those deliverables, or
     /// of the filter's teams for a run tied to none. One read of the database, without the gate.
     /// </summary>
     /// <param name="bucket">The bucket the call names, or null for the range's default (<see cref="WorkSeries.DefaultBucket"/>).</param>
@@ -30,7 +30,7 @@ public sealed partial class BusScreens
             var ids = matched.Select(m => m.Head.Id).ToHashSet();
             var deliverables = matched.Select(m => new SeriesDeliverable(m.Head.Id, m.Head.First,
                 m.Head.Ended ? m.Head.SpanEnd ?? m.Head.EndAt : null, m.Head.Ended ? WorkSeries.EndedOf(m.Status) : null));
-            var agent = store.AgentRunSpans(ids).Select(r => new SeriesSpan(r.Start, r.End));
+            var agent = store.AgentRunSpans(ids).Select(r => new SeriesSpan(r.Start, r.End, r.Member));
             // A script run tied to a deliverable counts with it (when the filter keeps it); one tied to none, with its team.
             var teams = teamId is { } t ? new HashSet<long> { t } : store.Teams().Select(x => x.Id).ToHashSet();
             var scripts = store.ScriptRunSpans()

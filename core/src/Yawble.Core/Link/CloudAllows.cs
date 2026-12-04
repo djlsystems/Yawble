@@ -23,7 +23,7 @@ public enum CloudGroup
     /// <summary>An agent's Terminal / Test sessions, and a script's breakpoints and Debug runs.</summary>
     AgentTerminals,
     /// <summary>
-    /// Work statistics (stats.workSeries: deliverables, agent time and script time per period). A read group: while it is on,
+    /// Work statistics (stats.workSeries: deliverables, agent time, script time, busy time, agents and peak agents per period). A read group: while it is on,
     /// a Visitor may read them too (<see cref="CloudAllows.ReadGroups"/>), as a Visitor reads the Deliverables page.
     /// </summary>
     WorkStats,
