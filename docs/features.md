@@ -1209,8 +1209,16 @@ Concierge asks for one program that only reads (a log, a status) to find the cau
 waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
 holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
 **Revoke** and **Advanced** on each entry and **Add a program yourself**. **Advanced** opens the entry's options in
-a dialog; **Add a program yourself** opens the same dialog empty. Cancel or Escape closes it without saving; if Save
-fails, the dialog stays open with the error. A program can take a secret from a
+a dialog; **Add a program yourself** opens the same dialog empty. Cancel or Escape closes it without saving; while
+Save runs, the dialog stays open, and if Save fails, it shows the error. **Browse…** next to **Program** picks the
+program with the computer's file picker (in a remote view you type its path). **Repository** offers **No repository**,
+the default for a program that is not a script of a repository (such as `az`, `npm test` or a program's full path);
+a script such as `scripts/deploy.ps1` gets the team's first repository until you choose. With No repository,
+**Folder** is one of the team's folders, typed or picked with **Browse…**, or empty for the team's documents folder.
+The fields have plain labels (**Name**, **Folder inside it**, **Arguments**, **Time limit (seconds)**, **Secret from
+a Connection**, **Check afterwards (optional)**, **Ask me again if these files change (optional)**), and each has an
+(i) that opens a short explanation with an example; a second click, Escape or a click elsewhere closes it, and Escape
+closes only the explanation, not the dialog. A program can take a secret from a
 Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
 [Connections and integrations](connections-and-integrations.md#programs-agents-may-run).
 

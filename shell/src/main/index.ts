@@ -448,6 +448,14 @@ app.whenReady().then(async () => {
       : await dialog.showOpenDialog({ properties: ['openDirectory'] });
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
+  // A program for an agent to run (Tasks > Add a program yourself): one existing file, only its path goes back.
+  ipcMain.handle(Channels.pickFile, async (e) => {
+    const owner = BrowserWindow.fromWebContents(e.sender) ?? undefined;
+    const result = owner
+      ? await dialog.showOpenDialog(owner, { properties: ['openFile'] })
+      : await dialog.showOpenDialog({ properties: ['openFile'] });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
   // Member settings > Policy warns before granting a folder that is not there. Only looks (stat), never creates.
   ipcMain.handle(Channels.folderExists, (_e, p: unknown) => {
     if (typeof p !== 'string' || p.length > 4096) return false;

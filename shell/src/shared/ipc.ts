@@ -26,6 +26,8 @@ export interface YawbleApi {
   windowCommand?(command: WindowCommand): void;
   /** The OS folder picker, for a team's repository (null when the window has none: a remote view). */
   pickFolder(): Promise<string | null>;
+  /** The OS file picker, for a program to run (null when cancelled or the window has none: a remote view). */
+  pickFile?(): Promise<string | null>;
   /** Whether an absolute path is a folder on this computer (desktop window only: a remote view cannot look). */
   folderExists?(path: string): Promise<boolean>;
   /**
@@ -57,6 +59,7 @@ export const Channels = {
   event: 'core:event',
   openTerminal: 'window:openTerminal',
   pickFolder: 'dialog:pickFolder',
+  pickFile: 'dialog:pickFile',
   folderExists: 'dialog:folderExists',
   shellSettings: 'shell:settings',
   setShellSettings: 'shell:setSettings',
