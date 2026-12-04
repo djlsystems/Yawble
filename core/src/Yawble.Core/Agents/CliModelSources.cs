@@ -66,12 +66,17 @@ public sealed partial class CliModelSettings(string home, Func<string, string?> 
         AgentCli.Codex => TomlModel(Path.Combine(Dir("CODEX_HOME", ".codex"), "config.toml"), "model"),
         AgentCli.Grok => TomlModel(Path.Combine(Dir("GROK_HOME", ".grok"), "config.toml"), "model", "default_model")
             ?? JsonModel(Path.Combine(home, ".grok", "user-settings.json"), "defaultModel", "model"),
+        // Grok 2.x: the same settings, a Grok model only (its runs are offered Grok models alone).
+        AgentCli.GrokUnified => DefaultModel(AgentCli.Grok) is { } m && IsGrokModel(m) ? m : null,
         AgentCli.Copilot => JsonModel(Path.Combine(Dir("COPILOT_HOME", ".copilot"), "settings.json"), "model")
             ?? JsonModel(Path.Combine(Dir("COPILOT_HOME", ".copilot"), "config.json"), "model"),
         AgentCli.Antigravity => JsonModel(Path.Combine(home, ".gemini", "antigravity-cli", "settings.json"), "model"),
         AgentCli.Claude => JsonModel(Path.Combine(Dir("CLAUDE_CONFIG_DIR", ".claude"), "settings.json"), "model"),
         _ => null,
     };
+
+    /// <summary>A Grok model id (grok-...): what the Grok (unified) agent is offered.</summary>
+    public static bool IsGrokModel(string model) => model.StartsWith("grok-", StringComparison.OrdinalIgnoreCase);
 
     private string Dir(string variable, string folder) =>
         env(variable) is { Length: > 0 } v && Path.IsPathRooted(v) ? v : Path.Combine(home, folder);
@@ -178,6 +183,7 @@ public sealed partial class CliModelListing(
         IReadOnlyList<string>? list = cli switch
         {
             AgentCli.Grok => Grok(),
+            AgentCli.GrokUnified => Grok()?.Where(CliModelSettings.IsGrokModel).ToList(),
             AgentCli.Codex => CodexCache(Path.Combine(Dir("CODEX_HOME", ".codex"), "models_cache.json")),
             AgentCli.Copilot => [.. (seen?.Invoke(cli) ?? []).Concat(await CopilotHelpAsync(ct) ?? []).Distinct(StringComparer.Ordinal)],
             AgentCli.Antigravity => await AgyModelsAsync(ct),
