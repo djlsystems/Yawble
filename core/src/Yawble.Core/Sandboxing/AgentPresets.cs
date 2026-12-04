@@ -815,8 +815,11 @@ public static class AgentPresets
     /// <summary>The variable that carries Copilot's host token into its run (the one credential a run's env holds).</summary>
     public const string CopilotTokenVariable = "COPILOT_GITHUB_TOKEN";
 
-    /// <summary>The config the host seeds; never a credentials file (the credential invariants).</summary>
-    public static IReadOnlyList<SeedFile> Seeds(RunLayout l, CredentialMode mode)
+    /// <summary>
+    /// The config the host seeds; never a credentials file (the credential invariants). <paramref name="model"/> is the
+    /// run's model: a Grok 2.x run whose model is outside <see cref="GrokUnifiedModels"/> gets a gateway entry for it too.
+    /// </summary>
+    public static IReadOnlyList<SeedFile> Seeds(RunLayout l, CredentialMode mode, string? model = null)
     {
         if (CliOf(mode) == AgentCli.Claude)
         {
@@ -941,10 +944,26 @@ public static class AgentPresets
         // Grok 2.x: each Grok model's own entry points at the gateway too, so no model turn can go to a host the base-URL
         // variables do not move; the key it sends is the run token, which the gateway checks and replaces with the session.
         if (mode == CredentialMode.GrokUnifiedGatewaySignIn)
-            foreach (var model in GrokUnifiedModels)
-                grokConfig += $"\n[model.\"{model}\"]\nbase_url = \"http://{GrokLoginHost}/v1\"\nenv_key = \"{RunTokenVariable}\"\n";
+        {
+            // The run's own model as well when it is not one of them (a model the person's grok lists, or a typed name).
+            var runModel = GrokUnifiedModel(model);
+            var models = GrokUnifiedModels.Any(m => string.Equals(m, runModel, StringComparison.OrdinalIgnoreCase)) || !IsTomlKeySafe(runModel)
+                ? GrokUnifiedModels
+                : [.. GrokUnifiedModels, runModel];
+            foreach (var name in models)
+                grokConfig += $"\n[model.\"{TomlEscape(name)}\"]\nbase_url = \"http://{GrokLoginHost}/v1\"\nenv_key = \"{RunTokenVariable}\"\n";
+        }
         return [new SeedFile(Join(l, GrokHome(l), "config.toml"), grokConfig)];
     }
+
+    /// <summary>
+    /// Whether <paramref name="name"/> can be written as a quoted TOML key: not empty, and no control character (a newline,
+    /// tab, DEL or other C0/C1 character), which could end the key or the line. Quotes and backslashes are escaped instead.
+    /// </summary>
+    internal static bool IsTomlKeySafe(string name) => name.Length > 0 && !name.Any(char.IsControl);
+
+    /// <summary>A TOML basic-string body: a backslash and a double quote escaped.</summary>
+    internal static string TomlEscape(string name) => name.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
     /// <summary>The run token's variable (the gateway's placeholder credential in every run).</summary>
     public const string RunTokenVariable = "YAWBLE_RUN_TOKEN";
