@@ -453,7 +453,8 @@ public sealed class StaleModelTests
                 Assert.Single(log, l => l.EndsWith(": " + note, StringComparison.Ordinal));
                 await Wait.UntilAsync(() => kit.Records.All().Any(r => r.Member == member && r.EndClass is not null), member + "'s record");
                 var r = kit.Records.All().Last(r => r.Member == member);
-                Assert.Equal(("", ModelSources.Cli), (r.Model, r.ModelSource));
+                // Grok (unified) always passes a model: the record names the one it was given.
+                Assert.Equal((cli == AgentCli.GrokUnified ? "grok-4.7" : "", ModelSources.Cli), (r.Model, r.ModelSource));
             }
         }
         finally
