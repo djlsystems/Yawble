@@ -60,6 +60,17 @@ public class GrokUnifiedVerifyTests
     [InlineData("WARNING: config v9.9.9 is deprecated\ngrok 2.0.9 (x, public 1.0.100)", GrokDetector.Unified)]
     // A "grok x.y.z" notice before the marked version line: the marked line decides.
     [InlineData("grok 3.0.0 is available\ngrok 1.0.100 (x) [stable]", GrokDetector.Legacy)]
+    // A notice is never the version line, even when the real one has no marker.
+    [InlineData("grok 3.0.0 is available\ngrok 1.0.100 (x)", GrokDetector.Legacy)]
+    [InlineData("\uFEFFgrok 3.0.0 is available\r\nWARNING: x\r\ngrok 2.0.9 (x)\r\n", GrokDetector.Unified)]
+    [InlineData("grok v3.0.0 is now available [unified]\ngrok 1.0.100", GrokDetector.Legacy)]
+    // A notice alone names no build: it is a version on offer, not the one installed.
+    [InlineData("grok 3.0.0 is available", null)]
+    [InlineData("grok 3.0.0 is available [unified]", null)]
+    // A marker counts only after a "grok x.y.z" version on the same line.
+    [InlineData("grok warning: version unavailable [unified]", null)]
+    [InlineData("grok warning: version unavailable [stable]", null)]
+    [InlineData("grok [unified]", null)]
     // No version line at all: still no build.
     [InlineData("WARNING: something\nsomething else", null)]
     [InlineData("WARNING: 2.0.9\n", null)]
@@ -74,6 +85,13 @@ public class GrokUnifiedVerifyTests
     [InlineData("\uFEFFgrok 2.0.9 (x) [unified]", "grok 2.0.9 (x) [unified]")]
     [InlineData("WARNING: v9.9.9\r\ngrok 1.0.100 (x)\r\n", "grok 1.0.100 (x)")]
     [InlineData("WARNING: only", "WARNING: only")]
+    [InlineData("grok 3.0.0 is available\ngrok 1.0.100 (x)", "grok 1.0.100 (x)")]
+    [InlineData("\uFEFFgrok 3.0.0 is available\r\nWARNING: x\r\ngrok 2.0.9 (x)\r\n", "grok 2.0.9 (x)")]
+    [InlineData("grok v3.0.0 is now available [unified]\ngrok 1.0.100", "grok 1.0.100")]
+    [InlineData("grok 3.0.0 is available\ngrok 1.0.100 (x) [stable]", "grok 1.0.100 (x) [stable]")]
+    [InlineData("grok 3.0.0 is available", "grok 3.0.0 is available")]
+    [InlineData("grok warning: version unavailable [unified]", "grok warning: version unavailable [unified]")]
+    [InlineData("grok 1.99.99 (x) some extra words", "grok 1.99.99 (x) some extra words")]
     [InlineData("", null)]
     [InlineData(null, null)]
     public void VersionLine_IsTheGrokLine_WithoutBomOrPadding(string? output, string? expected) =>
