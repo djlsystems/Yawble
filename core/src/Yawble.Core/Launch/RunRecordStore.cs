@@ -27,6 +27,13 @@ public sealed class RunRecordStore(string connectionString, TimeProvider? clock 
             ("$a", agent), ("$m", model), ("$ms", modelSource), ("$v", (object?)cliVersion ?? DBNull.Value),
             ("$argv", JsonSerializer.Serialize(redactedArgv)), ("$k", runKey));
 
+    /// <summary>
+    /// The model the run's model requests used, written when its record names none (the run was launched on the CLI's own
+    /// default); a model the record already names stays.
+    /// </summary>
+    public void ModelUsed(string runKey, string model) =>
+        Exec("UPDATE run_records SET model = $m WHERE run_key = $k AND (model IS NULL OR model = '');", ("$m", model), ("$k", runKey));
+
     /// <summary>The base-branch commit the member's clone was on when the run started (0034).</summary>
     public void BaseCommit(string runKey, string? sha) =>
         Exec("UPDATE run_records SET base_commit = $b WHERE run_key = $k;", ("$b", (object?)sha ?? DBNull.Value), ("$k", runKey));

@@ -30,6 +30,37 @@ public sealed partial class RunGateway
         id is { Length: > 5 } && id.StartsWith("grok-", StringComparison.OrdinalIgnoreCase)
         && !id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
 
+    private string? _grokModelUsed;
+
+    /// <summary>
+    /// The model of this run's first successful Grok model request: the one its response reported, else the one the request
+    /// named, whichever is a plain Grok model id (grok-..., 1-128 of [A-Za-z0-9._:/@-]); null until such a request went through.
+    /// </summary>
+    public string? GrokModelUsed => Volatile.Read(ref _grokModelUsed);
+
+    /// <summary>
+    /// The first top-level "model" string of a Grok model request's body (decoded as its Content-Encoding says), or null
+    /// when it has none or cannot be read.
+    /// </summary>
+    internal static string? GrokRequestModel(byte[] body, string? contentEncoding)
+    {
+        try
+        {
+            var json = DecodeBounded(body, contentEncoding, MaxDecodedBytes);
+            var span = SkipBom(json);
+            if (span.Trim(" \t\r\n"u8).Length == 0) return null;
+            using var doc = JsonDocument.Parse(json.AsMemory(json.Length - span.Length));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            foreach (var p in doc.RootElement.EnumerateObject())
+                if (p.NameEquals("model") && p.Value.ValueKind == JsonValueKind.String) return p.Value.GetString();
+            return null;
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException or JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The refusal a 403 gives for a model that is not Grok's.</summary>
     internal static string GrokOnlyRefusal(string model) =>
         $"model '{model}' is not allowed: only Grok models (grok-*) are allowed for this team";
