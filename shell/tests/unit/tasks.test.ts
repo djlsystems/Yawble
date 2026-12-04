@@ -229,6 +229,9 @@ describe('Settings > Integrations: programs agents may run', () => {
     expect(calls.some((c) => c.method === 'tasks.save')).toBe(false);
     await form.find('[data-test=task-program]').setValue('npm');
     await form.find('[data-test=task-args]').setValue('run\ntest:e2e');
+    // npm is no script of a repository: it starts as No repository, and the person chooses one.
+    expect((form.find('[data-test=task-repo]').element as HTMLSelectElement).value).toBe('');
+    await form.find('[data-test=task-repo]').setValue('main');
     await form.find('[data-test=task-workdir]').setValue('shell');
     await flushPromises();
     expect(form.find('[data-test=task-preview]').text()).toContain('shell/package.json');
