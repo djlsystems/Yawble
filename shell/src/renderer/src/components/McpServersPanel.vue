@@ -6,6 +6,8 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import { IntegrationDialog, McpAddDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
+import InfoTip from './InfoTip.vue';
+import { integrationsTips } from '../settingsTips';
 import BusyLabel from './BusyLabel.vue';
 import { cloudAllowed } from '../cloudAllows';
 import OnlyOnComputer from './OnlyOnComputer.vue';
@@ -101,6 +103,7 @@ onMounted(load);
     <p class="muted small">
       Servers you run on this computer (for example with npx) or reach by address. Their tools are offered to the teams you choose; anything you have not
       allowed asks you first. Agents never receive a key or token.
+      <InfoTip :text="integrationsTips.mcp" label="MCP servers" test="tip-integrations-mcp" />
     </p>
     <LoadingNote v-if="!loaded" text="Loading MCP servers…" />
     <p v-if="error" class="error" data-test="mcp-error">{{ error }}</p>

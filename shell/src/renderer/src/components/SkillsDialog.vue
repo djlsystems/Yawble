@@ -10,6 +10,8 @@ import { skillLink } from '../skillLink';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import InfoTip from './InfoTip.vue';
+import { skillsTips } from '../settingsTips';
 import { useBusy } from '../busy';
 import { confirmDialog } from '../confirm';
 import { copyCodeFrom, renderMarkdown } from '../markdown';
@@ -245,10 +247,10 @@ onMounted(load);
       <section v-if="showPane" ref="paneEl" class="pane" data-test="skills-pane">
         <button v-if="phone" class="back" data-test="skills-back" aria-label="Back to the skills" @click="backToList"><span class="back-icon" aria-hidden="true">‹</span>Skills</button>
         <template v-if="editing">
-          <label>Name <input v-model="form.name" placeholder="release-notes" data-test="skill-name" /></label>
-          <label>Description (one line: when an agent should load it)
+          <label><span class="ltitle">Name <InfoTip :text="skillsTips.name" label="Name" test="tip-skills-name" /></span> <input v-model="form.name" placeholder="release-notes" data-test="skill-name" /></label>
+          <label><span class="ltitle">Description (one line: when an agent should load it) <InfoTip :text="skillsTips.description" label="Description" test="tip-skills-description" /></span>
             <input v-model="form.description" data-test="skill-description" /></label>
-          <div class="roles row">Offered to
+          <div class="roles row">Offered to <InfoTip :text="skillsTips.roles" label="Offered to" test="tip-skills-roles" />
             <label v-for="r in roleChoices" :key="r.id" class="check">
               <input type="checkbox" :checked="form.roles.includes(r.id)" :data-test="`skill-role-${r.id}`" @change="toggleRole(r.id)" /> {{ r.label }}
             </label>
@@ -259,7 +261,7 @@ onMounted(load);
               <option v-for="t in teams" :key="t.id" :value="t.id">Only team {{ t.name }}</option>
             </select>
           </label>
-          <label>Instructions (markdown)
+          <label><span class="ltitle">Instructions (markdown) <InfoTip :text="skillsTips.body" label="Instructions" test="tip-skills-body" /></span>
             <textarea v-model="form.body" rows="16" class="mono" data-test="skill-body"></textarea></label>
           <div class="row"><span class="grow"></span>
             <button :disabled="work.is('save')" data-test="skill-cancel" @click="cancelEdit">Cancel</button>
@@ -322,6 +324,7 @@ onMounted(load);
 .item .desc { flex-basis: 100%; }
 .chip.warn { background: color-mix(in srgb, var(--warn) 15%, var(--surface)); color: var(--warn); }
 .new { margin-top: 8px; }
+.ltitle { display: inline-flex; align-items: center; gap: 5px; }
 .pane label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
 .pane label.check { flex-direction: row; align-items: center; margin: 0 0 0 10px; color: inherit; }
 .roles { font-size: 12px; color: var(--muted); margin-bottom: 10px; }

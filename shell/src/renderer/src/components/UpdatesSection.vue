@@ -6,6 +6,8 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import OnlyOnComputer from './OnlyOnComputer.vue';
+import InfoTip from './InfoTip.vue';
+import { generalTips } from '../settingsTips';
 import { cloudAllowed } from '../cloudAllows';
 import { vChange } from '../remoteAccess';
 import { downloadPercent, downloadingText, fastUpdateReads, noteUpdateActivity, updateBusy } from '../updateActivity';
@@ -84,7 +86,7 @@ usePoll(async () => {
     <label v-if="status && !status.managed" class="check">
       <input type="checkbox" :checked="status.auto" :disabled="!may" data-test="updates-auto" @change="setAuto(($event.target as HTMLInputElement).checked)" />
       <span>
-        <b>Check for updates automatically</b>
+        <b>Check for updates automatically <InfoTip :text="generalTips.updatesAuto" label="Check for updates automatically" test="tip-general-updates-auto" /></b>
         <span class="muted">On start and every 6 hours, from GitHub Releases. A newer version is downloaded and checked
           ({{ status.checksPublisher === false ? 'its SHA-256 from the release, and what it holds' : "its SHA-256 and the publisher's signature" }});
           it is installed only when you choose Restart to update.</span>

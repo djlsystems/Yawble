@@ -6,6 +6,8 @@ import { errorText } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import OnlyOnComputer from './OnlyOnComputer.vue';
+import InfoTip from './InfoTip.vue';
+import { healthTips } from '../settingsTips';
 import { cloudAllowed } from '../cloudAllows';
 import { openDeliverablesPage } from '../deliverables/page';
 import { openLogsRetention } from '../logsLink';
@@ -131,7 +133,7 @@ onMounted(readLast);
 <template>
   <section class="health" data-test="settings-health">
     <div class="head">
-      <h3>Health</h3>
+      <h3>Health <InfoTip :text="healthTips.run" label="Run checks" test="tip-health-run" /></h3>
       <button :disabled="running" data-test="health-run" :aria-busy="running" @click="load"><BusyLabel :busy="running" text="Checking…">Run checks</BusyLabel></button>
     </div>
     <p v-if="checks && checkedLine" class="muted when" data-test="health-checked-at" :title="checkedAt ?? undefined">{{ checkedLine }}</p>
