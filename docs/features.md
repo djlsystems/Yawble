@@ -106,7 +106,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   - A row of tabs, **Report | Activity | Terminal**, with the run's details beside them (how its last run ended, its
     queue position, policy problems).
   - One view, the chosen tab's. **Report**: what the member last said, formatted. **Activity**: the Monitor's lines
-    for that member (what it was told, its progress, runs and changed files, newest first). **Terminal**: its runs.
+    for that member (what it was told, its progress, runs and changed files, newest first); a line opens in a dialog
+    with its whole text, where **‹ Newer** and **Older ›** (or the left and right arrow keys) step through the member's
+    lines. **Terminal**: its runs.
   - The terminal in a pane is never interactive: it is just the screen, always formatted, with no bar of its own and
     no input; an interactive session shows there read-only. **Open interactive CLI** opens the agent's own terminal
     window, where the session starts and takes input. The remote view has no Open interactive CLI.
@@ -173,6 +175,17 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     The tool writes only its own team's team_retros, nothing else; it refuses a text over 4000 characters (saying its
     size), and refuses a write when the text changed since that run read it (the person edited it meanwhile), so the
     Manager reads it again and merges into the person's text: a person's edit is never reset.
+  - **Lesson topics.** A lesson only some work needs (one tool, one part of the repository, releases) goes to a topic
+    instead of being dropped: a team skill named `lessons-<topic>` (1 to 30 lower-case letters, digits and hyphens,
+    such as `lessons-git`), written with the Manager-only tool **team_lessons_topic_write** (the whole new text, and a
+    one-line "about" for a new topic). A topic is not in the prompt: every run of the team sees it in its list of
+    skills ("Team lessons: <about>. Load it when your work touches this.") and loads it when its work touches it. A
+    team keeps at most 8 topics of at most 6,000 characters each; an empty text removes a topic. Writes are refused
+    when the topic changed since that run read it, and every write is a version, as for team_retros.
+  - **Lessons review.** At most once a week, after the Manager writes lessons, it gets a review item: check every
+    lesson (team_retros and its topics) against the repository as it is now, drop what is no longer true, merge, and
+    move lessons to topics, changing nothing but the lessons. A team that keeps no lessons is never asked. The review
+    is its own deliverable with the lowest priority, and its completion gets no retrospective.
   - Live at once, no approval: every run of that team, the Manager's and the members', gets the text in its prompt under
     "Lessons from this team's earlier work". No other team's runs get it; the Concierge reads it when it looks, and keeps its own (below).
   - **Settings > Skills**: team_retros is an ordinary team skill there: read it, edit it (your edit is kept by the next
@@ -209,20 +222,24 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   **GitHub Copilot**, **Antigravity (Google)**. Each member's CLI and model are its own, so one team can mix them, and
   an agent can be changed later (Member settings, or the Concierge when asked).
 - **The two Grok agents.** xAI's `grok` command is one of two CLIs, and each has its own agent:
-  - **Grok** runs the Grok CLI 1.0.x (`grok 1.0.100 (…) [stable]`). **Grok (unified)** runs the unified Grok CLI 2.x
+  - **Grok (xAI)** (its card in Settings > Agents is **Grok Build (xAI)**) runs the Grok CLI 1.0.x
+    (`grok 1.0.100 (…) [stable]`). **Grok (unified)** runs the unified Grok CLI 2.x
     (`grok 2.0.9 (…, public 1.0.100) [unified]`), which xAI installs as `agent-host` and also as `~/.grok/bin/grok`.
-  - The app tells them apart from `grok --version`, and each Grok card in Settings > Agents says which CLI is
-    installed. A member whose Grok agent does not match the installed CLI does not start: its run fails at once and
+  - Both agents run the same program (`~\.grok\bin\grok.exe` on Windows), so only the agent that matches the installed
+    CLI can run. The app tells them apart from `grok --version`, and each Grok card in Settings > Agents says which CLI
+    is installed. A member whose Grok agent does not match the installed CLI does not start: its run fails at once and
     says which agent to choose.
+  - Both use Grok models only (`grok-*`). A Grok account also lists other vendors' models; the gateway leaves them out
+    of the model list and refuses a request for one.
   - Both use your xAI/Grok session in `~/.grok/auth.json`, held by Yawble: you sign in with `grok login` in your own
     terminal, the gateway adds the session to each model request, and the app has your own grok renew it before it
     expires. The runs never see it.
   - A Cursor sign-in is not used. On a Cursor sign-in grok 2.x sends its model turns to Cursor whatever Yawble points
     it at, so a Grok (unified) run is never a Cursor login: it gets the same sign-in command and gateway addresses as a
-    Grok run, and each Grok model's own address is the gateway too. The Cursor session in `auth.json` on this computer
-    expires on 1 February 2027; how it renews has not been seen yet.
+    Grok run, and each Grok model's own address is the gateway too. Cursor's hosts are never reachable from a run.
   - Grok (unified) runs have cloud agents, the Cursor relay sign-in, the sign-in chooser and experiments turned off, and
-    are offered Grok models only: `grok-4.7` (the default), `grok-4.6` and `grok-4.5`. A custom Grok (unified) agent
+    are offered `grok-4.7` (the default), `grok-4.6` and `grok-4.5`; a custom Grok model name you type gets its own
+    gateway address too. A run with no model of its own records `grok-4.7` as its model. A custom Grok (unified) agent
     cannot add flags that change permissions, folders, sessions, the prompt or the model (`--yolo`,
     `--permission-mode`, `--allow`, `--deny`, `--sandbox`, `--tools`, `--disallowed-tools`, `--leader`, `--no-leader`,
     `--add-dir`, `--cwd`, `-w`/`--worktree`, `--fork-session`, `--prompt-json`, `--prompt-file` and the ones the Grok
@@ -277,6 +294,17 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   ("Your Codex settings (gpt-6.1-sol)"), passed on the command line, since a member's own CLI folder has no such
   setting. With none there either, the CLI picks its own default. The agent change log notes when the model in effect
   comes from your settings.
+- A model the agent no longer offers (a retired name such as `grok-4-fast`, in any letter case, or, where the CLI
+  gives its own list, a name that list no longer holds) shows as "<name> (no longer offered)" in Member settings and
+  Settings > Agents and cannot be picked again. A run whose member or agent names one uses the next model in the order
+  above, normally the agent's default, and says so ("The model grok-4-fast is no longer offered by Grok; this run uses
+  the agent's default (grok-4.7)."). **Refresh list** judges the stored name again.
+- Claude Code and Antigravity runs stream their steps (`--output-format stream-json`): the text as it is written and
+  each tool step once it is done, so the Monitor and the member's terminal follow the run as it goes.
+- A team run whose agent never listed or called Yawble's tools fails, on every CLI, whatever the agent said: it could
+  not report, hand back or ask. The run's reason says the agent did not load Yawble's tools (its MCP server was not
+  started or was blocked). A GitHub Copilot run first checks its held sign-in with GitHub; an expired sign-in fails
+  the run before it starts.
 - **Terminal** opens an agent's own interface in the window. **Test** runs it with a diagnostic prompt that checks
   its version, folders and access.
 
@@ -287,6 +315,9 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   to model requests outside the sandbox. The sandbox holds no model credential, except in an Antigravity run, which
   gets a copy of your sign-in to that CLI.
 - The run gets a random run token. It works only for that run and stops when the run ends.
+- A prompt too long for a command line (past about 30,500 characters quoted) is written to `.yawble/prompt.md` in the
+  member's home, and the agent is told to read that whole file first and follow it as its prompt. The member's next
+  long prompt replaces the file. A prompt that cannot be written there fails the run, saying why.
 - Network: model and team traffic go through the gateway. Other hosts are reachable only if allowed; every refusal
   is logged.
 - **Network requests**: when a run is refused a host name that is not on its allowlist, the person is asked in
@@ -526,6 +557,13 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     the card shows its last report again.
 - Floor rules nobody can loosen:
   - model vendors' API and sign-in hosts are never allowed hosts;
+  - Cursor's hosts (`cursor.com`, `cursor.sh`, `cursorapi.com` and every host under them) are never reachable from a
+    run, with or without a run token, whatever any list says;
+  - a host name is plain ASCII letters, digits, `-` and `.`, and a port is 1 to 5 ASCII digits from 1 to 65535. The
+    gateway refuses a request whose host or port is anything else before it looks the name up;
+  - a stored host list (global, a member's override or loosen block) that holds a host the floor refuses still
+    launches: that host is skipped, with a note in the run's effective policy. Saving a list with such a host is
+    refused;
   - no IP addresses or wildcards;
   - no grant may reach the app's data folder;
   - timeouts at most 24 hours.
