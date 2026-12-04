@@ -38,11 +38,17 @@ provide(PaneHeaderKey, slots);
 const moreOpen = ref(false);
 const hasMore = computed(() => !!terminalPane.target?.stop);
 watch(() => terminalPane.target, () => { moreOpen.value = false; });
-// Grok's Terminal / Test session (agent-test:grok) while Grok is not signed in shows why above the screen, so
-// grok's own "No models are available" is not the only clue. The status is the Settings > Agents tile's (agents.detect,
-// DetectedCli.signIn); it is asked again when the target changes, when the window gets focus and every few seconds
-// while it reads not signed in, and the line goes away as soon as it reads anything else. A failed ask shows nothing.
-const SIGN_IN_CLIS = new Set(['grok']);
+// A Grok or Grok (unified) Terminal / Test session (agent-test:grok, agent-test:grok-unified) while that CLI is not
+// signed in shows why above the screen, so grok's own "No models are available" is not the only clue. The status is
+// the Settings > Agents tile's (agents.detect, DetectedCli.signIn); it is asked again when the target changes, when the
+// window gets focus and every few seconds while it reads not signed in, and the line goes away as soon as it reads
+// anything else. A failed ask shows nothing. Each CLI's banner heading is the start of its own core detail: legacy
+// Grok says run `grok`, the unified CLI says sign in with `grok login` and pick the xAI/Grok account.
+type SignInHeading = { before: string; command: string; after: string };
+const SIGN_IN_CLIS: ReadonlyMap<string, SignInHeading> = new Map([
+  ['grok', { before: 'Not signed in: run ', command: 'grok', after: ' in your own terminal and sign in' }],
+  ['grok-unified', { before: 'Not signed in: sign in with ', command: 'grok login', after: ' in your own terminal and choose your xAI/Grok account' }],
+]);
 const SIGN_IN_POLL_MS = 5000;
 const signInCli = computed(() => {
   const t = terminalPane.target;
@@ -50,9 +56,15 @@ const signInCli = computed(() => {
   const cli = t.channel.slice(AGENT_SESSION_PREFIX.length);
   return SIGN_IN_CLIS.has(cli) ? cli : null;
 });
-// The core's detail (SignInCatalog) already begins with the heading the banner shows and may end "; then reopen this
-// dialog" (for the Settings > Agents tile). The pane re-checks by itself, so both are dropped here; the tile keeps them.
-const SIGN_IN_HEADING = /^\s*Not signed in: run `?grok`? in your own terminal and sign in\s*(?:\.\s*|$)/i;
+const signInHeading = computed(() => (signInCli.value ? SIGN_IN_CLIS.get(signInCli.value) ?? null : null));
+// The core's detail (SignInCatalog) already begins with a heading and may end "; then reopen this dialog" (for the
+// Settings > Agents tile). The pane re-checks by itself, so both are dropped here; the tile keeps them. Either wording
+// is dropped for either CLI: the core's "last request was refused" detail uses the legacy wording for both.
+const SIGN_IN_HEADING = new RegExp(
+  `^\\s*(?:${[...SIGN_IN_CLIS.values()].map((h) => `${escapeRegExp(h.before)}\`?${escapeRegExp(h.command)}\`?${escapeRegExp(h.after)}`).join('|')})\\b\\s*\\.?\\s*`,
+  'i',
+);
+function escapeRegExp(s: string): string { return s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'); }
 function paneDetail(detail: string | null | undefined): string | null {
   if (!detail) return null;
   let d = detail.replace(SIGN_IN_HEADING, '').trim();
@@ -131,8 +143,8 @@ async function close() {
         :disabled="finished || !!stopping" :aria-busy="stopping === 'stop'" @click="stop"><BusyLabel :busy="stopping === 'stop'" text="Stopping…">Stop ■</BusyLabel></button>
       <button class="mini" :title="closeTitle" data-test="terminal-pane-close" :disabled="!!stopping" :aria-busy="stopping === 'close'" @click="close"><BusyLabel :busy="stopping === 'close'">✕</BusyLabel></button>
     </header>
-    <div v-if="notSignedIn" class="signin" role="status" data-test="terminal-pane-signin">
-      <b>Not signed in: run <code>grok</code> in your own terminal and sign in</b>
+    <div v-if="notSignedIn && signInHeading" class="signin" role="status" data-test="terminal-pane-signin">
+      <b>{{ signInHeading.before }}<code>{{ signInHeading.command }}</code>{{ signInHeading.after }}</b>
       <span v-if="notSignedIn.detail" class="detail" data-test="terminal-pane-signin-detail">{{ notSignedIn.detail }}</span>
     </div>
     <div class="body">

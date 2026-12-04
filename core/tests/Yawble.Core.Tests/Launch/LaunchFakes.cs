@@ -38,6 +38,9 @@ internal sealed class FakeGatewayFactory : IRunGatewayFactory
 
     public List<FakeGateway> Started { get; } = [];
 
+    /// <summary>What each gateway reports as the model its Grok requests used (<see cref="IRunGateway.ModelUsed"/>).</summary>
+    public string? ModelUsed { get; set; }
+
     public Task<IRunGateway> StartAsync(RunIdentity run, RunActivity activity, CancellationToken ct)
     {
         var g = new FakeGateway(run, activity, this);
@@ -71,6 +74,8 @@ internal sealed class FakeGatewayFactory : IRunGatewayFactory
         }
 
         public RunIdentity Run { get; }
+
+        public string? ModelUsed => _owner.ModelUsed;
 
         /// <summary>The run's bus.yawble.internal/mcp with <see cref="ServeBus"/>: what the agent's MCP client would post to. Null otherwise.</summary>
         public Yawble.Core.Gateway.IBusEndpoint? Bus { get; }

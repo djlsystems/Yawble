@@ -76,6 +76,9 @@ internal sealed class FakeUpstream : IAsyncDisposable
     /// <summary>When set, every request is answered 401 (a revoked credential upstream).</summary>
     public volatile bool RefuseAll;
 
+    /// <summary>The model a model call's last event reports with its usage; null: the event names none.</summary>
+    public volatile string? ReportedModel = "fake-model";
+
     private FakeUpstream(WebApplication app) => _app = app;
 
     public Uri BaseUri { get; private set; } = null!;
@@ -154,7 +157,8 @@ internal sealed class FakeUpstream : IAsyncDisposable
                 return;
             }
             // The usage figures a model API reports at the end, which the gateway's usage meter reads.
-            await http.Response.WriteAsync("event: message_stop\ndata: {\"n\":2,\"model\":\"fake-model\",\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"cache_read_input_tokens\":3}}\n\n");
+            var model = ReportedModel is { } m ? $"\"model\":\"{m}\"," : "";
+            await http.Response.WriteAsync("event: message_stop\ndata: {\"n\":2," + model + "\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"cache_read_input_tokens\":3}}\n\n");
             return;
         }
         http.Response.ContentType = "application/json";
