@@ -42,7 +42,8 @@ public class GatewayVhostTests
 
         using var request = new HttpRequestMessage(HttpMethod.Post, $"http://{vhost}{path}")
         {
-            Content = new StringContent("{\"model\":\"fake\",\"stream\":true}", Encoding.UTF8, "application/json"),
+            // grok.yawble.internal allows only Grok models (GrokOnlyModelsTests).
+            Content = new StringContent($"{{\"model\":\"{(vhost == Vhosts.Grok ? "grok-4.7" : "fake")}\",\"stream\":true}}", Encoding.UTF8, "application/json"),
         };
         // What each CLI sends: the run token as its credential (Bearer; Claude's API-key mode uses ANTHROPIC_AUTH_TOKEN → Bearer too).
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", gateway.Token.Value);

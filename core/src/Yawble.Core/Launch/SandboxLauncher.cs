@@ -732,6 +732,25 @@ public sealed class SandboxLauncher(
     public Agents.ModelResolution ResolveModel(LaunchMember member) =>
         Agents.AgentModels.Resolve(member.Model, member.Agent is not null ? member.AgentModel : agentDefaults?.Get(member.Cli), member.Cli, cliSettings);
 
+    /// <summary>
+    /// Whether the agent still offers a model name, per base CLI (<see cref="Agents.ModelCatalog.OfferedAsync"/>); set
+    /// once the catalog exists. Null: every name stands.
+    /// </summary>
+    public Func<AgentCli, CancellationToken, Task<Func<string, bool>>>? OfferedModels { get; set; }
+
+    /// <summary>
+    /// The model a run is launched with: <see cref="ResolveModel"/>, passing over a name the agent no longer offers
+    /// (<see cref="Agents.ModelResolution.Replaced"/>), so the stale name never reaches the CLI or the gateway.
+    /// </summary>
+    public async Task<Agents.ModelResolution> ResolveRunModelAsync(LaunchMember member, CancellationToken ct)
+    {
+        var plain = ResolveModel(member);
+        if (OfferedModels is null || plain.Source == Agents.ModelSources.Cli) return plain;
+        var offered = await OfferedModels(member.Cli, ct);
+        return Agents.AgentModels.Resolve(member.Model, member.Agent is not null ? member.AgentModel : agentDefaults?.Get(member.Cli),
+            () => cliSettings?.DefaultModel(member.Cli), offered);
+    }
+
     /// <summary>The credential mode a run of this CLI and kind uses (the one place it is decided; Describe uses it too).</summary>
     private CredentialMode ModeFor(AgentCli cli, RunKind kind, CredentialMode? configured)
     {
@@ -959,7 +978,7 @@ public sealed class SandboxLauncher(
             // as a grant refuses the run (card 1037).
             var deniedLstat = host.Os == TargetOs.Windows ? null : host.Lstat ?? DeniedLinks.HostLstat;
             var merged = synthetic is not null
-                ? PolicyMerger.Merge(policies.GetGlobal(), null, null, layout, host.Canonicalize, deniedLstat: deniedLstat)
+                ? PolicyMerger.Merge(policies.GetGlobal(), null, null, layout, host.Canonicalize, deniedLstat: deniedLstat, atLaunch: true)
                 : policies.Effective(member.Id, layout, deniedLstat: deniedLstat);
             if (merged.Violations.Count > 0) return Fail("the effective policy is refused: " + string.Join("; ", merged.Violations));
             policy = merged.Policy;
@@ -969,7 +988,17 @@ public sealed class SandboxLauncher(
             return Fail("cannot lay out this run: " + ex.Message);
         }
 
-        var resolvedModel = ResolveModel(member);
+        var resolvedModel = await ResolveRunModelAsync(member, ct);
+        if (resolvedModel.Replaced is not null)
+        {
+            var note = Agents.AgentModels.ReplacedNote(resolvedModel, member.Cli);
+            log?.Invoke($"{runKey}: {note}");
+            if (request.Bus is { } said && probe is null)
+            {
+                try { await said.ProgressAsync(note, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { log?.Invoke($"{runKey}: the model note was not posted: {ex.Message}"); }
+            }
+        }
         // A prompt too long for the command line goes to a file in the member's home; the CLI is told to read it.
         string? prompt;
         try

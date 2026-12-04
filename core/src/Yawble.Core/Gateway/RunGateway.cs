@@ -20,6 +20,7 @@ public sealed record BusReply(int Status, string? Json);
 ///   bus.yawble.internal/mcp      → this run's MCP tools, identity from the run (never from arguments);
 ///   model.yawble.internal        → api.anthropic.com, run token swapped for the Claude credential (Bearer or x-api-key);
 ///   grok.yawble.internal         → cli-chat-proxy.grok.com, run token swapped for the host Grok home's session token;
+///                               only Grok models are listed and allowed there (RunGateway.GrokOnly.cs);
 ///   xai.yawble.internal          → api.x.ai, run token swapped for the xAI API key;
 ///   CONNECT host:443          → only with the run token in Proxy-Authorization (407 otherwise; see RunGatewaySpec.ConnectNeedsToken),
 ///                               and only hosts on the run's allowHosts, never the vendors' API or sign-in hosts.
@@ -270,6 +271,14 @@ public sealed partial class RunGateway : IAsyncDisposable
             return keepAlive;
         }
 
+        // grok.yawble.internal: a model request naming a model other than Grok's is refused before anything goes upstream.
+        if (IsGrok(vhost) && head.Method == "POST" && GrokModelRefusal(body, RequestContentEncoding(head)) is { } notGrok)
+        {
+            Write(GatewayEventKinds.PathDenied, true, vhost, head.Method, pathAndQuery, 403, notGrok);
+            await HttpWire.RespondJsonAsync(s, 403, "Forbidden", Error(notGrok), keepAlive, ct);
+            return keepAlive;
+        }
+
         var credential = _spec.HostSignIn ? PassThrough : await CredentialForAsync(vhost);
         if (credential.Problem is not null)
         {
@@ -398,6 +407,8 @@ public sealed partial class RunGateway : IAsyncDisposable
             if (status == 429)
                 Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, 429,
                     RetryAt(response, _host.Log.Now).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            if (status is >= 200 and < 300 && IsGrokModelList(vhost, head.Method, pathAndQuery.Split('?')[0]))
+                return await GrokModelListAsync(s, head, response, vhost, pathAndQuery, keepAlive, ct);
 
             var sb = new StringBuilder();
             sb.Append("HTTP/1.1 ").Append(status).Append(' ').Append(response.ReasonPhrase ?? HttpWire.Reason(status)).Append("\r\n");
@@ -810,7 +821,8 @@ public sealed partial class RunGateway : IAsyncDisposable
     private static (string? Host, int? Port) SplitAuthority(string target)
     {
         string host, portText;
-        if (target.StartsWith('['))
+        bool bracketed = target.StartsWith('[');
+        if (bracketed)
         {
             var close = target.IndexOf(']');
             if (close < 0 || close + 1 >= target.Length || target[close + 1] != ':') return (null, null);
@@ -824,7 +836,21 @@ public sealed partial class RunGateway : IAsyncDisposable
             host = target[..colon];
             portText = target[(colon + 1)..];
         }
+        if (!IsConnectHostText(host, bracketed)) return (null, null);
         return int.TryParse(portText, out var port) && port is > 0 and < 65536 && host.Length > 0 ? (host, port) : (null, null);
+    }
+
+    // A CONNECT host is plain ASCII letters, digits, '-' and '.', or inside brackets an IPv6 literal (hex digits, ':'
+    // and '.' only). Anything else (a NUL, a control character, a space, '%', a non-ASCII character) is refused before
+    // the floor and the allowlist see it: the system resolver stops reading at a NUL, so the name it looks up could
+    // differ from the name the floor checked.
+    private static bool IsConnectHostText(string host, bool bracketed)
+    {
+        if (host.Length == 0) return false;
+        if (bracketed)
+            return host.All(c => char.IsAsciiHexDigit(c) || c is ':' or '.')
+                && IPAddress.TryParse(host, out var ip) && ip.AddressFamily == AddressFamily.InterNetworkV6;
+        return host.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.');
     }
 
     public static bool IsPrivate(IPAddress address)

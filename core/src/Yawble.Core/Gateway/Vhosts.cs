@@ -73,15 +73,28 @@ public static class Vhosts
     /// <summary>
     /// The floor: the model vendors' API and sign-in hosts are NEVER reachable by CONNECT, whatever the
     /// policy's allowHosts says. Model traffic goes only through the vhosts, where the gateway holds the credential.
+    /// Each entry also covers every host under it. Cursor's hosts (cursor.com, cursor.sh, cursorapi.com) are here
+    /// because Grok's sign-in can be a Cursor session: a run reaches Cursor through no host, with or without a token.
     /// </summary>
     public static readonly IReadOnlyList<string> NeverConnect =
     [
         "api.anthropic.com", "platform.claude.com", "claude.ai", "claude.com", "console.anthropic.com", "anthropic.com",
         "api.x.ai", "cli-chat-proxy.grok.com", "code.grok.com", "auth.x.ai", "accounts.x.ai", "grok.com", "x.ai",
+        "cursor.com", "cursor.sh", "cursorapi.com",
     ];
 
-    public static bool IsNeverConnect(string host) =>
-        NeverConnect.Any(n => host.Equals(n, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + n, StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// Whether the host is a NeverConnect entry or under one. Case does not matter; a ":port" after a host name and the
+    /// trailing dot of a fully qualified name ("cursor.com.:443") are dropped first, so no such form slips past the list.
+    /// </summary>
+    public static bool IsNeverConnect(string host)
+    {
+        var h = host.Trim();
+        var colon = h.IndexOf(':');
+        if (colon > 0 && colon == h.LastIndexOf(':')) h = h[..colon];
+        h = h.TrimEnd('.');
+        return NeverConnect.Any(n => h.Equals(n, StringComparison.OrdinalIgnoreCase) || h.EndsWith("." + n, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>
     /// Whether <paramref name="host"/> is on a run's own never-CONNECT list (<see cref="RunGatewaySpec.NeverConnect"/>): an

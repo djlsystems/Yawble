@@ -78,6 +78,22 @@ public class LauncherOnGatewayTests
     /// <summary>The CLI's HTTP client: the compiled request's proxy (the run's gateway; in memory unless real loopback).</summary>
     private static HttpClient Through(Uri proxy) => ProxyClient.ForUrl(proxy);
 
+    /// <summary>
+    /// The CLI's MCP client lists the bus's tools at start, as every CLI that loaded its MCP server does (a run that never
+    /// reaches them ends failed).
+    /// </summary>
+    private static async Task ListBusToolsAsync(JsonObject req)
+    {
+        using var http = Through(Proxy(req));
+        using var msg = new HttpRequestMessage(HttpMethod.Post, "http://bus.yawble.internal/mcp")
+        {
+            Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", Encoding.UTF8, "application/json"),
+        };
+        msg.Headers.Authorization = new("Bearer", LaunchKit.Env(req)["YAWBLE_RUN_TOKEN"]);
+        using var resp = await http.SendAsync(msg);
+        Assert.Equal(200, (int)resp.StatusCode);
+    }
+
     /// <summary>Runs yawble-grok-auth with only YAWBLE_RUN_TOKEN, as grok does through GROK_AUTH_PROVIDER_COMMAND.</summary>
     private static async Task<string> GrokAuthAsync(string runToken)
     {
@@ -173,6 +189,7 @@ public class LauncherOnGatewayTests
         {
             var env = LaunchKit.Env(req);
             Assert.False(env.ContainsKey("XAI_API_KEY"));
+            await ListBusToolsAsync(req);
             var token = await GrokAuthAsync(env["YAWBLE_RUN_TOKEN"]);
             // grok 1.0.70 in login mode writes the provider's token as an external-mode auth.json.
             await File.WriteAllTextAsync(Path.Combine(AgentPresets.GrokHome(layout), "auth.json"),
@@ -255,6 +272,29 @@ public class LauncherOnGatewayTests
     }
 
     [Fact]
+    public async Task ARunThatOnlyTalkedToTheModel_NeverReachingTheBusTools_FailsWithThatReason()
+    {
+        await using var kit = await Kit.StartAsync(f => f.Credentials.Set(CredentialSlot.ClaudeSetupToken, FakeSecrets.SetupToken));
+        int? status = null;
+        kit.Launch.Backend.Script = async (req, p) =>
+        {
+            using var http = Through(Proxy(req));
+            using var msg = new HttpRequestMessage(HttpMethod.Get, "http://model.yawble.internal/v1/models");
+            msg.Headers.Authorization = new("Bearer", LaunchKit.Env(req)["CLAUDE_CODE_OAUTH_TOKEN"]);
+            using var resp = await http.SendAsync(msg);
+            status = (int)resp.StatusCode;
+            p.Exit(0);
+        };
+        await kit.Launch.Bus.PersonTellAsync("alpha", "dev1", "anything", ct: Ct);
+        var outcome = await kit.Launch.OutcomeAsync("dev1");
+        Assert.Equal(200, status);
+        Assert.Equal(MessageTypes.Failed, outcome.Type);
+        Assert.Equal(FailureClasses.Failed, Payload.Field(outcome, "failureClass"));
+        Assert.Equal(SandboxAgentRunner.NoBusToolsReason("dev1"), Payload.Field(outcome, "reason"));
+        Assert.Equal(0, Run(outcome).GetProperty("exitCode").GetInt32());
+    }
+
+    [Fact]
     public async Task ARunsGatewayRefusesAConnectToTheVendorAndCountsItInTheVerdict()
     {
         await using var kit = await Kit.StartAsync(f => f.Credentials.Set(CredentialSlot.ClaudeSetupToken, FakeSecrets.SetupToken));
@@ -262,6 +302,7 @@ public class LauncherOnGatewayTests
         kit.Launch.Backend.Script = async (req, p) =>
         {
             var proxy = Proxy(req);
+            await ListBusToolsAsync(req);
             await using var s = await ProxyClient.ConnectAsync(proxy.Port);
             // With the run token from the compiled request's proxy URL, as the CLI's HTTP client sends it.
             await s.WriteAsync(Encoding.ASCII.GetBytes("CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n"

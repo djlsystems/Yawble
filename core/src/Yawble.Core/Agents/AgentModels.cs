@@ -15,8 +15,11 @@ public static class ModelSources
     public const string Member = "member", Agent = "agent", Settings = "settings", Cli = "cli";
 }
 
-/// <summary>The model a run uses and why. <see cref="Model"/> is empty only for <see cref="ModelSources.Cli"/>: the CLI picks its own.</summary>
-public sealed record ModelResolution(string Model, string Source);
+/// <summary>
+/// The model a run uses and why. <see cref="Model"/> is empty only for <see cref="ModelSources.Cli"/>: the CLI picks its own.
+/// <see cref="Replaced"/> is the stored name the agent no longer offers that this resolution passed over, or null.
+/// </summary>
+public sealed record ModelResolution(string Model, string Source, string? Replaced = null);
 
 /// <summary>Default model resolution: member override, then the agent's default, then the CLI settings' model, then the CLI's default.</summary>
 public static class AgentModels
@@ -35,7 +38,41 @@ public static class AgentModels
             ? Resolve(memberModel, agentDefault)
             : Resolve(memberModel, agentDefault, settings.DefaultModel(cli));
 
-    /// <summary>How a resolution is shown: "Agent default (opus)", "Your Codex settings (gpt-6.1-sol)", "The CLI's default".</summary>
+    /// <summary>
+    /// <see cref="Resolve(string?, string?, string?)"/>, passing over each name <paramref name="offered"/> refuses: the member's
+    /// model, then the agent's default, then the settings' model (read only when reached), down to the CLI's own default.
+    /// The first name passed over is kept as <see cref="ModelResolution.Replaced"/>.
+    /// </summary>
+    public static ModelResolution Resolve(string? memberModel, string? agentDefault, Func<string?> settingsModel, Func<string, bool> offered)
+    {
+        string? replaced = null;
+        string? Keep(string? model)
+        {
+            if (string.IsNullOrWhiteSpace(model)) return null;
+            if (offered(model.Trim())) return model;
+            replaced ??= model.Trim();
+            return null;
+        }
+        var member = Keep(memberModel);
+        var agent = member is null ? Keep(agentDefault) : agentDefault;
+        var settings = member is null && agent is null
+            ? settingsModel() is { } s && IsValidModel(s.Trim()) ? Keep(s) : null
+            : null;
+        var r = Resolve(member, agent, settings);
+        return replaced is null ? r : r with { Replaced = replaced };
+    }
+
+    /// <summary>What a run says when it passed over a name: "The model grok-4-fast is no longer offered by Grok; this run uses the CLI's default."</summary>
+    public static string ReplacedNote(ModelResolution r, AgentCli cli) =>
+        $"The model {r.Replaced} is no longer offered by {cli.DisplayName()}; this run uses " + r.Source switch
+        {
+            ModelSources.Agent => $"the agent's default ({r.Model}).",
+            ModelSources.Settings => $"the model your {cli.DisplayName()} settings name ({r.Model}).",
+            ModelSources.Cli => "the CLI's default.",
+            _ => $"{r.Model}.",
+        };
+
+    /// <summary>How a resolution is shown:"Agent default (opus)", "Your Codex settings (gpt-6.1-sol)", "The CLI's default".</summary>
     public static string Label(ModelResolution r, AgentCli cli) => r.Source switch
     {
         ModelSources.Agent => $"Agent default ({r.Model})",
@@ -111,6 +148,9 @@ public sealed class AgentDefaultsStore(string connectionString, TimeProvider? cl
 /// </list>
 /// A source that fails or is not given adds nothing. The result is kept per CLI for <see cref="CacheFor"/>; a refresh asks
 /// again. The person can still type any other model name (custom text), which is passed exactly as typed.
+/// A name the agent no longer offers is left out: one of <see cref="Retired"/>, and, when the CLI gave its own listing
+/// (<see cref="Listing.Listed"/>), any name it does not list: the other three sources add nothing then. <see cref="IsOffered"/>
+/// is the same check for one name.
 /// </summary>
 public sealed class ModelCatalog(
     ICliModelListing? listing = null,
@@ -124,8 +164,11 @@ public sealed class ModelCatalog(
     /// <summary>One model and where it comes from (<see cref="ModelListFrom"/>), with the picker's label for that source.</summary>
     public sealed record Item(string Model, string From, string FromLabel);
 
-    /// <summary><see cref="Source"/> is the first item's source (the best one that named any model).</summary>
-    public sealed record Listing(IReadOnlyList<string> Models, string Source, IReadOnlyList<Item> Items);
+    /// <summary>
+    /// <see cref="Source"/> is the first item's source (the best one that named any model). <see cref="Listed"/>: the CLI
+    /// gave its own listing, so a name not in <see cref="Models"/> is one it no longer offers.
+    /// </summary>
+    public sealed record Listing(IReadOnlyList<string> Models, string Source, IReadOnlyList<Item> Items, bool Listed = false);
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Lock _lock = new();
@@ -148,15 +191,22 @@ public sealed class ModelCatalog(
             foreach (var m in models ?? [])
             {
                 var model = m.Trim();
-                if (!AgentModels.IsValidModel(model) || items.Any(i => string.Equals(i.Model, model, StringComparison.Ordinal))) continue;
+                if (!AgentModels.IsValidModel(model) || IsRetired(cli, model)
+                    || items.Any(i => string.Equals(i.Model, model, StringComparison.Ordinal))) continue;
                 items.Add(new Item(model, from, ModelListFrom.Label(from, cli)));
             }
         }
         Add(await Safe(async () => listing is null ? null : await listing.ListAsync(cli, ct)), ModelListFrom.Cli);
-        Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(settings?.DefaultModel(cli) is { } s ? [s] : null)), ModelListFrom.Settings);
-        Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(used?.Used(cli, RunsWithin))), ModelListFrom.Runs);
-        Add(Known(cli), ModelListFrom.Builtin);
-        var result = new Listing([.. items.Select(i => i.Model)], items.Count > 0 ? items[0].From : ModelListFrom.Builtin, items);
+        var listed = items.Count > 0;
+        // The CLI's own listing says what it offers now: every other source (the settings' model, the runs' models, the
+        // built-in list) could only add a name it does not list, so with a listing they add nothing.
+        if (!listed)
+        {
+            Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(settings?.DefaultModel(cli) is { } s ? [s] : null)), ModelListFrom.Settings);
+            Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(used?.Used(cli, RunsWithin))), ModelListFrom.Runs);
+            Add(Known(cli), ModelListFrom.Builtin);
+        }
+        var result = new Listing([.. items.Select(i => i.Model)], items.Count > 0 ? items[0].From : ModelListFrom.Builtin, items, listed);
         lock (_lock) _cache[cli] = (now, result);
         return result;
 
@@ -183,9 +233,47 @@ public sealed class ModelCatalog(
         _ => [],
     };
 
+    /// <summary>
+    /// Names a CLI is known to have dropped: never offered, and a run whose stored model is one of them runs on the
+    /// agent's default instead, whether or not the CLI gives a listing. Grok (unified) reads Grok's settings and listing,
+    /// so it drops the same names.
+    /// </summary>
+    public static IReadOnlyList<string> Retired(AgentCli cli) => cli switch
+    {
+        AgentCli.Grok or AgentCli.GrokUnified => GrokRetired,
+        _ => [],
+    };
+
+    /// <summary>Whether <paramref name="model"/>, trimmed and in any letter case, is one of <see cref="Retired"/>.</summary>
+    public static bool IsRetired(AgentCli cli, string? model) =>
+        model is not null && Retired(cli).Contains(model.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether the agent still offers <paramref name="model"/>: not <see cref="Retired"/>, and, when the CLI gave its own
+    /// listing, one of the items that listing named (not a settings or built-in one). Without a listing any other name
+    /// stands (custom text is passed as typed).
+    /// </summary>
+    public static bool IsOffered(Listing listing, string model, AgentCli cli) =>
+        !IsRetired(cli, model)
+        && (!listing.Listed || listing.Items.Any(i => i.From == ModelListFrom.Cli && string.Equals(i.Model, model, StringComparison.Ordinal)));
+
+    /// <summary><see cref="IsOffered"/> against this CLI's list (from the cache when fresh); a list that fails leaves only the retired check.</summary>
+    public async Task<Func<string, bool>> OfferedAsync(AgentCli cli, CancellationToken ct)
+    {
+        Listing list;
+        try { list = await ListAsync(cli, false, ct); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Logs.Diag.Debug("agents", $"the model list for {cli.Id()} failed: {e.GetType().Name}: {e.Message}");
+            list = new Listing([], ModelListFrom.Builtin, []);
+        }
+        return model => IsOffered(list, model, cli);
+    }
+
     public static IReadOnlyList<string> CodexModels { get; } = ["gpt-6.1-sol", "gpt-6.1-terra"];
     public static IReadOnlyList<string> GrokModels { get; } = ["grok-4.7", "grok-4.7-build-fast"];
     public static IReadOnlyList<string> GrokUnifiedModels => Sandboxing.AgentPresets.GrokUnifiedModels;
+    public static IReadOnlyList<string> GrokRetired { get; } = ["grok-4-fast"];
     public static IReadOnlyList<string> CopilotModels { get; } = ["mai-code-2-flash"];
     public static IReadOnlyList<string> AntigravityModels { get; } = ["gemini-4-carbon-medium", "gemini-4-neon-medium", "gemini-3.8-flash-medium", "gemini-3.1-pro-high"];
 }
