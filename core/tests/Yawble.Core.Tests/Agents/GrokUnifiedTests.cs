@@ -134,6 +134,32 @@ public class GrokUnifiedTests
         Assert.Contains(unified.WrongAgent, unified.Problems);
     }
 
+    [Theory]
+    [InlineData("﻿grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]")]
+    [InlineData("WARNING: config v9.9.9 is deprecated\r\nWARNING: grok 2.1.0 is available\r\n\r\ngrok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]\r\n")]
+    public async Task A2xVersionOutput_WithABomOrWarningLinesFirst_StillNamesTheBuild_AndTheLegacyAgentIsRefused(string output)
+    {
+        var unified = await new GrokUnifiedDetector().DetectAsync(WindowsGrok(output).Host(), Ct);
+        Assert.Equal(("2.0.9", GrokDetector.Unified), (unified.Version, unified.Variant));
+        Assert.Null(unified.WrongAgent);
+        Assert.Empty(unified.Problems);
+
+        var legacy = await new GrokDetector().DetectAsync(WindowsGrok(output).Host(), Ct);
+        Assert.Equal(GrokDetector.Unified, legacy.Variant);
+        Assert.NotNull(legacy.WrongAgent);
+        Assert.Contains("2.0.9", legacy.WrongAgent);
+        Assert.Contains(legacy.WrongAgent, legacy.Problems);
+    }
+
+    [Fact]
+    public async Task AVersionOutput_WithNoGrokVersionLine_NamesNoBuild_AndSaysItDoesNotLookLikeGrok()
+    {
+        var found = await new GrokDetector().DetectAsync(WindowsGrok("WARNING: something\r\nnothing else 2.0.9\r\n").Host(), Ct);
+        Assert.Null(found.Variant);
+        Assert.Null(found.WrongAgent);
+        Assert.Contains(found.Problems, p => p.Contains("does not look like xAI's Grok Build CLI", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task LinuxUnifiedInstall_GrantsOnlyDownloads()
     {

@@ -454,7 +454,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             }
             // Filed before the response's end reaches the CLI (a streamed one's last chunk), so whatever reads the
             // usage after a request has finished finds it.
-            if (meter is not null) RecordUsage(vhost, pathAndQuery, status, meter);
+            if (meter is not null) RecordUsage(vhost, pathAndQuery, status, meter, IsGrok(vhost) ? GrokRequestModel(body, RequestContentEncoding(head)) : null);
             if (list is not null) _host.ModelLists.Record(vhost, list.ToArray(), string.Join(",", response.Content.Headers.ContentEncoding));
             _spec.ModelActivity?.Invoke();
             if (chunked) await HttpWire.WriteAsync(s, "0\r\n\r\n", ct);
@@ -499,13 +499,22 @@ public sealed partial class RunGateway : IAsyncDisposable
         return span > TimeSpan.Zero;
     }
 
-    /// <summary>Files what the request used (as reported). Never fails the run: usage is a record, not a gate.</summary>
-    private void RecordUsage(string vhost, string pathAndQuery, int status, Provenance.UsageMeter meter)
+    /// <summary>
+    /// Files what the request used (as reported). Never fails the run: usage is a record, not a gate. A Grok request whose
+    /// response names no model is filed under the model the request named (<paramref name="requestModel"/>); the first
+    /// Grok model a successful request used is kept as <see cref="GrokModelUsed"/>.
+    /// </summary>
+    private void RecordUsage(string vhost, string pathAndQuery, int status, Provenance.UsageMeter meter, string? requestModel = null)
     {
         try
         {
             var q = pathAndQuery.IndexOf('?');
-            _host.Log.WriteUsage(_spec.RunKey, _spec.RunId, _spec.Member, vhost, q < 0 ? pathAndQuery : pathAndQuery[..q], status, meter.Read());
+            var reading = meter.Read();
+            if (reading.Model is null && requestModel is not null) reading = reading with { Model = requestModel };
+            if (IsGrok(vhost) && status is >= 200 and < 300
+                && new[] { reading.Model, requestModel }.FirstOrDefault(m => IsGrokModel(m) && Agents.AgentModels.IsValidModel(m!)) is { } used)
+                Interlocked.CompareExchange(ref _grokModelUsed, used, null);
+            _host.Log.WriteUsage(_spec.RunKey, _spec.RunId, _spec.Member, vhost, q < 0 ? pathAndQuery : pathAndQuery[..q], status, reading);
         }
         catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
         {
