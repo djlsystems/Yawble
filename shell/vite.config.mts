@@ -76,5 +76,9 @@ export default defineConfig({
     root: '.',
     include: ['tests/unit/**/*.test.ts'],
     environment: 'node',
+    // Every test file still gets a fresh, isolated worker, but as a thread in one Node process rather than a new
+    // process per file. On Windows each process started inside a sandboxed run leaves kernel file-name cache entries
+    // behind until reboot, so a full suite of separate processes costs far more memory than the same run in threads.
+    pool: 'threads',
   },
 });
