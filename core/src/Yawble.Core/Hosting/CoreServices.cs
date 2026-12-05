@@ -887,7 +887,11 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.LeaseChanged = () => Events.Publish(Yawble.Core.Bus.HeavyLease.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
         Bus.ScreensChanged = Changes.Teams;
         Integrations.AsksChanged = Changes.Overview;
-        if (Integrations.HostTasks is { } taskAsks) taskAsks.Service.Store.AsksChanged = Changes.Overview;
+        if (Integrations.HostTasks is { } taskAsks)
+        {
+            taskAsks.Service.Store.AsksChanged = Changes.Overview;
+            taskAsks.Service.Store.RunsChanged = Changes.Overview; // app.overview's host tasks running now
+        }
         if (Bus.Repos is { } notedRepos) notedRepos.SyncNotesChanged = Changes.Overview;
         if (Bus.ReleaseChecklist is { } releaseChecklist) releaseChecklist.Changed = Changes.Overview; // Needs you's release setup checklists
     }
@@ -961,6 +965,7 @@ public sealed class CoreServices : IAsyncDisposable
             .Required("BusEngine.ScreensChanged", Bus.ScreensChanged, nameof(SubscribeScreenRefreshes))
             .Required("IntegrationService.AsksChanged", Integrations.AsksChanged, nameof(SubscribeScreenRefreshes))
             .RequiredWhen(repositories, "HostTaskStore.AsksChanged", hostTasks?.Store.AsksChanged, nameof(SubscribeScreenRefreshes), NoRepositories)
+            .RequiredWhen(repositories, "HostTaskStore.RunsChanged", hostTasks?.Store.RunsChanged, nameof(SubscribeScreenRefreshes), NoRepositories)
             .RequiredWhen(repositories, "TeamRepos.SyncNotesChanged", Bus.Repos?.SyncNotesChanged, nameof(SubscribeScreenRefreshes), NoRepositories)
             .Required(_profilesForChangeLog)
             .Required("BusEngine.AgentChanges", Bus.AgentChanges, nameof(MakeAgentProfiles))

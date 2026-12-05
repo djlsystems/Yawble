@@ -26,5 +26,8 @@ const api: YawbleApi = {
   windowCommand: (command) => ipcRenderer.send('window:command', command),
   installUpdate: () => ipcRenderer.invoke('app:installUpdate'),
   updateInfo: () => ipcRenderer.invoke('app:updateInfo'),
+  waitToInstallUpdate: () => ipcRenderer.invoke('app:waitToInstallUpdate'),
+  cancelUpdateWait: () => ipcRenderer.invoke('app:cancelUpdateWait'),
+  updateWait: () => ipcRenderer.invoke('app:updateWait'),
 };
 contextBridge.exposeInMainWorld('yawble', api);

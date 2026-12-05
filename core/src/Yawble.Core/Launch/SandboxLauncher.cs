@@ -1169,7 +1169,7 @@ public sealed class SandboxLauncher(
                     if (probe?.Output is { } sink)
                     {
                         output.Data += sink;
-                        errors!.Data += sink;
+                        errors!.Data += probe.ErrorOutput ?? sink;
                     }
                     // A headless agent run ends once the CLI's final answer is out, even if a leftover process keeps the CLI
                     // waiting (FinalAnswer). Not for a probe (its script is not a CLI) nor an interactive session.
