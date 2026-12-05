@@ -79,7 +79,7 @@ function drop(target: BacklogItem) {
       <tr v-for="i in shown" :key="i.id" :class="{ sel: openId === i.id, drop: dropAt === i.id, picked: picked.has(i.id) }" :aria-selected="openId === i.id" data-test="backlog-row"
         :draggable="canDrag && !phone" @dragstart="dragging = i.id" @dragover.prevent="canDrag && (dropAt = i.id)" @dragleave="dropAt = null" @drop.prevent="drop(i)"
         @click="emit('select', i)">
-        <td v-if="!readOnly" class="pk" @click.stop><input type="checkbox" :checked="picked.has(i.id)" :aria-label="`Select ${i.label}`" data-test="backlog-pick" @click="emit('pick', i, $event)" /></td>
+        <td v-if="!readOnly" class="pk" @click.stop><label class="pkhit"><input type="checkbox" :checked="picked.has(i.id)" :aria-label="`Select ${i.label}`" data-test="backlog-pick" @click="emit('pick', i, $event)" /></label></td>
         <td class="muted pos">{{ position.get(i.id) }}</td>
         <td class="mono lbl">{{ i.label }}</td>
         <td class="ttl">{{ i.title }}</td>
@@ -158,6 +158,8 @@ function drop(target: BacklogItem) {
   .list td.acts { order: 4; }
   .list tr[data-test=backlog-row] td.pk { width: 44px; height: 44px; display: grid; place-items: center; order: 0; }
   .list td.pk input { width: 20px; height: 20px; }
+  /* The whole 44 px cell ticks the row, not only the 20 px box. */
+  .list td.pk .pkhit { width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; }
   .list tr.picked:not(.sel) { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
   .mini { min-width: 44px; min-height: 44px; font-size: 16px; }
 }

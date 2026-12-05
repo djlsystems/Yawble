@@ -13,9 +13,13 @@ export interface HostTask {
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
-/** The overview's host tasks, oldest first. An older core sends none (or something else): no tasks, as before. */
-export function hostTasksOf(overview: unknown): HostTask[] {
+/**
+ * The overview's host tasks, oldest first; null when the core says it could not read them (hostTasks: null), so a
+ * task may be running. An older core sends no field (or something else): no tasks, as before.
+ */
+export function hostTasksOf(overview: unknown): HostTask[] | null {
   const list = overview && typeof overview === 'object' ? (overview as { hostTasks?: unknown }).hostTasks : undefined;
+  if (list === null) return null;
   if (!Array.isArray(list)) return [];
   const out: HostTask[] = [];
   for (const e of list) {
@@ -63,4 +67,18 @@ export function hostTaskNames(tasks: HostTask[]): string[] {
 export function whenTheyEnd(names: string[]): string {
   if (names.length === 0) return 'the host task ends';
   return `${andList(names)} ${names.length === 1 ? 'ends' : 'end'}`;
+}
+
+/** When the core could not read the host tasks (hostTasks: null). */
+export const HOST_TASKS_UNREAD = 'The tasks running on this computer could not be read, so one may be running';
+
+/** What a wait waits for: "release-mac ends", or, while the tasks could not be read, until they can be and have ended. */
+export function whenWaitEnds(names: string[], unknown: boolean): string {
+  return unknown ? 'the tasks running on this computer can be read and have ended' : whenTheyEnd(names);
+}
+
+/** The task names for a log line: "release-mac, release-linux", "could not be read" or "none listed now". */
+export function hostTasksLogText(tasks: HostTask[] | null): string {
+  if (tasks === null) return 'the host tasks could not be read';
+  return hostTaskNames(tasks).join(', ') || 'none listed now';
 }
