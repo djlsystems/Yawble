@@ -92,7 +92,7 @@ public sealed class ToolDefinitionTests
 
         Assert.Equal("""["program","reason"]""", manager["inputSchema"]!["required"]!.ToJsonString());
         Assert.Equal("""["team","program","reason"]""", concierge["inputSchema"]!["required"]!.ToJsonString());
-        Assert.Equal(["program", "args", "repo", "folder", "reason", "name", "timeout_s", "secret"], ((JsonObject)manager["inputSchema"]!["properties"]!).Select(kv => kv.Key));
+        Assert.Equal(["program", "args", "repo", "folder", "reason", "name", "timeout_s", "secret", "params", "values"], ((JsonObject)manager["inputSchema"]!["properties"]!).Select(kv => kv.Key));
         Assert.Equal("team", ((JsonObject)concierge["inputSchema"]!["properties"]!).First().Key);
         Assert.StartsWith("""{"type":"array","items":{"type":"string"},"description":""", manager["inputSchema"]!["properties"]!["args"]!.ToJsonString());
         Assert.Contains("Only the team's Manager may ask", manager["description"]!.GetValue<string>());
