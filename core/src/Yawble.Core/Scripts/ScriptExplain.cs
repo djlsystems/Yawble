@@ -8,6 +8,7 @@ using Microsoft.Data.Sqlite;
 using Yawble.Core.Ipc;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
+using Yawble.Core.Ui;
 
 namespace Yawble.Core.Scripts;
 
@@ -98,7 +99,9 @@ public sealed partial class ScriptExplain
         ScriptManifest? manifest = null;
         try
         {
-            var text = saved?.Files.FirstOrDefault(f => f.Path == ScriptManifest.File).Text ?? _folders.Read(script.Key, ScriptManifest.File);
+            // The saved version's script.json; before the first Save, the working one.
+            var text = saved is null ? _folders.Read(script.Key, ScriptManifest.File)
+                : saved.Files.FirstOrDefault(f => f.Path == ScriptManifest.File)?.Text ?? throw new ScriptProblem("the saved version has no script.json");
             manifest = ScriptManifest.Parse(text);
         }
         catch (Exception e) when (e is ScriptProblem or IOException or UnauthorizedAccessException) { /* nothing is known of it */ }

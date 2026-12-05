@@ -451,7 +451,9 @@ public sealed class ScriptExplainTests : IAsyncLifetime
         reply["steps"]![1]!["reads"] = new JsonObject { ["not"] = "a string" };
         reply["walks"] = new JsonArray([.. Enumerable.Range(1, 9).Select(i => (JsonNode?)new JsonObject
         {
-            ["name"] = new string('n', 500), ["steps"] = new JsonArray([.. Enumerable.Range(0, 500).Select(_ => (JsonNode?)new JsonObject { ["file"] = "main.js", ["line"] = 1, ["note"] = new string('o', 900) })]),
+            ["name"] = new string('n', 500),
+            ["steps"] = new JsonArray([.. Enumerable.Range(0, 250).Select(s => (JsonNode?)new JsonObject
+                { ["file"] = "main.js", ["line"] = 1, ["note"] = s == 0 ? new string('o', 900) : "n" })]),
         })]);
 
         var words = Checked(reply.ToJsonString());
