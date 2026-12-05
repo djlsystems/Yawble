@@ -197,7 +197,7 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
           <div class="plabel"><span class="ptitle">Allowed hosts <InfoTip :text="guardrailsTips.allowHosts" label="Allowed hosts" test="tip-guardrails-allow-hosts" /></span>
             <span class="hint">beyond the model API and the team bus</span></div>
           <div class="pctl col">
-            <ListEditor v-model="f.allowHosts" v-model:draft="pending.allowHosts" placeholder="Add host, e.g. api.github.com or *.digicert.com" data-test="global-allowHosts" />
+            <ListEditor v-model="f.allowHosts" v-model:draft="pending.allowHosts" sorted placeholder="Add host, e.g. api.github.com or *.digicert.com" data-test="global-allowHosts" />
             <span class="hint">A host, or a domain allow: <code>*.digicert.com</code> is every subdomain of digicert.com (list digicert.com itself separately).</span>
             <p v-for="p in hostProblems" :key="p.host" class="problem" data-test="global-allowHosts-problem">{{ p.problem }}</p>
             <div class="presets">
