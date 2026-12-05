@@ -399,9 +399,9 @@ public class HostTaskQueueTests
     // ------------------------------------------------------------------ the migration
 
     [Fact]
-    public void Migration0085_KeepsEveryRunAndItsId_AndAllowsQueuedAndNotRun()
+    public void Migration0086_KeepsEveryRunAndItsId_AndAllowsQueuedAndNotRun()
     {
-        var dir = Directory.CreateTempSubdirectory("yawble-0085-").FullName;
+        var dir = Directory.CreateTempSubdirectory("yawble-0086-").FullName;
         var cs = $"Data Source={Path.Combine(dir, "yawble.db")};Pooling=False";
         try
         {
@@ -409,7 +409,7 @@ public class HostTaskQueueTests
             {
                 c.Open();
                 Exec(c, "CREATE TABLE schema_migrations (name TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;");
-                foreach (var name in SchemaMigrator.Available.Where(n => string.CompareOrdinal(n, "0085") < 0))
+                foreach (var name in SchemaMigrator.Available.Where(n => string.CompareOrdinal(n, "0086") < 0))
                 {
                     using var stream = typeof(SchemaMigrator).Assembly.GetManifestResourceStream("Yawble.Core.Migrations." + name + ".sql")!;
                     var sql = new StreamReader(stream).ReadToEnd();
@@ -449,7 +449,7 @@ public class HostTaskQueueTests
             Assert.Equal("", Text(db, "SELECT ifnull(task_id, '') FROM host_task_runs WHERE id = 5;"));
             var indexes = Text(db, "SELECT group_concat(name, ',') FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'host_task_runs' ORDER BY name);");
             Assert.Equal("ix_host_task_runs_queued,ix_host_task_runs_running,ix_host_task_runs_task", indexes);
-            Assert.Equal("", Text(db, "SELECT group_concat(name) FROM sqlite_master WHERE name LIKE '%0085%';"));
+            Assert.Equal("", Text(db, "SELECT group_concat(name) FROM sqlite_master WHERE name LIKE '%0086%';"));
         }
         finally
         {
