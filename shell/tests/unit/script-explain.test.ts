@@ -65,7 +65,7 @@ const WORDS: ExplainWords = {
   ],
 };
 const NEEDS = { integrations: ['Inbox', 'SMS'], hostTasks: [], settings: ['phone'], hosts: ['imap.example.com', 'sms.example.com'] };
-const withWords = (over: Partial<ScriptExplainAnswer> = {}): ScriptExplainAnswer => ({ words: WORDS, stale: false, working: false, needs: NEEDS, ...over });
+const withWords = (over: Partial<ScriptExplainAnswer> = {}): ScriptExplainAnswer => ({ words: WORDS, stale: false, working: false, needs: NEEDS, savedCode: { 'main.js': INBOX_SMS }, ...over });
 
 const script: ScriptDetail = {
   id: 9, key: 'inbox', name: 'Inbox SMS alert', description: '', saved: true, running: false, lastRun: null, unsaved: false,
@@ -392,7 +392,7 @@ describe('the Explain dialog without words, and its states', () => {
 
   it('code that cannot be read shows the error and its line instead of the chart', async () => {
     const broken = js("import { log } from 'yawble';", "log('a');", 'if (x {', "  log('b');", '}');
-    const w = await dialog(fake(withWords()), { text: broken });
+    const w = await dialog(fake(withWords({ words: null })), { text: broken });
     expect(w.find('[data-test=explain-chart]').exists()).toBe(false);
     const err = w.get('[data-test=explain-parse-error]');
     expect(err.text()).toContain('Syntax error on line 3');
@@ -401,10 +401,10 @@ describe('the Explain dialog without words, and its states', () => {
 
   it('charts the editor\'s unsaved text when main.js is open, and reads main.js when another file is', async () => {
     const typed = INBOX_SMS.replace("log('texted', mail.messages.length);", "log('texted', mail.messages.length);\n  log('one more line');");
-    const w = await dialog(fake(withWords()), { text: typed });
+    const w = await dialog(fake(withWords({ words: null })), { text: typed });
     expect(w.text()).toContain("log('one more line')");
 
-    const f = fake(withWords(), { read: js("import { log } from 'yawble';", "log('from disk');") });
+    const f = fake(withWords({ words: null }), { read: js("import { log } from 'yawble';", "log('from disk');") });
     const w2 = await dialog(f, { file: 'script.json', text: '{}' });
     expect(f.calls.find((c) => c.method === 'scripts.read')?.params).toEqual({ id: 9, path: 'main.js' });
     expect(w2.text()).toContain("log('from disk')");
@@ -443,14 +443,42 @@ describe('the Explain dialog without words, and its states', () => {
     expect(w.get('[data-test=explain-step-title]').text()).toBe('Ask the Inbox for new mail');
   });
 
-  it('unsaved typing with no words: the editor text is charted and the note still shows; saved: no note', async () => {
+  it('unsaved typing with no words: the editor text is charted and no note says it is the saved script; saved: no note', async () => {
     const typed = INBOX_SMS.replace('import { trigger', "log('typed above');\nimport { trigger");
     const w = await dialog(fake(withWords({ words: null, savedCode: { 'main.js': INBOX_SMS } })), { text: typed, script: { ...script, unsaved: true } as ScriptDetail });
-    expect(w.find('[data-test=explain-unsaved]').exists()).toBe(true);
+    expect(w.find('[data-test=explain-unsaved]').exists()).toBe(false);
+    expect(w.find('[data-test=explain-words-off-chart]').exists()).toBe(false);
     expect(w.text()).toContain("log('typed above')");
 
     const clean = await dialog(fake(withWords({ savedCode: { 'main.js': INBOX_SMS } })));
     expect(clean.find('[data-test=explain-unsaved]').exists()).toBe(false);
+  });
+
+  it('a script never saved (the core counts it as unsaved): no unsaved note, the editor text is charted', async () => {
+    const w = await dialog(fake(withWords({ words: null, savedCode: null })), { script: { ...script, saved: false, unsaved: true } as ScriptDetail });
+    expect(w.find('[data-test=explain-unsaved]').exists()).toBe(false);
+    expect(w.find('[data-test=explain-words-off-chart]').exists()).toBe(false);
+    expect(w.find('[data-test=explain-chart]').exists()).toBe(true);
+  });
+
+  it('words but no saved file named like the main file: no words on boxes, no walk lighting, one plain note; the summary still shows', async () => {
+    const typed = INBOX_SMS.replace('import { trigger', "log('typed above');\nimport { trigger");
+    const w = await dialog(fake(withWords({ savedCode: { 'old.js': INBOX_SMS } })), { text: typed, script: { ...script, unsaved: true } as ScriptDetail });
+    expect(w.find('[data-test=explain-unsaved]').exists()).toBe(false);
+    expect(w.get('[data-test=explain-words-off-chart]').text()).toBe("The explanation in words can't be shown on this chart until the script is saved again.");
+    expect(w.text()).toContain("log('typed above')"); // the editor's text is charted
+    expect(w.get('[data-test=explain-what]').text()).toBe(WORDS.summary.what);
+    expect(w.find('[data-test=explain-walk-0]').exists()).toBe(false);
+    expect(w.get('[data-test=explain-play]').attributes('disabled')).toBeDefined();
+
+    // In the edited text the Inbox call is on line 9; line 8 (what the words name) is now the saved.get line.
+    const edited = parseScriptFlow(typed, 'main.js');
+    for (const line of [8, 9]) {
+      const n = nodeAtLine(edited, 'main.js', line)!;
+      await box(w, n.id).trigger('click');
+      expect(w.get('[data-test=explain-step-title]').text()).toBe(n.title);
+      expect(w.get('[data-test=explain-step-title]').text()).not.toBe('Ask the Inbox for new mail');
+    }
   });
 
   it('Escape closes the dialog', async () => {

@@ -56,10 +56,17 @@ async function readCode() {
  * the chart is the saved main file (scripts.explain's savedCode), never the unsaved text; without words, the working text.
  */
 const savedMain = computed(() => (mainFile.value ? answer.value?.savedCode?.[mainFile.value] ?? null : null));
-const code = computed<string | null>(() => (words.value && savedMain.value != null ? savedMain.value : workingCode.value));
+/** The chart is the saved main file, so the words (written about it) can be put on its boxes by line. */
+const chartIsSaved = computed(() => !!words.value && savedMain.value != null);
+const code = computed<string | null>(() => (chartIsSaved.value ? savedMain.value : workingCode.value));
 const codeError = computed(() => (!mainFile.value ? readError.value : code.value == null ? readError.value : null));
-/** The script has typing not saved yet: the chart and its words are about the saved script. */
-const unsaved = computed(() => !!props.script.unsaved);
+/**
+ * The script has typing not saved yet and the chart is the saved script. The core also counts a script never saved
+ * as unsaved, and without words the chart is the editor's text, so the note shows only when the chart is savedCode.
+ */
+const unsaved = computed(() => !!props.script.unsaved && chartIsSaved.value);
+/** There are words, but the saved version has no file named like the main file: they cannot go on this chart. */
+const wordsOffChart = computed(() => !!words.value && !chartIsSaved.value && !!mainFile.value);
 
 const flow = computed<ScriptFlow | null>(() => (code.value == null || !mainFile.value ? null : parseScriptFlow(code.value, mainFile.value, props.script.manifest)));
 const layout = computed(() => (flow.value && !flow.value.error ? layoutFlow(flow.value) : null));
@@ -92,7 +99,7 @@ type Step = ExplainWords['steps'][number];
 const stepWords = computed(() => {
   const out = new Map<string, Step>();
   const f = flow.value;
-  if (!f) return out;
+  if (!f || !chartIsSaved.value) return out;
   for (const s of words.value?.steps ?? []) {
     const n = nodeAtLine(f, s.file, s.line);
     if (n && !out.has(n.id)) out.set(n.id, s);
@@ -137,7 +144,7 @@ function pick(id: string) {
 
 // ---------------------------------------------------------------- walk-throughs
 
-const walks = computed(() => (words.value?.walks ?? []).map((w) => ({
+const walks = computed(() => (chartIsSaved.value ? words.value?.walks ?? [] : []).map((w) => ({
   name: w.name,
   steps: w.steps.map((s) => ({ ...s, node: flow.value ? nodeAtLine(flow.value, s.file, s.line) ?? null : null })),
 })));
@@ -291,7 +298,7 @@ const legend = FLOW_KINDS.map((k) => ({ kind: k, ...KIND_INFO[k], d: shapePath(k
             <button v-for="(w, i) in walks" :key="i" type="button" class="chip" :class="{ on: walking === i || (walking == null && chosen === i) }" :aria-pressed="walking === i"
               :data-test="`explain-walk-${i}`" @click="startWalk(i)">{{ w.name }}</button>
           </div>
-          <button type="button" :disabled="!walks.length" :title="walks.length ? undefined : 'Walk-throughs come with the explanation in words'" data-test="explain-play" @click="playOrPause">{{ playing ? 'Pause' : 'Walk through' }}</button>
+          <button type="button" :disabled="!walks.length" :title="walks.length ? undefined : wordsOffChart ? 'Walk-throughs show again once the script is saved' : 'Walk-throughs come with the explanation in words'" data-test="explain-play" @click="playOrPause">{{ playing ? 'Pause' : 'Walk through' }}</button>
           <button type="button" :disabled="!walks.length || (!!walk && atEnd)" data-test="explain-next" @click="nextStep">Next step</button>
           <button type="button" :disabled="!walk" data-test="explain-show-all" @click="showAll">Show all</button>
           <button ref="closeButton" type="button" data-test="explain-close" @click="emit('close')">Close</button>
@@ -301,6 +308,7 @@ const legend = FLOW_KINDS.map((k) => ({ kind: k, ...KIND_INFO[k], d: shapePath(k
       <div class="main">
         <div class="chart" data-test="explain-chart-pane">
           <p v-if="unsaved" class="note warn unsaved" role="status" data-test="explain-unsaved">You have unsaved changes. This chart and its words are for the saved script.</p>
+          <p v-else-if="wordsOffChart" class="note warn" role="status" data-test="explain-words-off-chart">The explanation in words can't be shown on this chart until the script is saved again.</p>
           <p v-if="codeError" class="error" role="alert" data-test="explain-code-error">{{ codeError }}</p>
           <div v-else-if="flow?.error" class="parse-error" role="alert" data-test="explain-parse-error">
             <b>The chart cannot be drawn: {{ flow.error }}.</b>
