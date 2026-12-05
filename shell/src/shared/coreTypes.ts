@@ -775,9 +775,9 @@ export type CloudAllows = Record<CloudGroup, boolean>;
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
- * hostTasks: the host task runs running now, oldest first (empty when none; absent from an older core).
+ * hostTasks: the host task runs running now, oldest first (empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none).
  */
-export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] }
+export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
 /**
  * A host task run running now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and teamId
  * are null when its team is gone; startedAt is ISO 8601 UTC; script names the script whose run waits on this task run,

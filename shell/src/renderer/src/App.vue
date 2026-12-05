@@ -2,7 +2,7 @@
 // Only the Concierge (the place a start opens at), the sidebar and the bars come with the window's first script; every
 // other place and every dialog is fetched when it is first opened (lazy.ts).
 import {
-  BacklogView, BoardView, CommitDialog, DeliverablesView, DocumentsView, GoalsView, LinkDialog, LogsPage, MemberSettingsDialog,
+  BacklogView, BoardView, CommitDialog, DeliverablesView, DeviceApprovalDialog, DocumentsView, GoalsView, LinkDialog, LogsPage, MemberSettingsDialog,
   MonitorView, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
 } from './lazy';
 import { skillLink } from './skillLink';
@@ -13,7 +13,6 @@ import type { YawbleApi } from '../../shared/ipc';
 import { errorText, resolveApi } from './api';
 import { cliLabel } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
-import DeviceApprovalDialog from './components/DeviceApprovalDialog.vue';
 import NeedsYouBanners from './components/NeedsYouBanners.vue';
 import ReleaseChecklists from './components/ReleaseChecklists.vue';
 import ConciergeView from './components/ConciergeView.vue';
