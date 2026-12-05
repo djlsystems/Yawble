@@ -148,8 +148,8 @@ native library.
   and a member hired later has both lists from its first run. A denial still wins over a team folder.
 - **Floor rules** nobody can loosen: no model-vendor API or sign-in host, no `*.yawble.internal`, no IP literals, no
   wildcard other than one domain allow (below), no grant that equals, contains or lies inside an implicit denial or the
-  app folder. Cursor's domains (`cursor.com`, `cursor.sh`, `cursorapi.com`) are in `FloorRules.VendorDomains` and
-  `Vhosts.NeverConnect`, so no run reaches them. An exact host is plain ASCII letters, digits, `-` and `.`. The
+  app folder. Cursor's API and sign-in domains (`cursor.sh`, `cursorapi.com`) are in `FloorRules.VendorDomains`
+  and `Vhosts.NeverConnect`, so no run reaches them; its website (`cursor.com`) is an ordinary host. An exact host is plain ASCII letters, digits, `-` and `.`. The
   gateway takes a host as sent only in those characters (or a bracketed IPv6 literal) and a port only as 1 to 5 ASCII
   digits in 1..65535 (`RunGateway.ParsePort`), for CONNECT and plain HTTP alike; anything else is refused before any
   lookup or dial. A host the floor refuses in a stored list (the global list, a member's override or loosen block) is

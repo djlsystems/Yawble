@@ -336,10 +336,11 @@ describe('Settings > Guardrails', () => {
     await w.get('[data-test=global-add-registries]').trigger('click');
     await w.get('[data-test=global-add-registries]').trigger('click');
     const shown = w.findAll('[data-test=global-allowHosts] [data-test=list-value]').map((v) => v.text());
-    expect(shown).toEqual(['api.github.com', 'api.nuget.org', 'globalcdn.nuget.org', 'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org']);
+    // shown in alphabetical order; saved in the order added
+    expect(shown).toEqual(['api.github.com', 'api.nuget.org', 'files.pythonhosted.org', 'globalcdn.nuget.org', 'pypi.org', 'registry.npmjs.org']);
     await w.get('[data-test=save-global]').trigger('click');
     await flushPromises();
-    expect(savePayload(calls).policy.network.allowHosts).toEqual(shown);
+    expect(savePayload(calls).policy.network.allowHosts).toEqual(['api.github.com', 'api.nuget.org', 'globalcdn.nuget.org', 'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org']);
   });
 
   it('a refused save shows its error in the footer and stays unsaved', async () => {

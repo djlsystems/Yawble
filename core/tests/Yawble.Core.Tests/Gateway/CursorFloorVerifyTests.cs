@@ -19,14 +19,14 @@ public class CursorFloorVerifyTests
 
     private static readonly string[] Allow =
     [
-        "cursor.com", "www.cursor.com", "cursor.sh", "api2.cursor.sh", "cursorapi.com", "*.cursor.com", "*.cursor.sh",
-        "*.cursorapi.com", "cursor.com.", "*.example.org", "notcursor.com",
+        "cursor.sh", "www.cursor.sh", "api2.cursor.sh", "cursorapi.com", "*.cursor.sh",
+        "*.cursorapi.com", "cursor.sh.", "*.example.org", "notcursor.sh",
     ];
 
     private static async Task<GatewayFixture> FixtureAsync()
     {
         var f = await GatewayFixture.StartAsync(allowPrivateConnect: true);
-        foreach (var host in new[] { "cursor.com", "www.cursor.com", "cursor.sh", "api2.cursor.sh", "cursorapi.com", "notcursor.com", "ok.example.org" })
+        foreach (var host in new[] { "cursor.sh", "www.cursor.sh", "api2.cursor.sh", "cursorapi.com", "notcursor.sh", "ok.example.org" })
             f.Dialer!.AddName(host, IPAddress.Loopback);
         f.Dialer!.Serve(443, async s =>
         {
@@ -39,11 +39,11 @@ public class CursorFloorVerifyTests
 
     public static TheoryData<string> Targets() =>
     [
-        "cursor.com..:443", "cursor.com...:443", "CURSOR.COM..:443", "[cursor.com]:443", "[CURSOR.COM.]:443",
-        "[api2.cursor.sh..]:443", "cursor.com:0", "cursor.com:65536", "cursor.com:99999999999", "cursor.com:-443",
-        "cursor.com:+443", "cursor.com:0443", "cursor.com:443:443", "cursor.com", "cursor.com.:", "cursor.com\t:443",
-        "cursor.com.\t:443", "\tcursor.com:443", "cursorapi.com:80", "Www.Cursor.Com.:443", "x.y.z.cursorapi.com.:443",
-        "cursor.com:\t443",
+        "cursor.sh..:443", "cursor.sh...:443", "CURSOR.SH..:443", "[cursor.sh]:443", "[CURSOR.SH.]:443",
+        "[api2.cursor.sh..]:443", "cursor.sh:0", "cursor.sh:65536", "cursor.sh:99999999999", "cursor.sh:-443",
+        "cursor.sh:+443", "cursor.sh:0443", "cursor.sh:443:443", "cursor.sh", "cursor.sh.:", "cursor.sh\t:443",
+        "cursor.sh.\t:443", "\tcursor.sh:443", "cursorapi.com:80", "Www.Cursor.Sh.:443", "x.y.z.cursorapi.com.:443",
+        "cursor.sh:\t443",
     ];
 
     [Theory]
@@ -67,10 +67,10 @@ public class CursorFloorVerifyTests
     public async Task ABypassForm_WithReadTheWebOn_IsNeverRead(string target)
     {
         await using var f = await ReadWebFixture.StartAsync();
-        f.Dialer.Name("cursor.com", [ReadWebDialer.Public]);
+        f.Dialer.Name("cursor.sh", [ReadWebDialer.Public]);
         f.Dialer.Name("api2.cursor.sh", [ReadWebDialer.Public]);
         f.Dialer.Name("cursorapi.com", [ReadWebDialer.Public]);
-        var gateway = f.Run(2, ReadWebFixture.On, ["notcursor.com"]);
+        var gateway = f.Run(2, ReadWebFixture.On, ["notcursor.sh"]);
 
         var (status, _, client) = await ProxyClient.RawAsync(gateway, $"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
         client.Dispose();
@@ -83,8 +83,8 @@ public class CursorFloorVerifyTests
 
     // Read the web on, with no allowHosts: the plain Cursor names are refused before any read, and nobody is asked.
     [Theory]
-    [InlineData("cursor.com")]
-    [InlineData("www.cursor.com")]
+    [InlineData("cursor.sh")]
+    [InlineData("www.cursor.sh")]
     [InlineData("api2.cursor.sh")]
     [InlineData("cursorapi.com")]
     public async Task ACursorHost_WithReadTheWebOn_IsRefusedAndNobodyAsked(string host)
@@ -104,7 +104,7 @@ public class CursorFloorVerifyTests
 
     // A NUL ends the name for the system resolver on some platforms; the gateway must not hand such a name to it.
     [Theory]
-    [InlineData("cursor.com\0.example.org:443")]
+    [InlineData("cursor.sh\0.example.org:443")]
     [InlineData("api2.cursor.sh\0.example.org:443")]
     public async Task ACursorHostThenANulUnderAnAllowedDomain_IsNeverResolved(string target)
     {
@@ -119,7 +119,7 @@ public class CursorFloorVerifyTests
         Assert.Empty(f.Dialer.Dialed);
     }
 
-    // What the real resolver does with a NUL in the name: if it stops at the NUL, the name above reaches cursor.com.
+    // What the real resolver does with a NUL in the name: if it stops at the NUL, the name above reaches cursor.sh.
     [Fact]
     public async Task TheSystemResolver_WithANulInTheName()
     {
@@ -148,16 +148,16 @@ public class CursorFloorVerifyTests
     }
 
     [Theory]
-    [InlineData("cursor.com..")]
-    [InlineData("cursor.com...")]
-    [InlineData("\tcursor.com\t")]
-    [InlineData("cursor.com.:443")]
+    [InlineData("cursor.sh..")]
+    [InlineData("cursor.sh...")]
+    [InlineData("\tcursor.sh\t")]
+    [InlineData("cursor.sh.:443")]
     [InlineData("CURSOR.SH")]
     [InlineData("a.b.cursorapi.com")]
     public void NoNetworkAskIsMadeForACursorForm(string host) => Assert.NotNull(NetworkAskFilter.Problem(host));
 
     [Theory]
-    [InlineData("cursor.com")]
+    [InlineData("cursor.sh")]
     [InlineData("api2.cursor.sh")]
     [InlineData("cursorapi.com")]
     public void AParsedHostListRefusesEachCursorHost(string host)
@@ -168,15 +168,15 @@ public class CursorFloorVerifyTests
     }
 
     [Theory]
-    [InlineData("cursor.com..")]
-    [InlineData("*.cursor.com..")]
+    [InlineData("cursor.sh..")]
+    [InlineData("*.cursor.sh..")]
     [InlineData("*.api2.cursor.sh")]
     [InlineData("*.x.cursorapi.com")]
-    [InlineData("cursor.com\0.example.org")]
+    [InlineData("cursor.sh\0.example.org")]
     public void NoPolicyCanListAnOddFormOfACursorHost(string host) => Assert.NotNull(FloorRules.HostProblem(host));
 
     [Theory]
-    [InlineData("notcursor.com:443")]
+    [InlineData("notcursor.sh:443")]
     [InlineData("ok.example.org:443")]
     public async Task ALookAlikeOrAnAllowedDomainHost_StillTunnels(string target)
     {
@@ -192,7 +192,7 @@ public class CursorFloorVerifyTests
 
     // ------------------------------------------------------------------ the CONNECT host charset
 
-    private static readonly string[] FloorHosts = ["cursor.com", "api.anthropic.com", "api.x.ai"];
+    private static readonly string[] FloorHosts = ["cursor.sh", "api.anthropic.com", "api.x.ai"];
 
     // Inside a floor host, then under the allowed *.example.org: the name the floor and allowlist see differs from the
     // one a resolver that stops at the character would look up.
@@ -283,7 +283,7 @@ public class CursorFloorVerifyTests
 
     [Theory]
     [InlineData("ok.example.org:443", "ok.example.org")]
-    [InlineData("notcursor.com:443", "notcursor.com")]
+    [InlineData("notcursor.sh:443", "notcursor.sh")]
     [InlineData("127.0.0.1:443", null)]
     [InlineData("[::1]:443", null)]
     public async Task APlainHostOrAnIpLiteral_StillTunnels(string target, string? resolved)
@@ -299,7 +299,7 @@ public class CursorFloorVerifyTests
     }
 
     [Theory]
-    [InlineData("[cursor.com]:443")]
+    [InlineData("[cursor.sh]:443")]
     [InlineData("[::1%00]:443")]
     [InlineData("[::1\0]:443")]
     [InlineData("[127.0.0.1]:443")]
@@ -308,7 +308,7 @@ public class CursorFloorVerifyTests
     public async Task ABracketedAuthority_ThatIsNotAnIpv6Literal_IsMalformed(string target)
     {
         await using var f = await CharsetFixtureAsync();
-        await using var gateway = f.StartRun(9, allowHosts: [.. CharsetAllow(), "[cursor.com]", "127.0.0.1"]);
+        await using var gateway = f.StartRun(9, allowHosts: [.. CharsetAllow(), "[cursor.sh]", "127.0.0.1"]);
 
         var status = await SendConnectAsync(gateway, target);
 
