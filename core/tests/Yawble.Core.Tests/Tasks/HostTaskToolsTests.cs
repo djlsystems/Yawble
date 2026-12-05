@@ -38,7 +38,7 @@ public class HostTaskToolsTests
     // ------------------------------------------------------------------ test 10: schema and refusals
 
     [Fact]
-    public async Task TaskRunHasExactlyNameAndReason_AndOnlyTeamsWithTasksSeeTheTools()
+    public async Task TaskRunHasExactlyNameReasonAndValues_AndOnlyTeamsWithTasksSeeTheTools()
     {
         using var f = new TaskFixture();
         await using var engine = new BusEngine(f.Db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
@@ -49,7 +49,7 @@ public class HostTaskToolsTests
         var tools = integrations.ToolsFor(f.TeamId);
         var run = tools.Single(t => t["name"]!.GetValue<string>() == "task_run");
         var schema = run["inputSchema"]!.AsObject();
-        Assert.Equal(["name", "reason"], schema["properties"]!.AsObject().Select(p => p.Key).Order().ToArray());
+        Assert.Equal(["name", "reason", "values"], schema["properties"]!.AsObject().Select(p => p.Key).Order().ToArray());
         Assert.Equal(["name", "reason"], schema["required"]!.AsArray().Select(r => r!.GetValue<string>()).Order().ToArray());
         Assert.False(schema["additionalProperties"]!.GetValue<bool>());
         Assert.Empty(tools.Single(t => t["name"]!.GetValue<string>() == "task_list")["inputSchema"]!["properties"]!.AsObject());
@@ -126,7 +126,7 @@ public class HostTaskToolsTests
         Assert.Contains("\"name\": \"build\"", listed);
         Assert.Contains("\"approval\": \"asks\"", listed);
         Assert.DoesNotContain("--evil", listed);
-        Assert.Contains("takes only 'name' and 'reason'", extra);
+        Assert.Contains("takes only 'name', 'reason' and 'values'", extra);
         Assert.Contains("reason", noReason);
         Assert.StartsWith("asked: task build waits for the person", first);
         Assert.Contains("already waits", again);

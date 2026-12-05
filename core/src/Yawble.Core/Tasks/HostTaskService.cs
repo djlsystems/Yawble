@@ -19,7 +19,11 @@ public sealed record TaskPreview(string? ProgramResolved, string? Commit, PinSet
 /// data. <see cref="Key"/> is confirmed back; a secret is its variable, its Connection's name and its field, never a value.
 /// </summary>
 public sealed record AlwaysCover(string Key, IReadOnlyList<string> Lines, string Command, string? Commit, IReadOnlyList<string> Scripts, IReadOnlyList<string> Files,
-    IReadOnlyList<(string Variable, string Connection, string Field)> Secrets);
+    IReadOnlyList<(string Variable, string Connection, string Field)> Secrets)
+{
+    /// <summary>The entry's parameters: Always allow covers every value of each that passes its check.</summary>
+    public IReadOnlyList<TaskParam> Params { get; init; } = [];
+}
 
 /// <summary>Everything computed fresh from the checkout for one request, ask or run.</summary>
 public sealed record TaskEvaluation(HostTask Task, TaskRepoInfo Repo, RepoGit Git, string Commit, string ProgramResolved, string? ProgramRelative, string Workdir,
@@ -260,11 +264,13 @@ public sealed class HostTaskService
         lines.AddRange(outside.Select(p => $"The file: {p} as it is now"));
         if (extra.Count > 0) lines.Add($"Extra files: {string.Join(", ", extra)}{(eval.InRepo ? $" as they are at commit {commit}" : "")}");
         lines.AddRange(def.EnvFromConnections.Select(b => $"A secret: {b.Name} from the field {b.Field} of your Connection '{b.ConnectionName}'"));
-        lines.Add(def.PinMode == PinModes.Commit
+        lines.AddRange(def.Params.Select(p => $"Any value of {p.Name} that passes its check, run after run without asking: {p.Accepts}"));
+        lines.Add((def.PinMode == PinModes.Commit
             ? $"Any new commit on {eval.Repo.BaseBranch}, or a change to any of these, asks you again. Replacing a value inside a Connection does not."
-            : "A change to any of these asks you again. Replacing a value inside a Connection does not.");
+            : "A change to any of these asks you again. Replacing a value inside a Connection does not.")
+            + (def.Params.Count > 0 ? " Changing a parameter (its name, kind, range or choices) asks you again too." : ""));
         return new AlwaysCover(eval.CoverKey, lines, HostTaskRpc.CommandLine(def), eval.InRepo ? eval.Commit : null, scripts, [.. outside, .. extra],
-            [.. def.EnvFromConnections.Select(b => (b.Name, b.ConnectionName, b.Field))]);
+            [.. def.EnvFromConnections.Select(b => (b.Name, b.ConnectionName, b.Field))]) { Params = def.Params };
     }
 
     // ------------------------------------------------------------------ the agent's request
@@ -276,8 +282,10 @@ public sealed class HostTaskService
     /// <param name="mayAsk">False for an asker that may not put a request before the person (a member that is not the
     /// Manager): the entry runs when "always" covers it, and is refused otherwise.</param>
     /// <param name="askerKind">Who asks, for the request's card: "manager", "member", "concierge", "companion" or "script"; null: read from the requester's key.</param>
+    /// <param name="values">The values for the task's parameters, by name. A missing, extra or failing value is refused in one
+    /// sentence before anything is asked or run (<see cref="TaskParams.FillAsync"/>).</param>
     public async Task<TaskRequestResult> RequestAsync(long teamId, string name, string reason, string member, long deliverable, long causationSeq, CancellationToken ct = default,
-        bool mayAsk = true, string? askerKind = null)
+        bool mayAsk = true, string? askerKind = null, IReadOnlyDictionary<string, string>? values = null)
     {
         var task = _store.Task(teamId, name?.Trim() ?? "");
         if (task is null)
@@ -303,29 +311,37 @@ public sealed class HostTaskService
             return Refused(task, refusal.Precondition, refusal.Message);
         }
 
+        // The values are checked before anything else: a missing, extra or failing one runs nothing and asks nothing.
+        var (fill, badValues) = await FillAsync(eval!, values, ct);
+        if (badValues is not null)
+        {
+            _store.Call(task, member, deliverable, "deny", "values", null, Actor.Current);
+            return Refused(task, ValuesPrecondition, badValues);
+        }
+
         // A busy task or checkout refuses nothing: a new ask is made as usual, and an allowed run waits its turn.
 
         // A request that already waits is answered first: repeating it must not add a refused run each time.
         if (_store.PendingAsk(task.Id) is { } waiting)
             return new TaskRequestResult(RequestKind.AlreadyWaiting, $"asked: task {task.Def.Name} already waits for the person (request {waiting.Id}). Do not ask again.", waiting.Id);
 
-        if (BindingRefusal(eval!, null, member, deliverable, Actor.Current) is { } unbound) return Refused(task, 9, unbound);
+        if (BindingRefusal(eval!, null, member, deliverable, Actor.Current, fill) is { } unbound) return Refused(task, 9, unbound);
 
         var approval = _store.Approval(task.Id);
         if (eval!.Covers(approval))
         {
-            var (reservation, runId, ahead) = ReserveOrQueue(eval, null, member, deliverable, causationSeq, "allow", Actor.Current);
+            var (reservation, runId, ahead) = ReserveOrQueue(eval, fill!, null, member, deliverable, causationSeq, "allow", Actor.Current);
             if (reservation is null)
             {
                 var message = WaitsText(ahead, TaskNameOfRun(ahead));
                 _store.Call(task, member, deliverable, "queued", $"waits for run {ahead}", _store.Run(runId), Actor.Current);
                 return new TaskRequestResult(RequestKind.Queued,
-                    $"{message} (standing approval). Run {runId} of task {task.Def.Name} starts by itself when it is its turn. You will be woken when it starts and with the result.",
+                    $"{message} (standing approval). Run {runId} of task {task.Def.Name}{fill!.Shown} starts by itself when it is its turn. You will be woken when it starts and with the result.",
                     RunId: runId) { Message = message };
             }
-            var behind = await StartRunAsync(reservation, runId, eval, null, member, deliverable, causationSeq, "allow", Actor.Current, ct);
+            var behind = await StartRunAsync(reservation, runId, eval, fill!, null, member, deliverable, causationSeq, "allow", Actor.Current, ct);
             return new TaskRequestResult(RequestKind.Started,
-                $"started: run {runId} of task {task.Def.Name}{At(eval.Commit)} (standing approval). You will be woken with the result.{Line(behind)}", RunId: runId);
+                $"started: run {runId} of task {task.Def.Name}{At(eval.Commit)}{fill!.Shown} (standing approval). You will be woken with the result.{Line(behind)}", RunId: runId);
         }
 
         if (!mayAsk)
@@ -339,11 +355,18 @@ public sealed class HostTaskService
             _store.Call(task, member, deliverable, "deny", "too many requests", null, Actor.Current);
             return Refused(task, 0, "too many task requests from this team in the last hour; say what you need in your report instead.");
         }
-        var askId = await CreateAskAsync(task, eval, approval, member, reason, deliverable, causationSeq, ct, askerKind);
+        var askId = await CreateAskAsync(task, eval, fill!, approval, member, reason, deliverable, causationSeq, ct, askerKind);
         _store.Call(task, member, deliverable, "asked", null, null, Actor.Current);
         return new TaskRequestResult(RequestKind.Asked,
-            $"asked: task {task.Def.Name} waits for the person (request {askId}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
+            $"asked: task {task.Def.Name}{fill!.Shown} waits for the person (request {askId}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
     }
+
+    /// <summary>The precondition number of a refusal for a run's values (missing, extra or failing a check).</summary>
+    public const int ValuesPrecondition = 10;
+
+    /// <summary>A run's values checked against the task's parameters, in the task's own repository (<see cref="TaskParams.FillAsync"/>).</summary>
+    private Task<(ParamFill? Fill, string? Refusal)> FillAsync(TaskEvaluation eval, IReadOnlyDictionary<string, string>? values, CancellationToken ct) =>
+        TaskParams.FillAsync(eval.Task.Def, values, eval.InRepo ? eval.Git : null, _store.TeamName(eval.Task.TeamId), ct);
 
     /// <summary>What a member that is not its team's Manager is told when the program it wants would have to be put before the person.</summary>
     public const string MemberMayNotAsk = "only your team's Manager may ask the person to run a program on their computer. "
@@ -399,12 +422,15 @@ public sealed class HostTaskService
 
         var listed = _store.Tasks(teamId).Where(t => SameCommand(t.Def, def)).OrderByDescending(t => t.Allowed).FirstOrDefault();
         if (listed is not null)
-            return await RequestAsync(teamId, listed.Def.Name, request.Reason, requester, deliverable, causationSeq, ct, askerKind: askerKind);
+            return await RequestAsync(teamId, listed.Def.Name, request.Reason, requester, deliverable, causationSeq, ct, askerKind: askerKind, values: request.Values);
 
         def = def with { Name = FreeName(teamId, request.Name, def) };
         var probe = new HostTask(0, teamId, def, "", null) { Origin = TaskOrigins.Request, AskedBy = requester, Reason = request.Reason, Allowed = false, Confirmed = false };
         var (eval, refusal) = await EvaluateAsync(probe, strict: true, ct);
         if (refusal is not null) return new TaskRequestResult(RequestKind.Refused, $"refused: {refusal.Message}", Precondition: refusal.Precondition);
+        // Values that fail refuse the request before an entry is made: nothing is listed, asked or run.
+        if ((await FillAsync(eval!, request.Values, ct)).Refusal is { } badValues)
+            return new TaskRequestResult(RequestKind.Refused, $"refused: {badValues}", Precondition: ValuesPrecondition);
         if (_store.LastDeclineOf(teamId, eval!.DefinitionHash) is { } d
             && DateTimeOffset.TryParse(d.At, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
             && _clock.GetUtcNow() - at < TimeSpan.FromMinutes(DeclineCooldownMinutes))
@@ -417,7 +443,7 @@ public sealed class HostTaskService
         TaskRequestResult result;
         try
         {
-            result = await RequestAsync(teamId, entry.Def.Name, request.Reason, requester, deliverable, causationSeq, ct, askerKind: askerKind);
+            result = await RequestAsync(teamId, entry.Def.Name, request.Reason, requester, deliverable, causationSeq, ct, askerKind: askerKind, values: request.Values);
         }
         catch
         {
@@ -474,16 +500,17 @@ public sealed class HostTaskService
         }
         return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
         {
-            EnvFromConnections = bindings, Folder = teamFolder,
+            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params],
         };
     }
 
-    /// <summary>The same program, arguments, place and secrets (the name, the time limit and the notes aside).</summary>
+    /// <summary>The same program, arguments, parameters, place and secrets (the name, the time limit and the notes aside).</summary>
     private static bool SameCommand(HostTaskDef a, HostTaskDef b)
     {
         static string Dir(string w) => w.Replace('\\', '/').Trim('/') is { Length: > 0 } d && d != "." ? d : "";
         var paths = TrackedTree.PathComparison;
         return string.Equals(a.Program.Trim(), b.Program.Trim(), paths) && a.Args.SequenceEqual(b.Args, StringComparer.Ordinal)
+            && JsonNode.DeepEquals(TaskParams.Json(a.Params), TaskParams.Json(b.Params))
             && string.Equals(a.Folder ?? "", b.Folder ?? "", paths)
             && (a.Folder is not null || (string.Equals(a.Repo, b.Repo, StringComparison.OrdinalIgnoreCase) && string.Equals(Dir(a.Workdir), Dir(b.Workdir), paths)))
             && !TaskPinning.SecretPlaceChanged(a, b);
@@ -516,12 +543,19 @@ public sealed class HostTaskService
     private static TaskRequestResult Refused(HostTask task, int precondition, string message) =>
         new(RequestKind.Refused, $"refused: task {task.Def.Name}: {message}", Precondition: precondition);
 
-    private async Task<long> CreateAskAsync(HostTask task, TaskEvaluation eval, ApprovalRow? approval, string member, string reason, long deliverable, long causation, CancellationToken ct,
-        string? askerKind = null)
+    /// <summary>
+    /// Makes the request the person answers. Its detail shows the arguments as they will run (each parameter's place filled
+    /// with its checked value), <c>paramArgs</c> (the index in <c>args</c> of each parameter's argument, in the order of
+    /// <c>params</c>), <c>params</c> and the <c>values</c> passed, which an approval runs with.
+    /// </summary>
+    private async Task<long> CreateAskAsync(HostTask task, TaskEvaluation eval, ParamFill fill, ApprovalRow? approval, string member, string reason, long deliverable, long causation,
+        CancellationToken ct, string? askerKind = null)
     {
         var detail = new JsonObject
         {
-            ["commit"] = eval.Commit, ["program"] = eval.ProgramResolved, ["workdir"] = eval.WorkdirPath, ["args"] = new JsonArray(task.Def.Args.Select(a => (JsonNode?)a).ToArray()),
+            ["commit"] = eval.Commit, ["program"] = eval.ProgramResolved, ["workdir"] = eval.WorkdirPath, ["args"] = new JsonArray(fill.Args.Select(a => (JsonNode?)a).ToArray()),
+            ["paramArgs"] = new JsonArray(fill.Indexes.Select(i => (JsonNode?)i).ToArray()), ["params"] = TaskParams.Json(task.Def.Params),
+            ["values"] = fill.Passed.Count == 0 ? null : fill.ValuesObject(),
             ["timeout_s"] = task.Def.TimeoutSeconds, ["env_names"] = new JsonArray(task.Def.EnvNames.Select(a => (JsonNode?)a).ToArray()), ["pin_mode"] = task.Def.PinMode,
             ["env_from_connections"] = new JsonArray(task.Def.EnvFromConnections.Select(b => (JsonNode?)b.Shown).ToArray()),
             ["pinned"] = new JsonArray(eval.Pins.Files.Select(f => (JsonNode?)f.Path).ToArray()),
@@ -589,17 +623,27 @@ public sealed class HostTaskService
             return Refused(task, refusal.Precondition, refusal.Message);
         }
 
+        // The values the request showed are checked again (a commit still resolves in the repository) and run as shown.
+        var (fill, badValues) = await FillAsync(eval!, ValuesOf(ask), ct);
+        if (badValues is not null)
+        {
+            _store.CloseAsk(askId, "declined", $"stale: {badValues}", who);
+            DropIfNeverAllowed(task.Id);
+            await WakeAsync(ask, $"The person approved request {askId} for task {task.Def.Name}, but its values no longer pass and nothing ran: {badValues}");
+            return Refused(task, ValuesPrecondition, badValues);
+        }
+
         if (eval!.Commit != ask.CommitSha || eval.DefinitionHash != ask.DefinitionHash || eval.FilesHash != ask.FilesHash)
         {
             _store.CloseAsk(askId, "declined", ReplacedNote, who);
-            var fresh = await CreateAskAsync(task, eval, _store.Approval(task.Id), ask.Member, ask.Reason, ask.Deliverable, ask.CausationSeq, ct, AskerKindOf(ask));
+            var fresh = await CreateAskAsync(task, eval, fill!, _store.Approval(task.Id), ask.Member, ask.Reason, ask.Deliverable, ask.CausationSeq, ct, AskerKindOf(ask));
             await WakeAsync(ask, $"Request {askId} for task {task.Def.Name} went stale (the base branch or the task changed before the person decided), so nothing ran. "
                 + $"A fresh request {fresh}, showing what changed, waits for the person.");
             return new TaskRequestResult(RequestKind.Asked,
                 $"stale: the base branch or the task changed since the request was shown; nothing ran. A fresh request {fresh} waits.", fresh);
         }
 
-        if (BindingRefusal(eval, askId, ask.Member, ask.Deliverable, who) is { } unbound)
+        if (BindingRefusal(eval, askId, ask.Member, ask.Deliverable, who, fill) is { } unbound)
         {
             _store.CloseAsk(askId, "declined", $"stale: {unbound}", who);
             DropIfNeverAllowed(task.Id);
@@ -611,18 +655,26 @@ public sealed class HostTaskService
         if (!_store.CloseAsk(askId, "approved", null, who)) throw new ArgumentException($"request {askId} is not waiting");
         _store.MarkAllowed(task.Id, here: who.Via == Actor.App);
         if (always) _store.SetApproval(task.Id, eval.DefinitionHash, eval.FilesHash, eval.DefinitionJson, TaskPinning.FilesJson(eval.Pins.Files), eval.Commit, who);
-        var (reservation, runId, ahead) = ReserveOrQueue(eval, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who);
+        var (reservation, runId, ahead) = ReserveOrQueue(eval, fill!, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who);
         if (reservation is null)
         {
             var message = WaitsText(ahead, TaskNameOfRun(ahead));
             _store.Call(task, ask.Member, ask.Deliverable, "queued", $"waits for run {ahead}", _store.Run(runId), who);
             await WakeAsync(new TaskWake(ask.TeamId, ask.Member, ask.Deliverable, ask.CausationSeq,
-                $"{message}\nThe person allowed request {askId}{(always ? " (Always for this team)" : "")}. Run {runId} of task {task.Def.Name} starts by itself when it is its turn; "
+                $"{message}\nThe person allowed request {askId}{(always ? " (Always for this team)" : "")}. Run {runId} of task {task.Def.Name}{fill!.Shown} starts by itself when it is its turn; "
                 + "you will be woken when it starts and with the result.") { Progress = true });
             return new TaskRequestResult(RequestKind.Queued, message, askId, runId) { Message = message };
         }
-        var behind = await StartRunAsync(reservation, runId, eval, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who, ct);
-        return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{(always ? " (Always for this team stored)" : "")}{Line(behind)}", askId, runId);
+        var behind = await StartRunAsync(reservation, runId, eval, fill!, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who, ct);
+        return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{fill!.Shown}{(always ? " (Always for this team stored)" : "")}{Line(behind)}", askId, runId);
+    }
+
+    /// <summary>The values a waiting request showed (its detail's "values"); null when it has none.</summary>
+    private static Dictionary<string, string>? ValuesOf(TaskAskRow ask)
+    {
+        if (ask.DetailJson is null) return null;
+        try { return TaskParams.ParseValues(JsonNode.Parse(ask.DetailJson)?["values"]); }
+        catch (Exception e) when (e is System.Text.Json.JsonException or ArgumentException or InvalidOperationException) { return null; }
     }
 
     public async Task DeclineAsync(long askId, string? note, CancellationToken ct = default)
@@ -658,7 +710,8 @@ public sealed class HostTaskService
     }
 
     /// <summary>The person runs their own task from the Tasks tab: same preconditions and records, no ask, no agent to wake.</summary>
-    public async Task<TaskRequestResult> RunNowAsync(long teamId, string name, CancellationToken ct = default)
+    /// <param name="values">The values for the task's parameters, checked as an agent's are.</param>
+    public async Task<TaskRequestResult> RunNowAsync(long teamId, string name, CancellationToken ct = default, IReadOnlyDictionary<string, string>? values = null)
     {
         var task = _store.Task(teamId, name) ?? throw new ArgumentException($"no task named '{name}'");
         // An entry a request made runs only once the person answered that request, and over the Cloud Link only under the rule for allowing it.
@@ -668,16 +721,18 @@ public sealed class HostTaskService
                 + Link.CloudAllows.Refusal(Link.CloudGroup.HostPrograms));
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null) return Refused(task, refusal.Precondition, refusal.Message);
-        if (BindingRefusal(eval!, null, null, 0, Who) is { } unbound) return Refused(task, 9, unbound);
-        var (reservation, runId, ahead) = ReserveOrQueue(eval!, null, null, 0, 0, "allow", Who);
+        var (fill, badValues) = await FillAsync(eval!, values, ct);
+        if (badValues is not null) return Refused(task, ValuesPrecondition, badValues);
+        if (BindingRefusal(eval!, null, null, 0, Who, fill) is { } unbound) return Refused(task, 9, unbound);
+        var (reservation, runId, ahead) = ReserveOrQueue(eval!, fill!, null, null, 0, 0, "allow", Who);
         if (reservation is null)
         {
             var message = WaitsText(ahead, TaskNameOfRun(ahead));
             _store.Call(task, null, 0, "queued", $"waits for run {ahead}", _store.Run(runId), Who);
             return new TaskRequestResult(RequestKind.Queued, message, RunId: runId) { Message = message };
         }
-        var behind = await StartRunAsync(reservation, runId, eval!, null, null, 0, 0, "allow", Who, ct);
-        return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{Line(behind)}", RunId: runId);
+        var behind = await StartRunAsync(reservation, runId, eval!, fill!, null, null, 0, 0, "allow", Who, ct);
+        return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{fill!.Shown}{Line(behind)}", RunId: runId);
     }
 
     /// <summary>
@@ -797,10 +852,11 @@ public sealed class HostTaskService
             if (found is null) return (null, new TaskRefusal(6, $"the program '{program}' was not found on the PATH of this computer. The person must install it, or give its full path."));
             resolved = Path.GetFullPath(found);
         }
-        if (ArgInAnotherRepo(task.TeamId, def, folder, null) is { } arg)
+        var pinDef = def with { Args = TaskParams.PinArgs(def) };
+        if (ArgInAnotherRepo(task.TeamId, pinDef, folder, null) is { } arg)
             return (null, new TaskRefusal(6, $"the argument '{arg.Arg}' names a path in the team's repository '{arg.Repo}': a repository's files run only from that repository (name it as the place)."));
         var (defJson, defHash) = TaskPinning.Definition(task.TeamId, def, resolved);
-        var pins = new PinSet(TaskPinning.OutsideFiles(outside, def.Args, folder, p => RepoHolding(task.TeamId, p) is not null), []);
+        var pins = new PinSet(TaskPinning.OutsideFiles(outside, pinDef.Args, folder, p => RepoHolding(task.TeamId, p) is not null), []);
         var place = new TaskRepoInfo(folder, "");
         return (new TaskEvaluation(task, place, new RepoGit(_git, folder), "", resolved, null, "", defJson, defHash, pins, TaskPinning.FilesHash(pins.Files), folder) { InRepo = false }, null);
     }
@@ -880,22 +936,24 @@ public sealed class HostTaskService
             resolved = Path.GetFullPath(found);
         }
 
-        if (ArgInAnotherRepo(task.TeamId, def, workdirPath, def.Repo) is { } arg)
+        // A parameter's place pins nothing; each choice of a choice parameter is pinned as an argument naming it would be.
+        var pinDef = def with { Args = TaskParams.PinArgs(def) };
+        if (ArgInAnotherRepo(task.TeamId, pinDef, workdirPath, def.Repo) is { } arg)
             return (null, new TaskRefusal(6, $"the argument '{arg.Arg}' names a path in the team's repository '{arg.Repo}': a repository's files run only from that repository (name it as the place)."));
 
         var (defJson, defHash) = TaskPinning.Definition(task.TeamId, def, resolved);
-        var pins = TaskPinning.Compute(def, workdir, relative, tree);
+        var pins = TaskPinning.Compute(pinDef, workdir, relative, tree);
         // Also pinned: an argument that names a tracked file of this repository by its full path, and the files the
         // command names outside every repository (by their bytes).
         var more = new List<(string Path, string Blob)>(pins.Files);
-        foreach (var a in def.Args.Where(a => a.Length > 0 && a.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Path.IsPathFullyQualified(a)))
+        foreach (var a in pinDef.Args.Where(a => a.Length > 0 && a.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Path.IsPathFullyQualified(a)))
         {
             var full = Path.GetFullPath(a);
             if (!IsInside(repo.Path, full)) continue;
             var inRepo = Path.GetRelativePath(repo.Path, full).Replace('\\', '/');
             if (tree.Files.TryGetValue(inRepo, out var blob) && !more.Any(f => string.Equals(f.Path, inRepo, TrackedTree.PathComparison))) more.Add((inRepo, blob));
         }
-        more.AddRange(TaskPinning.OutsideFiles(outside, def.Args, workdirPath, p => RepoHolding(task.TeamId, p) is not null || IsInside(repo.Path, p)));
+        more.AddRange(TaskPinning.OutsideFiles(outside, pinDef.Args, workdirPath, p => RepoHolding(task.TeamId, p) is not null || IsInside(repo.Path, p)));
         if (more.Count != pins.Files.Count) pins = pins with { Files = [.. more.OrderBy(f => f.Path, StringComparer.Ordinal)] };
         return (new TaskEvaluation(task, repo, git, commit, resolved, relative, workdir, defJson, defHash, pins, TaskPinning.FilesHash(pins.Files), workdirPath), null);
     }
@@ -928,15 +986,16 @@ public sealed class HostTaskService
     /// Null when every binding can be read now. Otherwise nothing starts: a refused run record notes which bindings (by variable and
     /// Connection name, never a value, in missing_env as MissingEnv does) and the returned text says what the person must fix.
     /// </summary>
-    private string? BindingRefusal(TaskEvaluation eval, long? askId, string? member, long deliverable, Actor? who)
+    private string? BindingRefusal(TaskEvaluation eval, long? askId, string? member, long deliverable, Actor? who, ParamFill? fill)
     {
         if (eval.Task.Def.EnvFromConnections.Count == 0) return null;
         var (_, problems) = TaskProcess.ReadBindings(eval.Task.Def.EnvFromConnections, _connections);
-        return problems.Count == 0 ? null : RecordBindingRefusal(eval, problems, askId, member, deliverable, who).Text;
+        return problems.Count == 0 ? null : RecordBindingRefusal(eval, problems, askId, member, deliverable, who, fill: fill).Text;
     }
 
     /// <param name="existing">The run's record when it was made already (at its start); null: a refused record is made.</param>
-    private (long Run, string Text) RecordBindingRefusal(TaskEvaluation eval, List<string> problems, long? askId, string? member, long deliverable, Actor? who, long? existing = null)
+    private (long Run, string Text) RecordBindingRefusal(TaskEvaluation eval, List<string> problems, long? askId, string? member, long deliverable, Actor? who, long? existing = null,
+        ParamFill? fill = null)
     {
         var task = eval.Task;
         long run;
@@ -945,7 +1004,8 @@ public sealed class HostTaskService
             _store.SetMissingEnv(id, string.Join("; ", problems));
             run = id;
         }
-        else run = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, string.Join("; ", problems), who);
+        else run = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, string.Join("; ", problems), who,
+            paramValues: fill?.ValuesJson);
         _store.FinishRun(run, "refused", null, false, null, 0, false, null, null, null, null);
         _store.Call(task, member, deliverable, "deny", "precondition 9", _store.Run(run), who);
         return (run, $"nothing ran: a variable it takes from a Connection cannot be read ({string.Join("; ", problems)}). "
@@ -968,10 +1028,12 @@ public sealed class HostTaskService
     }
 
     /// <summary>An allowed run waiting for its turn: what was allowed, and who to wake.</summary>
-    private sealed class QueuedRun(long runId, TaskEvaluation eval, string[] keys, long? askId, string? member, long deliverable, long causation, string decision, Actor? who)
+    private sealed class QueuedRun(long runId, TaskEvaluation eval, ParamFill fill, string[] keys, long? askId, string? member, long deliverable, long causation, string decision, Actor? who)
     {
         public long RunId { get; } = runId;
         public TaskEvaluation Eval { get; } = eval;
+        /// <summary>The arguments it runs with (its values checked when it was allowed).</summary>
+        public ParamFill Fill { get; } = fill;
         public string[] Keys { get; } = keys;
         public long? AskId { get; } = askId;
         public string? Member { get; } = member;
@@ -1026,7 +1088,7 @@ public sealed class HostTaskService
     /// Under one lock: when neither the task nor its checkout is held and no queued run shares either, the keys are taken and a
     /// 'running' record is made (the reservation is returned); otherwise a 'queued' record is made behind the run ahead of it.
     /// </summary>
-    private (Reservation? Reservation, long RunId, long Ahead) ReserveOrQueue(TaskEvaluation eval, long? askId, string? member, long deliverable, long causation,
+    private (Reservation? Reservation, long RunId, long Ahead) ReserveOrQueue(TaskEvaluation eval, ParamFill fill, long? askId, string? member, long deliverable, long causation,
         string decision, Actor? who)
     {
         var task = eval.Task;
@@ -1036,14 +1098,16 @@ public sealed class HostTaskService
             var ahead = AheadOf(keys, _queue.Count);
             if (ahead == 0)
             {
-                var runId = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, null, who, deliverable, causation);
+                var runId = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, null, who, deliverable, causation,
+                    fill.ValuesJson);
                 foreach (var k in keys) _busy[k] = runId;
                 // The record is there before the process: a caller that finds it waits until the run is over.
                 _waiting[runId] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 return (new Reservation(this, keys), runId, 0);
             }
-            var queued = _store.InsertQueued(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, who, ahead, deliverable, causation);
-            _queue.Add(new QueuedRun(queued, eval, keys, askId, member, deliverable, causation, decision, who) { WaitsFor = ahead });
+            var queued = _store.InsertQueued(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, who, ahead, deliverable, causation,
+                fill.ValuesJson);
+            _queue.Add(new QueuedRun(queued, eval, fill, keys, askId, member, deliverable, causation, decision, who) { WaitsFor = ahead });
             _waiting[queued] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             return (null, queued, ahead);
         }
@@ -1135,9 +1199,9 @@ public sealed class HostTaskService
             }
             if (q.Member is not null)
                 await WakeAsync(new TaskWake(q.Eval.Task.TeamId, q.Member, q.Deliverable, q.Causation,
-                    $"started: run {q.RunId} of task {name}{At(fresh.Commit)}: its turn came. You will be woken with the result.") { Progress = true });
+                    $"started: run {q.RunId} of task {name}{At(fresh.Commit)}{q.Fill.Shown}: its turn came. You will be woken with the result.") { Progress = true });
             // From here the run settles its waiters itself: when it is over, or refused at its start.
-            await StartRunAsync(reservation, q.RunId, fresh, q.AskId, q.Member, q.Deliverable, q.Causation, q.Decision, q.Who, CancellationToken.None);
+            await StartRunAsync(reservation, q.RunId, fresh, q.Fill, q.AskId, q.Member, q.Deliverable, q.Causation, q.Decision, q.Who, CancellationToken.None);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
@@ -1194,7 +1258,8 @@ public sealed class HostTaskService
     // ------------------------------------------------------------------ running
 
     /// <returns>The warning that the checkout is behind origin (null: none, or nothing ran).</returns>
-    private async Task<string?> StartRunAsync(Reservation reservation, long runId, TaskEvaluation eval, long? askId, string? member, long deliverable, long causation,
+    /// <param name="fill">The arguments it runs with: each parameter's place filled with its checked value.</param>
+    private async Task<string?> StartRunAsync(Reservation reservation, long runId, TaskEvaluation eval, ParamFill fill, long? askId, string? member, long deliverable, long causation,
         string decision, Actor? who, CancellationToken ct)
     {
         var task = eval.Task;
@@ -1252,7 +1317,7 @@ public sealed class HostTaskService
             var logPath = Path.Combine(_docsRootOf(task.TeamId), "task-runs", $"{task.Def.Name}-{runId}-{_clock.GetUtcNow():yyyyMMdd-HHmmss}.log");
             var options = new TaskProcessOptions
             {
-                Program = eval.ProgramResolved, Args = task.Def.Args, WorkingDirectory = eval.WorkdirPath, Environment = env,
+                Program = eval.ProgramResolved, Args = fill.Args, WorkingDirectory = eval.WorkdirPath, Environment = env,
                 Timeout = SecondLength * task.Def.TimeoutSeconds, LogPath = logPath, SecretValues = secrets, LogCapBytes = LogCapBytes,
             };
             var cts = new CancellationTokenSource();
@@ -1333,6 +1398,7 @@ public sealed class HostTaskService
         else if (r.KilledBy == "person") sb.Append($"task {task.Def.Name}: stopped by the person after {r.Duration.TotalSeconds:0}s{sha}");
         else sb.Append($"task {task.Def.Name}: exit {r.ExitCode} in {r.Duration.TotalSeconds:0}s{sha}");
         sb.AppendLine();
+        if (ValuesLine(run) is { } values) sb.AppendLine(values);
         if (behind is not null) sb.AppendLine(behind);
         if (missing.Count > 0) sb.AppendLine($"Not set in the person's environment (passed as absent): {string.Join(", ", missing)}.");
         if (r?.Truncated == true) sb.AppendLine($"Output was cut in the log at {o.LogCapBytes / (1024 * 1024)} MB.");
@@ -1346,6 +1412,19 @@ public sealed class HostTaskService
         if (r is not null) sb.AppendLine($"Full log: {o.LogPath}");
         if (r is not null && task.Def.CheckAfter is { } check) sb.AppendLine($"Check after (the person's note on how to check the result): {check}");
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>"Values: commit=…, n=…" for a run that had values; null otherwise.</summary>
+    public static string? ValuesLine(TaskRunRow run)
+    {
+        if (run.ParamValues is null) return null;
+        try
+        {
+            return JsonNode.Parse(run.ParamValues) is JsonObject o && o.Count > 0
+                ? "Values: " + string.Join(", ", o.Select(kv => $"{kv.Key}={kv.Value?.GetValue<string>()}"))
+                : null;
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { return null; }
     }
 
     /// <summary>Keeps the last <see cref="KeepLogsPerTask"/> logs of a task; the older files go, the records stay.</summary>
