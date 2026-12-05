@@ -20,14 +20,14 @@ public class CodexTerminalSignInTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private const string HostAccess = "FAKE-codex-host-access-token";
-    private const string HostRefresh = "FAKE-codex-host-refresh-token";
+    internal const string HostAccess = "FAKE-codex-host-access-token";
+    internal const string HostRefresh = "FAKE-codex-host-refresh-token";
 
     private static string Jwt(JsonObject claims) =>
         "eyJhbGciOiJSUzI1NiJ9." + Convert.ToBase64String(Encoding.UTF8.GetBytes(claims.ToJsonString())).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".SIGNATURE";
 
     /// <summary>The person's (fake) Codex sign-in in the kit's home, and a Codex install that is signed in with it.</summary>
-    private static string SignInCodex(GuardrailKit kit)
+    internal static string SignInCodex(GuardrailKit kit)
     {
         var file = Path.Combine(kit.Home, ".codex", "auth.json");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);

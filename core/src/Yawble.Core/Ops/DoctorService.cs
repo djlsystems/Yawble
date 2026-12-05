@@ -29,6 +29,9 @@ public sealed record DoctorCheck(string Id, string Title, string Status, string 
 /// <paramref name="Targets"/>: what the fix acts on (the credential keys, the team), canonical order, never a value; a confirmed
 /// run is bound to it. <paramref name="Changed"/>: a confirmed run whose expected targets differ from now; nothing was done.
 /// </summary>
+/// <summary>A run of the whole list and when it finished.</summary>
+public sealed record DoctorResult(IReadOnlyList<DoctorCheck> Checks, DateTimeOffset CheckedAt);
+
 public sealed record DoctorFixResult(bool Done, bool NeedsConfirm, string Message, IReadOnlyList<string>? Targets = null, bool Changed = false);
 
 public sealed class DoctorOptions
@@ -55,11 +58,18 @@ public sealed class DoctorService(
     public const string SyncFixPrefix = "sync-team:";
     public const string OpenConnectionFixPrefix = "open-connection:";
     public const string InstallGitFix = "install-git";
+    /// <summary>"open" fix: the Deliverables page, filtered to the team whose id follows (0: every team).</summary>
+    public const string OpenDeliverablesFixPrefix = "open-deliverables:";
+    /// <summary>"open" fix: the Logs page with its Retention panel open.</summary>
+    public const string OpenLogsRetentionFix = "open-logs-retention";
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly DoctorOptions _o = options ?? new DoctorOptions();
 
-    public async Task<IReadOnlyList<DoctorCheck>> RunAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<DoctorCheck>> RunAsync(CancellationToken ct) => (await RunWithTimeAsync(ct).ConfigureAwait(false)).Checks;
+
+    /// <summary>Runs the list and answers it with the time it finished; it becomes <see cref="Last"/>.</summary>
+    public async Task<DoctorResult> RunWithTimeAsync(CancellationToken ct)
     {
         var list = new List<DoctorCheck>
         {
@@ -74,12 +84,21 @@ public sealed class DoctorService(
             Guard("logs", "Logs", Logs),
         };
         var fails = list.Count(c => c.Status == DoctorStatus.Fail);
+        var result = new DoctorResult(list, _clock.GetUtcNow());
+        Volatile.Write(ref _last, result);
         if (Interlocked.Exchange(ref _lastFails, fails) != fails) FailCountChanged?.Invoke();
         Volatile.Write(ref _running, null);
-        return list;
+        return result;
     }
 
     private int _lastFails;
+    private DoctorResult? _last;
+
+    /// <summary>
+    /// The list from the latest run that finished and when it finished, or null before the first one. Kept in memory only:
+    /// a restart forgets it (the app's own run at start-up makes a new one).
+    /// </summary>
+    public DoctorResult? Last => Volatile.Read(ref _last);
 
     /// <summary>Called when a run of the list ends with another number of failing checks than the run before it. It answers at once.</summary>
     public Action? FailCountChanged { get; set; }
@@ -301,7 +320,10 @@ public sealed class DoctorService(
             if (t.UnattendedDeliverables > 0)
             {
                 status = DoctorStatus.Worst(status, DoctorStatus.Warn);
-                parts.Add($"{t.Name}: {t.UnattendedDeliverables} open deliverable(s) nobody is working");
+                var n = t.UnattendedDeliverables;
+                parts.Add($"{t.Name}: {n} open {(n == 1 ? "deliverable" : "deliverables")} nobody is working");
+                fixes.Add(new DoctorFix(OpenDeliverablesFixPrefix + t.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    $"Open {t.Name}'s deliverables", "open", false));
             }
             if (t.BehindBase > 0 && (t.BehindBase > _o.BehindWarnCommits || t.BehindAge > _o.BehindWarnAge))
             {
@@ -332,7 +354,10 @@ public sealed class DoctorService(
     private DoctorCheck Logs()
     {
         var bytes = system.LogBytes();
-        return new DoctorCheck("logs", "Logs", bytes > _o.LogWarnBytes ? DoctorStatus.Warn : DoctorStatus.Ok, $"{Size(bytes)} of logs");
+        if (bytes <= _o.LogWarnBytes) return new DoctorCheck("logs", "Logs", DoctorStatus.Ok, $"{Size(bytes)} of logs");
+        return new DoctorCheck("logs", "Logs", DoctorStatus.Warn,
+            $"{Size(bytes)} of logs, more than {Size(_o.LogWarnBytes)}: keep them for fewer days in Logs > Retention",
+            [new DoctorFix(OpenLogsRetentionFix, "Open log retention", "open", false)]);
     }
 
     // ------------------------------------------------------------------ fixes

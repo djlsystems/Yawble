@@ -149,6 +149,8 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl(), nextUrl?
     openTerminal: async (memberId) => { await openMemberTerminalById(memberId); },
     // No OS folder picker in a browser: the person types the folder's path on the instance.
     pickFolder: async () => null,
+    // No OS file picker either: the person types the program's path.
+    pickFile: async () => null,
   };
 }
 

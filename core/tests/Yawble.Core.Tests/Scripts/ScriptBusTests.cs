@@ -79,6 +79,41 @@ public sealed class ScriptBusTests : IDisposable
     }
 
     [Fact]
+    public async Task Report_IsKeptForTheTeamsUse_NewestFirst_TestRunsMarked_AndTellsTheWindow()
+    {
+        var (bus, run) = Bus();
+        var told = 0;
+        bus = new ScriptBus(new ScriptRunContext(run, _script, null, new JsonObject(), false), _store, _calls, _waits, Ct) { Reported = () => told++ };
+        await Call(bus, "report", new JsonObject { ["text"] = "  Sent \"Invoice\" from a@b.c to +15550100  " });
+        await Call(bus, "report", new JsonObject { ["text"] = "Sent \"Reminder\" from a@b.c to +15550100" });
+        var (test, testRun) = Bus(test: true);
+        await Call(test, "report", new JsonObject { ["text"] = "would send" });
+
+        var reports = _store.Reports(_script.Id, 10);
+        Assert.Equal(["would send", "Sent \"Reminder\" from a@b.c to +15550100", "Sent \"Invoice\" from a@b.c to +15550100"], reports.Select(r => r.Text));
+        Assert.Equal([true, false, false], reports.Select(r => r.Test));
+        Assert.Equal([testRun, run, run], reports.Select(r => r.RunId));
+        Assert.Equal(2, told);
+    }
+
+    [Fact]
+    public async Task Report_RefusesBlankText_CutsALongOne_AndKeepsTheNewestFifty()
+    {
+        var (bus, _) = Bus();
+        var blank = await Call(bus, "report", new JsonObject { ["text"] = "   " });
+        Assert.Equal("report needs a line of text", blank["error"]!["message"]!.GetValue<string>());
+        await Call(bus, "report", new JsonObject { ["text"] = new string('x', 2000) });
+        Assert.Equal(ScriptStore.ReportLimit, _store.Reports(_script.Id, 1).Single().Text.Length);
+        await Call(bus, "report", new JsonObject { ["text"] = "first\nsecond" });
+        Assert.Equal("first second", _store.Reports(_script.Id, 1).Single().Text);
+
+        for (var i = 0; i < ScriptStore.ReportsKept + 5; i++) _store.AddReport(_script.Id, 0, $"r{i}", test: false);
+        var kept = _store.Reports(_script.Id, 1000);
+        Assert.Equal(ScriptStore.ReportsKept, kept.Count);
+        Assert.Equal($"r{ScriptStore.ReportsKept + 4}", kept[0].Text);
+    }
+
+    [Fact]
     public async Task ACallThatEndsAtOnceIsAnswered_ARefusalIsAnErrorWithItsMessage()
     {
         var (bus, run) = Bus();

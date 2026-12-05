@@ -9,6 +9,8 @@ import BusyLabel from './BusyLabel.vue';
 import LoadingNote from './LoadingNote.vue';
 import HireListEditor from './HireListEditor.vue';
 import RolesSection from './RolesSection.vue';
+import InfoTip from './InfoTip.vue';
+import { teamsTips } from '../settingsTips';
 import { useAgentModels } from '../agentModels';
 import { hireRowOf } from '../hireRows';
 
@@ -136,7 +138,7 @@ async function generate() {
     <p v-if="loadError" class="error" data-test="team-defaults-error">{{ loadError }}</p>
     <LoadingNote v-if="!loaded && !loadError" text="Loading settings…" />
     <template v-if="loaded">
-      <h3>Default agents</h3>
+      <h3>Default agents <InfoTip :text="teamsTips.defaultAgents" label="Default agents" test="tip-teams-default-agents" /></h3>
       <p class="muted small">What the New Team dialog starts with. Rows ticked "On new teams" start in its member list; the others are
         offered there with one click. A name that is just the job ("Developer") gets a first name from the list below.</p>
       <div class="agent row" data-test="default-manager">
@@ -160,7 +162,7 @@ async function generate() {
       <button v-change data-test="default-member-add" @click="addMember">+ Add member</button>
 
       <template v-if="hasHireList">
-        <h3>Who the Manager may hire</h3>
+        <h3>Who the Manager may hire <InfoTip :text="teamsTips.hireList" label="Who the Manager may hire" test="tip-teams-hire-list" /></h3>
         <p class="muted small">The hire list new teams start with: the roles the Manager may hire, each on its agent and model. A team's own list
           is in its Settings, on the Hiring tab.</p>
         <HireListEditor :rows="hireList" :roles="roles ?? []" :agents="agentOptions" :models="models" test-id="default-hire" :read-only="readOnly"
@@ -179,7 +181,7 @@ async function generate() {
         </ul>
       </div>
       <div class="generate row">
-        <label class="inline">Country
+        <label class="inline">Country <InfoTip :text="teamsTips.country" label="Country" test="tip-teams-country" />
           <select v-model="country" data-test="names-country" :disabled="readOnly">
             <option v-for="c in countries" :key="c.code" :value="c.code">{{ c.label }}</option>
             <option v-if="!countries.some((c) => c.code === country)" :value="country">{{ country }}</option>
@@ -199,7 +201,7 @@ async function generate() {
       </div>
 
       <template v-if="roles">
-        <h3>Roles</h3>
+        <h3>Roles <InfoTip :text="teamsTips.roles" label="Roles" test="tip-teams-roles" /></h3>
         <RolesSection :api="api" :roles="roles" :agents="agentOptions" :models="models" @changed="loadRoles" />
       </template>
     </template>

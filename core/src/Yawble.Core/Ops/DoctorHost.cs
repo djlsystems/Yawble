@@ -87,7 +87,7 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
             }
             result.Add(new DoctorTeam(t.Name, t.Paused, t.Archived, last ?? created,
                 deliverables.Count(w => w.Undeclared), stuck.TryGetValue(t.Id, out var s) ? s : [],
-                behind?.Behind ?? 0, behind?.Age, behind?.TeamBranch ?? "", behind?.BaseBranch ?? ""));
+                behind?.Behind ?? 0, behind?.Age, behind?.TeamBranch ?? "", behind?.BaseBranch ?? "", t.Id));
         }
         return result;
     }

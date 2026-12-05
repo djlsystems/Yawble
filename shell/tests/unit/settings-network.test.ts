@@ -49,8 +49,8 @@ describe('Settings > Network: the certificate-check hosts', () => {
     const how = w.get('[data-test=cert-check-how]').text();
     expect(how).toContain('Plain http on port 80 only');
     expect(how).toContain('GET or POST');
-    // Nothing to change: no field, no button.
-    expect(w.findAll('input, textarea, select, button')).toHaveLength(0);
+    // Nothing to change: no field, no button (an (i) only explains).
+    expect(w.findAll('input, textarea, select, button:not(.infotip-btn)')).toHaveLength(0);
     w.unmount();
   });
 

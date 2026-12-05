@@ -1,35 +1,27 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Yawble.Core.Ipc;
 
 namespace Yawble.Core.Ops;
 
 /// <summary>
-/// ops.doctor: the list of checks. ops.doctorFix {fix, confirm?, expect?}: runs one fix; the ones that remove or archive
-/// answer needsConfirm (with the targets) until called again with confirm true. With expect (the targets the person saw),
-/// a run whose targets moved does nothing and answers changed. Neither is in the Cloud Link's allowed list.
+/// ops.doctor: runs the checks and answers {checks, checkedAt}. ops.doctorLast: the latest finished run's {checks, checkedAt}
+/// without running anything (both null before the first run). ops.doctorFix {fix, confirm?, expect?}: runs one fix; the
+/// ones that remove or archive answer needsConfirm (with the targets) until called again with confirm true. With expect
+/// (the targets the person saw), a run whose targets moved does nothing and answers changed. ops.doctorFix needs
+/// "Installs and updates" over the Cloud Link.
 /// </summary>
 public sealed class DoctorRpc(DoctorService doctor)
 {
-    public static bool Handles(string method) => method is "ops.doctor" or "ops.doctorFix";
+    public static bool Handles(string method) => method is "ops.doctor" or "ops.doctorLast" or "ops.doctorFix";
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
         if (method == "ops.doctor")
         {
-            var checks = await doctor.RunAsync(ct).ConfigureAwait(false);
-            return new JsonObject
-            {
-                ["checks"] = new JsonArray(checks.Select(c => (JsonNode?)new JsonObject
-                {
-                    ["id"] = c.Id,
-                    ["title"] = c.Title,
-                    ["status"] = c.Status,
-                    ["detail"] = c.Detail,
-                    ["fix"] = Fix(c.Fix),
-                    ["fixes"] = new JsonArray((c.Fixes ?? []).Select(Fix).ToArray()),
-                }).ToArray()),
-            };
+            return Result(await doctor.RunWithTimeAsync(ct).ConfigureAwait(false));
         }
+        if (method == "ops.doctorLast") return Result(doctor.Last);
         var fix = p?["fix"]?.GetValue<string>() is { Length: > 0 } f ? f : throw new RpcException("bad_params", "fix is required");
         var confirm = p?["confirm"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
         var expect = p?["expect"] is JsonArray e ? e.Select(n => n?.GetValue<string>() ?? "").ToList() : null;
@@ -39,6 +31,20 @@ public sealed class DoctorRpc(DoctorService doctor)
         if (result.Changed) o["changed"] = true;
         return o;
     }
+
+    private static JsonObject Result(DoctorResult? r) => new()
+    {
+        ["checks"] = r is null ? null : new JsonArray(r.Checks.Select(c => (JsonNode?)new JsonObject
+        {
+            ["id"] = c.Id,
+            ["title"] = c.Title,
+            ["status"] = c.Status,
+            ["detail"] = c.Detail,
+            ["fix"] = Fix(c.Fix),
+            ["fixes"] = new JsonArray((c.Fixes ?? []).Select(Fix).ToArray()),
+        }).ToArray()),
+        ["checkedAt"] = r?.CheckedAt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
+    };
 
     private static JsonNode? Fix(DoctorFix? f) => f is null ? null : new JsonObject
     {

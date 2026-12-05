@@ -10,6 +10,8 @@ import { savedConciergeAgent } from '../conciergeDefault';
 import { readOnly } from '../remoteAccess';
 import LoadingNote from './LoadingNote.vue';
 import ConciergeNotesSettings from './ConciergeNotesSettings.vue';
+import InfoTip from './InfoTip.vue';
+import { conciergeTips } from '../settingsTips';
 
 // Settings > Concierge: the agent new Concierge conversations start on. Saved as soon as it is picked; existing
 // conversations keep their own agent. And the Concierge's lessons (its concierge_retros skill, kept by its own
@@ -85,7 +87,7 @@ function onChange(e: Event) {
     <p v-if="error" class="error" data-test="concierge-defaults-error">{{ error }}</p>
     <LoadingNote v-if="!loaded && !error" text="Loading settings…" />
     <label v-if="loaded" class="field">
-      <span><b>Default agent</b> <span class="muted">New Concierge conversations start on this agent; existing ones keep theirs.</span></span>
+      <span><b>Default agent</b> <InfoTip :text="conciergeTips.defaultAgent" label="Default agent" test="tip-concierge-default-agent" /> <span class="muted">New Concierge conversations start on this agent; existing ones keep theirs.</span></span>
       <select :value="value ?? ''" data-test="concierge-default-agent" :disabled="readOnly || saving" @change="onChange">
         <option value="">First available on this computer</option>
         <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
@@ -100,7 +102,7 @@ function onChange(e: Event) {
         <template v-if="lessons.skillId !== null"> · <a href="#" data-test="concierge-lessons-link" @click.prevent="openSkill(null, CONCIERGE_RETROS)">Read or edit them in Settings &gt; Skills</a></template></p>
       <p class="muted small">Every turn of the Concierge gets its lessons (the concierge_retros skill) in its prompt, for any team. Each team keeps its own as well.</p>
       <label v-if="defaults?.lessonsLimit" class="field">
-        <span><b>Lessons limit</b> <span class="muted">How long its lessons may be; near the limit its retrospectives merge and drop them.</span></span>
+        <span><b>Lessons limit</b> <InfoTip :text="conciergeTips.lessonsLimit" label="Lessons limit" test="tip-concierge-lessons-limit" /> <span class="muted">How long its lessons may be; near the limit its retrospectives merge and drop them.</span></span>
         <select :value="defaults.lessonsLimit" data-test="concierge-lessons-limit" :disabled="readOnly || lessonsSaving" @change="setLessonsLimit">
           <option v-for="l in defaults.lessonsLimits ?? []" :key="l" :value="l">{{ l.toLocaleString() }} characters</option>
         </select>

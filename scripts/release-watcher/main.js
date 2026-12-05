@@ -3,7 +3,7 @@
 // finds the same release, builds, signs and uploads. A release is tried at most maxAttempts times; after that the
 // watcher leaves it for a person (and three failed runs in a row put a question in Needs you).
 // Needs: the team's network allows api.github.com; the host task is on the team's list, set to Always allow.
-import { settings, saved, log, output, hostTask, test } from 'yawble';
+import { settings, saved, log, output, report, hostTask, test } from 'yawble';
 
 const Files = {
   mac: (v) => [`Yawble-${v}-mac-arm64.dmg`, `Yawble-${v}-mac-arm64.zip`, 'SHA256SUMS-mac'],
@@ -14,6 +14,7 @@ const Owns = {
   linux: (n) => n === 'SHA256SUMS-linux' || n === 'SHA256SUMS-linux.sig' || /-linux-[a-z0-9]+\.tar\.gz$/.test(n),
 };
 const TagPattern = /^v\d{4}\.\d{2}\.\d{2}\.\d+$/;
+const PlatformName = { mac: 'macOS', linux: 'Linux' };
 
 async function main() {
   const platform = String(settings.platform ?? '').trim().toLowerCase();
@@ -49,12 +50,16 @@ async function main() {
   if (mine.length > 0) {
     // Only some of this platform's files: a half-finished upload or one made by hand. A person looks; nothing is run.
     const note = `${tag} has only some ${platform} files (${mine.join(', ')}); left for a person`;
-    if (saved.get(`partial:${tag}`, '') !== note) { await saved.set(`partial:${tag}`, note); log(note); }
+    if (saved.get(`partial:${tag}`, '') !== note) { await saved.set(`partial:${tag}`, note); log(note); await report(note); }
     return output({ state: 'partial', tag, present: mine });
   }
 
   const attempts = Number(saved.get(`attempts:${tag}`, 0));
   if (attempts >= maxAttempts) {
+    if (!saved.get(`gave-up:${tag}`, false)) {
+      await saved.set(`gave-up:${tag}`, true);
+      await report(`Gave up on ${version} for ${PlatformName[platform]} after ${attempts} tries; left for a person`);
+    }
     return output({ state: 'gave-up', tag, attempts });
   }
   await saved.set(`attempts:${tag}`, attempts + 1); // set first: a run that starts again after a restart counts too
@@ -66,6 +71,7 @@ async function main() {
     throw new Error(`${task} failed for ${tag} (exit ${r.exitCode}${r.timedOut ? ', timed out' : ''}): ${last || 'see ' + r.log}`);
   }
   log(last || `${task} finished for ${tag}`);
+  await report(`Released ${version} for ${PlatformName[platform]}`);
   return output({ state: 'ran', tag, result: last, seconds: r.seconds, log: r.log });
 }
 
