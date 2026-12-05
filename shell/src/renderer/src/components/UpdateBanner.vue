@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
 import type { UpdateInfo, UpdateWait, YawbleApi } from '../../../shared/ipc';
 import type { UpdateStatus } from '../../../shared/coreTypes';
-import { hostTasksOf, hostTasksRunning, whenTheyEnd, type HostTask } from '../../../shared/hostTasks';
+import { HOST_TASKS_UNREAD, hostTasksOf, hostTasksRunning, whenWaitEnds, type HostTask } from '../../../shared/hostTasks';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import { cloudAllowed, cloudLine } from '../cloudAllows';
@@ -24,9 +24,13 @@ const later = ref<string | null>(readLater());
 const busy = ref<'download' | 'install' | null>(null);
 const info = ref<UpdateInfo | null>(null);
 /** Why Restart to update waits for a second yes: agents working here, tasks running on this computer, other people with the app open. */
-const confirm = ref<{ agents: number; others: number; tasks: HostTask[] } | null>(null);
+const confirm = ref<{ agents: number; others: number; tasks: HostTask[] | null } | null>(null);
+/** The host tasks could not be read (tasks null: one may be running), or some are listed: the question offers to wait. */
+const tasksAsk = computed(() => !!confirm.value && (confirm.value.tasks === null || confirm.value.tasks.length > 0));
 /** The restart waits for these host tasks to end (held by the app's main process; null: not waiting). */
 const waitingFor = ref<string[] | null>(null);
+/** The last read could not read the host tasks: the restart waits until they can be read and have ended. */
+const waitingUnknown = ref(false);
 const WAIT_READ_MS = 2000;
 let waitTimer: ReturnType<typeof setInterval> | null = null;
 const error = ref<string | null>(null);
@@ -75,15 +79,15 @@ async function install(confirmed = false) {
   error.value = null;
   if (!confirmed) {
     let agents = 0;
-    let tasks: HostTask[] = [];
+    let tasks: HostTask[] | null = [];
     try {
       const o = await props.api.call('app.overview');
       agents = o.slots.running;
-      tasks = hostTasksOf(o); // an older core lists none: as before
+      tasks = hostTasksOf(o); // an older core lists none: as before; null: the core could not read them
     } catch { /* install anyway, as quitting does */ }
     let others = 0;
     try { others = (await props.api.updateInfo?.())?.otherUsers ?? 0; } catch { /* none known */ }
-    if (agents > 0 || others > 0 || tasks.length > 0) { confirm.value = { agents, others, tasks }; return; }
+    if (agents > 0 || others > 0 || tasks === null || tasks.length > 0) { confirm.value = { agents, others, tasks }; return; }
   }
   confirm.value = null;
   busy.value = 'install';
@@ -94,9 +98,9 @@ async function install(confirmed = false) {
 /** "Wait, then restart": the app's main process restarts to update once the host tasks end, even with this window closed. */
 async function waitThenInstall() {
   error.value = null;
-  const tasks = confirm.value?.tasks ?? [];
+  const tasks = confirm.value ? confirm.value.tasks : [];
   confirm.value = null;
-  try { showWait(await props.api.waitToInstallUpdate!(), tasks.map((t) => t.task)); }
+  try { showWait(await props.api.waitToInstallUpdate!(), tasks ? tasks.map((t) => t.task) : [], tasks === null); }
   catch (e) { error.value = errorText(e); }
 }
 
@@ -106,13 +110,15 @@ async function cancelWait() {
 }
 
 /** What main says about the wait: still waiting (and for what), done, or the restart after it failed. */
-function showWait(w: UpdateWait | null | undefined, known: string[] = []) {
+function showWait(w: UpdateWait | null | undefined, known: string[] = [], knownUnread = false) {
   if (w?.waiting) {
     waitingFor.value = w.tasks.length ? w.tasks : (waitingFor.value ?? known);
+    waitingUnknown.value = w.tasksUnknown ?? (w.tasks.length ? false : knownUnread || waitingUnknown.value);
     if (!waitTimer && !gone) waitTimer = setInterval(() => void readWait(), WAIT_READ_MS);
     return;
   }
   waitingFor.value = null;
+  waitingUnknown.value = false;
   if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
   if (w?.error) error.value = w.error;
 }
@@ -164,7 +170,7 @@ defineExpose({ checkNow, refresh });
     <template v-else-if="status!.state === 'ready' && status!.canInstall">
       <span class="text">Yawble {{ status!.latest }} is ready to install. The app restarts to update<template v-if="info?.allUsers">; it is installed for everyone on this computer, so Windows asks for administrator permission</template>.</span>
       <template v-if="waitingFor">
-        <span class="waiting" data-test="update-waiting">Restarts when {{ whenTheyEnd(waitingFor) }}</span>
+        <span class="waiting" data-test="update-waiting">Restarts when {{ whenWaitEnds(waitingFor, waitingUnknown) }}</span>
         <button type="button" class="mini" data-test="update-cancel-wait" @click="cancelWait">Cancel waiting</button>
       </template>
       <button v-else type="button" class="primary" :disabled="busy === 'install'" data-test="update-install" @click="install()">
@@ -185,10 +191,11 @@ defineExpose({ checkNow, refresh });
     <a v-else :href="status!.notesUrl" target="_blank" rel="noopener" data-test="update-notes">What's new</a>
     <button v-if="!api.remote" type="button" class="mini" data-test="update-later" @click="hide">Later</button>
     <span v-if="confirm" class="confirm" data-test="update-confirm">
-      <template v-if="confirm.tasks.length">{{ hostTasksRunning(confirm.tasks) }}; restarting now stops {{ confirm.tasks.length === 1 ? 'it' : 'them' }}. </template>
+      <template v-if="confirm.tasks === null"><span data-test="update-tasks-unread">{{ HOST_TASKS_UNREAD }}; restarting now would stop it.</span> </template>
+      <template v-else-if="confirm.tasks.length">{{ hostTasksRunning(confirm.tasks) }}; restarting now stops {{ confirm.tasks.length === 1 ? 'it' : 'them' }}. </template>
       <template v-if="confirm.agents">{{ confirm.agents }} agent{{ confirm.agents === 1 ? ' is' : 's are' }} working; updating stops {{ confirm.agents === 1 ? 'it' : 'them' }} now. </template>
       <template v-if="confirm.others">Yawble is open for {{ confirm.others }} other {{ confirm.others === 1 ? 'person' : 'people' }} signed in to this computer; updating closes it for them. </template>
-      <template v-if="confirm.tasks.length">
+      <template v-if="tasksAsk">
         <button v-if="api.waitToInstallUpdate" type="button" class="primary mini" data-test="update-wait-tasks" @click="waitThenInstall">Wait, then restart</button>
         <button type="button" class="danger mini" data-test="update-anyway" @click="install(true)">Restart now</button>
         <button type="button" class="mini" data-test="update-cancel" @click="confirm = null">Cancel</button>

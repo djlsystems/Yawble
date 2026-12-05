@@ -670,7 +670,7 @@ for (const size of SE) {
         await ctx.close();
         ({ page, ctx, errors } = await open(browser, size, { asks: false }));
 
-        // Documents: the root (team folders), a team's folder, and its New file field.
+        // Documents: the root (team folders), a team's folder, and its New file dialog.
         await nav(page, 'nav-documents');
         await expect(page.locator('[data-test=documents-view]')).toBeVisible();
         await settled(page);
@@ -689,6 +689,9 @@ for (const size of SE) {
         m = await measure(page, firstDoc, { name: '[data-test=docs-name]' });
         rec('documents-new-file', m); judge('documents-new-file', m, { at: false });
         expect.soft(m.inputs.some((i) => /docs-name/.test(i.what)), `${where('documents-new-file')}: the name field shown`).toBe(true);
+        // New file opens in a dialog over the page: closed with its ✕ before the gear can be tapped.
+        await page.locator('[data-test=modal-close]').last().click();
+        await expect(page.locator('[data-test=docs-name]')).toHaveCount(0);
 
         // Settings: the list, then each section; Guardrails scrolled to its bottom; Skills with a skill picked.
         // Settings opens from the gear at the top right.
