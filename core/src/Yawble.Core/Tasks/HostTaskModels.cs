@@ -95,6 +95,11 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
     string? HeadAfter, string? DefinitionHash, string? FilesHash, string? ProgramResolved, int? ExitCode, bool TimedOut, string? KilledBy, long? OutputBytes,
     bool Truncated, string? LogPath, string? LogSha256, bool? DirtyAfter, long? AskId, string? RequestedBy, string? MissingEnv);
 
+/// <summary>A host task run running now (app.overview's hostTasks).</summary>
+/// <param name="Team">The team's name; null when the team is gone.</param>
+/// <param name="Script">The name of the script whose run waits on this task run; null when no script run waits on it.</param>
+public sealed record RunningTaskRun(long RunId, string Task, long TeamId, string? Team, string StartedAt, string? Script);
+
 /// <summary>A refusal before any ask: which precondition and what the person must fix.</summary>
 public sealed record TaskRefusal(int Precondition, string Message);
 
