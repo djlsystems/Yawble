@@ -96,7 +96,8 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
                 : null,
             // The host tasks running now, oldest first: { task, team, teamId, runId, startedAt, script }. Restart, update
-            // and Quit would cut them off, so the window names them first.
+            // and Quit would cut them off, so the window names them first. [] with no host tasks on this computer; null
+            // (the key still sent) when they could not be read.
             ["hostTasks"] = HostTasksRunning(),
         };
         // This core tells the screens when to read again (teams.changed, overview.changed).
@@ -104,12 +105,15 @@ internal sealed class OverviewRoutes(BusEngine bus)
         return overview;
     }
 
-    /// <summary>The host task runs running now, oldest first; empty with no host tasks on this computer or when the database cannot be read.</summary>
-    private JsonArray HostTasksRunning()
+    /// <summary>
+    /// The host task runs running now, oldest first; empty with no host tasks on this computer. Null when the database
+    /// cannot be read: not knowing is not "none running", so a screen waiting for the tasks to end does not go ahead.
+    /// </summary>
+    private JsonArray? HostTasksRunning()
     {
         IReadOnlyList<Tasks.RunningTaskRun> running;
         try { running = bus.Integrations?.HostTasks?.Service.Store.RunningRuns() ?? []; }
-        catch (Microsoft.Data.Sqlite.SqliteException) { return []; }
+        catch (Microsoft.Data.Sqlite.SqliteException) { return null; }
         return new JsonArray([.. running.Select(r => (JsonNode)new JsonObject
         {
             ["task"] = r.Task,
