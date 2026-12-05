@@ -140,11 +140,13 @@ public class OverviewHostTasksTests
     }
 
     [Fact]
-    public async Task ADatabaseThatCannotBeRead_ListsNone_AndTheOverviewStillAnswers()
+    public async Task ADatabaseThatCannotBeRead_SendsHostTasksNull_NotNone_AndTheOverviewStillAnswers()
     {
         await using var rig = await Rig.CreateAsync(taskDb: $"Data Source={Path.Combine(TestTemp.Root, $"no-tables-{Guid.NewGuid():N}.db")};Pooling=False");
-        var overview = (await rig.Ui.DispatchAsync("app.overview", null, Ct))!;
-        Assert.Empty(overview["hostTasks"]!.AsArray());
+        var overview = (await rig.Ui.DispatchAsync("app.overview", null, Ct))!.AsObject();
+        Assert.True(overview.ContainsKey("hostTasks")); // unknown, not "none running"
+        Assert.Null(overview["hostTasks"]);
+        Assert.Contains("\"hostTasks\":null", overview.ToJsonString());
         Assert.Single(overview["teams"]!.AsArray());
     }
 
