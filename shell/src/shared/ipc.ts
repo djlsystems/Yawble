@@ -20,6 +20,15 @@ export interface YawbleApi {
   openTerminal(memberId: number): Promise<void>;
   /** Quits and runs the downloaded, verified update's installer, which starts the app again (desktop window only). */
   installUpdate?(): Promise<void>;
+  /**
+   * Restart to update once the tasks running on this computer itself end (desktop window only). The app's main
+   * process holds the wait, so closing the window does not drop it.
+   */
+  waitToInstallUpdate?(): Promise<UpdateWait>;
+  /** Stops waiting to restart; nothing is installed. */
+  cancelUpdateWait?(): Promise<UpdateWait>;
+  /** Whether a restart waits, for what, and why a restart after waiting failed (told once). */
+  updateWait?(): Promise<UpdateWait>;
   /** How this copy is installed, for its updates (desktop window only). */
   updateInfo?(): Promise<UpdateInfo>;
   /** The desktop window's menu commands (Edit, zoom, reload, quit); absent in a remote view. */
@@ -69,6 +78,9 @@ export const Channels = {
   setTheme: 'window:setTheme',
   installUpdate: 'app:installUpdate',
   updateInfo: 'app:updateInfo',
+  waitToInstallUpdate: 'app:waitToInstallUpdate',
+  cancelUpdateWait: 'app:cancelUpdateWait',
+  updateWait: 'app:updateWait',
 } as const;
 
 /** What the window's menu bar asks of the desktop app (Electron main does it for the window that asked). */
@@ -83,3 +95,8 @@ export interface ShellSettings { runInBackground: boolean; startAtLogin: boolean
  * the app open (an all-users update closes it for them).
  */
 export interface UpdateInfo { allUsers: boolean; admin: boolean; otherUsers: number }
+/**
+ * A restart to update that waits for tasks running on this computer itself. waiting: it still waits; tasks: their
+ * names; error: why the restart failed once they ended (given once, then null).
+ */
+export interface UpdateWait { waiting: boolean; tasks: string[]; error: string | null }

@@ -1642,6 +1642,17 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - A line at the top of the window then offers **Restart to update**: the app quits, the installer runs silently over
   the installed app (your data stays), and the app starts again. While agents are working it asks first. **Later**
   hides the line until a newer version.
+- While a task runs on this computer itself (a team's host task, such as a release build), **Restart to update** names
+  it and its team, and the script that started it ("release-mac (Deploy) is running on this computer; restarting now
+  stops it."), and offers **Wait, then restart**, **Restart now** and **Cancel**. **Wait, then restart** shows
+  "Restarts when release-mac ends" with **Cancel waiting**; the app restarts to update by itself once no host task
+  runs. The app itself holds the wait, not the window: closing the window keeps it (the app stays open until then).
+  If the update then fails, the line at the top shows why, and a notification says so.
+- **Quit** (the tray's Quit, the menu's Quit, Cmd+Q on macOS, or closing the window when Yawble does not keep
+  running in the background) asks first while agents or scripts work or a host task runs, and names them. With a host
+  task it offers **Wait, then quit**, **Quit now** and **Keep running**: **Wait, then quit** quits by itself once no
+  host task runs, and a notification says it is waiting. Quit from the tray again to quit now or keep it running.
+  An older core that does not list host tasks gets the question as before.
 - With automatic checks off, a newer release is offered with **Download** instead.
 - A Cloud Link viewer is told an update is available; it is installed on the computer itself.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own
