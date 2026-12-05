@@ -250,7 +250,7 @@ public sealed class PolicyDomainPatternTests : IDisposable
     [Fact]
     public void AGlobalListStoredBeforeAHostJoinedTheFloor_StillLaunchesEveryMember_WithoutThatHost()
     {
-        var stored = PolicyFixtures.Global with { Network = new NetworkPolicy(["registry.npmjs.org", "cursor.com"]) };
+        var stored = PolicyFixtures.Global with { Network = new NetworkPolicy(["registry.npmjs.org", "cursor.sh"]) };
         using (var c = new SqliteConnection(cs))
         {
             c.Open();
@@ -264,10 +264,10 @@ public sealed class PolicyDomainPatternTests : IDisposable
         var r = store.Effective(7, Linux);
         Assert.Empty(r.Violations);
         Assert.Equal(["registry.npmjs.org"], r.Policy.AllowHosts);
-        Assert.Contains(r.Policy.Notes, n => n.Contains("'cursor.com'", StringComparison.Ordinal));
+        Assert.Contains(r.Policy.Notes, n => n.Contains("'cursor.sh'", StringComparison.Ordinal));
         // Saving it again as it is stays refused, so the person removes it in Settings.
         var e = Assert.Throws<PolicyException>(() => store.SaveGlobal(stored, Linux));
-        Assert.Contains(e.Errors, x => x.Contains("'cursor.com'", StringComparison.Ordinal));
+        Assert.Contains(e.Errors, x => x.Contains("'cursor.sh'", StringComparison.Ordinal));
     }
 
     [Fact]
