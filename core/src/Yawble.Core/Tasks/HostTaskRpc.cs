@@ -67,11 +67,13 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         return new JsonObject { ["ok"] = true };
     }
 
+    /// <summary>
+    /// The answer the window gets. For kind "queued" from an approval or Run now, <c>text</c> is "Allowed: waits for run N (task) to
+    /// finish" and <c>runId</c> is the queued run.
+    /// </summary>
     public static JsonObject Result(TaskRequestResult r) => new()
     {
         ["kind"] = r.Kind.ToString().ToLowerInvariant(), ["text"] = r.Text, ["askId"] = r.AskId, ["runId"] = r.RunId, ["precondition"] = r.Precondition,
-        // kind "queued": "Allowed: waits for run N (task) to finish"; null for the other kinds.
-        ["message"] = r.Message,
     };
 
     /// <summary>

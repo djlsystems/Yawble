@@ -105,7 +105,8 @@ public class HostTaskQueueTests
         var result = HostTaskRpc.Result(approved);
         Assert.Equal("queued", result["kind"]!.GetValue<string>());
         Assert.Equal(queued, result["runId"]!.GetValue<long>());
-        Assert.Equal(message, result["message"]!.GetValue<string>());
+        Assert.Equal(message, result["text"]!.GetValue<string>());
+        Assert.False(result.ContainsKey("message"));
         var runs = await Rpc(f, "tasks.runs", new JsonObject { ["teamId"] = f.TeamId });
         var listed = runs.AsArray().Single(r => r!["id"]!.GetValue<long>() == queued)!;
         Assert.Equal("queued", listed["state"]!.GetValue<string>());
