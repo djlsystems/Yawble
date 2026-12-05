@@ -12,9 +12,9 @@ import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine, surv
 import { installScope, isAdministrator, otherSessionsRunning, updaterArgs } from './install-scope';
 import { userDataFolder } from './app-folder';
 import { Channels } from '../shared/ipc';
-import { hostTasksOf, whenTheyEnd, type HostTask } from '../shared/hostTasks';
+import { hostTasksLogText, hostTasksOf, whenWaitEnds, type HostTask } from '../shared/hostTasks';
 import type { Overview } from '../shared/coreTypes';
-import { HostTaskWait, quitAnswer, quitQuestion, type WaitKind } from './hostTaskWait';
+import { beforeQuit, freshWork, HostTaskWait, quitAnswer, quitQuestion, type WaitKind } from './hostTaskWait';
 import { windowMayCall } from '../shared/methods';
 import { AppTray, applyStartAtLogin, needsYouToast, ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
 import { CoreClient } from './core-client';
@@ -49,8 +49,8 @@ let toldAboutTray = false;
 let running = 0;
 /** How many of the running are a script's run. */
 let runningScripts = 0;
-/** Tasks running on this computer itself (a release build): quitting or restarting stops them. */
-let hostTasks: HostTask[] = [];
+/** Tasks running on this computer itself (a release build): quitting or restarting stops them. null: the core could not read them. */
+let hostTasks: HostTask[] | null = [];
 /** A restart to update or a quit that waits for the host tasks to end: here, so closing the window does not drop it. */
 const hostTaskWait = new HostTaskWait(() => (client ? client.call<Overview>('app.overview') : Promise.reject(new Error('the core is not running'))));
 let needsYou: number | null = null; // the last count seen (null: not yet), for the "needs you" notification
@@ -515,12 +515,12 @@ app.whenReady().then(async () => {
   // Restart to update once the host tasks end. The window learns how it went from updateWait (a failure once).
   const updateWait = () => {
     const s = hostTaskWait.state();
-    if (s.kind === 'restart') return { waiting: true, tasks: s.tasks, error: null };
+    if (s.kind === 'restart') return { waiting: true, tasks: s.tasks, tasksUnknown: s.tasksUnknown, error: null };
     return { waiting: false, tasks: [], error: s.kind ? null : hostTaskWait.takeError() };
   };
   ipcMain.handle(Channels.waitToInstallUpdate, () => {
     if (!app.isPackaged) throw new Error('a development run updates from its source, not from a release');
-    report(`updating when the host tasks end: ${hostTasks.map((t) => t.task).join(', ') || 'none listed now'}`);
+    report(`updating when the host tasks end: ${hostTasksLogText(hostTasks)}`);
     hostTaskWait.start('restart', async () => {
       report('the host tasks ended: restarting to update');
       try { await installUpdateNow(); }
@@ -556,7 +556,7 @@ app.whenReady().then(async () => {
     client.call<Overview>('app.overview').then((o) => {
       running = o.slots.running;
       runningScripts = o.slots.scripts ?? 0;
-      hostTasks = hostTasksOf(o); // an older core lists none
+      hostTasks = hostTasksOf(o); // an older core lists none; null: the core could not read them
       const needs = o.needsYou ?? 0;
       tray?.update({ running: o.slots.running, queued: o.slots.queued, needsYou: needs, scripts: o.slots.scripts ?? 0 });
       // A new question for the person: a system notification when the window is not in front (clicking opens it).
@@ -640,22 +640,19 @@ function tellWaiting(): void {
   if (!s.kind || !Notification.isSupported()) return;
   const what: Record<WaitKind, string> = { restart: 'restarts to update', quit: 'quits' };
   new Notification({
-    title: `Yawble ${what[s.kind]} when ${whenTheyEnd(s.tasks)}`,
+    title: `Yawble ${what[s.kind]} when ${whenWaitEnds(s.tasks, s.tasksUnknown)}`,
     body: 'It waits for the tasks running on this computer. To quit now or keep it running, choose Quit from its icon in the tray.',
   }).show();
 }
 
 /** The overview now (a short wait), else the last one the poll saw: what quitting would stop. */
 async function workNow(): Promise<void> {
-  if (!client) return;
-  const fresh = await Promise.race([
-    client.call<Overview>('app.overview').catch(() => null),
-    new Promise<null>((r) => setTimeout(() => r(null), 2000)),
-  ]);
-  if (!fresh) return;
-  running = fresh.slots.running;
-  runningScripts = fresh.slots.scripts ?? 0;
-  hostTasks = hostTasksOf(fresh);
+  const c = client;
+  if (!c) return;
+  const now = await freshWork(() => c.call<Overview>('app.overview'), { running, scripts: runningScripts, tasks: hostTasks });
+  running = now.running;
+  runningScripts = now.scripts;
+  hostTasks = now.tasks;
 }
 
 let askingToQuit = false;
@@ -679,7 +676,8 @@ async function quitAsked(): Promise<void> {
         return;
       }
       if (a === 'wait') {
-        report(`quitting when the host tasks end: ${hostTasks.map((t) => t.task).join(', ')}`);
+        // A restart already waiting stays: it quits the app too, and this quit follows should the restart fail.
+        report(`quitting when the host tasks end: ${hostTasksLogText(hostTasks)}${hostTaskWait.state().kind === 'restart' ? ' (the restart to update still waits)' : ''}`);
         hostTaskWait.start('quit', () => { report('the host tasks ended: quitting'); quitting = true; app.quit(); }, hostTasks);
         tellWaiting();
         return;
@@ -701,15 +699,12 @@ if (!process.env.YAWBLE_DATA_DIR) {
 }
 
 app.on('activate', () => { if (app.isReady()) showMain(); }); // macOS: the Dock icon
-// A quit that did not ask (macOS Cmd+Q and the app menu's Quit) asks first, like the tray's Quit.
+// A quit that did not ask (macOS Cmd+Q and the app menu's Quit) goes through the tray's Quit: it reads the work
+// fresh (not only the last poll), asks while something would be stopped, and quits at once otherwise.
 app.on('before-quit', (e) => {
-  if (quitting) return;
-  if (app.isReady() && quitQuestion(running, runningScripts, hostTasks)) {
-    e.preventDefault();
-    void quitAsked();
-    return;
-  }
-  quitting = true;
+  if (beforeQuit(quitting, app.isReady()) === 'quit') { quitting = true; return; }
+  e.preventDefault();
+  void quitAsked();
 });
 app.on('window-all-closed', () => {
   // keep running in the tray; or until the host tasks a restart or quit waits for end
