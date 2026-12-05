@@ -51,12 +51,13 @@ describe('Settings > Guardrails: allowed hosts take a domain allow', () => {
     await w.get('[data-test=global-allowHosts] [data-test=list-add]').trigger('click');
     await settle();
 
-    expect(w.findAll('[data-test=global-allowHosts] [data-test=list-value]').map((v) => v.text())).toEqual(['api.nuget.org', '*.digicert.com', '*.com']);
+    // shown in alphabetical order (a domain allow by its domain); the list itself keeps the order typed
+    expect(w.findAll('[data-test=global-allowHosts] [data-test=list-value]').map((v) => v.text())).toEqual(['api.nuget.org', '*.com', '*.digicert.com']);
     expect(calls.filter((c) => c.method === 'policy.checkHosts').at(-1)!.params.hosts).toEqual(['api.nuget.org', '*.digicert.com', '*.com']);
     expect(w.findAll('[data-test=global-allowHosts-problem]').map((p) => p.text())).toEqual([REFUSED['*.com']]);
 
     // remove the refused one: no problem left, and the save carries the domain allow as typed (the apex is not added)
-    await w.findAll('[data-test=global-allowHosts] [data-test=list-remove]')[2].trigger('click');
+    await w.findAll('[data-test=global-allowHosts] [data-test=list-remove]')[1].trigger('click');
     await settle();
     expect(w.findAll('[data-test=global-allowHosts-problem]')).toHaveLength(0);
     await w.get('[data-test=save-global]').trigger('click');

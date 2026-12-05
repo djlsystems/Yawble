@@ -563,8 +563,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     the card shows its last report again.
 - Floor rules nobody can loosen:
   - model vendors' API and sign-in hosts are never allowed hosts;
-  - Cursor's hosts (`cursor.com`, `cursor.sh`, `cursorapi.com` and every host under them) are never reachable from a
-    run, with or without a run token, whatever any list says;
+  - Cursor's API and sign-in hosts (`cursor.sh`, `cursorapi.com` and every host under them) are never reachable from
+    a run, with or without a run token, whatever any list says. Cursor's website (`cursor.com`) is an ordinary host;
   - a host name is plain ASCII letters, digits, `-` and `.`, and a port is 1 to 5 ASCII digits from 1 to 65535. The
     gateway refuses a request whose host or port is anything else before it looks the name up;
   - a stored host list (global, a member's override or loosen block) that holds a host the floor refuses still

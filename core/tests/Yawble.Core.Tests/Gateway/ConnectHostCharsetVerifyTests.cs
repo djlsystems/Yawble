@@ -14,11 +14,11 @@ public class ConnectHostCharsetVerifyTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly string[] FloorHosts = ["cursor.com", "api.anthropic.com", "api.x.ai", "api2.cursor.sh"];
+    private static readonly string[] FloorHosts = ["cursor.sh", "api.anthropic.com", "api.x.ai", "api2.cursor.sh"];
 
     private static readonly string[] Allow =
     [
-        "*.example.org", "*.cursor.com", "*.cursor.sh", "cursor.com", "api2.cursor.sh", "127.0.0.1", "::1",
+        "*.example.org", "*.cursor.sh", "cursor.sh", "api2.cursor.sh", "127.0.0.1", "::1",
         "0:0:0:0:0:0:0:1",
     ];
 
@@ -58,14 +58,14 @@ public class ConnectHostCharsetVerifyTests
     // Every one of these reaches SplitAuthority (no space, CR or LF) and must be refused there.
     public static TheoryData<string> Malformed() =>
     [
-        ":443", "[]:443", "cursor.com\v.example.org:443", "cursor.com\f.example.org:443", "cursor.com\x7f.example.org:443",
-        "cursor.com\x1b.example.org:443", "cursor.com_.example.org:443", "cursor.com/.example.org:443",
-        "cursor.com\\.example.org:443", "cursor.com@x.example.org:443", "x@cursor.com:443", "cursor.com;.example.org:443",
-        "cursor.com,.example.org:443", "cursor.com%2e.example.org:443", "cursor%2ecom:443", "cursor.com#.example.org:443",
-        "cursor.com?.example.org:443", "cursor.com*.example.org:443", "cursor.com\".example.org:443",
-        "cursor.com'.example.org:443", "cursor.com\u0085.example.org:443", "cursor.com .example.org:443",
+        ":443", "[]:443", "cursor.sh\v.example.org:443", "cursor.sh\f.example.org:443", "cursor.sh\x7f.example.org:443",
+        "cursor.sh\x1b.example.org:443", "cursor.sh_.example.org:443", "cursor.sh/.example.org:443",
+        "cursor.sh\\.example.org:443", "cursor.sh@x.example.org:443", "x@cursor.sh:443", "cursor.sh;.example.org:443",
+        "cursor.sh,.example.org:443", "cursor.sh%2e.example.org:443", "cursor%2esh:443", "cursor.sh#.example.org:443",
+        "cursor.sh?.example.org:443", "cursor.sh*.example.org:443", "cursor.sh\".example.org:443",
+        "cursor.sh'.example.org:443", "cursor.sh\u0085.example.org:443", "cursor.sh .example.org:443",
         "cursor․com:443", "cursor．com.example.org:443", "cırsor.com:443", "cursor.сom:443",
-        "cursor.com​.example.org:443", "cursor.com﻿.example.org:443", "[::ffff:cursor.com]:443",
+        "cursor.sh​.example.org:443", "cursor.sh﻿.example.org:443", "[::ffff:cursor.sh]:443",
         "[fe80::1%eth0]:443", "[fe80::1%25eth0]:443", "[::1]x:443", "[::1]]:443", "[[::1]]:443", "[::1:443",
         "::1]:443","[::1\t]:443", "[1.2.3.4]:443", "[v1.fe]:443", "[::1/128]:443",
     ];
@@ -96,12 +96,12 @@ public class ConnectHostCharsetVerifyTests
     // floor host is ever looked up or dialed.
     public static TheoryData<string> OddButLegal() =>
     [
-        "cursor.com..example.org:443", ".cursor.com.example.org:443", "cursor.com.-.example.org:443",
-        "-cursor.com.example.org:443", "cursor.com-.example.org:443", "cursor.com.example.org-:443",
-        $"{Label64}.example.org:443", $"cursor.com.{Label64}.example.org:443", $"{Name300}:443",
+        "cursor.sh..example.org:443", ".cursor.sh.example.org:443", "cursor.sh.-.example.org:443",
+        "-cursor.sh.example.org:443", "cursor.sh-.example.org:443", "cursor.sh.example.org-:443",
+        $"{Label64}.example.org:443", $"cursor.sh.{Label64}.example.org:443", $"{Name300}:443",
         "api.anthropic.com..example.org:443", "api.x.ai.-.example.org:443", "..example.org:443", "-.example.org:443",
-        ".example.org:443", "example.org..:443", "cursor.com.:443", "cursor..com:443", ".cursor.com:443",
-        "-cursor.com:443", "cursor.com-:443", "cursor-.com:443", "api2.cursor.sh-:443", "2130706433:443",
+        ".example.org:443", "example.org..:443", "cursor.sh.:443", "cursor..sh:443", ".cursor.sh:443",
+        "-cursor.sh:443", "cursor.sh-:443", "cursor-.sh:443", "api2.cursor.sh-:443", "2130706433:443",
         "0x7f.1:443", "127.1:443", "0177.0.0.1:443",
     ];
 
