@@ -373,7 +373,7 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         args["env"] = "X=1";
         (text, isError) = await Tools().CallToolAsync(ConciergeHostTasks.RunTool, args, Ct);
         Assert.True(isError);
-        Assert.Contains("takes only 'team', 'task' and 'reason'", text);
+        Assert.Contains("takes only 'team', 'task', 'reason' and 'values'", text);
         Assert.Empty(_f.Svc.Store.PendingAsks(_f.TeamId));
     }
 
@@ -498,7 +498,7 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         foreach (var n in ConciergeHostTasks.Names) Assert.Contains(n, names);
         var run = ConciergeTools.Definitions(true).OfType<JsonObject>().Single(d => d["name"]!.GetValue<string>() == ConciergeHostTasks.RunTool);
         var props = run["inputSchema"]!["properties"]!.AsObject().Select(p => p.Key).Order().ToList();
-        Assert.Equal(["reason", "task", "team"], props);
+        Assert.Equal(["reason", "task", "team", "values"], props);
         Assert.Contains("A program on the person's computer", ConciergePrompt.Role);
         Assert.Contains("Never ask for or run one unless the person asked for it in THIS message", ConciergePrompt.Role);
         Assert.Contains("None fits: program_request", ConciergePrompt.Role);

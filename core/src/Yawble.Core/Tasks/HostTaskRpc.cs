@@ -40,7 +40,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.delete" => Then(() => tasks.Delete(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.revoke" => Then(() => tasks.RevokeApproval(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.alwaysAllow" => await AlwaysAllowAsync(Long(p, "teamId"), Str(p, "name"), p!, ct),
-                "tasks.runNow" => Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct)),
+                "tasks.runNow" => Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct, TaskParams.ParseValues(p?["values"]))),
                 "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(Long(p, "runId")) },
                 "tasks.asks" => Asks(Opt(p, "teamId")),
                 "tasks.approve" => Result(await tasks.ApproveAsync(Long(p, "id"), p?["always"]?.GetValue<bool>() == true, ct)),
@@ -118,7 +118,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["on"] = on, ["changed"] = changed, ["key"] = c.Key,
         ["covers"] = new JsonObject
         {
-            ["lines"] = Arr(c.Lines), ["command"] = c.Command, ["commit"] = c.Commit, ["scripts"] = Arr(c.Scripts), ["files"] = Arr(c.Files),
+            ["lines"] = Arr(c.Lines), ["command"] = c.Command, ["params"] = TaskParams.Json(c.Params), ["commit"] = c.Commit, ["scripts"] = Arr(c.Scripts), ["files"] = Arr(c.Files),
             ["secrets"] = new JsonArray(c.Secrets.Select(x => (JsonNode?)new JsonObject { ["env"] = x.Variable, ["connection"] = x.Connection, ["field"] = x.Field }).ToArray()),
         },
     };
@@ -163,7 +163,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             var last = store.Runs(t.Id, 1).FirstOrDefault();
             list.Add(new JsonObject
             {
-                ["id"] = t.Id, ["def"] = DefJson(t.Def), ["commandLine"] = CommandLine(t.Def),
+                ["id"] = t.Id, ["def"] = DefJson(t.Def), ["commandLine"] = CommandLine(t.Def), ["params"] = TaskParams.Json(t.Def.Params),
                 // Who made the entry (the person, or a request: who asked and why), and whether the person allowed it yet.
                 ["origin"] = t.Origin, ["askedBy"] = t.AskedBy, ["reason"] = t.Reason, ["allowed"] = t.Allowed, ["confirmed"] = t.Confirmed,
                 ["envFromConnectionsShown"] = Arr(t.Def.EnvFromConnections.Select(b => b.Shown)),
@@ -188,7 +188,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     {
         ["name"] = d.Name, ["repo"] = d.Repo, ["program"] = d.Program, ["args"] = Arr(d.Args), ["workdir"] = d.Workdir, ["timeoutSeconds"] = d.TimeoutSeconds,
         ["envNames"] = Arr(d.EnvNames), ["watch"] = Arr(d.Watch), ["pinMode"] = d.PinMode, ["commandLineOnly"] = d.CommandLineOnly,
-        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder,
+        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params),
         ["envFromConnections"] = new JsonArray(d.EnvFromConnections.Select(b => (JsonNode?)new JsonObject
         {
             ["name"] = b.Name, ["connectionId"] = b.ConnectionId, ["field"] = b.Field, ["connectionName"] = b.ConnectionName,
@@ -205,9 +205,19 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["dirtyAfter"] = r.DirtyAfter, ["askId"] = r.AskId, ["requestedBy"] = r.RequestedBy, ["missingEnv"] = r.MissingEnv,
         // A 'queued' run: the run it waits for; a 'not-run' run (or one refused when its turn came): why it never ran.
         ["waitsForRunId"] = r.WaitsForRunId, ["waitsForTaskName"] = r.WaitsForTaskName, ["notRunReason"] = r.NotRunReason,
+        // The values the run passed to its program ({name: value}, a commit as its full sha); null for a task without parameters.
+        ["values"] = ValuesNode(r.ParamValues),
     };
 
     private static string? Short(string? hash) => hash is { Length: > 12 } ? hash[..12] : hash;
+
+    /// <summary>A run's stored values as an object; null when it has none (or they cannot be read).</summary>
+    public static JsonObject? ValuesNode(string? json)
+    {
+        if (json is null) return null;
+        try { return JsonNode.Parse(json) as JsonObject; }
+        catch (JsonException) { return null; }
+    }
 
     public JsonNode Runs(long? teamId, int limit)
     {
@@ -268,6 +278,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         {
             EnvFromConnections = Bindings(d["envFromConnections"]),
             Description = OptText(d, "description"), CheckAfter = OptText(d, "checkAfter"), Folder = OptText(d, "folder"),
+            Params = TaskParams.Parse(d["params"]),
         };
     }
 
@@ -319,11 +330,13 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         return
         [
             Tool(ListTool, "The programs the person lets your team run on their computer: name, command line, whether it is always allowed or asks each time, state and the last run. Nothing runs."),
-            Tool(RunTool, "Run one of the programs on your team's list (task_list) on the person's computer, by its name. You give the name and a reason; you cannot give arguments or environment. " +
-                          "One the person always allows runs at once; otherwise the Manager's call asks the person, and a member is told to ask its Manager. " +
+            Tool(RunTool, "Run one of the programs on your team's list (task_list) on the person's computer, by its name. You give the name, a reason and, for a program with parameters, " +
+                          "a value for each (values); you cannot give other arguments or environment. " +
+                          "One the person always allows runs at once, for any value that passes its check; otherwise the Manager's call asks the person, and a member is told to ask its Manager. " +
                           "You get a one-line answer at once and are woken with the result (exit code, duration, output tail, log path): end your turn instead of waiting.",
                 ("name", "string", "The program's name on the list (see task_list).", true),
-                ("reason", "string", "Why you need it, in one line (shown to the person, as your words).", true)),
+                ("reason", "string", "Why you need it, in one line (shown to the person, as your words).", true),
+                ValuesParam()),
             request,
         ];
     }
@@ -334,6 +347,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         "Give the program and its arguments as a list (never a shell line), where it runs, and one plain sentence on why. The person sees exactly that on a request " +
         "(the bell at the top of the app, and Needs you) and answers Allow once, Always allow, or Don't allow. It answers at once: tell the person in one sentence that a request " +
         "waits for their answer, and end your turn. A program they always allow runs at once. A script in a repository runs from the base branch of the person's clean checkout, so merge it first. " +
+        "To test commits on the computer, ask once for a program with a commit parameter (params, and values for this run), not one program per commit: one Always allow then covers every commit that passes the check. " +
         "Never tell the person to set something up in Settings first.";
 
     /// <summary>The definition of <c>program_request</c>: for a team's Manager, or (with <c>team</c>) for the Concierge.</summary>
@@ -364,6 +378,36 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             },
             ["required"] = new JsonArray("connection", "field", "env"),
         }, false));
+        parameters.Add(new ToolParam("params", new JsonObject
+        {
+            ["type"] = "array",
+            ["description"] = "Checked parameters, for a program that runs again and again with one part changing (the commit to test, a count, a mode). " +
+                              "Each has its place in args as an argument that is exactly \"{name}\" (a whole argument, used once). Always allow then covers every value that passes the check, " +
+                              "so ask once for a program with a commit parameter, not one program per commit. Optional.",
+            ["items"] = new JsonObject
+            {
+                ["type"] = "object", ["additionalProperties"] = false,
+                ["properties"] = new JsonObject
+                {
+                    ["name"] = new JsonObject { ["type"] = "string", ["description"] = "a-z, 0-9 and '_', 1 to 20 characters." },
+                    ["kind"] = new JsonObject
+                    {
+                        ["type"] = "string", ["enum"] = new JsonArray([.. ParamKinds.All.Select(k => (JsonNode?)k)]),
+                        ["description"] = "commit: a sha (7-40 hex) or a branch or tag of the team, which must be a commit of this repository; it is passed as the full sha. " +
+                                          "int: a whole number from min to max. choice: one of choices. There is no free text.",
+                    },
+                    ["min"] = new JsonObject { ["type"] = "integer", ["description"] = "int only: the smallest value." },
+                    ["max"] = new JsonObject { ["type"] = "integer", ["description"] = "int only: the largest value." },
+                    ["choices"] = new JsonObject
+                    {
+                        ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" },
+                        ["description"] = "choice only: 1 to 20 fixed texts, none starting with '-'.",
+                    },
+                },
+                ["required"] = new JsonArray("name", "kind"),
+            },
+        }, false));
+        parameters.Add(ValuesParam());
         return Tool(name,
             forConcierge
                 ? RequestToolSays + " ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result. The result is posted in this chat as an Update when the run is over."
@@ -371,14 +415,23 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             [.. parameters]);
     }
 
+    /// <summary>The <c>values</c> parameter of a run: one value per parameter of the program, by name.</summary>
+    public static ToolParam ValuesParam() => new("values", new JsonObject
+    {
+        ["type"] = "object",
+        ["description"] = "For a program with parameters: a value for each, by name, such as {\"commit\": \"team/x\"} or {\"count\": 3}. " +
+                          "A missing, extra or failing value is refused and nothing runs. Leave out for a program without parameters.",
+        ["additionalProperties"] = new JsonObject { ["type"] = new JsonArray("string", "integer") },
+    }, false);
+
     /// <summary>Reads a <c>program_request</c> call. Anything but its own parameters is refused, a single command line among them.</summary>
     public static ProgramRequest ReadRequest(JsonObject args, string tool)
     {
         var a = new RpcArgs(args, ArgErrors.Tool);
-        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret")) is { } extra)
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret" or "params" or "values")) is { } extra)
             throw new ArgumentException(extra is "command" or "cmd" or "shell" or "line"
                 ? $"{tool} takes a program and its arguments as a list ('program', 'args'), never one command line"
-                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s and secret");
+                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s, secret, params and values");
         if (args["args"] is not (null or JsonArray)) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
         var list = a.Strings("args", "'args' is a list of strings, one per argument");
         (string, string, string)? secret = null;
@@ -395,6 +448,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             a.Text("reason", message: "'reason' is required: one plain sentence on why, which the person reads on the request"))
         {
             Name = a.OptText("name"), TimeoutSeconds = Opt(args, "timeout_s") is { } t ? (int)Math.Clamp(t, int.MinValue, int.MaxValue) : null, Secret = secret,
+            Params = TaskParams.Parse(args["params"]), Values = TaskParams.ParseValues(args["values"]),
         };
     }
 
@@ -420,12 +474,13 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             var asked = await tasks.RequestProgramAsync(teamId, ReadRequest(args, RequestTool), run.Member.Qualified, "manager", run.Correlation, run.Causation, ct);
             return RequestAnswer(asked, "You are woken with their answer and, when it is allowed, the result. Tell the person in one sentence that a request waits for their answer, then end your turn.");
         }
-        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("name" or "reason")) is { } extra)
-            throw new ArgumentException($"task_run takes only 'name' and 'reason', not '{extra}': the program, its arguments and its environment are the ones on the team's list");
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("name" or "reason" or "values")) is { } extra)
+            throw new ArgumentException($"task_run takes only 'name', 'reason' and 'values', not '{extra}': the program, its arguments and its environment are the ones on the team's list");
         var a = new RpcArgs(args, ArgErrors.Tool);
         var name = a.Text("name", trim: false, message: "'name' is required (see task_list)");
         var reason = a.OptStr("reason");
-        var result = await tasks.RequestAsync(teamId, name, reason ?? "", run.Member.Qualified, run.Correlation, run.Causation, ct, mayAsk: manager, askerKind: manager ? "manager" : "member");
+        var result = await tasks.RequestAsync(teamId, name, reason ?? "", run.Member.Qualified, run.Correlation, run.Causation, ct, mayAsk: manager, askerKind: manager ? "manager" : "member",
+            values: TaskParams.ParseValues(args["values"]));
         return result.Text;
     }
 
@@ -439,7 +494,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             rows.Add(new JsonObject
             {
                 ["name"] = t.Def.Name, ["description"] = t.Def.Description, ["check_after"] = t.Def.CheckAfter,
-                ["repo"] = t.Def.Repo, ["command"] = CommandLine(t.Def), ["workdir"] = t.Def.Workdir, ["timeout_s"] = t.Def.TimeoutSeconds,
+                ["repo"] = t.Def.Repo, ["command"] = CommandLine(t.Def), ["params"] = TaskParams.Json(t.Def.Params), ["workdir"] = t.Def.Workdir, ["timeout_s"] = t.Def.TimeoutSeconds,
                 ["env_names"] = Arr(t.Def.EnvNames), ["env_from_connections"] = Arr(t.Def.EnvFromConnections.Select(b => b.Name)), ["approval"] = await tasks.ApprovalStateAsync(t, ct),
                 ["state"] = store.RunningRun(t.Id) is not null ? "running" : store.QueuedRunIds(t.Id).Count > 0 ? "queued"
                     : store.PendingAsk(t.Id) is not null ? "waiting-for-person" : "idle",

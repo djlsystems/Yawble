@@ -41,15 +41,69 @@ public sealed record HostTaskDef(
     /// </summary>
     public string? Folder { get; init; }
 
+    /// <summary>
+    /// The checked parameters (JSON params); empty by default. Each has its place in <see cref="Args"/>: an argument that
+    /// is exactly "{name}". A run gives a value for each, checked before anything runs (<see cref="TaskParams"/>), and the
+    /// argument passed is the checked value. The parameters are part of the definition hash; the values are not, so one
+    /// Always allow covers every value that passes.
+    /// </summary>
+    public IReadOnlyList<TaskParam> Params { get; init; } = [];
+
     public static HostTaskDef Make(string name, string program, IEnumerable<string>? args = null, string repo = "main", string workdir = ".",
         int timeoutSeconds = 600, IEnumerable<string>? envNames = null, IEnumerable<string>? watch = null, string pinMode = PinModes.Files,
-        bool commandLineOnly = false, IEnumerable<EnvBinding>? envFromConnections = null, string? description = null, string? checkAfter = null) =>
+        bool commandLineOnly = false, IEnumerable<EnvBinding>? envFromConnections = null, string? description = null, string? checkAfter = null,
+        IEnumerable<TaskParam>? parameters = null) =>
         new(name, repo, program, (args ?? []).ToArray(), workdir, timeoutSeconds, (envNames ?? []).ToArray(), (watch ?? []).ToArray(), pinMode, commandLineOnly)
         {
             EnvFromConnections = (envFromConnections ?? []).ToArray(),
             Description = description,
             CheckAfter = checkAfter,
+            Params = (parameters ?? []).ToArray(),
         };
+}
+
+public static class ParamKinds
+{
+    /// <summary>A commit of the task's own repository: a sha, or a branch or tag of the team. Passed as the full sha.</summary>
+    public const string Commit = "commit";
+
+    /// <summary>A whole number within [min, max].</summary>
+    public const string Int = "int";
+
+    /// <summary>One of a fixed list of texts.</summary>
+    public const string Choice = "choice";
+
+    public static readonly IReadOnlyList<string> All = [Commit, Int, Choice];
+}
+
+/// <summary>
+/// One checked parameter of a host task (JSON: name, kind, min and max for an int, choices for a choice). There is no
+/// free-text kind: every value that runs is one the check lets through.
+/// </summary>
+public sealed record TaskParam(string Name, string Kind)
+{
+    public long? Min { get; init; }
+    public long? Max { get; init; }
+    public IReadOnlyList<string> Choices { get; init; } = [];
+
+    /// <summary>The argument that is this parameter's place: "{name}".</summary>
+    public string Placeholder => "{" + Name + "}";
+
+    /// <summary>What a value must be, in plain words ("a whole number from 1 to 10").</summary>
+    public string Accepts => Kind switch
+    {
+        ParamKinds.Commit => "a commit of the task's repository: a sha of 7 to 40 hex characters, or a branch or tag of the team",
+        ParamKinds.Int => $"a whole number from {Min?.ToString(System.Globalization.CultureInfo.InvariantCulture)} to {Max?.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
+        ParamKinds.Choice => $"one of: {string.Join(", ", Choices)}",
+        _ => "nothing (an unknown kind)",
+    };
+
+    /// <summary>"name (what a value must be)".</summary>
+    public string Shown => $"{Name} ({Accepts})";
+
+    public static TaskParam Commit(string name) => new(name, ParamKinds.Commit);
+    public static TaskParam Int(string name, long min, long max) => new(name, ParamKinds.Int) { Min = min, Max = max };
+    public static TaskParam Choice(string name, params string[] choices) => new(name, ParamKinds.Choice) { Choices = choices };
 }
 
 public static class TaskOrigins
@@ -86,6 +140,12 @@ public sealed record ProgramRequest(string Program, IReadOnlyList<string> Args, 
 
     /// <summary>A secret the program needs: the Connection (its name or number), the field, and the variable it arrives in. Never a value.</summary>
     public (string Connection, string Field, string Env)? Secret { get; init; }
+
+    /// <summary>The program's checked parameters (each has its place in <see cref="Args"/> as "{name}").</summary>
+    public IReadOnlyList<TaskParam> Params { get; init; } = [];
+
+    /// <summary>The values for this run, by parameter name (null: none given).</summary>
+    public IReadOnlyDictionary<string, string>? Values { get; init; }
 }
 
 public sealed record ApprovalRow(long TaskId, string DefinitionHash, string FilesHash, string DefinitionJson, string FilesJson, string CommitSha,
@@ -107,6 +167,9 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
     /// <summary>Where the asker is woken (its deliverable and causation), kept so a queued run's asker is told after a restart too.</summary>
     public long? Deliverable { get; init; }
     public long? CausationSeq { get; init; }
+
+    /// <summary>The run's parameter values as passed to the program, as JSON {name: value} (a commit is its full sha). Null: the task has no parameters.</summary>
+    public string? ParamValues { get; init; }
 }
 
 /// <summary>A host task run running now (app.overview's hostTasks).</summary>
@@ -215,6 +278,88 @@ public static partial class HostTaskRules
         var program = Path.GetFileNameWithoutExtension(d.Program.Replace('\\', '/').Split('/')[^1]);
         if (Shells.Contains(program) && d.Args.Any(IsInlineCommandFlag))
             throw new ArgumentException("a shell with an inline command is not allowed (it could not be pinned): put the commands in a script in the repository and run it with -File or by path");
+        ValidateParams(d);
+    }
+
+    public const int MaxParamNameLength = 20, MaxChoices = 20, MaxChoiceLength = 200;
+
+    [GeneratedRegex("^[a-z0-9_]{1,20}$")]
+    private static partial Regex ParamNameShape();
+
+    /// <summary>An argument shaped like a parameter's place: "{" a word "}" and nothing else.</summary>
+    [GeneratedRegex(@"^\{[A-Za-z0-9_.-]+\}$")]
+    private static partial Regex PlaceShape();
+
+    /// <summary>
+    /// The parameters: each named a-z0-9_ (1-20), of kind commit, int (with min and max) or choice (1-20 fixed texts, none
+    /// starting with '-'), and each in exactly one argument that is exactly "{name}". An argument shaped "{x}" that names no
+    /// parameter is refused, and so is a parameter's place inside another argument, the program, the folder or the environment.
+    /// </summary>
+    private static void ValidateParams(HostTaskDef d)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var p in d.Params)
+        {
+            if (!ParamNameShape().IsMatch(p.Name))
+                throw new ArgumentException($"a parameter's name is 1-{MaxParamNameLength} characters of a-z, 0-9 or '_'");
+            if (!names.Add(p.Name)) throw new ArgumentException($"the parameter {p.Name} is declared twice");
+            var choices = p.Choices ?? [];
+            switch (p.Kind)
+            {
+                case ParamKinds.Commit:
+                    if (p.Min is not null || p.Max is not null || choices.Count > 0)
+                        throw new ArgumentException($"the parameter {p.Name}: only an int parameter has min and max, and only a choice parameter has choices");
+                    if (d.Folder is not null)
+                        throw new ArgumentException($"the parameter {p.Name}: a commit parameter needs a repository to check its commit in, and this program runs outside one");
+                    break;
+                case ParamKinds.Int:
+                    if (p.Min is null || p.Max is null) throw new ArgumentException($"the parameter {p.Name}: an int parameter has a min and a max");
+                    if (p.Min > p.Max) throw new ArgumentException($"the parameter {p.Name}: min is more than max");
+                    if (choices.Count > 0) throw new ArgumentException($"the parameter {p.Name}: only a choice parameter has choices");
+                    break;
+                case ParamKinds.Choice:
+                    if (p.Min is not null || p.Max is not null) throw new ArgumentException($"the parameter {p.Name}: only an int parameter has min and max");
+                    if (choices.Count is 0 or > MaxChoices) throw new ArgumentException($"the parameter {p.Name}: a choice parameter has 1 to {MaxChoices} choices");
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var c in choices)
+                    {
+                        if (string.IsNullOrEmpty(c) || c.Length > MaxChoiceLength)
+                            throw new ArgumentException($"the parameter {p.Name}: a choice is 1 to {MaxChoiceLength} characters");
+                        if (c.StartsWith('-')) throw new ArgumentException($"the parameter {p.Name}: a choice never starts with '-' (it could be read as an option)");
+                        if (c.Any(char.IsControl)) throw new ArgumentException($"the parameter {p.Name}: a choice holds a control character");
+                        if (!seen.Add(c)) throw new ArgumentException($"the parameter {p.Name}: the choice '{c}' is listed twice");
+                    }
+                    break;
+                default:
+                    throw new ArgumentException($"the parameter {p.Name}: the kind is commit, int or choice (there is no free-text kind)");
+            }
+        }
+
+        var uses = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var a in d.Args)
+        {
+            if (PlaceShape().IsMatch(a))
+            {
+                var name = a[1..^1];
+                if (!names.Contains(name))
+                    throw new ArgumentException($"the argument '{a}' is shaped like a parameter's place, but no parameter {name} is declared: declare it or change the argument");
+                uses[name] = uses.GetValueOrDefault(name) + 1;
+                continue;
+            }
+            foreach (var p in d.Params)
+                if (a.Contains(p.Placeholder, StringComparison.Ordinal))
+                    throw new ArgumentException($"the parameter {p.Name}'s place is a whole argument, exactly \"{p.Placeholder}\", never inside another argument");
+        }
+        foreach (var p in d.Params)
+        {
+            var n = uses.GetValueOrDefault(p.Name);
+            if (n == 0) throw new ArgumentException($"the parameter {p.Name} is not used: put \"{p.Placeholder}\" as one of the arguments, or remove the parameter");
+            if (n > 1) throw new ArgumentException($"the parameter {p.Name} is used in {n} arguments; its place is exactly one argument");
+            if (d.Program.Contains(p.Placeholder, StringComparison.Ordinal) || d.Workdir.Contains(p.Placeholder, StringComparison.Ordinal)
+                || (d.Folder ?? "").Contains(p.Placeholder, StringComparison.Ordinal)
+                || d.EnvNames.Any(e => e.Contains(p.Placeholder, StringComparison.Ordinal)) || d.EnvFromConnections.Any(b => b.Name.Contains(p.Placeholder, StringComparison.Ordinal)))
+                throw new ArgumentException($"the parameter {p.Name} goes only in the arguments, never in the program, the folder or the environment");
+        }
     }
 
     /// <summary>The variables the runtime sets for every task child (<see cref="TaskProcess.BasicEnvironment"/>, TERM, CI, NO_COLOR): a binding cannot replace one.</summary>
