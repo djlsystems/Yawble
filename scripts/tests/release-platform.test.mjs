@@ -5,12 +5,12 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  assetState, buildPath, checkSums, checksScratch, childOutput, compareTags, maskSecrets, pickRelease, pinnedKeysFrom, releaseKeyFile, run, secretDir, secretValues, signatureValid, signSums, spawnCmd,
+  assetState, buildPath, checkSums, checksScratch, childOutput, compareTags, maskSecrets, parseLock, pickRelease, pinnedKeysFrom, releaseKeyFile, releaseLock, run, secretDir, secretValues, signatureValid, signSums, spawnCmd,
   sumsSignatureProblem, sumsText,
 } from '../release-platform.mjs';
 
@@ -74,9 +74,12 @@ test('the pinned keys are read from ReleaseSignature.cs', () => {
 
 // ---- whole runs against fakes ----
 
+const OwnPid = 7001;
+const OwnStart = 'Sat Dec 5 10:00:00 2026';
+
 /** A fake world: a release with files, and fake gh / git / npm / node (build.mjs) that act on temp folders. */
 function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.12.01.2-x64.exe'], onMain = true, buildMakes = null,
-  smokeOk = true, xvfb = true, asNode = 'app', codesign = 'ok', nodeVersion = 'v22.22.0', onSmoke = null, env = {}, notarytool = 'ok', ghFails = null } = {}) {
+  smokeOk = true, xvfb = true, asNode = 'app', codesign = 'ok', nodeVersion = 'v22.22.0', onSmoke = null, env = {}, notarytool = 'ok', ghFails = null, procs = {} } = {}) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'rp-home-'));
   const config = path.join(home, '.config', 'yawble-release');
   mkdirSync(config, { recursive: true });
@@ -164,11 +167,14 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
     throw new Error(`unexpected program ${program}`);
   };
   const lines = [];
-  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9', ...env }, log: (l) => lines.push(l), nodeDir: '/opt/node/bin', pinned: [spki], tmp };
+  // The processes the lock check sees (pid -> start time): this run is pid 7001; no real process is ever looked at.
+  const running = { [OwnPid]: OwnStart, ...procs };
+  const owner = { pid: OwnPid, alive: (pid) => Object.hasOwn(running, pid), startOf: (pid) => running[pid] ?? null };
+  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9', ...env }, log: (l) => lines.push(l), nodeDir: '/opt/node/bin', pinned: [spki], tmp, owner };
   const done = () => rmSync(home, { recursive: true, force: true });
   const key = (name = 'linux-signing.pem') => writeFileSync(path.join(config, name), privateKey.export({ format: 'pem', type: 'pkcs8' }));
   const pem = () => privateKey.export({ format: 'pem', type: 'pkcs8' });
-  return { home, config, tmp, privateKey, spki, state, opts, lines, done, v, key, pem };
+  return { home, config, tmp, privateKey, spki, state, opts, lines, done, v, key, pem, running };
 }
 
 test('Linux: builds at the tag in its own clone, signs SHA256SUMS-linux with the pinned key, uploads all three', async () => {
@@ -935,4 +941,286 @@ test('on macOS the smoke checks use a short folder in /tmp, so the core socket o
   assert.ok(Buffer.byteLength(`${mac}/tmp/yawble-XXXXXX/core.sock`) < 80);
   assert.equal(checksScratch('linux', '/tmp', 12), path.join('/tmp', 'yawble-release-checks-12'));
   assert.equal(checksScratch('win32', 'C:\\Temp', 12), path.join('C:\\Temp', 'yawble-release-checks-12'));
+});
+
+// ---- the per-platform lock: its owner process decides, through the fake `owner` (no real process is looked at) ----
+
+/** A world for `platform` ready to build (keys in place), with `procs` running (pid -> start time). */
+function lockWorld(platform, procs = {}) {
+  const w = platform === 'mac' ? macWorld({ procs }) : world({ procs });
+  w.key(platform === 'mac' ? 'release-signing.pem' : 'linux-signing.pem');
+  return Object.assign(w, { lock: path.join(w.config, `${platform}.lock`) });
+}
+const ownerLock = (pid, start, extra = {}) => `${JSON.stringify({ pid, start, tag: 'v2026.12.01.1', time: '2026-12-05T09:00:00.000Z', ...extra })}\n`;
+const hoursAgo = (file, h) => { const t = new Date(Date.now() - h * 3600_000); utimesSync(file, t, t); };
+const built = (w) => w.state.calls.some((c) => c.startsWith('node packaging/build.mjs'));
+
+for (const platform of ['mac', 'linux']) {
+  test(`${platform}: a lock whose owner process is gone is taken over at once, the run goes on, and the lock is given back`, async () => {
+    const w = lockWorld(platform);
+    try {
+      writeFileSync(w.lock, ownerLock(4242, 'Sat Dec 5 09:00:00 2026')); // a minute old: the run that wrote it was killed
+      let during = null;
+      const cmd = w.opts.cmd;
+      const opts = { ...w.opts, cmd: (program, args, o) => { if (program === 'npm' && !during) during = readFileSync(w.lock, 'utf8'); return cmd(program, args, o); } };
+      assert.equal(await run(['--platform', platform], opts), 0);
+      assert.ok(built(w));
+      assert.ok(w.lines.includes(`> taking over ${w.lock}: its owner (pid 4242, started Sat Dec 5 09:00:00 2026, since 2026-12-05T09:00:00.000Z) is no longer running`), w.lines.join('\n'));
+      // While it built, the lock was this run's: one JSON line with its pid, start time, tag and time.
+      const held = JSON.parse(during);
+      assert.equal(during.split('\n').filter(Boolean).length, 1);
+      assert.deepEqual({ pid: held.pid, start: held.start, tag: held.tag }, { pid: OwnPid, start: OwnStart, tag: 'v2026.12.01.2' });
+      assert.ok(!Number.isNaN(Date.parse(held.time)));
+      assert.equal(existsSync(w.lock), false);
+      assert.deepEqual(readdirSync(w.config).filter((n) => n.includes('.lock')), []); // no temp file left either
+    } finally { w.done(); }
+  });
+
+  test(`${platform}: a lock whose owner still runs (same pid, same start time) refuses with exit 4 and changes nothing`, async () => {
+    const w = lockWorld(platform, { 4242: 'Sat Dec 5 09:00:00 2026' });
+    try {
+      const text = ownerLock(4242, 'Sat Dec 5 09:00:00 2026');
+      writeFileSync(w.lock, text);
+      const { mtime, mtimeMs } = statSync(w.lock);
+      assert.equal(await run(['--platform', platform], w.opts), 4);
+      assert.equal(w.lines.at(-1), `RESULT: another ${platform} release run holds ${w.lock} (since ${mtime.toISOString()}): nothing was changed`);
+      assert.ok(!w.lines.some((l) => l.includes('taking over')));
+      assert.equal(readFileSync(w.lock, 'utf8'), text);
+      assert.equal(statSync(w.lock).mtimeMs, mtimeMs);
+      assert.ok(!w.state.calls.some((c) => c.startsWith('git ')) && !built(w));
+      assert.deepEqual(readdirSync(w.config).filter((n) => n.includes('.lock')), [`${platform}.lock`]);
+    } finally { w.done(); }
+  });
+
+  test(`${platform}: a pid now used by another process (a different start time) is taken over`, async () => {
+    const w = lockWorld(platform, { 4242: 'Sat Dec 5 11:30:00 2026' });
+    try {
+      writeFileSync(w.lock, ownerLock(4242, 'Sat Dec 5 09:00:00 2026'));
+      assert.equal(await run(['--platform', platform], w.opts), 0);
+      assert.ok(w.lines.some((l) => l.startsWith(`> taking over ${w.lock}: its owner (pid 4242, started Sat Dec 5 09:00:00 2026`) && l.endsWith('pid 4242 is now another process (started Sat Dec 5 11:30:00 2026)')), w.lines.join('\n'));
+      assert.equal(existsSync(w.lock), false);
+    } finally { w.done(); }
+  });
+
+  test(`${platform}: an old-format lock (no pid) keeps today's rule: refused under 3 h, taken over after`, async () => {
+    const young = lockWorld(platform);
+    try {
+      writeFileSync(young.lock, 'v2026.12.01.2 2026-12-05T09:00:00.000Z\n');
+      assert.equal(await run(['--platform', platform], young.opts), 4);
+      assert.match(young.lines.at(-2), /names no owner process \(an older run's format, or unreadable\): kept until it is 3 h old/);
+      assert.match(young.lines.at(-1), /^RESULT: another .* release run holds .*: nothing was changed$/);
+      assert.equal(readFileSync(young.lock, 'utf8'), 'v2026.12.01.2 2026-12-05T09:00:00.000Z\n');
+    } finally { young.done(); }
+    const old = lockWorld(platform);
+    try {
+      writeFileSync(old.lock, 'v2026.12.01.2 2026-12-05T05:00:00.000Z\n');
+      hoursAgo(old.lock, 4);
+      assert.equal(await run(['--platform', platform], old.opts), 0);
+      assert.ok(old.lines.some((l) => l.startsWith(`> taking over ${old.lock}: it names no owner process`) && l.endsWith('over 3 h ago')), old.lines.join('\n'));
+      assert.equal(existsSync(old.lock), false);
+    } finally { old.done(); }
+  });
+
+  test(`${platform}: an empty, half-written or garbage lock, or one with a pid that is no process id, is treated as naming no owner`, async () => {
+    for (const text of ['', '{"pid":42', 'garbage \u0000\u0001', '{"pid":0}', '{"pid":-1}', '{"pid":"4242"}', '{"pid":1.5}', 'null', '[]']) {
+      const young = lockWorld(platform, { 0: 'x', [-1]: 'x' }); // were 0 or -1 ever checked they would look alive
+      try {
+        writeFileSync(young.lock, text);
+        assert.equal(await run(['--platform', platform], young.opts), 4, JSON.stringify(text));
+        assert.ok(!built(young));
+      } finally { young.done(); }
+      const old = lockWorld(platform);
+      try {
+        writeFileSync(old.lock, text);
+        hoursAgo(old.lock, 3.5);
+        assert.equal(await run(['--platform', platform], old.opts), 0, JSON.stringify(text));
+        assert.equal(existsSync(old.lock), false);
+      } finally { old.done(); }
+    }
+  });
+
+  test(`${platform}: a run that was taken over leaves its successor's lock alone`, async () => {
+    const w = lockWorld(platform);
+    try {
+      const successor = ownerLock(5555, 'Sat Dec 5 12:00:00 2026', { tag: 'v2026.12.01.2' });
+      const cmd = w.opts.cmd;
+      // While this run builds, another run takes the lock over (as if this one had looked dead).
+      const opts = { ...w.opts, cmd: (program, args, o) => { if (program === 'npm') writeFileSync(w.lock, successor); return cmd(program, args, o); } };
+      assert.equal(await run(['--platform', platform], opts), 0);
+      assert.equal(readFileSync(w.lock, 'utf8'), successor);
+    } finally { w.done(); }
+  });
+
+  test(`${platform}: a successor lock written while the owner is checked survives, and this run refuses with exit 4`, async () => {
+    const w = lockWorld(platform, { 5555: 'Sat Dec 5 12:00:00 2026' });
+    try {
+      writeFileSync(w.lock, ownerLock(4242, 'Sat Dec 5 09:00:00 2026')); // its owner is gone
+      const successor = ownerLock(5555, 'Sat Dec 5 12:00:00 2026', { tag: 'v2026.12.01.2' });
+      const alive = w.opts.owner.alive;
+      // Between this run's look at the lock and its takeover, another run takes the lock over.
+      const owner = { ...w.opts.owner, alive: (pid) => { if (pid === 4242) { rmSync(w.lock); writeFileSync(w.lock, successor); } return alive(pid); } };
+      assert.equal(await run(['--platform', platform], { ...w.opts, owner }), 4);
+      assert.equal(readFileSync(w.lock, 'utf8'), successor);
+      assert.equal(w.lines.at(-1), `RESULT: another ${platform} release run holds ${w.lock} (since ${statSync(w.lock).mtime.toISOString()}): nothing was changed`);
+      assert.ok(!w.lines.some((l) => l.startsWith('> taking over')), w.lines.join('\n'));
+      assert.ok(!built(w));
+      assert.deepEqual(readdirSync(w.config).filter((n) => n.includes('.lock')), [`${platform}.lock`]); // no guard, no temp file
+    } finally { w.done(); }
+  });
+
+  test(`${platform}: a successor rewritten at every owner check is never replaced: refused after two more looks`, async () => {
+    const w = lockWorld(platform);
+    try {
+      writeFileSync(w.lock, ownerLock(4242, 'Sat Dec 5 09:00:00 2026'));
+      const successor = ownerLock(5555, 'Sat Dec 5 12:00:00 2026');
+      // The same text each time, but a new file: still not the lock that was inspected.
+      const owner = { ...w.opts.owner, alive: () => { rmSync(w.lock); writeFileSync(w.lock, successor); return false; } };
+      assert.equal(await run(['--platform', platform], { ...w.opts, owner }), 4);
+      assert.equal(readFileSync(w.lock, 'utf8'), successor);
+      assert.equal(w.lines.at(-1), `RESULT: another ${platform} release run keeps taking ${w.lock}: nothing was changed`);
+      assert.ok(!built(w));
+    } finally { w.done(); }
+  });
+
+  test(`${platform}: a takeover guard whose owner runs refuses; one whose owner is gone is left untouched and refused with exit 4, naming the file`, async () => {
+    const guardLine = (pid, start) => `${JSON.stringify({ pid, start, time: '2026-12-05T09:59:59.000Z' })}\n`;
+    const deadLock = ownerLock(4242, 'Sat Dec 5 09:00:00 2026');
+    // Live guard (same start, spaced differently), and an unreadable young one: refused, nothing changed.
+    for (const guardText of [guardLine(6000, 'Sat Dec  5 10:30:00 2026'), '{"pid":60']) {
+      const w = lockWorld(platform, { 6000: 'Sat Dec 5 10:30:00 2026' });
+      try {
+        writeFileSync(w.lock, deadLock);
+        writeFileSync(`${w.lock}.takeover`, guardText);
+        assert.equal(await run(['--platform', platform], w.opts), 4, guardText);
+        assert.match(w.lines.at(-1), /^RESULT: another .* release run holds .*: nothing was changed$/);
+        assert.equal(readFileSync(w.lock, 'utf8'), deadLock);
+        assert.equal(readFileSync(`${w.lock}.takeover`, 'utf8'), guardText);
+        assert.ok(!built(w));
+      } finally { w.done(); }
+    }
+    // Dead owner, a pid now another process, or unreadable and over 60 s old: left as it is, the lock too; exit 4 with a
+    // RESULT that names the guard file and says when it is safe to delete, and one log line with its pid, start and time.
+    const cases = [
+      [guardLine(6001, 'Sat Dec 5 10:30:00 2026'), 0, '(pid 6001, started Sat Dec 5 10:30:00 2026, since 2026-12-05T09:59:59.000Z)'],
+      [guardLine(6000, 'Sat Dec 5 08:00:00 2026'), 0, '(pid 6000, started Sat Dec 5 08:00:00 2026, since 2026-12-05T09:59:59.000Z)'],
+      ['{"pid":60', 61_000, '(pid unknown, started unknown, since '],
+    ];
+    for (const [guardText, age, shownOwner] of cases) {
+      const w = lockWorld(platform, { 6000: 'Sat Dec 5 10:30:00 2026' });
+      try {
+        writeFileSync(w.lock, deadLock);
+        const guard = `${w.lock}.takeover`;
+        writeFileSync(guard, guardText);
+        if (age) { const t = new Date(Date.now() - age); utimesSync(guard, t, t); }
+        const before = statSync(guard);
+        assert.equal(await run(['--platform', platform], w.opts), 4, guardText);
+        assert.equal(w.lines.at(-1), `RESULT: another release run ended during a takeover and left ${guard}, which is safe to delete once no release is running on this machine: nothing was changed`);
+        const said = w.lines.filter((l) => l.startsWith(`> ${guard} was left by a run that ended during a takeover `));
+        assert.equal(said.length, 1, w.lines.join('\n'));
+        assert.ok(said[0].includes(shownOwner), said[0]);
+        assert.ok(!w.lines.some((l) => l.includes('taking over') || l.includes('removing')), w.lines.join('\n'));
+        assert.equal(readFileSync(guard, 'utf8'), guardText);
+        assert.equal(statSync(guard).ino, before.ino);
+        assert.equal(statSync(guard).mtimeMs, before.mtimeMs);
+        assert.equal(readFileSync(w.lock, 'utf8'), deadLock);
+        assert.ok(!built(w));
+        assert.deepEqual(readdirSync(w.config).filter((n) => n.includes('.lock')).sort(), [`${platform}.lock`, `${platform}.lock.takeover`]);
+      } finally { w.done(); }
+    }
+    // Once a person has deleted the guard, the dead-owner lock is taken over again at once.
+    const w = lockWorld(platform);
+    try {
+      writeFileSync(w.lock, deadLock);
+      writeFileSync(`${w.lock}.takeover`, guardLine(6001, 'Sat Dec 5 10:30:00 2026'));
+      assert.equal(await run(['--platform', platform], w.opts), 4);
+      rmSync(`${w.lock}.takeover`);
+      w.lines.length = 0;
+      assert.equal(await run(['--platform', platform], w.opts), 0);
+      assert.ok(w.lines.some((l) => l.startsWith(`> taking over ${w.lock}`)), w.lines.join('\n'));
+      assert.deepEqual(readdirSync(w.config).filter((n) => n.includes('.lock')), []);
+    } finally { w.done(); }
+  });
+
+  test(`${platform}: the takeover guard is gone after a takeover`, async () => {
+    const w = lockWorld(platform);
+    try {
+      writeFileSync(w.lock, ownerLock(4242, 'Sat Dec 5 09:00:00 2026'));
+      let guardDuring = null;
+      const cmd = w.opts.cmd;
+      const opts = { ...w.opts, cmd: (program, args, o) => { if (program === 'npm' && guardDuring === null) guardDuring = existsSync(`${w.lock}.takeover`); return cmd(program, args, o); } };
+      assert.equal(await run(['--platform', platform], opts), 0);
+      assert.equal(guardDuring, false);
+      assert.equal(existsSync(`${w.lock}.takeover`), false);
+      assert.deepEqual(readdirSync(w.config).filter((n) => n.includes('.lock')), []);
+    } finally { w.done(); }
+  });
+
+  test(`${platform}: the same start time spaced differently is the same live owner: exit 4`, async () => {
+    for (const [stored, now] of [['Thu Dec  5 09:00:00 2026', 'Thu Dec 5 09:00:00 2026'], [' Thu Dec 5 09:00:00 2026 ', 'Thu Dec 5 09:00:00 2026'], ['Thu Dec 5 09:00:00 2026', 'Thu  Dec 5  09:00:00 2026']]) {
+      const w = lockWorld(platform, { 4242: now });
+      try {
+        const text = ownerLock(4242, stored);
+        writeFileSync(w.lock, text);
+        assert.equal(await run(['--platform', platform], w.opts), 4, stored);
+        assert.ok(!w.lines.some((l) => l.includes('taking over')));
+        assert.equal(readFileSync(w.lock, 'utf8'), text);
+      } finally { w.done(); }
+    }
+  });
+}
+
+test('releaseLock removes only its own lock, and leaves it while another run holds the takeover guard', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'release-lock-'));
+  try {
+    const lock = path.join(dir, 'linux.lock');
+    const me = { pid: OwnPid, alive: () => true, startOf: () => OwnStart };
+    writeFileSync(lock, ownerLock(OwnPid, OwnStart));
+    writeFileSync(`${lock}.takeover`, `${JSON.stringify({ pid: 6000, start: 'x', time: 'y' })}\n`);
+    releaseLock(lock, me);
+    assert.equal(existsSync(lock), true);
+    assert.equal(existsSync(`${lock}.takeover`), true); // not this run's guard: left alone
+    rmSync(`${lock}.takeover`);
+    releaseLock(lock, me);
+    assert.deepEqual(readdirSync(dir), []);
+    writeFileSync(lock, ownerLock(5555, 'x'));
+    releaseLock(lock, me);
+    assert.deepEqual(readdirSync(dir), ['linux.lock']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a live owner whose start time cannot be compared is taken as running; a live-owner lock over 3 h old is taken over, as before', async () => {
+  const unknown = lockWorld('linux', { 4242: 'Sat Dec 5 09:00:00 2026' });
+  try {
+    writeFileSync(unknown.lock, ownerLock(4242, null));
+    assert.equal(await run(['--platform', 'linux'], unknown.opts), 4);
+    assert.match(unknown.lines.at(-2), /the start time of pid 4242, which holds .* cannot be compared: it is taken as still running/);
+  } finally { unknown.done(); }
+  const unreadable = lockWorld('linux', { 4242: null });
+  try {
+    writeFileSync(unreadable.lock, ownerLock(4242, 'Sat Dec 5 09:00:00 2026'));
+    assert.equal(await run(['--platform', 'linux'], unreadable.opts), 4); // ps could not say: not taken from a run that may be live
+  } finally { unreadable.done(); }
+  const stale = lockWorld('linux', { 4242: 'Sat Dec 5 09:00:00 2026' });
+  try {
+    writeFileSync(stale.lock, ownerLock(4242, 'Sat Dec 5 09:00:00 2026'));
+    hoursAgo(stale.lock, 3.5);
+    assert.equal(await run(['--platform', 'linux'], stale.opts), 0);
+    assert.ok(stale.lines.some((l) => l.endsWith('still runs, but the lock is over 3 h old')));
+  } finally { stale.done(); }
+});
+
+test('values read from a lock are printed on one line', async () => {
+  const w = lockWorld('linux');
+  try {
+    writeFileSync(w.lock, ownerLock(4242, 'x\nRESULT: fake', { time: 'y\r\nRESULT: fake' }));
+    assert.equal(await run(['--platform', 'linux'], w.opts), 0);
+    assert.ok(!w.lines.some((l) => /^RESULT: fake/m.test(l)));
+    assert.ok(w.lines.some((l) => l.includes('started x RESULT: fake, since y  RESULT: fake')));
+  } finally { w.done(); }
+});
+
+test('parseLock: the owner from a JSON line, else null', () => {
+  assert.deepEqual(parseLock(ownerLock(12, 'Sat Dec 5 09:00:00 2026')), { pid: 12, start: 'Sat Dec 5 09:00:00 2026', tag: 'v2026.12.01.1', time: '2026-12-05T09:00:00.000Z' });
+  assert.deepEqual(parseLock('{"pid":12}'), { pid: 12, start: null, tag: null, time: null });
+  for (const t of ['', 'v2026.12.01.2 2026-12-05T09:00:00Z', '{"pid":0}', '{"pid":-5}', '{"pid":1e300}', '{"pid":"12"}', 'null', '7', '{"pid":12']) assert.equal(parseLock(t), null, t);
 });

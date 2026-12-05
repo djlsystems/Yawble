@@ -1,7 +1,8 @@
 // The release watcher: one short look at GitHub per trigger. When the newest published Yawble release has none of this
 // platform's files, it runs the team's release host task (scripts/release-platform.mjs --platform <platform>), which
 // finds the same release, builds, signs and uploads. A release is tried at most maxAttempts times; after that the
-// watcher leaves it for a person (and three failed runs in a row put a question in Needs you).
+// watcher leaves it for a person (and three failed runs in a row put a question in Needs you). A try the app's restart
+// cut short does not count, up to FreeCutShort in a row.
 // Needs: the team's network allows api.github.com; the host task is on the team's list, set to Always allow.
 import { settings, saved, log, output, report, hostTask, test } from 'yawble';
 
@@ -15,6 +16,25 @@ const Owns = {
 };
 const TagPattern = /^v\d{4}\.\d{2}\.\d{2}\.\d+$/;
 const PlatformName = { mac: 'macOS', linux: 'Linux' };
+// A try the app's restart cut short does not count, up to this many in a row; after that they count, so a restart loop
+// still ends in gave-up.
+const FreeCutShort = 2;
+const CutOffRefusal = /was cut off when the app closed/;
+
+// A try was cut short by the app closing: give it back (attempts becomes `back`) while it is one of the first
+// FreeCutShort in a row, else let it count. Returns the attempts now saved and the in-a-row count.
+async function cutShort(tag, attempts, back, why) {
+  const inARow = Number(saved.get(`cutShort:${tag}`, 0)) + 1;
+  await saved.set(`cutShort:${tag}`, inARow);
+  if (inARow > FreeCutShort) {
+    log(`${tag}: ${why}; ${inARow} tries in a row were cut short, so this one counts`);
+    return { attempts, inARow };
+  }
+  const now = Math.max(0, back);
+  await saved.set(`attempts:${tag}`, now);
+  log(`${tag}: ${why}; that try does not count (${inARow} of ${FreeCutShort} free in a row)`);
+  return { attempts: now, inARow };
+}
 
 async function main() {
   const platform = String(settings.platform ?? '').trim().toLowerCase();
@@ -40,6 +60,16 @@ async function main() {
   const names = (newest.assets ?? []).map((a) => a.name);
   const want = Files[platform](version);
   const mine = names.filter(Owns[platform]);
+
+  let attempts = Number(saved.get(`attempts:${tag}`, 0));
+  const running = saved.get(`running:${tag}`, null);
+  if (running !== null) {
+    // The last run set this before its host task and never cleared it: the app closed and this run started again.
+    const back = Number(running?.try) > 0 ? Number(running.try) - 1 : attempts - 1;
+    ({ attempts } = await cutShort(tag, attempts, back, 'the last try was cut short when the app restarted'));
+    await saved.set(`running:${tag}`, null);
+  }
+
   if (want.every((n) => names.includes(n))) {
     if (!saved.get(`done:${tag}`, false)) {
       await saved.set(`done:${tag}`, true);
@@ -54,7 +84,6 @@ async function main() {
     return output({ state: 'partial', tag, present: mine });
   }
 
-  const attempts = Number(saved.get(`attempts:${tag}`, 0));
   if (attempts >= maxAttempts) {
     if (!saved.get(`gave-up:${tag}`, false)) {
       await saved.set(`gave-up:${tag}`, true);
@@ -62,10 +91,28 @@ async function main() {
     }
     return output({ state: 'gave-up', tag, attempts });
   }
-  await saved.set(`attempts:${tag}`, attempts + 1); // set first: a run that starts again after a restart counts too
+  // Set first: a run that starts again after a restart counts too, unless the marker says the try was cut short (above).
+  // The marker holds the try number, so giving it back is right even if the app closed between these two sets.
+  await saved.set(`running:${tag}`, { try: attempts + 1, at: new Date().toISOString() });
+  await saved.set(`attempts:${tag}`, attempts + 1);
   log(`${tag} has no ${platform} files: running ${task} (try ${attempts + 1} of ${maxAttempts})`);
-  const r = await hostTask(task).run({ reason: `build, sign and upload the ${platform} files of Yawble ${tag}` });
+  let r;
+  try {
+    r = await hostTask(task).run({ reason: `build, sign and upload the ${platform} files of Yawble ${tag}` });
+  } catch (e) {
+    await saved.set(`running:${tag}`, null);
+    if (!CutOffRefusal.test(String(e?.message ?? e))) throw e; // declined, already waiting, ...: the try counts
+    const c = await cutShort(tag, attempts + 1, attempts, `${task} was cut off when the app closed`);
+    return output({ state: 'cut-short', tag, attempts: c.attempts, cutShortInARow: c.inARow });
+  }
+  await saved.set(`running:${tag}`, null);
   if (test) return output({ state: 'test', tag, wouldRun: task });
+  if (r.stoppedBy === 'app-exit') {
+    const c = await cutShort(tag, attempts + 1, attempts, `${task} was stopped when the app closed`);
+    return output({ state: 'cut-short', tag, attempts: c.attempts, cutShortInARow: c.inARow });
+  }
+  // The host task ran to an outcome: the cut-short tries in a row start again from none.
+  if (saved.get(`cutShort:${tag}`, null) !== null) await saved.set(`cutShort:${tag}`, null);
   const last = (r.output ?? '').split('\n').filter((l) => l.startsWith('RESULT:')).at(-1) ?? '';
   if (!r.ok) {
     throw new Error(`${task} failed for ${tag} (exit ${r.exitCode}${r.timedOut ? ', timed out' : ''}): ${last || 'see ' + r.log}`);
