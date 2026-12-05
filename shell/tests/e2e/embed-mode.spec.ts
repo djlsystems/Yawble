@@ -106,9 +106,14 @@ for (const [w, h] of [[1280, 800], [375, 740]] as const) {
 
 test('embedded: yawble.ready, then yawble.nav once and again on every change', async ({ browser }) => {
   const { page } = await openEmbedded(browser, 1280, 800);
+  // The view's start asks the parent for its device key (yawble.deviceKey.ask) before the screens load, so its first
+  // calls can be signed; that ask (and any yawble.sign.ask) is the signer's, not the bridge's. Of the bridge's own
+  // messages, yawble.ready comes first and once.
   const all = await got(page);
-  expect(all[0]).toEqual({ type: 'yawble.ready', version: 1 });
+  const bridge = all.filter((m) => m.type === 'yawble.ready' || m.type === 'yawble.nav');
+  expect(bridge[0]).toEqual({ type: 'yawble.ready', version: 1 });
   expect(all.filter((m) => m.type === 'yawble.ready')).toHaveLength(1);
+  expect(all.every((m) => ['yawble.ready', 'yawble.nav', 'yawble.deviceKey.ask', 'yawble.sign.ask'].includes(m.type)), JSON.stringify(all.map((m) => m.type))).toBe(true);
   const nav = await lastNav(page);
   expect(nav.places.map((p: any) => p.id)).toEqual(['newChat', 'concierge', 'teams', 'goals', 'deliverables', 'backlog', 'board', 'scripts', 'documents', 'monitor', 'logs']);
   expect(nav.teams.map((t: any) => t.name)).toContain('payments');
