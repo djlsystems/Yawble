@@ -95,11 +95,37 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
                 ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
                 : null,
+            // The host tasks running now, oldest first: { task, team, teamId, runId, startedAt, script }. Restart, update
+            // and Quit would cut them off, so the window names them first.
+            ["hostTasks"] = HostTasksRunning(),
         };
         // This core tells the screens when to read again (teams.changed, overview.changed).
         if (ChangeEvents) overview["changeEvents"] = true;
         return overview;
     }
+
+    /// <summary>The host task runs running now, oldest first; empty with no host tasks on this computer or when the database cannot be read.</summary>
+    private JsonArray HostTasksRunning()
+    {
+        IReadOnlyList<Tasks.RunningTaskRun> running;
+        try { running = bus.Integrations?.HostTasks?.Service.Store.RunningRuns() ?? []; }
+        catch (Microsoft.Data.Sqlite.SqliteException) { return []; }
+        return new JsonArray([.. running.Select(r => (JsonNode)new JsonObject
+        {
+            ["task"] = r.Task,
+            ["team"] = r.Team,
+            ["teamId"] = r.Team is null ? null : r.TeamId,
+            ["runId"] = r.RunId,
+            ["startedAt"] = Utc(r.StartedAt),
+            ["script"] = r.Script,
+        })]);
+    }
+
+    /// <summary>A stored time as ISO 8601 in UTC ("…Z"); as stored when it does not read as a time.</summary>
+    private static string Utc(string at) =>
+        DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)
+            ? when.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+            : at;
 
     private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team);
 

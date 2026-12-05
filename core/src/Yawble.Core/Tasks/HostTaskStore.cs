@@ -212,25 +212,61 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     public TaskRunRow? RunningRunInRepo(string repoPath) =>
         Query($"SELECT {RunColumns} FROM host_task_runs WHERE repo_path = $p AND state = 'running' LIMIT 1;", ReadRun, ("$p", repoPath)).FirstOrDefault();
 
+    /// <summary>
+    /// Every host task run running now, of every team, oldest first: its task, team, start and the script whose run
+    /// waits on it. A run waits for its script when the script's member asked for it ("Team/Member") and a run of that
+    /// script on that team is still running (a script run that ended leaves its task run to finish on its own).
+    /// </summary>
+    public IReadOnlyList<RunningTaskRun> RunningRuns() => Query("""
+        SELECT r.id, r.task_name, r.team_id, t.name, r.started_at,
+            (SELECT s.name FROM script_uses u
+                JOIN scripts s ON s.id = u.script_id
+                JOIN teams ut ON ut.id = u.team_id
+                JOIN members m ON m.id = u.member_id
+             WHERE r.requested_by IS NOT NULL AND ut.name || '/' || m.name = r.requested_by COLLATE NOCASE
+                AND EXISTS (SELECT 1 FROM script_runs sr WHERE sr.use_id = u.id AND sr.status = 'running')
+             ORDER BY u.id LIMIT 1)
+        FROM host_task_runs r LEFT JOIN teams t ON t.id = r.team_id
+        WHERE r.state = 'running'
+        ORDER BY r.started_at, r.id;
+        """, r => new RunningTaskRun(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.StringOrNull(3), r.GetString(4), r.StringOrNull(5)));
+
+    /// <summary>
+    /// Called when a host task run starts or ends (or runs left from a closed app are marked cut off): app.overview's
+    /// list of the host tasks running now changed. It answers at once.
+    /// </summary>
+    public Action? RunsChanged { get; set; }
+
     public long InsertRun(HostTask task, string repoPath, long? askId, string? requestedBy, string commit, string defHash, string filesHash, string program, string? missingEnv,
-        Provenance.Actor? who) =>
-        Scalar("""
+        Provenance.Actor? who)
+    {
+        var id = Scalar("""
             INSERT INTO host_task_runs (task_id, team_id, task_name, repo_path, ask_id, requested_by, started_at, commit_sha, definition_hash, files_hash, program_resolved, missing_env, state, via, user_name)
             VALUES ($t, $team, $n, $p, $a, $rb, $now, $c, $dh, $fh, $prog, $me, 'running', $via, $u) RETURNING id;
             """, ("$t", task.Id), ("$team", task.TeamId), ("$n", task.Def.Name), ("$p", repoPath), ("$a", askId), ("$rb", requestedBy), ("$now", Now()), ("$c", commit),
             ("$dh", defHash), ("$fh", filesHash), ("$prog", program), ("$me", missingEnv), ("$via", who?.Via), ("$u", who?.User));
+        RunsChanged?.Invoke();
+        return id;
+    }
 
     public void FinishRun(long id, string state, int? exitCode, bool timedOut, string? killedBy, long? bytes, bool truncated, string? logPath, string? logSha,
-        string? headAfter, bool? dirtyAfter) =>
+        string? headAfter, bool? dirtyAfter)
+    {
         Exec("""
             UPDATE host_task_runs SET state = $s, ended_at = $now, exit_code = $x, timed_out = $to, killed_by = $kb, output_bytes = $b, truncated = $tr, log_path = $lp,
                 log_sha256 = $ls, head_after = $h, dirty_after = $d WHERE id = $id;
             """, ("$id", id), ("$s", state), ("$now", Now()), ("$x", exitCode), ("$to", timedOut ? 1 : 0), ("$kb", killedBy), ("$b", bytes), ("$tr", truncated ? 1 : 0),
             ("$lp", logPath), ("$ls", logSha), ("$h", headAfter), ("$d", dirtyAfter is null ? null : dirtyAfter.Value ? 1 : 0));
+        RunsChanged?.Invoke();
+    }
 
     /// <summary>On app start: a run left 'running' means the app died (the job object killed the process).</summary>
-    public int MarkInterrupted() => Count(
-        "UPDATE host_task_runs SET state = 'interrupted', ended_at = $now, killed_by = 'app-exit' WHERE state = 'running';", ("$now", Now()));
+    public int MarkInterrupted()
+    {
+        var marked = Count("UPDATE host_task_runs SET state = 'interrupted', ended_at = $now, killed_by = 'app-exit' WHERE state = 'running';", ("$now", Now()));
+        if (marked > 0) RunsChanged?.Invoke();
+        return marked;
+    }
 
     // ------------------------------------------------------------------ plumbing
     public static string Clip(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
