@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { readOnly, vChange } from '../remoteAccess';
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import type { BacklogAttachment, BacklogItem, BacklogItemDetail as ItemDetail, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -8,6 +8,7 @@ import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import BusyLabel from '../components/BusyLabel.vue';
 import Icon from '../components/Icon.vue';
+import Modal from '../components/Modal.vue';
 import BacklogBulkBar from './BacklogBulkBar.vue';
 import BacklogList from './BacklogList.vue';
 import BacklogItemDetail from './BacklogItemDetail.vue';
@@ -186,14 +187,28 @@ async function move(id: number, target: BacklogItem) {
   if (list) items.value = list;
 }
 
-// ---- add (typed, or from a document: the first # heading is the title, the whole file the spec)
-// Kept in backlogDraft, so leaving the page and coming back finds the form open with what was typed.
+// ---- add (typed, or from a document: the first # heading is the title, the whole file the spec), in the New backlog
+// item dialog. Kept in backlogDraft, so leaving the page and coming back finds the dialog open with what was typed.
 const adding = computed({ get: () => backlogDraft.adding, set: (v: boolean) => { backlogDraft.adding = v; } });
 const draft = computed({ get: () => backlogDraft.draft, set: (v: { title: string; body: string }) => { backlogDraft.draft = v; } });
 const picker = ref<HTMLInputElement | null>(null);
+// The dialog's own error: a failed add keeps the dialog open with it. Each opening starts without one.
+const addError = ref<string | null>(null);
+const newTitle = ref<HTMLInputElement | null>(null);
+watch(adding, (on) => {
+  if (!on) return;
+  addError.value = null;
+  void nextTick(() => newTitle.value?.focus());
+}, { immediate: true });
 async function add() {
-  const item = await act<BacklogItem>('backlog.add', { title: draft.value.title.trim(), body: draft.value.body });
-  if (!item) return;
+  if (busy.value || !draft.value.title.trim()) return;
+  busy.value = true;
+  doing.value = 'backlog.add';
+  addError.value = null;
+  let item: BacklogItem;
+  try { item = await callByName<BacklogItem>(api, 'backlog.add', { title: draft.value.title.trim(), body: draft.value.body }); }
+  catch (e) { addError.value = errorText(e); return; }
+  finally { busy.value = false; doing.value = null; }
   const files = newFiles.value;
   draft.value = { title: '', body: '' };
   newFiles.value = [];
@@ -204,7 +219,9 @@ async function add() {
   // The new item's files go now that it has an id, one by one; one the core refuses is named beside its list.
   if (files.length) await sendFiles(item.id, files);
 }
-function cancelAdd() { adding.value = false; draft.value = { title: '', body: '' }; newFiles.value = []; newProblem.value = null; }
+// While an add is running the dialog stays open (Cancel, Escape, the close button and the backdrop do nothing), so
+// its error shows in it and a late success still sends the attachments typed with it.
+function cancelAdd() { if (doing.value === 'backlog.add') return; adding.value = false; draft.value = { title: '', body: '' }; newFiles.value = []; newProblem.value = null; addError.value = null; }
 async function upload(files: FileList | null) {
   const f = files?.[0];
   if (picker.value) picker.value.value = '';
@@ -381,7 +398,7 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
             <Icon name="search" :size="18" /><span v-if="toolsSet" class="badge" data-test="backlog-tools-count">{{ toolsSet }}</span>
           </button>
           <template v-if="tab === 'live'">
-            <button type="button" class="hbtn primary" v-change title="Add an item" aria-label="Add item" data-test="backlog-add" @click="adding = !adding"><Icon name="plus" :size="18" /></button>
+            <button type="button" class="hbtn primary" v-change title="Add an item" aria-label="Add item" data-test="backlog-add" aria-haspopup="dialog" @click="adding = true"><Icon name="plus" :size="18" /></button>
             <input ref="picker" type="file" accept=".md,.markdown,.txt,text/*" hidden data-test="backlog-upload-input" @change="upload(($event.target as HTMLInputElement).files)" />
           </template>
         </header>
@@ -418,15 +435,17 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
         <template v-if="tab === 'live'">
           <button v-change data-test="backlog-upload" title="A Markdown or text file: its first # heading is the title" @click="picker?.click()">Upload document</button>
           <input ref="picker" type="file" accept=".md,.markdown,.txt,text/*" hidden data-test="backlog-upload-input" @change="upload(($event.target as HTMLInputElement).files)" />
-          <button class="primary" v-change data-test="backlog-add" @click="adding = !adding">+ Add item</button>
+          <button class="primary" v-change data-test="backlog-add" aria-haspopup="dialog" @click="adding = true">+ Add item</button>
         </template>
       </header>
       <p v-if="!phone && tab === 'live'" class="muted intro">Mark an item ready once you have read it, then dispatch it to a team.</p>
       <p v-if="error" class="error" data-test="backlog-error">{{ error }}</p>
 
-      <div v-if="adding" class="itemform" :class="{ dropping: dropTarget === 'new' }" data-test="backlog-new"
+      <!-- New backlog item: a dialog over the page; files dropped or pasted on it are attached to the new item. -->
+      <Modal v-if="adding" title="New backlog item" wide @close="cancelAdd">
+      <div class="itemform" :class="{ dropping: dropTarget === 'new' }" data-test="backlog-new"
         @paste="pasted($event, 'new')" @dragover="dragOver($event, 'new')" @dragleave="dropTarget = null" @drop="dropped($event, 'new')">
-        <input v-model="draft.title" placeholder="Title" :maxlength="TitleMax" data-test="backlog-new-title" />
+        <input ref="newTitle" v-model="draft.title" placeholder="Title" aria-label="Title" :maxlength="TitleMax" data-test="backlog-new-title" @keydown.enter.prevent="add" />
         <textarea v-model="draft.body" rows="8" placeholder="The spec, in Markdown: what, why, and how you will know it is done" data-test="backlog-new-body"></textarea>
         <div class="attach" data-test="backlog-new-attachments">
           <div class="attach-head">
@@ -448,8 +467,13 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
           </ul>
           <p v-if="newProblem" class="error small" data-test="backlog-new-attach-problem">{{ newProblem }}</p>
         </div>
-        <div class="buttons"><button @click="cancelAdd">Cancel</button><button class="primary" :disabled="busy || !draft.title.trim()" v-change data-test="backlog-new-save" :aria-busy="doing === 'backlog.add'" @click="add"><BusyLabel :busy="doing === 'backlog.add'" text="Adding…">Add</BusyLabel></button></div>
+        <p v-if="addError" class="error" data-test="backlog-new-error">{{ addError }}</p>
+        <div class="buttons foot">
+          <button type="button" data-test="backlog-new-cancel" :disabled="doing === 'backlog.add'" @click="cancelAdd">Cancel</button>
+          <button type="button" class="primary" :disabled="busy || !draft.title.trim()" v-change data-test="backlog-new-save" :aria-busy="doing === 'backlog.add'" @click="add"><BusyLabel :busy="doing === 'backlog.add'" text="Adding…">Add</BusyLabel></button>
+        </div>
       </div>
+      </Modal>
 
       <BacklogBulkBar v-if="!readOnly && !(phone && open)" :rows="pickedRows" :archived="tab === 'archived'" :teams="teams" :teams-loading="teamsLoading" :api="api" :held="busy"
         @busy="busy = $event" @done="bulkDone" @clear="clearPicked" />
@@ -520,7 +544,9 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .mini { padding: 0 6px; font-size: 12px; }
-.itemform { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--surface); margin-bottom: 12px; }
+.itemform { display: flex; flex-direction: column; gap: 8px; border-radius: 6px; }
+.itemform .error { margin: 0; }
+.foot { margin-top: 4px; }
 .itemform input, .itemform textarea { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; }
 .itemform textarea { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
 .buttons { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; align-items: center; }

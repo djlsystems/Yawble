@@ -51,10 +51,11 @@ export function useScriptFile(d: ScriptFileDeps) {
 
   /** True, with the reason on screen, while a changed file waits for the person's choice: what is typed is not dropped by going elsewhere. */
   function undecided(): boolean {
-    if (!conflict.value) return false;
-    error.value = `${conflict.value.path} changed under what you typed: choose Reload the file or Overwrite it first.`;
-    return true;
+    const why = conflictText();
+    if (why) error.value = why;
+    return !!why;
   }
+  const conflictText = () => conflict.value ? `${conflict.value.path} changed under what you typed: choose Reload the file or Overwrite it first.` : null;
 
   function clearFile() {
     if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
@@ -205,26 +206,37 @@ export function useScriptFile(d: ScriptFileDeps) {
 
   // ---------------------------------------------------------------- the files
 
-  /** A change to the files: what is typed is written first, and the list is read again after. */
-  const changeFiles = (change: (id: number) => Promise<void>) => busy.run('file', async () => {
-    if (!open.value || undecided()) return;
+  /**
+   * A change to the files: what is typed is written first, and the list is read again after. Why it failed is shown
+   * on the page; with `asked` (the files tree's New file / New folder dialog) it is answered instead, for the dialog to
+   * show, and null when the change is done.
+   */
+  const changeFiles = (change: (id: number) => Promise<void>, asked = false) => busy.run('file', async (): Promise<string | null> => {
+    if (!open.value) return null;
+    const blocked = conflictText();
+    if (blocked) { if (asked) return blocked; error.value = blocked; return null; }
     error.value = null;
+    let failed: string | null = null;
     try {
       await flushWrite();
       await change(open.value.id);
       open.value.unsaved = true;
-    } catch (e) { error.value = errorText(e); }
+    } catch (e) {
+      failed = errorText(e);
+      if (!asked) error.value = failed;
+    }
     await d.refreshOpen();
+    return asked ? failed : null;
   });
 
   const addFile = (path: string) => changeFiles(async (id) => {
-    if (exists(path)) { error.value = `There is already a ${path}.`; return; }
+    if (exists(path)) throw new Error(`There is already a ${path}.`);
     await api.call('scripts.write', { id, path, text: '' });
     await d.refreshOpen();
     await pick(path);
-  });
+  }, true);
 
-  const addFolder = (path: string) => changeFiles(async (id) => { await api.call('scripts.newFolder', { id, path }); });
+  const addFolder = (path: string) => changeFiles(async (id) => { await api.call('scripts.newFolder', { id, path }); }, true);
 
   const renameFile = (path: string, to: string) => changeFiles(async (id) => {
     await api.call('scripts.renameFile', { id, path, to });

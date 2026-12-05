@@ -171,10 +171,21 @@ internal sealed class FakeUpstream : IAsyncDisposable
         http.Response.ContentType = "application/json";
         if (req.Method == "GET" && path == "/v1/models")
         {
+            if (V1ModelsAbort)
+            {
+                http.Abort(); // the upstream drops the connection: the gateway cannot reach the list
+                return;
+            }
             // The model list (xAI's shape) with the fields every other answer carries; grok.yawble.internal filters it.
             var list = V1ModelsJson ?? $$"""{"ok":true,"path":"{{path}}","accepted":"{{accepted}}","object":"list","data":{{MixedModels}}}""";
             var bytes = Encoding.UTF8.GetBytes(list);
-            if (V1ModelsGzip)
+            if (V1ModelsZstdWhenAccepted && headers.GetValueOrDefault("Accept-Encoding") is { } ae && ae.Contains("zstd", StringComparison.OrdinalIgnoreCase))
+            {
+                // A zstd body (only its frame magic and the bytes after it matter here: nothing in the gateway reads zstd).
+                bytes = [0x28, 0xB5, 0x2F, 0xFD, .. bytes];
+                http.Response.Headers.ContentEncoding = "zstd";
+            }
+            else if (V1ModelsGzip)
             {
                 var gz = new MemoryStream();
                 using (var z = new System.IO.Compression.GZipStream(gz, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true)) z.Write(bytes);
@@ -193,6 +204,12 @@ internal sealed class FakeUpstream : IAsyncDisposable
 
     /// <summary>When set, GET /v1/models is sent gzip-compressed (Content-Encoding: gzip).</summary>
     public volatile bool V1ModelsGzip;
+
+    /// <summary>When set, GET /v1/models is sent zstd-encoded whenever the request's Accept-Encoding offers zstd.</summary>
+    public volatile bool V1ModelsZstdWhenAccepted;
+
+    /// <summary>When set, GET /v1/models drops the connection without an answer.</summary>
+    public volatile bool V1ModelsAbort;
 
     /// <summary>A Grok 2.x account's mix: Grok models among other vendors' (ids only matter).</summary>
     public const string MixedModels =

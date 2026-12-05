@@ -181,6 +181,23 @@ describe('LogsDialog', () => {
     w.unmount();
   });
 
+  it('ALinkToRetention_OpensThePageWithRetentionOpen_AndEachNewLinkOpensItAgain', async () => {
+    const { api } = fakeApi();
+    const w = mount(LogsDialog, { props: { api, page: true, retention: 1 }, attachTo: document.body });
+    await flushPromises();
+    expect(w.find('[data-test=logs-retention]').exists()).toBe(true);
+    await w.get('[data-test=logs-retention-open]').trigger('click');
+    expect(w.find('[data-test=logs-retention]').exists()).toBe(false);
+    await w.setProps({ retention: 2 });
+    expect(w.find('[data-test=logs-retention]').exists()).toBe(true);
+    w.unmount();
+    // Without a link the page opens with no panel.
+    const plain = mount(LogsDialog, { props: { api, page: true, retention: null }, attachTo: document.body });
+    await flushPromises();
+    expect(plain.find('[data-test=logs-retention]').exists()).toBe(false);
+    plain.unmount();
+  });
+
   it('ACloudViewerReads_AndPrunesOrSetsRetentionOnlyUnderLogsCleanUp', async () => {
     const { api } = fakeApi(true);
     const w = mount(LogsDialog, { props: { api, source: 'audit' }, attachTo: document.body });
