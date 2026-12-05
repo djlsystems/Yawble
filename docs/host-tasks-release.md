@@ -289,6 +289,7 @@ enable it on the team) starts it: an **Every**
 trigger of 5 minutes asks GitHub's API for the releases (allow `api.github.com` for the team), and when the newest one
 has none of the platform's files it runs the host task named in its `task` setting, with `platform` set to `mac` or
 `linux`. It tries a release at most `maxAttempts` times (3); three failed runs in a row put a question in Needs you.
+A try the app's restart cut short does not count, up to 2 in a row (a third in a row counts, so a restart loop still stops).
 The watcher itself is a script, so it runs on Node.js 22 or later inside the team's sandbox (see
 [Scripts](features.md#scripts) for where the app looks for it):
 - Linux: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` is used first and needs no grant

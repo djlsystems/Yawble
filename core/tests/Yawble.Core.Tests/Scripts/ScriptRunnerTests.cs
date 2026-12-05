@@ -59,6 +59,152 @@ public sealed class ScriptRunnerTests : IDisposable
 
     private static void Print(LaunchRequest request, string text) => request.Probe!.Output!(Encoding.UTF8.GetBytes(text));
 
+    private static void PrintError(LaunchRequest request, string text) => request.Probe!.ErrorOutput!(Encoding.UTF8.GetBytes(text));
+
+    private const string ProxyWarning =
+        "(node:4242) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)\n";
+
+    /// <summary>One scheduled run of the script with the launch the fake does; the run as stored when it ended.</summary>
+    private async Task<ScriptRunRow> RunOnceAsync(ScriptRunner runner, ScriptUse script, Func<LaunchRequest, Task<LaunchOutcome>> run)
+    {
+        _launcher.Run = (request, _) => run(request);
+        var start = runner.Start(script.Id, "trigger:7", new JsonObject { ["kind"] = "every" });
+        await runner.WhenIdleAsync();
+        return _store.Run(start.RunId!.Value)!;
+    }
+
+    [Fact]
+    public async Task AScheduledRunThatLogsAndReturns_WhoseProcessThenEndsWithExitCode1AndNoMessage_Succeeds()
+    {
+        // As seen on Linux: saved.set, log(), output(), the script returns, and the sandbox reports exit code 1 with
+        // nothing more on either stream.
+        var script = await Script("watcher");
+        var runner = Runner();
+        _launcher.Run = async (request, _) =>
+        {
+            await Ask(request, "run.start");
+            await Ask(request, "saved.set", new JsonObject { ["name"] = "done:v1", ["value"] = true });
+            Print(request, "v2026.12.04.4 has its linux files\n");
+            await Ask(request, "output", new JsonObject { ["value"] = new JsonObject { ["state"] = "done" } });
+            await Ask(request, "run.end", new JsonObject { ["exitCode"] = 0 });
+            return FakeLauncher.Done(RunEnd.Failed, exit: 1);
+        };
+        var start = runner.Start(script.Id, "trigger:7", new JsonObject { ["kind"] = "every" });
+        await runner.WhenIdleAsync();
+
+        var run = _store.Run(start.RunId!.Value)!;
+        Assert.Equal((ScriptRunStatus.Succeeded, 0, null), (run.Status, run.ExitCode, run.Reason));
+        Assert.Contains("[yawble] the script returned normally; the sandbox then reported exit code 1 with no message, so the run counts as succeeded", run.Log);
+        Assert.Equal("done", run.Result!["state"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AReturnedScriptWithNodesProxyWarningOnStandardError_Succeeds_AndTheWarningIsNeverAReason()
+    {
+        var script = await Script("watcher");
+        var runner = Runner();
+        var ok = await RunOnceAsync(runner, script, async request =>
+        {
+            await Ask(request, "run.start");
+            PrintError(request, ProxyWarning);
+            Print(request, "RESULT: uploaded 3 files\n");
+            await Ask(request, "run.end", new JsonObject { ["exitCode"] = 0 });
+            return FakeLauncher.Done(RunEnd.Failed, exit: 1);
+        });
+        Assert.Equal((ScriptRunStatus.Succeeded, 0), (ok.Status, ok.ExitCode));
+
+        // The same output without the script having returned: failed, and neither the warning nor the log() line is the reason.
+        var failed = await RunOnceAsync(runner, script, async request =>
+        {
+            await Ask(request, "run.start");
+            PrintError(request, ProxyWarning);
+            Print(request, "RESULT: uploaded 3 files\n");
+            return FakeLauncher.Done(RunEnd.Failed, exit: 1);
+        });
+        Assert.Equal((ScriptRunStatus.Failed, 1, "it ended with exit code 1"), (failed.Status, failed.ExitCode, failed.Reason));
+    }
+
+    [Fact]
+    public async Task RealFailuresStillFail_WithTheirOwnErrorLine_NeverALogLine()
+    {
+        var script = await Script("watcher");
+        var runner = Runner();
+
+        // A throw: Node.js prints the error on standard error and never says the script returned.
+        var thrown = await RunOnceAsync(runner, script, async request =>
+        {
+            await Ask(request, "run.start");
+            Print(request, "checking releases\n");
+            PrintError(request, "file:///x/main.js:31\n  if (!res.ok) throw new Error(`GitHub answered 503`);\n                     ^\n\nError: GitHub answered 503\n    at main (file:///x/main.js:31:22)\n\nNode.js v24.11.1\n");
+            return FakeLauncher.Done(RunEnd.Failed, exit: 1);
+        });
+        Assert.Equal((ScriptRunStatus.Failed, 1, "Error: GitHub answered 503"), (thrown.Status, thrown.ExitCode, thrown.Reason));
+
+        // process.exit(1) after console.error: its own line is the reason.
+        var exited = await RunOnceAsync(runner, script, async request =>
+        {
+            await Ask(request, "run.start");
+            Print(request, "reading settings\n");
+            PrintError(request, "the platform setting is empty\n");
+            return FakeLauncher.Done(RunEnd.Failed, exit: 1);
+        });
+        Assert.Equal((ScriptRunStatus.Failed, 1, "the platform setting is empty"), (exited.Status, exited.ExitCode, exited.Reason));
+
+        // process.exit(1) with nothing on standard error: the exit code, not the last log() line.
+        var silent = await RunOnceAsync(runner, script, async request =>
+        {
+            await Ask(request, "run.start");
+            Print(request, "v1 has its linux files\n");
+            return FakeLauncher.Done(RunEnd.Failed, exit: 1);
+        });
+        Assert.Equal((ScriptRunStatus.Failed, 1, "it ended with exit code 1"), (silent.Status, silent.ExitCode, silent.Reason));
+
+        // The script set process.exitCode and returned: the module passes the code on, and the run fails with it.
+        var exitCode = await RunOnceAsync(runner, script, async request =>
+        {
+            await Ask(request, "run.start");
+            Print(request, "2 of 3 uploads failed\n");
+            await Ask(request, "run.end", new JsonObject { ["exitCode"] = 3 });
+            return FakeLauncher.Done(RunEnd.Failed, exit: 3);
+        });
+        Assert.Equal((ScriptRunStatus.Failed, 3, "it ended with exit code 3"), (exitCode.Status, exitCode.ExitCode, exitCode.Reason));
+
+        // Node.js wrote to standard error after the script returned (a top-level await that never settled): failed, with that line.
+        var unsettled = await RunOnceAsync(runner, script, async request =>
+        {
+            await Ask(request, "run.start");
+            await Ask(request, "run.end", new JsonObject { ["exitCode"] = 0 });
+            PrintError(request, "Warning: Detected unsettled top-level await at file:///x/main.js:9\nawait new Promise(() => {});\n^\n\n");
+            return FakeLauncher.Done(RunEnd.Failed, exit: 13);
+        });
+        Assert.Equal((ScriptRunStatus.Failed, 13), (unsettled.Status, unsettled.ExitCode));
+        Assert.StartsWith("Warning: Detected unsettled top-level await", unsettled.Reason);
+        Assert.DoesNotContain("[yawble] the script returned normally", unsettled.Log);
+
+        // A run stopped on a hard limit fails with the limit, even after the script returned.
+        var limited = await RunOnceAsync(runner, script, async request =>
+        {
+            await Ask(request, "run.start");
+            Print(request, "building\n");
+            await Ask(request, "run.end", new JsonObject { ["exitCode"] = 0 });
+            var hit = new SandboxLimitHit(SandboxLimitKind.Memory, 512);
+            return new LaunchOutcome("r-test", RunEnd.Failed, hit.Reason, new SupervisedExit(RunEnd.Failed, 137, false, TimeSpan.Zero, null, false, Limit: hit), []);
+        });
+        Assert.Equal(ScriptRunStatus.Failed, limited.Status);
+        Assert.Equal(new SandboxLimitHit(SandboxLimitKind.Memory, 512).Reason, limited.Reason);
+    }
+
+    [Fact]
+    public void TheReasonLine_IsFromStandardError_SkippingNodesWarningsStackFramesAndVersionLine()
+    {
+        Assert.Null(ScriptRunner.LastErrorLine(""));
+        Assert.Null(ScriptRunner.LastErrorLine(ProxyWarning));
+        Assert.Equal("TypeError: x is not a function", ScriptRunner.LastErrorLine(ProxyWarning + "TypeError: x is not a function\n    at main (file:///x/main.js:3:1)\n\nNode.js v24.11.1\n"));
+        Assert.Equal("disk full", ScriptRunner.LastErrorLine("disk full\n\nNode.js v24.11.1\n"));
+        Assert.Equal("boom", ScriptRunner.LastErrorLine("node:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\nboom\n    ^\n"));
+        Assert.Equal(300, ScriptRunner.LastErrorLine(new string('e', 400) + "\n")!.Length);
+    }
+
     [Fact]
     public async Task ATrigger_StartsARunOfTheSavedVersion_AsTheScriptsMember_WithItsTriggerAndSettings()
     {
@@ -170,7 +316,7 @@ public sealed class ScriptRunnerTests : IDisposable
 
         _launcher.Run = (request, _) =>
         {
-            Print(request, "file:///x/main.js:14\n    pipes.forEach(p => p.name.trim());\nTypeError: Cannot read properties of undefined (reading 'trim')\n    at main.js:14:30\n\nNode.js v22.11.0\n");
+            PrintError(request, "file:///x/main.js:14\n    pipes.forEach(p => p.name.trim());\nTypeError: Cannot read properties of undefined (reading 'trim')\n    at main.js:14:30\n\nNode.js v22.11.0\n");
             return Task.FromResult(FakeLauncher.Done(RunEnd.Failed, exit: 1));
         };
         var failed = runner.Start(script.Id, "person", null);
