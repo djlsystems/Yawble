@@ -721,12 +721,17 @@ export interface HostTaskDef {
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
 export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
-/** The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). */
+/**
+ * The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). queued: allowed, and waits for
+ * another run to finish (waitsForRunId / waitsForTaskName name it); not-run: it never started (notRunReason says why).
+ * An older core omits the three wait fields.
+ */
 export interface TaskRun {
-  id: number; task: string; teamId: number; state: 'running' | 'done' | 'interrupted' | 'refused'; startedAt: string; endedAt: string | null; commit: string | null;
+  id: number; task: string; teamId: number; state: 'running' | 'done' | 'interrupted' | 'refused' | 'queued' | 'not-run'; startedAt: string; endedAt: string | null; commit: string | null;
   headAfter: string | null; definitionHash: string | null; filesHash: string | null; program: string | null; exitCode: number | null; timedOut: boolean;
   killedBy: 'timeout' | 'app-exit' | 'person' | null; outputBytes: number | null; truncated: boolean; logPath: string | null; dirtyAfter: boolean | null;
   askId: number | null; requestedBy: string | null; missingEnv: string | null;
+  waitsForRunId?: number | null; waitsForTaskName?: string | null; notRunReason?: string | null;
 }
 export interface HostTaskInfo {
   id: number; def: HostTaskDef; commandLine: string; approval: 'asks' | 'always' | 'always-but-changed'; approvedAt: string | null; approvedCommit: string | null;
@@ -740,6 +745,8 @@ export interface HostTaskInfo {
   confirmed?: boolean;
   /** Each Connection binding in words: "NAME ← Connection 'X' (field)"; absent from an older core. */
   envFromConnectionsShown?: string[];
+  /** Its allowed runs that wait for another run to finish, first to start first; absent from an older core. */
+  queuedRunIds?: number[];
 }
 /**
  * tasks.alwaysAllow's answer: what an entry's Always allow covers (lines: in the person's words), whether it is on now,
@@ -1637,9 +1644,12 @@ export interface DiscoverOutcomeData {
 export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
 /** integrations.decline params: remember 'never' saves the row off at the scope. */
 export type AskDeclineParams = { id: number; note?: string; remember?: 'never'; scope?: 'team' | 'all' };
-/** A host task request's result: refused (nothing ran, text says why), asked (a fresh request waits), alreadywaiting, or started. */
+/**
+ * A host task request's result: refused (nothing ran, text says why), asked (a fresh request waits), alreadywaiting, started,
+ * or queued (allowed: run runId waits for another run to finish; text says which).
+ */
 export interface HostTaskRequestResult {
-  kind: 'refused' | 'asked' | 'alreadywaiting' | 'started'; text: string; askId: number | null; runId: number | null; precondition: number | null;
+  kind: 'refused' | 'asked' | 'alreadywaiting' | 'started' | 'queued'; text: string; askId: number | null; runId: number | null; precondition: number | null;
 }
 /** integrations.approve: a host task's request result, or ok (started: the call runs in the background; remembered: the row saved, or null). */
 export type AskApproveResult = { ok: true; started?: true; remembered: string | null; kind?: undefined } | HostTaskRequestResult;
@@ -1871,13 +1881,13 @@ export interface TaskAsk {
 }
 
 /** How a request to run a program came out (lower-cased: AlreadyWaiting is 'alreadywaiting'). */
-export type TaskRequestKind = 'refused' | 'asked' | 'alreadywaiting' | 'started';
+export type TaskRequestKind = 'refused' | 'asked' | 'alreadywaiting' | 'started' | 'queued';
 
 /** The answer to a request to run a program: the core's line, and the ask or run it made; precondition: which check refused it. */
 export interface TaskRequestAnswer { kind: TaskRequestKind; text: string; askId: number | null; runId: number | null; precondition: number | null }
 
-/** tasks.runNow: it starts (runId) or is refused (text says why); it never asks. */
-export type TaskRunNowAnswer = TaskRequestAnswer & { kind: 'refused' | 'started' };
+/** tasks.runNow: it starts (runId), waits for another run to finish (queued: runId, text says which) or is refused (text says why); it never asks. */
+export type TaskRunNowAnswer = TaskRequestAnswer & { kind: 'refused' | 'started' | 'queued' };
 
 // ---- triggers ----
 
