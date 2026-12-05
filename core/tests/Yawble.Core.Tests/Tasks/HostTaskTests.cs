@@ -681,13 +681,16 @@ public class HostTaskTests
 
         var run = await f.Svc.RunNowAsync(f.TeamId, "long", Ct);
         Assert.Equal(RequestKind.Started, run.Kind);
+        // A busy task or checkout queues the run (HostTaskQueueTests); these leave the queue at once.
         var sameTask = await f.Svc.RunNowAsync(f.TeamId, "long", Ct);
-        Assert.Equal(8, sameTask.Precondition);
+        Assert.Equal(RequestKind.Queued, sameTask.Kind);
+        Assert.Null(sameTask.Precondition);
         var sameRepo = await f.Svc.RunNowAsync(f.TeamId, "second", Ct);
-        Assert.Equal(8, sameRepo.Precondition);
-        Assert.Contains("same checkout", sameRepo.Text);
-        var agent = await f.Request("second");
-        Assert.Equal(8, agent.Precondition);
+        Assert.Equal(RequestKind.Queued, sameRepo.Kind);
+        Assert.True(f.Svc.Cancel(sameTask.RunId!.Value));
+        Assert.True(f.Svc.Cancel(sameRepo.RunId!.Value));
+        var agent = await f.Request("second"); // an agent's request while busy is asked as usual
+        Assert.Equal(RequestKind.Asked, agent.Kind);
 
         Assert.True(f.Svc.Cancel(run.RunId!.Value));
         await f.Svc.WaitForRunAsync(run.RunId.Value);
@@ -700,9 +703,10 @@ public class HostTaskTests
         Assert.False(done.DirtyAfter);
 
         // free again
-        Assert.Equal(RequestKind.Started, (await f.Svc.RunNowAsync(f.TeamId, "second", Ct)).Kind);
+        var free = await f.Svc.RunNowAsync(f.TeamId, "second", Ct);
+        Assert.Equal(RequestKind.Started, free.Kind);
         File.WriteAllText(flag, "x");
-        await f.Svc.WaitForRunAsync(run.RunId.Value + 1);
+        await f.Svc.WaitForRunAsync(free.RunId!.Value);
 
         // a run left 'running' when the app died
         var task = f.Svc.Store.Task(f.TeamId, "long")!;

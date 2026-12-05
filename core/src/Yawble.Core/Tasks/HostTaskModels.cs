@@ -93,7 +93,21 @@ public sealed record ApprovalRow(long TaskId, string DefinitionHash, string File
 
 public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskName, string State, string StartedAt, string? EndedAt, string? CommitSha,
     string? HeadAfter, string? DefinitionHash, string? FilesHash, string? ProgramResolved, int? ExitCode, bool TimedOut, string? KilledBy, long? OutputBytes,
-    bool Truncated, string? LogPath, string? LogSha256, bool? DirtyAfter, long? AskId, string? RequestedBy, string? MissingEnv);
+    bool Truncated, string? LogPath, string? LogSha256, bool? DirtyAfter, long? AskId, string? RequestedBy, string? MissingEnv)
+{
+    /// <summary>For a 'queued' run: the run it waits for (the one ahead of it). Null otherwise.</summary>
+    public long? WaitsForRunId { get; init; }
+
+    /// <summary>The task name of <see cref="WaitsForRunId"/>.</summary>
+    public string? WaitsForTaskName { get; init; }
+
+    /// <summary>Why a run never ran: a 'not-run' run's reason, or a queued run's refusal when its turn came. Null otherwise.</summary>
+    public string? NotRunReason { get; init; }
+
+    /// <summary>Where the asker is woken (its deliverable and causation), kept so a queued run's asker is told after a restart too.</summary>
+    public long? Deliverable { get; init; }
+    public long? CausationSeq { get; init; }
+}
 
 /// <summary>A host task run running now (app.overview's hostTasks).</summary>
 /// <param name="Team">The team's name; null when the team is gone.</param>
@@ -103,9 +117,17 @@ public sealed record RunningTaskRun(long RunId, string Task, long TeamId, string
 /// <summary>A refusal before any ask: which precondition and what the person must fix.</summary>
 public sealed record TaskRefusal(int Precondition, string Message);
 
-public enum RequestKind { Refused, Asked, AlreadyWaiting, Started }
+/// <summary>
+/// What a request, an approval or a Run now came to. <see cref="Queued"/>: allowed, and waiting for the run ahead of it
+/// on the same task or checkout to end; it starts by itself (<see cref="TaskRequestResult.RunId"/> is the queued run).
+/// </summary>
+public enum RequestKind { Refused, Asked, AlreadyWaiting, Started, Queued }
 
-public sealed record TaskRequestResult(RequestKind Kind, string Text, long? AskId = null, long? RunId = null, int? Precondition = null);
+public sealed record TaskRequestResult(RequestKind Kind, string Text, long? AskId = null, long? RunId = null, int? Precondition = null)
+{
+    /// <summary>For <see cref="RequestKind.Queued"/>: "Allowed: waits for run N (task) to finish" (<see cref="HostTaskService.WaitsText"/>). Null otherwise.</summary>
+    public string? Message { get; init; }
+}
 
 /// <summary>The message that wakes the requesting agent once a task run, or an ask about it, is over.</summary>
 public sealed record TaskWake(long TeamId, string Member, long Deliverable, long CausationSeq, string Text)
@@ -115,6 +137,12 @@ public sealed record TaskWake(long TeamId, string Member, long Deliverable, long
 
     /// <summary>True when this says the person answered "Don't allow".</summary>
     public bool Declined { get; init; }
+
+    /// <summary>
+    /// True for a notice on the way, not an outcome: an allowed run was queued behind another, or a queued run started.
+    /// The outcome follows in a later wake.
+    /// </summary>
+    public bool Progress { get; init; }
 
     /// <summary>The last lines of its output (already masked), when it ran.</summary>
     public string? Tail { get; init; }

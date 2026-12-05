@@ -236,6 +236,7 @@ public sealed class ReleaseSetupChecklist(IReleaseCheckHost host, TimeProvider? 
     public bool OnWake(TaskWake wake)
     {
         if (!IsRequester(wake.Member)) return false;
+        if (wake.Progress) return true; // queued, or a queued run started: its result comes later
         var team = host.TeamName(wake.TeamId) ?? wake.Member[..wake.Member.LastIndexOf('/')];
         // A run names its task; an ask that ended with nothing run (declined, gone stale) is the team's entry that waits.
         var p = wake.Run is { } run
@@ -398,6 +399,7 @@ public sealed class HostTaskReleaseCheckHost(HostTaskService tasks, HostGit git,
         switch (asked.Kind)
         {
             case RequestKind.Started:
+            case RequestKind.Queued: // waits for the run ahead, then runs
             {
                 var runId = asked.RunId!.Value;
                 await tasks.WaitForRunAsync(runId).WaitAsync(ct);

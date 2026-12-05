@@ -188,11 +188,15 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     // ------------------------------------------------------------------ runs
 
     private const string RunColumns = "id, task_id, team_id, task_name, state, started_at, ended_at, commit_sha, head_after, definition_hash, files_hash, program_resolved, exit_code, " +
-        "timed_out, killed_by, output_bytes, truncated, log_path, log_sha256, dirty_after, ask_id, requested_by, missing_env";
+        "timed_out, killed_by, output_bytes, truncated, log_path, log_sha256, dirty_after, ask_id, requested_by, missing_env, " +
+        "waits_for_run_id, (SELECT w.task_name FROM host_task_runs w WHERE w.id = host_task_runs.waits_for_run_id), not_run_reason, deliverable, causation_seq";
 
     private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8), r.StringOrNull(9), r.StringOrNull(10), r.StringOrNull(11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, r.StringOrNull(14), r.LongOrNull(15),
-        r.GetInt64(16) == 1, r.StringOrNull(17), r.StringOrNull(18), r.IsDBNull(19) ? null : r.GetInt64(19) == 1, r.LongOrNull(20), r.StringOrNull(21), r.StringOrNull(22));
+        r.GetInt64(16) == 1, r.StringOrNull(17), r.StringOrNull(18), r.IsDBNull(19) ? null : r.GetInt64(19) == 1, r.LongOrNull(20), r.StringOrNull(21), r.StringOrNull(22))
+    {
+        WaitsForRunId = r.LongOrNull(23), WaitsForTaskName = r.StringOrNull(24), NotRunReason = r.StringOrNull(25), Deliverable = r.LongOrNull(26), CausationSeq = r.LongOrNull(27),
+    };
 
     public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).FirstOrDefault();
 
@@ -238,25 +242,81 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     public Action? RunsChanged { get; set; }
 
     public long InsertRun(HostTask task, string repoPath, long? askId, string? requestedBy, string commit, string defHash, string filesHash, string program, string? missingEnv,
-        Provenance.Actor? who)
+        Provenance.Actor? who, long? deliverable = null, long? causation = null) =>
+        Insert("running", task, repoPath, askId, requestedBy, commit, defHash, filesHash, program, missingEnv, who, null, deliverable, causation);
+
+    /// <summary>
+    /// An allowed run that waits for <paramref name="waitsFor"/> (the run ahead of it on its task or checkout): state 'queued',
+    /// started_at the time it was queued until it starts.
+    /// </summary>
+    public long InsertQueued(HostTask task, string repoPath, long? askId, string? requestedBy, string commit, string defHash, string filesHash, string program,
+        Provenance.Actor? who, long waitsFor, long? deliverable, long? causation) =>
+        Insert("queued", task, repoPath, askId, requestedBy, commit, defHash, filesHash, program, null, who, waitsFor, deliverable, causation);
+
+    private long Insert(string state, HostTask task, string repoPath, long? askId, string? requestedBy, string commit, string defHash, string filesHash, string program,
+        string? missingEnv, Provenance.Actor? who, long? waitsFor, long? deliverable, long? causation)
     {
         var id = Scalar("""
-            INSERT INTO host_task_runs (task_id, team_id, task_name, repo_path, ask_id, requested_by, started_at, commit_sha, definition_hash, files_hash, program_resolved, missing_env, state, via, user_name)
-            VALUES ($t, $team, $n, $p, $a, $rb, $now, $c, $dh, $fh, $prog, $me, 'running', $via, $u) RETURNING id;
+            INSERT INTO host_task_runs (task_id, team_id, task_name, repo_path, ask_id, requested_by, started_at, commit_sha, definition_hash, files_hash, program_resolved, missing_env,
+                state, via, user_name, waits_for_run_id, deliverable, causation_seq)
+            VALUES ($t, $team, $n, $p, $a, $rb, $now, $c, $dh, $fh, $prog, $me, $state, $via, $u, $wf, $dv, $cs) RETURNING id;
             """, ("$t", task.Id), ("$team", task.TeamId), ("$n", task.Def.Name), ("$p", repoPath), ("$a", askId), ("$rb", requestedBy), ("$now", Now()), ("$c", commit),
-            ("$dh", defHash), ("$fh", filesHash), ("$prog", program), ("$me", missingEnv), ("$via", who?.Via), ("$u", who?.User));
+            ("$dh", defHash), ("$fh", filesHash), ("$prog", program), ("$me", missingEnv), ("$state", state), ("$via", who?.Via), ("$u", who?.User),
+            ("$wf", waitsFor), ("$dv", deliverable), ("$cs", causation));
         RunsChanged?.Invoke();
         return id;
     }
 
+    /// <summary>A queued run's turn came: it is 'running' from now, at what is checked now. False when it no longer waited.</summary>
+    public bool StartQueued(long id, string commit, string defHash, string filesHash, string program, string? missingEnv)
+    {
+        var started = Count("""
+            UPDATE host_task_runs SET state = 'running', started_at = $now, waits_for_run_id = NULL, commit_sha = $c, definition_hash = $dh, files_hash = $fh,
+                program_resolved = $prog, missing_env = $me WHERE id = $id AND state = 'queued';
+            """, ("$id", id), ("$now", Now()), ("$c", commit), ("$dh", defHash), ("$fh", filesHash), ("$prog", program), ("$me", missingEnv)) == 1;
+        if (started) RunsChanged?.Invoke();
+        return started;
+    }
+
+    /// <summary>
+    /// A queued run leaves the queue without running: 'not-run' (cancelled, the app restarted) or 'refused' (its turn came and a
+    /// check refused it), with the reason. False when it no longer waited.
+    /// </summary>
+    public bool EndQueued(long id, string state, string reason, string? headAfter = null, bool? dirtyAfter = null)
+    {
+        var ended = Count("""
+            UPDATE host_task_runs SET state = $s, ended_at = $now, not_run_reason = $r, waits_for_run_id = NULL, head_after = $h, dirty_after = $d
+            WHERE id = $id AND state = 'queued';
+            """, ("$id", id), ("$s", state), ("$now", Now()), ("$r", reason), ("$h", headAfter), ("$d", dirtyAfter is null ? null : dirtyAfter.Value ? 1 : 0)) == 1;
+        if (ended) RunsChanged?.Invoke();
+        return ended;
+    }
+
+    /// <summary>Who a queued run waits for now (the queue moved on: the run ahead of it ended or left).</summary>
+    public void SetWaitsFor(long id, long waitsFor)
+    {
+        if (Count("UPDATE host_task_runs SET waits_for_run_id = $w WHERE id = $id AND state = 'queued' AND waits_for_run_id IS NOT $w;", ("$id", id), ("$w", waitsFor)) == 1)
+            RunsChanged?.Invoke();
+    }
+
+    /// <summary>The variables a run could not be given (names, or a Connection's binding; never a value).</summary>
+    public void SetMissingEnv(long id, string missing) => Exec("UPDATE host_task_runs SET missing_env = $m WHERE id = $id;", ("$id", id), ("$m", missing));
+
+    /// <summary>Every queued run, in request order.</summary>
+    public IReadOnlyList<TaskRunRow> QueuedRuns() => Query($"SELECT {RunColumns} FROM host_task_runs WHERE state = 'queued' ORDER BY id;", ReadRun);
+
+    /// <summary>A task's queued runs, in queue order.</summary>
+    public IReadOnlyList<long> QueuedRunIds(long taskId) =>
+        Query("SELECT id FROM host_task_runs WHERE task_id = $i AND state = 'queued' ORDER BY id;", r => r.GetInt64(0), ("$i", taskId));
+
     public void FinishRun(long id, string state, int? exitCode, bool timedOut, string? killedBy, long? bytes, bool truncated, string? logPath, string? logSha,
-        string? headAfter, bool? dirtyAfter)
+        string? headAfter, bool? dirtyAfter, string? notRunReason = null)
     {
         Exec("""
             UPDATE host_task_runs SET state = $s, ended_at = $now, exit_code = $x, timed_out = $to, killed_by = $kb, output_bytes = $b, truncated = $tr, log_path = $lp,
-                log_sha256 = $ls, head_after = $h, dirty_after = $d WHERE id = $id;
+                log_sha256 = $ls, head_after = $h, dirty_after = $d, waits_for_run_id = NULL, not_run_reason = coalesce($nr, not_run_reason) WHERE id = $id;
             """, ("$id", id), ("$s", state), ("$now", Now()), ("$x", exitCode), ("$to", timedOut ? 1 : 0), ("$kb", killedBy), ("$b", bytes), ("$tr", truncated ? 1 : 0),
-            ("$lp", logPath), ("$ls", logSha), ("$h", headAfter), ("$d", dirtyAfter is null ? null : dirtyAfter.Value ? 1 : 0));
+            ("$lp", logPath), ("$ls", logSha), ("$h", headAfter), ("$d", dirtyAfter is null ? null : dirtyAfter.Value ? 1 : 0), ("$nr", notRunReason));
         RunsChanged?.Invoke();
     }
 

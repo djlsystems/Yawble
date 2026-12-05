@@ -159,8 +159,9 @@ public static class CompanionTools
         yield return Tool("backups_list", "The app's backups on this computer: name, reason, time and size.");
         yield return Tool("request_status", "Where an approval request stands, with its result once it ran. It is pending until the person approves or denies it in the Yawble window; then running, done, failed, denied, or changed (the plan changed before approval, or a newer request of the same tool and target replaced it: the new request is named). It is also denied when you cancel it, and ends by itself only after 7 days undecided (expired) or when the app restarts.",
             ("id", "string", "The request id a destructive call returned.", true));
-        yield return Tool("request_cancel", "Withdraw one of your own approval requests that is still pending: nothing runs, and the person is no longer asked. A request already decided or running is left as it is.",
-            ("id", "string", "The request id a destructive call returned.", true));
+        yield return Tool("request_cancel", "Withdraw one of your own approval requests that is still pending: nothing runs, and the person is no longer asked. A request already decided or running is left as it is. " +
+                                            "Also takes the number of a program run you asked for that is queued (allowed, waiting for the run ahead to finish): it is taken out of the queue and never runs.",
+            ("id", "string", "The request id a destructive call returned, or a queued program run's number (\"run 42\").", true));
         yield return Tool("git_merge_team", "Merge a team's branch into its repository's base branch (a fast-forward or a merge commit, never a rebase; a conflict changes nothing), and push it to origin when there is one.",
             ("team", "string", "The team.", true), ("repo", "string", "Repository name (default main).", false));
         yield return Tool("backup_restore", "Restore one of the app's backups (backups_list): it is staged and replaces the app's data when the app restarts.",

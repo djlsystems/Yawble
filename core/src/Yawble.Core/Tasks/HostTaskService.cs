@@ -135,11 +135,24 @@ public sealed class HostTaskService
     /// <summary>Overridable for tests: the log cap and the grace after a kill.</summary>
     public long LogCapBytes { get; set; } = 50L * 1024 * 1024;
 
-    /// <summary>On app start: a run left 'running' means the app died; the job object killed its process.</summary>
+    /// <summary>
+    /// On app start: a run left 'running' means the app died; the job object killed its process (returns how many). A run
+    /// left 'queued' never started: it ends 'not-run' ("the app restarted before it could start"), and
+    /// <see cref="WakeLeftQueuedAsync"/> tells each asker. The queue is not resumed: nothing starts on its own at start-up.
+    /// </summary>
     public int Recover()
     {
         _store.DeleteUnansweredLeftOver();
-        return _store.MarkInterrupted();
+        var interrupted = _store.MarkInterrupted();
+        var left = new List<TaskRunRow>();
+        foreach (var run in _store.QueuedRuns())
+            if (_store.EndQueued(run.Id, "not-run", RestartedReason) && _store.Run(run.Id) is { } ended)
+            {
+                left.Add(ended);
+                if (ended.TaskId is { } taskId && _store.TaskById(taskId) is { } task) _store.Call(task, ended.RequestedBy, ended.Deliverable, "cancelled", RestartedReason, ended, null);
+            }
+        _leftQueued = left;
+        return interrupted;
     }
 
     private static Actor Who => Actor.Current ?? Actor.Window;
@@ -290,24 +303,27 @@ public sealed class HostTaskService
             return Refused(task, refusal.Precondition, refusal.Message);
         }
 
-        if (BusyText(task, eval!.Repo.Path) is { } busy)
-        {
-            _store.Call(task, member, deliverable, "deny", "precondition 8", null, Actor.Current);
-            return Refused(task, 8, busy);
-        }
+        // A busy task or checkout refuses nothing: a new ask is made as usual, and an allowed run waits its turn.
 
         // A request that already waits is answered first: repeating it must not add a refused run each time.
         if (_store.PendingAsk(task.Id) is { } waiting)
             return new TaskRequestResult(RequestKind.AlreadyWaiting, $"asked: task {task.Def.Name} already waits for the person (request {waiting.Id}). Do not ask again.", waiting.Id);
 
-        if (BindingRefusal(eval, null, member, deliverable, Actor.Current) is { } unbound) return Refused(task, 9, unbound);
+        if (BindingRefusal(eval!, null, member, deliverable, Actor.Current) is { } unbound) return Refused(task, 9, unbound);
 
         var approval = _store.Approval(task.Id);
-        if (eval.Covers(approval))
+        if (eval!.Covers(approval))
         {
-            var reservation = TryReserve(task, eval.Repo.Path, out var busyNow);
-            if (reservation is null) return Refused(task, 8, busyNow!);
-            var (runId, behind) = await StartRunAsync(reservation, eval, null, member, deliverable, causationSeq, "allow", Actor.Current, ct);
+            var (reservation, runId, ahead) = ReserveOrQueue(eval, null, member, deliverable, causationSeq, "allow", Actor.Current);
+            if (reservation is null)
+            {
+                var message = WaitsText(ahead, TaskNameOfRun(ahead));
+                _store.Call(task, member, deliverable, "queued", $"waits for run {ahead}", _store.Run(runId), Actor.Current);
+                return new TaskRequestResult(RequestKind.Queued,
+                    $"{message} (standing approval). Run {runId} of task {task.Def.Name} starts by itself when it is its turn. You will be woken when it starts and with the result.",
+                    RunId: runId) { Message = message };
+            }
+            var behind = await StartRunAsync(reservation, runId, eval, null, member, deliverable, causationSeq, "allow", Actor.Current, ct);
             return new TaskRequestResult(RequestKind.Started,
                 $"started: run {runId} of task {task.Def.Name}{At(eval.Commit)} (standing approval). You will be woken with the result.{Line(behind)}", RunId: runId);
         }
@@ -591,16 +607,21 @@ public sealed class HostTaskService
             return Refused(task, 9, unbound);
         }
 
-        var reservation = TryReserve(task, eval.Repo.Path, out var busy);
-        if (reservation is null) return Refused(task, 8, busy!); // the ask stays pending: try again when the other run is over
-        if (!_store.CloseAsk(askId, "approved", null, who))
-        {
-            reservation.Dispose();
-            throw new ArgumentException($"request {askId} is not waiting");
-        }
+        // The answer is recorded whatever is running: a busy task or checkout only makes the run wait its turn.
+        if (!_store.CloseAsk(askId, "approved", null, who)) throw new ArgumentException($"request {askId} is not waiting");
         _store.MarkAllowed(task.Id, here: who.Via == Actor.App);
         if (always) _store.SetApproval(task.Id, eval.DefinitionHash, eval.FilesHash, eval.DefinitionJson, TaskPinning.FilesJson(eval.Pins.Files), eval.Commit, who);
-        var (runId, behind) = await StartRunAsync(reservation, eval, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who, ct);
+        var (reservation, runId, ahead) = ReserveOrQueue(eval, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who);
+        if (reservation is null)
+        {
+            var message = WaitsText(ahead, TaskNameOfRun(ahead));
+            _store.Call(task, ask.Member, ask.Deliverable, "queued", $"waits for run {ahead}", _store.Run(runId), who);
+            await WakeAsync(new TaskWake(ask.TeamId, ask.Member, ask.Deliverable, ask.CausationSeq,
+                $"{message}\nThe person allowed request {askId}{(always ? " (Always for this team)" : "")}. Run {runId} of task {task.Def.Name} starts by itself when it is its turn; "
+                + "you will be woken when it starts and with the result.") { Progress = true });
+            return new TaskRequestResult(RequestKind.Queued, message, askId, runId) { Message = message };
+        }
+        var behind = await StartRunAsync(reservation, runId, eval, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who, ct);
         return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{(always ? " (Always for this team stored)" : "")}{Line(behind)}", askId, runId);
     }
 
@@ -648,22 +669,37 @@ public sealed class HostTaskService
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null) return Refused(task, refusal.Precondition, refusal.Message);
         if (BindingRefusal(eval!, null, null, 0, Who) is { } unbound) return Refused(task, 9, unbound);
-        var reservation = TryReserve(task, eval!.Repo.Path, out var busy);
-        if (reservation is null) return Refused(task, 8, busy!);
-        var (runId, behind) = await StartRunAsync(reservation, eval, null, null, 0, 0, "allow", Who, ct);
+        var (reservation, runId, ahead) = ReserveOrQueue(eval!, null, null, 0, 0, "allow", Who);
+        if (reservation is null)
+        {
+            var message = WaitsText(ahead, TaskNameOfRun(ahead));
+            _store.Call(task, null, 0, "queued", $"waits for run {ahead}", _store.Run(runId), Who);
+            return new TaskRequestResult(RequestKind.Queued, message, RunId: runId) { Message = message };
+        }
+        var behind = await StartRunAsync(reservation, runId, eval!, null, null, 0, 0, "allow", Who, ct);
         return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{Line(behind)}", RunId: runId);
     }
 
-    /// <summary>The person stops a running task: its whole process tree is killed and the agent is told.</summary>
+    /// <summary>
+    /// The person stops a running task (its whole process tree is killed and the agent is told), or takes a queued one out
+    /// of the queue (it ends 'not-run', "cancelled by the person").
+    /// </summary>
     public bool Cancel(long runId)
     {
-        if (!_active.TryGetValue(runId, out var a)) return false;
-        a.Cts.Cancel();
-        return true;
+        if (_active.TryGetValue(runId, out var a))
+        {
+            a.Cts.Cancel();
+            return true;
+        }
+        return CancelQueued(runId, CancelledByPerson);
     }
 
-    /// <summary>Completes when the run is over and its record and wake-up are written (for tests and for a caller that must wait).</summary>
-    public Task WaitForRunAsync(long runId) => _active.TryGetValue(runId, out var a) ? a.Done : Task.CompletedTask;
+    /// <summary>
+    /// Completes when the run is over and its record and wake-up are written (for tests and for a caller that must wait). A
+    /// queued run is over once it ran to its end, was refused when its turn came, or left the queue.
+    /// </summary>
+    public Task WaitForRunAsync(long runId) =>
+        _waiting.TryGetValue(runId, out var w) ? w.Task : _active.TryGetValue(runId, out var a) ? a.Done : Task.CompletedTask;
 
     /// <summary>The log of a run: the file being written while it runs, else the one its record names (null: none, or kept no longer).</summary>
     public string? LogPathOf(long runId) => _liveLogs.TryGetValue(runId, out var live) ? live : _store.Run(runId)?.LogPath;
@@ -899,60 +935,269 @@ public sealed class HostTaskService
         return problems.Count == 0 ? null : RecordBindingRefusal(eval, problems, askId, member, deliverable, who).Text;
     }
 
-    private (long Run, string Text) RecordBindingRefusal(TaskEvaluation eval, List<string> problems, long? askId, string? member, long deliverable, Actor? who)
+    /// <param name="existing">The run's record when it was made already (at its start); null: a refused record is made.</param>
+    private (long Run, string Text) RecordBindingRefusal(TaskEvaluation eval, List<string> problems, long? askId, string? member, long deliverable, Actor? who, long? existing = null)
     {
         var task = eval.Task;
-        var run = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, string.Join("; ", problems), who);
+        long run;
+        if (existing is { } id)
+        {
+            _store.SetMissingEnv(id, string.Join("; ", problems));
+            run = id;
+        }
+        else run = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, string.Join("; ", problems), who);
         _store.FinishRun(run, "refused", null, false, null, 0, false, null, null, null, null);
         _store.Call(task, member, deliverable, "deny", "precondition 9", _store.Run(run), who);
         return (run, $"nothing ran: a variable it takes from a Connection cannot be read ({string.Join("; ", problems)}). "
             + "The person must fix the Connection in Settings > Integrations > Connections, or the task.");
     }
 
-    // ------------------------------------------------------------------ one run at a time
+    // ------------------------------------------------------------------ one run at a time, the others queued
 
+    /// <summary>Holds a run's keys (its task and its checkout) until it is over; giving them back starts the next queued run.</summary>
     private sealed class Reservation(HostTaskService owner, string[] keys) : IDisposable
     {
+        private int _disposed;
+
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
             lock (owner._gate) foreach (var k in keys) owner._busy.Remove(k);
+            owner.Pump();
         }
     }
+
+    /// <summary>An allowed run waiting for its turn: what was allowed, and who to wake.</summary>
+    private sealed class QueuedRun(long runId, TaskEvaluation eval, string[] keys, long? askId, string? member, long deliverable, long causation, string decision, Actor? who)
+    {
+        public long RunId { get; } = runId;
+        public TaskEvaluation Eval { get; } = eval;
+        public string[] Keys { get; } = keys;
+        public long? AskId { get; } = askId;
+        public string? Member { get; } = member;
+        public long Deliverable { get; } = deliverable;
+        public long Causation { get; } = causation;
+        public string Decision { get; } = decision;
+        public Actor? Who { get; } = who;
+        /// <summary>The run it waits for now, as last written to its record.</summary>
+        public long WaitsFor { get; set; }
+    }
+
+    /// <summary>The queued runs in request order (guarded by <see cref="_gate"/>). A run starts when none of its keys is held and no earlier queued run shares one.</summary>
+    private readonly List<QueuedRun> _queue = [];
+
+    /// <summary>Completes when a queued run is over: it ran to its end, was refused at its turn, or left the queue.</summary>
+    private readonly ConcurrentDictionary<long, TaskCompletionSource> _waiting = new();
+
+    /// <summary>Queued runs the last start found left over (the app closed before they could start): their askers are told by <see cref="WakeLeftQueuedAsync"/>.</summary>
+    private List<TaskRunRow> _leftQueued = [];
+
+    /// <summary>Why a queued run the app found at its start did not run.</summary>
+    public const string RestartedReason = "the app restarted before it could start";
+    public const string CancelledByPerson = "cancelled by the person";
+    public const string CancelledByAgent = "cancelled by the agent";
 
     private static string TaskKey(HostTask t) => "task:" + t.Id;
     private static string RepoKey(string path) => "repo:" + Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    private static string[] KeysOf(TaskEvaluation eval) => [TaskKey(eval.Task), RepoKey(eval.Repo.Path)];
 
-    private string? BusyText(HostTask task, string repoPath)
+    /// <summary>What a queued run's answer, its record and its asker's wake say.</summary>
+    public static string WaitsText(long aheadRunId, string aheadTask) => $"Allowed: waits for run {aheadRunId} ({aheadTask}) to finish";
+
+    /// <summary>Under the gate: the run a run with <paramref name="keys"/> would wait for, queued at <paramref name="before"/> (the latest earlier queued run sharing a key, else the run holding one); 0 when none.</summary>
+    private long AheadOf(string[] keys, int before)
     {
-        lock (_gate)
-        {
-            if (_busy.TryGetValue(TaskKey(task), out var run)) return $"task {task.Def.Name} is running (run {run}). Wait for its result.";
-            if (_busy.TryGetValue(RepoKey(repoPath), out var other)) return $"another task run (run {other}) is using the same checkout. Wait for its result.";
-        }
-        return null;
+        for (var i = before - 1; i >= 0; i--)
+            if (_queue[i].Keys.Intersect(keys).Any()) return _queue[i].RunId;
+        foreach (var k in keys)
+            if (_busy.TryGetValue(k, out var holder)) return holder;
+        return 0;
     }
 
-    private Reservation? TryReserve(HostTask task, string repoPath, out string? busy)
+    private string TaskNameOfRun(long runId) => _store.Run(runId)?.TaskName ?? "another task";
+
+    /// <summary>The run is over (or never started): whoever waits for it (<see cref="WaitForRunAsync"/>) goes on.</summary>
+    private void Settle(long runId)
     {
+        if (_waiting.TryRemove(runId, out var w)) w.TrySetResult();
+    }
+
+    /// <summary>
+    /// Under one lock: when neither the task nor its checkout is held and no queued run shares either, the keys are taken and a
+    /// 'running' record is made (the reservation is returned); otherwise a 'queued' record is made behind the run ahead of it.
+    /// </summary>
+    private (Reservation? Reservation, long RunId, long Ahead) ReserveOrQueue(TaskEvaluation eval, long? askId, string? member, long deliverable, long causation,
+        string decision, Actor? who)
+    {
+        var task = eval.Task;
+        var keys = KeysOf(eval);
         lock (_gate)
         {
-            busy = BusyText(task, repoPath);
-            if (busy is not null) return null;
-            // The run id is not known yet: the reservation is by key; the id is filled in when the run row exists.
-            _busy[TaskKey(task)] = 0;
-            _busy[RepoKey(repoPath)] = 0;
-            return new Reservation(this, [TaskKey(task), RepoKey(repoPath)]);
+            var ahead = AheadOf(keys, _queue.Count);
+            if (ahead == 0)
+            {
+                var runId = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, null, who, deliverable, causation);
+                foreach (var k in keys) _busy[k] = runId;
+                // The record is there before the process: a caller that finds it waits until the run is over.
+                _waiting[runId] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                return (new Reservation(this, keys), runId, 0);
+            }
+            var queued = _store.InsertQueued(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, who, ahead, deliverable, causation);
+            _queue.Add(new QueuedRun(queued, eval, keys, askId, member, deliverable, causation, decision, who) { WaitsFor = ahead });
+            _waiting[queued] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            return (null, queued, ahead);
+        }
+    }
+
+    /// <summary>
+    /// Starts every queued run whose turn came (its keys free, no earlier queued run sharing one), and writes who each of the
+    /// others waits for now. Called whenever a run gives its keys back or a queued run leaves.
+    /// </summary>
+    private void Pump()
+    {
+        var starting = new List<(QueuedRun Run, Reservation Reservation)>();
+        lock (_gate)
+        {
+            var blocked = new HashSet<string>(_busy.Comparer);
+            for (var i = 0; i < _queue.Count;)
+            {
+                var q = _queue[i];
+                if (q.Keys.Any(k => _busy.ContainsKey(k) || blocked.Contains(k)))
+                {
+                    foreach (var k in q.Keys) blocked.Add(k);
+                    i++;
+                    continue;
+                }
+                foreach (var k in q.Keys) _busy[k] = q.RunId;
+                _queue.RemoveAt(i);
+                starting.Add((q, new Reservation(this, q.Keys)));
+            }
+            RefreshWaitsFor();
+        }
+        foreach (var (run, reservation) in starting) _ = Task.Run(() => StartQueuedAsync(run, reservation));
+    }
+
+    /// <summary>Under the gate: each queued run's record names the run it waits for now.</summary>
+    private void RefreshWaitsFor()
+    {
+        for (var i = 0; i < _queue.Count; i++)
+        {
+            var q = _queue[i];
+            var ahead = AheadOf(q.Keys, i);
+            if (ahead == 0 || ahead == q.WaitsFor) continue;
+            try
+            {
+                _store.SetWaitsFor(q.RunId, ahead);
+                q.WaitsFor = ahead;
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { _log?.Invoke($"run {q.RunId}: the run it waits for was not written: {e.Message}"); }
+        }
+    }
+
+    /// <summary>A queued run's turn: the checks again, then the run, or its refusal (which gives the keys to the next one).</summary>
+    private async Task StartQueuedAsync(QueuedRun q, Reservation reservation)
+    {
+        var name = q.Eval.Task.Def.Name;
+        try
+        {
+            string? refused = null;
+            TaskEvaluation? fresh = null;
+            string? head = null;
+            if (_store.TaskById(q.Eval.Task.Id) is not { } task) refused = "the task was deleted while the run waited";
+            else
+            {
+                (fresh, var refusal) = await EvaluateAsync(task, strict: true, CancellationToken.None);
+                if (refusal is not null) refused = refusal.Message;
+                else if (fresh!.Commit != q.Eval.Commit || fresh.DefinitionHash != q.Eval.DefinitionHash || fresh.FilesHash != q.Eval.FilesHash)
+                {
+                    refused = "what would run changed while it waited (the base branch, the task or a file it runs); ask again";
+                    head = fresh.InRepo ? fresh.Commit : null;
+                }
+            }
+            if (refused is not null)
+            {
+                _store.EndQueued(q.RunId, "refused", refused, head);
+                if (_store.TaskById(q.Eval.Task.Id) is { } t) _store.Call(t, q.Member, q.Deliverable, "deny", "refused when its turn came", _store.Run(q.RunId), q.Who);
+                reservation.Dispose();
+                if (q.Member is not null)
+                    await WakeAsync(new TaskWake(q.Eval.Task.TeamId, q.Member, q.Deliverable, q.Causation, $"task {name}: nothing ran (run {q.RunId}) when its turn came: {refused}")
+                    {
+                        Run = _store.Run(q.RunId),
+                    });
+                Settle(q.RunId);
+                return;
+            }
+            if (!_store.StartQueued(q.RunId, fresh!.Commit, fresh.DefinitionHash, fresh.FilesHash, fresh.ProgramResolved, null))
+            {
+                reservation.Dispose();
+                Settle(q.RunId);
+                return;
+            }
+            if (q.Member is not null)
+                await WakeAsync(new TaskWake(q.Eval.Task.TeamId, q.Member, q.Deliverable, q.Causation,
+                    $"started: run {q.RunId} of task {name}{At(fresh.Commit)}: its turn came. You will be woken with the result.") { Progress = true });
+            // From here the run settles its waiters itself: when it is over, or refused at its start.
+            await StartRunAsync(reservation, q.RunId, fresh, q.AskId, q.Member, q.Deliverable, q.Causation, q.Decision, q.Who, CancellationToken.None);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            _log?.Invoke($"task {name} run {q.RunId}: the queued run could not start: {e.Message}");
+            try { _store.EndQueued(q.RunId, "refused", "could not start: " + e.Message); }
+            catch (Exception x) when (x is not OutOfMemoryException) { }
+            reservation.Dispose();
+            Settle(q.RunId);
+        }
+    }
+
+    /// <summary>
+    /// Takes a queued run out of the queue: it ends 'not-run' with <paramref name="reason"/>, its asker is told, and the others
+    /// keep their order. <paramref name="requester"/>: only a run that one asked for. False when it is not queued (any more).
+    /// </summary>
+    public bool CancelQueued(long runId, string reason, string? requester = null)
+    {
+        QueuedRun? q;
+        lock (_gate)
+        {
+            q = _queue.FirstOrDefault(x => x.RunId == runId);
+            if (q is null || (requester is not null && !string.Equals(q.Member, requester, StringComparison.OrdinalIgnoreCase))) return false;
+            _queue.Remove(q);
+            _store.EndQueued(runId, "not-run", reason);
+            RefreshWaitsFor();
+        }
+        var run = _store.Run(runId);
+        if (_store.TaskById(q.Eval.Task.Id) is { } task) _store.Call(task, q.Member, q.Deliverable, "cancelled", reason, run, Who);
+        if (q.Member is not null)
+            _ = WakeAsync(new TaskWake(q.Eval.Task.TeamId, q.Member, q.Deliverable, q.Causation, $"task {q.Eval.Task.Def.Name}: run {runId} did not run: it was {reason} while it waited.")
+            {
+                Run = run,
+            });
+        Settle(runId);
+        Pump();
+        return true;
+    }
+
+    /// <summary>
+    /// After <see cref="Recover"/>: each asker of a run that was queued when the app closed is told it did not run. Never
+    /// throws; a wake that fails is logged.
+    /// </summary>
+    public async Task WakeLeftQueuedAsync()
+    {
+        var left = Interlocked.Exchange(ref _leftQueued, []);
+        foreach (var run in left)
+        {
+            if (run.RequestedBy is not { Length: > 0 } member) continue;
+            await WakeAsync(new TaskWake(run.TeamId, member, run.Deliverable ?? 0, run.CausationSeq ?? 0,
+                $"task {run.TaskName}: run {run.Id} did not run: {RestartedReason}. Ask again if it is still needed.") { Run = _store.Run(run.Id) ?? run });
         }
     }
 
     // ------------------------------------------------------------------ running
 
-    /// <returns>The run, and the warning that the checkout is behind origin (null: none, or nothing ran).</returns>
-    private async Task<(long RunId, string? Behind)> StartRunAsync(Reservation reservation, TaskEvaluation eval, long? askId, string? member, long deliverable, long causation,
+    /// <returns>The warning that the checkout is behind origin (null: none, or nothing ran).</returns>
+    private async Task<string?> StartRunAsync(Reservation reservation, long runId, TaskEvaluation eval, long? askId, string? member, long deliverable, long causation,
         string decision, Actor? who, CancellationToken ct)
     {
         var task = eval.Task;
-        long runId;
         string? behind;
         try
         {
@@ -976,22 +1221,23 @@ public sealed class HostTaskService
             if (changed is not null)
             {
                 var why = changed;
-                var refused = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, null, who);
-                _store.FinishRun(refused, "refused", null, false, null, 0, false, null, null, eval.InRepo ? head : null, eval.InRepo ? dirty : null);
-                _store.Call(task, member, deliverable, "deny", "checkout changed before start", _store.Run(refused), who);
+                _store.FinishRun(runId, "refused", null, false, null, 0, false, null, null, eval.InRepo ? head : null, eval.InRepo ? dirty : null, notRunReason: $"{why} between the decision and the start");
+                _store.Call(task, member, deliverable, "deny", "checkout changed before start", _store.Run(runId), who);
                 reservation.Dispose();
                 if (member is not null) await WakeAsync(new TaskWake(task.TeamId, member, deliverable, causation, $"task {task.Def.Name}: nothing ran, {why} between the decision and the start. Ask again."));
-                return (refused, null);
+                Settle(runId);
+                return null;
             }
 
             // The bound secrets are read now, at the start: a value replaced in the Connection since the approval is the one used.
             var (bound, problems) = TaskProcess.ReadBindings(task.Def.EnvFromConnections, _connections);
             if (problems.Count > 0)
             {
-                var (refusedRun, text) = RecordBindingRefusal(eval, problems, askId, member, deliverable, who);
+                var (_, text) = RecordBindingRefusal(eval, problems, askId, member, deliverable, who, runId);
                 reservation.Dispose();
                 if (member is not null) await WakeAsync(new TaskWake(task.TeamId, member, deliverable, causation, $"task {task.Def.Name}: {text}"));
-                return (refusedRun, null);
+                Settle(runId);
+                return null;
             }
             // Only a warning: the run starts whatever it says.
             behind = await BehindOriginAsync(eval, ct);
@@ -1002,13 +1248,7 @@ public sealed class HostTaskService
                 env[name] = value;
                 secrets.AddRange(TaskProcess.MaskedParts(value));
             }
-            runId = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved,
-                missing.Count == 0 ? null : string.Join(",", missing), who);
-            lock (_gate)
-            {
-                _busy[TaskKey(task)] = runId;
-                _busy[RepoKey(eval.Repo.Path)] = runId;
-            }
+            if (missing.Count > 0) _store.SetMissingEnv(runId, string.Join(",", missing));
             var logPath = Path.Combine(_docsRootOf(task.TeamId), "task-runs", $"{task.Def.Name}-{runId}-{_clock.GetUtcNow():yyyyMMdd-HHmmss}.log");
             var options = new TaskProcessOptions
             {
@@ -1019,13 +1259,18 @@ public sealed class HostTaskService
             _liveLogs[runId] = logPath; // before the run starts: a quick one removes it when it is over
             var done = Task.Run(() => ExecuteAsync(reservation, eval, runId, options, missing, member, deliverable, causation, decision, who, cts, behind));
             _active[runId] = (cts, done);
+            _ = done.ContinueWith(_ => Settle(runId), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         }
-        catch
+        catch (Exception e)
         {
+            // Nothing started: the record says so, and the keys go to the next queued run.
+            try { _store.FinishRun(runId, "refused", null, false, null, 0, false, null, null, null, null, notRunReason: "could not start: " + e.Message); }
+            catch (Exception x) when (x is not OutOfMemoryException) { }
             reservation.Dispose();
+            Settle(runId);
             throw;
         }
-        return (runId, behind);
+        return behind;
     }
 
     private async Task ExecuteAsync(Reservation reservation, TaskEvaluation eval, long runId, TaskProcessOptions options, List<string> missing, string? member, long deliverable,
