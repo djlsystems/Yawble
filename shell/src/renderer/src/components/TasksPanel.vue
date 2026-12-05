@@ -11,6 +11,7 @@ import { agoWords, entryAskerWords } from '../programAsks';
 import { requesterName } from '../requester';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import Modal from './Modal.vue';
 import ProgramOptionsForm from './ProgramOptionsForm.vue';
 import TaskAskCard from './TaskAskCard.vue';
 import { cloudAllowed, onlyOnComputerText } from '../cloudAllows';
@@ -19,8 +20,8 @@ import { cloudAllowed, onlyOnComputerText } from '../cloudAllows';
  * Programs agents may run: per team, what the person allowed to run on this computer, outside the sandbox. Each entry
  * shows its command in one line, who asked for it and why, when it last ran and how that ended, and whether it is
  * always allowed or asks each time; Revoke takes it off the list. Requests that still wait are shown above the list
- * with the same three answers as their card in Needs you. An entry's Advanced opens its options, and "Add a program
- * yourself" opens the same form empty.
+ * with the same three answers as their card in Needs you. An entry's Advanced opens its options in a dialog, and "Add a
+ * program yourself" opens the same dialog empty.
  */
 const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[] }>();
 const api = resolveApi(props.api);
@@ -39,6 +40,8 @@ const busy = ref(false);
 const doing = ref<string | null>(null);
 /** The entry whose Advanced is open (its name), or '' for "Add a program yourself"; null: none. */
 const editing = ref<string | null>(null);
+/** The error of the program dialog's last Save or Ask me each time: it stays in the dialog. */
+const formError = ref<string | null>(null);
 
 /** What the person allowed. An entry a request made is listed once they allowed it; until then it is the waiting request above. */
 const allowed = computed(() => tasks.value.filter((t) => t.allowed !== false));
@@ -61,13 +64,21 @@ async function load() {
   finally { loaded.value = true; }
 }
 
-async function act(work: () => Promise<unknown>, done?: string, label = '') {
+/** `inForm`: the action runs from the program dialog, so its error shows there and the dialog stays open. */
+async function act(work: () => Promise<unknown>, done?: string, label = '', inForm = false) {
   if (busy.value) return;
-  busy.value = true; doing.value = label; error.value = null; notice.value = null;
+  busy.value = true; doing.value = label; error.value = null; formError.value = null; notice.value = null;
   try { await work(); if (done) notice.value = done; await load(); }
-  catch (e) { error.value = errorText(e); }
+  catch (e) { (inForm ? formError : error).value = errorText(e); }
   finally { busy.value = false; doing.value = null; }
 }
+/** The entry the program dialog edits; null for "Add a program yourself" (or an entry no longer listed). */
+const editedTask = computed(() => (editing.value ? allowed.value.find((t) => t.def.name === editing.value) ?? null : null));
+const formOpen = computed(() => teamId.value !== null && (editing.value === '' || !!editedTask.value));
+/** While a save or Ask me each time runs, the dialog stays open (Cancel, Escape, the close button and the backdrop do nothing), so its error shows in it. */
+function closeForm() { if (busy.value) return; resetForm(); }
+function resetForm() { editing.value = null; formError.value = null; }
+function openForm(name: string) { formError.value = null; editing.value = name; }
 
 /** The team the panel shows, for a change: every action needs one (the core refuses teamId null). */
 function team(): number {
@@ -79,7 +90,7 @@ async function save(def: HostTaskDef) {
   await act(async () => {
     await api.call('tasks.save', { teamId: team(), def });
     editing.value = null;
-  }, 'Saved. You are asked the next time an agent wants to run it.', 'save');
+  }, 'Saved. You are asked the next time an agent wants to run it.', 'save', true);
 }
 const revoke = async (t: HostTaskInfo) => {
   if (await confirmDialog({ message: `Revoke ${t.commandLine}? An agent must ask you again before it runs. Its run records stay.`, okLabel: 'Revoke', danger: true }))
@@ -88,7 +99,7 @@ const revoke = async (t: HostTaskInfo) => {
 const askEachTime = (t: HostTaskInfo) => act(async () => {
   await api.call('tasks.revoke', { teamId: team(), name: t.def.name });
   editing.value = null;
-}, 'You are asked before each run of it.', `each:${t.def.name}`);
+}, 'You are asked before each run of it.', `each:${t.def.name}`, true);
 /**
  * The Always allow switch. Turning it on first shows exactly what it covers (the core's words) and stores nothing;
  * Turn on confirms that cover, without a run. When what would run changed since it was shown, nothing is stored and
@@ -170,7 +181,7 @@ const lastText = (t: HostTaskInfo) => {
 };
 const durationOf = (r: TaskRun) => (r.endedAt ? `${Math.round((Date.parse(r.endedAt) - Date.parse(r.startedAt)) / 1000)} s` : '');
 
-watch(teamId, () => { editing.value = null; covering.value = null; void load(); });
+watch(teamId, () => { resetForm(); covering.value = null; void load(); });
 onMounted(load);
 </script>
 
@@ -183,13 +194,16 @@ onMounted(load);
     </p>
     <div class="row">
       <label>Team <select v-model="teamId" data-test="tasks-team"><option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
-      <button class="link" data-test="task-add" :disabled="teamId === null || busy" @click="editing = ''">Add a program yourself</button>
+      <button class="link" data-test="task-add" aria-haspopup="dialog" :disabled="teamId === null || busy" @click="openForm('')">Add a program yourself</button>
     </div>
     <p v-if="error" class="error" data-test="tasks-error">{{ error }}</p>
     <p v-if="notice" class="ok small" data-test="tasks-notice">{{ notice }}</p>
 
-    <ProgramOptionsForm v-if="editing === '' && teamId !== null" :api="api" :team-id="teamId" :repos="repos" :entry="null" :busy="busy" :saving="doing === 'save'"
-      @save="save" @cancel="editing = null" />
+    <!-- A program's options (an entry's Advanced), or the same form empty (Add a program yourself), in a dialog. -->
+    <Modal v-if="formOpen && teamId !== null" :title="editedTask ? `Advanced options of ${editedTask.def.name}` : 'Add a program yourself'" wide @close="closeForm">
+      <ProgramOptionsForm :key="editedTask?.id ?? 'new'" :api="api" :team-id="teamId" :repos="repos" :entry="editedTask" :busy="busy" :saving="doing === 'save'"
+        :save-error="formError" @save="save" @cancel="closeForm" @ask-each-time="editedTask && askEachTime(editedTask)" />
+    </Modal>
 
     <LoadingNote v-if="!loaded" text="Loading the programs…" />
     <template v-if="asks.length">
@@ -218,7 +232,7 @@ onMounted(load);
         <button v-if="t.runningRunId" :disabled="busy" data-test="task-stop" @click="cancel(t.runningRunId)"><BusyLabel :busy="doing === `stop:${t.runningRunId}`" text="Stopping…">Stop</BusyLabel></button>
         <button v-else :disabled="busy || (t.confirmed === false && !cloudAllowed(api, 'hostPrograms'))" data-test="task-run-now"
           :title="t.confirmed === false && !cloudAllowed(api, 'hostPrograms') ? onlyOnComputerText('hostPrograms') : 'Run it now yourself'" @click="runNow(t)"><BusyLabel :busy="doing === `run:${t.def.name}`" text="Starting…">Run now</BusyLabel></button>
-        <button :disabled="busy" data-test="task-advanced" :aria-expanded="editing === t.def.name" @click="editing = editing === t.def.name ? null : t.def.name">Advanced</button>
+        <button :disabled="busy" data-test="task-advanced" aria-haspopup="dialog" @click="openForm(t.def.name)">Advanced</button>
         <label v-if="!readOnly" class="switch" data-test="task-always" :title="onlyHere(t) ? onlyOnComputerText('hostPrograms') : t.approval === 'always' ? 'On: agents run it without asking you. Turn off to be asked before each run.' : 'Off: you are asked before each run.'">
           <input type="checkbox" role="switch" data-test="task-always-switch" :checked="t.approval === 'always'" :disabled="busy || onlyHere(t)" @click.prevent="onSwitch($event, t)" />
           <BusyLabel :busy="doing === `always:${t.def.name}`" text="Always allow…">Always allow</BusyLabel>
@@ -235,8 +249,6 @@ onMounted(load);
           <button :disabled="busy" data-test="task-always-cancel" @click="covering = null">Cancel</button>
         </div>
       </div>
-      <ProgramOptionsForm v-if="editing === t.def.name && teamId !== null" :key="t.id" :api="api" :team-id="teamId" :repos="repos" :entry="t" :busy="busy" :saving="doing === 'save'"
-        @save="save" @cancel="editing = null" @ask-each-time="askEachTime(t)" />
     </div>
 
     <h4>Recent runs</h4>

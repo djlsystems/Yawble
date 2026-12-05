@@ -106,8 +106,8 @@ public sealed partial class RunGateway
     /// <summary>
     /// A model list with only its Grok entries, in their order, as UTF-8 JSON: the top-level array, or the top-level
     /// "data" / "models" array, filtered; every other field as it was. A string entry is kept if it is a Grok id; an
-    /// object entry only if it has an "id", "model" or "name" and every one of them is a string Grok id. Null, with the
-    /// problem, when the reply is not JSON or holds no model list: it is then not passed on.
+    /// object entry by <see cref="IsGrokEntry"/>. Null, with the problem, when the reply is not JSON or holds no model
+    /// list: it is then not passed on.
     /// </summary>
     internal static byte[]? FilterGrokModels(ReadOnlyMemory<byte> json, out string? problem)
     {
@@ -175,9 +175,18 @@ public sealed partial class RunGateway
         w.WriteEndArray();
     }
 
+    /// <summary>The keys of a model list entry that name the model it is (the one a request sends).</summary>
+    private static bool IsIdentityKey(JsonProperty p) =>
+        p.NameEquals("id") || p.NameEquals("model") || p.NameEquals("slug") || p.NameEquals("model_id");
+
+    /// <summary>The keys of a model list entry that may hold either a model id or a display label ("Grok 4.7 Build Fast").</summary>
+    private static bool IsNameKey(JsonProperty p) => p.NameEquals("name") || p.NameEquals("display_name");
+
     /// <summary>
-    /// A string entry that is a Grok id, or an object with at least one "id", "model" or "name" where every one of
-    /// them, at every occurrence (repeated and escaped keys included), is a string Grok id.
+    /// A string entry that is a Grok id, or an object naming at least one Grok id, where every "id", "model", "slug" and
+    /// "model_id", at every occurrence (repeated and escaped keys included), is a string Grok id, and every "name" and
+    /// "display_name" is a string that is either a Grok id or a display label (it holds whitespace, so it can never be
+    /// sent as a model id). A "name" without whitespace that is not a Grok id ("claude-x") drops the entry.
     /// </summary>
     private static bool IsGrokEntry(JsonElement entry)
     {
@@ -186,11 +195,61 @@ public sealed partial class RunGateway
         var named = false;
         foreach (var p in entry.EnumerateObject())
         {
-            if (!(p.NameEquals("id") || p.NameEquals("model") || p.NameEquals("name"))) continue;
-            if (p.Value.ValueKind != JsonValueKind.String || !IsGrokModel(p.Value.GetString())) return false;
-            named = true;
+            var identity = IsIdentityKey(p);
+            if (!identity && !IsNameKey(p)) continue;
+            if (p.Value.ValueKind != JsonValueKind.String) return false;
+            var value = p.Value.GetString();
+            if (IsGrokModel(value))
+            {
+                named = true;
+                continue;
+            }
+            if (identity || !IsDisplayLabel(value)) return false;
         }
         return named;
+    }
+
+    /// <summary>A display label: text with a space or other whitespace and a letter or digit, no control character.</summary>
+    private static bool IsDisplayLabel(string? value) =>
+        value is { Length: > 0 } && value.Any(char.IsWhiteSpace) && value.Any(char.IsLetterOrDigit)
+        && !value.Any(c => char.IsControl(c) && !char.IsWhiteSpace(c));
+
+    /// <summary>
+    /// The model ids a filtered Grok list offers, in order, each once: string entries, an object entry's first Grok
+    /// "id", "model", "slug", "model_id" or "name". Only plain ids (<see cref="Agents.AgentModels.IsValidModel"/>).
+    /// </summary>
+    internal static IReadOnlyList<string> GrokListIds(ReadOnlySpan<byte> filtered)
+    {
+        var ids = new List<string>();
+        try
+        {
+            using var doc = JsonDocument.Parse(filtered.ToArray());
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Array) AddEntries(root);
+            else if (root.ValueKind == JsonValueKind.Object)
+                foreach (var p in root.EnumerateObject())
+                    if ((p.NameEquals("data") || p.NameEquals("models")) && p.Value.ValueKind == JsonValueKind.Array) AddEntries(p.Value);
+        }
+        catch (JsonException)
+        {
+        }
+        return ids;
+
+        void AddEntries(JsonElement list)
+        {
+            foreach (var e in list.EnumerateArray())
+            {
+                if (e.ValueKind == JsonValueKind.String) { Add(e.GetString()); continue; }
+                if (e.ValueKind != JsonValueKind.Object) continue;
+                foreach (var key in new[] { "id", "model", "slug", "model_id", "name" })
+                    if (e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String && IsGrokModel(v.GetString())) { Add(v.GetString()); break; }
+            }
+        }
+
+        void Add(string? id)
+        {
+            if (id is not null && IsGrokModel(id) && Agents.AgentModels.IsValidModel(id) && !ids.Contains(id, StringComparer.Ordinal)) ids.Add(id);
+        }
     }
 
     private static ReadOnlySpan<byte> SkipBom(ReadOnlySpan<byte> bytes) =>
@@ -237,8 +296,16 @@ public sealed partial class RunGateway
         IsGrok(vhost) && method == "GET" && path == GrokModelsPath;
 
     /// <summary>
+    /// The Accept-Encoding the model list request goes upstream with, in place of the CLI's: only what
+    /// <see cref="DecodeBounded"/> reads, so the reply can always be checked (a CLI that also accepts zstd would
+    /// otherwise get a list the gateway cannot read, answered 502).
+    /// </summary>
+    internal const string GrokModelsAcceptEncoding = "gzip, deflate, br";
+
+    /// <summary>
     /// A 2xx model list from upstream: read whole (bounded), decoded, filtered to Grok ids and sent as one plain JSON
     /// body. A reply too large, not decodable, not JSON or holding no list is answered 502 instead: never passed on unchecked.
+    /// The ids a filtered list offers are kept for the model pickers and the run's model check (<see cref="ModelListsSeen"/>).
     /// </summary>
     private async Task<bool> GrokModelListAsync(Stream s, WireRequest head, HttpResponseMessage response, string vhost, string pathAndQuery,
         bool keepAlive, CancellationToken ct)
@@ -273,6 +340,7 @@ public sealed partial class RunGateway
             await HttpWire.RespondJsonAsync(s, 502, "Bad Gateway", Error("the Grok model list could not be checked for Grok-only models, so it is not passed on"), keepAlive, ct);
             return keepAlive;
         }
+        if (GrokListIds(filtered) is { Count: > 0 } offered) _host.ModelLists.Record(vhost, offered);
 
         var status = (int)response.StatusCode;
         var sb = new StringBuilder();

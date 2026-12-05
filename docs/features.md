@@ -785,6 +785,10 @@ public https sites that are not on their allowlist, without a network request fo
   - Time only: no tokens or cost.
 - **Backlog**: work you want done, most important first.
   - Add an item, read it and mark it ready, then dispatch it to a team's Manager or to **A new team…**.
+  - **+ Add item** opens the **New backlog item** dialog: a title, the spec in Markdown and its attachments (attach,
+    drop or paste them on the dialog). **Upload document** opens the same dialog filled from a Markdown or text file
+    (its first `#` heading is the title). Cancel, Escape or the close button closes it without adding; if the add
+    fails, the dialog stays open with the error. What you typed is kept while you visit other pages.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
@@ -879,6 +883,10 @@ public https sites that are not on their allowlist, without a network request fo
   size and when it was last modified.
   - Every member reads and writes it as plain files.
   - You can browse, read, edit, upload (up to 25 MB), rename and delete there.
+  - **New file** and **New folder** open a dialog ("New file" / "New folder") with one name field, which has the
+    focus, and Cancel and Create. Cancel, Escape or the close button make nothing; a name that cannot be made keeps
+    the dialog open with the reason in it. A new file with no extension gets `.md` and opens for editing. **Rename**
+    stays a box above the list, filled with the entry's name.
   - An open file has one menu button (☰) in its preview: **Edit**, **View source** (HTML), **Open with default
     program** and **Move to Backlog**.
   - An **HTML** document is shown formatted. It runs no script and loads nothing from the network, so a page that
@@ -1207,7 +1215,17 @@ Typing yes in the chat still works. When a program fails and its output does not
 Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
 waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
 holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
-**Revoke** and **Advanced** on each entry and **Add a program yourself**. A program can take a secret from a
+**Revoke** and **Advanced** on each entry and **Add a program yourself**. **Advanced** opens the entry's options in
+a dialog; **Add a program yourself** opens the same dialog empty. Cancel or Escape closes it without saving; while
+Save runs, the dialog stays open, and if Save fails, it shows the error. **Browse…** next to **Program** picks the
+program with the computer's file picker (in a remote view you type its path). **Repository** offers **No repository**,
+the default for a program that is not a script of a repository (such as `az`, `npm test` or a program's full path);
+a script such as `scripts/deploy.ps1` gets the team's first repository until you choose. With No repository,
+**Folder** is one of the team's folders, typed or picked with **Browse…**, or empty for the team's documents folder.
+The fields have plain labels (**Name**, **Folder inside it**, **Arguments**, **Time limit (seconds)**, **Secret from
+a Connection**, **Check afterwards (optional)**, **Ask me again if these files change (optional)**), and each has an
+(i) that opens a short explanation with an example; a second click, Escape or a click elsewhere closes it, and Escape
+closes only the explanation, not the dialog. A program can take a secret from a
 Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
 [Connections and integrations](connections-and-integrations.md#programs-agents-may-run).
 
@@ -1266,8 +1284,12 @@ when none is found, or with the version it found when that is older. Where the a
     chat. There is one of each, whichever teams use it. Every team that uses a script runs the same saved version:
     the last one saved.
   - **A team's use of it** is the team's own: the script's member on that team, the setting values, the timeout
-    and the most tells per run, the triggers, the saved values, the script's data folder and the list of runs. Two
-    teams' runs of one script never see each other's values, folders or runs.
+    and the most tells per run, the triggers, the saved values, the script's data folder, the list of runs and the
+    reports. Two teams' runs of one script never see each other's values, folders or runs.
+  - **The script's member pane** on the team's page shows how the last run went and, under it, the newest five lines
+    the runs reported (`report()`), newest first, each with its time; a Test run's line says so. A run that reports
+    nothing leaves those lines as they are, so a script that checks every few minutes shows what it last did, not
+    each check. The team keeps its newest 50 reports. A Cloud Link viewer sees the same pane.
   - **A run is always one team's.** It runs in that team's sandbox with that team's folders, network list,
     integrations and environment. Two teams can run the same script at the same time.
   - **Unassigned** is a script no team uses yet. You can edit, check and save it. It cannot run until it is enabled
@@ -1286,12 +1308,15 @@ when none is found, or with the version it found when that is older. Where the a
   Scripts page and the editor work without it.
 - **The Scripts page** (sidebar) lists every script with the teams that use it (or **Unassigned**) and how the last
   run went.
-  - **New script** asks for the team, a name and what to start from: **Describe it**, a blank script, or a starter
+  - **New script** and **Import…** each open a dialog. Cancel, Escape or the close button closes it without making
+    anything; if making the script fails, the dialog stays open with the error.
+  - **New script** asks for a name, what it does, the team and what to start from: **Describe it**, a blank script, or a starter
     (watch a folder, poll a page, ask an agent about each new item, a daily report). The team list has
     **Unassigned**: with a team the script is made and enabled on it in one step; with Unassigned no team uses it
     yet. A starter declares the settings it reads; set them in the script's Settings. With **Describe it** you type
     what the script should do: the script opens in the designer and its Concierge writes it from your description.
-  - **Import…** makes a new script from an exported script file, enabled on the team you pick or Unassigned. It
+  - **Import…** makes a new script from an exported script file, enabled on the team you pick or Unassigned; picking
+    the file imports it. It
     arrives as working files, not saved: nothing runs it until you read it and press Save, and Save checks it like
     any other script.
 - **A script's tile** on a team's page shows that team's last run of it, names the other teams that use it, and
@@ -1318,8 +1343,11 @@ when none is found, or with the version it found when that is older. Where the a
   - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
     (up to 1 MB each, at most 500 files); each row has Rename and Delete. A run and the code concierge are given every
     file and folder, however many folders the script has; a script's folder that holds more than 20,000 files and
-    folders together is not listed, run or copied, and the error says so. A new file's path starts in the folder of the open file,
-    and an upload goes there. Renaming to a path in another folder moves the file.
+    folders together is not listed, run or copied, and the error says so. **New file** and **New folder** open a dialog
+    ("New file" / "New folder") with one path field, which has the focus, and Cancel and Add file / Add folder; Cancel,
+    Escape or the close button make nothing, and a path that cannot be made (one already there, say) keeps the dialog
+    open with the reason in it. A new file's path starts in the folder of the open file, and an upload goes there.
+    Rename edits the row's path in place; renaming to a path in another folder moves the file.
   - **The editor** colours JavaScript and JSON, numbers the lines and finds text with Ctrl+F (Cmd+F on a Mac). What
     you type is written to the script's working files as you go. **Tab** indents the line or the selected lines and
     **Shift+Tab** outdents them; to leave the editor with the keyboard, press **Esc** and then Tab.
@@ -1465,6 +1493,7 @@ when none is found, or with the version it found when that is older. Where the a
   | `saved.get(name, fallback)`, `await saved.set(name, value)` | Values kept between that team's runs; a set is stored at once |
   | `log(...)` | A line in the run's output |
   | `await output(value)` | The run's result |
+  | `await report(text)` | One line on what the run did, shown with its time on the script's member pane of the team; a run that reports nothing leaves the pane as it is |
   | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
   | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
   | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web APIs, under the team's rule for it, or of a mailbox turned on for the team |

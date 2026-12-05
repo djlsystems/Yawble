@@ -98,6 +98,19 @@ public sealed class HostTaskService
 
     public HostTaskStore Store => _store;
 
+    /// <summary>
+    /// Where the person's own entry runs when it names neither a repository nor a folder ("No repository", no folder
+    /// chosen): the team's documents folder. Any other entry is returned as it is.
+    /// </summary>
+    public HostTaskDef Placed(long teamId, HostTaskDef def)
+    {
+        if (def.Folder is not null || !string.IsNullOrWhiteSpace(def.Repo)) return def;
+        string docs;
+        try { docs = Path.GetFullPath(_docsRootOf(teamId)); }
+        catch (InvalidOperationException) { throw new ArgumentException("no such team"); }
+        return def with { Repo = "", Workdir = ".", Folder = docs };
+    }
+
     /// <summary>Where the app keeps the az.cmd it puts first on a program's PATH (<see cref="TaskProcess.PutUtf8AzureCliFirst"/>). Null: none.</summary>
     public string? ShimDir { get; set; }
 

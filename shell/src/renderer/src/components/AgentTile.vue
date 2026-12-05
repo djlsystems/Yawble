@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { linkParts } from '../links';
-import { cliVariantLabel, installable, signInModeLabel } from '../agentClis';
+import { cliVariantLabel, installable, signInModeLabel, wrongBuildLabel } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import type { AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/coreTypes';
@@ -39,6 +39,9 @@ const emit = defineEmits<{ terminal: []; test: []; commandLine: []; model: []; u
 
 const kinds: Record<string, string> = { native: 'official installer', npm: 'npm', homebrew: 'Homebrew', winget: 'WinGet', other: 'other' };
 const found = computed(() => !!props.detected?.found);
+// Installed, but the other build of its command (Grok 1.0.x for the unified agent): no Terminal or Test, its runs stop.
+const wrongBuild = computed(() => found.value && !!props.detected?.wrongAgent);
+const runnable = computed(() => found.value && !wrongBuild.value);
 const terminalOk = computed(() => props.mayTerminal);
 const installOk = computed(() => props.mayInstall);
 const changeOk = computed(() => props.mayChange);
@@ -51,7 +54,7 @@ const variant = computed(() => cliVariantLabel(props.detected?.variant));
     <header class="bar">
       <h3>{{ title }}</h3>
       <span v-if="custom" class="chip mine" data-test="tile-chip">My agent · based on {{ baseTitle }}</span>
-      <span v-else class="chip" :class="found ? 'ok' : 'missing'" data-test="cli-found">{{ found ? 'Found' : 'Not found' }}</span>
+      <span v-else class="chip" :class="runnable ? 'ok' : 'missing'" data-test="cli-found" :data-wrong-build="wrongBuild || undefined">{{ wrongBuild ? wrongBuildLabel(cliId) : found ? 'Found' : 'Not found' }}</span>
       <span v-if="version?.changed" class="warn small" data-test="version-changed">
         Version changed since the last run: {{ version.lastRun }} → {{ version.detected }}
       </span>
@@ -62,7 +65,7 @@ const variant = computed(() => cliVariantLabel(props.detected?.variant));
       </span>
       <span class="grow"></span>
       <!-- Terminal: the agent's own TUI, no prompt; Test: the same with the diagnostic prompt (version, cwd, HOME, read/write checks). -->
-      <template v-if="found">
+      <template v-if="runnable">
         <button class="small-btn" :data-test="`terminal-${cliId}`" v-change :disabled="!!starting || !terminalOk" :aria-busy="starting === 'terminal'"
           title="Open this agent's interactive session in the terminal pane (no prompt)" @click="emit('terminal')">
           <BusyLabel :busy="starting === 'terminal'" text="Starting…">Terminal</BusyLabel></button>

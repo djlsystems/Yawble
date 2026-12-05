@@ -11,6 +11,8 @@ import McpServersPanel from './McpServersPanel.vue';
 import TasksPanel from './TasksPanel.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import InfoTip from './InfoTip.vue';
+import { integrationsTips } from '../settingsTips';
 import { cloudAllowed } from '../cloudAllows';
 import OnlyOnComputer from './OnlyOnComputer.vue';
 
@@ -141,6 +143,7 @@ onMounted(load);
         <input v-model="newCli" class="mono" placeholder="a command name, e.g. vercel" data-test="integration-new" @keydown.enter="addCli" />
         <button :disabled="!newCli.trim() || busy !== null || !mayAddCli" data-test="integration-add" :aria-busy="busyMethod === 'integrations.detect'" @click="addCli"><BusyLabel :busy="busyMethod === 'integrations.detect'" text="Adding…">+ Add CLI</BusyLabel></button>
         <span class="muted small">It is looked for on this computer, then you choose what it may run.</span>
+        <InfoTip :text="integrationsTips.cli" label="CLIs" test="tip-integrations-cli" />
       </div>
       <OnlyOnComputer v-if="unknownCli" :api="api" group="hostPrograms" />
     </div>

@@ -167,4 +167,53 @@ public class TeamActionsTests
         Assert.DoesNotContain(env, e => e == "HOME=/tmp/evil" || e == "PATH=/evil");
         Assert.Empty(SandboxRequestInvariants.Check(compiled, run));
     }
+
+    public static TheoryData<TargetOs, CredentialMode> SecretNameRuns() => new()
+    {
+        { TargetOs.Linux, CredentialMode.ClaudeSubscription }, { TargetOs.Windows, CredentialMode.ClaudeApiKey },
+        { TargetOs.MacOS, CredentialMode.ClaudeGatewaySignIn }, { TargetOs.Linux, CredentialMode.GrokApiKey },
+        { TargetOs.Windows, CredentialMode.CopilotGatewaySignIn },
+    };
+
+    // A team's own variable may have a secret-sounding name (it once stopped every run of the team with "a credential
+    // variable may carry only the run token placeholder"): it is given to the run as the team set it.
+    [Theory]
+    [MemberData(nameof(SecretNameRuns))]
+    public void ATeamVariable_WithASecretSoundingName_ReachesTheRun(TargetOs os, CredentialMode mode)
+    {
+        var team = new Dictionary<string, string>
+        {
+            ["PURELOVE_MCP_KEY"] = "djl_abc123", ["DB_PASSWORD"] = "pw", ["API_TOKEN"] = "tok", ["CLIENT_SECRET"] = "sec",
+        };
+        Assert.Empty(TeamEnv.Problems([.. team]));
+        var run = PolicyFixtures.Run(os, mode) with { TeamEnv = team };
+        var compiled = SandboxRequestCompiler.Compile(PolicyFixtures.Global, null, null, run);
+        var env = compiled.Request["process"]!["env"]!.AsArray().Select(e => e!.GetValue<string>()).ToArray();
+        foreach (var (k, v) in team) Assert.Contains($"{k}={v}", env);
+        Assert.Empty(SandboxRequestInvariants.Check(compiled, run));
+    }
+
+    [Fact]
+    public void TheNameCheck_StillGuardsTheAppsOwnVariables()
+    {
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription);
+        var env = new Dictionary<string, string> { ["CLAUDE_CODE_OAUTH_TOKEN"] = run.RunToken, ["SOME_TOKEN"] = "real-secret" };
+        Assert.Contains(SandboxRequestInvariants.CheckCredentials(env, run), p => p.Contains("SOME_TOKEN", StringComparison.Ordinal));
+
+        // A team variable is the team's only with the team's own value; anything else is checked by name.
+        var teamRun = run with { TeamEnv = new Dictionary<string, string> { ["SOME_TOKEN"] = "team-value" } };
+        Assert.Contains(SandboxRequestInvariants.CheckCredentials(env, teamRun), p => p.Contains("SOME_TOKEN", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ATeamVariable_NeverCarriesTheRunToken_AndAgentCredentialNamesStayReserved()
+    {
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription);
+        var teamRun = run with { TeamEnv = new Dictionary<string, string> { ["MY_KEY"] = run.RunToken } };
+        var env = new Dictionary<string, string> { ["CLAUDE_CODE_OAUTH_TOKEN"] = run.RunToken, ["MY_KEY"] = run.RunToken };
+        Assert.Contains(SandboxRequestInvariants.CheckCredentials(env, teamRun), p => p.Contains("MY_KEY", StringComparison.Ordinal));
+
+        foreach (var name in AgentPresets.CredentialVariables.Append("YAWBLE_RUN_TOKEN"))
+            Assert.Contains(TeamEnv.Problems([new(name, "x")]), p => p.Contains("set by the app", StringComparison.Ordinal));
+    }
 }

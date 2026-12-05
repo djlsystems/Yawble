@@ -838,7 +838,7 @@ public sealed class ScriptsRpc
         };
     }
 
-    /// <summary>A team's use of a script on the wire: the team, its member for the script, its limits, whether its run goes, and its last run.</summary>
+    /// <summary>A team's use of a script on the wire: the team, its member for the script, its limits, whether its run goes, its last run, and its newest reports (<see cref="ReportsShown"/>).</summary>
     private JsonObject UseJson(ScriptUse u)
     {
         var last = _store.Runs(u.Id, 1).FirstOrDefault();
@@ -848,8 +848,15 @@ public sealed class ScriptsRpc
             ["timeoutMin"] = u.TimeoutMin, ["maxTells"] = u.MaxTells,
             ["running"] = _runner.IsRunning(u.Id),
             ["lastRun"] = last is null ? null : RunJson(last, withLog: false),
+            ["reports"] = new JsonArray([.. _store.Reports(u.Id, ReportsShown).Select(r => (JsonNode?)new JsonObject
+            {
+                ["id"] = r.Id, ["runId"] = r.RunId, ["text"] = r.Text, ["test"] = r.Test, ["at"] = r.At,
+            })]),
         };
     }
+
+    /// <summary>How many of a use's newest reports its JSON carries (<c>reports</c>, newest first).</summary>
+    public const int ReportsShown = 5;
 
     private static JsonArray ProblemsJson(IEnumerable<ScriptProblem> problems) =>
         new([.. problems.Select(x => (JsonNode?)new JsonObject { ["message"] = x.Message, ["file"] = x.File, ["line"] = x.Line })]);

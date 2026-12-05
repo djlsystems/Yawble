@@ -82,6 +82,15 @@ export async function output(value) {
 }
 
 /**
+ * One line on what the run did, shown with its time on the script's member pane of the team (newest first) and kept
+ * after the run: report(`Sent "${subject}" from ${from} to ${numbers}`). Call it only when the run did something: a
+ * run that reports nothing leaves the pane's lines as they are. Line breaks become spaces; at most 500 characters.
+ */
+export async function report(text) {
+  await rpc('report', { text: String(text ?? '') });
+}
+
+/**
  * Tells an agent. `to` is a member's name in the script's team, or { team } for another team's Manager.
  * options: wait (wait for the outcome and return the reply), reply (the shape the reply must have, such as
  * { tobacco: 'string', confidence: 'number' }), timeoutSec, attach (files to hand over).
