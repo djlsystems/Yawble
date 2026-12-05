@@ -47,6 +47,8 @@ public static class PushAccess
             Ui.ScriptsRpc.ProposalsEvent,
             // A turn of a script's code concierge as it streams: what scripts.codeChat reads.
             Scripts.ScriptCodeConcierge.TurnEvent,
+            // A script's Explain words changed, or a pass over them started or ended: what scripts.explain reads.
+            Scripts.ScriptExplain.WordsEvent,
             // A Debug run paused (the place only: its file, line and reason, what scripts.debugState gives any viewer) or
             // went on, and a script's breakpoints changed (scripts.breakpoints is a read).
             Ui.ScriptsRpc.DebugPausedEvent,

@@ -2207,3 +2207,39 @@ export interface ScriptCodeTurn {
 
 /** scripts.codeChat: the agent picked for the script's chat and its model ('': the agent's default), the messages, and the turn that runs. */
 export interface ScriptCodeChat { scriptId: number; agent: string; model: string; messages: ScriptCodeMessage[]; turn: ScriptCodeTurn | null }
+
+/**
+ * The plain-language words of a script's Explain dialog, written by an agent over the script's saved version and checked
+ * by the core (Scripts/ScriptExplainWords.cs): every step and walk step is a real line of a saved file.
+ */
+export interface ExplainWords {
+  /** One line, for the dialog header. */
+  description: string;
+  summary: {
+    what: string;
+    /** Numbered steps. */
+    how: string[];
+    /** If something goes wrong. */
+    wrong: string[];
+    /** What a Test run does. */
+    testRun: string;
+  };
+  /** Keyed by the line a statement starts on (file + line), sorted by file then line. */
+  steps: { file: string; line: number; title?: string; text: string; reads?: string; writes?: string; sends?: string }[];
+  /** 2-4 likely paths through the script, e.g. "2 new emails", "No new mail". */
+  walks: { name: string; steps: { file: string; line: number; note?: string }[] }[];
+}
+
+/** What a script needs, from its saved script.json and code (never from the agent): integrations, host tasks, setting names, its integrations' hosts. */
+export interface ScriptExplainNeeds { integrations: string[]; hostTasks: string[]; settings: string[]; hosts: string[] }
+
+/**
+ * scripts.explain (and scripts.explainRefresh, which starts a pass and answers the same): words null until a pass wrote
+ * them; stale: words there are, for another saved version; working: a pass runs; error: why the last pass failed (the
+ * words are the earlier ones); savedCode: the saved version's JavaScript files' text by path (null before the first
+ * Save), which the dialog charts so the words' lines land on the right boxes.
+ */
+export interface ScriptExplainAnswer { words: ExplainWords | null; stale: boolean; working: boolean; error?: string; needs: ScriptExplainNeeds; savedCode?: Record<string, string> | null }
+
+/** The scripts.explainChanged push: a script's words changed, or a pass over them started or ended. */
+export interface ScriptExplainChanged extends ScriptExplainAnswer { id: number }
