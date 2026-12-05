@@ -375,10 +375,11 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
                 throw new ScriptProblem($"{script.Name} does not accept a start by {kind}: its script.json accepts {string.Join(", ", manifest.Triggers)}");
             var settings = manifest.Effective(Merged(_store.Settings(script.MemberId), options.Settings));
             var context = new ScriptRunContext(runId, script, input, settings, options.Test, options.TellReplies, restartOf);
-            launch = new ScriptLaunch(export, manifest.Main, _node, bytes => OnOutput(live, bytes), debug: options.Debug);
+            launch = new ScriptLaunch(export, manifest.Main, _node, bytes => OnOutput(live, bytes, error: false), debug: options.Debug,
+                errorOutput: bytes => OnOutput(live, bytes, error: true));
             live.Launch = launch;
             var debug = options.Debug ? DebugSession(script, runId, live) : null;
-            var bus = new ScriptBus(context, _store, Calls, live, live.Token, debug) { Reported = () => RunChanged?.Invoke(runId) };
+            var bus = new ScriptBus(context, _store, Calls, live, live.Token, debug) { Reported = () => RunChanged?.Invoke(runId), Returned = live.OnReturned };
             lock (_lock)
             {
                 live.Bus = bus;
@@ -388,13 +389,24 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             var outcome = await _launcher.RunAsync(new LaunchRequest(script.Team, script.Member, RunKind.Headless, "script", null, Probe: launch, Tools: bus), live.Token);
             exitCode = outcome.Exit?.ExitCode;
             live.EndCalls(); // the process is gone: what its calls still wait for or hold (a lease, a request to the person) is let go
+            // The script returned and Node.js was exiting on its own with exit code 0 (the module said so before the
+            // process ended), and Node.js wrote nothing to standard error after that: a code other than 0 reported then
+            // is not the script's failure. Its run succeeds, and its output names the code the sandbox reported.
+            var end = outcome.End;
+            if (live.Ended is null && end == RunEnd.Failed && outcome.Exit is { Limit: null } && live.ReturnedQuietly())
+            {
+                OnText(live, $"\n[yawble] the script returned normally; the sandbox then reported exit code {exitCode} with no message, so the run counts as succeeded\n");
+                (end, exitCode) = (RunEnd.Completed, 0);
+            }
             (string Status, string? Reason) ended = live.Ended is { } asked
                 ? (asked, AskedReason(asked, script, live))
-                : outcome.End switch
+                : end switch
                 {
                     RunEnd.Completed => (ScriptRunStatus.Succeeded, null),
                     RunEnd.Stopped => (ScriptRunStatus.Stopped, "stopped"),
                     RunEnd.Interrupted => (ScriptRunStatus.Interrupted, outcome.Reason),
+                    // A hard limit the run was stopped on is its reason, word for word.
+                    RunEnd.Failed when outcome.Exit?.Limit is not null && outcome.Reason is { } limit => (ScriptRunStatus.Failed, limit),
                     RunEnd.Failed => (ScriptRunStatus.Failed, LastErrorLine(live) ?? $"it ended with exit code {exitCode}"),
                     _ => (ScriptRunStatus.Failed, outcome.Reason ?? outcome.End.ToString()),
                 };
@@ -557,26 +569,32 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
 
     // ------------------------------------------------------------------ output and the timeout
 
-    private void OnOutput(Live live, ReadOnlyMemory<byte> bytes)
+    /// <summary>Standard output or standard error as it arrives: each has its own decoder, and both go to the run's log in arrival order.</summary>
+    private void OnOutput(Live live, ReadOnlyMemory<byte> bytes, bool error)
     {
         string text;
-        lock (live.Decoder)
+        var decoder = error ? live.ErrorDecoder : live.Decoder;
+        lock (decoder)
         {
-            var chars = new char[live.Decoder.GetCharCount(bytes.Span, flush: false)];
-            var n = live.Decoder.GetChars(bytes.Span, chars, flush: false);
+            var chars = new char[decoder.GetCharCount(bytes.Span, flush: false)];
+            var n = decoder.GetChars(bytes.Span, chars, flush: false);
             text = new string(chars, 0, n);
         }
-        OnText(live, text);
+        OnText(live, text, error);
     }
 
-    private void OnText(Live live, string text)
+    private void OnText(Live live, string text, bool error = false)
     {
         if (text.Length == 0) return;
         lock (live.Pending)
         {
             live.Pending.Append(text);
-            live.Tail.Append(text);
-            if (live.Tail.Length > 8192) live.Tail.Remove(0, live.Tail.Length - 4096);
+            if (error)
+            {
+                live.ErrorTail.Append(text);
+                if (live.ErrorTail.Length > 8192) live.ErrorTail.Remove(0, live.ErrorTail.Length - 4096);
+                if (live.ReturnedCode is not null) live.ErrorAfterReturn = true;
+            }
         }
         Output?.Invoke(live.RunId, text);
         if (FlushLog(live, final: false)) return;
@@ -599,19 +617,36 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             live.Pending.Clear();
         }
         // In order: a late write of an earlier part must not land after a later part's.
-        lock (live.Decoder) _store.AppendLog(live.RunId, text);
+        lock (live.LogLock) _store.AppendLog(live.RunId, text);
         return true;
     }
 
-    /// <summary>The last line of the run's output that reads like an error ("main.js:14 TypeError: ..."), else its last line.</summary>
+    /// <summary>
+    /// Why a failed run failed, from its standard error only (what log() and console.log print is never the reason): the
+    /// last line that reads like an error ("TypeError: ...", Node.js's "Warning: Detected unsettled top-level await ..."),
+    /// else its last line that is neither a stack frame, a code frame's caret, Node.js's version line nor one of Node.js's
+    /// own process warnings (an experimental feature's two lines); null when none is left.
+    /// </summary>
     private static string? LastErrorLine(Live live)
     {
-        string[] lines;
-        lock (live.Pending) lines = live.Tail.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var error = lines.LastOrDefault(l => l.Contains("Error", StringComparison.Ordinal) && !l.StartsWith("at ", StringComparison.Ordinal));
-        var line = error ?? lines.LastOrDefault(l => !l.StartsWith("at ", StringComparison.Ordinal) && !l.StartsWith("Node.js v", StringComparison.Ordinal));
+        string tail;
+        lock (live.Pending) tail = live.ErrorTail.ToString();
+        return LastErrorLine(tail);
+    }
+
+    internal static string? LastErrorLine(string standardError)
+    {
+        var lines = standardError.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var error = lines.LastOrDefault(l => (l.Contains("Error", StringComparison.Ordinal) || l.StartsWith("Warning: ", StringComparison.Ordinal))
+            && !l.StartsWith("at ", StringComparison.Ordinal) && !NodeWarning(l));
+        var line = error ?? lines.LastOrDefault(l => !l.StartsWith("at ", StringComparison.Ordinal) && !l.StartsWith("Node.js v", StringComparison.Ordinal)
+            && !NodeWarning(l) && l.Trim('^', '~') != "");
         return line is { Length: > 300 } ? line[..300] : line;
     }
+
+    /// <summary>"(node:4242) [UNDICI-EHPA] Warning: ..." and the "(Use `node --trace-warnings ...`" line after it.</summary>
+    private static bool NodeWarning(string line) =>
+        System.Text.RegularExpressions.Regex.IsMatch(line, @"^\(node:\d+\) ") || line.StartsWith("(Use `node --trace-", StringComparison.Ordinal);
 
     /// <summary>Ends the run as timed out once the time it spent not waiting passes its script's timeout; null when the script has none.</summary>
     private IDisposable? WatchTimeout(ScriptUse script, Live live)
@@ -651,9 +686,30 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         public ScriptDebugSession? Debug { get; set; }
         public bool HasSlot { get; set; }
         public Decoder Decoder { get; } = Encoding.UTF8.GetDecoder();
+        public Decoder ErrorDecoder { get; } = Encoding.UTF8.GetDecoder();
+        public Lock LogLock { get; } = new();
         public StringBuilder Pending { get; } = new();
-        public StringBuilder Tail { get; } = new();
+
+        /// <summary>The end of its standard error (guarded by <see cref="Pending"/>): where a failed run's reason is found.</summary>
+        public StringBuilder ErrorTail { get; } = new();
         public int FlushScheduled;
+
+        /// <summary>The exit code the module said Node.js is exiting with, once the script returned; null until then (guarded by <see cref="Pending"/>).</summary>
+        public int? ReturnedCode { get; private set; }
+
+        /// <summary>Standard error arrived after the script returned (guarded by <see cref="Pending"/>).</summary>
+        public bool ErrorAfterReturn { get; set; }
+
+        public void OnReturned(int exitCode)
+        {
+            lock (Pending) ReturnedCode ??= exitCode;
+        }
+
+        /// <summary>The script returned with exit code 0 and nothing was written to standard error after that.</summary>
+        public bool ReturnedQuietly()
+        {
+            lock (Pending) return ReturnedCode == 0 && !ErrorAfterReturn;
+        }
 
         /// <summary>Set when the person stopped it or it timed out: what its status is to be.</summary>
         public string? Ended { get; private set; }

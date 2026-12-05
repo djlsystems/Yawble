@@ -46,6 +46,18 @@ async function call(method, params) {
 const start = await rpc('run.start', { api: API });
 if (!start || start.api !== API) throw new Error('this script needs a newer Yawble');
 
+// The script returned and left nothing to do: Node.js is about to exit on its own with this exit code. The app hears it
+// before the process ends, so an exit code the sandbox reports afterwards without a word is not taken for the script's
+// failure. A throw, an unhandled rejection or process.exit() never gets here; process.exitCode set by the script is
+// passed on as it is.
+let returned = false;
+process.on('beforeExit', (code) => {
+  if (returned) return;
+  returned = true;
+  const exitCode = Number(process.exitCode ?? code ?? 0);
+  rpc('run.end', { exitCode: Number.isInteger(exitCode) ? exitCode : 1 }).catch(() => {});
+});
+
 /** What started this run: { kind, ... } with the changed files, the event's item, a tell's text, an agent's input, or the fire time. */
 export const trigger = Object.freeze(start.trigger ?? { kind: 'person' });
 
