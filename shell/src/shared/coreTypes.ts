@@ -678,10 +678,20 @@ export interface WatchInfo {
 }
 /** A secret a program gets, by where it comes from: the Connection's name and field, and the variable it arrives in. Never a value. */
 export interface TaskAskSecret { env: string; connection: string; field: string }
+/**
+ * A checked parameter of a program agents may run: its place is an argument that is exactly "{name}". commit: a commit
+ * of the task's own repository (passed as its full sha); int: a whole number from min to max; choice: one of choices.
+ */
+export interface TaskParam { name: string; kind: 'commit' | 'int' | 'choice'; min?: number | null; max?: number | null; choices?: string[] | null }
 /** What a request to run a program shows the person: exactly what would run. */
 export interface TaskAskDetail {
   commit: string; program: string; workdir: string; args: string[]; timeout_s: number; env_names: string[]; pin_mode: 'files' | 'commit';
   pinned: string[]; warnings: string[]; standingApproval: boolean;
+  /**
+   * The program's parameters, and which of `args` (already filled in) holds each value: an index per parameter, in the
+   * order of `params`, or by name. Absent or empty for a program without parameters (and from an older core).
+   */
+  params?: TaskParam[] | null; paramArgs?: number[] | Record<string, number> | null;
   /** Each binding as shown ("GH_TOKEN ← Connection 'Name' (field)"): names only, never a value. */
   env_from_connections?: string[];
   /** Who asks: concierge, manager, member, script or companion (absent: read from the ask's requester key). */
@@ -705,6 +715,8 @@ export interface IntegrationAsk {
   id: number; at: string; integration: string; teamId: number; member: string; command: string; reason: string; deliverable: number;
   repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string | null; detail?: TaskAskDetail | null;
   team?: string | null; asker?: string | null;
+  /** A request to run a program with parameters: the same as detail's, when the core sends them beside it. */
+  args?: string[] | null; params?: TaskParam[] | null; paramArgs?: number[] | Record<string, number> | null;
 }
 export interface HostTaskDef {
   name: string; repo: string; program: string; args: string[]; workdir: string; timeoutSeconds: number; envNames: string[]; watch: string[];
@@ -717,6 +729,8 @@ export interface HostTaskDef {
   checkAfter?: string | null;
   /** The full path of the team's folder it runs in, for a program that runs outside every repository. Omitted otherwise. */
   folder?: string | null;
+  /** Its checked parameters, each used by one argument that is exactly "{name}". Omitted, null or empty: none. */
+  params?: TaskParam[] | null;
 }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
@@ -732,6 +746,8 @@ export interface TaskRun {
   killedBy: 'timeout' | 'app-exit' | 'person' | null; outputBytes: number | null; truncated: boolean; logPath: string | null; dirtyAfter: boolean | null;
   askId: number | null; requestedBy: string | null; missingEnv: string | null;
   waitsForRunId?: number | null; waitsForTaskName?: string | null; notRunReason?: string | null;
+  /** The value of each parameter it ran with ({name: value as passed}); absent or null for a program without parameters. */
+  values?: Record<string, string> | null;
 }
 export interface HostTaskInfo {
   id: number; def: HostTaskDef; commandLine: string; approval: 'asks' | 'always' | 'always-but-changed'; approvedAt: string | null; approvedCommit: string | null;
@@ -747,6 +763,8 @@ export interface HostTaskInfo {
   envFromConnectionsShown?: string[];
   /** Its allowed runs that wait for another run to finish, first to start first; absent from an older core. */
   queuedRunIds?: number[];
+  /** Its parameters, when the core sends them beside the definition (else def.params). */
+  params?: TaskParam[] | null;
 }
 /**
  * tasks.alwaysAllow's answer: what an entry's Always allow covers (lines: in the person's words), whether it is on now,
@@ -1867,7 +1885,7 @@ export interface TaskDefInput {
   repo?: string; args?: string[]; workdir?: string; timeoutSeconds?: number; envNames?: string[]; watch?: string[];
   pinMode?: 'files' | 'commit'; commandLineOnly?: boolean;
   envFromConnections?: { name: string; connectionId: number | string; field: string; connectionName?: string }[] | null;
-  description?: string | null; checkAfter?: string | null; folder?: string | null;
+  description?: string | null; checkAfter?: string | null; folder?: string | null; params?: TaskParam[] | null;
 }
 
 /**
