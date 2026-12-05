@@ -517,23 +517,27 @@ function guardStale(g, owner) {
 }
 
 /**
- * Takes `<lock>.takeover`, the guard only whose holder may replace an existing lock: true when it is ours. A guard whose
- * owner is gone is removed (only that file: one another run made meanwhile is left) and taking it is tried once more.
+ * Takes `<lock>.takeover`, the guard only whose holder may replace an existing lock: null when it is ours, else the
+ * refusal. `busy` is the refusal while another run holds the guard. A guard is never removed here: no check made before
+ * removing a file by its name can stop another run from putting its own live guard there in between. A guard whose owner
+ * is gone (a run that ended inside a takeover, which lasts milliseconds) is left for a person to delete, and this run
+ * refuses. A guard that vanished while it was read is tried once more.
  */
-function takeGuard(guard, owner, log) {
+function takeGuard(guard, owner, log, busy) {
   const line = JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), time: new Date().toISOString() }) + '\n';
   for (let attempt = 0; attempt < 2; attempt++) {
-    try { writeFileSync(guard, line, { flag: 'wx' }); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    try { writeFileSync(guard, line, { flag: 'wx' }); return null; } catch (e) { if (e.code !== 'EEXIST') throw e; }
     let g;
     try { g = readHeld(guard); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
     if (!guardStale(g, owner)) {
       log(`> another run is taking over the lock right now (${guard}, ${shown(g.text.trim())})`);
-      return false;
+      return busy;
     }
-    log(`> removing ${guard}: its owner is gone (${shown(g.text.trim())})`);
-    try { if (readHeld(guard).id === g.id) rmSync(guard, { force: true }); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const held = parseLock(g.text);
+    log(`> ${guard} was left by a run that ended during a takeover (pid ${shown(held?.pid)}, started ${shown(held?.start)}, since ${shown(held?.time ?? g.mtime.toISOString())})`);
+    return `another release run ended during a takeover and left ${guard}, which is safe to delete once no release is running on this machine: nothing was changed`;
   }
-  return false;
+  return busy;
 }
 
 /** Removes `guard` only while it is still this run's. */
@@ -552,7 +556,8 @@ function releaseGuard(guard, owner) {
  * older format, or unreadable), or whose owner's start time cannot be compared, is kept until it is 3 h old.
  * A takeover replaces the lock only under the guard `<lock>.takeover` (created 'wx'), and only when the lock is still
  * the very file, with the very text, that was inspected: a lock another run took or made meanwhile is inspected again
- * (its owner normally runs, so this run refuses). After two such rounds it refuses. The new line goes to a temp file
+ * (its owner normally runs, so this run refuses). After two such rounds it refuses. A guard left by a run that ended
+ * inside a takeover is never removed by this run: it refuses and names the file for a person to delete. The new line goes to a temp file
  * that is renamed into place. Each take-over says so in one line.
  */
 export function takeLock(lock, platform, tag, owner, log) {
@@ -583,7 +588,8 @@ export function takeLock(lock, platform, tag, owner, log) {
           return refusal;
         } else takeOver = `its owner (${who}) still runs, but the lock is over 3 h old`;
       }
-      if (!takeGuard(guard, owner, log)) return refusal;
+      const guardRefusal = takeGuard(guard, owner, log, refusal);
+      if (guardRefusal) return guardRefusal;
       try {
         let now = null;
         try { now = readHeld(lock); } catch (e) { if (e.code !== 'ENOENT') throw e; }
