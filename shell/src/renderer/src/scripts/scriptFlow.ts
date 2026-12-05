@@ -155,6 +155,15 @@ class FlowBuilder {
     this.srcLines = code.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   }
 
+  /** Whether a String token ends with its own quote (one that is not the tail of an escape such as \'). */
+  private closed(s: SyntaxNode): boolean {
+    if (s.to - s.from < 2) return false;
+    const quote = this.src[s.from];
+    if (this.src[s.to - 1] !== quote) return false;
+    const last = s.lastChild;
+    return !(last && last.name === 'Escape' && last.to === s.to);
+  }
+
   build(manifest: unknown): ScriptFlow {
     const tree = parser.parse(this.src);
     let errorAt = -1;
@@ -162,6 +171,9 @@ class FlowBuilder {
       enter: (n) => {
         if (errorAt >= 0) return false;
         if (n.type.isError) { errorAt = n.from; return false; }
+        // An unterminated string is a String token that runs to the line's end (or the file's) without its closing
+        // quote; the parser marks the error only at the next token, a line late or never at the file's end.
+        if (n.name === 'String' && !this.closed(n.node)) { errorAt = n.from; return false; }
         return undefined;
       },
     });

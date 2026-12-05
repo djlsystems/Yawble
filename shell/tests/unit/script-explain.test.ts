@@ -6,9 +6,9 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ScriptsView from '../../src/renderer/src/scripts/ScriptsView.vue';
 import ScriptExplainDialog from '../../src/renderer/src/scripts/ScriptExplainDialog.vue';
-import { parseScriptFlow } from '../../src/renderer/src/scripts/scriptFlow';
+import { nodeAtLine, parseScriptFlow } from '../../src/renderer/src/scripts/scriptFlow';
 import { FLOW_KINDS, KIND_INFO, WALK_STEP_MS, layoutFlow } from '../../src/renderer/src/scripts/scriptFlowLayout';
-import { keepCodePane, scriptRequest, type ExplainWords, type ScriptDetail, type ScriptExplainAnswer } from '../../src/renderer/src/scripts/scripts';
+import { SCRIPT_EXPLAIN_CHANGED, keepCodePane, scriptRequest, type ExplainWords, type ScriptDetail, type ScriptExplainAnswer } from '../../src/renderer/src/scripts/scripts';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
@@ -408,6 +408,49 @@ describe('the Explain dialog without words, and its states', () => {
     const w2 = await dialog(f, { file: 'script.json', text: '{}' });
     expect(f.calls.find((c) => c.method === 'scripts.read')?.params).toEqual({ id: 9, path: 'main.js' });
     expect(w2.text()).toContain("log('from disk')");
+  });
+
+  it('unsaved typing with words: the saved main file is charted, a note says so, and the words sit on the boxes they were written for', async () => {
+    // A line typed above the import moves every statement down by one in the editor.
+    const typed = INBOX_SMS.replace('import { trigger', "log('typed above');\nimport { trigger");
+    const unsavedScript = { ...script, unsaved: true } as ScriptDetail;
+    const w = await dialog(fake(withWords({ savedCode: { 'main.js': INBOX_SMS } })), { text: typed, script: unsavedScript });
+    expect(w.get('[data-test=explain-unsaved]').text()).toBe('You have unsaved changes. This chart and its words are for the saved script.');
+    expect(w.text()).not.toContain("log('typed above')");
+
+    const saved = parseScriptFlow(INBOX_SMS, 'main.js');
+    const inbox = nodeAtLine(saved, 'main.js', 8)!;
+    expect(inbox.kind).toBe('network');
+    await box(w, inbox.id).trigger('click');
+    expect(w.get('[data-test=explain-step-title]').text()).toBe('Ask the Inbox for new mail');
+    expect(w.get('[data-test=explain-step-code]').text()).toContain("integration('Inbox').call('list'");
+
+    // The saved.get line (line 7 in the saved file) keeps its own title, never the Inbox words.
+    await box(w, nodeAtLine(saved, 'main.js', 7)!.id).trigger('click');
+    expect(w.get('[data-test=explain-step-title]').text()).not.toBe('Ask the Inbox for new mail');
+    expect(w.get('[data-test=explain-step-code]').text()).toContain("saved.get('lastSeen', null)");
+  });
+
+  it('the words-changed push brings the saved code too: the chart moves to it', async () => {
+    const typed = INBOX_SMS.replace('import { trigger', "log('typed above');\nimport { trigger");
+    const f = fake(withWords({ words: null }));
+    const w = await dialog(f, { text: typed, script: { ...script, unsaved: true } as ScriptDetail });
+    expect(w.text()).toContain("log('typed above')"); // no words yet: the editor's text
+    f.push({ event: SCRIPT_EXPLAIN_CHANGED, data: { id: 9, ...withWords({ savedCode: { 'main.js': INBOX_SMS } }) } } as unknown as CoreEvent);
+    await flushPromises();
+    expect(w.text()).not.toContain("log('typed above')");
+    await box(w, nodeAtLine(parseScriptFlow(INBOX_SMS, 'main.js'), 'main.js', 8)!.id).trigger('click');
+    expect(w.get('[data-test=explain-step-title]').text()).toBe('Ask the Inbox for new mail');
+  });
+
+  it('unsaved typing with no words: the editor text is charted and the note still shows; saved: no note', async () => {
+    const typed = INBOX_SMS.replace('import { trigger', "log('typed above');\nimport { trigger");
+    const w = await dialog(fake(withWords({ words: null, savedCode: { 'main.js': INBOX_SMS } })), { text: typed, script: { ...script, unsaved: true } as ScriptDetail });
+    expect(w.find('[data-test=explain-unsaved]').exists()).toBe(true);
+    expect(w.text()).toContain("log('typed above')");
+
+    const clean = await dialog(fake(withWords({ savedCode: { 'main.js': INBOX_SMS } })));
+    expect(clean.find('[data-test=explain-unsaved]').exists()).toBe(false);
   });
 
   it('Escape closes the dialog', async () => {

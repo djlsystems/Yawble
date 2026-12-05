@@ -2226,9 +2226,10 @@ export interface ScriptExplainNeeds { integrations: string[]; hostTasks: string[
 /**
  * scripts.explain (and scripts.explainRefresh, which starts a pass and answers the same): words null until a pass wrote
  * them; stale: words there are, for another saved version; working: a pass runs; error: why the last pass failed (the
- * words are the earlier ones).
+ * words are the earlier ones); savedCode: the saved version's JavaScript files' text by path (null before the first
+ * Save), which the dialog charts so the words' lines land on the right boxes.
  */
-export interface ScriptExplainAnswer { words: ExplainWords | null; stale: boolean; working: boolean; error?: string; needs: ScriptExplainNeeds }
+export interface ScriptExplainAnswer { words: ExplainWords | null; stale: boolean; working: boolean; error?: string; needs: ScriptExplainNeeds; savedCode?: Record<string, string> | null }
 
 /** The scripts.explainChanged push: a script's words changed, or a pass over them started or ended. */
 export interface ScriptExplainChanged extends ScriptExplainAnswer { id: number }

@@ -212,6 +212,7 @@ public sealed class ScriptExplainTests : IAsyncLifetime
         Assert.Equal("refused", refused.Code);
         Assert.Contains("save the script first", refused.Message);
         Assert.Null((await Explain(id))["words"]);
+        Assert.Null((await Explain(id))["savedCode"]); // nothing saved: the dialog charts the working text
         Assert.Equal(0, Passes);
     }
 
@@ -233,6 +234,10 @@ public sealed class ScriptExplainTests : IAsyncLifetime
         var prompt = Assert.Single(_prompts);
         Assert.Contains("    3| log('hello', n);", prompt);
         Assert.DoesNotContain("not saved yet", prompt);
+        // The dialog charts the saved code the words are about, never the unsaved working file.
+        var savedCode = answer["savedCode"]!.AsObject();
+        Assert.DoesNotContain("script.json", savedCode.Select(kv => kv.Key));
+        Assert.Equal(Main, savedCode["main.js"]!.GetValue<string>());
         // The open dialog hears of it: when the pass started (working) and when it ended (the words).
         await WaitFor(() => _pushed.Count >= 2);
         lock (_pushed)

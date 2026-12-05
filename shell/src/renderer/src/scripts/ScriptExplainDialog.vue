@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Explain: a full-screen dialog that explains what a script does, for someone new to it. It reads the code (the main
-// file as the editor shows it) into a flow chart (scriptFlow.ts, placed by scriptFlowLayout.ts) and puts beside it the
+// Explain: a full-screen dialog that explains what a script does, for someone new to it. It reads the code (the saved
+// main file when there are words, so their lines match; else as the editor shows it) into a flow chart (scriptFlow.ts, placed by scriptFlowLayout.ts) and puts beside it the
 // words an agent wrote about the saved version (scripts.explain): a Summary first, and the Selected step (what a box
 // does, its code lines, what it reads, writes and sends). Walk-throughs light one likely path step by step. It explains
 // the code; it is not a view of a run. Without words the chart, the code lines and the step titles still show.
@@ -39,16 +39,27 @@ const mainFile = computed(() => {
   if (paths.includes('main.js')) return 'main.js';
   return paths.find((p) => /\.(m?js|cjs)$/i.test(p)) ?? null;
 });
-const code = ref<string | null>(null);
-const codeError = ref<string | null>(null);
+/** The main file as the editor (or the working files) has it, unsaved typing included. */
+const workingCode = ref<string | null>(null);
+const readError = ref<string | null>(null);
 
 async function readCode() {
   const f = mainFile.value;
-  if (!f) { codeError.value = 'This script has no JavaScript file to explain yet.'; return; }
-  if (f === props.file) { code.value = props.text; return; }
-  try { code.value = (await props.api.call('scripts.read', { id: props.script.id, path: f })).text; }
-  catch (e) { codeError.value = `${f} could not be read: ${errorText(e)}`; }
+  if (!f) { readError.value = 'This script has no JavaScript file to explain yet.'; return; }
+  if (f === props.file) { workingCode.value = props.text; return; }
+  try { workingCode.value = (await props.api.call('scripts.read', { id: props.script.id, path: f })).text; }
+  catch (e) { readError.value = `${f} could not be read: ${errorText(e)}`; }
 }
+
+/**
+ * The code the chart is drawn from. Words are matched to boxes by line and are about the saved version, so with words
+ * the chart is the saved main file (scripts.explain's savedCode), never the unsaved text; without words, the working text.
+ */
+const savedMain = computed(() => (mainFile.value ? answer.value?.savedCode?.[mainFile.value] ?? null : null));
+const code = computed<string | null>(() => (words.value && savedMain.value != null ? savedMain.value : workingCode.value));
+const codeError = computed(() => (!mainFile.value ? readError.value : code.value == null ? readError.value : null));
+/** The script has typing not saved yet: the chart and its words are about the saved script. */
+const unsaved = computed(() => !!props.script.unsaved);
 
 const flow = computed<ScriptFlow | null>(() => (code.value == null || !mainFile.value ? null : parseScriptFlow(code.value, mainFile.value, props.script.manifest)));
 const layout = computed(() => (flow.value && !flow.value.error ? layoutFlow(flow.value) : null));
@@ -242,7 +253,7 @@ onMounted(() => {
     if (e.event !== SCRIPT_EXPLAIN_CHANGED) return;
     const d: ScriptExplainChanged | undefined = e.data;
     if (d?.id !== props.script.id) return;
-    answer.value = { words: d.words, stale: d.stale, working: d.working, needs: d.needs, ...(d.error ? { error: d.error } : {}) };
+    answer.value = { words: d.words, stale: d.stale, working: d.working, needs: d.needs, savedCode: d.savedCode ?? null, ...(d.error ? { error: d.error } : {}) };
   });
   void readCode();
   void loadWords();
@@ -289,6 +300,7 @@ const legend = FLOW_KINDS.map((k) => ({ kind: k, ...KIND_INFO[k], d: shapePath(k
 
       <div class="main">
         <div class="chart" data-test="explain-chart-pane">
+          <p v-if="unsaved" class="note warn unsaved" role="status" data-test="explain-unsaved">You have unsaved changes. This chart and its words are for the saved script.</p>
           <p v-if="codeError" class="error" role="alert" data-test="explain-code-error">{{ codeError }}</p>
           <div v-else-if="flow?.error" class="parse-error" role="alert" data-test="explain-parse-error">
             <b>The chart cannot be drawn: {{ flow.error }}.</b>
@@ -312,7 +324,7 @@ const legend = FLOW_KINDS.map((k) => ({ kind: k, ...KIND_INFO[k], d: shapePath(k
                 <p v-if="answer.working" class="note working" role="status" data-test="explain-working">Writing the explanation in words… This page updates by itself when it is done.</p>
                 <p v-if="answer.error" class="note bad" role="alert" data-test="explain-error">The last try to write the words failed: {{ answer.error }}{{ words ? ' The words below are the earlier ones.' : '' }}</p>
                 <div v-if="answer.stale && words" class="note warn" data-test="explain-stale">
-                  <span>These words are about an earlier saved version of the script. The chart and the code lines are the code as it is now.</span>
+                  <span>These words are about an earlier saved version of the script. The chart and the code lines are the script as it is saved now.</span>
                   <button v-change type="button" :disabled="asking || answer.working" data-test="explain-again" @click="askWords"><BusyLabel :busy="asking" text="Asking…">Explain again</BusyLabel></button>
                 </div>
                 <div v-if="!words" class="note" data-test="explain-no-words">

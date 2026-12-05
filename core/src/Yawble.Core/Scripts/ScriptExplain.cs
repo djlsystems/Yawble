@@ -73,10 +73,10 @@ public sealed partial class ScriptExplain
     // ---------------------------------------------------------------- reading
 
     /// <summary>
-    /// scripts.explain: { words, stale, working, error?, needs }. words: the kept words (null: none yet); stale: words
+    /// scripts.explain: { words, stale, working, error?, needs, savedCode }. words: the kept words (null: none yet); stale: words
     /// there are, written for another saved version than the script's now; working: a pass runs; error: why the last
     /// pass failed (the words kept are the earlier ones); needs: what the saved version needs, from its script.json and
-    /// code, never from the agent.
+    /// code, never from the agent; savedCode: the saved version's JavaScript files' text by path.
     /// </summary>
     public async Task<JsonObject> ExplainAsync(ScriptRow script, CancellationToken ct)
     {
@@ -90,8 +90,25 @@ public sealed partial class ScriptExplain
         };
         if (_errors.TryGetValue(script.Id, out var error)) answer["error"] = error;
         answer["needs"] = Needs(script, saved);
+        answer["savedCode"] = SavedCode(saved);
         return answer;
     }
+
+    /// <summary>
+    /// The saved version's JavaScript files by path, line endings as "\n" (null before the first Save): the dialog charts
+    /// these, never the editor's unsaved text, so the words' lines land on the boxes they were written for.
+    /// </summary>
+    private static JsonObject? SavedCode(Saved? saved)
+    {
+        if (saved is null) return null;
+        var code = new JsonObject();
+        foreach (var f in saved.Files)
+            if (!f.Binary && JavaScriptFile().IsMatch(f.Path)) code[f.Path] = f.Text;
+        return code;
+    }
+
+    [GeneratedRegex(@"\.(m?js|cjs)$", RegexOptions.IgnoreCase)]
+    private static partial Regex JavaScriptFile();
 
     /// <summary>What the script needs: its integrations, host tasks, settings and the hosts of its integrations.</summary>
     private JsonObject Needs(ScriptRow script, Saved? saved)

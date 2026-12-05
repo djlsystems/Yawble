@@ -390,6 +390,26 @@ describe('parseScriptFlow: inputs', () => {
     expect(flow).toEqual({ file: 'main.js', nodes: [], edges: [], loops: [], error: 'Syntax error on line 3', errorLine: 3 });
   });
 
+  it('an unterminated string is a syntax error on the line it starts on: mid-file, on the last line, at the very end, LF and CRLF', () => {
+    const cases: [string, number][] = [
+      [js('const a = 1;', "const b = 'oops;", 'const c = 2;'), 2],
+      [js('const a = 1;', "const b = 'oops;"), 2],
+      ['const a = 1;\nconst b = "oops;', 2],
+      [js("log('a');", "log('it\\'s');", "log('b\\');"), 3],
+      [js('const a = 1;', "const b = 'oops;", 'const c = 2;').replace(/\n/g, '\r\n'), 2],
+      [js('const a = 1;', "const b = 'oops;").replace(/\n/g, '\r\n'), 2],
+    ];
+    for (const [code, line] of cases) {
+      const flow = parseScriptFlow(code, 'main.js');
+      expect(flow, JSON.stringify(code)).toEqual({ file: 'main.js', nodes: [], edges: [], loops: [], error: `Syntax error on line ${line}`, errorLine: line });
+    }
+  });
+
+  it('closed strings with escapes, an empty string and both quotes are not errors', () => {
+    const flow = parseScriptFlow(js("log('it\\'s', \"say \\\"hi\\\"\", '', \"\", 'a\\\\');", "import x from './x.js';"), 'main.js');
+    expect(flow.error).toBeUndefined();
+  });
+
   it('an empty file starts and ends; so does one of only comments', () => {
     for (const code of ['', '   \n\n', '// nothing yet\n/* later */\n']) {
       const flow = parseScriptFlow(code, 'main.js', { triggers: [] });
