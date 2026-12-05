@@ -1082,7 +1082,7 @@ for (const platform of ['mac', 'linux']) {
     } finally { w.done(); }
   });
 
-  test(`${platform}: a takeover guard whose owner runs refuses; one whose owner is gone is removed and the takeover goes on`, async () => {
+  test(`${platform}: a takeover guard whose owner runs refuses; one whose owner is gone is left untouched and refused with exit 4, naming the file`, async () => {
     const guardLine = (pid, start) => `${JSON.stringify({ pid, start, time: '2026-12-05T09:59:59.000Z' })}\n`;
     const deadLock = ownerLock(4242, 'Sat Dec 5 09:00:00 2026');
     // Live guard (same start, spaced differently), and an unreadable young one: refused, nothing changed.
@@ -1098,25 +1098,47 @@ for (const platform of ['mac', 'linux']) {
         assert.ok(!built(w));
       } finally { w.done(); }
     }
-    // Dead owner, a pid now another process, or unreadable and over 60 s old: removed, the lock is taken over.
-    for (const [guardText, age] of [[guardLine(6001, 'Sat Dec 5 10:30:00 2026'), 0], [guardLine(6000, 'Sat Dec 5 08:00:00 2026'), 0], ['{"pid":60', 61_000]]) {
+    // Dead owner, a pid now another process, or unreadable and over 60 s old: left as it is, the lock too; exit 4 with a
+    // RESULT that names the guard file and says when it is safe to delete, and one log line with its pid, start and time.
+    const cases = [
+      [guardLine(6001, 'Sat Dec 5 10:30:00 2026'), 0, '(pid 6001, started Sat Dec 5 10:30:00 2026, since 2026-12-05T09:59:59.000Z)'],
+      [guardLine(6000, 'Sat Dec 5 08:00:00 2026'), 0, '(pid 6000, started Sat Dec 5 08:00:00 2026, since 2026-12-05T09:59:59.000Z)'],
+      ['{"pid":60', 61_000, '(pid unknown, started unknown, since '],
+    ];
+    for (const [guardText, age, shownOwner] of cases) {
       const w = lockWorld(platform, { 6000: 'Sat Dec 5 10:30:00 2026' });
       try {
         writeFileSync(w.lock, deadLock);
         const guard = `${w.lock}.takeover`;
         writeFileSync(guard, guardText);
         if (age) { const t = new Date(Date.now() - age); utimesSync(guard, t, t); }
-        let during = null;
-        const cmd = w.opts.cmd;
-        const opts = { ...w.opts, cmd: (program, args, o) => { if (program === 'npm' && !during) during = { lock: readFileSync(w.lock, 'utf8'), guard: existsSync(guard) }; return cmd(program, args, o); } };
-        assert.equal(await run(['--platform', platform], opts), 0, guardText);
-        assert.ok(w.lines.some((l) => l.startsWith(`> removing ${guard}: its owner is gone`)), w.lines.join('\n'));
-        assert.ok(w.lines.some((l) => l.startsWith(`> taking over ${w.lock}`)), w.lines.join('\n'));
-        assert.equal(JSON.parse(during.lock).pid, OwnPid);
-        assert.equal(during.guard, false); // gone once the lock was taken over, before the build
-        assert.deepEqual(readdirSync(w.config).filter((n) => n.includes('.lock')), []);
+        const before = statSync(guard);
+        assert.equal(await run(['--platform', platform], w.opts), 4, guardText);
+        assert.equal(w.lines.at(-1), `RESULT: another release run ended during a takeover and left ${guard}, which is safe to delete once no release is running on this machine: nothing was changed`);
+        const said = w.lines.filter((l) => l.startsWith(`> ${guard} was left by a run that ended during a takeover `));
+        assert.equal(said.length, 1, w.lines.join('\n'));
+        assert.ok(said[0].includes(shownOwner), said[0]);
+        assert.ok(!w.lines.some((l) => l.includes('taking over') || l.includes('removing')), w.lines.join('\n'));
+        assert.equal(readFileSync(guard, 'utf8'), guardText);
+        assert.equal(statSync(guard).ino, before.ino);
+        assert.equal(statSync(guard).mtimeMs, before.mtimeMs);
+        assert.equal(readFileSync(w.lock, 'utf8'), deadLock);
+        assert.ok(!built(w));
+        assert.deepEqual(readdirSync(w.config).filter((n) => n.includes('.lock')).sort(), [`${platform}.lock`, `${platform}.lock.takeover`]);
       } finally { w.done(); }
     }
+    // Once a person has deleted the guard, the dead-owner lock is taken over again at once.
+    const w = lockWorld(platform);
+    try {
+      writeFileSync(w.lock, deadLock);
+      writeFileSync(`${w.lock}.takeover`, guardLine(6001, 'Sat Dec 5 10:30:00 2026'));
+      assert.equal(await run(['--platform', platform], w.opts), 4);
+      rmSync(`${w.lock}.takeover`);
+      w.lines.length = 0;
+      assert.equal(await run(['--platform', platform], w.opts), 0);
+      assert.ok(w.lines.some((l) => l.startsWith(`> taking over ${w.lock}`)), w.lines.join('\n'));
+      assert.deepEqual(readdirSync(w.config).filter((n) => n.includes('.lock')), []);
+    } finally { w.done(); }
   });
 
   test(`${platform}: the takeover guard is gone after a takeover`, async () => {
