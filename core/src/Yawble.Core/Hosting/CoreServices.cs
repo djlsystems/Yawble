@@ -729,6 +729,12 @@ public sealed class CoreServices : IAsyncDisposable
                 Concierge.DefaultAgentAsync,
                 () => Skills.OfferedToConcierge().FirstOrDefault(s => s.Name == "scripts")?.Body ?? "")
             { AgentResolver = AgentResolver, DebugOf = ScriptRunner.DebugOfScript, Runner = ScriptRunner };
+        // A script's Explain words: one reply of the script's chat agent over its saved files, no tools.
+        if (Window.Scripts is { Code: { } code } scripts)
+            scripts.Explain = new ScriptExplain(ScriptStore, ScriptFolders, _database, code.ReplyAsync, Events)
+            {
+                HostsOf = integrations => ScriptExplain.IntegrationHosts(_database, integrations),
+            };
     }
 
     /// <summary>The Concierge reads and changes the teams through the bus; the bus asks the Concierge for names and posts through it.</summary>

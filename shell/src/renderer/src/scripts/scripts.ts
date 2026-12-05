@@ -382,6 +382,14 @@ export function changeRows(c: CodeChanges | null): { path: string; what: 'Added'
   ];
 }
 
+// ---------------------------------------------------------------- the Explain dialog's words
+
+/**
+ * The words of a script's Explain dialog (scripts.explain; scripts.explainRefresh answers the same; the
+ * scripts.explainChanged push carries it with the script's id), typed once in the shared core types.
+ */
+export type { ExplainWords, ScriptExplainAnswer, ScriptExplainChanged, ScriptExplainNeeds } from '../../../shared/coreTypes';
+
 /** Whether the code concierge pane is shown beside the editor, kept for the next visit (shown until hidden). */
 const CODE_PANE_KEY = 'yawble.scriptCodePane';
 export function keptCodePane(): boolean { try { return localStorage.getItem(CODE_PANE_KEY) !== 'hidden'; } catch { return true; } }

@@ -158,6 +158,8 @@ public class AuditClassificationTests
         "scripts.setAppSettings",
         // The code concierge: a message to it (a turn that edits the working files), a stop, an undo, and its agent.
         "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
+        // A script's Explain words written again by an agent, at the person's click.
+        "scripts.explainRefresh",
         // A Debug run from the editor (its stop is scripts.stop; its steps and the breakpoints are not recorded).
         "scripts.debugStart",
         // An entry's Always allow switch turned on or off ("on"); without "on" it only shows what it would cover.
