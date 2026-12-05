@@ -12,13 +12,16 @@ import { vChange } from '../remoteAccess';
 import { READ_WEB_CONFIRM_LABEL, READ_WEB_DATA_WARNING, bytesText, readWebAllows, readWebNeedsConfirm, readWebRiskLines } from '../readWeb';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import Modal from './Modal.vue';
+import { vAutofocus } from '../autofocus';
 
 /**
  * Team settings > Network > Read the web (teams.readWeb; off by default). Turning it on first shows exactly what it
  * allows; a team whose runs hold a repository, a variable or a Connection is also warned that a GET can carry data out
  * in its address, and the person must tick the confirmation before Turn on works (the core refuses an unconfirmed on
  * for such a team too). Turning it off is at once. Below: the sites the team read (teams.readWebSites), and the
- * passthrough hosts, each added and removed by the person only. An older core without it: nothing is shown. A Visitor
+ * passthrough hosts, each added (in the Add a passthrough host dialog) and removed by the person only. An older core
+ * without it: nothing is shown. A Visitor
  * sees it read-only (v-change); the core refuses a Visitor's changes anyway.
  */
 const props = defineProps<{ teamId: number; api?: YawbleApi }>();
@@ -33,6 +36,9 @@ const error = ref<string | null>(null);
 const asking = ref(false);
 const understood = ref(false);
 const newHost = ref('');
+/** The Add a passthrough host dialog is open; its own error (a host the core refuses) shows in it. */
+const adding = ref(false);
+const addError = ref<string | null>(null);
 const work = useBusy();
 
 const risks = computed(() => (state.value ? readWebRiskLines(state.value.risks) : []));
@@ -73,13 +79,26 @@ const set = (on: boolean) => work.run('set', async () => {
 
 function cancel() { asking.value = false; understood.value = false; }
 
+function openAdd() {
+  addError.value = null;
+  newHost.value = '';
+  adding.value = true;
+}
+/** Cancel, Escape or the dialog's close: the dialog closes and nothing is added (held while an add is out). */
+function cancelAdd() {
+  if (work.is('add')) return;
+  adding.value = false;
+  addError.value = null;
+}
+
 const add = () => work.run('add', async () => {
-  error.value = null;
+  addError.value = null;
   try {
     state.value = await api.call(TEAM_READ_WEB_ADD_PASSTHROUGH, { teamId: props.teamId, host: newHost.value });
     newHost.value = '';
+    adding.value = false;
     emit('changed');
-  } catch (e) { error.value = errorText(e); }
+  } catch (e) { addError.value = errorText(e); }
 });
 
 const remove = (host: string) => work.run('remove', async () => {
@@ -143,13 +162,22 @@ defineExpose({ load });
           <BusyLabel :busy="work.is('remove', h)" text="Removing…">Remove</BusyLabel>
         </button>
       </div>
-      <form class="add" @submit.prevent="add">
-        <input v-model="newHost" v-change class="mono" data-test="read-web-passthrough-host" placeholder="host name, e.g. api.example.com" aria-label="Passthrough host" />
-        <button v-change type="submit" data-test="read-web-passthrough-add" :disabled="!newHost.trim() || work.any()">
-          <BusyLabel :busy="work.is('add')" text="Adding…">Add</BusyLabel>
-        </button>
-      </form>
+      <button v-change class="open-add" data-test="read-web-passthrough-new" :disabled="work.any()" @click="openAdd">+ Add a passthrough host</button>
     </template>
+    <Modal v-if="adding" title="Add a passthrough host" @close="cancelAdd">
+      <form class="add" data-test="read-web-passthrough-form" @submit.prevent="newHost.trim() && !work.any() && add()">
+        <label>Host name
+          <input v-model="newHost" v-autofocus v-change class="mono" data-test="read-web-passthrough-host" placeholder="host name, e.g. api.example.com" aria-label="Passthrough host" /></label>
+        <p class="muted small">A plain tunnel: not read, not limited to GET and HEAD, not logged per request.</p>
+        <p v-if="addError" class="error small" data-test="read-web-passthrough-error">{{ addError }}</p>
+        <div class="buttons end">
+          <button type="button" data-test="read-web-passthrough-cancel" :disabled="work.is('add')" @click="cancelAdd">Cancel</button>
+          <button v-change type="submit" class="primary" data-test="read-web-passthrough-add" :disabled="!newHost.trim() || work.any()" :aria-busy="work.is('add')">
+            <BusyLabel :busy="work.is('add')" text="Adding…">Add</BusyLabel>
+          </button>
+        </div>
+      </form>
+    </Modal>
   </div>
 </template>
 
@@ -164,8 +192,12 @@ defineExpose({ load });
 .strong { font-weight: 600; }
 .buttons { display: flex; gap: 8px; }
 .row { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; border-top: 1px solid var(--line-soft); }
-.add { display: flex; gap: 8px; margin-top: 6px; }
-.add input { flex: 1; min-width: 0; }
+.open-add { margin-top: 6px; }
+.add { display: flex; flex-direction: column; gap: 8px; }
+.add label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.add input { width: 100%; box-sizing: border-box; }
+.buttons.end { justify-content: flex-end; }
+.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .host { overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .grow { flex: 1; }

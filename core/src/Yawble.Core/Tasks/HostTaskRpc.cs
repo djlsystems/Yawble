@@ -35,8 +35,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             return method switch
             {
                 "tasks.list" => await ListAsync(Long(p, "teamId"), ct),
-                "tasks.preview" => await PreviewAsync(Long(p, "teamId"), Def(p), ct),
-                "tasks.save" => await SaveAsync(Long(p, "teamId"), Def(p), ct),
+                "tasks.preview" => await PreviewAsync(Long(p, "teamId"), tasks.Placed(Long(p, "teamId"), Def(p)), ct),
+                "tasks.save" => await SaveAsync(Long(p, "teamId"), tasks.Placed(Long(p, "teamId"), Def(p)), ct),
                 "tasks.delete" => Then(() => tasks.Delete(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.revoke" => Then(() => tasks.RevokeApproval(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.alwaysAllow" => await AlwaysAllowAsync(Long(p, "teamId"), Str(p, "name"), p!, ct),

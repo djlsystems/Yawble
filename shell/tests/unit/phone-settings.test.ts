@@ -92,6 +92,7 @@ const answers: Record<string, (p: any) => unknown> = {
   'tasks.list': () => ({ tasks: [], repos: [] }),
   'link.status': () => ({ state: 'off', viewers: [] }),
   'ops.doctor': () => ({ checks: [] }),
+  'ops.doctorLast': () => ({ checks: [], checkedAt: '2026-12-04T10:00:00Z' }),
   'ops.backups': () => [],
   'ops.keepDaily': () => ({ keepDaily: 7 }),
   'companion.list': () => ({ devices: [] }),

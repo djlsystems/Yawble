@@ -99,7 +99,7 @@ checks again, a trigger that wakes an agent only to find nothing to do.
 ## The yawble module
 
 ```js
-import { trigger, settings, saved, log, output, tell, integration, hostTask, heavyWork, folders, test } from 'yawble';
+import { trigger, settings, saved, log, output, report, tell, integration, hostTask, heavyWork, folders, test } from 'yawble';
 ```
 
 | Name | What it is |
@@ -110,6 +110,7 @@ import { trigger, settings, saved, log, output, tell, integration, hostTask, hea
 | `await saved.set(name, value)` | Keeps a value for later runs; stored at once |
 | `log(...)` | A line in the run's output |
 | `await output(value)` | The run's result: what an agent's `script_run` gets back |
+| `await report(text)` | One line on what the run did ("Sent 'Invoice' from a@b.c to +1555...", "Released 2026.12.05.1 for linux"), shown with its time on the script's member pane (the newest five) and kept after the run. Call it only when the run did something: a run that reports nothing leaves the pane as it is. Line breaks become spaces; at most 500 characters |
 | `await tell(member, text, options)` | Tells an agent of the team. `options.wait` waits for its closing summary; `options.reply` is the shape the answer must have; `options.attach` is a list of full file paths; `options.timeoutSec` |
 | `await tell({ team }, text, options)` | Tells another team's Manager, where Settings allows it |
 | `await integration(name).call(operation, args)` | Calls an operation of one of the team's integrations: a web API gives `{ status, body }`, a mailbox gives the operation's own result |

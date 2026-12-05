@@ -204,6 +204,10 @@ export interface GitStatus {
 export interface GitInstallResult { done: boolean; message: string; status: GitStatus }
 
 export interface DoctorCheck { id: string; title: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix: DoctorFix | null; fixes: DoctorFix[] }
+/** ops.doctor: the checks just run and when they finished (ISO time; absent from an older core). */
+export interface DoctorRun { checks: DoctorCheck[]; checkedAt?: string | null }
+/** ops.doctorLast: the latest run the core kept, without running anything; both null before the first run. */
+export interface DoctorLast { checks: DoctorCheck[] | null; checkedAt: string | null }
 /** One backup (ops.backups). */
 export interface BackupItem { name: string; size: number; reason: string; time: string }
 
@@ -2031,6 +2035,8 @@ export interface ScriptUse {
   /** Minutes; null: no timeout. */
   timeoutMin: number | null;
   maxTells: number; running: boolean; lastRun: ScriptRun | null;
+  /** The newest lines its runs reported (report()), newest first. */
+  reports?: { id: number; runId: number; text: string; test: boolean; at: string }[];
 }
 
 /** A script (scripts.list, create, import, enable, disable, settings): teams are the teams that use it (none: Unassigned). */

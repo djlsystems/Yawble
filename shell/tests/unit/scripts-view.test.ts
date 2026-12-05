@@ -379,13 +379,16 @@ describe('the Scripts page', () => {
     expect(f.of('scripts.write').at(-1)!.params).toEqual({ id: 9, path: 'lib/tools.js', text: '' });
     expect(w.get('[data-test=script-files] li.on .name').text()).toBe('tools.js');
 
-    // A name already there is not written over.
+    // A name already there is not written over: the New file dialog stays open and says why.
     await w.get('[data-test=script-new-file]').trigger('click');
     await w.get('[data-test=script-new-file-name]').setValue('main.js');
     await w.get('[data-test=script-naming]').trigger('submit');
     await flushPromises();
-    expect(w.get('[data-test=scripts-error]').text()).toBe('There is already a main.js.');
+    expect(w.get('[data-test=script-naming-error]').text()).toBe('There is already a main.js.');
+    expect(w.find('[data-test=scripts-error]').exists()).toBe(false);
     expect(f.files['main.js']).toContain("log('hi')");
+    await w.get('[data-test=script-naming-cancel]').trigger('click');
+    expect(w.find('[data-test=script-naming]').exists()).toBe(false);
 
     await w.get('[data-test=script-new-folder]').trigger('click');
     await w.get('[data-test=script-new-file-name]').setValue('data');
@@ -939,6 +942,31 @@ describe('a script\'s tile on its team\'s page', () => {
     expect(w.find('[data-test=script-member-shared]').exists()).toBe(false);
     await w.get('[data-test=script-member-open]').trigger('click');
     expect([scriptRequest.value?.id, scriptRequest.value?.teamId]).toEqual([9, 3]); // the designer opens it as this team
+  });
+
+  it('shows what this team\'s runs reported, newest first with their time, a Test run\'s marked; nothing reported shows no list', async () => {
+    const f = fake();
+    const today = new Date(); today.setHours(14, 41, 0, 0);
+    f.script.teams[0]!.reports = [
+      { id: 2, runId: 8, text: 'Released 2026.12.05.1 for linux', test: false, at: today.toISOString() },
+      { id: 1, runId: 6, text: 'would release', test: true, at: '2026-11-03T10:05:00.000Z' },
+    ];
+    const card = { member: { id: 21, teamId: 3, name: 'Logger', role: 'member' }, kind: 'script' } as unknown as AgentCard;
+    const w = mount(ScriptMemberPane, { props: { card, api: f.api } });
+    wrappers.push(w);
+    await flushPromises();
+    const lines = w.findAll('[data-test=script-member-report]');
+    expect(lines.map((l) => l.get('.report-text').text())).toEqual(['Released 2026.12.05.1 for linux', 'would release']);
+    expect(lines[0]!.get('time').text()).toBe(today.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    expect(lines[1]!.get('time').text()).toContain(new Date('2026-11-03T10:05:00.000Z').toLocaleDateString([], { month: 'short', day: 'numeric' }));
+    expect(lines[1]!.text()).toContain('Test run');
+    expect(lines[0]!.text()).not.toContain('Test run');
+
+    f.script.teams[0]!.reports = [];
+    const quiet = mount(ScriptMemberPane, { props: { card, api: f.api } });
+    wrappers.push(quiet);
+    await flushPromises();
+    expect(quiet.find('[data-test=script-member-reports]').exists()).toBe(false);
   });
 
   it('shows this team\'s own last run of a script other teams use too, and says who else uses it', async () => {

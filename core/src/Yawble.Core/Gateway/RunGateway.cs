@@ -379,9 +379,13 @@ public sealed partial class RunGateway : IAsyncDisposable
     {
         using var request = new HttpRequestMessage(new HttpMethod(head.Method), new Uri(upstream, pathAndQuery));
         if (body.Length > 0 || head.Method is "POST" or "PUT" or "PATCH") request.Content = new ByteArrayContent(body);
+        // The Grok model list is read and filtered here: it is asked for only in encodings the gateway can decode.
+        var grokList = IsGrokModelList(vhost, head.Method, pathAndQuery.Split('?')[0]);
+        if (grokList) request.Headers.TryAddWithoutValidation("Accept-Encoding", GrokModelsAcceptEncoding);
         foreach (var (name, value) in head.Headers)
         {
             if (HttpWire.HopByHop.Contains(name)) continue;
+            if (grokList && name.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase)) continue;
             if (NotForwarded.Contains(name) && !(credential.Header is null && IsCredentialHeader(name))) continue;
             if (credential.Extra?.ContainsKey(name) == true) continue;
             if (name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase))
@@ -403,8 +407,10 @@ public sealed partial class RunGateway : IAsyncDisposable
         {
             response = await _host.Upstream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
         {
+            // An upstream that fails or drops the request (a cancellation the gateway did not ask for included) is
+            // answered 502, never by closing the CLI's connection with no answer.
             Write(GatewayEventKinds.UpstreamError, false, vhost, head.Method, pathAndQuery, 502, e.Message);
             await HttpWire.RespondJsonAsync(s, 502, "Bad Gateway", Error("the model API could not be reached"), keepAlive, ct);
             return keepAlive;
@@ -419,7 +425,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             if (status == 429)
                 Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, 429,
                     RetryAt(response, _host.Log.Now).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-            if (status is >= 200 and < 300 && IsGrokModelList(vhost, head.Method, pathAndQuery.Split('?')[0]))
+            if (status is >= 200 and < 300 && grokList)
                 return await GrokModelListAsync(s, head, response, vhost, pathAndQuery, keepAlive, ct);
 
             var sb = new StringBuilder();

@@ -22,6 +22,7 @@ import MenuBar from './components/MenuBar.vue';
 import { terminalPane } from './terminalPane';
 import { openMemberTerminal, registerTeamPage } from './memberTerminal';
 import { backlogRequest, openDeliverablesPage, deliverablesRequest } from './deliverables/page';
+import { logsRetentionRequest } from './logsLink';
 import { DELIVERABLES_GET, DELIVERABLES_LIST } from '../../shared/coreTypes';
 import Sidebar from './components/Sidebar.vue';
 import Icon from './components/Icon.vue';
@@ -478,7 +479,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 
         <GoalsView v-else-if="view === 'goals'" :api="api" :poll-ms="pollMs" />
         <DocumentsView v-else-if="view === 'documents'" :teams="teams" :archived="archivedTeams" :api="api" :loading="!overview && !error" />
-        <LogsPage v-else-if="view === 'logs'" page :api="api" />
+        <LogsPage v-else-if="view === 'logs'" page :api="api" :retention="logsRetentionRequest" />
         <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" />
         <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
           @open-needs-you="focusTeamId = null; go('board')" />

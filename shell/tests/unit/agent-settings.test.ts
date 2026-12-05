@@ -92,10 +92,23 @@ const tile = (w: VueWrapper, name: string) => w.get(`[data-test=agent-custom-${e
 const chips = (w: VueWrapper, kind: string) => w.findAll(`[data-test=agent-editor] [data-test=${kind}]`);
 
 describe('agents screen: one list of tiles', () => {
-  it('one tile per built-in, each custom agent right after its base; no History or Recent runs', async () => {
+  it('sorts the tiles A to Z by their name whatever its letter case, a custom agent among the built-ins by its own name', async () => {
+    const custom = (id: number, name: string, baseCli: string) => ({ ...mine, id, name, baseCli, argsBefore: [], argsAfter: [] });
+    const { w } = await open(core({
+      'agents.detect': () => [found('grok', '1.0.77'), found('claude', '2.2.0'), found('codex', '0.9.0')],
+      'agentProfiles.list': () => [builtin('grok'), builtin('claude'), builtin('codex'),
+        custom(11, 'zeta runner', 'claude'), custom(12, 'alpha', 'grok'), custom(13, 'Beta', 'codex'), custom(14, 'CLAUDE quick', 'grok'),
+        custom(15, 'agent 10', 'claude'), custom(16, 'agent 9', 'claude')],
+    }));
+    const titles = w.findAll('[data-test=agent-tiles] > article').map((t) => t.attributes('data-test')!.replace(/^agent-(cli|custom)-/, ''));
+    // Claude Code, CLAUDE quick: the same first word in either case; agent 9 before agent 10 (numbers by value).
+    expect(titles).toEqual(['agent 9', 'agent 10', 'alpha', 'Beta', 'claude', 'CLAUDE quick', 'codex', 'grok', 'zeta runner']);
+  });
+
+  it('one tile per built-in and per custom agent, A to Z by the name shown; no History or Recent runs', async () => {
     const { w, calls } = await open(core());
     const order = w.findAll('[data-test=agent-tiles] > article').map((t) => t.attributes('data-test'));
-    expect(order).toEqual(['agent-cli-claude', `agent-custom-${mine.name}`, 'agent-cli-grok', `agent-custom-${grokMine.name}`]);
+    expect(order).toEqual([`agent-custom-${mine.name}`, 'agent-cli-claude', 'agent-cli-grok', `agent-custom-${grokMine.name}`]);
     expect(tile(w, mine.name).get('[data-test=tile-chip]').text()).toBe('My agent · based on Claude Code');
     expect(tile(w, mine.name).get('[data-test=tile-default-model]').text()).toBe('Default model: opus');
     expect(w.get('[data-test=agent-cli-grok] [data-test=tile-default-model]').text()).toBe("Default model: the CLI's default");

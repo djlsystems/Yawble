@@ -378,7 +378,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             launch = new ScriptLaunch(export, manifest.Main, _node, bytes => OnOutput(live, bytes), debug: options.Debug);
             live.Launch = launch;
             var debug = options.Debug ? DebugSession(script, runId, live) : null;
-            var bus = new ScriptBus(context, _store, Calls, live, live.Token, debug);
+            var bus = new ScriptBus(context, _store, Calls, live, live.Token, debug) { Reported = () => RunChanged?.Invoke(runId) };
             lock (_lock)
             {
                 live.Bus = bus;

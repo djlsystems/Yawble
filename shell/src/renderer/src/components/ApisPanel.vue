@@ -6,6 +6,8 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { IntegrationDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
+import InfoTip from './InfoTip.vue';
+import { integrationsTips } from '../settingsTips';
 import BusyLabel from './BusyLabel.vue';
 import { cloudAllowed, cloudLine } from '../cloudAllows';
 
@@ -103,6 +105,7 @@ onBeforeUnmount(() => off?.());
     <p class="muted small">
       Web services you add by their address, and websites agents use in a browser window on this computer. The app reads the service's description and lists what it can do; you choose what agents may
       do, and anything you have not decided asks you first. The sign-in stays on this computer: agents never see it.
+      <InfoTip :text="integrationsTips.api" label="APIs and websites" test="tip-integrations-api" />
     </p>
     <LoadingNote v-if="!loaded" text="Loading APIs…" />
     <p v-if="error" class="error" data-test="apis-error">{{ error }}</p>
