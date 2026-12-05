@@ -188,7 +188,11 @@ public enum RequestKind { Refused, Asked, AlreadyWaiting, Started, Queued }
 
 public sealed record TaskRequestResult(RequestKind Kind, string Text, long? AskId = null, long? RunId = null, int? Precondition = null)
 {
-    /// <summary>For <see cref="RequestKind.Queued"/>: "Allowed: waits for run N (task) to finish" (<see cref="HostTaskService.WaitsText"/>). Null otherwise.</summary>
+    /// <summary>
+    /// For <see cref="RequestKind.Queued"/>: "Allowed: waits for run N (task) to finish" (<see cref="HostTaskService.WaitsText"/>), for
+    /// building an agent's answer around it. Null otherwise. Never sent to the window: an approval's or Run now's
+    /// <see cref="Text"/> already is these words.
+    /// </summary>
     public string? Message { get; init; }
 }
 
