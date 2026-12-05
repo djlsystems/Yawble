@@ -944,6 +944,31 @@ describe('a script\'s tile on its team\'s page', () => {
     expect([scriptRequest.value?.id, scriptRequest.value?.teamId]).toEqual([9, 3]); // the designer opens it as this team
   });
 
+  it('shows what this team\'s runs reported, newest first with their time, a Test run\'s marked; nothing reported shows no list', async () => {
+    const f = fake();
+    const today = new Date(); today.setHours(14, 41, 0, 0);
+    f.script.teams[0]!.reports = [
+      { id: 2, runId: 8, text: 'Released 2026.12.05.1 for linux', test: false, at: today.toISOString() },
+      { id: 1, runId: 6, text: 'would release', test: true, at: '2026-11-03T10:05:00.000Z' },
+    ];
+    const card = { member: { id: 21, teamId: 3, name: 'Logger', role: 'member' }, kind: 'script' } as unknown as AgentCard;
+    const w = mount(ScriptMemberPane, { props: { card, api: f.api } });
+    wrappers.push(w);
+    await flushPromises();
+    const lines = w.findAll('[data-test=script-member-report]');
+    expect(lines.map((l) => l.get('.report-text').text())).toEqual(['Released 2026.12.05.1 for linux', 'would release']);
+    expect(lines[0]!.get('time').text()).toBe(today.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    expect(lines[1]!.get('time').text()).toContain(new Date('2026-11-03T10:05:00.000Z').toLocaleDateString([], { month: 'short', day: 'numeric' }));
+    expect(lines[1]!.text()).toContain('Test run');
+    expect(lines[0]!.text()).not.toContain('Test run');
+
+    f.script.teams[0]!.reports = [];
+    const quiet = mount(ScriptMemberPane, { props: { card, api: f.api } });
+    wrappers.push(quiet);
+    await flushPromises();
+    expect(quiet.find('[data-test=script-member-reports]').exists()).toBe(false);
+  });
+
   it('shows this team\'s own last run of a script other teams use too, and says who else uses it', async () => {
     const f = fake();
     f.script.teams = [{ ...f.script.teams[0]!, useId: 34, teamId: 4, team: 'Ops', memberId: 44 }, f.script.teams[0]!];

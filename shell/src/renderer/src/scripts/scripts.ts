@@ -96,12 +96,17 @@ export const holdsBreakpoints = (path: string) => /\.(m?js|cjs)$/i.test(path);
 
 /**
  * A team's use of a script (the script is enabled on the team): the team's member for it, its limits, whether its run
- * goes and its last run. The setting values, the triggers, the saved values and the runs are each team's own.
+ * goes, its last run and what its runs reported. The setting values, the triggers, the saved values and the runs are each team's own.
  */
 export interface ScriptTeam {
   useId: number; teamId: number; team: string; memberId: number; member: string;
   timeoutMin: number | null; maxTells: number; running: boolean; lastRun: ScriptRun | null;
+  /** The newest lines its runs reported (report()), newest first; absent from an older core. */
+  reports?: ScriptReport[];
 }
+
+/** One line a run reported (report() in the yawble module): what the script did, with when (ISO time). */
+export interface ScriptReport { id: number; runId: number; text: string; test: boolean; at: string }
 
 /** A script: it stands by itself, and `teams` are the teams that use it (none: it is Unassigned). */
 export interface ScriptSummary {

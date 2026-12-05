@@ -2035,6 +2035,8 @@ export interface ScriptUse {
   /** Minutes; null: no timeout. */
   timeoutMin: number | null;
   maxTells: number; running: boolean; lastRun: ScriptRun | null;
+  /** The newest lines its runs reported (report()), newest first. */
+  reports?: { id: number; runId: number; text: string; test: boolean; at: string }[];
 }
 
 /** A script (scripts.list, create, import, enable, disable, settings): teams are the teams that use it (none: Unassigned). */

@@ -156,12 +156,32 @@ public sealed class CodexHostSession
         return auth.ToJsonString();
     }
 
-    /// <summary>Whether a member's auth.json holds nothing but this run's placeholder (the post-run check).</summary>
+    /// <summary>
+    /// A terminal session's auth.json: the run token as Codex's API key, and nothing else. Codex's terminal UI (0.163.0
+    /// and later) reads the account of a ChatGPT sign-in before it opens and exits when that read fails; for the usual
+    /// account the read takes chatgpt_base_url as the workspace's backend and accepts only an https one, and the gateway's
+    /// codex host is plain http. With an API key the UI skips that read, and Codex sends the key as its Bearer token on
+    /// every request to the gateway, which checks it and puts the person's token on, as for the access token of
+    /// <see cref="PlaceholderAuthJson"/>. Null when the person is not signed in with ChatGPT (the gateway would hold no
+    /// token to put on).
+    /// </summary>
+    public string? TerminalPlaceholderAuthJson(string runToken) =>
+        PlaceholderAuthJson(runToken) is null ? null : new JsonObject { ["auth_mode"] = "apikey", ["OPENAI_API_KEY"] = runToken }.ToJsonString();
+
+    /// <summary>
+    /// Whether a member's auth.json holds nothing but this run's placeholder (the post-run check): the ChatGPT-shaped
+    /// one of <see cref="PlaceholderAuthJson"/>, or exactly the two fields of <see cref="TerminalPlaceholderAuthJson"/>.
+    /// </summary>
     public static bool IsPlaceholderOnly(string json, string runToken)
     {
         try
         {
-            if (JsonNode.Parse(json) is not JsonObject root || root["tokens"] is not JsonObject tokens) return false;
+            if (JsonNode.Parse(json) is not JsonObject root) return false;
+            if (root.Count == 2 && root["auth_mode"] is JsonValue apiMode && apiMode.GetValueKind() == JsonValueKind.String
+                && apiMode.GetValue<string>() == "apikey" && root["OPENAI_API_KEY"] is JsonValue apiKey
+                && apiKey.GetValueKind() == JsonValueKind.String && apiKey.GetValue<string>() == runToken)
+                return true;
+            if (root["tokens"] is not JsonObject tokens) return false;
             if (root["OPENAI_API_KEY"] is { } key && key.GetValueKind() != JsonValueKind.Null) return false;
             return tokens["access_token"]?.GetValue<string>() == runToken && tokens["refresh_token"]?.GetValue<string>() == runToken
                    && tokens["id_token"]?.GetValue<string>() is { } id && id.EndsWith(".yawble", StringComparison.Ordinal);

@@ -1284,8 +1284,12 @@ when none is found, or with the version it found when that is older. Where the a
     chat. There is one of each, whichever teams use it. Every team that uses a script runs the same saved version:
     the last one saved.
   - **A team's use of it** is the team's own: the script's member on that team, the setting values, the timeout
-    and the most tells per run, the triggers, the saved values, the script's data folder and the list of runs. Two
-    teams' runs of one script never see each other's values, folders or runs.
+    and the most tells per run, the triggers, the saved values, the script's data folder, the list of runs and the
+    reports. Two teams' runs of one script never see each other's values, folders or runs.
+  - **The script's member pane** on the team's page shows how the last run went and, under it, the newest five lines
+    the runs reported (`report()`), newest first, each with its time; a Test run's line says so. A run that reports
+    nothing leaves those lines as they are, so a script that checks every few minutes shows what it last did, not
+    each check. The team keeps its newest 50 reports. A Cloud Link viewer sees the same pane.
   - **A run is always one team's.** It runs in that team's sandbox with that team's folders, network list,
     integrations and environment. Two teams can run the same script at the same time.
   - **Unassigned** is a script no team uses yet. You can edit, check and save it. It cannot run until it is enabled
@@ -1489,6 +1493,7 @@ when none is found, or with the version it found when that is older. Where the a
   | `saved.get(name, fallback)`, `await saved.set(name, value)` | Values kept between that team's runs; a set is stored at once |
   | `log(...)` | A line in the run's output |
   | `await output(value)` | The run's result |
+  | `await report(text)` | One line on what the run did, shown with its time on the script's member pane of the team; a run that reports nothing leaves the pane as it is |
   | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
   | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
   | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web APIs, under the team's rule for it, or of a mailbox turned on for the team |
