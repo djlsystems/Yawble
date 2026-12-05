@@ -1203,7 +1203,12 @@ branch, the time limit, and any secret by its Connection's name. You answer **Al
 team** or **Don't allow**. Always allow remembers the exact command and the contents of the files it names, and asks
 again, saying what changed, when either changes. A script in a team repository runs only from its base branch with a
 clean checkout; a file that differs from its commit only in its line endings (as git writes text files on Windows)
-does not count as changed. When the Concierge asked, the result is posted in that chat and the Concierge then says
+does not count as changed. One program runs at a time per entry and per checkout: one you allow (or run with **Run
+now**, or that is always allowed) while another uses the same checkout waits its turn, saying "Allowed: waits for run
+36 (test-ref-credits) to finish", and starts by itself when that one ends, however it ended. Your answer is kept
+meanwhile. **Cancel** takes a waiting run out of the queue (it does not run), and so can the companion client that asked
+for it; if the app restarts first, a waiting run does not run and whoever asked is told. When the Concierge asked, the
+result is posted in that chat and the Concierge then says
 what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
 from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
 after eight such steps in a row it waits for you to write. An action of the Concierge that cannot simply be

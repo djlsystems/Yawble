@@ -70,6 +70,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     public static JsonObject Result(TaskRequestResult r) => new()
     {
         ["kind"] = r.Kind.ToString().ToLowerInvariant(), ["text"] = r.Text, ["askId"] = r.AskId, ["runId"] = r.RunId, ["precondition"] = r.Precondition,
+        // kind "queued": "Allowed: waits for run N (task) to finish"; null for the other kinds.
+        ["message"] = r.Message,
     };
 
     /// <summary>
@@ -172,6 +174,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 ["warnings"] = new JsonArray((preview.Pins?.Warnings ?? []).Select(w => (JsonNode?)w).ToArray()),
                 ["problem"] = preview.Refusal?.Message,
                 ["runningRunId"] = store.RunningRun(t.Id)?.Id, ["pendingAskId"] = store.PendingAsk(t.Id)?.Id,
+                ["queuedRunIds"] = new JsonArray(store.QueuedRunIds(t.Id).Select(id => (JsonNode?)id).ToArray()),
                 ["lastRun"] = last is null ? null : RunJson(last),
                 ["updatedAt"] = t.UpdatedAt, ["updatedBy"] = t.UpdatedBy,
             });
@@ -200,6 +203,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["headAfter"] = r.HeadAfter, ["definitionHash"] = Short(r.DefinitionHash), ["filesHash"] = Short(r.FilesHash), ["program"] = r.ProgramResolved, ["exitCode"] = r.ExitCode,
         ["timedOut"] = r.TimedOut, ["killedBy"] = r.KilledBy, ["outputBytes"] = r.OutputBytes, ["truncated"] = r.Truncated, ["logPath"] = r.LogPath,
         ["dirtyAfter"] = r.DirtyAfter, ["askId"] = r.AskId, ["requestedBy"] = r.RequestedBy, ["missingEnv"] = r.MissingEnv,
+        // A 'queued' run: the run it waits for; a 'not-run' run (or one refused when its turn came): why it never ran.
+        ["waitsForRunId"] = r.WaitsForRunId, ["waitsForTaskName"] = r.WaitsForTaskName, ["notRunReason"] = r.NotRunReason,
     };
 
     private static string? Short(string? hash) => hash is { Length: > 12 } ? hash[..12] : hash;
@@ -399,6 +404,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         RequestKind.Asked => $"asked (request {r.AskId}): the person decides in the app (the bell at the top, or Needs you). Nothing runs until they allow it. {then}",
         RequestKind.AlreadyWaiting => $"asked (request {r.AskId}): the same request already waits for the person's answer. Do not ask again. {then}",
         RequestKind.Started => $"started (run {r.RunId}): the person always allows this program for the team, so it runs now. {then}",
+        RequestKind.Queued => $"queued (run {r.RunId}): {r.Message}. The person always allows this program for the team; it starts by itself when it is its turn. {then}",
         _ => r.Text,
     };
 
@@ -435,7 +441,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 ["name"] = t.Def.Name, ["description"] = t.Def.Description, ["check_after"] = t.Def.CheckAfter,
                 ["repo"] = t.Def.Repo, ["command"] = CommandLine(t.Def), ["workdir"] = t.Def.Workdir, ["timeout_s"] = t.Def.TimeoutSeconds,
                 ["env_names"] = Arr(t.Def.EnvNames), ["env_from_connections"] = Arr(t.Def.EnvFromConnections.Select(b => b.Name)), ["approval"] = await tasks.ApprovalStateAsync(t, ct),
-                ["state"] = store.RunningRun(t.Id) is not null ? "running" : store.PendingAsk(t.Id) is not null ? "waiting-for-person" : "idle",
+                ["state"] = store.RunningRun(t.Id) is not null ? "running" : store.QueuedRunIds(t.Id).Count > 0 ? "queued"
+                    : store.PendingAsk(t.Id) is not null ? "waiting-for-person" : "idle",
                 ["last_run"] = last is null ? null : new JsonObject { ["run"] = last.Id, ["exit"] = last.ExitCode, ["ended"] = last.EndedAt, ["commit"] = last.CommitSha, ["log"] = last.LogPath },
             });
         }

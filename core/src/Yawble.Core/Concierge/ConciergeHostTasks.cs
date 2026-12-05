@@ -65,7 +65,9 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         foreach (var t in tasks)
         {
             var d = t.Def;
+            var queued = store.QueuedRunIds(t.Id);
             var state = store.RunningRun(t.Id) is { } running ? $"running (run {running.Id})"
+                : queued.Count > 0 ? $"queued (run {string.Join(", run ", queued)}), waiting for the run ahead to finish"
                 : store.PendingAsk(t.Id) is { } ask ? $"waiting for the person (request {ask.Id})" : "idle";
             var approval = await Service.ApprovalStateAsync(t, ct) switch
             {
@@ -107,6 +109,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         return result.Kind switch
         {
             RequestKind.Started => $"{result.Text.Replace(" You will be woken with the result.", "", StringComparison.Ordinal)} {where}{after}",
+            RequestKind.Queued => $"{result.Text.Replace(" You will be woken when it starts and with the result.", "", StringComparison.Ordinal)} {where}{after}",
             RequestKind.Asked => $"asked: task {task?.Def.Name ?? name} of {team} waits for the person's answer (Allow once / Always allow) under the bell and in Needs you (request {result.AskId}). Nothing runs until they allow it. {where}{after}",
             RequestKind.AlreadyWaiting => $"{result.Text} {where}",
             _ => result.Text,
@@ -219,7 +222,9 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
     private static string RunOutcome(TaskRunRow r) => r.State switch
     {
         "running" => "running",
-        "refused" => "refused (nothing ran)",
+        "queued" => r.WaitsForRunId is { } ahead ? $"queued: {HostTaskService.WaitsText(ahead, r.WaitsForTaskName ?? "another task")}" : "queued",
+        "not-run" => $"did not run ({r.NotRunReason ?? "it left the queue"})",
+        "refused" => r.NotRunReason is { } why ? $"refused (nothing ran): {why}" : "refused (nothing ran)",
         "interrupted" => "cut off when the app closed",
         _ when r.TimedOut => "timed out (process tree stopped)",
         _ when r.KilledBy == "person" => "stopped by the person",
