@@ -22,7 +22,8 @@ test('window shows core version and getAvailableBackends() over IPC', async () =
   });
   try {
     const window = await app.firstWindow();
-    await expect(window).toHaveTitle('Yawble');
+    // The title is "Yawble", or "<place> · Yawble" once the first screen has named its place.
+    await expect(window).toHaveTitle(/^(.+ · )?Yawble$/);
     // The core's identity and the backend probe are on the System panel.
     await window.locator('[data-test=settings-gear]').click();
     await window.locator('[data-test=open-system]').click();
