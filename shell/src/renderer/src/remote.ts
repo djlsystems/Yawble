@@ -1,10 +1,9 @@
-import { createApp } from 'vue';
+import { createApp, watch } from 'vue';
 import { createRemoteApi } from './remoteApi';
 import { loadRemoteAccess } from './remoteAccess';
 import { viewSocketUrls } from './remoteViewToken';
 import { createDeviceSigning } from './deviceEnrol';
 import { chooseSigner } from './parentSigner';
-import DeviceEnrolBanner from './components/DeviceEnrolBanner.vue';
 
 // The remote view's entry: the window API over a WebSocket instead of Electron's preload bridge, then the very same
 // screens as the desktop window (main.ts picks the main window or an agent's terminal window by the hash). main.ts
@@ -27,9 +26,18 @@ api.onEvent((e) => {
   void loadRemoteAccess(api.getInfo);
   void device.check();
 });
+// The Enrol banner's code is fetched the first time the banner has something to show: a browser that is enrolled (or a
+// computer that does not ask) never fetches it, and it is not part of the first screen.
 void import('./main').then(() => {
-  const host = document.createElement('div');
-  host.id = 'device-enrol-host';
-  document.body.appendChild(host);
-  createApp(DeviceEnrolBanner, { device }).mount(host);
+  let fetched = false;
+  watch(() => device.view.show, (show) => {
+    if (!show || fetched) return;
+    fetched = true;
+    void import('./components/DeviceEnrolBanner.vue').then(({ default: DeviceEnrolBanner }) => {
+      const host = document.createElement('div');
+      host.id = 'device-enrol-host';
+      document.body.appendChild(host);
+      createApp(DeviceEnrolBanner, { device }).mount(host);
+    });
+  }, { immediate: true });
 });

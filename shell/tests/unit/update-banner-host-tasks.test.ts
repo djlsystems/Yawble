@@ -15,7 +15,7 @@ const task = (name: string, extra: Partial<HostTask> = {}): HostTask => ({
   task: name, team: 'Deploy', teamId: 3, runId: 41, startedAt: '2026-12-05T10:00:00Z', script: null, ...extra,
 });
 
-function fakeApi(opts: { tasks?: HostTask[]; running?: number } = {}) {
+function fakeApi(opts: { tasks?: HostTask[] | null; running?: number } = {}) {
   let installs = 0;
   let waitCalls = 0;
   let cancels = 0;
@@ -26,7 +26,7 @@ function fakeApi(opts: { tasks?: HostTask[]; running?: number } = {}) {
     getAvailableBackends: async () => [],
     call: async (method: string, _params?: Record<string, unknown>) => {
       if (method === 'app.overview') {
-        return { slots: { running: opts.running ?? 0, limit: 4, queued: 0 }, teams: [], ...(opts.tasks ? { hostTasks: opts.tasks } : {}) } as any;
+        return { slots: { running: opts.running ?? 0, limit: 4, queued: 0 }, teams: [], ...(opts.tasks !== undefined ? { hostTasks: opts.tasks } : {}) } as any;
       }
       if (method === 'updates.status') return ready as any;
       throw new Error(`unexpected ${method}`);
@@ -36,7 +36,7 @@ function fakeApi(opts: { tasks?: HostTask[]; running?: number } = {}) {
     pickFolder: async () => null,
     shellSettings: async () => ({ runInBackground: false, startAtLogin: false, packaged: true }),
     installUpdate: async () => { installs++; },
-    waitToInstallUpdate: async () => { waitCalls++; wait = { waiting: true, tasks: (opts.tasks ?? []).map((t) => t.task), error: null }; return wait; },
+    waitToInstallUpdate: async () => { waitCalls++; wait = { waiting: true, tasks: (opts.tasks ?? []).map((t) => t.task), tasksUnknown: opts.tasks === null, error: null }; return wait; },
     cancelUpdateWait: async () => { cancels++; wait = { waiting: false, tasks: [], error: null }; return wait; },
     updateWait: async () => { const w = wait; if (!w.waiting) wait = { ...w, error: null }; return w; },
   };
@@ -142,6 +142,67 @@ describe('Restart to update while a task runs on this computer', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(w.find('[data-test=update-waiting]').exists()).toBe(false);
     expect(w.get('[data-test=update-error]').text()).toBe('cannot install this update: the staged bundle changed');
+    w.unmount();
+  });
+});
+
+describe('Restart to update when the host tasks could not be read (hostTasks null)', () => {
+  it('asks, says the tasks could not be read, and offers wait / now / cancel; nothing installs', async () => {
+    const f = fakeApi({ tasks: null });
+    const w = await clickRestart(f.api);
+    expect(f.installs()).toBe(0);
+    expect(w.get('[data-test=update-tasks-unread]').text()).toBe('The tasks running on this computer could not be read, so one may be running; restarting now would stop it.');
+    expect(w.get('[data-test=update-wait-tasks]').text()).toBe('Wait, then restart');
+    expect(w.get('[data-test=update-anyway]').text()).toBe('Restart now');
+    expect(w.get('[data-test=update-cancel]').text()).toBe('Cancel');
+    w.unmount();
+  });
+
+  it('with agents working too, both are said', async () => {
+    const f = fakeApi({ tasks: null, running: 1 });
+    const w = await clickRestart(f.api);
+    const text = w.get('[data-test=update-confirm]').text();
+    expect(text).toContain('could not be read');
+    expect(text).toContain('1 agent is working');
+    expect(w.find('[data-test=update-wait-tasks]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it('Wait, then restart: the waiting line says it waits until the tasks can be read and have ended', async () => {
+    const f = fakeApi({ tasks: null });
+    const w = await clickRestart(f.api);
+    await w.get('[data-test=update-wait-tasks]').trigger('click');
+    await flushPromises();
+    expect(f.waits()).toBe(1);
+    expect(f.installs()).toBe(0);
+    expect(w.get('[data-test=update-waiting]').text()).toBe('Restarts when the tasks running on this computer can be read and have ended');
+    w.unmount();
+  });
+
+  it('Restart now installs; Cancel installs nothing', async () => {
+    const f = fakeApi({ tasks: null });
+    const w = await clickRestart(f.api);
+    await w.get('[data-test=update-cancel]').trigger('click');
+    await flushPromises();
+    expect(f.installs()).toBe(0);
+    await w.get('[data-test=update-install]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=update-anyway]').trigger('click');
+    await flushPromises();
+    expect(f.installs()).toBe(1);
+    w.unmount();
+  });
+
+  it('main says the wait\'s last read could not read the tasks, then names one: the line follows', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const f = fakeApi();
+    f.setWait({ waiting: true, tasks: [], tasksUnknown: true, error: null });
+    const w = mount(UpdateBanner, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=update-waiting]').text()).toBe('Restarts when the tasks running on this computer can be read and have ended');
+    f.setWait({ waiting: true, tasks: ['release-mac'], tasksUnknown: false, error: null });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(w.get('[data-test=update-waiting]').text()).toBe('Restarts when release-mac ends');
     w.unmount();
   });
 });

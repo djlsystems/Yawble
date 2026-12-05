@@ -97,6 +97,7 @@ export interface ShellSettings { runInBackground: boolean; startAtLogin: boolean
 export interface UpdateInfo { allUsers: boolean; admin: boolean; otherUsers: number }
 /**
  * A restart to update that waits for tasks running on this computer itself. waiting: it still waits; tasks: their
- * names; error: why the restart failed once they ended (given once, then null).
+ * names; tasksUnknown: the last read could not read the host tasks, so it waits until they can be read and have
+ * ended; error: why the restart failed once they ended (given once, then null).
  */
-export interface UpdateWait { waiting: boolean; tasks: string[]; error: string | null }
+export interface UpdateWait { waiting: boolean; tasks: string[]; tasksUnknown?: boolean; error: string | null }
