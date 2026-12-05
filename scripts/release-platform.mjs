@@ -45,7 +45,7 @@
 // are kept from every program that does not need them, and masked in everything this prints.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -487,23 +487,84 @@ export const realOwner = { pid: process.pid, alive: pidAlive, startOf: processSt
 /** A value read from a lock file, safe to print on one line. */
 const shown = (v) => String(v ?? 'unknown').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 80);
 
+/** A takeover guard younger than this is kept when its owner cannot be checked. A guard is held for milliseconds. */
+const GuardMaxAgeMs = 60_000;
+
+/** A start time as compared: runs of white space as one space, none at the ends ("Thu Dec  5" is "Thu Dec 5"). */
+const normalStart = (s) => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * A lock (or guard) file as read now, through one open file: its text, its mtime, and which file it is. A file that was
+ * replaced, even by one with the same text, has another `id`.
+ */
+function readHeld(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    return { text: readFileSync(fd, 'utf8'), mtime: fstatSync(fd).mtime, id: `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` };
+  } finally { closeSync(fd); }
+}
+
+/** Whether a guard file's owner is gone: its pid is not running or is now another process, or it is unreadable and old. */
+function guardStale(g, owner) {
+  const held = parseLock(g.text);
+  const young = Date.now() - g.mtime.getTime() < GuardMaxAgeMs;
+  if (!held) return !young;
+  if (!owner.alive(held.pid)) return true;
+  const start = owner.startOf(held.pid);
+  if (held.start && start) return normalStart(start) !== normalStart(held.start);
+  return !young;
+}
+
+/**
+ * Takes `<lock>.takeover`, the guard only whose holder may replace an existing lock: true when it is ours. A guard whose
+ * owner is gone is removed (only that file: one another run made meanwhile is left) and taking it is tried once more.
+ */
+function takeGuard(guard, owner, log) {
+  const line = JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), time: new Date().toISOString() }) + '\n';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { writeFileSync(guard, line, { flag: 'wx' }); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    let g;
+    try { g = readHeld(guard); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+    if (!guardStale(g, owner)) {
+      log(`> another run is taking over the lock right now (${guard}, ${shown(g.text.trim())})`);
+      return false;
+    }
+    log(`> removing ${guard}: its owner is gone (${shown(g.text.trim())})`);
+    try { if (readHeld(guard).id === g.id) rmSync(guard, { force: true }); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  }
+  return false;
+}
+
+/** Removes `guard` only while it is still this run's. */
+function releaseGuard(guard, owner) {
+  let held;
+  try { held = parseLock(readFileSync(guard, 'utf8')); } catch { return; }
+  if (held?.pid === owner.pid) rmSync(guard, { force: true });
+}
+
 /**
  * Takes `lock` for this run: null when it is ours, else the refusal (the RESULT text). The lock is one short JSON line
- * { pid, start, tag, time }: a new lock is created exclusively ('wx') with the whole line in one write; a taken-over
- * one is written to a temp file and renamed into place. A lock that cannot be read as an owner (empty, cut short) only
- * ever counts as naming no owner, never as a live one. A lock that is there is kept when its owner still runs: its pid is
- * alive and that process started when the lock says (the same pid used by a later process does not count). A lock
- * whose owner is gone is taken over at once. A lock naming no owner (the older format, or unreadable), or whose
- * owner's start time cannot be compared, is kept until it is 3 h old. Each take-over says so in one line.
+ * { pid, start, tag, time }: a new lock is created exclusively ('wx') with the whole line in one write. A lock that
+ * cannot be read as an owner (empty, cut short) only ever counts as naming no owner, never as a live one. A lock that is
+ * there is kept when its owner still runs: its pid is alive and that process started when the lock says (the same pid
+ * used by a later process does not count). A lock whose owner is gone is taken over at once. A lock naming no owner (the
+ * older format, or unreadable), or whose owner's start time cannot be compared, is kept until it is 3 h old.
+ * A takeover replaces the lock only under the guard `<lock>.takeover` (created 'wx'), and only when the lock is still
+ * the very file, with the very text, that was inspected: a lock another run took or made meanwhile is inspected again
+ * (its owner normally runs, so this run refuses). After two such rounds it refuses. The new line goes to a temp file
+ * that is renamed into place. Each take-over says so in one line.
  */
 export function takeLock(lock, platform, tag, owner, log) {
   const line = JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), tag, time: new Date().toISOString() }) + '\n';
   const tmpFile = `${lock}.${owner.pid}.tmp`;
+  const guard = `${lock}.takeover`;
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
       try { writeFileSync(lock, line, { flag: 'wx' }); return null; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-      let text, mtime;
-      try { text = readFileSync(lock, 'utf8'); mtime = statSync(lock).mtime; } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      let seen;
+      try { seen = readHeld(lock); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      const { text, mtime } = seen;
       const refusal = `another ${platform} release run holds ${lock} (since ${mtime.toISOString()}): nothing was changed`;
       const old = Date.now() - mtime.getTime() >= LockMaxAgeMs;
       const held = parseLock(text);
@@ -516,17 +577,27 @@ export function takeLock(lock, platform, tag, owner, log) {
         const alive = owner.alive(held.pid);
         const start = alive ? owner.startOf(held.pid) : null;
         if (!alive) takeOver = `its owner (${who}) is no longer running`;
-        else if (held.start && start && start !== held.start) takeOver = `its owner (${who}) is gone; pid ${held.pid} is now another process (started ${shown(start)})`;
+        else if (held.start && start && normalStart(start) !== normalStart(held.start)) takeOver = `its owner (${who}) is gone; pid ${held.pid} is now another process (started ${shown(start)})`;
         else if (!old) {
           if (!held.start || !start) log(`> the start time of pid ${held.pid}, which holds ${lock}, cannot be compared: it is taken as still running`);
           return refusal;
         } else takeOver = `its owner (${who}) still runs, but the lock is over 3 h old`;
       }
-      log(`> taking over ${lock}: ${takeOver}`);
-      writeFileSync(tmpFile, line);
-      renameSync(tmpFile, lock);
-      // Two runs taking over at once: the last rename wins, and the other one refuses.
-      return parseLock(readFileSync(lock, 'utf8'))?.pid === owner.pid ? null : refusal;
+      if (!takeGuard(guard, owner, log)) return refusal;
+      try {
+        let now = null;
+        try { now = readHeld(lock); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        if (!now || now.id !== seen.id || now.text !== seen.text) {
+          log(`> ${lock} changed while its owner was checked: looking at it again`);
+          continue;
+        }
+        log(`> taking over ${lock}: ${takeOver}`);
+        writeFileSync(tmpFile, line);
+        renameSync(tmpFile, lock);
+        return null;
+      } finally {
+        releaseGuard(guard, owner);
+      }
     }
     return `another ${platform} release run keeps taking ${lock}: nothing was changed`;
   } finally {
@@ -534,11 +605,22 @@ export function takeLock(lock, platform, tag, owner, log) {
   }
 }
 
-/** Removes `lock` only while it is still this run's: a run that was taken over leaves its successor's lock alone. */
+/**
+ * Removes `lock` only while it is still this run's: a run that was taken over leaves its successor's lock alone. It
+ * does so under the takeover guard, so a takeover between its read and its removal cannot be undone. When another run
+ * holds the guard the lock is left: once this process has ended, its lock names a dead owner and is taken over at once.
+ */
 export function releaseLock(lock, owner) {
-  let held;
-  try { held = parseLock(readFileSync(lock, 'utf8')); } catch { return; }
-  if (held?.pid === owner.pid) rmSync(lock, { force: true });
+  const guard = `${lock}.takeover`;
+  try { writeFileSync(guard, JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), time: new Date().toISOString() }) + '\n', { flag: 'wx' }); }
+  catch { return; }
+  try {
+    let held;
+    try { held = parseLock(readFileSync(lock, 'utf8')); } catch { return; }
+    if (held?.pid === owner.pid) rmSync(lock, { force: true });
+  } finally {
+    releaseGuard(guard, owner);
+  }
 }
 
 /** notary.json: { key, keyId, issuer } (an App Store Connect API key) or { profile } (a notarytool keychain profile). */
