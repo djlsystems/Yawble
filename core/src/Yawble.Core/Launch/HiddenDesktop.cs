@@ -32,8 +32,11 @@ public enum DesktopObjectKind
 /// </summary>
 public interface IDesktopApi
 {
-    /// <summary>A new window station of this name (not the interactive one). Throws <see cref="Win32Exception"/>.</summary>
-    nint CreateStation(string name);
+    /// <summary>
+    /// A new unnamed window station (not the interactive one), and the name Windows gave it. Windows refuses a named station
+    /// to a user who is not an administrator (Access is denied), so it is never given one. Throws <see cref="Win32Exception"/>.
+    /// </summary>
+    nint CreateStation(out string name);
 
     /// <summary>A new desktop of this name in <paramref name="station"/>. Throws <see cref="Win32Exception"/>.</summary>
     nint CreateDesktop(nint station, string name);
@@ -57,7 +60,8 @@ public interface IDesktopApi
 
 /// <summary>
 /// Windows: the hidden desktops member runs start on. One window station for this core's member runs (made with the first
-/// run, closed with the last), and one desktop in it per run, so a window, message box or error dialog a run opens lands
+/// run, closed with the last; unnamed, so Windows names it for the sign-in session and two cores may share it), and one
+/// desktop in it per run, named with this core's prefix so two cores' desktops never meet, so a window, message box or error dialog a run opens lands
 /// there and never on the person's Default desktop, and the windows found on a run's desktop are that run's own. The
 /// processes a run starts inherit its desktop. A sandboxed run is in an app container, whose processes may use a window
 /// station or desktop only when its access list allows app packages: both get an allow entry for ALL APPLICATION PACKAGES
@@ -87,19 +91,23 @@ public sealed class HiddenDesktops
     private int _users;
     private long _next;
 
-    public HiddenDesktops(IDesktopApi api, string stationName, Action<string>? log = null)
+    public HiddenDesktops(IDesktopApi api, string desktopPrefix, Action<string>? log = null)
     {
         _api = api;
-        StationName = stationName;
+        DesktopPrefix = desktopPrefix;
         _log = log;
     }
 
-    /// <summary>This core's member runs, on Windows: a station named for this process, so two cores never share one.</summary>
+    /// <summary>This core's member runs, on Windows: desktops named for this process, so two cores never share one.</summary>
     [SupportedOSPlatform("windows")]
     public static HiddenDesktops ForThisComputer(Action<string>? log = null) =>
         new(new Win32DesktopApi(), $"yawble-runs-{Environment.ProcessId}", log);
 
-    public string StationName { get; }
+    /// <summary>The start of every run desktop's name ("prefix-run-N").</summary>
+    public string DesktopPrefix { get; }
+
+    /// <summary>The name Windows gave the open station; null while none is open.</summary>
+    public string? StationName { get; private set; }
 
     /// <summary>How many runs hold a desktop now.</summary>
     public int InUse
@@ -122,12 +130,13 @@ public sealed class HiddenDesktops
             {
                 if (_station == 0)
                 {
-                    _station = _api.CreateStation(StationName);
+                    _station = _api.CreateStation(out var stationName);
+                    StationName = stationName;
                     madeStation = true;
                     _api.Grant(_station, DesktopObjectKind.Station, AppContainerSids);
                     _api.LabelLowIntegrity(_station);
                 }
-                var name = "run-" + ++_next;
+                var name = DesktopPrefix + "-run-" + ++_next;
                 desktop = _api.CreateDesktop(_station, name);
                 _api.Grant(desktop, DesktopObjectKind.Desktop, AppContainerSids);
                 _api.LabelLowIntegrity(desktop);
@@ -141,6 +150,7 @@ public sealed class HiddenDesktops
                 {
                     _api.CloseStation(_station);
                     _station = 0;
+                    StationName = null;
                 }
                 _log?.Invoke("the hidden desktop for a member run could not be made: " + e.Message);
                 throw new SandboxStartException(NotStartedStatus, NotStartedReason + e.Message);
@@ -158,6 +168,7 @@ public sealed class HiddenDesktops
             if (--_users > 0 || _station == 0) return;
             _api.CloseStation(_station);
             _station = 0;
+            StationName = null;
         }
     }
 }
@@ -289,12 +300,22 @@ internal sealed class Win32DesktopApi : IDesktopApi
     private const int TrusteeIsSid = 0;
     private const int TrusteeIsWellKnownGroup = 5;
     private const uint ProcessQueryLimitedInformation = 0x1000;
+    private const int UoiName = 2;
 
-    public nint CreateStation(string name)
+    public nint CreateStation(out string name)
     {
+        // Unnamed: a named station is refused (Access is denied) to a user who is not an administrator.
         // WRITE_OWNER: setting the integrity label needs it.
-        var station = CreateWindowStationW(name, 0, WinstaAllAccess | ReadControl | WriteDac | WriteOwner, IntPtr.Zero);
+        var station = CreateWindowStationW(null, 0, WinstaAllAccess | ReadControl | WriteDac | WriteOwner, IntPtr.Zero);
         if (station == 0) throw new Win32Exception();
+        var buffer = new StringBuilder(256);
+        if (!GetUserObjectInformationW(station, UoiName, buffer, buffer.Capacity * 2, out _))
+        {
+            var error = Marshal.GetLastPInvokeError();
+            CloseWindowStation(station);
+            throw new Win32Exception(error);
+        }
+        name = buffer.ToString();
         return station;
     }
 
@@ -472,7 +493,10 @@ internal sealed class Win32DesktopApi : IDesktopApi
     }
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern nint CreateWindowStationW(string name, uint flags, uint access, IntPtr attributes);
+    private static extern nint CreateWindowStationW(string? name, uint flags, uint access, IntPtr attributes);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool GetUserObjectInformationW(nint handle, int index, StringBuilder info, int length, out int needed);
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern nint CreateDesktopW(string name, IntPtr device, IntPtr mode, uint flags, uint access, IntPtr attributes);
