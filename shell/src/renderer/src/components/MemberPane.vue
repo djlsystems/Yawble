@@ -337,8 +337,8 @@ defineExpose({ el: () => root.value });
   .output { flex: none; height: auto; overflow-y: visible; }
   .body-terminal { height: auto; }
   /* The member's terminal: the whole screen, one 44 px header row, the terminal filling the rest and
-     never past the bottom (dvh: what the browser really shows). */
-  .member-terminal.full { position: fixed; inset: 0; z-index: 9; width: auto; min-width: 0; max-width: none; height: 100dvh;
+     never past the bottom (dvh: what the browser really shows); under the app's own bar, below its drag strip. */
+  .member-terminal.full { position: fixed; inset: 0; top: var(--own-bar-top); z-index: 9; width: auto; min-width: 0; max-width: none; height: calc(100dvh - var(--own-bar-top));
     border: 0; border-radius: 0; overflow: hidden; background: var(--term-bg); }
   .term-head { position: relative; display: flex; align-items: center; flex: none; height: 44px; box-sizing: content-box; gap: 2px;
     padding: env(safe-area-inset-top, 0px) calc(2px + env(safe-area-inset-right, 0px)) 0 calc(10px + env(safe-area-inset-left, 0px));
