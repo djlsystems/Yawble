@@ -678,10 +678,20 @@ export interface WatchInfo {
 }
 /** A secret a program gets, by where it comes from: the Connection's name and field, and the variable it arrives in. Never a value. */
 export interface TaskAskSecret { env: string; connection: string; field: string }
+/**
+ * A checked parameter of a program agents may run: its place is an argument that is exactly "{name}". commit: a commit
+ * of the task's own repository (passed as its full sha); int: a whole number from min to max; choice: one of choices.
+ */
+export interface TaskParam { name: string; kind: 'commit' | 'int' | 'choice'; min?: number | null; max?: number | null; choices?: string[] | null }
 /** What a request to run a program shows the person: exactly what would run. */
 export interface TaskAskDetail {
   commit: string; program: string; workdir: string; args: string[]; timeout_s: number; env_names: string[]; pin_mode: 'files' | 'commit';
   pinned: string[]; warnings: string[]; standingApproval: boolean;
+  /**
+   * The program's parameters, and which of `args` (already filled in) holds each value: an index per parameter, in the
+   * order of `params`, or by name. Absent or empty for a program without parameters (and from an older core).
+   */
+  params?: TaskParam[] | null; paramArgs?: number[] | Record<string, number> | null;
   /** Each binding as shown ("GH_TOKEN ← Connection 'Name' (field)"): names only, never a value. */
   env_from_connections?: string[];
   /** Who asks: concierge, manager, member, script or companion (absent: read from the ask's requester key). */
@@ -705,6 +715,8 @@ export interface IntegrationAsk {
   id: number; at: string; integration: string; teamId: number; member: string; command: string; reason: string; deliverable: number;
   repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string | null; detail?: TaskAskDetail | null;
   team?: string | null; asker?: string | null;
+  /** A request to run a program with parameters: the same as detail's, when the core sends them beside it. */
+  args?: string[] | null; params?: TaskParam[] | null; paramArgs?: number[] | Record<string, number> | null;
 }
 export interface HostTaskDef {
   name: string; repo: string; program: string; args: string[]; workdir: string; timeoutSeconds: number; envNames: string[]; watch: string[];
@@ -717,16 +729,25 @@ export interface HostTaskDef {
   checkAfter?: string | null;
   /** The full path of the team's folder it runs in, for a program that runs outside every repository. Omitted otherwise. */
   folder?: string | null;
+  /** Its checked parameters, each used by one argument that is exactly "{name}". Omitted, null or empty: none. */
+  params?: TaskParam[] | null;
 }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
 export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
-/** The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). */
+/**
+ * The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). queued: allowed, and waits for
+ * another run to finish (waitsForRunId / waitsForTaskName name it); not-run: it never started (notRunReason says why).
+ * An older core omits the three wait fields.
+ */
 export interface TaskRun {
-  id: number; task: string; teamId: number; state: 'running' | 'done' | 'interrupted' | 'refused'; startedAt: string; endedAt: string | null; commit: string | null;
+  id: number; task: string; teamId: number; state: 'running' | 'done' | 'interrupted' | 'refused' | 'queued' | 'not-run'; startedAt: string; endedAt: string | null; commit: string | null;
   headAfter: string | null; definitionHash: string | null; filesHash: string | null; program: string | null; exitCode: number | null; timedOut: boolean;
   killedBy: 'timeout' | 'app-exit' | 'person' | null; outputBytes: number | null; truncated: boolean; logPath: string | null; dirtyAfter: boolean | null;
   askId: number | null; requestedBy: string | null; missingEnv: string | null;
+  waitsForRunId?: number | null; waitsForTaskName?: string | null; notRunReason?: string | null;
+  /** The value of each parameter it ran with ({name: value as passed}); absent or null for a program without parameters. */
+  values?: Record<string, string> | null;
 }
 export interface HostTaskInfo {
   id: number; def: HostTaskDef; commandLine: string; approval: 'asks' | 'always' | 'always-but-changed'; approvedAt: string | null; approvedCommit: string | null;
@@ -740,6 +761,10 @@ export interface HostTaskInfo {
   confirmed?: boolean;
   /** Each Connection binding in words: "NAME ← Connection 'X' (field)"; absent from an older core. */
   envFromConnectionsShown?: string[];
+  /** Its allowed runs that wait for another run to finish, first to start first; absent from an older core. */
+  queuedRunIds?: number[];
+  /** Its parameters, when the core sends them beside the definition (else def.params). */
+  params?: TaskParam[] | null;
 }
 /**
  * tasks.alwaysAllow's answer: what an entry's Always allow covers (lines: in the person's words), whether it is on now,
@@ -1637,9 +1662,12 @@ export interface DiscoverOutcomeData {
 export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
 /** integrations.decline params: remember 'never' saves the row off at the scope. */
 export type AskDeclineParams = { id: number; note?: string; remember?: 'never'; scope?: 'team' | 'all' };
-/** A host task request's result: refused (nothing ran, text says why), asked (a fresh request waits), alreadywaiting, or started. */
+/**
+ * A host task request's result: refused (nothing ran, text says why), asked (a fresh request waits), alreadywaiting, started,
+ * or queued (allowed: run runId waits for another run to finish; text says which).
+ */
 export interface HostTaskRequestResult {
-  kind: 'refused' | 'asked' | 'alreadywaiting' | 'started'; text: string; askId: number | null; runId: number | null; precondition: number | null;
+  kind: 'refused' | 'asked' | 'alreadywaiting' | 'started' | 'queued'; text: string; askId: number | null; runId: number | null; precondition: number | null;
 }
 /** integrations.approve: a host task's request result, or ok (started: the call runs in the background; remembered: the row saved, or null). */
 export type AskApproveResult = { ok: true; started?: true; remembered: string | null; kind?: undefined } | HostTaskRequestResult;
@@ -1857,7 +1885,7 @@ export interface TaskDefInput {
   repo?: string; args?: string[]; workdir?: string; timeoutSeconds?: number; envNames?: string[]; watch?: string[];
   pinMode?: 'files' | 'commit'; commandLineOnly?: boolean;
   envFromConnections?: { name: string; connectionId: number | string; field: string; connectionName?: string }[] | null;
-  description?: string | null; checkAfter?: string | null; folder?: string | null;
+  description?: string | null; checkAfter?: string | null; folder?: string | null; params?: TaskParam[] | null;
 }
 
 /**
@@ -1871,13 +1899,13 @@ export interface TaskAsk {
 }
 
 /** How a request to run a program came out (lower-cased: AlreadyWaiting is 'alreadywaiting'). */
-export type TaskRequestKind = 'refused' | 'asked' | 'alreadywaiting' | 'started';
+export type TaskRequestKind = 'refused' | 'asked' | 'alreadywaiting' | 'started' | 'queued';
 
 /** The answer to a request to run a program: the core's line, and the ask or run it made; precondition: which check refused it. */
 export interface TaskRequestAnswer { kind: TaskRequestKind; text: string; askId: number | null; runId: number | null; precondition: number | null }
 
-/** tasks.runNow: it starts (runId) or is refused (text says why); it never asks. */
-export type TaskRunNowAnswer = TaskRequestAnswer & { kind: 'refused' | 'started' };
+/** tasks.runNow: it starts (runId), waits for another run to finish (queued: runId, text says which) or is refused (text says why); it never asks. */
+export type TaskRunNowAnswer = TaskRequestAnswer & { kind: 'refused' | 'started' | 'queued' };
 
 // ---- triggers ----
 
@@ -2197,3 +2225,39 @@ export interface ScriptCodeTurn {
 
 /** scripts.codeChat: the agent picked for the script's chat and its model ('': the agent's default), the messages, and the turn that runs. */
 export interface ScriptCodeChat { scriptId: number; agent: string; model: string; messages: ScriptCodeMessage[]; turn: ScriptCodeTurn | null }
+
+/**
+ * The plain-language words of a script's Explain dialog, written by an agent over the script's saved version and checked
+ * by the core (Scripts/ScriptExplainWords.cs): every step and walk step is a real line of a saved file.
+ */
+export interface ExplainWords {
+  /** One line, for the dialog header. */
+  description: string;
+  summary: {
+    what: string;
+    /** Numbered steps. */
+    how: string[];
+    /** If something goes wrong. */
+    wrong: string[];
+    /** What a Test run does. */
+    testRun: string;
+  };
+  /** Keyed by the line a statement starts on (file + line), sorted by file then line. */
+  steps: { file: string; line: number; title?: string; text: string; reads?: string; writes?: string; sends?: string }[];
+  /** 2-4 likely paths through the script, e.g. "2 new emails", "No new mail". */
+  walks: { name: string; steps: { file: string; line: number; note?: string }[] }[];
+}
+
+/** What a script needs, from its saved script.json and code (never from the agent): integrations, host tasks, setting names, its integrations' hosts. */
+export interface ScriptExplainNeeds { integrations: string[]; hostTasks: string[]; settings: string[]; hosts: string[] }
+
+/**
+ * scripts.explain (and scripts.explainRefresh, which starts a pass and answers the same): words null until a pass wrote
+ * them; stale: words there are, for another saved version; working: a pass runs; error: why the last pass failed (the
+ * words are the earlier ones); savedCode: the saved version's JavaScript files' text by path (null before the first
+ * Save), which the dialog charts so the words' lines land on the right boxes.
+ */
+export interface ScriptExplainAnswer { words: ExplainWords | null; stale: boolean; working: boolean; error?: string; needs: ScriptExplainNeeds; savedCode?: Record<string, string> | null }
+
+/** The scripts.explainChanged push: a script's words changed, or a pass over them started or ended. */
+export interface ScriptExplainChanged extends ScriptExplainAnswer { id: number }

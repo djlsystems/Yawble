@@ -248,6 +248,126 @@ describe('Settings > Integrations: programs agents may run', () => {
   });
 });
 
+describe('a run allowed that waits for another run to finish', () => {
+  const waitText = 'Allowed: waits for run 36 (test-ref-credits) to finish';
+  const queuedRun = (id: number, over: Partial<TaskRun> = {}): TaskRun => ({
+    ...run, id, task: 'pwsh-deploy', state: 'queued', startedAt: '2026-11-09T21:00:00Z', endedAt: null, exitCode: null, dirtyAfter: null, logPath: null,
+    waitsForRunId: 36, waitsForTaskName: 'test-ref-credits', notRunReason: null, ...over,
+  });
+
+  it('Allow once that comes back queued says so in the core\'s words, not as a failure, and the request leaves the waiting list', async () => {
+    const pending = [waiting];
+    const { api } = fakeApi({
+      'tasks.list': () => ({ tasks: [notYet], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.asks': () => [...pending],
+      'integrations.approve': () => { pending.length = 0; return { kind: 'queued', text: waitText, askId: 31, runId: 40, precondition: null }; },
+    });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    await w.find('[data-test=task-ask-once]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=tasks-notice]').text()).toBe(waitText);
+    expect(w.find('[data-test=tasks-error]').exists()).toBe(false);
+    expect(w.find('[data-test=task-ask]').exists()).toBe(false);
+  });
+
+  it('Always allow that comes back queued says so too', async () => {
+    const pending = [waiting];
+    const { api, calls } = fakeApi({
+      'tasks.list': () => ({ tasks: [notYet], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.asks': () => [...pending],
+      'integrations.approve': () => { pending.length = 0; return { kind: 'queued', text: waitText, askId: 31, runId: 40, precondition: null }; },
+    });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    await w.find('[data-test=task-ask-always]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'integrations.approve')!.params).toEqual({ id: 31, remember: 'always', scope: 'team' });
+    expect(w.find('[data-test=tasks-notice]').text()).toBe(waitText);
+    expect(w.find('[data-test=tasks-error]').exists()).toBe(false);
+    expect(w.find('[data-test=task-ask]').exists()).toBe(false);
+  });
+
+  it('Run now that comes back queued shows the same words', async () => {
+    const { api } = fakeApi({
+      'tasks.list': () => ({ tasks: [requested], repos: ['main'] }), 'tasks.runs': () => [],
+      'tasks.runNow': () => ({ kind: 'queued', text: waitText, askId: null, runId: 41, precondition: null }),
+    });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    await w.find('[data-test=task-pwsh-deploy] [data-test=task-run-now]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=tasks-notice]').text()).toBe(waitText);
+    expect(w.find('[data-test=tasks-error]').exists()).toBe(false);
+  });
+
+  it('an entry lists its waiting runs in order, each with Cancel (not Stop) that cancels that run', async () => {
+    const second = queuedRun(42, { waitsForRunId: 41, waitsForTaskName: 'pwsh-deploy' });
+    const { api, calls } = fakeApi({
+      'tasks.list': () => ({ tasks: [{ ...requested, queuedRunIds: [41, 42] }], repos: ['main'] }),
+      // Newest first in Recent runs; the entry keeps the order it was given.
+      'tasks.runs': () => [second, queuedRun(41)], 'tasks.asks': () => [], 'tasks.cancel': () => ({ cancelled: true }),
+    });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    const entry = w.find('[data-test=task-pwsh-deploy]');
+    expect(entry.findAll('[data-test=task-queued-text]').map((e) => e.text())).toEqual([
+      waitText, 'Allowed: waits for run 41 (pwsh-deploy) to finish',
+    ]);
+    expect(entry.findAll('[data-test=task-cancel]').map((b) => b.text())).toEqual(['Cancel', 'Cancel']);
+    expect(entry.find('[data-test=task-stop]').exists()).toBe(false);
+    expect(entry.find('[data-test=task-run-now]').exists()).toBe(true);
+    await entry.find('[data-test=task-queued-42] [data-test=task-cancel]').trigger('click');
+    await flushPromises();
+    expect(calls.filter((c) => c.method === 'tasks.cancel').map((c) => c.params)).toEqual([{ runId: 42 }]);
+    expect(w.find('[data-test=tasks-notice]').text()).toBe('Cancelled: it will not run.');
+  });
+
+  it('a waiting run whose row is not listed still shows with Cancel', async () => {
+    const { api } = fakeApi({ 'tasks.list': () => ({ tasks: [{ ...requested, queuedRunIds: [99] }], repos: ['main'] }), 'tasks.runs': () => [] });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    expect(w.find('[data-test=task-queued-99] [data-test=task-queued-text]').text()).toBe('Allowed: waits for another run to finish');
+    expect(w.find('[data-test=task-queued-99] [data-test=task-cancel]').exists()).toBe(true);
+  });
+
+  it('Recent runs: a waiting run says what it waits for with Cancel; a run that did not run says why; finished rows keep their words', async () => {
+    const notRun = queuedRun(43, { state: 'not-run', endedAt: '2026-11-09T21:05:00Z', waitsForRunId: null, waitsForTaskName: null, notRunReason: 'run 36 failed, so it was not started' });
+    const bare = queuedRun(44, { state: 'not-run', waitsForRunId: null, waitsForTaskName: null, notRunReason: null });
+    const nameless = queuedRun(45, { waitsForTaskName: null });
+    const running = { ...run, id: 36, state: 'running' as const, endedAt: null, exitCode: null };
+    const { api, calls } = fakeApi({
+      'tasks.list': () => ({ tasks: [], repos: ['main'] }), 'tasks.runs': () => [queuedRun(41), nameless, notRun, bare, running, run],
+      'tasks.cancel': () => ({ cancelled: true }),
+    });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    const state = (id: number) => w.find(`[data-test=task-run-${id}] [data-test=run-state]`).text();
+    expect(state(41)).toBe('waiting for run 36 (test-ref-credits)');
+    expect(state(45)).toBe('waiting for run 36');
+    expect(state(43)).toBe('did not run: run 36 failed, so it was not started');
+    expect(state(44)).toBe('did not run');
+    expect(state(36)).toBe('running');
+    expect(state(14)).toBe('failed (exit 1)');
+    expect(w.find('[data-test=task-run-41] [data-test=run-cancel]').text()).toBe('Cancel');
+    expect(w.find('[data-test=task-run-41] [data-test=run-stop]').exists()).toBe(false);
+    expect(w.find('[data-test=task-run-43] [data-test=run-cancel]').exists()).toBe(false);
+    expect(w.find('[data-test=task-run-36] [data-test=run-stop]').text()).toBe('Stop');
+    expect(w.find('[data-test=task-run-36] [data-test=run-cancel]').exists()).toBe(false);
+    expect(w.find('[data-test=task-run-14] [data-test=run-stop]').exists()).toBe(false);
+    await w.find('[data-test=task-run-41] [data-test=run-cancel]').trigger('click');
+    await flushPromises();
+    expect(calls.filter((c) => c.method === 'tasks.cancel').map((c) => c.params)).toEqual([{ runId: 41 }]);
+    // A click on Cancel does not open the run's details.
+    expect(w.find('[data-test=run-log]').exists()).toBe(false);
+  });
+
+  it("an entry whose last run waits says it waits to start", async () => {
+    const { api } = fakeApi({ 'tasks.list': () => ({ tasks: [{ ...requested, lastRun: queuedRun(41, { requestedBy: null }) }], repos: ['main'] }), 'tasks.runs': () => [] });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    expect(w.find('[data-test=task-pwsh-deploy] [data-test=task-last]').text()).toBe('Waiting to start.');
+  });
+});
+
 describe('task ask card', () => {
   const ask: IntegrationAsk = {
     id: 31, at: '', integration: 'task:e2e', teamId: 3, member: 'ops/Ada', command: 'task e2e', reason: 'check <b>my</b> change', deliverable: 9, task: true, taskName: 'e2e', commit: 'abcdef1234567890',
