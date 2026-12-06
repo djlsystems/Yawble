@@ -25,8 +25,11 @@ const api = resolveApi(props.api);
 const view = ref<HostRunView | null>(null);
 /** When the last answer arrived (Date.now()): a run still going counts on from its elapsedMs then. */
 const receivedAt = ref(0);
+/** The last read's error (cleared by the next read that works). */
 const error = ref<string | null>(null);
+/** The last Stop's answer, or its error: they stay until the next Stop. */
 const notice = ref<string | null>(null);
+const stopError = ref<string | null>(null);
 const stopping = ref(false);
 const now = useNow();
 
@@ -37,10 +40,10 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let closed = false;
 let reading = false;
 function clearTimer() { if (timer !== null) { clearTimeout(timer); timer = null; } }
-/** The next read, only while the run goes and the view is open. */
+/** The next read, while the view is open and the run goes (or has not been read yet: a failed first read tries again). */
 function schedule() {
   clearTimer();
-  if (closed || !live.value) return;
+  if (closed || (view.value && !live.value)) return;
   timer = setTimeout(() => { timer = null; void read(); }, props.pollMs);
 }
 
@@ -72,7 +75,7 @@ async function read(): Promise<void> {
   }
 }
 
-watch(() => props.runId, () => { clearTimer(); view.value = null; notice.value = null; error.value = null; void read(); }, { immediate: true });
+watch(() => props.runId, () => { clearTimer(); view.value = null; notice.value = null; error.value = null; stopError.value = null; void read(); }, { immediate: true });
 onBeforeUnmount(() => { closed = true; clearTimer(); });
 
 const elapsed = computed(() => {
@@ -95,13 +98,13 @@ async function stop(): Promise<void> {
   if (!v || !going(v) || stopping.value || readOnly.value) return;
   if (!(await confirmDialog({ message: stopQuestion(v), okLabel: v.state === 'queued' ? 'Cancel the run' : 'Stop', danger: true }))) return;
   stopping.value = true;
-  error.value = null;
+  stopError.value = null;
   notice.value = null;
   try {
     const r = await api.call(TASKS_STOP, { runId: v.runId });
     notice.value = r.text;
   } catch (e) {
-    error.value = errorText(e);
+    stopError.value = errorText(e);
   } finally {
     stopping.value = false;
   }
@@ -129,6 +132,7 @@ function close() { if (!stopping.value) emit('close'); }
         </p>
       </template>
       <p v-if="notice" class="ok small" role="status" data-test="host-run-notice">{{ notice }}</p>
+      <p v-if="stopError" class="error small" data-test="host-run-stop-error">{{ stopError }}</p>
       <p v-if="error" class="error small" data-test="host-run-error">{{ error }}</p>
       <template v-if="view">
         <section v-if="view.failures.length" class="failures" data-test="host-run-failures">
