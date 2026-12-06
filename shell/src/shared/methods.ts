@@ -91,6 +91,11 @@ export interface LinkDevices {
   pending: LinkPendingDevice[];
 }
 
+/** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
+export type TeamsView = 'tiles' | 'details';
+/** app.teamsView / app.setTeamsView: the kept view; 'tiles' when none is kept. */
+export interface TeamsViewAnswer { view: TeamsView }
+
 const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
@@ -114,7 +119,9 @@ export const CORE_METHODS = {
 
   'app.overview': m<None, Overview>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),
+  'app.setTeamsView': m<{ view: TeamsView }, TeamsViewAnswer>(),
   'app.teamTiles': m<None, TeamTilesAnswer>(),
+  'app.teamsView': m<None, TeamsViewAnswer>(),
   'app.version': m<None, AppVersion>(),
 
   'backlog.add': m<{ title: string; body?: string; team?: string | null }, BacklogItem>(),
