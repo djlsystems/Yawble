@@ -180,7 +180,8 @@ const waitedRun = (r: TaskRun) => (r.waitsForRunId == null ? 'another run'
 const runText = (r: TaskRun) =>
   r.state === 'running' ? 'running' : r.state === 'queued' ? `waiting for ${waitedRun(r)}`
     : r.state === 'not-run' ? (r.notRunReason ? `did not run: ${r.notRunReason}` : 'did not run')
-    : r.state === 'interrupted' ? 'cut off when the app closed' : r.state === 'refused' ? 'did not start'
+    : r.state === 'interrupted' ? 'cut off when the app closed'
+    : r.state === 'refused' ? (r.notRunReason?.trim() ? `did not start: ${r.notRunReason.trim()}` : 'did not start')
     : r.timedOut ? 'stopped at its time limit' : r.killedBy === 'person' ? 'stopped by you' : r.exitCode === 0 ? 'ended well (exit 0)' : `failed (exit ${r.exitCode})`;
 const lastText = (t: HostTaskInfo) => {
   const r = t.lastRun;
