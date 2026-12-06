@@ -7,7 +7,7 @@ import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import TeamsTable from '../../src/renderer/src/components/TeamsTable.vue';
 import TeamsToolbar from '../../src/renderer/src/components/TeamsToolbar.vue';
 import { backlogRequest, deliverablesRequest, type BacklogRequest, type DeliverablesRequest } from '../../src/renderer/src/deliverables/page';
-import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode } from '../../src/renderer/src/teamsViewMode';
+import { reloadTeamsViewMode, setTeamsViewMode, syncTeamsViewMode, teamsViewMode } from '../../src/renderer/src/teamsViewMode';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 
@@ -22,6 +22,28 @@ function fakeApi(calls: string[] = []): YawbleApi {
 }
 function mountList(teams: TeamSummary[], archived: TeamSummary[] = [], teamAlerts: Record<number, number> = {}) {
   return mount(TeamsList, { props: { teams, archived, api: fakeApi(), pollMs: 60_000, refresh: async () => {}, teamAlerts }, attachTo: document.body });
+}
+/** A core that keeps the Teams view like the computer does (tiles by default), recording every call. */
+function viewCore(opts: { failRead?: boolean; failSet?: boolean } = {}) {
+  let view: 'tiles' | 'details' = 'tiles';
+  const calls: { method: string; params: unknown }[] = [];
+  const api = {
+    call: async (method: string, params?: unknown) => {
+      calls.push({ method, params });
+      if (method === 'app.teamsView') { if (opts.failRead) throw new Error('no such method'); return { view }; }
+      if (method === 'app.setTeamsView') {
+        if (opts.failSet) throw new Error('refused');
+        view = (params as { view: 'tiles' | 'details' }).view;
+        return { view };
+      }
+      return method === 'bus.deliverables' ? [] : { ok: true };
+    },
+    onEvent: () => () => {},
+  } as unknown as YawbleApi;
+  return { api, calls, kept: () => view };
+}
+function mountWith(api: YawbleApi) {
+  return mount(TeamsList, { props: { teams: three(), archived: [], api, pollMs: 60_000, refresh: async () => {} }, attachTo: document.body });
 }
 /** The table on its own, keeping the selection as the page does (v-model). */
 function mountTable(teams: TeamSummary[], selected: number[] = []) {
@@ -40,7 +62,7 @@ const three = () => [
 ];
 
 describe('Teams page: Tiles | Details switch', () => {
-  beforeEach(() => { localStorage.clear(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
 
   it('shows Tiles by default, switches to Details and back, pressed state and tooltips', async () => {
     const w = mountList(three());
@@ -65,30 +87,84 @@ describe('Teams page: Tiles | Details switch', () => {
     w.unmount();
   });
 
-  it('remembers the view across a remount and a fresh read', async () => {
-    const w = mountList(three());
+  it('the switch keeps the view on the computer: app.setTeamsView with details, then tiles', async () => {
+    const core = viewCore();
+    const w = mountWith(core.api);
+    await flushPromises();
+    expect(core.calls.filter((c) => c.method === 'app.teamsView')).toHaveLength(1); // read when the list is shown
     await w.get('[data-test=teams-view-details]').trigger('click');
-    expect(localStorage.getItem('yawble.teamsView')).toBe('details');
+    await w.get('[data-test=teams-view-tiles]').trigger('click');
+    await flushPromises();
+    expect(core.calls.filter((c) => c.method === 'app.setTeamsView').map((c) => c.params)).toEqual([{ view: 'details' }, { view: 'tiles' }]);
+    expect(core.kept()).toBe('tiles');
+    w.unmount();
+  });
+
+  it('a remount reads app.teamsView and shows the view the computer keeps', async () => {
+    const core = viewCore();
+    const w = mountWith(core.api);
+    await flushPromises();
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    await flushPromises();
     w.unmount();
 
-    teamsViewMode.value = 'tiles'; // forget the in-memory value: showing the list reads the kept one
-    const again = mountList(three());
+    // A fresh page with nothing in this window's storage (the cloud's opaque frame): only the computer remembers.
+    localStorage.clear();
+    reloadTeamsViewMode();
+    expect(teamsViewMode.value).toBe('tiles');
+    const reads = core.calls.filter((c) => c.method === 'app.teamsView').length;
+    const again = mountWith(core.api);
     await flushPromises();
+    expect(core.calls.filter((c) => c.method === 'app.teamsView')).toHaveLength(reads + 1);
     expect(again.get('[data-test=teams-view-details]').attributes('aria-pressed')).toBe('true');
     expect(again.find('[data-test=teams-details]').exists()).toBe(true);
     again.unmount();
+  });
 
+  it('a failed read keeps Tiles; a failed change keeps the view shown; no error', async () => {
+    const core = viewCore({ failRead: true, failSet: true });
+    const w = mountWith(core.api);
+    await flushPromises();
+    expect(w.get('[data-test=teams-view-tiles]').attributes('aria-pressed')).toBe('true');
+    expect(w.findAll('[data-test=team-card]')).toHaveLength(3);
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=teams-view-details]').attributes('aria-pressed')).toBe('true');
+    expect(w.find('[data-test=teams-details]').exists()).toBe(true);
+    w.unmount();
+
+    // An answer that is not a view (an older core) keeps the view shown too.
+    await syncTeamsViewMode({ call: async () => ({ view: 'nonsense' }) } as unknown as YawbleApi);
+    expect(teamsViewMode.value).toBe('details');
+  });
+
+  it('a read that answers after a switch does not undo it', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const api = { call: (method: string) => (method === 'app.teamsView' ? new Promise((r) => { answer = r; }) : Promise.resolve({ view: 'details' })) } as unknown as YawbleApi;
+    const reading = syncTeamsViewMode(api);
+    setTeamsViewMode('details');
+    answer({ view: 'tiles' });
+    await reading;
+    expect(teamsViewMode.value).toBe('details');
+  });
+
+  it('this window keeps the view as its first guess; the default is not stored', () => {
+    setTeamsViewMode('details');
+    expect(localStorage.getItem('yawble.teamsView')).toBe('details');
+    teamsViewMode.value = 'tiles';
+    reloadTeamsViewMode();
+    expect(teamsViewMode.value).toBe('details');
     setTeamsViewMode('tiles');
-    expect(localStorage.getItem('yawble.teamsView')).toBeNull(); // the default is not stored
+    expect(localStorage.getItem('yawble.teamsView')).toBeNull();
     localStorage.setItem('yawble.teamsView', 'nonsense');
-    syncTeamsViewMode();
+    reloadTeamsViewMode();
     expect(teamsViewMode.value).toBe('tiles');
   });
 
 });
 
 describe('Teams page: the Details table', () => {
-  beforeEach(() => { localStorage.clear(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
 
   it('one row per team with its columns; no member icons, no deliverables', async () => {
     const w = mountList(three(), [], { 3: 2 });
@@ -318,7 +394,7 @@ describe('Teams page: the Details table', () => {
 });
 
 describe('Teams page: the toolbar', () => {
-  beforeEach(() => { localStorage.clear(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
 
   type Call = { method: string; params: Record<string, unknown> };
   function mountWithCalls(teams: TeamSummary[], archived: TeamSummary[] = []) {

@@ -87,8 +87,9 @@ const lab = (method: string, id: number, idle: string, busy: string) => (cardDoi
 const phone = usePhone();
 watch(phone, () => void fit());
 
-// Tiles or Details (teamsViewMode.ts): read again each time the list is shown.
-onMounted(syncTeamsViewMode);
+// Tiles or Details (teamsViewMode.ts): kept on the computer and read again each time the list is shown.
+onMounted(() => { void syncTeamsViewMode(props.api); });
+watch(() => props.api, (api) => void syncTeamsViewMode(api));
 const views: { mode: TeamsViewMode; label: string; tip: string }[] = [
   { mode: 'tiles', label: 'Tiles', tip: 'Tiles: one tile per team, with its buttons and recent deliverables' },
   { mode: 'details', label: 'Details', tip: 'Details: one row per team, to compare teams and select several' },
