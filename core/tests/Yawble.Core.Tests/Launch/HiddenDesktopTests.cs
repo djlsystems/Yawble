@@ -29,9 +29,10 @@ public sealed class HiddenDesktopTests
         public bool FailDesktop { get; set; }
         public int WindowReads { get; private set; }
 
-        public nint CreateStation(string name)
+        public nint CreateStation(out string name)
         {
-            Calls.Add("station " + name);
+            name = "Service-0x0-7$";
+            Calls.Add("station");
             if (FailStation) throw new Win32Exception(8, "Not enough memory resources are available to process this command.");
             OpenStations.Add(++_next);
             return _next;
@@ -88,13 +89,13 @@ public sealed class HiddenDesktopTests
 
         using var run = desktops.For(RunOwner.Member);
         Assert.NotNull(run);
-        Assert.Equal(@"yawble-runs-7\run-1", run.Name);
-        Assert.Equal(["station yawble-runs-7", "grant Station", "low 101", "desktop run-1 in 101", "grant Desktop", "low 102"], api.Calls);
+        Assert.Equal(@"Service-0x0-7$\yawble-runs-7-run-1", run.Name);
+        Assert.Equal(["station", "grant Station", "low 101", "desktop yawble-runs-7-run-1 in 101", "grant Desktop", "low 102"], api.Calls);
         Assert.Equal(1, desktops.InUse);
 
         // A second member run: the same station, a desktop of its own (its windows are its own).
         using var second = desktops.For(RunOwner.Member);
-        Assert.Equal(@"yawble-runs-7\run-2", second!.Name);
+        Assert.Equal(@"Service-0x0-7$\yawble-runs-7-run-2", second!.Name);
         Assert.Single(api.OpenStations);
         Assert.Equal(2, api.OpenDesktops.Count);
     }
@@ -134,7 +135,7 @@ public sealed class HiddenDesktopTests
         // The next run makes the station again.
         using var third = desktops.For(RunOwner.Member);
         Assert.Single(api.OpenStations);
-        Assert.Equal(2, api.Calls.Count(c => c.StartsWith("station ", StringComparison.Ordinal)));
+        Assert.Equal(2, api.Calls.Count(c => c == "station"));
     }
 
     [Fact]
@@ -176,8 +177,8 @@ public sealed class HiddenDesktopTests
     [SupportedOSPlatform("windows")]
     public void TheDesktopNameReachesStartupInfo_OnTheConPtyRoute()
     {
-        var si = ConPtyProcess.NewStartupInfo(IntPtr.Zero, @"yawble-runs-7\run-1");
-        Assert.Equal(@"yawble-runs-7\run-1", si.StartupInfo.lpDesktop);
+        var si = ConPtyProcess.NewStartupInfo(IntPtr.Zero, @"Service-0x0-7$\yawble-runs-7-run-1");
+        Assert.Equal(@"Service-0x0-7$\yawble-runs-7-run-1", si.StartupInfo.lpDesktop);
         Assert.Equal(ConPtyProcess.StartfUseStdHandles, si.StartupInfo.dwFlags);
         Assert.Null(ConPtyProcess.NewStartupInfo(IntPtr.Zero, null).StartupInfo.lpDesktop);
     }
@@ -186,8 +187,8 @@ public sealed class HiddenDesktopTests
     [SupportedOSPlatform("windows")]
     public void TheDesktopNameReachesStartupInfo_OnThePipeRoute()
     {
-        var si = JobPipeProcess.NewStartupInfo(IntPtr.Zero, 11, 12, 13, @"yawble-runs-7\run-2");
-        Assert.Equal(@"yawble-runs-7\run-2", si.StartupInfo.lpDesktop);
+        var si = JobPipeProcess.NewStartupInfo(IntPtr.Zero, 11, 12, 13, @"Service-0x0-7$\yawble-runs-7-run-2");
+        Assert.Equal(@"Service-0x0-7$\yawble-runs-7-run-2", si.StartupInfo.lpDesktop);
         Assert.Equal((nint)12, si.StartupInfo.hStdOutput);
         Assert.Equal(JobPipeProcess.StartfUseStdHandles, si.StartupInfo.dwFlags);
         Assert.Null(JobPipeProcess.NewStartupInfo(IntPtr.Zero, 11, 12, 13, null).StartupInfo.lpDesktop);
@@ -201,7 +202,7 @@ public sealed class HiddenDesktopTests
         var desktops = Desktops(api);
 
         using (var member = new WxcExecBackend(Path.Combine(dir, "wxc-exec.exe"), dir, desktops).DesktopForRun())
-            Assert.Equal(@"yawble-runs-7\run-1", member!.Name);
+            Assert.Equal(@"Service-0x0-7$\yawble-runs-7-run-1", member!.Name);
         Assert.Null(new WxcExecBackend(Path.Combine(dir, "wxc-exec.exe"), dir, desktops, RunOwner.Host).DesktopForRun());
         // Without desktops (the tests' real sandbox host) nothing changes.
         Assert.Null(new WxcExecBackend(Path.Combine(dir, "wxc-exec.exe"), dir).DesktopForRun());
