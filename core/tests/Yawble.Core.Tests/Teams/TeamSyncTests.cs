@@ -131,7 +131,7 @@ public class TeamSyncTests
         Assert.Equal(expected, r.Note);
         Assert.Equal(expected, f.Repos.SyncNote(ada.TeamId));
         // Needs You: the team shows up until a later sync finds nothing wrong.
-        Assert.Equal("Alpha", Assert.Single(f.Repos.SyncNotes()).Team);
+        Assert.Equal("Alpha", Assert.Single(await f.Repos.SyncNotesAsync(Ct)).Team);
     }
 
     [Fact]
@@ -224,7 +224,7 @@ public class TeamSyncTests
         Assert.Contains("team/alpha is 1 commit behind main and could not be synced automatically (conflicts in: shared.txt)", prompt);
         Assert.True(prompt.IndexOf("could not be synced", StringComparison.Ordinal) < prompt.IndexOf("Do the thing.", StringComparison.Ordinal));
         Assert.Contains("Your branch was built on main at", prompt);
-        Assert.Single(f.Repos.SyncNotes());
+        Assert.Single(await f.Repos.SyncNotesAsync(Ct));
         Assert.True(root.Seq > 0);
 
         // A clean team is not nagged: once the person resolves it (merges main into team/alpha in the team repository),
@@ -237,7 +237,7 @@ public class TeamSyncTests
         await engine.PersonTellAsync("Alpha", "Manager", "Another thing.", ct: Ct);
         var second = await runner.NextAsync(Ct);
         Assert.DoesNotContain("could not be synced", second);
-        Assert.Empty(f.Repos.SyncNotes());
+        Assert.Empty(await f.Repos.SyncNotesAsync(Ct));
     }
 
     [Fact]
@@ -269,11 +269,11 @@ public class TeamSyncTests
 
     /// <summary>A member clone made, given one commit of the agent's own and fetched back; then the base moves on and a
     /// sync merges it into members/alpha/ada in the team repository. The clone itself is not updated.</summary>
-    private static async Task<(TeamsFixture F, MemberRef Ada, MemberCheckout Clone, string Repo, string Synced)> SyncedWhileTheCloneWasNot(
-        string? baseChange = null)
+    internal static async Task<(TeamsFixture F, MemberRef Ada, MemberCheckout Clone, string Repo, string Synced)> SyncedWhileTheCloneWasNot(
+        string? baseChange = null, TimeProvider? clock = null)
     {
         SandboxGit.RequireLocalTransport();
-        var f = new TeamsFixture();
+        var f = new TeamsFixture(clock);
         var (_, ada, _) = f.Team();
         var repo = (await f.Repos.EnsureTeamRepoAsync(ada.TeamId, "Alpha", Ct)).Path;
         Commit(repo, "shared.txt", "one\n", "base has shared.txt");
@@ -303,7 +303,7 @@ public class TeamSyncTests
         var heads = AgentGit.Host(repo, "bundle", "list-heads", bundle);
         Assert.Contains(synced + " refs/heads/members/alpha/ada", heads);
         Assert.DoesNotContain("refs/sandbox/", heads); // the staging ref stays the host's
-        Assert.Empty(f.Repos.SyncNotes());
+        Assert.Empty(await f.Repos.SyncNotesAsync(Ct));
     }
 
     [Fact]
@@ -344,13 +344,16 @@ public class TeamSyncTests
         Assert.Equal(work, AgentGit.Host(repo, "rev-parse", "refs/sandbox/fetch/members/alpha/ada")); // the work is kept, not lost
         Assert.False(File.Exists(Path.Combine(repo, ".git", "MERGE_HEAD")));
         Assert.Contains("shared.txt", fetched.Error);
-        var note = Assert.Single(f.Repos.SyncNotes()).Note;
-        Assert.Contains("members/alpha/ada", note);
-        Assert.Contains("conflicts in: shared.txt", note);
-        // The next deliverable's sync keeps saying so while the work is still parked.
+        // The member's to resolve: the team is told, Needs You does not count it (until it is escalated).
+        Assert.Empty(await f.Repos.SyncNotesAsync(Ct));
+        var kept = Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Equal("members/alpha/ada", kept.Branch);
+        Assert.Contains("conflicts in: shared.txt", kept.Line);
+        // The next deliverable's sync keeps saying so to the team while the work is still parked.
         var r = await f.Repos.SyncBranchesAsync(ada.TeamId, "Alpha", "7", Ct);
         Assert.Contains("members/alpha/ada", r.Note);
-        Assert.Single(f.Repos.SyncNotes());
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Empty(await f.Repos.SyncNotesAsync(Ct));
     }
 
     private sealed class CaptureRunner : IAgentRunner
