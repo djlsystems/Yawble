@@ -771,6 +771,9 @@ export interface HostRunView {
  * queued one was taken out of the queue; false when it was neither (text says what it is). text: one sentence for the person.
  */
 export interface TaskStopAnswer { stopped: boolean; text: string }
+/** The live view's read of one host run (HostRunView) and the person's Stop (TaskStopAnswer), for the screens to call by name. */
+export const TASKS_RUN = 'tasks.run';
+export const TASKS_STOP = 'tasks.stop';
 /**
  * The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). queued: allowed, and waits for
  * another run to finish (waitsForRunId / waitsForTaskName name it); not-run: it never started (notRunReason says why).

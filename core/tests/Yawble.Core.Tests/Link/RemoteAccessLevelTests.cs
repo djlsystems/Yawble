@@ -473,6 +473,17 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public void AHostRunsLiveView_IsARead_ButStoppingIt_NeedsThePersonsLevel()
+    {
+        var p = new JsonObject { ["runId"] = 59 };
+        Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["tasks.run"]);
+        Assert.Null(RemoteAccess.Refusal("tasks.run", (JsonObject)p.DeepClone(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["tasks.stop"]);
+        Assert.Equal(Visitor, RemoteAccess.Refusal("tasks.stop", (JsonObject)p.DeepClone(), new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("tasks.stop", (JsonObject)p.DeepClone(), new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Full));
+    }
+
+    [Fact]
     public void AReadStillGetsTheChecksEveryViewerHas()
     {
         // Code hidden by the person: refused for a reader with the code reason, not let through and not the Visitor sentence.
