@@ -17,6 +17,8 @@ import RunningOutline from './RunningOutline.vue';
 import TileGrip from './TileGrip.vue';
 import { usePhone } from '../phone';
 import { openDeliverablesPage } from '../deliverables/page';
+import TeamsTable from './TeamsTable.vue';
+import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode, type TeamsViewMode } from '../teamsViewMode';
 
 // The Teams page: one grid of equally sized tiles (every team, then "New team"), resized together by the grip on any
 // of them (teamTileSize.ts). A tile is the header (name, state, counts), a row of icon buttons, then the recent
@@ -83,13 +85,51 @@ const lab = (method: string, id: number, idle: string, busy: string) => (cardDoi
 // gap is no tap target, and one column has nothing to size). Labels and icons as long as the row fits, as on a desktop.
 const phone = usePhone();
 watch(phone, () => void fit());
+
+// Tiles or Details (teamsViewMode.ts): read again each time the list is shown.
+onMounted(syncTeamsViewMode);
+const views: { mode: TeamsViewMode; label: string; tip: string }[] = [
+  { mode: 'tiles', label: 'Tiles', tip: 'Tiles: one tile per team, with its buttons and recent deliverables' },
+  { mode: 'details', label: 'Details', tip: 'Details: one row per team, to compare teams and select several' },
+];
+watch(teamsViewMode, () => void fit());
+// The Details view's selection: the ids ticked in one table, the active teams' or the archived teams'. Ticking in one
+// table clears the other; a team that leaves its list (archived, deleted) leaves the selection.
+const selection = ref<{ archived: boolean; ids: number[] }>({ archived: false, ids: [] });
+const selectedIn = (archived: boolean) => (selection.value.archived === archived ? selection.value.ids : []);
+function select(archived: boolean, ids: number[]) { selection.value = { archived, ids }; }
+watch([() => props.teams, () => props.archived], () => {
+  const shown = new Set((selection.value.archived ? props.archived : props.teams).map((t) => t.id));
+  const ids = selection.value.ids.filter((id) => shown.has(id));
+  if (ids.length !== selection.value.ids.length) selection.value = { ...selection.value, ids };
+});
 </script>
 
 <template>
   <div ref="wrap" class="teams-list" :class="{ phone }">
-    <h2>Teams</h2>
+    <div class="teams-head">
+      <h2>Teams</h2>
+      <div class="view-switch" role="group" aria-label="Show the teams as" data-test="teams-view-switch">
+        <button v-for="v in views" :key="v.mode" type="button" class="view-btn" :class="{ on: teamsViewMode === v.mode }" :aria-pressed="teamsViewMode === v.mode"
+          :title="v.tip" :aria-label="v.label" :data-test="`teams-view-${v.mode}`" @click="setTeamsViewMode(v.mode)">
+          <svg v-if="v.mode === 'tiles'" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>
+          <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12 M2 8h12 M2 12.5h12" /></svg>
+        </button>
+      </div>
+    </div>
     <p class="muted">Each team has a Manager that plans the work and members that do it, each agent in its own sandbox.</p>
     <p v-if="failure" class="error small" data-test="teams-action-error">{{ failure }}</p>
+    <!-- The toolbar for the selected teams (and New team) goes here, above both views; the tables' backlog event (a row's Backlog button) is to open the Backlog filtered to that team. -->
+    <template v-if="teamsViewMode === 'details'">
+      <TeamsTable :teams="teams" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
+        @update:selected="select(false, $event)" @open="emit('open', $event)" />
+      <template v-if="archived.length">
+        <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archived.length }})</button>
+        <TeamsTable v-if="showArchived" :teams="archived" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
+          @update:selected="select(true, $event)" @open="emit('open', $event)" />
+      </template>
+    </template>
+    <template v-else>
     <div class="team-grid" :class="{ 'icons-only': iconsOnly }" :style="gridStyle" data-test="team-grid">
       <div v-for="t in teams" :key="t.id" class="tile-cell">
       <div class="team-card" :class="`is-${teamState(t)}`" :data-state="teamState(t)" data-test="team-card">
@@ -153,6 +193,7 @@ watch(phone, () => void fit());
         </div>
       </div>
     </template>
+    </template>
     <p v-if="!teams.length" class="muted" data-test="no-teams">No teams yet. Install and sign in to your agent CLIs in your own terminal (Settings → Agents), then create a team with a Manager.</p>
   </div>
 </template>
@@ -160,6 +201,15 @@ watch(phone, () => void fit());
 <style scoped>
 .teams-list { margin: 12px auto; }
 .teams-list h2 { margin: 0 0 4px; font-size: 22px; }
+.teams-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* Tiles | Details: two icon buttons in one outlined group; the pressed one carries the accent. */
+.view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+.view-btn { display: inline-grid; place-items: center; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 0; background: var(--surface); color: var(--muted); cursor: pointer; }
+.view-btn + .view-btn { border-left: 1px solid var(--line); }
+.view-btn:hover { background: var(--hover); color: var(--ink); }
+.view-btn.on { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
+.view-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.phone .view-btn { width: 44px; height: 44px; }
 /* One size for every tile: columns are the shared width (or the whole row when narrower), rows the shared height. */
 .team-grid { display: grid; grid-template-columns: repeat(auto-fill, min(var(--tile-w), 100%)); grid-auto-rows: var(--tile-h); justify-content: start; gap: 14px; margin: 18px 0; }
 /* Each tile sits in a cell; the width and height handles live in the 14px gaps right of and below the cell, outside the tile. */
@@ -216,5 +266,6 @@ watch(phone, () => void fit());
   .tile-btn { height: 44px; padding: 0 12px; }
   .icons-only .card-actions.normal .tile-btn { width: 44px; }
   .link { min-height: 44px; }
+  .view-btn { width: 44px; height: 44px; }
 }
 </style>

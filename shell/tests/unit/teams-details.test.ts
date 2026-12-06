@@ -1,0 +1,263 @@
+// @vitest-environment happy-dom
+import { flushPromises, mount } from '@vue/test-utils';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeEach, describe, expect, it } from 'vitest';
+import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
+import TeamsTable from '../../src/renderer/src/components/TeamsTable.vue';
+import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode } from '../../src/renderer/src/teamsViewMode';
+import type { YawbleApi } from '../../src/shared/ipc';
+import type { TeamSummary } from '../../src/shared/coreTypes';
+
+const mk = (id: number, name: string, over: Partial<TeamSummary> = {}): TeamSummary =>
+  ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over });
+
+function fakeApi(calls: string[] = []): YawbleApi {
+  return {
+    call: async (method: string) => { calls.push(method); return method === 'bus.deliverables' ? [] : { ok: true }; },
+    onEvent: () => () => {},
+  } as unknown as YawbleApi;
+}
+function mountList(teams: TeamSummary[], archived: TeamSummary[] = [], teamAlerts: Record<number, number> = {}) {
+  return mount(TeamsList, { props: { teams, archived, api: fakeApi(), pollMs: 60_000, refresh: async () => {}, teamAlerts }, attachTo: document.body });
+}
+/** The table on its own, keeping the selection as the page does (v-model). */
+function mountTable(teams: TeamSummary[], selected: number[] = []) {
+  const w = mount(TeamsTable, { props: { teams, selected, 'onUpdate:selected': (ids: number[]) => { void w.setProps({ selected: ids }); } } });
+  return w;
+}
+type W = ReturnType<typeof mount>;
+const names = (w: W, scope = '[data-test=teams-table]') => w.get(scope).findAll('[data-test=teams-open]').map((b) => b.text());
+const boxes = (w: W) => w.findAll<HTMLInputElement>('[data-test=teams-pick]');
+const lastSelected = (w: W) => (w.emitted('update:selected') ?? []).at(-1)?.[0];
+
+const three = () => [
+  mk(1, 'Bravo', { running: 2, queued: 0, repoPath: 'C:\\code\\bravo-repo' }),
+  mk(2, 'alpha', { running: 0, queued: 3, paused: true }),
+  mk(3, 'Charlie', { running: 1, queued: 1, waiting: 1 }),
+];
+
+describe('Teams page: Tiles | Details switch', () => {
+  beforeEach(() => { localStorage.clear(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
+
+  it('shows Tiles by default, switches to Details and back, pressed state and tooltips', async () => {
+    const w = mountList(three());
+    const tiles = w.get('[data-test=teams-view-tiles]');
+    const details = w.get('[data-test=teams-view-details]');
+    expect(tiles.attributes('aria-pressed')).toBe('true');
+    expect(details.attributes('aria-pressed')).toBe('false');
+    expect(tiles.attributes('title')).toMatch(/^Tiles/);
+    expect(details.attributes('title')).toMatch(/^Details/);
+    expect(w.findAll('[data-test=team-card]')).toHaveLength(3);
+    expect(w.find('[data-test=teams-details]').exists()).toBe(false);
+
+    await details.trigger('click');
+    expect(details.attributes('aria-pressed')).toBe('true');
+    expect(w.find('[data-test=team-grid]').exists()).toBe(false);
+    expect(w.findAll('[data-test=teams-row]')).toHaveLength(3);
+
+    await tiles.trigger('click');
+    expect(w.findAll('[data-test=team-card]')).toHaveLength(3);
+    expect(w.find('[data-test=team-card-new]').exists()).toBe(true); // the tile buttons as before
+    expect(w.find('[data-test=card-settings]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it('remembers the view across a remount and a fresh read', async () => {
+    const w = mountList(three());
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    expect(localStorage.getItem('yawble.teamsView')).toBe('details');
+    w.unmount();
+
+    teamsViewMode.value = 'tiles'; // forget the in-memory value: showing the list reads the kept one
+    const again = mountList(three());
+    await flushPromises();
+    expect(again.get('[data-test=teams-view-details]').attributes('aria-pressed')).toBe('true');
+    expect(again.find('[data-test=teams-details]').exists()).toBe(true);
+    again.unmount();
+
+    setTeamsViewMode('tiles');
+    expect(localStorage.getItem('yawble.teamsView')).toBeNull(); // the default is not stored
+    localStorage.setItem('yawble.teamsView', 'nonsense');
+    syncTeamsViewMode();
+    expect(teamsViewMode.value).toBe('tiles');
+  });
+
+});
+
+describe('Teams page: the Details table', () => {
+  beforeEach(() => { localStorage.clear(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
+
+  it('one row per team with its columns; no member icons, no deliverables', async () => {
+    const w = mountList(three(), [], { 3: 2 });
+    await flushPromises();
+    const rows = w.findAll('[data-test=teams-row]');
+    expect(rows).toHaveLength(3);
+    const bravo = rows[0];
+    expect(bravo.get('[data-test=teams-open]').text()).toBe('Bravo');
+    expect(bravo.get('[data-test=teams-state]').text()).toBe('Running');
+    expect(bravo.get('[data-test=teams-members]').text()).toBe('2 agents');
+    expect(bravo.get('[data-test=teams-running]').text()).toBe('2');
+    expect(bravo.get('[data-test=teams-queued]').text()).toBe('0');
+    expect(bravo.get('[data-test=teams-paused]').text()).toBe('—');
+    expect(bravo.get('[data-test=teams-repo]').text()).toBe('bravo-repo');
+    expect(bravo.get('[data-test=teams-repo]').attributes('title')).toBe('C:\\code\\bravo-repo');
+    expect(bravo.get('[data-test=teams-last]').text()).toBe('—'); // the core does not send it yet
+    expect(rows[1].get('[data-test=teams-paused]').text()).toBe('Paused');
+    expect(rows[1].get('[data-test=teams-repo]').text()).toBe('—');
+    expect(bravo.find('[data-test=alert-mark]').exists()).toBe(false);
+    expect(rows[2].get('[data-test=alert-mark]').attributes('aria-label')).toBeTruthy();
+    expect(w.find('[data-test=team-members]').exists()).toBe(false);
+    expect(w.find('.team-members').exists()).toBe(false);
+    expect(w.find('[data-test=team-deliverables]').exists()).toBe(false);
+    expect(w.findAll('[data-test=teams-backlog]')).toHaveLength(3);
+    w.unmount();
+  });
+
+  it('the name opens the team; the Backlog button says which team', async () => {
+    const w = mountList(three());
+    await w.findAll('[data-test=teams-open]')[1].trigger('click');
+    expect(w.emitted('open')).toEqual([[2]]);
+    const table = w.getComponent(TeamsTable);
+    await w.findAll('[data-test=teams-backlog]')[2].trigger('click');
+    expect(table.emitted('backlog')).toEqual([[3]]);
+    w.unmount();
+  });
+
+  it('a click ticks one row; select-all ticks all, is indeterminate when partial, and clears', async () => {
+    const w = mountTable(three());
+    const all = () => w.get<HTMLInputElement>('[data-test=teams-pick-all]').element;
+    expect(all().checked).toBe(false);
+    expect(all().indeterminate).toBe(false);
+    await boxes(w)[1].trigger('click');
+    expect(lastSelected(w)).toEqual([2]);
+    expect(all().indeterminate).toBe(true);
+    await boxes(w)[1].trigger('click');
+    expect(lastSelected(w)).toEqual([]);
+    await boxes(w)[0].trigger('click');
+    await boxes(w)[2].trigger('click');
+    expect(lastSelected(w)).toEqual([1, 3]);
+    await w.get('[data-test=teams-pick-all]').trigger('change');
+    expect(lastSelected(w)).toEqual([1, 2, 3]);
+    expect(all().checked).toBe(true);
+    expect(all().indeterminate).toBe(false);
+    await w.get('[data-test=teams-pick-all]').trigger('change');
+    expect(lastSelected(w)).toEqual([]);
+    expect(boxes(w).every((b) => !b.element.checked)).toBe(true);
+  });
+
+  it('a shift-click sets the range from the last clicked row, in the order shown', async () => {
+    const teams = [mk(1, 'a'), mk(2, 'b'), mk(3, 'c'), mk(4, 'd'), mk(5, 'e')];
+    const w = mountTable(teams);
+    await boxes(w)[1].trigger('click');
+    await boxes(w)[3].trigger('click', { shiftKey: true });
+    expect(lastSelected(w)).toEqual([2, 3, 4]);
+    // Unticking with shift unticks the range back to the last clicked row.
+    await boxes(w)[2].trigger('click', { shiftKey: true });
+    expect(lastSelected(w)).toEqual([2]);
+    // Sorted by name descending, a range follows the rows as shown.
+    await w.get('[data-test=teams-sort-name]').trigger('click');
+    await w.get('[data-test=teams-sort-name]').trigger('click');
+    expect(names(w)).toEqual(['e', 'd', 'c', 'b', 'a']);
+    await boxes(w)[0].trigger('click'); // e
+    await boxes(w)[2].trigger('click', { shiftKey: true }); // c
+    expect(lastSelected(w)).toEqual([2, 3, 4, 5]);
+  });
+
+  it('sorts by name, state, running, queued and last activity, both ways, with aria-sort', async () => {
+    const teams = [...three(), mk(4, 'delta')];
+    const w = mountTable(teams);
+    const th = (key: string) => w.get(`[data-test=teams-sort-${key}]`).element.closest('th')!;
+    expect(names(w)).toEqual(['Bravo', 'alpha', 'Charlie', 'delta']); // the given order until a header is clicked
+    expect(th('name').getAttribute('aria-sort')).toBe('none');
+
+    await w.get('[data-test=teams-sort-name]').trigger('click');
+    expect(names(w)).toEqual(['alpha', 'Bravo', 'Charlie', 'delta']);
+    expect(th('name').getAttribute('aria-sort')).toBe('ascending');
+    await w.get('[data-test=teams-sort-name]').trigger('click');
+    expect(names(w)).toEqual(['delta', 'Charlie', 'Bravo', 'alpha']);
+    expect(th('name').getAttribute('aria-sort')).toBe('descending');
+
+    await w.get('[data-test=teams-sort-state]').trigger('click');
+    expect(th('name').getAttribute('aria-sort')).toBe('none');
+    expect(th('state').getAttribute('aria-sort')).toBe('ascending');
+    // running (Bravo, Charlie: by name) > paused (alpha) > idle (delta)
+    expect(names(w)).toEqual(['Bravo', 'Charlie', 'alpha', 'delta']);
+    await w.get('[data-test=teams-sort-state]').trigger('click');
+    expect(names(w)).toEqual(['delta', 'alpha', 'Charlie', 'Bravo']);
+
+    await w.get('[data-test=teams-sort-running]').trigger('click');
+    expect(names(w)).toEqual(['alpha', 'delta', 'Charlie', 'Bravo']);
+    await w.get('[data-test=teams-sort-running]').trigger('click');
+    expect(names(w)).toEqual(['Bravo', 'Charlie', 'delta', 'alpha']);
+    expect(th('running').getAttribute('aria-sort')).toBe('descending');
+
+    await w.get('[data-test=teams-sort-queued]').trigger('click');
+    expect(names(w)).toEqual(['Bravo', 'delta', 'Charlie', 'alpha']);
+    await w.get('[data-test=teams-sort-queued]').trigger('click');
+    expect(names(w)).toEqual(['alpha', 'Charlie', 'delta', 'Bravo']); // a tie reverses too
+
+    // No team has a last activity: all tie, so the name decides (and reverses with the direction).
+    await w.get('[data-test=teams-sort-last]').trigger('click');
+    expect(th('last').getAttribute('aria-sort')).toBe('ascending');
+    expect(names(w)).toEqual(['alpha', 'Bravo', 'Charlie', 'delta']);
+    await w.get('[data-test=teams-sort-last]').trigger('click');
+    expect(th('last').getAttribute('aria-sort')).toBe('descending');
+    expect(names(w)).toEqual(['delta', 'Charlie', 'Bravo', 'alpha']);
+  });
+
+  it('archived teams sit under the "Show archived teams (n)" toggle, in their own table; selecting in one table clears the other', async () => {
+    const w = mountList(three(), [mk(7, 'old-one', { archived: true }), mk(8, 'old-two', { archived: true })]);
+    expect(w.find('[data-test=teams-details-archived]').exists()).toBe(false);
+    const toggle = w.get('[data-test=show-archived]');
+    expect(toggle.text()).toBe('Show archived teams (2)');
+    await toggle.trigger('click');
+    expect(toggle.text()).toBe('Hide archived teams (2)');
+    expect(names(w, '[data-test=teams-details-archived]')).toEqual(['old-one', 'old-two']);
+    expect(names(w, '[data-test=teams-details]')).toEqual(['Bravo', 'alpha', 'Charlie']);
+
+    const active = () => w.get('[data-test=teams-details]').findAll<HTMLInputElement>('[data-test=teams-pick]');
+    const old = () => w.get('[data-test=teams-details-archived]').findAll<HTMLInputElement>('[data-test=teams-pick]');
+    await active()[0].trigger('click');
+    await active()[2].trigger('click');
+    expect(active().map((b) => b.element.checked)).toEqual([true, false, true]);
+    await old()[1].trigger('click');
+    expect(old().map((b) => b.element.checked)).toEqual([false, true]);
+    expect(active().map((b) => b.element.checked)).toEqual([false, false, false]);
+    await active()[1].trigger('click');
+    expect(old().map((b) => b.element.checked)).toEqual([false, false]);
+    expect(active().map((b) => b.element.checked)).toEqual([false, true, false]);
+
+    // A selected team that leaves the list leaves the selection.
+    await w.setProps({ teams: three().filter((t) => t.id !== 2) });
+    await w.setProps({ teams: three() });
+    expect(active().map((b) => b.element.checked)).toEqual([false, false, false]);
+
+    await toggle.trigger('click');
+    expect(w.find('[data-test=teams-details-archived]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('on a phone: the switch shows, the table scrolls in its own wrapper, its tap targets are 44 px', async () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    try {
+      const w = mountList(three());
+      expect(w.get('.teams-list').classes()).toContain('phone');
+      expect(w.find('[data-test=teams-view-switch]').exists()).toBe(true);
+      const wrap = w.get('[data-test=teams-details]');
+      expect(wrap.classes()).toEqual(expect.arrayContaining(['teams-table-wrap', 'phone']));
+      expect(w.findAll('[data-test=teams-row]')).toHaveLength(3);
+      w.unmount();
+    } finally { window.matchMedia = real; }
+    // The rules behind it: the wrapper scrolls sideways; on a phone the box's hit area, the name, the sort buttons,
+    // Backlog and the view switch are 44 px.
+    const table = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsTable.vue'), 'utf8');
+    expect(table).toMatch(/\.teams-table-wrap \{[^}]*overflow-x: auto/);
+    expect(table).toMatch(/\.phone \.pkhit \{ width: 44px; height: 44px; \}/);
+    expect(table).toMatch(/\.phone \.open, \.phone \.sort \{ min-height: 44px; \}/);
+    expect(table).toMatch(/\.phone \.row-btn \{ height: 44px; min-width: 44px;/);
+    const list = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsList.vue'), 'utf8');
+    expect(list).toMatch(/\.phone \.view-btn \{ width: 44px; height: 44px; \}/);
+  });
+});
