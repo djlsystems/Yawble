@@ -3,7 +3,7 @@
     "idleTimeoutSec": 1800,
     "wallTimeoutSec": 900,
     "memoryMb": null,
-    "cpuPercent": null,
+    "cpuPercent": 90,
     "maxProcesses": null,
     "diskMb": null
   },

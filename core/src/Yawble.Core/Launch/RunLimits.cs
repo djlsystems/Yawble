@@ -254,7 +254,7 @@ public sealed class RunLimits
     public const int MinDefaultMemoryMb = 2048;
 
     /// <summary>A run's CPU share when the policy sets none: one run never takes the whole machine.</summary>
-    public const int DefaultCpuPercent = 75;
+    public const int DefaultCpuPercent = 90;
 
     /// <summary>
     /// The default memory limit of one run: half the machine's memory, at least <see cref="MinDefaultMemoryMb"/>, never above
