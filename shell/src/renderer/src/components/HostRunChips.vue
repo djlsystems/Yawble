@@ -4,14 +4,14 @@ import { hostRunChip, hostRunTitle, openHostRun } from '../hostRuns';
 import { useNow } from '../timeline/time';
 
 // The host runs going now, one chip each ("Run 59 · test-ref · 6m", "Run 60 · build · queued behind run 59"); a click
-// opens the run's live view. The team page, the Monitor and the Board show the same chips. `dark`: on the Monitor's wall;
-// `withTeam`: a page of every team names each run's team.
-defineProps<{ runs: readonly HostTask[]; dark?: boolean; withTeam?: boolean }>();
+// opens the run's live view. The team page, the Monitor and the Board show the same chips (the Monitor restyles them for
+// its dark wall). `withTeam`: a page of every team names each run's team.
+defineProps<{ runs: readonly HostTask[]; withTeam?: boolean }>();
 const now = useNow();
 </script>
 
 <template>
-  <span v-if="runs.length" class="host-runs" :class="{ dark }" data-test="host-runs">
+  <span v-if="runs.length" class="host-runs" data-test="host-runs">
     <button v-for="r in runs" :key="r.runId" type="button" class="host-run" :class="r.state" :data-test="`host-run-${r.runId}`" :data-state="r.state"
       aria-haspopup="dialog" :title="hostRunTitle(r)" @click="openHostRun(r.runId)"><i v-if="r.state === 'running'" class="pulse" aria-hidden="true" />{{ hostRunChip(r, now, withTeam) }}</button>
   </span>
@@ -25,7 +25,6 @@ const now = useNow();
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .host-run.queued { --tone: var(--state-waiting); border-style: dashed; }
 .host-run:hover { background: color-mix(in srgb, var(--tone) 18%, transparent); }
-.dark .host-run { color: #e2e8f0; border-color: rgba(226, 232, 240, .35); background: rgba(15, 23, 42, .55); }
 .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--tone); flex: none; animation: run-pulse 1.6s ease-in-out infinite; }
 @keyframes run-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
