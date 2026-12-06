@@ -125,6 +125,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "backlog.attachment",
         // A script's chat with its code concierge (a message to it, a stop, an undo and its agent are recorded).
         "scripts.codeChat",
+        // A script's Explain words as they are kept (asking for them to be written again, scripts.explainRefresh, is recorded).
+        "scripts.explain",
         // A script's breakpoints as the person clicks them, where a Debug run is paused, and what the person does in a
         // paused run (a step, an expression, a value opened): the Debug run's start and its stop are recorded.
         // The built-in certificate-check hosts (a fixed list, Settings > Network).

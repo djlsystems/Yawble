@@ -57,7 +57,7 @@ import type {
   TeamEnvEntry, TeamGitHubRepos, TeamHireListTeam, TeamNewRepo, TeamPushState, TeamReleaseSetupPreview, TeamRepoAdded,
   TeamRepoChanged, TeamRepoCheck, TeamRepoList, TeamResetParams, TeamResetResult, TeamSetDefaultsParams,
   ScriptAppSettings, ScriptBreakpoint, ScriptCodeChat, ScriptCodeMessage, ScriptDebugEvaluation, ScriptDebugMove,
-  ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExport, ScriptFileContent,
+  ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExplainAnswer, ScriptExport, ScriptFileContent,
   ScriptIntegration, ScriptOk, ScriptProposal, ScriptProposalAnswer, ScriptReadResult, ScriptRun, ScriptRunDetail,
   ScriptRunParams, ScriptRunStart, ScriptSaveResult, ScriptStarter, ScriptSummary, ScriptVersion, ScriptWriteResult,
 } from './coreTypes';
@@ -371,6 +371,8 @@ export const CORE_METHODS = {
   'scripts.deleteFile': m<{ id: number; path: string }, ScriptOk>(),
   'scripts.disable': m<{ id: number; teamId: number }, ScriptSummary>(),
   'scripts.duplicate': m<{ id: number; name?: string; teamId?: number }, ScriptDuplicateResult>(),
+  'scripts.explain': m<{ id: number }, ScriptExplainAnswer>(),
+  'scripts.explainRefresh': m<{ id: number }, ScriptExplainAnswer>(),
   'scripts.enable': m<{ id: number; teamId: number }, ScriptSummary>(),
   'scripts.export': m<{ id: number }, ScriptExport>(),
   'scripts.get': m<{ id: number; teamId?: number }, ScriptDetail>(),

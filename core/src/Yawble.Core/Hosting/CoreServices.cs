@@ -515,6 +515,8 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.ReleaseChecklist = releaseChecklist;
         var interrupted = hostTasks.Recover();
         if (interrupted > 0) _log($"tasks: {interrupted} run(s) were cut off when the app last closed; marked interrupted");
+        // Runs that were queued when the app closed did not run (the queue is not resumed): each asker is told.
+        _ = Task.Run(hostTasks.WakeLeftQueuedAsync);
         BindHostTasksToIntegrations(new HostTaskRpc(hostTasks,
             teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList()));
         // A request a script run left waiting when the app closed is withdrawn before any script asks: its run is gone.
@@ -612,6 +614,8 @@ public sealed class CoreServices : IAsyncDisposable
         Companion = OwnAsync(new Yawble.Core.Companion.CompanionService(Bus, new Yawble.Core.Concierge.ConciergeStore(_database), companionRoute,
             (turn, book) => Concierge.Actions?.ForTurn(turn, book),
             new Yawble.Core.Companion.CompanionClientStore(_database), new Yawble.Core.Provenance.AuditLog(_database), Events));
+        // request_cancel takes a queued program run the client asked for out of the queue.
+        Companion.HostTasks = Integrations.HostTasks?.Service;
         CompanionBinary = Yawble.Core.Companion.CompanionHost.BinaryPathFor(
             Yawble.Core.Launch.LaunchWiring.ResolveInstallDir(_host.InstallDir, _env));
         // The home (YAWBLE_HOME or the default) is resolved inside CompanionHost: a malformed one is said in companion.status, never thrown.
@@ -729,6 +733,12 @@ public sealed class CoreServices : IAsyncDisposable
                 Concierge.DefaultAgentAsync,
                 () => Skills.OfferedToConcierge().FirstOrDefault(s => s.Name == "scripts")?.Body ?? "")
             { AgentResolver = AgentResolver, DebugOf = ScriptRunner.DebugOfScript, Runner = ScriptRunner };
+        // A script's Explain words: one reply of the script's chat agent over its saved files, no tools.
+        if (Window.Scripts is { Code: { } code } scripts)
+            scripts.Explain = new ScriptExplain(ScriptStore, ScriptFolders, _database, code.ReplyAsync, Events)
+            {
+                HostsOf = integrations => ScriptExplain.IntegrationHosts(_database, integrations),
+            };
     }
 
     /// <summary>The Concierge reads and changes the teams through the bus; the bus asks the Concierge for names and posts through it.</summary>
