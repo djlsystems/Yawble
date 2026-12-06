@@ -52,6 +52,8 @@ public sealed class HiddenDesktopTests
             Grants.Add((kind, sids.ToArray()));
         }
 
+        public void LabelLowIntegrity(nint handle) => Calls.Add($"low {handle}");
+
         public IReadOnlyList<DesktopWindow> ShownWindows(nint desktop)
         {
             WindowReads++;
@@ -87,7 +89,7 @@ public sealed class HiddenDesktopTests
         using var run = desktops.For(RunOwner.Member);
         Assert.NotNull(run);
         Assert.Equal(@"yawble-runs-7\run-1", run.Name);
-        Assert.Equal(["station yawble-runs-7", "grant Station", "desktop run-1 in 101", "grant Desktop"], api.Calls);
+        Assert.Equal(["station yawble-runs-7", "grant Station", "low 101", "desktop run-1 in 101", "grant Desktop", "low 102"], api.Calls);
         Assert.Equal(1, desktops.InUse);
 
         // A second member run: the same station, a desktop of its own (its windows are its own).
@@ -98,7 +100,7 @@ public sealed class HiddenDesktopTests
     }
 
     [Fact]
-    public void TheStationAndEveryDesktopGrantTheAppContainerSids()
+    public void TheStationAndEveryDesktopGrantTheAppContainerSids_AndAreLabelledLowIntegrity()
     {
         var api = new FakeDesktopApi();
         using var run = Desktops(api).For(RunOwner.Member);
@@ -107,6 +109,7 @@ public sealed class HiddenDesktopTests
         Assert.Equal(sids, HiddenDesktops.AppContainerSids);
         Assert.Equal([DesktopObjectKind.Station, DesktopObjectKind.Desktop], api.Grants.Select(g => g.Kind));
         Assert.All(api.Grants, g => Assert.Equal(sids, g.Sids));
+        Assert.Equal(["low 101", "low 102"], api.Calls.Where(c => c.StartsWith("low ", StringComparison.Ordinal)));
     }
 
     [Fact]

@@ -41,6 +41,12 @@ public interface IDesktopApi
     /// <summary>Adds an allow entry for each SID (string form) to the object's access list. Throws <see cref="Win32Exception"/>.</summary>
     void Grant(nint handle, DesktopObjectKind kind, IReadOnlyList<string> sids);
 
+    /// <summary>
+    /// Labels the object low integrity (no write up from low), so an app container's process, which runs at low integrity,
+    /// may use it; a new object is medium. Throws <see cref="Win32Exception"/>.
+    /// </summary>
+    void LabelLowIntegrity(nint handle);
+
     /// <summary>The visible top-level windows on <paramref name="desktop"/>.</summary>
     IReadOnlyList<DesktopWindow> ShownWindows(nint desktop);
 
@@ -55,7 +61,8 @@ public interface IDesktopApi
 /// there and never on the person's Default desktop, and the windows found on a run's desktop are that run's own. The
 /// processes a run starts inherit its desktop. A sandboxed run is in an app container, whose processes may use a window
 /// station or desktop only when its access list allows app packages: both get an allow entry for ALL APPLICATION PACKAGES
-/// and ALL RESTRICTED APPLICATION PACKAGES (every container SID is in one of them), or the run's process cannot start.
+/// and ALL RESTRICTED APPLICATION PACKAGES (every container SID is in one of them) and a low integrity label (the
+/// container's token is low integrity), or the run's process cannot start.
 /// When the station or desktop cannot be made, the member run is refused with the reason (never started on the
 /// person's desktop instead).
 /// </summary>
@@ -118,10 +125,12 @@ public sealed class HiddenDesktops
                     _station = _api.CreateStation(StationName);
                     madeStation = true;
                     _api.Grant(_station, DesktopObjectKind.Station, AppContainerSids);
+                    _api.LabelLowIntegrity(_station);
                 }
                 var name = "run-" + ++_next;
                 desktop = _api.CreateDesktop(_station, name);
                 _api.Grant(desktop, DesktopObjectKind.Desktop, AppContainerSids);
+                _api.LabelLowIntegrity(desktop);
                 _users++;
                 return new RunDesktop(this, desktop, StationName + "\\" + name);
             }
@@ -272,8 +281,10 @@ internal sealed class Win32DesktopApi : IDesktopApi
     private const uint DesktopAllAccess = 0x01FF;
     private const uint ReadControl = 0x00020000;
     private const uint WriteDac = 0x00040000;
+    private const uint WriteOwner = 0x00080000;
     private const int SeWindowObject = 7;
     private const uint DaclSecurityInformation = 0x00000004;
+    private const uint LabelSecurityInformation = 0x00000010;
     private const int GrantAccess = 1;
     private const int TrusteeIsSid = 0;
     private const int TrusteeIsWellKnownGroup = 5;
@@ -281,7 +292,8 @@ internal sealed class Win32DesktopApi : IDesktopApi
 
     public nint CreateStation(string name)
     {
-        var station = CreateWindowStationW(name, 0, WinstaAllAccess | ReadControl | WriteDac, IntPtr.Zero);
+        // WRITE_OWNER: setting the integrity label needs it.
+        var station = CreateWindowStationW(name, 0, WinstaAllAccess | ReadControl | WriteDac | WriteOwner, IntPtr.Zero);
         if (station == 0) throw new Win32Exception();
         return station;
     }
@@ -296,7 +308,7 @@ internal sealed class Win32DesktopApi : IDesktopApi
             int error;
             try
             {
-                desktop = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, DesktopAllAccess | ReadControl | WriteDac, IntPtr.Zero);
+                desktop = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, DesktopAllAccess | ReadControl | WriteDac | WriteOwner, IntPtr.Zero);
                 error = Marshal.GetLastPInvokeError();
             }
             finally
@@ -340,6 +352,22 @@ internal sealed class Win32DesktopApi : IDesktopApi
             foreach (var sid in sidPtrs) LocalFree(sid);
             if (newAcl != IntPtr.Zero) LocalFree(newAcl);
             if (descriptor != IntPtr.Zero) LocalFree(descriptor);
+        }
+    }
+
+    public void LabelLowIntegrity(nint handle)
+    {
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW("S:(ML;;NW;;;LW)", 1, out var descriptor, IntPtr.Zero))
+            throw new Win32Exception();
+        try
+        {
+            if (!GetSecurityDescriptorSacl(descriptor, out _, out var sacl, out _)) throw new Win32Exception();
+            var rc = SetSecurityInfo(handle, SeWindowObject, LabelSecurityInformation, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, sacl);
+            if (rc != 0) throw new Win32Exception(rc);
+        }
+        finally
+        {
+            LocalFree(descriptor);
         }
     }
 
@@ -493,6 +521,12 @@ internal sealed class Win32DesktopApi : IDesktopApi
 
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool ConvertStringSidToSidW(string sid, out IntPtr result);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr descriptor, IntPtr size);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetSecurityDescriptorSacl(IntPtr descriptor, out bool present, out IntPtr sacl, out bool defaulted);
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr memory);
