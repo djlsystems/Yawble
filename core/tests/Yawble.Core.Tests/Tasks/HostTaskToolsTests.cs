@@ -65,7 +65,7 @@ public class HostTaskToolsTests
             ["teamId"] = f.TeamId,
             ["def"] = new JsonObject { ["name"] = "x", ["repo"] = "main", ["program"] = "git", ["args"] = new JsonArray("status"), ["workdir"] = ".", ["timeoutSeconds"] = 60, ["pinMode"] = "commit" },
         };
-        var writes = new[] { "tasks.save", "tasks.delete", "tasks.revoke", "tasks.runNow", "tasks.cancel", "tasks.approve", "tasks.decline", "tasks.preview", "tasks.list", "tasks.asks", "tasks.runs" };
+        var writes = new[] { "tasks.save", "tasks.delete", "tasks.revoke", "tasks.runNow", "tasks.cancel", "tasks.approve", "tasks.decline", "tasks.preview", "tasks.list", "tasks.asks", "tasks.runs", "tasks.stop", "tasks.run" };
         var refused = new List<Actor?> { null, new Actor(Actor.Agent, null), new Actor(Actor.Concierge, "me"), new Actor(Actor.Trigger, null), new Actor(Actor.Host, null) };
         foreach (var actor in refused)
         {
