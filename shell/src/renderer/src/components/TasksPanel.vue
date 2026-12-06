@@ -9,6 +9,8 @@ import { readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
 import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } from '../programAsks';
 import { requesterName } from '../requester';
+import { askedByWords, durationOf, runText, runTone, waitedRun } from '../taskRuns';
+import { openHostRun } from '../hostRuns';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
@@ -174,14 +176,6 @@ const whereText = (t: HostTaskInfo) => t.def.folder ? t.def.folder
 const askedText = (t: HostTaskInfo) => t.origin === 'request'
   ? `Asked by ${entryAskerWords(t.askedBy)}${t.reason ? `: ${t.reason}` : '.'}`
   : t.def.description ? `You set this up: ${t.def.description}` : 'You set this up.';
-/** The run a queued run waits for: "run 36 (test-ref-credits)", "run 36" without its name, "another run" when the core does not say. */
-const waitedRun = (r: TaskRun) => (r.waitsForRunId == null ? 'another run'
-  : `run ${r.waitsForRunId}${r.waitsForTaskName ? ` (${r.waitsForTaskName})` : ''}`);
-const runText = (r: TaskRun) =>
-  r.state === 'running' ? 'running' : r.state === 'queued' ? `waiting for ${waitedRun(r)}`
-    : r.state === 'not-run' ? (r.notRunReason ? `did not run: ${r.notRunReason}` : 'did not run')
-    : r.state === 'interrupted' ? 'cut off when the app closed' : r.state === 'refused' ? 'did not start'
-    : r.timedOut ? 'stopped at its time limit' : r.killedBy === 'person' ? 'stopped by you' : r.exitCode === 0 ? 'ended well (exit 0)' : `failed (exit ${r.exitCode})`;
 const lastText = (t: HostTaskInfo) => {
   const r = t.lastRun;
   if (!r) return 'Has not run yet.';
@@ -209,7 +203,6 @@ const runLine = (r: TaskRun) => {
   const when = r.state === 'running' ? '' : agoWords(r.endedAt ?? r.startedAt);
   return [`Run ${r.id}`, values || null, runText(r), when || null].filter((x): x is string => !!x).join(' · ');
 };
-const durationOf = (r: TaskRun) => (r.endedAt ? `${Math.round((Date.parse(r.endedAt) - Date.parse(r.startedAt)) / 1000)} s` : '');
 
 watch(teamId, () => { resetForm(); covering.value = null; void load(); });
 onMounted(load);
@@ -295,9 +288,9 @@ onMounted(load);
       <template v-for="r in runs" :key="r.id">
       <tr :data-test="`task-run-${r.id}`" @click="openRun = openRun === r.id ? null : r.id">
         <td>#{{ r.id }}</td><td class="mono">{{ r.task }}<span v-if="valuesOfRun(r)" class="muted" data-test="run-values"> ({{ valuesOfRun(r) }})</span></td>
-        <td :class="r.state === 'done' && r.exitCode === 0 ? 'ok' : r.state === 'running' || r.state === 'queued' ? 'muted' : 'warn'" data-test="run-state">{{ runText(r) }}</td>
+        <td :class="runTone(r)" data-test="run-state">{{ runText(r) }}</td>
         <td class="muted">{{ durationOf(r) }}</td>
-        <td class="muted">{{ r.requestedBy ? requesterName(r.requestedBy) : 'you' }}</td>
+        <td class="muted">{{ askedByWords(r.requestedBy) }}</td>
         <td>
           <button v-if="r.state === 'running'" class="mini" data-test="run-stop" :disabled="busy" @click.stop="cancel(r.id)"><BusyLabel :busy="doing === `stop:${r.id}`" text="Stopping…">Stop</BusyLabel></button>
           <button v-else-if="r.state === 'queued'" class="mini" data-test="run-cancel" :disabled="busy" @click.stop="cancelQueued(r.id)"><BusyLabel :busy="doing === `cancel:${r.id}`" text="Cancelling…">Cancel</BusyLabel></button>
@@ -312,6 +305,7 @@ onMounted(load);
           <div v-if="r.dirtyAfter" class="small warn">The checkout was left with uncommitted changes.</div>
           <div v-if="r.missingEnv" class="small warn" data-test="run-missing-env">{{ missingEnvLabel(r) }}: {{ r.missingEnv }}</div>
           <div v-if="r.logPath" class="small">Log: <span class="mono" data-test="run-log">{{ r.logPath }}</span></div>
+          <button class="link small" data-test="run-live" aria-haspopup="dialog" @click.stop="openHostRun(r.id)">{{ r.state === 'running' || r.state === 'queued' ? 'Watch it live' : 'Show its log and failures' }}</button>
       </td></tr>
       </template>
     </table>

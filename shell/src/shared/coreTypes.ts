@@ -353,6 +353,12 @@ export interface TeamSummary {
   waiting?: number;
   /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */
   scripts?: number;
+  /**
+   * Its host runs (programs run on this computer for it) running / queued now; absent from an older core (read 0). The
+   * team is busy while either is above 0, even with `running` (agents) 0.
+   */
+  hostRunning?: number;
+  hostQueued?: number;
 }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
@@ -388,7 +394,7 @@ export interface DeliverableSummary {
 
 // ---- Overall time and the timeline. The core computes every time; the screens only format. ----
 /** The categories, each moment of a card or deliverable in exactly one (kebab-case on the wire). */
-export type TimeCategory = 'agent-working' | 'stalled' | 'waiting-on-you' | 'waiting-for-slot' | 'waiting-on-teammate'
+export type TimeCategory = 'agent-working' | 'stalled' | 'waiting-on-you' | 'waiting-for-slot' | 'waiting-on-host-run' | 'waiting-on-teammate'
   | 'blocked' | 'scheduled' | 'not-started' | 'idle' | 'was-done';
 /** How a card or deliverable ended: a card is done; a deliverable completed, closed, stopped or expired. */
 export type TimeEndedHow = 'done' | 'completed' | 'closed' | 'stopped' | 'expired';
@@ -408,6 +414,11 @@ export interface ItemTime {
   breakdown: { category: TimeCategory; ms: number }[];
   /** A deliverable: the member its Waiting on a teammate time waited on most, and for how long; absent when nothing waited. */
   mostWaitedOn?: { member: string; ms: number } | null;
+  /**
+   * A deliverable: the host run its Waiting on a host run time waited on longest; text is "waiting on host run 59
+   * (test-ref)". Absent when it never waited on one (or an older core).
+   */
+  hostRunWait?: { runId: number; task: string; ms: number; text: string } | null;
 }
 export type TimelineMarkerKind = 'planned' | 'started' | 'reopen' | 'handback' | 'decision-asked' | 'decision-answered' | 'watchdog-end' | 'expired';
 /** One stretch of one category; end null (or absent) while it is still going. */
@@ -736,12 +747,40 @@ export interface HostTaskDef {
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
 export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
 /**
+ * A host run's state. stopped: the person stopped it while it ran (killedBy 'person'; older cores recorded such a run
+ * 'done'). interrupted: the app or the computer stopped while it ran (notRunReason says so).
+ */
+export type TaskRunState = 'running' | 'done' | 'stopped' | 'interrupted' | 'refused' | 'queued' | 'not-run';
+/**
+ * tasks.run: one host run as the live view shows it. text: its state in words ("running", "exit 1", "stopped by the
+ * person", "interrupted (the app or computer stopped)", ...). elapsedMs: started -> ended, or -> the core's now while it
+ * runs or waits. lines: the last 200 lines of its log at most (untrusted program text). failures: the lines a check
+ * recognises (dotnet "Failed <name>" and build errors, vitest/jest FAIL, ×, ●), in log order, each once, at most 100;
+ * read again on every call, so they grow with the log.
+ */
+export interface HostRunView {
+  runId: number; task: string; teamId: number; team: string | null;
+  state: TaskRunState; text: string;
+  startedAt: string; endedAt: string | null; elapsedMs: number;
+  exitCode: number | null; killedBy: 'timeout' | 'app-exit' | 'person' | null; timedOut: boolean;
+  values: Record<string, string> | null; requestedBy: string | null; deliverable: number | null; waitsFor: number | null;
+  logPath: string | null; lines: string[]; failures: string[];
+}
+/**
+ * tasks.stop's answer: stopped is true when a running run was stopped (its process tree killed, recorded 'stopped') or a
+ * queued one was taken out of the queue; false when it was neither (text says what it is). text: one sentence for the person.
+ */
+export interface TaskStopAnswer { stopped: boolean; text: string }
+/** The live view's read of one host run (HostRunView) and the person's Stop (TaskStopAnswer), for the screens to call by name. */
+export const TASKS_RUN = 'tasks.run';
+export const TASKS_STOP = 'tasks.stop';
+/**
  * The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). queued: allowed, and waits for
  * another run to finish (waitsForRunId / waitsForTaskName name it); not-run: it never started (notRunReason says why).
  * An older core omits the three wait fields.
  */
 export interface TaskRun {
-  id: number; task: string; teamId: number; state: 'running' | 'done' | 'interrupted' | 'refused' | 'queued' | 'not-run'; startedAt: string; endedAt: string | null; commit: string | null;
+  id: number; task: string; teamId: number; state: TaskRunState; startedAt: string; endedAt: string | null; commit: string | null;
   headAfter: string | null; definitionHash: string | null; filesHash: string | null; program: string | null; exitCode: number | null; timedOut: boolean;
   killedBy: 'timeout' | 'app-exit' | 'person' | null; outputBytes: number | null; truncated: boolean; logPath: string | null; dirtyAfter: boolean | null;
   askId: number | null; requestedBy: string | null; missingEnv: string | null;
@@ -800,15 +839,22 @@ export type CloudAllows = Record<CloudGroup, boolean>;
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
- * hostTasks: the host task runs running now, oldest first (empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none).
+ * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.
  */
 export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
 /**
- * A host task run running now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and teamId
- * are null when its team is gone; startedAt is ISO 8601 UTC; script names the script whose run waits on this task run,
- * else null.
+ * A host task run running or queued now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and
+ * teamId are null when its team is gone; startedAt is ISO 8601 UTC (a queued run: when it was queued); script names the
+ * script whose run waits on this task run, else null. state: an older core sends none, meaning running. values: its
+ * parameter values (null without parameters). requestedBy: who asked ("Team/Member", "_concierge/…", "_companion/…"),
+ * null for the person's own run; member: the member's name when a member of its team asked. deliverable: the deliverable
+ * it was asked in. waitsFor: a queued run's run ahead of it.
  */
-export interface HostTaskRunning { task: string; team: string | null; teamId: number | null; runId: number; startedAt: string; script: string | null }
+export interface HostTaskRunning {
+  task: string; team: string | null; teamId: number | null; runId: number; startedAt: string; script: string | null;
+  state?: 'running' | 'queued'; values?: Record<string, string> | null; requestedBy?: string | null; member?: string | null;
+  deliverable?: number | null; waitsFor?: number | null;
+}
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
 /**
@@ -1270,6 +1316,12 @@ export interface AgentCard {
   waitState?: WorkerWaitState | null;
   /** waits-for-run: the member whose run must end first. */
   waitsFor?: string | null;
+  /**
+   * A host run this member asked for that is running or queued while the member does not run (state stays as it is).
+   * The tile says "waiting on host run 59 (test-ref, 6m)" instead of idle, the elapsed time counted from startedAt (ISO UTC).
+   * Null or absent otherwise (or an older core).
+   */
+  waitingOnHostRun?: { runId: number; task: string; startedAt: string; state: 'running' | 'queued' } | null;
   queuedInstructions: number; statusLine: string | null; runId: number | null; runStartedAt: string | null;
   lastRunState: string | null; lastRunReason: string | null;
   /**

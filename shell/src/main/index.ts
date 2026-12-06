@@ -14,7 +14,7 @@ import { userDataFolder } from './app-folder';
 import { Channels } from '../shared/ipc';
 import { hostTasksLogText, hostTasksOf, whenWaitEnds, type HostTask } from '../shared/hostTasks';
 import type { Overview } from '../shared/coreTypes';
-import { beforeQuit, freshWork, HostTaskWait, quitAnswer, quitQuestion, type WaitKind } from './hostTaskWait';
+import { beforeQuit, freshWork, HostTaskWait, quitAnswer, quitQuestion, stopHostRuns, stopLogLine, type QuitQuestion, type WaitKind } from './hostTaskWait';
 import { windowMayCall } from '../shared/methods';
 import { AppTray, applyStartAtLogin, needsYouToast, ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
 import { CoreClient } from './core-client';
@@ -511,7 +511,28 @@ app.whenReady().then(async () => {
     quitting = true;
     app.quit();
   };
-  ipcMain.handle(Channels.installUpdate, () => installUpdateNow());
+  // Restart to update never restarts silently over a host run: read fresh, and while one is running or queued (or they
+  // could not be read) ask Wait until they finish (the default), Stop them and restart, or Cancel.
+  let askingToRestart = false;
+  ipcMain.handle(Channels.installUpdate, async () => {
+    if (!app.isPackaged) throw new Error('a development run updates from its source, not from a release');
+    if (askingToRestart) return;
+    askingToRestart = true;
+    try {
+      await workNow();
+      const q = quitQuestion(running, runningScripts, hostTasks, { kind: 'restart', now: Date.now() });
+      if (q) {
+        const a = quitAnswer(q, await askQuestion(q));
+        if (a === 'keep') { report(`not restarting to update: the host runs keep going (${hostTasksLogText(hostTasks)})`); return; }
+        if (a === 'wait') { startRestartWait(); return; }
+        if (a === 'stop') await stopRuns(q.runs, 'restart');
+        else report(`restarting to update now; the host runs are interrupted (${hostTasksLogText(hostTasks)})`);
+      }
+      await installUpdateNow();
+    } finally {
+      askingToRestart = false;
+    }
+  });
   // Restart to update once the host tasks end. The window learns how it went from updateWait (a failure once).
   const updateWait = () => {
     const s = hostTaskWait.state();
@@ -520,6 +541,10 @@ app.whenReady().then(async () => {
   };
   ipcMain.handle(Channels.waitToInstallUpdate, () => {
     if (!app.isPackaged) throw new Error('a development run updates from its source, not from a release');
+    startRestartWait();
+    return updateWait();
+  });
+  function startRestartWait(): void {
     report(`updating when the host tasks end: ${hostTasksLogText(hostTasks)}`);
     hostTaskWait.start('restart', async () => {
       report('the host tasks ended: restarting to update');
@@ -531,8 +556,7 @@ app.whenReady().then(async () => {
         throw e;
       }
     }, hostTasks);
-    return updateWait();
-  });
+  }
   ipcMain.handle(Channels.cancelUpdateWait, () => {
     if (hostTaskWait.cancel('restart')) report('no longer waiting to restart to update');
     return updateWait();
@@ -655,6 +679,25 @@ async function workNow(): Promise<void> {
   hostTasks = now.tasks;
 }
 
+/** Shows the quit or restart question (over the window when it is open); the index of the button pressed. */
+async function askQuestion(q: QuitQuestion): Promise<number> {
+  const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const options = { type: 'warning' as const, message: q.message, detail: q.detail, buttons: q.buttons, defaultId: q.defaultId, cancelId: q.cancelId, noLink: true };
+  const answer = owner ? await dialog.showMessageBox(owner, options) : await dialog.showMessageBox(options);
+  return answer.response;
+}
+
+/** Stop them and quit (or restart): asks the core to stop each listed run, logs each answer, and goes on either way. */
+async function stopRuns(runs: HostTask[], kind: WaitKind): Promise<void> {
+  const c = client;
+  if (!c) {
+    report(`the host runs could not be stopped: the core is not running; ${kind === 'restart' ? 'restarting' : 'quitting'} anyway, as the person chose Stop them and ${kind}`);
+    return;
+  }
+  report(`stopping the host runs, then ${kind === 'restart' ? 'restarting to update' : 'quitting'}: ${hostTasksLogText(runs)}`);
+  for (const r of await stopHostRuns((method, params) => c.call(method, params), runs)) report(stopLogLine(r, kind));
+}
+
 let askingToQuit = false;
 /**
  * Quit from the tray, the menu, Cmd+Q, or by closing the window with background running off: asks first while agents
@@ -665,12 +708,10 @@ async function quitAsked(): Promise<void> {
   askingToQuit = true;
   try {
     await workNow();
-    const q = quitQuestion(running, runningScripts, hostTasks);
+    const q = quitQuestion(running, runningScripts, hostTasks, { now: Date.now() });
     if (q) {
-      const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
-      const options = { type: 'warning' as const, ...q };
-      const answer = owner ? await dialog.showMessageBox(owner, options) : await dialog.showMessageBox(options);
-      const a = quitAnswer(q, answer.response);
+      const a = quitAnswer(q, await askQuestion(q));
+      if (a === 'stop') await stopRuns(q.runs, 'quit');
       if (a === 'keep') {
         if (hostTaskWait.cancel('quit')) report('no longer waiting to quit');
         return;

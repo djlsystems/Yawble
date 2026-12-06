@@ -243,6 +243,35 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
                 return new RunSpan(r.GetString(0), queued < started ? queued : started, started, ended);
             }, ("$w", deliverable));
 
+    /// <summary>The host task runs a member asked in this deliverable that ran or queued (not those refused before they started), oldest first.</summary>
+    public IReadOnlyList<HostRunSpan> HostRunsOf(long deliverable) =>
+        HostRunsOfDeliverables([deliverable]).GetValueOrDefault(deliverable) ?? [];
+
+    /// <summary>The same for many deliverables at once, by deliverable.</summary>
+    public IReadOnlyDictionary<long, IReadOnlyList<HostRunSpan>> HostRunsOfDeliverables(IReadOnlyCollection<long> deliverables)
+    {
+        if (deliverables.Count == 0) return new Dictionary<long, IReadOnlyList<HostRunSpan>>();
+        IReadOnlyList<(long Deliverable, HostRunSpan Run)> rows;
+        try
+        {
+            rows = Query(
+                """
+                SELECT deliverable, id, task_name, started_at, ended_at FROM host_task_runs
+                WHERE deliverable IN (SELECT value FROM json_each($ids)) AND requested_by IS NOT NULL
+                    AND state IN ('queued', 'running', 'done', 'stopped', 'interrupted', 'not-run')
+                ORDER BY id;
+                """,
+                r => (r.GetInt64(0), new HostRunSpan(r.GetInt64(1), r.GetString(2), Time(r.GetString(3)), r.IsDBNull(4) ? null : Time(r.GetString(4)))),
+                ("$ids", Ids(deliverables)));
+        }
+        // A database without host tasks (an older schema) has no host runs to wait on.
+        catch (Microsoft.Data.Sqlite.SqliteException e) when (e.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase))
+        {
+            return new Dictionary<long, IReadOnlyList<HostRunSpan>>();
+        }
+        return rows.GroupBy(x => x.Deliverable).ToDictionary(g => g.Key, g => (IReadOnlyList<HostRunSpan>)[.. g.Select(x => x.Run)]);
+    }
+
     public DateTimeOffset UtcNow() => _clock.GetUtcNow();
 
     public static DateTimeOffset Time(string iso) =>

@@ -1,14 +1,24 @@
 import type { AgentCard, Overview } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { memberStateOf } from '../faces/faces';
+import { hostWaitLine, hostWaitOf } from '../hostRuns';
 import type { TeamSnapshot } from './model';
+
+/** What the wall says under a member: an idle member waiting on its host run says that run ("waiting on host run 59 (test-ref, 6m)"). */
+function lineOf(c: AgentCard, state: string): string | null {
+  const wait = hostWaitOf(c);
+  return wait && state === 'idle' ? hostWaitLine(wait, Date.now()) : c.statusLine;
+}
 
 const teamOf = (id: number, name: string, cards: AgentCard[]): TeamSnapshot => ({
   id, name,
-  members: cards.map((c) => ({
-    id: c.member.id, name: c.member.name, role: c.member.role, cli: c.member.cli, state: memberStateOf(c),
-    queued: c.queuedInstructions, statusLine: c.statusLine,
-  })),
+  members: cards.map((c) => {
+    const state = memberStateOf(c);
+    return {
+      id: c.member.id, name: c.member.name, role: c.member.role, cli: c.member.cli, state,
+      queued: c.queuedInstructions, statusLine: lineOf(c, state),
+    };
+  }),
 });
 
 /**
