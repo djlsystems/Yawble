@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import TeamsTable from '../../src/renderer/src/components/TeamsTable.vue';
-import { deliverablesRequest, type DeliverablesRequest } from '../../src/renderer/src/deliverables/page';
+import TeamsToolbar from '../../src/renderer/src/components/TeamsToolbar.vue';
+import { backlogRequest, deliverablesRequest, type BacklogRequest, type DeliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode } from '../../src/renderer/src/teamsViewMode';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
@@ -59,7 +60,7 @@ describe('Teams page: Tiles | Details switch', () => {
 
     await tiles.trigger('click');
     expect(w.findAll('[data-test=team-card]')).toHaveLength(3);
-    expect(w.find('[data-test=team-card-new]').exists()).toBe(true); // the tile buttons as before
+    expect(w.find('[data-test=team-card-new]').exists()).toBe(false); // New team is the toolbar's now
     expect(w.find('[data-test=card-settings]').exists()).toBe(true);
     w.unmount();
   });
@@ -274,6 +275,24 @@ describe('Teams page: the Details table', () => {
     w.unmount();
   });
 
+  it('a row\'s Backlog button opens the Backlog filtered to that team, in the active and the archived table', async () => {
+    backlogRequest.value = null;
+    const req = (): BacklogRequest | null => backlogRequest.value;
+    const w = mountList(three(), [mk(7, 'old-one', { archived: true }), mk(8, 'old-two', { archived: true })]);
+    await w.get('[data-test=teams-details]').findAll('[data-test=team-row-backlog]')[2].trigger('click');
+    expect(req()).toMatchObject({ teamId: 3 });
+    expect(req()?.label).toBeUndefined();
+    const first = req()?.seq ?? 0;
+    await w.get('[data-test=teams-details]').findAll('[data-test=team-row-backlog]')[0].trigger('click');
+    expect(req()).toMatchObject({ teamId: 1 });
+    expect(req()?.seq).toBeGreaterThan(first);
+    await w.get('[data-test=show-archived]').trigger('click');
+    await w.get('[data-test=teams-details-archived]').findAll('[data-test=team-row-backlog]')[0].trigger('click');
+    expect(req()).toMatchObject({ teamId: 7 });
+    expect(w.emitted('open')).toBeUndefined();
+    w.unmount();
+  });
+
   it('on a phone: the switch shows, the table scrolls in its own wrapper, its tap targets are 44 px', async () => {
     const real = window.matchMedia;
     window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
@@ -295,5 +314,88 @@ describe('Teams page: the Details table', () => {
     expect(table).toMatch(/\.phone \.row-btn \{ height: 44px; min-width: 44px;/);
     const list = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsList.vue'), 'utf8');
     expect(list).toMatch(/\.phone \.view-btn \{ width: 44px; height: 44px; \}/);
+  });
+});
+
+describe('Teams page: the toolbar', () => {
+  beforeEach(() => { localStorage.clear(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
+
+  type Call = { method: string; params: Record<string, unknown> };
+  function mountWithCalls(teams: TeamSummary[], archived: TeamSummary[] = []) {
+    const calls: Call[] = [];
+    const api = {
+      call: async (method: string, params: Record<string, unknown>) => { calls.push({ method, params }); return method === 'bus.deliverables' ? [] : { ok: true }; },
+      onEvent: () => () => {},
+    } as unknown as YawbleApi;
+    let refreshed = 0;
+    const w = mount(TeamsList, { props: { teams, archived, api, pollMs: 60_000, refresh: () => { refreshed++; }, teamAlerts: {} }, attachTo: document.body });
+    return { w, calls, refreshed: () => refreshed };
+  }
+  const bar = (w: W) => w.getComponent(TeamsToolbar);
+  const acting = (calls: Call[], method: string) => calls.filter((c) => c.method === method).map((c) => c.params.teamId);
+
+  it('is shown in both views; in Tiles it gets no selection, so only New team applies; one New team button in Details', async () => {
+    const { w } = mountWithCalls(three());
+    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(true);
+    expect(bar(w).props('selected')).toEqual([]);
+    expect(bar(w).props('archivedView')).toBe(false);
+    expect(w.get('[data-test=teams-tb-new-team]').attributes('disabled')).toBeUndefined();
+    expect(w.get('[data-test=teams-tb-pause]').attributes('disabled')).toBeDefined();
+
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(true);
+    expect(w.findAll('[data-test=teams-tb-new-team]')).toHaveLength(1);
+    expect(w.find('[data-test=team-card-new]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('New team and Settings do what the page does for them', async () => {
+    setTeamsViewMode('details');
+    const teams = three();
+    const { w } = mountWithCalls(teams);
+    await w.get('[data-test=teams-tb-new-team]').trigger('click');
+    expect(w.emitted('new-team')).toEqual([[]]);
+    await w.findAll('[data-test=teams-pick]')[2].trigger('click');
+    await w.get('[data-test=teams-tb-settings]').trigger('click');
+    expect(w.emitted('settings')).toEqual([[teams[2]]]);
+    w.unmount();
+  });
+
+  it('gets the ticked teams, acts on each of several, refreshes, then clears the selection', async () => {
+    setTeamsViewMode('details');
+    const { w, calls, refreshed } = mountWithCalls(three());
+    const picks = () => w.findAll<HTMLInputElement>('[data-test=teams-pick]');
+    await picks()[0].trigger('click');
+    await picks()[2].trigger('click');
+    expect(bar(w).props('selected').map((t: TeamSummary) => t.name)).toEqual(['Bravo', 'Charlie']);
+
+    await w.get('[data-test=teams-tb-pause]').trigger('click');
+    await flushPromises();
+    expect(acting(calls, 'teams.pause')).toEqual([1, 3]);
+    expect(refreshed()).toBe(1);
+    expect(bar(w).emitted('done')).toHaveLength(1);
+    expect(bar(w).props('selected')).toEqual([]);
+    expect(picks().every((b) => !b.element.checked)).toBe(true);
+    w.unmount();
+  });
+
+  it('a selection in the archived table: archivedView, and Unarchive runs on every ticked archived team', async () => {
+    setTeamsViewMode('details');
+    const { w, calls } = mountWithCalls(three(), [mk(7, 'old-one', { archived: true }), mk(8, 'old-two', { archived: true })]);
+    await w.get('[data-test=show-archived]').trigger('click');
+    const old = () => w.get('[data-test=teams-details-archived]').findAll<HTMLInputElement>('[data-test=teams-pick]');
+    await old()[0].trigger('click');
+    await old()[1].trigger('click');
+    expect(bar(w).props('archivedView')).toBe(true);
+    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual([7, 8]);
+    expect(w.find('[data-test=teams-tb-pause]').exists()).toBe(false);
+
+    await w.get('[data-test=teams-tb-unarchive]').trigger('click');
+    await flushPromises();
+    expect(acting(calls, 'teams.unarchive')).toEqual([7, 8]);
+    expect(old().every((b) => !b.element.checked)).toBe(true);
+    expect(bar(w).props('selected')).toEqual([]);
+    expect(bar(w).props('archivedView')).toBe(false);
+    w.unmount();
   });
 });

@@ -16,12 +16,13 @@ import TeamDeliverables from './TeamDeliverables.vue';
 import RunningOutline from './RunningOutline.vue';
 import TileGrip from './TileGrip.vue';
 import { usePhone } from '../phone';
-import { openDeliverablesPage } from '../deliverables/page';
+import { openBacklogPage, openDeliverablesPage } from '../deliverables/page';
 import TeamsTable from './TeamsTable.vue';
+import TeamsToolbar from './TeamsToolbar.vue';
 import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode, type TeamsViewMode } from '../teamsViewMode';
 
-// The Teams page: one grid of equally sized tiles (every team, then "New team"), resized together by the grip on any
-// of them (teamTileSize.ts). A tile is the header (name, state, counts), a row of icon buttons, then the recent
+// The Teams page: the toolbar (New team, and the actions on the teams selected in Details), then one grid of equally
+// sized tiles, one per team, resized together by the grip on any of them (teamTileSize.ts). A tile is the header (name, state, counts), a row of icon buttons, then the recent
 // deliverables, which scroll inside the tile. The tile's buttons: settings, pause/resume, archive, delete (two clicks).
 /** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name). */
 const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<number, number> }>();
@@ -103,6 +104,13 @@ watch([() => props.teams, () => props.archived], () => {
   const ids = selection.value.ids.filter((id) => shown.has(id));
   if (ids.length !== selection.value.ids.length) selection.value = { ...selection.value, ids };
 });
+// The toolbar acts on the selected teams, in the order ticked; in Tiles nothing is selected, so only New team applies.
+const selectedTeams = computed<TeamSummary[]>(() => {
+  if (teamsViewMode.value !== 'details') return [];
+  const byId = new Map((selection.value.archived ? props.archived : props.teams).map((t) => [t.id, t]));
+  return selection.value.ids.flatMap((id) => byId.get(id) ?? []);
+});
+function clearSelection() { selection.value = { archived: false, ids: [] }; }
 </script>
 
 <template>
@@ -119,14 +127,15 @@ watch([() => props.teams, () => props.archived], () => {
     </div>
     <p class="muted">Each team has a Manager that plans the work and members that do it, each agent in its own sandbox.</p>
     <p v-if="failure" class="error small" data-test="teams-action-error">{{ failure }}</p>
-    <!-- The toolbar for the selected teams (and New team) goes here, above both views; the tables' backlog event (a row's Backlog button) is to open the Backlog filtered to that team. -->
+    <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="teamsViewMode === 'details' && selection.archived"
+      @new-team="emit('new-team')" @settings="emit('settings', $event)" @done="clearSelection" />
     <template v-if="teamsViewMode === 'details'">
       <TeamsTable :teams="teams" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
-        @update:selected="select(false, $event)" @open="emit('open', $event)" @deliverables="openDeliverablesPage({ teamId: $event })" />
+        @update:selected="select(false, $event)" @open="emit('open', $event)" @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
       <template v-if="archived.length">
         <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archived.length }})</button>
         <TeamsTable v-if="showArchived" :teams="archived" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
-          @update:selected="select(true, $event)" @open="emit('open', $event)" @deliverables="openDeliverablesPage({ teamId: $event })" />
+          @update:selected="select(true, $event)" @open="emit('open', $event)" @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
       </template>
     </template>
     <template v-else>
@@ -155,13 +164,6 @@ watch([() => props.teams, () => props.archived], () => {
           </template>
         </div>
         <TeamDeliverables :team-id="t.id" :api="api" :poll-ms="pollMs" @open="openDeliverablesPage({ teamId: t.id, deliverable: $event })" />
-        <TileGrip v-if="!phone" />
-      </div>
-      <template v-if="!phone"><TileGrip axis="w" /><TileGrip axis="h" /></template>
-      </div>
-      <div class="tile-cell">
-      <div class="team-card add-wrap" data-test="team-card-new-tile">
-        <button class="add" data-test="team-card-new" @click="emit('new-team')"><Icon name="plus" />New team</button>
         <TileGrip v-if="!phone" />
       </div>
       <template v-if="!phone"><TileGrip axis="w" /><TileGrip axis="h" /></template>
@@ -210,6 +212,7 @@ watch([() => props.teams, () => props.archived], () => {
 .view-btn.on { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
 .view-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .phone .view-btn { width: 44px; height: 44px; }
+.teams-toolbar-row { margin: 10px 0 0; }
 /* One size for every tile: columns are the shared width (or the whole row when narrower), rows the shared height. */
 .team-grid { display: grid; grid-template-columns: repeat(auto-fill, min(var(--tile-w), 100%)); grid-auto-rows: var(--tile-h); justify-content: start; gap: 14px; margin: 18px 0; }
 /* Each tile sits in a cell; the width and height handles live in the 14px gaps right of and below the cell, outside the tile. */
@@ -246,8 +249,6 @@ watch([() => props.teams, () => props.archived], () => {
 .card-title > :not(.card-name) { flex: none; }
 .paused-tag { color: var(--warn); font-weight: 600; }
 .link { border: 0; background: transparent; color: var(--accent); padding: 0; }
-.team-card.add-wrap { border-style: dashed; padding: 0; }
-.add-wrap .add { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: transparent; color: var(--muted); }
 .small { font-size: 12.5px; }
 /* A phone, set by usePhone()'s class: no size grips (in the template), tap-sized buttons; the column and the card height are the @media rules below. */
 .phone .team-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 12px 0; }
@@ -260,7 +261,6 @@ watch([() => props.teams, () => props.archived], () => {
   .team-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 12px; }
   .tile-cell > .team-card { height: auto; }
   .team-card { max-height: 22rem; }
-  .team-card.add-wrap { min-height: 64px; }
   /* One row, never wrapped: a wrapped row never overflows, so fit() would never switch a phone to icons-only. */
   .card-actions { flex-wrap: nowrap; }
   .tile-btn { height: 44px; padding: 0 12px; }
