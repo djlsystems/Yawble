@@ -36,9 +36,10 @@ public sealed class JobPipeProcess : IDisposable
 
     /// <summary>
     /// Starts <paramref name="commandLine"/> (an exact Windows command line). <paramref name="configureJob"/> sets the
-    /// job's limits while the process is in the job and still suspended.
+    /// job's limits while the process is in the job and still suspended. <paramref name="desktop"/> ("station\desktop",
+    /// <see cref="RunDesktop.Name"/>) is the desktop it and everything it starts open their windows on; null keeps the core's own.
     /// </summary>
-    public static JobPipeProcess Start(string commandLine, Action<SafeFileHandle>? configureJob = null)
+    public static JobPipeProcess Start(string commandLine, Action<SafeFileHandle>? configureJob = null, string? desktop = null)
     {
         SafeFileHandle? inRead = null, inWrite = null, outRead = null, outWrite = null, errRead = null, errWrite = null, job = null;
         var attrList = IntPtr.Zero;
@@ -64,11 +65,7 @@ public sealed class JobPipeProcess : IDisposable
             if (!UpdateProcThreadAttribute(attrList, 0, ProcThreadAttributeHandleList, handles, IntPtr.Size * 3, IntPtr.Zero, IntPtr.Zero))
                 throw new Win32Exception();
 
-            var si = new StartupInfoEx { StartupInfo = { cb = Marshal.SizeOf<StartupInfoEx>() }, lpAttributeList = attrList };
-            si.StartupInfo.dwFlags = StartfUseStdHandles;
-            si.StartupInfo.hStdInput = inRead.DangerousGetHandle();
-            si.StartupInfo.hStdOutput = outWrite.DangerousGetHandle();
-            si.StartupInfo.hStdError = errWrite.DangerousGetHandle();
+            var si = NewStartupInfo(attrList, inRead.DangerousGetHandle(), outWrite.DangerousGetHandle(), errWrite.DangerousGetHandle(), desktop);
 
             var cmd = new StringBuilder(commandLine);
             if (!CreateProcessW(null, cmd, IntPtr.Zero, IntPtr.Zero, true,
@@ -118,6 +115,18 @@ public sealed class JobPipeProcess : IDisposable
             }
             if (handles != IntPtr.Zero) Marshal.FreeHGlobal(handles);
         }
+    }
+
+    /// <summary>The STARTUPINFOEX the process is created with: the attribute list, its three pipe ends, and the desktop.</summary>
+    internal static StartupInfoEx NewStartupInfo(IntPtr attrList, IntPtr stdIn, IntPtr stdOut, IntPtr stdErr, string? desktop)
+    {
+        var si = new StartupInfoEx { StartupInfo = { cb = Marshal.SizeOf<StartupInfoEx>() }, lpAttributeList = attrList };
+        si.StartupInfo.dwFlags = StartfUseStdHandles;
+        si.StartupInfo.hStdInput = stdIn;
+        si.StartupInfo.hStdOutput = stdOut;
+        si.StartupInfo.hStdError = stdErr;
+        si.StartupInfo.lpDesktop = desktop;
+        return si;
     }
 
     /// <summary>Exit code once the process has ended; null while it runs.</summary>
@@ -172,13 +181,13 @@ public sealed class JobPipeProcess : IDisposable
     private const uint CreateSuspended = 0x00000004;
     private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint CreateNoWindow = 0x08000000;
-    private const int StartfUseStdHandles = 0x00000100;
+    internal const int StartfUseStdHandles = 0x00000100;
     private const uint HandleFlagInherit = 0x00000001;
     private static readonly IntPtr ProcThreadAttributeHandleList = 0x00020002;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct StartupInfo
+    internal struct StartupInfo
     {
         public int cb;
         public string? lpReserved, lpDesktop, lpTitle;
@@ -188,7 +197,7 @@ public sealed class JobPipeProcess : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct StartupInfoEx
+    internal struct StartupInfoEx
     {
         public StartupInfo StartupInfo;
         public IntPtr lpAttributeList;
