@@ -171,6 +171,8 @@ public class AuditClassificationTests
         "tasks.revoke",
         "tasks.runNow",
         "tasks.save",
+        // Stopping a running host run (its process tree killed) or taking a queued one out of the queue.
+        "tasks.stop",
         "teams.addApproval",
         "teams.addRepo",
         "teams.archive",

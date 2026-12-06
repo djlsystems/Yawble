@@ -13,11 +13,13 @@ public static class TimeCategories
 {
     public const string AgentWorking = "agent-working", Stalled = "stalled", WaitingOnYou = "waiting-on-you",
         WaitingForSlot = "waiting-for-slot", WaitingOnTeammate = "waiting-on-teammate", Blocked = "blocked",
-        Scheduled = "scheduled", NotStarted = "not-started", Idle = "idle", WasDone = "was-done";
+        Scheduled = "scheduled", NotStarted = "not-started", Idle = "idle", WasDone = "was-done",
+        // A host task run (a program run on this computer) asked in the deliverable is running or queued: the team waits on it.
+        WaitingOnHostRun = "waiting-on-host-run";
 
-    /// <summary>Highest first: Agent working > Waiting on you > Stalled > Waiting for a slot > Waiting on a teammate > Blocked > Scheduled > Not started > Idle > Was done.</summary>
+    /// <summary>Highest first: Agent working > Waiting on you > Stalled > Waiting for a slot > Waiting on a host run > Waiting on a teammate > Blocked > Scheduled > Not started > Idle > Was done.</summary>
     public static readonly IReadOnlyList<string> ByPriority =
-        [AgentWorking, WaitingOnYou, Stalled, WaitingForSlot, WaitingOnTeammate, Blocked, Scheduled, NotStarted, Idle, WasDone];
+        [AgentWorking, WaitingOnYou, Stalled, WaitingForSlot, WaitingOnHostRun, WaitingOnTeammate, Blocked, Scheduled, NotStarted, Idle, WasDone];
 
     /// <summary>How long an agent run may show no sign of activity before that time is Stalled (the idle watchdog's signal).</summary>
     public static TimeSpan StallThreshold => RunActivitySpans.StallAfter;
@@ -65,7 +67,7 @@ public sealed record TimeShare(string Category, long Ms);
 /// </summary>
 public sealed record TimeSummary(
     string CreatedAt, string? StartedAt, string? EndedAt, string? EndedHow, bool Open, long OverallMs, bool Rebuilt,
-    IReadOnlyList<TimeShare> Breakdown, WaitedOn? MostWaitedOn = null)
+    IReadOnlyList<TimeShare> Breakdown, WaitedOn? MostWaitedOn = null, HostRunWaited? HostRunWait = null)
 {
     public JsonObject ToJson()
     {
@@ -77,9 +79,21 @@ public sealed record TimeSummary(
         };
         // Absent when nothing waited on a teammate.
         if (MostWaitedOn is { } w) o["mostWaitedOn"] = new JsonObject { ["member"] = w.Member, ["ms"] = w.Ms };
+        // Absent when nothing waited on a host run.
+        if (HostRunWait is { } h) o["hostRunWait"] = new JsonObject { ["runId"] = h.RunId, ["task"] = h.Task, ["ms"] = h.Ms, ["text"] = h.Text };
         return o;
     }
 }
+
+/// <summary>The host task run a deliverable waited on longest: of its Waiting on a host run time, how long on this run.</summary>
+public sealed record HostRunWaited(long RunId, string Task, long Ms)
+{
+    /// <summary>"waiting on host run 59 (test-ref)": the time split's line.</summary>
+    public string Text => $"waiting on host run {RunId} ({Task})";
+}
+
+/// <summary>A host task run asked in a deliverable: from its start (or queueing) to its end, or still going (null).</summary>
+public sealed record HostRunSpan(long RunId, string Task, DateTimeOffset Start, DateTimeOffset? End);
 
 /// <summary>
 /// The member a deliverable waited on most: of its Waiting on a teammate time, how long it waited on this member's
@@ -134,7 +148,9 @@ public sealed record LooseInput(string Member, IReadOnlyList<RunSpan> Runs, IRea
 /// <summary>One end of a deliverable: when (an expired one's last activity), how, and when new work reopened it (null: it still is ended).</summary>
 public sealed record DeliverableEnd(DateTimeOffset EndAt, string How, DateTimeOffset? ReopenAt = null, DateTimeOffset? ExpiredAt = null);
 
-public sealed record DeliverableTimelineInput(long Id, DateTimeOffset Created, IReadOnlyList<DeliverableEnd> Ends, IReadOnlyList<CardTimeline> Cards, IReadOnlyList<LooseInput> Loose);
+/// <param name="HostRuns">The host task runs its members asked in it (null: none): their span is Waiting on a host run.</param>
+public sealed record DeliverableTimelineInput(long Id, DateTimeOffset Created, IReadOnlyList<DeliverableEnd> Ends, IReadOnlyList<CardTimeline> Cards, IReadOnlyList<LooseInput> Loose,
+    IReadOnlyList<HostRunSpan>? HostRuns = null);
 
 /// <summary>A row of a deliverable's timeline: a card (with its member and title), or a member's card-less work.</summary>
 public sealed record TimelineRow(long? Card, string? Member, string? Title, IReadOnlyList<TimeBand> Bands);
@@ -283,6 +299,10 @@ public static class TimelineCalculator
         foreach (var card in w.Cards) items.AddRange(card.Live.Select(b => new Seg(b.Category, false, Ms(b.Start), Ms(b.End))));
         var loose = w.Loose.Select(l => (l, Bands: Loose(l, now))).ToList();
         foreach (var (_, bands) in loose) items.AddRange(bands.Select(b => new Seg(b.Category, false, Ms(b.Start), Ms(b.End))));
+        // A host run asked in it, from its start (or queueing) to its end, or to now while it goes: the team waits on it.
+        var hostRuns = (w.HostRuns ?? []).Select(h => (Run: h, Start: Ms(h.Start), End: Math.Min(h.End is { } e ? Ms(e) : last, last)))
+            .Where(h => h.End > h.Start).ToList();
+        items.AddRange(hostRuns.Select(h => new Seg(TimeCategories.WaitingOnHostRun, false, h.Start, h.End)));
         var done = w.Ends.Where(e => e.ReopenAt is not null).Select(e => (Start: Ms(e.EndAt), End: Ms(e.ReopenAt!.Value))).ToList();
         var summary = Merge(items, done, created, end);
 
@@ -301,8 +321,28 @@ public static class TimelineCalculator
         var startedAt = w.Cards.Select(c => c.Time.StartedAt).Where(s => s is not null).Min(StringComparer.Ordinal);
         var time = new TimeSummary(Iso(w.Created), startedAt, open ? null : Iso(At(end)), open ? null : final!.How, open,
             end - created, w.Cards.Any(c => c.Time.Rebuilt), Breakdown(summary),
-            MostWaitedOn(summary, w.Cards.SelectMany(c => c.Live).Where(b => b.Category == TimeCategories.WaitingOnTeammate && b.On is not null).ToList()));
+            MostWaitedOn(summary, w.Cards.SelectMany(c => c.Live).Where(b => b.Category == TimeCategories.WaitingOnTeammate && b.On is not null).ToList()),
+            LongestHostRun(summary, hostRuns.Select(h => (h.Run, h.Start, h.End)).ToList()));
         return new DeliverableTimeline(w.Id, time, rows, summary, [.. markers.OrderBy(m => m.At)]);
+    }
+
+    /// <summary>
+    /// The host run the deliverable waited on longest: over the time its summary is Waiting on a host run, each moment counts
+    /// for every run going then. The most (ties: the lower run number); null when nothing waited on one.
+    /// </summary>
+    private static HostRunWaited? LongestHostRun(IReadOnlyList<TimeBand> summary, IReadOnlyList<(HostRunSpan Run, long Start, long End)> runs)
+    {
+        if (runs.Count == 0) return null;
+        var sums = new Dictionary<long, long>();
+        foreach (var s in summary.Where(b => b.Category == TimeCategories.WaitingOnHostRun))
+            foreach (var r in runs)
+            {
+                var overlap = Math.Min(Ms(s.End), r.End) - Math.Max(Ms(s.Start), r.Start);
+                if (overlap > 0) sums[r.Run.RunId] = sums.GetValueOrDefault(r.Run.RunId) + overlap;
+            }
+        if (sums.Count == 0) return null;
+        var top = sums.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).First();
+        return new HostRunWaited(top.Key, runs.First(r => r.Run.RunId == top.Key).Run.Task, top.Value);
     }
 
     /// <summary>

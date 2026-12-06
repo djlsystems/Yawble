@@ -695,7 +695,7 @@ public class HostTaskTests
         Assert.True(f.Svc.Cancel(run.RunId!.Value));
         await f.Svc.WaitForRunAsync(run.RunId.Value);
         var done = f.Svc.Store.Run(run.RunId.Value)!;
-        Assert.Equal("done", done.State);
+        Assert.Equal("stopped", done.State); // the person stopped it: recorded as stopped, not done
         Assert.Equal("person", done.KilledBy);
         Assert.NotNull(done.LogPath);
         Assert.True(File.Exists(done.LogPath));
