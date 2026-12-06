@@ -1243,6 +1243,9 @@ export interface TeamSyncState {
   members?: TeamSyncMember[];
   /** Minutes after which a member conflict nobody resolves is escalated to note (the core's default 120). */
   staleAfterMinutes?: number;
+  /** The git read's failure message, null when it worked. When set, note and members are still what the core stored,
+   * so they may be out of date. Absent from an older core (read as null). */
+  error?: string | null;
 }
 /** One member branch that could not be brought up to the team branch. since: ISO-8601 UTC, first seen; repo: the extra
  * repository's name, null for the main one; reason: why it was escalated (null while the team is handling it);
