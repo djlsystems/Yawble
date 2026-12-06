@@ -252,28 +252,6 @@ public sealed class ConciergeActions(
     }
 
     /// <summary>
-    /// teams.releaseSetupPreview: the plan release_computer_setup would show for a team on this computer (nothing changes).
-    /// Refused with why on an OS that is not a release computer's.
-    /// </summary>
-    public async Task<JsonNode?> ReleaseSetupPreviewAsync(long teamId, string? repo, CancellationToken ct)
-    {
-        var setup = ReleaseSetup() ?? throw new RpcException("unavailable", "setting up a release computer is not available on this computer (no team repositories yet)");
-        try
-        {
-            var plan = await setup.PlanAsync(teamId, repo, Tasks.ReleaseComputer.PlatformOf(Os()), ct);
-            return new JsonObject
-            {
-                ["platform"] = plan.Platform, ["team"] = plan.Team, ["plan"] = plan.Text, ["nothingToChange"] = plan.NothingToChange,
-                ["steps"] = new JsonArray([.. plan.Steps.Select(s => (JsonNode)new JsonObject { ["title"] = s.Title, ["inPlace"] = s.InPlace })]),
-            };
-        }
-        catch (ArgumentException e)
-        {
-            throw new RpcException("refused", e.Message);
-        }
-    }
-
-    /// <summary>
     /// What a turn started through the Cloud Link may not do unless the person allows "Concierge actions" for cloud viewers
     /// (git deletes and anything hard to undo). Remote viewers keep the read tools and the backlog and board actions.
     /// </summary>

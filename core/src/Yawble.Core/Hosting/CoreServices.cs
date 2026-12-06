@@ -820,7 +820,6 @@ public sealed class CoreServices : IAsyncDisposable
         conciergeActions.ReleaseCheck = (team, platform, ct) =>
             (Bus.ReleaseChecklist ?? throw new InvalidOperationException("the release setup checklist is not available: the app has no host tasks"))
                 .RunCheckAsync(team, platform, ct);
-        Window.ReleaseSetupPreview = conciergeActions.ReleaseSetupPreviewAsync;
     }
 
     /// <summary>The Concierge's route answers ops.doctor, ops.doctorFix and ops.backupNow with services made after the Concierge.</summary>

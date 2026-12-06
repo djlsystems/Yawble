@@ -79,7 +79,7 @@ function rules(css: string): { selector: string; vars: Map<string, string> }[] {
 }
 const isDark = (selector: string) => selector.includes('[data-theme="dark"]') && !selector.includes('.monitor');
 /** Variables that are not colours, so they have no dark value. */
-const NotColours = new Set(['--dialog-top']);
+const NotColours = new Set(['--dialog-top', '--bar-h']);
 
 function lightAndDark(css: string) {
   const light = new Map<string, string>(); const dark = new Map<string, string>();

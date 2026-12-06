@@ -99,8 +99,6 @@ public static class RemoteAccess
             "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
-            // The plan the release computer setup would show (the setup itself is the Concierge's, approved by the person).
-            "teams.releaseSetupPreview",
             // Settings > Teams and Settings > Concierge as saved (saving them and Generate are changes).
             "teams.defaults", "concierge.defaults",
             // The role catalog and a team's hire list as shown (saving and removing them are changes).

@@ -58,15 +58,9 @@ public sealed class UiRpc
         new TerminalRoutes(bus, policies, layouts, machineMemoryMb, credentials, hostTerminals, interactive, terminals, stopSandbox).Register(_routes);
         new SkillRoutes(skills).Register(_routes);
         new TriggerRoutes(bus).Register(_routes);
-        _releaseSetup.Register(_routes);
         new ReleaseRoutes(bus).Register(_routes);
         new RunRoutes(bus, () => RunProcesses).Register(_routes);
     }
-
-    private readonly ReleaseSetupRoutes _releaseSetup = new();
-
-    /// <inheritdoc cref="ReleaseSetupRoutes.Preview"/>
-    public Func<long, string?, CancellationToken, Task<JsonNode?>>? ReleaseSetupPreview { get => _releaseSetup.Preview; set => _releaseSetup.Preview = value; }
 
     /// <summary>The going runs' processes and memory (runs.processes); null: not followed in this core.</summary>
     public Launch.RunProcessKeeper? RunProcesses { get; set; }

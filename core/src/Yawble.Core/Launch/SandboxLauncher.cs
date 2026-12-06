@@ -1291,6 +1291,7 @@ public sealed class SandboxLauncher(
             reason = (reason is null ? "" : reason + "; ") + $"{exit.LeftBehind} of the run's processes were still running after SIGTERM and SIGKILL";
         else if (exit.TreeSurvived)
             reason =(reason is null ? "" : reason + "; ") + "the sandbox was not gone within 5 s of the kill, so its handle was freed";
+        reason = ShownWindows.WithShown(reason, exit.WindowShown);
         return reason;
     }
 
