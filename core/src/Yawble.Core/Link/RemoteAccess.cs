@@ -90,7 +90,8 @@ public static class RemoteAccess
         reads:
         [
             // app.teamTiles: the Teams list's tile size as kept (keeping one, app.setTeamTiles, is a change).
-            "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
+            // app.teamsView: the Teams page's view (tiles or details) as kept (keeping one, app.setTeamsView, is a change).
+            "app.overview", "app.version", "app.teamTiles", "app.teamsView", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
             // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
@@ -174,6 +175,8 @@ public static class RemoteAccess
         [
             // Keeping the Teams list's tile size on this computer (the same for the window and every viewer).
             "app.setTeamTiles",
+            // Keeping the Teams page's view (tiles or details) on this computer, likewise.
+            "app.setTeamsView",
             // The New team dialog's repository checks and suggestions use the person's own git and gh sign-in: a full viewer's.
             "teams.checkRepos",
             "teams.githubRepos",
