@@ -87,11 +87,12 @@ function focusItem() {
 }
 watch(() => props.focus?.seq, () => {
   const f = props.focus;
-  if (!f) return;
+  // A request with no item (the page opened for a team) selects nothing; its team is applied below.
+  if (!f?.label) return;
   // Coming back to the page with unsaved edits: this link was acted on before; the edits are what the person left.
   if (f.seq === backlogDraft.focusSeq && backlogDraft.edit) return;
   backlogDraft.focusSeq = f.seq;
-  pendingFocus.value = { label: f.label, archived: f.archived, other: false };
+  pendingFocus.value = { label: f.label, archived: !!f.archived, other: false };
   const want = f.archived ? 'archived' : 'live';
   if (tab.value !== want) switchTab(want);
   else focusItem();
@@ -104,13 +105,37 @@ usePoll(async () => (await Promise.all([load(), loadDetail()]))[0], props.pollMs
 // ---- filter and sort (Yawble: the # column is priority; drag only when sorted by # with no filter)
 const sort = ref<Sort>({ key: 'pos', desc: false });
 const search = ref('');
+// The team filter: a team's name ('' for all teams), matched against the team each item was dispatched to (the core
+// keeps the name and compares it ignoring case).
 const teamFilter = ref('');
-const teamOptions = computed(() => [...new Set(items.value.map((i) => i.dispatchedTeam).filter((t): t is string => !!t))].sort());
+const sameTeam = (a: string | null, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
+// The teams items were dispatched to, plus the filtered one when none of its items is in this tab.
+const teamOptions = computed(() => {
+  const names = [...new Set(items.value.map((i) => i.dispatchedTeam).filter((t): t is string => !!t))];
+  if (teamFilter.value && !names.some((t) => sameTeam(t, teamFilter.value))) names.push(teamFilter.value);
+  return names.sort();
+});
+// Opened for a team (openBacklogPage): its name once the app's teams have it; a team that is gone shows all teams.
+const wantTeam = ref<number | null>(null);
+function applyTeam() {
+  const id = wantTeam.value;
+  if (id === null) return;
+  const t = props.teams.find((x) => x.id === id);
+  if (t) { teamFilter.value = t.name; wantTeam.value = null; } else if (!props.teamsLoading) wantTeam.value = null;
+}
+watch(() => props.focus?.seq, () => {
+  const f = props.focus;
+  if (!f || f.teamId === undefined) return;
+  teamFilter.value = '';
+  wantTeam.value = f.teamId;
+  applyTeam();
+}, { immediate: true });
+watch([() => props.teams, () => props.teamsLoading], applyTeam);
 const position = computed(() => new Map(items.value.map((i, n) => [i.id, n + 1])));
 const shown = computed(() => {
   const q = search.value.trim().toLowerCase();
   const list = items.value.filter((i) => (!q || i.title.toLowerCase().includes(q) || i.label.toLowerCase().includes(q) || i.body.toLowerCase().includes(q))
-    && (!teamFilter.value || i.dispatchedTeam === teamFilter.value));
+    && (!teamFilter.value || sameTeam(i.dispatchedTeam, teamFilter.value)));
   const key = (i: BacklogItem): string | number => {
     switch (sort.value.key) {
       case 'pos': return position.value.get(i.id) ?? 0;
@@ -438,6 +463,10 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
           <button class="primary" v-change data-test="backlog-add" aria-haspopup="dialog" @click="adding = true">+ Add item</button>
         </template>
       </header>
+      <p v-if="teamFilter" class="filtered small" data-test="backlog-team-filtered">
+        Showing only the items dispatched to <strong>{{ teamFilter }}</strong>.
+        <button type="button" class="link" data-test="backlog-team-clear" @click="teamFilter = ''">Show all teams</button>
+      </p>
       <p v-if="!phone && tab === 'live'" class="muted intro">Mark an item ready once you have read it, then dispatch it to a team.</p>
       <p v-if="error" class="error" data-test="backlog-error">{{ error }}</p>
 
@@ -537,6 +566,8 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
 .search { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; width: 180px; }
 .head select { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; }
 .intro { margin: 6px 0 12px; font-size: 13px; }
+.filtered { margin: 6px 0 0; color: var(--ink-soft); }
+.filtered .link { margin-left: 6px; }
 .grow { flex: 1; }
 .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .split { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; }
