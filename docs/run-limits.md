@@ -2,7 +2,14 @@
 
 Every member run, and every interactive session, runs under the compute block of its effective policy. The block is
 set in the global policy (`compute`), may be tightened by a member's override and raised by the person's loosen block,
-up to the floor's ceilings (`core/src/Yawble.Core/Policy/FloorRules.cs`). A cap that is not set is no limit.
+up to the floor's ceilings (`core/src/Yawble.Core/Policy/FloorRules.cs`). A cap that is not set is no limit, except
+memory and CPU: a run whose effective policy sets neither is spawned with the defaults (`RunLimits.WithDefaults` in
+`core/src/Yawble.Core/Launch/RunLimits.cs`).
+
+CPU cap: 90% by default. A machine with no saved global policy has `cpuPercent: 90` in its global policy, and a run
+whose effective policy sets no `cpuPercent` is spawned at 90%. A saved global policy without `cpuPercent` is not
+rewritten; it keeps the field unset and its runs get the same 90% default. Memory: half the machine's memory by
+default, at least 2048 MB and never above the ceiling below (4096 MB when the machine's memory is not known).
 
 How each operating system applies the memory, CPU and process caps:
 
@@ -16,7 +23,7 @@ How each operating system applies the memory, CPU and process caps:
 | `idleTimeoutSec` | seconds | The core ends a headless run that makes no progress call for this long. Interactive sessions have no idle limit. | 60 to 86400 |
 | `wallTimeoutSec` | seconds | The core ends a run this long after it started, on every OS. | 60 to 86400 |
 | `memoryMb` | MB | The run's memory, all its processes together. The OS stops the run when it is reached, where the OS offers a memory limit. | 1 to 75% of the machine's memory |
-| `cpuPercent` | percent | The run's CPU. On Windows and Linux it is a throttle: the run is slowed, never stopped. | 1 to 100 |
+| `cpuPercent` | percent | The run's CPU. On Windows and Linux it is a throttle: the run is slowed, never stopped. CPU cap: 90% by default. | 1 to 100 |
 | `maxProcesses` | count | How many processes the run may have at once. Starting one more fails; where the OS reports it, the run ends on the limit. | 1 to 4096 |
 | `diskMb` | MB | The disk quota: what the member's folder holds. The core stops the run when it is over, on every OS. | 1 to 1048576 (1 TB) |
 
