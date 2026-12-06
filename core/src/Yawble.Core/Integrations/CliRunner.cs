@@ -250,8 +250,8 @@ public static partial class CliRunner
         foreach (var (k, v) in env ?? new Dictionary<string, string>()) psi.Environment[k] = v;
 
         var watch = Stopwatch.StartNew();
-        using var process = new Process { StartInfo = psi };
-        process.Start();
+        // A child the core owns: it ends with the core, even when the core crashes.
+        using var process = IntegrationProcesses.Shared.Start(psi);
         process.StandardInput.Close();
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
@@ -267,10 +267,7 @@ public static partial class CliRunner
                 else truncated = true;
             }
         }
-        process.OutputDataReceived += (_, e) => Take(stdout, e.Data);
-        process.ErrorDataReceived += (_, e) => Take(stderr, e.Data);
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        process.BeginReading(line => Take(stdout, line), line => Take(stderr, line));
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(timeout ?? DefaultTimeout);
         var timedOut = false;
@@ -281,10 +278,10 @@ public static partial class CliRunner
         catch (OperationCanceledException)
         {
             timedOut = !ct.IsCancellationRequested;
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            process.Kill();
             if (!timedOut) throw;
         }
-        process.WaitForExit(2000);
+        process.WaitForExit(TimeSpan.FromSeconds(2));
         string Clean(StringBuilder text) => Redact(redactValues ? RedactValues(text.ToString()) : text.ToString());
         return new CliOutput(timedOut ? -1 : process.ExitCode, Clean(stdout), Clean(stderr), bytes, watch.Elapsed, timedOut, truncated);
     }

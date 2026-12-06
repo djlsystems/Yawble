@@ -15,7 +15,7 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
     public static readonly TimeSpan CallTimeout = TimeSpan.FromMinutes(2);
     private readonly SemaphoreSlim _start = new(1, 1);
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> _waiting = new();
-    private Process? _process;
+    private IntegrationChild? _process;
     private long _nextId;
     private readonly StringBuilder _stderr = new();
 
@@ -81,20 +81,19 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
             };
             foreach (var a in args) psi.ArgumentList.Add(a);
             if (env is not null) foreach (var (k, v) in env) psi.Environment[k] = v;
-            var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            process.OutputDataReceived += (_, e) => OnLine(e.Data);
-            process.ErrorDataReceived += (_, e) => { if (e.Data is { } l) lock (_stderr) { if (_stderr.Length < 8000) _stderr.AppendLine(l); } };
-            process.Exited += (_, _) =>
-            {
-                foreach (var w in _waiting.Values) w.TrySetException(new McpException("the MCP server exited: " + LastError()));
-            };
-            try { process.Start(); }
+            IntegrationChild process;
+            // A child the core owns: it ends with the core, even when the core crashes.
+            try { process = IntegrationProcesses.Shared.Start(psi); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
                 throw new McpException($"could not start {command}: {e.Message}");
             }
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
+            _ = process.Ended.ContinueWith(_ =>
+            {
+                foreach (var w in _waiting.Values) w.TrySetException(new McpException("the MCP server exited: " + LastError()));
+            }, TaskScheduler.Default);
+            process.BeginReading(OnLine, l => { if (l is not null) lock (_stderr) { if (_stderr.Length < 8000) _stderr.AppendLine(l); } });
+            _process?.Dispose();
             _process = process;
             var init = await SendAsync("initialize", new JsonObject
             {
@@ -135,8 +134,8 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
         if (_process is { HasExited: false } p)
         {
             try { p.StandardInput.Close(); } catch (IOException) { }
-            try { await p.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(3)).Token); } catch (OperationCanceledException) { }
-            try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            try { await p.Ended.WaitAsync(TimeSpan.FromSeconds(3)); } catch (TimeoutException) { }
+            if (!p.HasExited) p.Kill();
         }
         _process?.Dispose();
     }
