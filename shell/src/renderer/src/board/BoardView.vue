@@ -45,6 +45,8 @@ const poll = usePoll(() => Promise.all([load(), loadReconnect(), loadLimit()]), 
 const members = computed(() => {
   const set = new Set<string>();
   for (const c of board.value?.cards ?? []) if (c.member && (!team.value || c.team === team.value)) set.add(c.member);
+  // A member whose host run goes may be filtered to as well (its run shows in In Progress).
+  for (const r of hostRuns.value) if (r.member && (!team.value || r.team === team.value)) set.add(r.member);
   return [...set].sort();
 });
 function matches(c: BoardCard): boolean {
