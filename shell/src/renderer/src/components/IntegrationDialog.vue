@@ -155,7 +155,7 @@ onMounted(load);
 </template>
 
 <style scoped>
-.overlay { position: fixed; inset: 0; background: var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding: var(--dialog-top) 16px 28px; overflow: auto; z-index: 50; }
+.overlay { position: fixed; inset: 0; background: var(--backdrop); background-clip: padding-box; border-top: var(--own-bar-top) solid var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding: calc(var(--dialog-top) - var(--own-bar-top)) 16px 28px; overflow: auto; z-index: 50; }
 .box { background: var(--surface); border-radius: 12px; padding: 14px 16px; width: min(900px, 100%); box-sizing: border-box; }
 h3 { margin: 0; font-size: 16px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

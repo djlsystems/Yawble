@@ -161,23 +161,148 @@ for (const [name, open] of [['Modal.vue', openModal], ['the Explain dialog', ope
   });
 }
 
+/** The first value of a shorthand such as padding: up to the first space outside brackets. */
+function firstToken(v: string | undefined): string | undefined {
+  if (v === undefined) return undefined;
+  let depth = 0;
+  for (let i = 0; i < v.length; i++) {
+    if (v[i] === '(') depth++;
+    else if (v[i] === ')') depth--;
+    else if (depth === 0 && /\s/.test(v[i]!)) return v.slice(0, i);
+  }
+  return v;
+}
+/** An element inside the app's root, as App.vue renders panes and dialogs; `phone` as App.vue's class on a phone. */
+function probe(ownBar: boolean, className: string, phone = false) {
+  const app = appRoot(ownBar);
+  if (phone) app.classList.add('phone');
+  const el = document.createElement('div');
+  el.className = className;
+  app.appendChild(el);
+  return el;
+}
+
 describe('every dialog backdrop in the renderer', () => {
   function vueFiles(dir: string): string[] {
     return readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? vueFiles(p) : p.endsWith('.vue') ? [p] : []; });
   }
-  it('pads its top by --dialog-top, so none starts inside the drag strip', () => {
+  it('starts its box at --dialog-top (its top border and padding together), so none starts inside the drag strip', () => {
     const found: string[] = [];
     for (const file of vueFiles(renderer)) {
       for (const r of rules(styleOf(read(file)))) {
         const d = r.decls;
         // A dialog backdrop: fixed over the window, dimmed, holding a box at its top. (App.vue's drawer scrim holds nothing.)
         if (d.position !== 'fixed' || d.background !== 'var(--backdrop)' || d['align-items'] !== 'flex-start') continue;
-        const pad = d['padding-top'] ?? d.padding?.split(/\s+(?![^(]*\))/)[0];
-        found.push(`${relative(renderer, file)} ${r.sels.join(',')}: ${pad}`);
-        expect(pad, `${relative(renderer, file)} ${r.sels.join(',')}`).toBe('var(--dialog-top)');
+        const where = `${relative(renderer, file)} ${r.sels.join(',')}`;
+        const pad = d['padding-top'] ?? firstToken(d.padding)!;
+        const border = firstToken(d['border-top']) ?? '0px';
+        found.push(`${where}: ${border} + ${pad}`);
+        for (const ownBar of [true, false]) {
+          const el = probe(ownBar, 'probe');
+          expect(px(el, border) + px(el, pad), `${where}, own bar ${ownBar}`).toBe(px(el, 'var(--dialog-top)'));
+        }
       }
     }
     // Modal, ConfirmDialog, EmbedRenameDialog, GoalDialog, ScriptExplainDialog, ConnectionDialog, IntegrationDialog, McpAddDialog.
     expect(found.length, found.join('\n')).toBeGreaterThanOrEqual(8);
   });
+});
+
+// ---- a narrow window (the phone layout) under the app's own bar: full-screen surfaces and scrolling overlays
+/** A component's styles at a narrow width: its @media (max-width) blocks apply. */
+const narrowCss = (vue: string) => [...vue.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n');
+/** The value `el` gets for `prop` from `css`: the last rule that matches it (these files order their rules so). */
+const declOf = (css: string, el: Element, prop: string) => rules(css).filter((r) => r.decls[prop] !== undefined && r.sels.some((s) => matches(el, s))).at(-1)?.decls[prop];
+/** Its top padding: the later of padding-top and the padding shorthand's first value. */
+function paddingTopOf(css: string, el: Element): string {
+  let v = '0px';
+  for (const r of rules(css)) {
+    if (!r.sels.some((s) => matches(el, s))) continue;
+    if (r.decls.padding !== undefined) v = firstToken(r.decls.padding)!;
+    if (r.decls['padding-top'] !== undefined) v = r.decls['padding-top'];
+  }
+  return v;
+}
+const Screen = 800;
+/** A length with the screen's height for 100dvh. */
+const pxOnScreen = (el: Element, value: string) => px(el, value.replace(/100dvh/g, `${Screen}px`));
+
+describe('--own-bar-top: where full-screen surfaces start', () => {
+  it('is 0 at the root and the drag strip\'s own --bar-h under the own bar (no second 52)', () => {
+    expect(ruleValue(globalCss, ':root', '--own-bar-top')).toBe('0px');
+    expect(ruleValue(globalCss, '.app.own-bar', '--own-bar-top')).toBe('var(--bar-h)');
+    expect(px(probe(true, 'probe', true), 'var(--own-bar-top)')).toBe(52);
+    expect(px(probe(false, 'probe', true), 'var(--own-bar-top)')).toBe(0);
+  });
+});
+
+type Surface = { name: string; file: string; backdrop?: string; box: string };
+// The phone sheets (a backdrop holding the sheet, which fills it) and the full panes (fixed over the page).
+const Surfaces: Surface[] = [
+  { name: 'Modal.vue phone sheet', file: 'components/Modal.vue', backdrop: 'backdrop sheet', box: 'modal sheet full' },
+  { name: 'the Explain dialog phone sheet', file: 'scripts/ScriptExplainDialog.vue', backdrop: 'backdrop sheet', box: 'explain phone' },
+  { name: 'the terminal pane on a phone', file: 'components/TerminalPane.vue', box: 'pane phone' },
+  { name: 'a member\'s full terminal on a phone', file: 'components/MemberPane.vue', box: 'member-terminal full' },
+];
+/** Where the surface's box starts and ends from the window's top, in px. */
+function surfaceBox(s: Surface, ownBar: boolean) {
+  const css = narrowCss(read(join(renderer, s.file)));
+  const outer = probe(ownBar, s.backdrop ?? s.box, true);
+  let box = outer;
+  if (s.backdrop) { box = document.createElement('div'); box.className = s.box; outer.appendChild(box); }
+  expect(declOf(css, outer, 'position'), s.name).toBe('fixed');
+  // Fixed with inset: 0; a top of its own moves it down.
+  const top = pxOnScreen(outer, declOf(css, outer, 'top') ?? '0px') + (s.backdrop ? pxOnScreen(outer, paddingTopOf(css, outer)) : 0);
+  const height = pxOnScreen(box, declOf(css, box, 'height')!);
+  return { top, bottom: top + height };
+}
+
+for (const s of Surfaces) {
+  describe(s.name, () => {
+    it('starts below the drag strip under the own bar, and ends at the screen\'s bottom', () => {
+      const b = surfaceBox(s, true);
+      expect(b.top).toBeGreaterThanOrEqual(px(probe(true, 'probe', true), 'var(--bar-h)'));
+      expect(b.bottom).toBe(Screen);
+    });
+    it('without the own bar (a real phone, the remote view) is the whole screen as before', () => {
+      expect(surfaceBox(s, false)).toEqual({ top: 0, bottom: Screen });
+    });
+  });
+}
+
+describe('the Explain dialog in a narrow window without the phone class (its @media block)', () => {
+  it('starts below the drag strip under the own bar, at 0 without it', () => {
+    const css = narrowCss(read(join(renderer, 'scripts/ScriptExplainDialog.vue')));
+    const media = css.match(/@media \(max-width: 759\.98px\) \{[\s\S]*?\n\}/)![0];
+    for (const [ownBar, top] of [[true, 52], [false, 0]] as const) {
+      const backdrop = probe(ownBar, 'backdrop', true);
+      const box = document.createElement('div'); box.className = 'explain'; backdrop.appendChild(box);
+      expect(pxOnScreen(backdrop, paddingTopOf(media, backdrop))).toBe(top);
+      expect(pxOnScreen(box, declOf(media, box, 'height')!)).toBe(Screen - top);
+    }
+  });
+});
+
+describe('the scrolling dialog overlays (Connection, Integration, Add MCP server)', () => {
+  for (const file of ['components/ConnectionDialog.vue', 'components/IntegrationDialog.vue', 'components/McpAddDialog.vue']) {
+    const css = styleOf(read(join(renderer, file)));
+    it(`${file}: its scroll area starts below the drag strip under the own bar, the dialog where it was`, () => {
+      for (const ownBar of [true, false]) {
+        const overlay = probe(ownBar, 'overlay', true);
+        expect(declOf(css, overlay, 'position')).toBe('fixed');
+        expect(declOf(css, overlay, 'inset')).toBe('0');
+        expect(declOf(css, overlay, 'overflow')).toBe('auto');
+        // The scroll area is the padding box: content scrolled up is cut off at the top border, which covers the strip
+        // in the backdrop's colour (painted once: the background stops at the padding box).
+        const border = declOf(css, overlay, 'border-top')!;
+        expect(border).toBe('var(--own-bar-top) solid var(--backdrop)');
+        expect(declOf(css, overlay, 'background-clip')).toBe('padding-box');
+        const scrollTop = px(overlay, firstToken(border)!);
+        expect(scrollTop).toBe(ownBar ? 52 : 0);
+        if (ownBar) expect(scrollTop).toBeGreaterThanOrEqual(px(overlay, 'var(--bar-h)'));
+        // The dialog itself starts at --dialog-top as before: 64 px under the own bar, 40 px without.
+        expect(scrollTop + px(overlay, paddingTopOf(css, overlay))).toBe(ownBar ? 64 : 40);
+      }
+    });
+  }
 });

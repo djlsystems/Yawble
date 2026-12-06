@@ -140,7 +140,9 @@ for (const frame of [Portrait, Landscape]) {
       // Over the page: fixed to every edge at the screen's height; its place in the stack takes no height.
       expect(value(term.element, st, 'position')).toBe('fixed');
       expect(value(term.element, st, 'inset')).toBe('0');
-      expect(value(term.element, st, 'height')).toBe('100dvh');
+      // Below the own bar's drag strip in a narrow window with it (--own-bar-top, 0 on a real phone).
+      expect(value(term.element, st, 'top')).toBe('var(--own-bar-top)');
+      expect(value(term.element, st, 'height')).toBe('calc(100dvh - var(--own-bar-top))');
       expect(value(side.element, st, 'height')).toBe('auto');
       // One 44 px header row: title, ⋯ and ✕; the terminal's bar (state, Stop) in its ⋯, no Policy and never Open
       // interactive CLI (the pane's terminal is never interactive).

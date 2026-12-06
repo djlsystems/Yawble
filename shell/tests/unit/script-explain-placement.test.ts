@@ -217,13 +217,13 @@ describe('the chart pane with a note above the chart', () => {
 });
 
 describe('the Explain dialog on a phone', () => {
-  it('is a full-screen sheet: no gap at the top, the whole height, square corners, 44 px targets', async () => {
+  it('is a full-screen sheet: no gap at the top (below the drag strip under the own bar, --own-bar-top), the whole height, square corners, 44 px targets', async () => {
     const { w } = await open(Phone);
     expect(backdrop(w).classList.contains('sheet')).toBe(true);
     expect(dialog(w).classList.contains('phone')).toBe(true);
-    expect(value(Phone, backdrop(w), 'padding')).toBe('0');
+    expect(value(Phone, backdrop(w), 'padding')).toBe('var(--own-bar-top) 0 0');
     expect(value(Phone, backdrop(w), 'align-items')).toBe('stretch');
-    expect(value(Phone, dialog(w), 'height')).toBe('100dvh');
+    expect(value(Phone, dialog(w), 'height')).toBe('calc(100dvh - var(--own-bar-top))');
     expect(value(Phone, dialog(w), 'max-height')).toBe('none');
     expect(value(Phone, dialog(w), 'border-radius')).toBe('0');
     for (const b of headerButtons(w)) expect(value(Phone, b, 'min-height'), b.textContent ?? '').toBe('44px');
@@ -235,8 +235,8 @@ describe('the Explain dialog on a phone', () => {
     const { w } = await open(Phone);
     const noMedia = rules(style.replace(PhoneBlock, ''));
     const last = (el: Element, prop: string) => noMedia.filter((r) => r.decls[prop] !== undefined && r.sels.some((s) => matches(el, s))).at(-1)?.decls[prop];
-    expect(last(backdrop(w), 'padding')).toBe('0');
-    expect(last(dialog(w), 'height')).toBe('100dvh');
+    expect(last(backdrop(w), 'padding')).toBe('var(--own-bar-top) 0 0');
+    expect(last(dialog(w), 'height')).toBe('calc(100dvh - var(--own-bar-top))');
     for (const b of headerButtons(w)) expect(last(b, 'min-height')).toBe('44px');
   });
 });
