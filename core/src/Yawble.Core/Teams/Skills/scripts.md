@@ -174,6 +174,11 @@ the call waits for their yes in Needs you. The call then waits for the task to e
 the script's timeout. A task that ran and failed is returned with `ok` false; the call throws only when nothing ran
 (refused, declined). A script gives the task's name and a reason, never arguments or environment.
 
+To test commits on the computer, the Manager asks once for a program with a commit parameter (`program_request` with
+an argument `"{commit}"`, `params: [{ name: 'commit', kind: 'commit' }]` and `values` for the first run), not one program
+per commit: one Always allow then covers every commit that passes the check, and each `task_run` gives its commit in
+`values`. A script's `hostTask` call gives no values, so a task with parameters is refused there.
+
 ```js
 const build = await hostTask('Sign the build').run({ reason: `release ${settings.version}` });
 if (!build.ok) await tell('Manager', `Signing failed (exit ${build.exitCode}):\n${build.output}`);
