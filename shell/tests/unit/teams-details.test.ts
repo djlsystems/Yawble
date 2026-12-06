@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import TeamsTable from '../../src/renderer/src/components/TeamsTable.vue';
+import { deliverablesRequest, type DeliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode } from '../../src/renderer/src/teamsViewMode';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
@@ -110,7 +111,17 @@ describe('Teams page: the Details table', () => {
     expect(w.find('[data-test=team-members]').exists()).toBe(false);
     expect(w.find('.team-members').exists()).toBe(false);
     expect(w.find('[data-test=team-deliverables]').exists()).toBe(false);
-    expect(w.findAll('[data-test=teams-backlog]')).toHaveLength(3);
+    // Each row has the two buttons, named for its team (tooltip and aria-label).
+    expect(w.findAll('[data-test=team-row-backlog]')).toHaveLength(3);
+    expect(w.findAll('[data-test=team-row-deliverables]')).toHaveLength(3);
+    const bl = bravo.get('[data-test=team-row-backlog]');
+    const dl = bravo.get('[data-test=team-row-deliverables]');
+    expect(bl.text()).toBe('Backlog');
+    expect(bl.attributes('aria-label')).toBe('Backlog of Bravo');
+    expect(bl.attributes('title')).toContain('Bravo');
+    expect(dl.text()).toBe('Deliverables');
+    expect(dl.attributes('aria-label')).toBe('Deliverables of Bravo');
+    expect(dl.attributes('title')).toContain('Bravo');
     w.unmount();
   });
 
@@ -119,8 +130,33 @@ describe('Teams page: the Details table', () => {
     await w.findAll('[data-test=teams-open]')[1].trigger('click');
     expect(w.emitted('open')).toEqual([[2]]);
     const table = w.getComponent(TeamsTable);
-    await w.findAll('[data-test=teams-backlog]')[2].trigger('click');
+    await w.findAll('[data-test=team-row-backlog]')[2].trigger('click');
     expect(table.emitted('backlog')).toEqual([[3]]);
+    w.unmount();
+  });
+
+  it('a row\'s Deliverables button opens the Deliverables page for that team, in the active and the archived table', async () => {
+    deliverablesRequest.value = null;
+    const req = (): DeliverablesRequest | null => deliverablesRequest.value; // read afresh (not narrowed to null)
+    const w = mountList(three(), [mk(7, 'old-one', { archived: true }), mk(8, 'old-two', { archived: true })]);
+    const active = w.get('[data-test=teams-details]');
+    await active.findAll('[data-test=team-row-deliverables]')[2].trigger('click');
+    expect(w.getComponent(TeamsTable).emitted('deliverables')).toEqual([[3]]);
+    expect(req()).toMatchObject({ teamId: 3 });
+    expect(req()?.deliverable).toBeUndefined();
+    const first = req()?.seq ?? 0;
+    // The same row again asks again (a new request, so the page reacts even when already on it).
+    await active.findAll('[data-test=team-row-deliverables]')[2].trigger('click');
+    expect(req()?.seq).toBeGreaterThan(first);
+    await active.findAll('[data-test=team-row-deliverables]')[0].trigger('click');
+    expect(req()).toMatchObject({ teamId: 1 });
+
+    await w.get('[data-test=show-archived]').trigger('click');
+    await w.get('[data-test=teams-details-archived]').findAll('[data-test=team-row-deliverables]')[1].trigger('click');
+    expect(req()).toMatchObject({ teamId: 8 });
+    // Neither button changes the selection or opens the team.
+    expect(w.emitted('open')).toBeUndefined();
+    expect(w.findAll<HTMLInputElement>('[data-test=teams-pick]').every((b) => !b.element.checked)).toBe(true);
     w.unmount();
   });
 
@@ -251,7 +287,7 @@ describe('Teams page: the Details table', () => {
       w.unmount();
     } finally { window.matchMedia = real; }
     // The rules behind it: the wrapper scrolls sideways; on a phone the box's hit area, the name, the sort buttons,
-    // Backlog and the view switch are 44 px.
+    // Backlog and Deliverables (both .row-btn) and the view switch are 44 px.
     const table = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsTable.vue'), 'utf8');
     expect(table).toMatch(/\.teams-table-wrap \{[^}]*overflow-x: auto/);
     expect(table).toMatch(/\.phone \.pkhit \{ width: 44px; height: 44px; \}/);

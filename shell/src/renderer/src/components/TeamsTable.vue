@@ -10,12 +10,18 @@ import { usePhone } from '../phone';
 
 /**
  * The Teams page's Details view: one row per team, with a checkbox, its name (opens the team), its state, its size,
- * what runs, its repository and its last activity, and a Backlog button. The page keeps the selection; the table draws
+ * what runs, its repository and its last activity, and Backlog and Deliverables buttons (each opens that page filtered to
+ * the team; neither list is drawn here). The page keeps the selection; the table draws
  * it and says what changed. A click on a box ticks or unticks that row; a shift-click sets every row from the last
  * clicked one to this one the same way. The sort is the table's own (the order given until a header is clicked).
  */
 const props = defineProps<{ teams: TeamSummary[]; teamAlerts?: Record<number, number>; selected: number[] }>();
-const emit = defineEmits<{ 'update:selected': [ids: number[]]; open: [teamId: number]; backlog: [teamId: number] }>();
+const emit = defineEmits<{
+  'update:selected': [ids: number[]];
+  open: [teamId: number];
+  backlog: [teamId: number];
+  deliverables: [teamId: number];
+}>();
 
 type SortKey = 'name' | 'state' | 'running' | 'queued' | 'last';
 const phone = usePhone();
@@ -95,7 +101,7 @@ function pick(id: number, e: MouseEvent) {
           <th>Paused</th>
           <th>Repository</th>
           <th :aria-sort="ariaSort('last')"><button type="button" class="sort" data-test="teams-sort-last" @click="sortBy('last')">Last activity{{ arrow('last') }}</button></th>
-          <th><span class="sr-only">Backlog</span></th>
+          <th><span class="sr-only">Backlog and deliverables</span></th>
         </tr>
       </thead>
       <tbody>
@@ -116,8 +122,10 @@ function pick(id: number, e: MouseEvent) {
           <td class="repo" :title="t.repoPath ?? undefined" data-test="teams-repo">{{ t.repoPath ? repoName(t.repoPath) : '—' }}</td>
           <td class="nowrap muted" :title="lastActivity(t) ?? undefined" data-test="teams-last">{{ lastActivity(t) ? ago(lastActivity(t) ?? '') : '—' }}</td>
           <td class="act">
-            <button type="button" class="row-btn" :title="`The Backlog of ${t.name}`" :aria-label="`Backlog of ${t.name}`" data-test="teams-backlog"
+            <button type="button" class="row-btn" :title="`The Backlog of ${t.name}`" :aria-label="`Backlog of ${t.name}`" data-test="team-row-backlog"
               @click="emit('backlog', t.id)"><Icon name="backlog" :size="16" /><span class="lbl">Backlog</span></button>
+            <button type="button" class="row-btn" :title="`The deliverables of ${t.name}`" :aria-label="`Deliverables of ${t.name}`" data-test="team-row-deliverables"
+              @click="emit('deliverables', t.id)"><Icon name="deliverable" :size="16" /><span class="lbl">Deliverables</span></button>
           </td>
         </tr>
       </tbody>
@@ -148,6 +156,7 @@ th.num .sort { text-align: right; }
 .st { white-space: nowrap; }
 .repo { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act { text-align: right; white-space: nowrap; }
+.act .row-btn + .row-btn { margin-left: 6px; }
 .row-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; box-sizing: border-box; font-size: 12px; line-height: 1;
   white-space: nowrap; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
 .row-btn:hover { background: var(--hover); }
