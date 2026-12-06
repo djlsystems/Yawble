@@ -18,8 +18,12 @@ public static class DoctorStatus
 /// </summary>
 public sealed record DoctorFix(string Id, string Label, string Kind, bool Confirm);
 
-/// <summary>One line of the health list. Detail never contains a secret value.</summary>
-public sealed record DoctorCheck(string Id, string Title, string Status, string Detail, IReadOnlyList<DoctorFix>? Fixes = null)
+/// <summary>
+/// One line of the health list. Detail never contains a secret value. <paramref name="Processes"/>: the leftover-run-processes
+/// check's processes, one per line of its detail (null for every other check).
+/// </summary>
+public sealed record DoctorCheck(string Id, string Title, string Status, string Detail, IReadOnlyList<DoctorFix>? Fixes = null,
+    IReadOnlyList<Launch.LeftoverRunProcess>? Processes = null)
 {
     /// <summary>The first fix (the "fix?" the check offers); <see cref="Fixes"/> has all of them.</summary>
     public DoctorFix? Fix => Fixes is { Count: > 0 } f ? f[0] : null;
@@ -33,6 +37,16 @@ public sealed record DoctorCheck(string Id, string Title, string Status, string 
 public sealed record DoctorResult(IReadOnlyList<DoctorCheck> Checks, DateTimeOffset CheckedAt);
 
 public sealed record DoctorFixResult(bool Done, bool NeedsConfirm, string Message, IReadOnlyList<string>? Targets = null, bool Changed = false);
+
+/// <summary>The processes member runs left behind, as the run marker knows them (Launch/RunProcesses.cs), and ending them.</summary>
+public interface ILeftoverRunProcesses
+{
+    /// <summary>Marked processes whose run is no longer going that still run as the same process (pid and creation time).</summary>
+    IReadOnlyList<Launch.LeftoverRunProcess> Leftovers();
+
+    /// <summary>Ends these, each only while it is still such a leftover; returns how many were ended.</summary>
+    int EndLeftovers(IReadOnlyCollection<Launch.LeftoverRunProcess> which);
+}
 
 public sealed class DoctorOptions
 {
@@ -50,10 +64,12 @@ public sealed class DoctorOptions
 public sealed class DoctorService(
     IDoctorSystem system, IBackupLister? backups, ICliDetector? agents, IConnectionSource? connections,
     ICredentialIndex? credentials, IDoctorTeams? teams, TimeProvider? clock = null, DoctorOptions? options = null,
-    IIssuedKeyLedger? ledger = null, Teams.GitService? git = null)
+    IIssuedKeyLedger? ledger = null, Teams.GitService? git = null, ILeftoverRunProcesses? runLeftovers = null)
 {
     public const string ConnectionPrefix = "connection/";
     public const string RemoveOrphansFix = "remove-orphan-credentials";
+    public const string LeftoverRunProcessesCheck = "leftover-run-processes";
+    public const string EndLeftoverRunProcessesFix = "end-leftover-run-processes";
     public const string ArchiveFixPrefix = "archive-team:";
     public const string SyncFixPrefix = "sync-team:";
     public const string OpenConnectionFixPrefix = "open-connection:";
@@ -83,6 +99,7 @@ public sealed class DoctorService(
             await GuardAsync("teams", "Teams", Teams, ct),
             Guard("logs", "Logs", Logs),
         };
+        if (runLeftovers is not null) list.Add(Guard(LeftoverRunProcessesCheck, "Leftover run processes", LeftoverRunProcesses));
         var fails = list.Count(c => c.Status == DoctorStatus.Fail);
         var result = new DoctorResult(list, _clock.GetUtcNow());
         Volatile.Write(ref _last, result);
@@ -360,6 +377,26 @@ public sealed class DoctorService(
             [new DoctorFix(OpenLogsRetentionFix, "Open log retention", "open", false)]);
     }
 
+    // ------------------------------------------------------------------ leftover run processes
+
+    /// <summary>
+    /// Processes a member run started that outlived it (its run is over, the process still runs as the same pid and
+    /// creation time): "none", or one line per process, with the fix that ends them after the person confirms.
+    /// </summary>
+    private DoctorCheck LeftoverRunProcesses()
+    {
+        var list = runLeftovers!.Leftovers();
+        if (list.Count == 0) return new DoctorCheck(LeftoverRunProcessesCheck, "Leftover run processes", DoctorStatus.Ok, "none", null, []);
+        var lines = list.Select(LeftoverLine);
+        return new DoctorCheck(LeftoverRunProcessesCheck, "Leftover run processes", DoctorStatus.Warn, string.Join("\n", lines),
+            [new DoctorFix(EndLeftoverRunProcessesFix, $"End {list.Count} leftover process(es)", "run", Confirm: true)], list);
+    }
+
+    /// <summary>One process as the check's detail says it: name, pid, memory, how long it runs, whose run it was.</summary>
+    public static string LeftoverLine(Launch.LeftoverRunProcess p) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{p.Name} (pid {p.Pid}, {p.MemoryMb:0.#} MB, running {p.RunningForSec} s) left by {p.Team}/{p.Member}");
+
     // ------------------------------------------------------------------ fixes
 
     /// <summary>
@@ -398,6 +435,21 @@ public sealed class DoctorService(
                 ledger!.Forget(k);
             }
             return new DoctorFixResult(true, false, $"removed {removed} unused credential(s)");
+        }
+        if (fix == EndLeftoverRunProcessesFix && runLeftovers is not null)
+        {
+            var list = runLeftovers.Leftovers();
+            if (list.Count == 0) return new DoctorFixResult(true, false, "no leftover run processes", []);
+            var targets = list.Select(p => p.Target).Order(StringComparer.Ordinal).ToList();
+            var ask = $"End {list.Count} process(es) that member runs left behind ({string.Join("; ", list.Select(LeftoverLine))})? " +
+                      "Their runs are over; anything they still do is lost.";
+            if (!confirmed) return new DoctorFixResult(false, true, ask, targets);
+            // The yes was given to a list. If the list now differs, that yes does not cover it: end nothing and show the new one.
+            if (expected is not null && !SameTargets(expected, targets))
+                return new DoctorFixResult(false, true, "The list changed since it was confirmed. " + ask, targets, Changed: true);
+            var ended = runLeftovers.EndLeftovers(list);
+            return new DoctorFixResult(true, false, $"ended {ended} leftover run process(es)" +
+                (ended < list.Count ? $"; {list.Count - ended} could not be ended (the log says why)" : ""));
         }
         if (fix.StartsWith(SyncFixPrefix, StringComparison.Ordinal) && teams is not null)
         {
