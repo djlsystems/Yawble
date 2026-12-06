@@ -61,6 +61,9 @@ Yawble.Core.Logs.Diag.Attach(diagnostics, rawStderr);
 Console.SetError(diagnostics.Tee(rawStderr));
 Console.Error.WriteLine(CoreInfo.StartupLine());
 Yawble.Core.Storage.DataFolderAccess.Secure(options.DataDir!, Yawble.Core.Bus.BusHost.AppRootFor(options.DataDir!), line => Console.Error.WriteLine(line));
+// The person's programs the core runs for integrations (CLI calls, MCP servers) end with the core; on Linux the ones a
+// killed core left running are ended here, matched by process group and start time (Integrations/IntegrationProcesses).
+Yawble.Core.Integrations.IntegrationProcesses.Configure(options.DataDir!, line => Console.Error.WriteLine(line));
 // The IPC folders crashed launches left behind (no socket in them answers); never ours, never one that is still in use.
 if (launchFolder is not null && Path.GetDirectoryName(launchFolder) is { } runtimeBase)
     new Yawble.Core.Lifetime.RuntimeFolders(Yawble.Core.Lifetime.RuntimeFolders.UnixSocketAnswers, log: line => Console.Error.WriteLine(line))
