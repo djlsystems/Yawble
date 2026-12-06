@@ -2,7 +2,9 @@
 import { computed, ref } from 'vue';
 import type { TeamSummary } from '../../../shared/coreTypes';
 import { ago } from '../board/cards';
-import { memberCounts, teamState, type TeamState } from '../teamState';
+import { memberCounts, teamState } from '../teamState';
+import { lastActivity, nextTeamsSort, orderTeams } from '../teamsOrder';
+import { setTeamsSort, teamsSort, type TeamsSortKey } from '../teamsSort';
 import AlertMark from './AlertMark.vue';
 import Icon from './Icon.vue';
 import TeamStateChip from './TeamStateChip.vue';
@@ -11,9 +13,11 @@ import { usePhone } from '../phone';
 /**
  * The Teams page's Details view: one row per team, with a checkbox, its name (opens the team), its state, its size,
  * what runs, its repository and its last activity, and Backlog and Deliverables buttons (each opens that page filtered to
- * the team; neither list is drawn here). The page keeps the selection; the table draws
+ * the team; neither list is drawn here), then, on a team that is not archived, its Settings. A row that is not archived
+ * shows the team's state like a tile does: a coloured left edge (moving while running). The page keeps the selection; the table draws
  * it and says what changed. A click on a box ticks or unticks that row; a shift-click sets every row from the last
- * clicked one to this one the same way. The sort is the table's own (the order given until a header is clicked).
+ * clicked one to this one the same way. A header click sorts by that column (ascending, then descending); the sort is
+ * kept (teamsSort.ts) and orders the Tiles too; with none chosen, the teams keep the order given.
  */
 const props = defineProps<{ teams: TeamSummary[]; teamAlerts?: Record<number, number>; selected: number[] }>();
 const emit = defineEmits<{
@@ -21,46 +25,19 @@ const emit = defineEmits<{
   open: [teamId: number];
   backlog: [teamId: number];
   deliverables: [teamId: number];
+  settings: [team: TeamSummary];
 }>();
 
-type SortKey = 'name' | 'state' | 'running' | 'queued' | 'last';
 const phone = usePhone();
-const sort = ref<{ key: SortKey; desc: boolean } | null>(null);
 
-/** When the team last did something; null when the core does not say (TeamSummary has no such field yet). */
-function lastActivity(t: TeamSummary): string | null {
-  if (!('lastActivityAt' in t)) return null;
-  const v = t.lastActivityAt;
-  return typeof v === 'string' && v ? v : null;
-}
 /** The repository's folder name (the full path is the tooltip). */
 const repoName = (p: string | null) => (p ? p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p : '');
-/** The states in the order the state chip ranks them: the busiest first. */
-const stateRank: Record<TeamState, number> = { running: 0, waiting: 1, paused: 2, queued: 3, idle: 4 };
 
-const compare: Record<SortKey, (a: TeamSummary, b: TeamSummary) => number> = {
-  name: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }),
-  state: (a, b) => stateRank[teamState(a)] - stateRank[teamState(b)],
-  running: (a, b) => a.running - b.running,
-  queued: (a, b) => a.queued - b.queued,
-  // A team with no last activity sorts as the oldest.
-  last: (a, b) => (Date.parse(lastActivity(a) ?? '') || 0) - (Date.parse(lastActivity(b) ?? '') || 0),
-};
-const rows = computed(() => {
-  const s = sort.value;
-  if (!s) return props.teams;
-  const by = compare[s.key];
-  // Ties keep the given order (Array.prototype.sort is stable); the name breaks ties of the other columns.
-  return [...props.teams].sort((a, b) => {
-    const d = by(a, b) || (s.key === 'name' ? 0 : compare.name(a, b));
-    return s.desc ? -d : d;
-  });
-});
-function sortBy(key: SortKey) {
-  sort.value = sort.value?.key === key ? { key, desc: !sort.value.desc } : { key, desc: false };
-}
-const ariaSort = (key: SortKey) => (sort.value?.key === key ? (sort.value.desc ? 'descending' : 'ascending') : 'none');
-const arrow = (key: SortKey) => (sort.value?.key === key ? (sort.value.desc ? ' ▾' : ' ▴') : '');
+// The kept sort (teamsSort.ts) in the shared order (teamsOrder.ts), so the Tiles show the same order.
+const rows = computed(() => orderTeams(props.teams, teamsSort.value));
+function sortBy(key: TeamsSortKey) { setTeamsSort(nextTeamsSort(teamsSort.value, key)); }
+const ariaSort = (key: TeamsSortKey) => (teamsSort.value?.key === key ? (teamsSort.value.dir === 'desc' ? 'descending' : 'ascending') : 'none');
+const arrow = (key: TeamsSortKey) => (teamsSort.value?.key === key ? (teamsSort.value.dir === 'desc' ? ' ▾' : ' ▴') : '');
 
 // ---- the selection ----
 const picked = computed(() => new Set(props.selected));
@@ -101,11 +78,12 @@ function pick(id: number, e: MouseEvent) {
           <th>Paused</th>
           <th>Repository</th>
           <th :aria-sort="ariaSort('last')"><button type="button" class="sort" data-test="teams-sort-last" @click="sortBy('last')">Last activity{{ arrow('last') }}</button></th>
-          <th><span class="sr-only">Backlog and deliverables</span></th>
+          <th><span class="sr-only">Backlog, deliverables and settings</span></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="t in rows" :key="t.id" :class="{ picked: picked.has(t.id) }" :data-team="t.id" data-test="teams-row">
+        <tr v-for="t in rows" :key="t.id" :class="[{ picked: picked.has(t.id) }, t.archived ? 'archived' : `is-${teamState(t)}`]"
+          :data-state="t.archived ? undefined : teamState(t)" :data-team="t.id" data-test="teams-row">
           <td class="pk"><label class="pkhit"><input type="checkbox" :checked="picked.has(t.id)" :aria-label="`Select ${t.name}`"
             data-test="teams-pick" @click="pick(t.id, $event)" /></label></td>
           <td class="nm">
@@ -126,6 +104,8 @@ function pick(id: number, e: MouseEvent) {
               @click="emit('backlog', t.id)"><Icon name="backlog" :size="16" /><span class="lbl">Backlog</span></button>
             <button type="button" class="row-btn" :title="`The deliverables of ${t.name}`" :aria-label="`Deliverables of ${t.name}`" data-test="team-row-deliverables"
               @click="emit('deliverables', t.id)"><Icon name="deliverable" :size="16" /><span class="lbl">Deliverables</span></button>
+            <button v-if="!t.archived" type="button" class="row-btn icon" :title="`Settings of ${t.name}`" :aria-label="`Settings of ${t.name}`" data-test="team-row-settings"
+              @click.stop="emit('settings', t)"><Icon name="settings" :size="16" /></button>
           </td>
         </tr>
       </tbody>
@@ -160,6 +140,26 @@ th.num .sort { text-align: right; }
 .row-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; box-sizing: border-box; font-size: 12px; line-height: 1;
   white-space: nowrap; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
 .row-btn:hover { background: var(--hover); }
+.row-btn.icon { justify-content: center; padding: 0 6px; }
+/* A team's state, as on its tile: a 3 px edge left of the row (on its first cell), in the state's colour. Idle and
+   archived rows keep a transparent edge, so every row's columns line up. The selection's background is on the cells,
+   so a picked row shows both. */
+.list th.pk, .list td.pk { border-left: 3px solid transparent; }
+.list tr.is-waiting { --team-state: var(--state-decision); }
+.list tr.is-queued { --team-state: var(--state-waiting); }
+.list tr.is-paused { --team-state: var(--state-blocked); }
+.list tr.is-waiting td.pk, .list tr.is-queued td.pk, .list tr.is-paused td.pk { border-left-color: var(--team-state); }
+.list tr.is-queued td.pk { border-left-style: dashed; }
+/* Running: the edge is dashes in the running colour that move down, like the tile's moving outline; a solid edge when
+   motion is reduced. */
+.list tr.is-running { --team-state: var(--state-running); }
+.list tr.is-running td.pk { position: relative; }
+.list tr.is-running td.pk::before { content: ''; position: absolute; left: -3px; top: 0; bottom: 0; width: 3px; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, var(--team-state) 0 4px, transparent 4px 7px); animation: teams-row-running .7s linear infinite; }
+@keyframes teams-row-running { from { background-position: 0 0; } to { background-position: 0 7px; } }
+@media (prefers-reduced-motion: reduce) {
+  .list tr.is-running td.pk::before { animation: none; background: var(--team-state); }
+}
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* A phone (usePhone's class, and the same width as @media): the same table, scrolled sideways in its wrapper; every tap target is 44 px. */
 .phone .pkhit { width: 44px; height: 44px; }

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isTeamsSort, reloadTeamsSort, setTeamsSort, syncTeamsSort, teamsSort, TEAMS_SORT_KEYS, type TeamsSort } from '../../src/renderer/src/teamsSort';
+import { teamsCompare } from '../../src/renderer/src/teamsOrder';
 import { CORE_METHODS } from '../../src/shared/methods';
 import type { YawbleApi } from '../../src/shared/ipc';
 
@@ -48,11 +49,11 @@ describe('teamsSort: the Teams table sort, kept on the computer', () => {
     expect(CORE_METHODS).toHaveProperty('app.teamsSort');
     expect(CORE_METHODS).toHaveProperty('app.setTeamsSort');
     expect([...TEAMS_SORT_KEYS]).toEqual(['name', 'state', 'running', 'queued', 'last']);
-    // The same keys TeamsTable.vue sorts by today.
+    // The same keys TeamsTable.vue's headers sort by, and the shared comparers order by.
     const table = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsTable.vue'), 'utf8');
-    const m = /type SortKey = ([^;]+);/.exec(table);
-    expect(m).not.toBeNull();
-    expect(m![1].split('|').map((s) => s.trim().replace(/'/g, '')).sort()).toEqual([...TEAMS_SORT_KEYS].sort());
+    const headers = [...table.matchAll(/data-test="teams-sort-([a-z]+)"/g)].map((m) => m[1]);
+    expect(headers.sort()).toEqual([...TEAMS_SORT_KEYS].sort());
+    expect(Object.keys(teamsCompare).sort()).toEqual([...TEAMS_SORT_KEYS].sort());
   });
 
   it('localStorage is the first guess: a kept sort shows before the computer answers', () => {

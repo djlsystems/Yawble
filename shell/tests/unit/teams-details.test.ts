@@ -8,6 +8,8 @@ import TeamsTable from '../../src/renderer/src/components/TeamsTable.vue';
 import TeamsToolbar from '../../src/renderer/src/components/TeamsToolbar.vue';
 import { backlogRequest, deliverablesRequest, type BacklogRequest, type DeliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { reloadTeamsViewMode, setTeamsViewMode, syncTeamsViewMode, teamsViewMode } from '../../src/renderer/src/teamsViewMode';
+import { reloadTeamsSort, setTeamsSort, teamsSort, type TeamsSort } from '../../src/renderer/src/teamsSort';
+import { nextTeamsSort, orderTeams } from '../../src/renderer/src/teamsOrder';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 
@@ -62,7 +64,7 @@ const three = () => [
 ];
 
 describe('Teams page: Tiles | Details switch', () => {
-  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); reloadTeamsSort(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
 
   it('shows Tiles by default, switches to Details and back, pressed state and tooltips', async () => {
     const w = mountList(three());
@@ -164,7 +166,7 @@ describe('Teams page: Tiles | Details switch', () => {
 });
 
 describe('Teams page: the Details table', () => {
-  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); reloadTeamsSort(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
 
   it('one row per team with its columns; no member icons, no deliverables', async () => {
     const w = mountList(three(), [], { 3: 2 });
@@ -369,6 +371,61 @@ describe('Teams page: the Details table', () => {
     w.unmount();
   });
 
+  it('each row shows its team\'s state like a tile: is-<state> and data-state from teamState(); archived rows are plain', async () => {
+    const teams = [
+      mk(1, 'run', { running: 1 }),
+      mk(2, 'wait', { waiting: 1 }),
+      mk(3, 'pause', { paused: true }),
+      mk(4, 'queue', { queued: 2 }),
+      mk(5, 'idle'),
+      mk(6, 'host', { hostRunning: 1 }),
+    ];
+    const w = mountList(teams, [mk(7, 'old', { archived: true, running: 1 })]);
+    const rows = w.get('[data-test=teams-details]').findAll('[data-test=teams-row]');
+    const want = ['running', 'waiting', 'paused', 'queued', 'idle', 'running'];
+    rows.forEach((r, i) => {
+      expect(r.classes()).toContain(`is-${want[i]}`);
+      expect(r.attributes('data-state')).toBe(want[i]);
+      expect(r.classes().filter((c) => c.startsWith('is-'))).toHaveLength(1);
+    });
+    await w.get('[data-test=show-archived]').trigger('click');
+    const old = w.get('[data-test=teams-details-archived]').get('[data-test=teams-row]');
+    expect(old.classes().filter((c) => c.startsWith('is-'))).toEqual([]);
+    expect(old.attributes('data-state')).toBeUndefined();
+    // A picked row keeps its state class beside .picked.
+    await rows[0].get('[data-test=teams-pick]').trigger('click');
+    expect(w.get('[data-test=teams-details]').findAll('[data-test=teams-row]')[0].classes()).toEqual(expect.arrayContaining(['picked', 'is-running']));
+    w.unmount();
+  });
+
+  it('the state edge: theme colours per state, queued dashed, running moves and stands still under reduced motion, .picked still shown', () => {
+    const css = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsTable.vue'), 'utf8').split('<style scoped>')[1]!;
+    /** The declarations of the first rule written exactly `<sel> { ... }`. */
+    const rule = (sel: string) => {
+      const at = css.indexOf(sel);
+      return at < 0 ? '' : css.slice(at + sel.length, css.indexOf('}', at));
+    };
+    expect(rule('.list tr.is-waiting {')).toContain('var(--state-decision)');
+    expect(rule('.list tr.is-queued {')).toContain('var(--state-waiting)');
+    expect(rule('.list tr.is-paused {')).toContain('var(--state-blocked)');
+    expect(rule('.list tr.is-running {')).toContain('var(--state-running)');
+    expect(css).toMatch(/tr\.is-waiting td\.pk, \.list tr\.is-queued td\.pk, \.list tr\.is-paused td\.pk \{ border-left-color: var\(--team-state\); \}/);
+    expect(rule('.list tr.is-queued td.pk {')).toContain('border-left-style: dashed');
+    expect(css).not.toMatch(/tr\.is-idle/); // idle stays plain
+    expect(css).not.toMatch(/tr\.archived/); // archived too
+    // Running: a moving edge, solid when motion is reduced.
+    const running = rule('.list tr.is-running td.pk::before {');
+    expect(running).toMatch(/animation: teams-row-running [^;]*infinite/);
+    expect(css).toMatch(/@keyframes teams-row-running/);
+    const reduced = css.split('@media (prefers-reduced-motion: reduce)')[1] ?? '';
+    expect(reduced).toMatch(/\.list tr\.is-running td\.pk::before \{ animation: none; background: var\(--team-state\); \}/);
+    // The selection's background stays on the cells; the edge is a border / pseudo-element, never a background on them.
+    expect(css).toMatch(/\.list tr\.picked td \{ background:/);
+    expect(css).not.toMatch(/tr\.is-[a-z]+ td \{[^}]*background/);
+    // Theme colours only.
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+  });
+
   it('on a phone: the switch shows, the table scrolls in its own wrapper, its tap targets are 44 px', async () => {
     const real = window.matchMedia;
     window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
@@ -394,7 +451,7 @@ describe('Teams page: the Details table', () => {
 });
 
 describe('Teams page: the toolbar', () => {
-  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); reloadTeamsSort(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
 
   type Call = { method: string; params: Record<string, unknown> };
   function mountWithCalls(teams: TeamSummary[], archived: TeamSummary[] = []) {
@@ -410,30 +467,85 @@ describe('Teams page: the toolbar', () => {
   const bar = (w: W) => w.getComponent(TeamsToolbar);
   const acting = (calls: Call[], method: string) => calls.filter((c) => c.method === method).map((c) => c.params.teamId);
 
-  it('is shown in both views; in Tiles it gets no selection, so only New team applies; one New team button in Details', async () => {
-    const { w } = mountWithCalls(three());
-    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(true);
-    expect(bar(w).props('selected')).toEqual([]);
-    expect(bar(w).props('archivedView')).toBe(false);
-    expect(w.get('[data-test=teams-tb-new-team]').attributes('disabled')).toBeUndefined();
-    expect(w.get('[data-test=teams-tb-pause]').attributes('disabled')).toBeDefined();
-
-    await w.get('[data-test=teams-view-details]').trigger('click');
-    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(true);
-    expect(w.findAll('[data-test=teams-tb-new-team]')).toHaveLength(1);
-    expect(w.find('[data-test=team-card-new]').exists()).toBe(false);
+  it('Tiles: no toolbar; New team is a button in the page head, beside the view switch, that opens the new-team flow', async () => {
+    const { w, calls } = mountWithCalls(three());
+    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(false);
+    expect(w.find('[data-test=teams-tb-new-team]').exists()).toBe(false);
+    const head = w.get('.teams-head');
+    const btn = head.get('[data-test=teams-new-team]');
+    expect(btn.text()).toBe('New team');
+    expect(btn.attributes('title')).toBe('New team');
+    expect(btn.attributes('aria-label')).toBe('New team');
+    expect(btn.find('svg').exists()).toBe(true);
+    expect(btn.element.parentElement).toBe(head.get('[data-test=teams-view-switch]').element.parentElement);
+    await btn.trigger('click');
+    expect(w.emitted('new-team')).toEqual([[]]);
+    expect(calls.map((c) => c.method)).not.toContain('teams.create');
     w.unmount();
   });
 
-  it('New team and Settings do what the page does for them', async () => {
-    setTeamsViewMode('details');
-    const teams = three();
-    const { w } = mountWithCalls(teams);
+  it('Details: the toolbar with one New team (the same flow) and no Settings button; no head New team', async () => {
+    const { w } = mountWithCalls(three());
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(true);
+    expect(w.find('[data-test=teams-new-team]').exists()).toBe(false);
+    expect(w.findAll('[data-test=teams-tb-new-team]')).toHaveLength(1);
+    expect(w.find('[data-test=teams-tb-settings]').exists()).toBe(false);
+    expect(w.find('[data-test=team-card-new]').exists()).toBe(false);
+    expect(bar(w).props('selected')).toEqual([]);
+    expect(bar(w).props('archivedView')).toBe(false);
+    await w.findAll('[data-test=teams-pick]')[0].trigger('click');
+    expect(w.find('[data-test=teams-tb-settings]').exists()).toBe(false); // one team ticked: still none
     await w.get('[data-test=teams-tb-new-team]').trigger('click');
     expect(w.emitted('new-team')).toEqual([[]]);
-    await w.findAll('[data-test=teams-pick]')[2].trigger('click');
-    await w.get('[data-test=teams-tb-settings]').trigger('click');
+    w.unmount();
+  });
+
+  it('a row\'s Settings opens that team\'s settings and does not tick the row; archived rows have none', async () => {
+    setTeamsViewMode('details');
+    const teams = three();
+    const { w } = mountWithCalls(teams, [mk(7, 'old-one', { archived: true })]);
+    const rows = () => w.get('[data-test=teams-details]').findAll('[data-test=teams-row]');
+    expect(w.get('[data-test=teams-details]').findAll('[data-test=team-row-settings]')).toHaveLength(3);
+    const s = rows()[2].get('[data-test=team-row-settings]');
+    expect(s.attributes('title')).toBe('Settings of Charlie');
+    expect(s.attributes('aria-label')).toBe('Settings of Charlie');
+    expect(s.find('svg').exists()).toBe(true);
+    await s.trigger('click');
     expect(w.emitted('settings')).toEqual([[teams[2]]]);
+    expect(w.findAll<HTMLInputElement>('[data-test=teams-pick]').every((b) => !b.element.checked)).toBe(true);
+    expect(bar(w).props('selected')).toEqual([]);
+    expect(w.emitted('open')).toBeUndefined();
+    // With a row ticked, another row's Settings leaves the selection as it was.
+    await rows()[0].get('[data-test=teams-pick]').trigger('click');
+    await rows()[1].get('[data-test=team-row-settings]').trigger('click');
+    expect(w.emitted('settings')).toEqual([[teams[2]], [teams[1]]]);
+    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual([1]);
+
+    await w.get('[data-test=show-archived]').trigger('click');
+    expect(w.get('[data-test=teams-details-archived]').find('[data-test=team-row-settings]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('switching Details -> Tiles clears the selection', async () => {
+    setTeamsViewMode('details');
+    const { w } = mountWithCalls(three(), [mk(7, 'old-one', { archived: true })]);
+    await w.findAll('[data-test=teams-pick]')[0].trigger('click');
+    await w.findAll('[data-test=teams-pick]')[2].trigger('click');
+    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual([1, 3]);
+    await w.get('[data-test=teams-view-tiles]').trigger('click');
+    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(false);
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    expect(bar(w).props('selected')).toEqual([]);
+    expect(w.findAll<HTMLInputElement>('[data-test=teams-pick]').every((b) => !b.element.checked)).toBe(true);
+    // An archived selection too: Details comes back on the active teams.
+    await w.get('[data-test=show-archived]').trigger('click');
+    await w.get('[data-test=teams-details-archived]').get('[data-test=teams-pick]').trigger('click');
+    expect(bar(w).props('archivedView')).toBe(true);
+    await w.get('[data-test=teams-view-tiles]').trigger('click');
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    expect(bar(w).props('archivedView')).toBe(false);
+    expect(bar(w).props('selected')).toEqual([]);
     w.unmount();
   });
 
@@ -472,6 +584,155 @@ describe('Teams page: the toolbar', () => {
     expect(old().every((b) => !b.element.checked)).toBe(true);
     expect(bar(w).props('selected')).toEqual([]);
     expect(bar(w).props('archivedView')).toBe(false);
+    w.unmount();
+  });
+});
+
+describe('Teams page: the kept sort orders the rows and the tiles', () => {
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); reloadTeamsSort(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
+
+  /** A core that keeps the Teams view and sort like the computer does (none by default), recording every call. */
+  function sortCore(opts: { failRead?: boolean; failSet?: boolean } = {}) {
+    let sort: TeamsSort = null;
+    const calls: { method: string; params: unknown }[] = [];
+    const api = {
+      call: async (method: string, params?: unknown) => {
+        calls.push({ method, params });
+        if (method === 'app.teamsSort') { if (opts.failRead) throw new Error('no such method'); return { sort }; }
+        if (method === 'app.setTeamsSort') {
+          if (opts.failSet) throw new Error('refused');
+          sort = (params as { sort: TeamsSort }).sort;
+          return { sort };
+        }
+        if (method === 'app.teamsView') return { view: teamsViewMode.value };
+        return method === 'bus.deliverables' ? [] : { ok: true };
+      },
+      onEvent: () => () => {},
+    } as unknown as YawbleApi;
+    return { api, calls, kept: () => sort, keep: (s: TeamsSort) => { sort = s; } };
+  }
+  /** The teams with a last activity each (not in TeamSummary's type yet), so every column orders them differently. */
+  const withLast = (t: TeamSummary, at: string): TeamSummary => Object.assign({}, t, { lastActivityAt: at });
+  const four = () => [
+    withLast(mk(1, 'Bravo', { running: 2, queued: 0 }), '2026-12-01T10:00:00Z'),
+    withLast(mk(2, 'alpha', { running: 0, queued: 3, paused: true }), '2026-12-03T10:00:00Z'),
+    withLast(mk(3, 'Charlie', { running: 1, queued: 1, waiting: 1 }), '2026-11-20T10:00:00Z'),
+    mk(4, 'delta', { queued: 2 }),
+  ];
+  const archivedTwo = () => [mk(7, 'old-b', { archived: true, running: 1 }), mk(8, 'Old-a', { archived: true, queued: 4 })];
+  function mountSorted(api: YawbleApi, teams = four(), archived = archivedTwo()) {
+    return mount(TeamsList, { props: { teams, archived, api, pollMs: 60_000, refresh: async () => {} }, attachTo: document.body });
+  }
+  const tileNames = (w: W, sel = '[data-test=team-card]') => w.findAll(`${sel} .card-name`).map((n) => n.text());
+  const th = (w: W, key: string) => w.get(`[data-test=teams-sort-${key}]`).element.closest('th')!;
+
+  it('a header click sorts ascending, then descending, and keeps each on the computer (app.setTeamsSort)', async () => {
+    const core = sortCore();
+    const w = mountSorted(core.api);
+    await flushPromises();
+    expect(core.calls.filter((c) => c.method === 'app.teamsSort')).toHaveLength(1); // read when the list is shown
+    expect(names(w, '[data-test=teams-details]')).toEqual(['Bravo', 'alpha', 'Charlie', 'delta']);
+    await w.get('[data-test=teams-sort-running]').trigger('click');
+    expect(names(w, '[data-test=teams-details]')).toEqual(['alpha', 'delta', 'Charlie', 'Bravo']);
+    expect(th(w, 'running').getAttribute('aria-sort')).toBe('ascending');
+    expect(w.get('[data-test=teams-sort-running]').text()).toBe('Running ▴');
+    await w.get('[data-test=teams-sort-running]').trigger('click');
+    expect(names(w, '[data-test=teams-details]')).toEqual(['Bravo', 'Charlie', 'delta', 'alpha']);
+    expect(th(w, 'running').getAttribute('aria-sort')).toBe('descending');
+    expect(w.get('[data-test=teams-sort-running]').text()).toBe('Running ▾');
+    await w.get('[data-test=teams-sort-name]').trigger('click');
+    await flushPromises();
+    expect(core.calls.filter((c) => c.method === 'app.setTeamsSort').map((c) => c.params)).toEqual([
+      { sort: { key: 'running', dir: 'asc' } }, { sort: { key: 'running', dir: 'desc' } }, { sort: { key: 'name', dir: 'asc' } },
+    ]);
+    expect(core.kept()).toEqual({ key: 'name', dir: 'asc' });
+    expect(teamsSort.value).toEqual({ key: 'name', dir: 'asc' });
+    w.unmount();
+  });
+
+  it('the sort survives a reload: nothing in this window, the core answers the kept sort, rows and tiles show it', async () => {
+    const core = sortCore();
+    const w = mountSorted(core.api);
+    await flushPromises();
+    await w.get('[data-test=teams-sort-queued]').trigger('click');
+    await w.get('[data-test=teams-sort-queued]').trigger('click');
+    await flushPromises();
+    w.unmount();
+
+    localStorage.clear();
+    reloadTeamsSort();
+    expect(teamsSort.value).toBeNull();
+    const again = mountSorted(core.api);
+    await flushPromises();
+    expect(teamsSort.value).toEqual({ key: 'queued', dir: 'desc' });
+    expect(names(again, '[data-test=teams-details]')).toEqual(['alpha', 'delta', 'Charlie', 'Bravo']);
+    expect(th(again, 'queued').getAttribute('aria-sort')).toBe('descending');
+    await again.get('[data-test=teams-view-tiles]').trigger('click');
+    expect(tileNames(again)).toEqual(['alpha', 'delta', 'Charlie', 'Bravo']);
+    again.unmount();
+  });
+
+  it('the tiles (and the archived tiles) show the same order as the rows, for every column and both directions', async () => {
+    const core = sortCore();
+    for (const key of ['name', 'state', 'running', 'queued', 'last'] as const) {
+      for (const dir of ['asc', 'desc'] as const) {
+        core.keep({ key, dir });
+        setTeamsViewMode('details');
+        const w = mountSorted(core.api);
+        await flushPromises();
+        expect(teamsSort.value).toEqual({ key, dir });
+        await w.get('[data-test=show-archived]').trigger('click');
+        const rows = names(w, '[data-test=teams-details]');
+        const oldRows = names(w, '[data-test=teams-details-archived]');
+        expect(rows).toEqual(orderTeams(four(), { key, dir }).map((t) => t.name));
+        await w.get('[data-test=teams-view-tiles]').trigger('click');
+        if (!w.find('[data-test=archived-grid]').exists()) await w.get('[data-test=show-archived]').trigger('click');
+        expect(tileNames(w), `${key} ${dir}`).toEqual(rows);
+        expect(tileNames(w, '[data-test=archived-team-card]'), `${key} ${dir} archived`).toEqual(oldRows);
+        w.unmount();
+      }
+    }
+    // Spot checks of the shared order: last activity puts the team without one first ascending; state ranks the busiest first.
+    expect(orderTeams(four(), { key: 'last', dir: 'asc' }).map((t) => t.name)).toEqual(['delta', 'Charlie', 'Bravo', 'alpha']);
+    expect(orderTeams(four(), { key: 'state', dir: 'asc' }).map((t) => t.name)).toEqual(['Bravo', 'Charlie', 'alpha', 'delta']);
+    expect(orderTeams(archivedTwo(), { key: 'name', dir: 'asc' }).map((t) => t.name)).toEqual(['Old-a', 'old-b']);
+  });
+
+  it('no sort chosen: the order given, in the rows and the tiles, and nothing is kept', async () => {
+    const core = sortCore();
+    const w = mountSorted(core.api);
+    await flushPromises();
+    expect(teamsSort.value).toBeNull();
+    expect(names(w, '[data-test=teams-details]')).toEqual(['Bravo', 'alpha', 'Charlie', 'delta']);
+    expect(['name', 'state', 'running', 'queued', 'last'].map((k) => th(w, k).getAttribute('aria-sort'))).toEqual(Array(5).fill('none'));
+    await w.get('[data-test=show-archived]').trigger('click');
+    expect(names(w, '[data-test=teams-details-archived]')).toEqual(['old-b', 'Old-a']);
+    await w.get('[data-test=teams-view-tiles]').trigger('click');
+    expect(tileNames(w)).toEqual(['Bravo', 'alpha', 'Charlie', 'delta']);
+    expect(tileNames(w, '[data-test=archived-team-card]')).toEqual(['old-b', 'Old-a']);
+    expect(core.calls.some((c) => c.method === 'app.setTeamsSort')).toBe(false);
+    // The order helpers: no sort returns the list as given; a click on another column starts ascending.
+    const given = four();
+    expect(orderTeams(given, null)).toBe(given);
+    expect(nextTeamsSort(null, 'last')).toEqual({ key: 'last', dir: 'asc' });
+    expect(nextTeamsSort({ key: 'last', dir: 'desc' }, 'last')).toEqual({ key: 'last', dir: 'asc' });
+    expect(nextTeamsSort({ key: 'last', dir: 'desc' }, 'name')).toEqual({ key: 'name', dir: 'asc' });
+    w.unmount();
+  });
+
+  it('a failed core read keeps the sort shown; a failed change still sorts what is shown; no error', async () => {
+    setTeamsSort({ key: 'name', dir: 'desc' }); // this window's sort, before any core
+    const core = sortCore({ failRead: true, failSet: true });
+    const w = mountSorted(core.api);
+    await flushPromises();
+    expect(teamsSort.value).toEqual({ key: 'name', dir: 'desc' });
+    expect(names(w, '[data-test=teams-details]')).toEqual(['delta', 'Charlie', 'Bravo', 'alpha']);
+    await w.get('[data-test=teams-sort-name]').trigger('click');
+    await flushPromises();
+    expect(names(w, '[data-test=teams-details]')).toEqual(['alpha', 'Bravo', 'Charlie', 'delta']);
+    expect(w.find('[data-test=teams-action-error]').exists()).toBe(false);
+    await w.get('[data-test=teams-view-tiles]').trigger('click');
+    expect(tileNames(w)).toEqual(['alpha', 'Bravo', 'Charlie', 'delta']);
     w.unmount();
   });
 });
