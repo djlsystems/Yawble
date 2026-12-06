@@ -244,6 +244,37 @@ for (const size of PHONES) {
       expect(errors).toEqual([]);
     });
 
+    test('Deliverables: a tap anywhere in a row\'s 44 px tick cell ticks the row, not only on the 20 px box', async ({ browser }) => {
+      const { page, errors } = await open(browser, size, { asks: false });
+      await nav(page, 'nav-teams');
+      await page.locator('[data-test=team-open-payments]').click();
+      await expect(page.locator('[data-test=team-title]').first()).toBeVisible();
+      await nav(page, 'drawer-team-deliverables');
+      const row = page.locator('[data-test=deliverables-row]').first();
+      await expect(row).toBeVisible({ timeout: 15_000 });
+      await settled(page);
+      const hit = row.locator('td.pk label.pkhit');
+      const box = hit.locator('[data-test=deliverables-pick]');
+      const hb = (await hit.boundingBox())!;
+      const bb = (await box.boundingBox())!;
+      expect.soft(`${Math.round(hb.width)}x${Math.round(hb.height)}`, `deliverables tick cell @${tag(size)}: 44x44`).toBe('44x44');
+      // A point 4 px in from the label's top-left corner lies outside the 20 px box.
+      const x = hb.x + 4, y = hb.y + 4;
+      expect(x < bb.x || y < bb.y, `deliverables tick cell @${tag(size)}: the tap point is outside the box`).toBe(true);
+      await expect(row).not.toHaveClass(/\bpicked\b/);
+      await page.touchscreen.tap(x, y);
+      await expect(row).toHaveClass(/\bpicked\b/);
+      await expect(box).toBeChecked();
+      await expect(page.locator('[data-test=deliverables-picked-count]')).toHaveText('1 selected');
+      // The tap ticks, it does not open the row's pane.
+      await expect(page.locator('[data-test=deliverable-pane]')).toHaveCount(0);
+      // The opposite corner unticks it again (one tick per tap, not two).
+      await page.touchscreen.tap(hb.x + hb.width - 4, hb.y + hb.height - 4);
+      await expect(row).not.toHaveClass(/\bpicked\b/);
+      await expect(box).not.toBeChecked();
+      expect(errors).toEqual([]);
+    });
+
     test('Monitor: dark, compact controls, and the forces panel', async ({ browser }) => {
       const { page, errors } = await open(browser, size, { asks: false });
       await nav(page, 'nav-monitor');
