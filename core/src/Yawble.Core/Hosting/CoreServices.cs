@@ -92,6 +92,8 @@ public sealed class CoreServices : IAsyncDisposable
     public Yawble.Core.Integrations.ShellWebsiteHost WebsiteHost { get; private set; } = null!;
     public Yawble.Core.Ui.TerminalHub Terminals { get; private set; } = null!;
     public Yawble.Core.Launch.RunRegistry Runs { get; private set; } = null!;
+    /// <summary>Every member run's processes, marked while it goes and ended with it (and at start-up, by the sweep, at quit).</summary>
+    public Yawble.Core.Launch.RunProcessKeeper RunProcesses { get; private set; } = null!;
     public Yawble.Core.Teams.GitService Git { get; private set; } = null!;
     public Yawble.Core.Launch.LaunchWiring Launch { get; private set; } = null!;
     public Yawble.Core.Credentials.CredentialService Credentials { get; private set; } = null!;
@@ -196,6 +198,12 @@ public sealed class CoreServices : IAsyncDisposable
     {
         new Yawble.Core.Launch.RunRecordStore(_database).MarkOpenInterrupted();
         Runs = new Yawble.Core.Launch.RunRegistry();
+        // Nothing a member run starts outlives it: what an earlier session's runs left running is ended now, before any run
+        // starts; each run's processes are marked while it goes, ended with it, swept every 10 minutes and at quit.
+        RunProcesses = Own(new Yawble.Core.Launch.RunProcessKeeper(Runs, Path.Combine(_dataDir, Yawble.Core.Launch.RunProcessKeeper.FileName),
+            Yawble.Core.Launch.SystemRunProcessOs.Instance, log: line => _log($"run processes: {line}")));
+        RunProcesses.CleanUpEarlierSession();
+        RunProcesses.Start();
         // git, found where it is installed even when this process's PATH predates the install (its folder goes first on PATH).
         Git = new Yawble.Core.Teams.GitService(new Yawble.Core.Teams.SystemGitHost());
         _host.EnsureGitOnPath();
@@ -338,6 +346,8 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Monitor.StepFeed(_database),
             // The Monitor's code events: commits, merges and pushes the host recorded in the team repositories.
             new Yawble.Core.Monitor.CodeEvents(_database));
+        // runs.processes: each going run's processes and memory.
+        Window.RunProcesses = RunProcesses;
         // A Save refuses an integration no web API and no mailbox of that name exists for.
         Func<string, string, bool> scriptIntegrationExists = (_, name) => ScriptChecks.IntegrationExists(_database, name);
         Window.Scripts = new Yawble.Core.Ui.ScriptsRpc(Bus, ScriptStore, ScriptFolders, ScriptRunner, Events, ScriptProposals, ScriptTools, scriptIntegrationExists)
@@ -380,7 +390,7 @@ public sealed class CoreServices : IAsyncDisposable
             async ct =>
             {
                 var found = await Clis.DetectAllAsync(ct);
-                foreach (var id in new[] { "claude", "codex", "grok", "copilot", "antigravity" })
+                foreach (var id in new[] { "claude", "codex", "grok", "grok-unified", "copilot", "antigravity" })
                     if (found.FirstOrDefault(c => c.CliId == id) is { Found: true, SignIn.Status: Yawble.Core.Agents.SignInStatus.SignedIn }) return id;
                 return "claude";
             },
@@ -515,6 +525,8 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.ReleaseChecklist = releaseChecklist;
         var interrupted = hostTasks.Recover();
         if (interrupted > 0) _log($"tasks: {interrupted} run(s) were cut off when the app last closed; marked interrupted");
+        // Runs that were queued when the app closed did not run (the queue is not resumed): each asker is told.
+        _ = Task.Run(hostTasks.WakeLeftQueuedAsync);
         BindHostTasksToIntegrations(new HostTaskRpc(hostTasks,
             teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList()));
         // A request a script run left waiting when the app closed is withdrawn before any script asks: its run is gone.
@@ -594,7 +606,7 @@ public sealed class CoreServices : IAsyncDisposable
             backups: new BackupListerAdapter(_host.Backups), Clis, new Yawble.Core.Ops.ConnectionSourceAdapter(Connections),
             Credentials.Store as Yawble.Core.Ops.ICredentialIndex,
             new Yawble.Core.Ops.DoctorHostTeams(Bus, _database),
-            ledger: _issuedKeys, git: Git);
+            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses);
         _doctorRpc = new Yawble.Core.Ops.DoctorRpc(Doctor);
         _backupRpc = new BackupRpc(_host.Backups);
         BindDoctorAndBackupsToConcierge();
@@ -612,6 +624,8 @@ public sealed class CoreServices : IAsyncDisposable
         Companion = OwnAsync(new Yawble.Core.Companion.CompanionService(Bus, new Yawble.Core.Concierge.ConciergeStore(_database), companionRoute,
             (turn, book) => Concierge.Actions?.ForTurn(turn, book),
             new Yawble.Core.Companion.CompanionClientStore(_database), new Yawble.Core.Provenance.AuditLog(_database), Events));
+        // request_cancel takes a queued program run the client asked for out of the queue.
+        Companion.HostTasks = Integrations.HostTasks?.Service;
         CompanionBinary = Yawble.Core.Companion.CompanionHost.BinaryPathFor(
             Yawble.Core.Launch.LaunchWiring.ResolveInstallDir(_host.InstallDir, _env));
         // The home (YAWBLE_HOME or the default) is resolved inside CompanionHost: a malformed one is said in companion.status, never thrown.
@@ -628,14 +642,16 @@ public sealed class CoreServices : IAsyncDisposable
     /// <summary>The window's dispatcher and the last services it answers with.</summary>
     private void MakeDispatcher()
     {
+        // The pickers' lists: the CLI's own listing, the person's CLI settings, the models runs used, the built-in list.
+        var catalog = new Yawble.Core.Agents.ModelCatalog(
+            new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
+                new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
+                seen: Launch.ModelsSeen),
+            _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database));
+        // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
+        if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.
-        _agentInfoRpc = Launch.Launcher is null ? null : new Yawble.Core.Agents.AgentInfoRpc(Launch.Launcher, AgentDefaults,
-            // The pickers' lists: the CLI's own listing, the person's CLI settings, the models runs used, the built-in list.
-            new Yawble.Core.Agents.ModelCatalog(
-                new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
-                    new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
-                    seen: Launch.ModelsSeen),
-                _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database)), Clis,
+        _agentInfoRpc = Launch.Launcher is null ? null : new Yawble.Core.Agents.AgentInfoRpc(Launch.Launcher, AgentDefaults, catalog, Clis,
             new Yawble.Core.Launch.RunRecordStore(_database), _memberDirectory, new Yawble.Core.Agents.WindowsUpdateTerminal(), AgentResolver, AgentChangeLog);
         // The read-only code browser of members' clones (watched while a member runs or a Code dialog is open on it).
         CodeBrowser = OwnAsync(new Yawble.CodeBrowser.CodeBrowserService(new Yawble.Core.Code.CodeHost(Bus, Runs, Events, Policies)));
@@ -727,6 +743,12 @@ public sealed class CoreServices : IAsyncDisposable
                 Concierge.DefaultAgentAsync,
                 () => Skills.OfferedToConcierge().FirstOrDefault(s => s.Name == "scripts")?.Body ?? "")
             { AgentResolver = AgentResolver, DebugOf = ScriptRunner.DebugOfScript, Runner = ScriptRunner };
+        // A script's Explain words: one reply of the script's chat agent over its saved files, no tools.
+        if (Window.Scripts is { Code: { } code } scripts)
+            scripts.Explain = new ScriptExplain(ScriptStore, ScriptFolders, _database, code.ReplyAsync, Events)
+            {
+                HostsOf = integrations => ScriptExplain.IntegrationHosts(_database, integrations),
+            };
     }
 
     /// <summary>The Concierge reads and changes the teams through the bus; the bus asks the Concierge for names and posts through it.</summary>
@@ -883,10 +905,22 @@ public sealed class CoreServices : IAsyncDisposable
         FolderAsks.Changed = () => { Events.Publish(Yawble.Core.Integrations.FolderAskService.ChangedEvent, null); Changes.Overview(); };
         Board.Changed = () => Events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
         Bus.LeaseChanged = () => Events.Publish(Yawble.Core.Bus.HeavyLease.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
-        Bus.ScreensChanged = Changes.Teams;
+        Bus.ScreensChanged = Bus.Repos is { } movedRepos
+            ? () => { Changes.Teams(); movedRepos.NoteBusMoved(); } // a member with a branch conflict may have gone idle
+            : Changes.Teams;
         Integrations.AsksChanged = Changes.Overview;
-        if (Integrations.HostTasks is { } taskAsks) taskAsks.Service.Store.AsksChanged = Changes.Overview;
-        if (Bus.Repos is { } notedRepos) notedRepos.SyncNotesChanged = Changes.Overview;
+        if (Integrations.HostTasks is { } taskAsks)
+        {
+            taskAsks.Service.Store.AsksChanged = Changes.Overview;
+            taskAsks.Service.Store.RunsChanged = Changes.Overview; // app.overview's host tasks running now
+        }
+        if (Bus.Repos is { } notedRepos)
+        {
+            notedRepos.SyncNotesChanged = Changes.Overview;
+            // Who is working: a member conflict whose member has no run going or queued and no instruction waiting is the person's.
+            var bus = Bus;
+            notedRepos.BusyMembers = async (teamId, ct) => Yawble.Core.Teams.TeamRepos.BusyMemberNames(await bus.AgentCardsForScreenAsync(teamId, ct));
+        }
         if (Bus.ReleaseChecklist is { } releaseChecklist) releaseChecklist.Changed = Changes.Overview; // Needs you's release setup checklists
     }
 
@@ -959,7 +993,9 @@ public sealed class CoreServices : IAsyncDisposable
             .Required("BusEngine.ScreensChanged", Bus.ScreensChanged, nameof(SubscribeScreenRefreshes))
             .Required("IntegrationService.AsksChanged", Integrations.AsksChanged, nameof(SubscribeScreenRefreshes))
             .RequiredWhen(repositories, "HostTaskStore.AsksChanged", hostTasks?.Store.AsksChanged, nameof(SubscribeScreenRefreshes), NoRepositories)
+            .RequiredWhen(repositories, "HostTaskStore.RunsChanged", hostTasks?.Store.RunsChanged, nameof(SubscribeScreenRefreshes), NoRepositories)
             .RequiredWhen(repositories, "TeamRepos.SyncNotesChanged", Bus.Repos?.SyncNotesChanged, nameof(SubscribeScreenRefreshes), NoRepositories)
+            .RequiredWhen(repositories, "TeamRepos.BusyMembers", Bus.Repos?.BusyMembers, nameof(SubscribeScreenRefreshes), NoRepositories)
             .Required(_profilesForChangeLog)
             .Required("BusEngine.AgentChanges", Bus.AgentChanges, nameof(MakeAgentProfiles))
             .Required("BusEngine.Audit", Bus.Audit, nameof(MakeAgentProfiles))

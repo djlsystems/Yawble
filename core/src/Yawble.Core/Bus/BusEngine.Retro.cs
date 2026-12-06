@@ -65,8 +65,9 @@ public sealed partial class BusEngine
             var manager = rows.FirstOrDefault(m => m.Role == "manager")?.Name ?? "Manager";
             var testers = rows.Where(Yawble.Core.Board.TesterRule.IsTester).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var now = _store.Clock.GetUtcNow();
+            var time = TimeSplitOf(correlation, thread, now);
             return new DigestInput(correlation, team, state, thread, runs, [], _lease.LeaseUsesOf(correlation), testers, now, manager,
-                MostWaitedOnOf(correlation, thread, now), DeliverableCards(correlation, thread));
+                time?.MostWaitedOn, DeliverableCards(correlation, thread)) { HostRunWait = time?.HostRunWait };
         }, ct);
         if (bus is null) return null;
 
@@ -92,15 +93,15 @@ public sealed partial class BusEngine
     }
 
     /// <summary>
-    /// Who the deliverable waited on most, from its time split on the board (null without a board, when nothing waited, or
-    /// when the time cannot be read: the digest still answers). Under the gate.
+    /// The deliverable's time split on the board: who it waited on most and the host run it waited on longest (null without a
+    /// board, or when the time cannot be read: the digest still answers). Under the gate.
     /// </summary>
-    private Board.WaitedOn? MostWaitedOnOf(long correlation, IReadOnlyList<Message> thread, DateTimeOffset now)
+    private Board.TimeSummary? TimeSplitOf(long correlation, IReadOnlyList<Message> thread, DateTimeOffset now)
     {
         if (Board is not { } board || thread.Count == 0) return null;
         try
         {
-            return board.Timeline.OfDeliverable(correlation, thread, BusFacts.LiveActivity(now, _store, [.. LiveRuns], r => _lease.ActivityOf(r, now)), now)?.Time.MostWaitedOn;
+            return board.Timeline.OfDeliverable(correlation, thread, BusFacts.LiveActivity(now, _store, [.. LiveRuns], r => _lease.ActivityOf(r, now)), now)?.Time;
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or FormatException or ArgumentException)
         {

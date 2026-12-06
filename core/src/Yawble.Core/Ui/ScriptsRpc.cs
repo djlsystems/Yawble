@@ -27,7 +27,8 @@ public sealed class ScriptsRpc
 {
     public static readonly string[] Reads =
         ["scripts.list", "scripts.get", "scripts.read", "scripts.history", "scripts.runs", "scripts.runGet", "scripts.starters", "scripts.export", "scripts.proposals",
-            "scripts.codeChat", "scripts.appSettings", "scripts.breakpoints", "scripts.debugState", "scripts.integrations"];
+            "scripts.codeChat", "scripts.appSettings", "scripts.breakpoints", "scripts.debugState", "scripts.integrations",
+            "scripts.explain"];
 
     /// <summary>The integrations a script may name (name and kind), for the script.json form's list; none when not given.</summary>
     public Func<IReadOnlyList<(string Name, string Kind)>>? IntegrationNames { get; set; }
@@ -48,6 +49,7 @@ public sealed class ScriptsRpc
         "scripts.settings", "scripts.delete", "scripts.newFolder", "scripts.duplicate", "scripts.import", "scripts.proposalAnswer",
         "scripts.enable", "scripts.disable",
         "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent", "scripts.setAppSettings",
+        "scripts.explainRefresh",
     ];
 
     /// <summary>Calls that change a script's working files: refused while a turn of its code concierge runs (the files are the turn's).</summary>
@@ -86,6 +88,12 @@ public sealed class ScriptsRpc
 
     /// <summary>The code concierge (a script's chat with an agent that edits its working files); null: not in this core.</summary>
     public ScriptCodeConcierge? Code { get; set; }
+
+    /// <summary>The plain-language words of a script's Explain dialog (scripts.explain, scripts.explainRefresh); null: not in this core.</summary>
+    public ScriptExplain? Explain { get; set; }
+
+    /// <summary>The latest Save's check whether the script's words are written again (it starts the pass, it does not wait for it).</summary>
+    internal Task ExplainAfterSave { get; private set; } = Task.CompletedTask;
 
     /// <param name="teamHasIntegration">Whether a team (by name) has an integration of a name: a Save refuses one it lacks.</param>
     public ScriptsRpc(BusEngine bus, ScriptStore store, ScriptFolders folders, ScriptRunner runner, AppEvents? events, Func<string, string, bool> teamHasIntegration)
@@ -179,6 +187,8 @@ public sealed class ScriptsRpc
                 "scripts.codeStop" => new JsonObject { ["stopped"] = TheCode.Stop(Long(p, "id")) },
                 "scripts.codeUndo" => TheCode.Undo(Script(p)),
                 "scripts.codeAgent" => await TheCode.SetAgentAsync(Script(p), Str(p, "cli"), p?["model"] is JsonValue ? OptStr(p, "model") ?? "" : null, ct),
+                "scripts.explain" => await TheExplain.ExplainAsync(Script(p), ct),
+                "scripts.explainRefresh" => await TheExplain.RefreshAsync(Script(p), ct),
                 "scripts.appSettings" => AppSettings(),
                 "scripts.setAppSettings" => SetAppSettings(p),
                 "scripts.breakpoints" => BreakpointsJson(_store.Breakpoints(Script(p).Id)),
@@ -197,6 +207,8 @@ public sealed class ScriptsRpc
         catch (ArgumentException e) { throw new RpcException("refused", e.Message); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new RpcException("failed", e.Message); }
     }
+
+    private ScriptExplain TheExplain => Explain ?? throw new RpcException("unavailable", "a script's words are not written in this core");
 
     private ScriptCodeConcierge TheCode => Code ?? throw new RpcException("unavailable", "the script's own Concierge is not available in this core");
 
@@ -585,6 +597,8 @@ public sealed class ScriptsRpc
         _store.Saved(s.Id, commit);
         var manifest = ScriptManifest.Parse(_folders.Read(s.Key, ScriptManifest.File));
         _store.Describe(s.Id, manifest.Name, manifest.Description);
+        // A script that has words gets them written again for this version, in the background; one without waits for the person.
+        if (Explain is { } explain && _store.Get(s.Id) is { } savedRow) ExplainAfterSave = Task.Run(() => explain.SafeAfterSaveAsync(savedRow), CancellationToken.None);
         return new JsonObject
         {
             ["saved"] = true, ["commit"] = commit, ["script"] = ScriptJson(_store.Get(s.Id)!),
@@ -838,7 +852,7 @@ public sealed class ScriptsRpc
         };
     }
 
-    /// <summary>A team's use of a script on the wire: the team, its member for the script, its limits, whether its run goes, and its last run.</summary>
+    /// <summary>A team's use of a script on the wire: the team, its member for the script, its limits, whether its run goes, its last run, and its newest reports (<see cref="ReportsShown"/>).</summary>
     private JsonObject UseJson(ScriptUse u)
     {
         var last = _store.Runs(u.Id, 1).FirstOrDefault();
@@ -848,8 +862,15 @@ public sealed class ScriptsRpc
             ["timeoutMin"] = u.TimeoutMin, ["maxTells"] = u.MaxTells,
             ["running"] = _runner.IsRunning(u.Id),
             ["lastRun"] = last is null ? null : RunJson(last, withLog: false),
+            ["reports"] = new JsonArray([.. _store.Reports(u.Id, ReportsShown).Select(r => (JsonNode?)new JsonObject
+            {
+                ["id"] = r.Id, ["runId"] = r.RunId, ["text"] = r.Text, ["test"] = r.Test, ["at"] = r.At,
+            })]),
         };
     }
+
+    /// <summary>How many of a use's newest reports its JSON carries (<c>reports</c>, newest first).</summary>
+    public const int ReportsShown = 5;
 
     private static JsonArray ProblemsJson(IEnumerable<ScriptProblem> problems) =>
         new([.. problems.Select(x => (JsonNode?)new JsonObject { ["message"] = x.Message, ["file"] = x.File, ["line"] = x.Line })]);

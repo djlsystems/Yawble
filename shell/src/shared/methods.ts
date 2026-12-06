@@ -14,7 +14,7 @@ import type {
   CompanionActionStatus, CompanionList, CompanionStatus, ConciergeDefaults, ConciergeWatch, Connection,
   ConnectionAttention, Conversation, ConversationSummary, CredentialStatus, Decision, DeletePreview,
   DeliverableDetail, DeliverableSummary, DeliverablesListAnswer, DetectedCli, DiscoverChecklistData, DiscoverJobData,
-  DocFile, DocList, DoctorCheck, EmailIntegration, EmailSendPolicy, EmailSendPolicySet, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
+  DocFile, DocList, DoctorLast, DoctorRun, EmailIntegration, EmailSendPolicy, EmailSendPolicySet, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
   GitStatus, GlobalPolicyDoc, Goal, GoalAssignAnswer, GoalDeleteAnswer, GoalsListAnswer, GuardrailState, HostProblem,
   HostTaskInfo, IntegrationAsk, LinkStatus, LogPage, LogPrunePreview, LogSourceInfo, LogWho,
   McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult,
@@ -23,6 +23,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './coreTypes';
+import type { HostRunView, TaskStopAnswer } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
 import type { TeamTilesAnswer } from './coreTypes';
@@ -57,7 +58,7 @@ import type {
   TeamEnvEntry, TeamGitHubRepos, TeamHireListTeam, TeamNewRepo, TeamPushState, TeamRepoAdded,
   TeamRepoChanged, TeamRepoCheck, TeamRepoList, TeamResetParams, TeamResetResult, TeamSetDefaultsParams,
   ScriptAppSettings, ScriptBreakpoint, ScriptCodeChat, ScriptCodeMessage, ScriptDebugEvaluation, ScriptDebugMove,
-  ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExport, ScriptFileContent,
+  ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExplainAnswer, ScriptExport, ScriptFileContent,
   ScriptIntegration, ScriptOk, ScriptProposal, ScriptProposalAnswer, ScriptReadResult, ScriptRun, ScriptRunDetail,
   ScriptRunParams, ScriptRunStart, ScriptSaveResult, ScriptStarter, ScriptSummary, ScriptVersion, ScriptWriteResult,
 } from './coreTypes';
@@ -90,6 +91,11 @@ export interface LinkDevices {
   pending: LinkPendingDevice[];
 }
 
+/** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
+export type TeamsView = 'tiles' | 'details';
+/** app.teamsView / app.setTeamsView: the kept view; 'tiles' when none is kept. */
+export interface TeamsViewAnswer { view: TeamsView }
+
 const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
@@ -113,7 +119,9 @@ export const CORE_METHODS = {
 
   'app.overview': m<None, Overview>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),
+  'app.setTeamsView': m<{ view: TeamsView }, TeamsViewAnswer>(),
   'app.teamTiles': m<None, TeamTilesAnswer>(),
+  'app.teamsView': m<None, TeamsViewAnswer>(),
   'app.version': m<None, AppVersion>(),
 
   'backlog.add': m<{ title: string; body?: string; team?: string | null }, BacklogItem>(),
@@ -327,7 +335,8 @@ export const CORE_METHODS = {
 
   'ops.backupNow': m<None, BackupItem>(),
   'ops.backups': m<None, BackupItem[]>(),
-  'ops.doctor': m<None, { checks: DoctorCheck[] }>(),
+  'ops.doctor': m<None, DoctorRun>(),
+  'ops.doctorLast': m<None, DoctorLast>(),
   'ops.doctorFix': m<OpsDoctorFixParams, OpsDoctorFixAnswer>(),
   'ops.keepDaily': m<None, { keepDaily: number }>(),
   'ops.restore': m<{ backup: string; confirm: true }, OpsRestoreAnswer>(),
@@ -352,6 +361,8 @@ export const CORE_METHODS = {
   // name is required (the core refuses an empty one); model null: the agent's default; originalName: the role renamed.
   'roles.save': m<{ name: string; job?: string; agent?: string; model?: string | null; originalName?: string | null }, RoleRow>(),
 
+  'runs.processes': m<None, { at: string; runs: { teamId: number; team: string; member: string; runId: number | null; processes: number; memoryMb: number }[] }>(),
+
   'scripts.appSettings': m<None, ScriptAppSettings>(),
   'scripts.breakpoints': m<{ id: number }, ScriptBreakpoint[]>(),
   'scripts.breakpointsSet': m<{ id: number; path: string; lines: number[] }, ScriptBreakpoint[]>(),
@@ -370,6 +381,8 @@ export const CORE_METHODS = {
   'scripts.deleteFile': m<{ id: number; path: string }, ScriptOk>(),
   'scripts.disable': m<{ id: number; teamId: number }, ScriptSummary>(),
   'scripts.duplicate': m<{ id: number; name?: string; teamId?: number }, ScriptDuplicateResult>(),
+  'scripts.explain': m<{ id: number }, ScriptExplainAnswer>(),
+  'scripts.explainRefresh': m<{ id: number }, ScriptExplainAnswer>(),
   'scripts.enable': m<{ id: number; teamId: number }, ScriptSummary>(),
   'scripts.export': m<{ id: number }, ScriptExport>(),
   'scripts.get': m<{ id: number; teamId?: number }, ScriptDetail>(),
@@ -410,8 +423,10 @@ export const CORE_METHODS = {
   'tasks.preview': m<{ teamId: number; def: TaskDefInput }, TaskPreview>(),
   'tasks.revoke': m<{ teamId: number; name: string }, { ok: true }>(),
   'tasks.runNow': m<{ teamId: number; name: string }, TaskRunNowAnswer>(),
+  'tasks.run': m<{ runId: number }, HostRunView>(),
   'tasks.runs': m<{ teamId?: number; limit?: number }, TaskRun[]>(),
   'tasks.save': m<{ teamId: number; def: TaskDefInput }, { ok: true; id: number }>(),
+  'tasks.stop': m<{ runId: number }, TaskStopAnswer>(),
 
   'teams.addApproval': m<{ teamId: number; text: string }, TeamApproval>(),
   'teams.addRepo': m<{ teamId: number; name?: string; path?: string; url?: string; writable?: boolean }, TeamRepoAdded>(),

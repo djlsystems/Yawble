@@ -588,6 +588,8 @@ public sealed class ConciergeService
     {
         if (ConciergeHostTasks.IsCompanion(wake.Member)) return true;
         if (ConciergeHostTasks.ConversationOf(wake.Member) is not { } conversationId) return false;
+        // A notice on the way (queued, or a queued run started) is no result: the chat gets its Update when the run is over.
+        if (wake.Progress) return true;
         if (_store.Get(conversationId) is null) return true; // the chat was deleted meanwhile: nobody to tell
         var (kind, text) = ConciergeHostTasks.UpdateFor(wake, team);
         var id = _store.AddUpdate(conversationId, text, team, kind, null);

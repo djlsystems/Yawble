@@ -46,6 +46,18 @@ async function call(method, params) {
 const start = await rpc('run.start', { api: API });
 if (!start || start.api !== API) throw new Error('this script needs a newer Yawble');
 
+// The script returned and left nothing to do: Node.js is about to exit on its own with this exit code. The app hears it
+// before the process ends, so an exit code the sandbox reports afterwards without a word is not taken for the script's
+// failure. A throw, an unhandled rejection or process.exit() never gets here; process.exitCode set by the script is
+// passed on as it is.
+let returned = false;
+process.on('beforeExit', (code) => {
+  if (returned) return;
+  returned = true;
+  const exitCode = Number(process.exitCode ?? code ?? 0);
+  rpc('run.end', { exitCode: Number.isInteger(exitCode) ? exitCode : 1 }).catch(() => {});
+});
+
 /** What started this run: { kind, ... } with the changed files, the event's item, a tell's text, an agent's input, or the fire time. */
 export const trigger = Object.freeze(start.trigger ?? { kind: 'person' });
 
@@ -79,6 +91,15 @@ export function log(...parts) {
 /** The run's result: shown on the run, and returned to an agent that ran the script. */
 export async function output(value) {
   await rpc('output', { value: value === undefined ? null : value });
+}
+
+/**
+ * One line on what the run did, shown with its time on the script's member pane of the team (newest first) and kept
+ * after the run: report(`Sent "${subject}" from ${from} to ${numbers}`). Call it only when the run did something: a
+ * run that reports nothing leaves the pane's lines as they are. Line breaks become spaces; at most 500 characters.
+ */
+export async function report(text) {
+  await rpc('report', { text: String(text ?? '') });
 }
 
 /**

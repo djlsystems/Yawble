@@ -41,11 +41,11 @@ public interface ICredentialIndex
 
     bool Delete(string key);
 }
-/// <summary>A team as the doctor sees it.</summary>
+/// <summary>A team as the doctor sees it. <paramref name="Id"/>: the team's id (0 when not known), what an "open" fix names.</summary>
 public sealed record DoctorTeam(
     string Name, bool Paused, bool Archived, DateTimeOffset LastActivityAt,
     int UnattendedDeliverables, IReadOnlyList<StuckMember> Stuck,
-    int BehindBase = 0, TimeSpan? BehindAge = null, string TeamBranch = "", string BaseBranch = "");
+    int BehindBase = 0, TimeSpan? BehindAge = null, string TeamBranch = "", string BaseBranch = "", long Id = 0);
 
 /// <summary>A member whose run has been going longer than the watchdog allows.</summary>
 public sealed record StuckMember(string Name, TimeSpan Running);

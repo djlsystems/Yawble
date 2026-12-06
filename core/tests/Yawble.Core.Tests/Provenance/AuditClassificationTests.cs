@@ -29,6 +29,7 @@ public class AuditClassificationTests
         "backlog.archive",
         "backlog.attach",
         "app.setTeamTiles",
+        "app.setTeamsView",
         "backlog.detach",
         "backlog.delete",
         "backlog.dispatch",
@@ -158,6 +159,8 @@ public class AuditClassificationTests
         "scripts.setAppSettings",
         // The code concierge: a message to it (a turn that edits the working files), a stop, an undo, and its agent.
         "scripts.codeSend", "scripts.codeStop", "scripts.codeUndo", "scripts.codeAgent",
+        // A script's Explain words written again by an agent, at the person's click.
+        "scripts.explainRefresh",
         // A Debug run from the editor (its stop is scripts.stop; its steps and the breakpoints are not recorded).
         "scripts.debugStart",
         // An entry's Always allow switch turned on or off ("on"); without "on" it only shows what it would cover.
@@ -169,6 +172,8 @@ public class AuditClassificationTests
         "tasks.revoke",
         "tasks.runNow",
         "tasks.save",
+        // Stopping a running host run (its process tree killed) or taking a queued one out of the queue.
+        "tasks.stop",
         "teams.addApproval",
         "teams.addRepo",
         "teams.archive",
@@ -219,7 +224,7 @@ public class AuditClassificationTests
     {
         "api.nuget.org", "registry.npmjs.org",
         // What a script run asks of its own gateway (Scripts/ScriptBus.cs, ScriptCalls.cs): not calls a person or a client makes.
-        "run.start", "saved.set", "call.poll", "integration.call", "hostTask.run", "heavyWork.begin", "heavyWork.end",
+        "run.start", "run.end", "saved.set", "call.poll", "integration.call", "hostTask.run", "heavyWork.begin", "heavyWork.end",
         // ...and what a Debug run's helper asks of it.
         "debug.start", "debug.paused", "debug.resumed", "debug.next", "debug.result", "debug.breakpoints",
     };
@@ -271,6 +276,7 @@ public class AuditClassificationTests
     [InlineData("uploads.begin")]
     [InlineData("uploads.chunk")]
     [InlineData("uploads.cancel")]
+    [InlineData("runs.processes")]
     public void TheScreensPollsAndLookups_AreNotAudited(string method)
     {
         var dir = Directory.CreateTempSubdirectory("yawble-audit-").FullName;

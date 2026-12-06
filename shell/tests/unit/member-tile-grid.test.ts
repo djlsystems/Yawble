@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // A team page's members are equal tiles in a wrapping grid, like the Teams list; the width and height
 // handles in the gaps resize every tile at once and the size is kept (memberTileSize.ts, this viewer's storage). The
-// last tile is New member: its + opens the add form (Job and first name, CLI, Add) in the tile. On a phone: one
+// last tile is New member: its + opens the New member dialog (Job and first name, CLI, Add). On a phone: one
 // full-width tile per row, as tall as its content, no handles, New member last.
 // A fake api and a fake matchMedia only: no core, program, network or port.
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
@@ -89,7 +89,7 @@ describe('team page: the member tiles grid (desktop)', () => {
     expect(w.find('[data-test=member-handle-h]').exists()).toBe(false);
     expect(w.find('[data-test=member-tile-grip]').exists()).toBe(false);
     expect(w.get('[data-test=member-tile-handle-w]').attributes('aria-label')).toBe('Resize all member tiles: width');
-    // No add row under the grid: the New member tile holds the form.
+    // No add row under the grid, and no form until the New member tile's + opens its dialog.
     expect(w.find('.add.row').exists()).toBe(false);
     expect(w.find('[data-test=add-agent-name]').exists()).toBe(false);
   });
@@ -165,43 +165,48 @@ describe('team page: the member tiles grid (desktop)', () => {
 });
 
 describe('team page: the New member tile', () => {
-  it('its + opens the form in the tile; Add adds the member with the CLI chosen and closes the form', async () => {
+  it('its + opens the New member dialog; Add adds the member with the CLI chosen and closes the dialog', async () => {
     const { api, adds } = fakeApi();
     const w = await page(api);
     const tile = () => w.get('[data-test=member-card-new-tile]');
+    const dialog = () => w.get('[role=dialog]');
     expect(tile().get('[data-test=member-card-new]').text()).toContain('New member');
     await tile().get('[data-test=member-card-new]').trigger('click');
     await flushPromises();
-    expect(tile().find('[data-test=member-card-new]').exists()).toBe(false);
-    const name = tile().get('[data-test=add-agent-name]');
+    // A dialog, not a form in the tile: the tile keeps its + button and holds no field.
+    expect(tile().find('[data-test=member-card-new]').exists()).toBe(true);
+    expect(tile().find('[data-test=add-agent-form]').exists()).toBe(false);
+    expect(dialog().attributes('aria-label')).toBe('New member · payments');
+    expect(dialog().find('[data-test=add-agent-form]').exists()).toBe(true);
+    const name = dialog().get('[data-test=add-agent-name]');
     expect(document.activeElement).toBe(name.element);
-    expect(tile().text()).toContain('Job and first name');
-    expect(tile().text()).toContain('CLI');
-    expect(tile().find('[data-test=add-agent-cli]').exists()).toBe(true);
+    expect(dialog().text()).toContain('Job and first name');
+    expect(dialog().text()).toContain('CLI');
+    expect(dialog().find('[data-test=add-agent-cli]').exists()).toBe(true);
     // Today's validation: no name, no Add.
-    expect(tile().get('[data-test=add-agent]').attributes('disabled')).toBeDefined();
+    expect(dialog().get('[data-test=add-agent]').attributes('disabled')).toBeDefined();
     await name.setValue('   ');
-    expect(tile().get('[data-test=add-agent]').attributes('disabled')).toBeDefined();
+    expect(dialog().get('[data-test=add-agent]').attributes('disabled')).toBeDefined();
     await name.setValue(' Developer Priya ');
-    const cli = tile().get('[data-test=add-agent-cli]');
+    const cli = dialog().get('[data-test=add-agent-cli]');
     const other = [...(cli.element as HTMLSelectElement).options].map((o) => o.value).find((v) => v !== 'claude');
     if (other) await cli.setValue(other);
-    await tile().get('[data-test=add-agent]').trigger('click');
+    await dialog().get('[data-test=add-agent]').trigger('click');
     await flushPromises();
     expect(adds).toEqual([{ teamId: 1, name: 'Developer Priya', cli: other ?? 'claude' }]);
     expect(w.find('[data-test=agent-DeveloperPriya]').exists()).toBe(true);
-    // The form closed; New member is again the last tile, after the new member.
-    expect(tile().find('[data-test=add-agent-form]').exists()).toBe(false);
+    // The dialog closed; New member is again the last tile, after the new member.
+    expect(w.find('[role=dialog]').exists()).toBe(false);
     const c = cells(w);
     expect(c).toHaveLength(5);
     expect(c[3]!.find('[data-test=agent-DeveloperPriya]').exists()).toBe(true);
     expect(c[4]!.find('[data-test=member-card-new-tile]').exists()).toBe(true);
-    // Reopened, the form is empty.
+    // Reopened, the dialog is empty.
     await tile().get('[data-test=member-card-new]').trigger('click');
-    expect((tile().get('[data-test=add-agent-name]').element as HTMLInputElement).value).toBe('');
+    expect((dialog().get('[data-test=add-agent-name]').element as HTMLInputElement).value).toBe('');
   });
 
-  it('Enter adds; while adding the button is busy; a refusal keeps the form and what was typed and shows the error', async () => {
+  it('Enter adds; while adding the button is busy; a refusal keeps the dialog open with what was typed and the error in it', async () => {
     let release!: () => void;
     const hold = new Promise<void>((r) => { release = r; });
     const { api, adds } = fakeApi({ refuse: 'A member named DeveloperPriya already exists.', hold });
@@ -217,21 +222,29 @@ describe('team page: the New member tile', () => {
     expect(add.text()).toContain('Adding…');
     release();
     await flushPromises();
-    expect(w.get('[data-test=team-error]').text()).toContain('already exists');
+    // The error is in the dialog, which stays open; not on the page behind it.
+    expect(w.get('[role=dialog] [data-test=add-agent-error]').text()).toContain('already exists');
+    expect(w.find('[data-test=team-error]').exists()).toBe(false);
     expect((w.get('[data-test=add-agent-name]').element as HTMLInputElement).value).toBe('Developer Priya');
     expect(w.get('[data-test=add-agent]').attributes('disabled')).toBeUndefined();
   });
 
-  it('Cancel and Escape close the form and drop what was typed', async () => {
-    const w = await page();
+  it('Cancel, Escape and the close button close the dialog without adding and drop what was typed', async () => {
+    const { api, adds } = fakeApi();
+    const w = await page(api);
     await w.get('[data-test=member-card-new]').trigger('click');
     await w.get('[data-test=add-agent-name]').setValue('Tester Kofi');
     await w.get('[data-test=add-agent-cancel]').trigger('click');
     expect(w.find('[data-test=add-agent-form]').exists()).toBe(false);
     await w.get('[data-test=member-card-new]').trigger('click');
     expect((w.get('[data-test=add-agent-name]').element as HTMLInputElement).value).toBe('');
+    await w.get('[data-test=add-agent-name]').setValue('Tester Kofi');
     await w.get('[data-test=add-agent-form]').trigger('keydown', { key: 'Escape' });
     expect(w.find('[data-test=add-agent-form]').exists()).toBe(false);
+    await w.get('[data-test=member-card-new]').trigger('click');
+    await w.get('[data-test=modal-close]').trigger('click');
+    expect(w.find('[data-test=add-agent-form]').exists()).toBe(false);
+    expect(adds).toEqual([]);
   });
 
   it('a read-only (Visitor) remote viewer cannot open it: the existing rule for changes', async () => {
@@ -252,8 +265,8 @@ describe('team page: the member tiles on a phone', () => {
     expect(c).toHaveLength(4);
     expect(c[3]!.find('[data-test=member-card-new-tile]').exists()).toBe(true);
     for (const x of c.slice(0, 3)) expect((x.get('[data-test=member-pane-body]').element as HTMLElement).style.height).toBe('');
-    // The form opens in the tile there too.
+    // The New member dialog opens there too (a full-screen sheet).
     await w.get('[data-test=member-card-new]').trigger('click');
-    expect(w.find('[data-test=add-agent-name]').exists()).toBe(true);
+    expect(w.find('[role=dialog] [data-test=add-agent-name]').exists()).toBe(true);
   });
 });

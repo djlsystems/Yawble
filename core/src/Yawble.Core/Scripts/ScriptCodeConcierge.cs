@@ -319,10 +319,53 @@ public sealed class ScriptCodeConcierge
         }
     }
 
+    // ---------------------------------------------------------------- one reply, no tools
+
+    private readonly ConcurrentDictionary<string, ConciergeOutput> _replies = new(StringComparer.Ordinal);
+
+    /// <summary>The member a script's one-reply runs (its Explain words) go as: its own folder, never the chat's.</summary>
+    public static string ReplyMemberOf(long scriptId) => "x-" + scriptId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// One headless run of the script's chat agent (and the model picked for it), with no Yawble tools and none of the
+    /// script's files in its folder, which is deleted afterwards: the prompt is all it reads. Returns its reply text;
+    /// throws <see cref="RpcException"/> when the run did not finish or failed. One at a time per script.
+    /// </summary>
+    public async Task<string> ReplyAsync(ScriptRow script, string prompt, CancellationToken ct)
+    {
+        var memberRoot = _memberRoot ?? throw new RpcException("unavailable", "agents cannot run on this computer");
+        var cli = await AgentAsync(script, ct);
+        var agent = AgentResolver.Resolve(cli);
+        var name = ReplyMemberOf(script.Id);
+        var output = new ConciergeOutput(agent.Cli);
+        if (!_replies.TryAdd(name, output)) throw new RpcException("busy", "an answer about this script is already being written");
+        try
+        {
+            var member = new LaunchMember(0, ConciergeService.Team, name, agent.Cli, Model: ModelOf(script) is { Length: > 0 } model ? model : null,
+                Agent: agent.RecordedAgent, Custom: agent.Argv, AgentModel: agent.Custom ? agent.DefaultModel : null);
+            var outcome = await _launch(new LaunchRequest(ConciergeService.Team, name, RunKind.Headless, prompt, null, Subject: member, Tools: new NoBusEndpoint()), ct);
+            output.Complete();
+            if (outcome.End != RunEnd.Completed) throw new RpcException("failed", $"the {cli} run did not finish: {outcome.Reason ?? RunEnds.Code(outcome.End)}");
+            if (output.Error is { } error) throw new RpcException("failed", $"the {cli} run failed: {error}");
+            return output.Text;
+        }
+        finally
+        {
+            _replies.TryRemove(name, out _);
+            try { ScriptWorkingCopy.Remove(memberRoot(name)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* an empty leftover folder; the next run of it starts afresh */ }
+        }
+    }
+
     /// <summary>Streams a turn's output into its pushes: the launcher adds the run before its output starts.</summary>
     private void Attach(LiveRun run)
     {
         if (run.Team != ConciergeService.Team) return;
+        if (_replies.TryGetValue(run.Member, out var reply))
+        {
+            run.Output.Data += reply.Write;
+            return;
+        }
         var turn = _turns.Values.FirstOrDefault(t => t.Member == run.Member);
         if (turn is null) return;
         // Stop pressed while the run was still starting.

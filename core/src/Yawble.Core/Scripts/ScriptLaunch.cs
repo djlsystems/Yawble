@@ -22,7 +22,9 @@ namespace Yawble.Core.Scripts;
 /// breakpoints and talks to the app over the run's bus, then imports the main file. No port is opened and Node.js gets
 /// no inspect option: the sandbox is the same as for any run.
 /// </param>
-public sealed class ScriptLaunch(string exported, string main, INodeProgram node, Action<ReadOnlyMemory<byte>> output, bool debug = false) : ILaunchProbe
+/// <param name="errorOutput">Given the run's standard error apart; null: it goes to <paramref name="output"/> with standard output.</param>
+public sealed class ScriptLaunch(string exported, string main, INodeProgram node, Action<ReadOnlyMemory<byte>> output, bool debug = false,
+    Action<ReadOnlyMemory<byte>>? errorOutput = null) : ILaunchProbe
 {
     /// <summary>In the member's workspace: one folder per run (its run key) under this.</summary>
     public const string RunFolderName = ".yawble-script";
@@ -47,6 +49,7 @@ public sealed class ScriptLaunch(string exported, string main, INodeProgram node
     public TimeSpan MaxWall => Longest;
     public bool OwnWallClock => true;
     public Action<ReadOnlyMemory<byte>>? Output => output;
+    public Action<ReadOnlyMemory<byte>>? ErrorOutput => errorOutput;
 
     /// <summary>The launch's run key, once the launch reached <see cref="Rewrite"/> (the live run in the registry: Stop).</summary>
     public string? RunKey { get; private set; }

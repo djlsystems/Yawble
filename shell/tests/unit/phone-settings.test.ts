@@ -92,6 +92,7 @@ const answers: Record<string, (p: any) => unknown> = {
   'tasks.list': () => ({ tasks: [], repos: [] }),
   'link.status': () => ({ state: 'off', viewers: [] }),
   'ops.doctor': () => ({ checks: [] }),
+  'ops.doctorLast': () => ({ checks: [], checkedAt: '2026-12-04T10:00:00Z' }),
   'ops.backups': () => [],
   'ops.keepDaily': () => ({ keepDaily: 7 }),
   'companion.list': () => ({ devices: [] }),
@@ -286,7 +287,7 @@ describe('the 16 px / 44 px phone rule beats the scoped field sizes of other scr
   const cases: [string, string, 'input' | 'select' | 'textarea', string, string?][] = [
     ['BacklogView.vue', 'head', 'select', '13px'], // the team filter
     ['BacklogView.vue', 'head', 'input', '13px', 'search'], // the search
-    ['BacklogView.vue', 'dispatch', 'input', '13px'],
+    ['BacklogDispatch.vue', 'dispatch', 'input', '13px'],
     ['BacklogView.vue', 'phone-sort', 'select', '13px'], // Sort by
     ['BacklogView.vue', 'itemform', 'textarea', '12.5px'],
     ['TeamView.vue', 'remember', 'input', '13px'],

@@ -247,6 +247,45 @@ public sealed class RunLimits
         }
     }
 
+    /// <summary>A run's memory when the policy sets none and the machine's memory is not known.</summary>
+    public const int FallbackMemoryMb = 4096;
+
+    /// <summary>The smallest default memory limit: below it an agent CLI and a build do not fit.</summary>
+    public const int MinDefaultMemoryMb = 2048;
+
+    /// <summary>A run's CPU share when the policy sets none: one run never takes the whole machine.</summary>
+    public const int DefaultCpuPercent = 90;
+
+    /// <summary>
+    /// The default memory limit of one run: half the machine's memory, at least <see cref="MinDefaultMemoryMb"/>, never above
+    /// the policy's own ceiling (75% of the machine); <see cref="FallbackMemoryMb"/> when the machine's memory is not known.
+    /// </summary>
+    public static int DefaultMemoryMb(long? machineMemoryMb)
+    {
+        if (machineMemoryMb is not { } machine || machine <= 0) return FallbackMemoryMb;
+        var ceiling = Policy.PolicyMerger.MemoryCeilingMb(machine);
+        var half = Math.Max(MinDefaultMemoryMb, machine / 2);
+        return (int)Math.Clamp(Math.Min(half, ceiling), 1, int.MaxValue);
+    }
+
+    /// <summary>
+    /// The limits a run is spawned with: the policy's, and where it sets no memory or CPU limit, the defaults
+    /// (<see cref="DefaultMemoryMb"/>, <see cref="DefaultCpuPercent"/>). A limit the policy sets is kept as it is; the
+    /// person changes the defaults by setting one (Settings, the global policy's compute block, or a member's).
+    /// </summary>
+    public static ComputeLimits WithDefaults(ComputeLimits compute, long? machineMemoryMb) => compute with
+    {
+        MemoryMb = compute.MemoryMb ?? DefaultMemoryMb(machineMemoryMb),
+        CpuPercent = compute.CpuPercent ?? DefaultCpuPercent,
+    };
+
+    /// <summary>This machine's memory in MB, as the runtime reads it; null when it cannot.</summary>
+    public static long? MachineMemoryMb()
+    {
+        var bytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        return bytes > 0 ? bytes / (1024 * 1024) : null;
+    }
+
     internal static string Num(long n) => n.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>A count in a cgroup events file ("oom_kill 1"); 0 when the file or the key is missing.</summary>
@@ -319,6 +358,19 @@ internal sealed class ScopeSession(IRunLimitHost host, ComputeLimits compute, st
     private int _disposed;
 
     public string Unit => unit;
+
+    /// <summary>
+    /// Every process in the run's scope now (its cgroup.procs: the sandbox's tree and the scope's holder); null when the
+    /// scope's cgroup is not known or cannot be read. What the run marker lists for the run, once the sandbox's handle
+    /// hands it on (<see cref="IRunProcessSource"/>).
+    /// </summary>
+    public IReadOnlyList<int>? ProcessIds()
+    {
+        if (cgroup is null || host.ReadFile("/sys/fs/cgroup" + cgroup + "/cgroup.procs") is not { } procs) return null;
+        return [.. procs.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(l => int.TryParse(l, NumberStyles.None, CultureInfo.InvariantCulture, out var pid) ? pid : 0)
+            .Where(pid => pid > 0)];
+    }
 
     public override void Attach(int pid) => RunLimits.ForTree(host, pid,
         pids => host.Run(RunLimits.AttachArgs(unit, pids)).ExitCode == 0,

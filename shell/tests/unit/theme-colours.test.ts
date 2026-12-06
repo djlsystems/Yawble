@@ -79,7 +79,7 @@ function rules(css: string): { selector: string; vars: Map<string, string> }[] {
 }
 const isDark = (selector: string) => selector.includes('[data-theme="dark"]') && !selector.includes('.monitor');
 /** Variables that are not colours, so they have no dark value. */
-const NotColours = new Set(['--dialog-top']);
+const NotColours = new Set(['--dialog-top', '--bar-h', '--own-bar-top']);
 
 function lightAndDark(css: string) {
   const light = new Map<string, string>(); const dark = new Map<string, string>();
@@ -142,6 +142,34 @@ describe('no hard-coded colours in components', () => {
       expect(name, c).toBeTruthy();
       expect(light.has(name!) && dark.has(name!), name).toBe(true);
     }
+  });
+});
+
+describe('the agent CLI chips', () => {
+  /** The background and colour of the rule whose selector list names exactly this chip selector. */
+  function chipColours(selector: string): { background?: string; color?: string } {
+    for (const m of stylesCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!m[1]!.split(',').map((s) => s.trim()).includes(selector)) continue;
+      const decl = (p: string) => new RegExp(`(?:^|;)\\s*${p}\\s*:\\s*([^;]+)`).exec(m[2]!)?.[1]?.trim();
+      return { background: decl('background'), color: decl('color') };
+    }
+    return {};
+  }
+
+  it('Grok (unified) has a chip rule with theme colours, the same as Grok\'s', () => {
+    const { light, dark } = lightAndDark(stylesCss);
+    const unified = chipColours('.chip.cli-grok-unified');
+    expect(unified.background).toMatch(/^var\(--[\w-]+\)$/);
+    expect(unified.color).toMatch(/^var\(--[\w-]+\)$/);
+    for (const v of [unified.background!, unified.color!]) {
+      const name = /^var\((--[\w-]+)\)$/.exec(v)![1]!;
+      expect(light.has(name) && dark.has(name), name).toBe(true);
+    }
+    expect(unified).toEqual(chipColours('.chip.cli-grok'));
+  });
+
+  it('does not take Grok (unified) as a match for another selector', () => {
+    expect(chipColours('.chip.cli-grok-unified-x')).toEqual({});
   });
 });
 
@@ -222,6 +250,10 @@ describe('the Monitor does not change with the theme', () => {
 
   it('the Monitor sources carry no theme switch of their own', () => {
     const dir = join(shellSrc, 'renderer/src/monitor');
-    for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), 'utf8'), f).not.toMatch(/data-theme|prefers-color-scheme/);
+    const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? files(join(d, e.name)) : e.isFile() ? [join(d, e.name)] : []);
+    for (const f of files(dir)) {
+      expect(readFileSync(f, 'utf8'), relative(dir, f).split(sep).join('/')).not.toMatch(/data-theme|prefers-color-scheme/);
+    }
   });
 });

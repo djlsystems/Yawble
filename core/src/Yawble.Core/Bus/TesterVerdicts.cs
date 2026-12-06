@@ -143,11 +143,29 @@ public static class TesterVerdicts
     {
         var cards = boardCards.ToHashSet();
         foreach (var m in thread)
-            if (m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)
-                && Field(m.Payload, "card") is JsonValue c && c.TryGetValue<long>(out var card))
+            if (ToldCardOf(m) is { } card)
                 cards.Add(card);
         return cards;
     }
+
+    /// <summary>
+    /// The card <paramref name="member"/> of <paramref name="team"/> is told in <paramref name="thread"/>: the card of its
+    /// latest instruction there that carries <c>card</c>, as <see cref="Recorded"/> reads it. Null when it was told none.
+    /// </summary>
+    public static long? ToldCard(IReadOnlyList<Message> thread, string team, string member)
+    {
+        var type = MessageTypes.InstructionPrefix + team + "/" + member;
+        long? told = null;
+        foreach (var m in thread.OrderBy(m => m.Seq))
+            if (string.Equals(m.Type, type, StringComparison.OrdinalIgnoreCase) && ToldCardOf(m) is { } card)
+                told = card;
+        return told;
+    }
+
+    /// <summary>The card an instruction carries (tell's <c>card</c>); null for any other message.</summary>
+    private static long? ToldCardOf(Message m) =>
+        m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)
+        && Field(m.Payload, "card") is JsonValue c && c.TryGetValue<long>(out var card) ? card : null;
 
     /// <summary>
     /// Every verdict the testers' hand-backs in <paramref name="thread"/> give, in order: the card it is recorded on, the

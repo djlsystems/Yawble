@@ -22,6 +22,8 @@ import { errorText, resolveApi } from '../api';
 import { getMemberView, MemberViews, setMemberView, type MemberView } from '../memberPaneView';
 import { useNarrow } from '../narrowScreen';
 import { openDeliverablesPage } from '../deliverables/page';
+import { HostWaitLabel, hostWaitLine, hostWaitOf, openHostRun } from '../hostRuns';
+import { useNow } from '../timeline/time';
 
 // One member on the team page, in one frame: a title bar (face, name, chips, state, a ☰ menu with every action), the
 // tabs Report | Activity | Terminal with the run's details beside them, and the chosen tab's view. The tab is kept per
@@ -74,8 +76,14 @@ const report = computed(() => memberReport(props.card));
 const waiting = computed(() => report.value.kind === 'waiting');
 const said = computed(() => (waiting.value ? report.value.body : props.card.statusLine?.trim() || ''));
 const saidHtml = computed(() => (said.value ? renderMarkdown(report.value.body) : ''));
-/** The title's state word: "Waiting on you" while a decision is open. */
-const stateLabel = computed(() => (waiting.value ? WaitingLabel : memberStateLabel(props.card)));
+/** A host run this member asked for, running or queued while the member itself does not run (null otherwise). */
+const hostWait = computed(() => hostWaitOf(props.card));
+const clock = useNow();
+/** "waiting on host run 59 (test-ref, 6m)": said instead of idle; a click opens the run's live view. */
+const hostWaitText = computed(() => (hostWait.value ? hostWaitLine(hostWait.value, clock.value) : ''));
+/** The title's state word: "Waiting on you" while a decision is open; "Waiting on a host run" in place of Idle. */
+const stateLabel = computed(() => (waiting.value ? WaitingLabel
+  : hostWait.value && memberStateOf(props.card) === 'idle' ? HostWaitLabel : memberStateLabel(props.card)));
 /** Scrolls the team page to the decision this member waits on (its card, or the first decision card). */
 function openDecision() {
   const id = report.value.decisionId;
@@ -86,7 +94,7 @@ function openDecision() {
 // The core keeps what a member said only while it runs (and seeds it from the log at start); a member that has run
 // but shows nothing has not reported since then.
 const emptyText = computed(() => (props.card.lastRunState ? 'No report since the app started.' : 'Nothing said yet.'));
-const hasDetails = computed(() => !!(report.value.label || stateLine.value || lease.value || props.card.policyProblems?.length));
+const hasDetails = computed(() => !!(report.value.label || hostWaitText.value || stateLine.value || lease.value || props.card.policyProblems?.length));
 
 // Report, Activity or Terminal, per member (shared with the entry points: the Monitor, the palette, the remote view).
 // A phone has its own choice: one member's terminal at a time, none when the page opens (memberPaneView.ts).
@@ -192,6 +200,8 @@ defineExpose({ el: () => root.value });
       <div v-if="hasDetails" class="state" data-test="agent-state">
         <a v-if="waiting" href="#" class="kind waiting" data-test="agent-report-kind" title="Go to the decision" @click.prevent="openDecision">{{ report.label }}</a>
         <span v-else-if="report.label" class="kind" :class="report.kind" data-test="agent-report-kind">{{ report.label }}</span>
+        <a v-if="hostWaitText" href="#" class="host-wait" data-test="agent-host-run-wait" :data-run="hostWait?.runId" title="Open the run's live view"
+          @click.prevent="openHostRun(hostWait?.runId)">{{ hostWaitText }}</a><template v-if="hostWaitText && stateLine"> · </template>
         <!-- The network / timeout summary is in the member's settings (Policy tab); only what needs action stays here. -->
         <template v-if="stateLine">{{ stateLine }}</template>
         <template v-if="stateLine && lease"> · </template>
@@ -327,8 +337,8 @@ defineExpose({ el: () => root.value });
   .output { flex: none; height: auto; overflow-y: visible; }
   .body-terminal { height: auto; }
   /* The member's terminal: the whole screen, one 44 px header row, the terminal filling the rest and
-     never past the bottom (dvh: what the browser really shows). */
-  .member-terminal.full { position: fixed; inset: 0; z-index: 9; width: auto; min-width: 0; max-width: none; height: 100dvh;
+     never past the bottom (dvh: what the browser really shows); under the app's own bar, below its drag strip. */
+  .member-terminal.full { position: fixed; inset: 0; top: var(--own-bar-top); z-index: 9; width: auto; min-width: 0; max-width: none; height: calc(100dvh - var(--own-bar-top));
     border: 0; border-radius: 0; overflow: hidden; background: var(--term-bg); }
   .term-head { position: relative; display: flex; align-items: center; flex: none; height: 44px; box-sizing: content-box; gap: 2px;
     padding: env(safe-area-inset-top, 0px) calc(2px + env(safe-area-inset-right, 0px)) 0 calc(10px + env(safe-area-inset-left, 0px));

@@ -23,6 +23,7 @@ namespace Yawble.Core.Tests.Tasks;
 /// <item><c>read-line CODE</c>: reads a line of input and prints "got LINE"; at the end of input prints "no input" and exits with the code.</item>
 /// <item><c>read-key CODE</c>: reads one character of input and prints "got a key"; at the end of input prints "no key" and exits with the code.</item>
 /// <item><c>spawn PATH SECONDS</c>: starts a copy that only waits, and writes "own-id copy-id" to the file.</item>
+/// <item><c>args</c>: a line "arg X" for each argument given after the script's path.</item>
 /// <item><c>exit CODE</c>: ends with that exit code. A script that runs to its end exits 0.</item>
 /// </list>
 /// </summary>
@@ -90,7 +91,7 @@ internal static partial class StandInTask
         var wait = Array.IndexOf(args, WaitArgument);
         if (wait > 0 && wait + 1 < args.Length) WaitAndExit(args[wait + 1]);
         var script = Array.IndexOf(args, ScriptArgument);
-        if (script > 0 && script + 1 < args.Length) Environment.Exit(RunScript(args[script + 1]));
+        if (script > 0 && script + 1 < args.Length) Environment.Exit(RunScript(args[script + 1], args[(script + 2)..]));
     }
 
     private static void WaitAndExit(string seconds)
@@ -108,7 +109,7 @@ internal static partial class StandInTask
         return m.Groups[1].Length > 0 ? value.Length.ToString(CultureInfo.InvariantCulture) : value;
     });
 
-    private static int RunScript(string path)
+    private static int RunScript(string path, string[] trailing)
     {
         try
         {
@@ -173,6 +174,10 @@ internal static partial class StandInTask
                         File.WriteAllText(file, $"{Environment.ProcessId} {child.Id}");
                         break;
                     }
+                    case "args":
+                        foreach (var given in trailing) Console.Out.WriteLine("arg " + given);
+                        Console.Out.Flush();
+                        break;
                     case "exit":
                         return Number(rest);
                     default:

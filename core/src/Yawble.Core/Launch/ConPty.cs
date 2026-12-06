@@ -22,6 +22,7 @@ public sealed class ConPtyProcess : IDisposable
     private readonly SafeFileHandle _job;
     private readonly FileStream _input;
     private readonly FileStream _output;
+    private readonly int? _consoleHostPid;
     private int _disposed;
 
     public int Id { get; }
@@ -40,13 +41,17 @@ public sealed class ConPtyProcess : IDisposable
         _job = job;
         _input = input;
         _output = output;
+        _consoleHostPid = ConsoleHostPid(pseudoConsole);
     }
 
     /// <summary>
     /// Starts <paramref name="commandLine"/> (an exact Windows command line) on a new pseudo console.
     /// <paramref name="configureJob"/> sets the job's limits while the process is in the job and still suspended.
+    /// <paramref name="desktop"/> ("station\desktop", <see cref="RunDesktop.Name"/>) is the desktop it and everything it
+    /// starts open their windows on; null keeps the core's own.
     /// </summary>
-    public static ConPtyProcess Start(string commandLine, PtySize size, string? workingDirectory = null, Action<SafeFileHandle>? configureJob = null)
+    public static ConPtyProcess Start(string commandLine, PtySize size, string? workingDirectory = null, Action<SafeFileHandle>? configureJob = null,
+        string? desktop = null)
     {
         if (!CreatePipe(out var ptyInRead, out var inputWrite, IntPtr.Zero, 0)) throw new Win32Exception();
         if (!CreatePipe(out var outputRead, out var ptyOutWrite, IntPtr.Zero, 0)) throw new Win32Exception();
@@ -68,10 +73,7 @@ public sealed class ConPtyProcess : IDisposable
             if (!UpdateProcThreadAttribute(attrList, 0, ProcThreadAttributePseudoConsole, pc, IntPtr.Size, IntPtr.Zero, IntPtr.Zero))
                 throw new Win32Exception();
 
-            var si = new StartupInfoEx { StartupInfo = { cb = Marshal.SizeOf<StartupInfoEx>() }, lpAttributeList = attrList };
-            // Explicitly no std handles: without this the child can inherit the core's own redirected stdio instead of
-            // the pseudo console (the core runs with piped stdio under the Electron shell).
-            si.StartupInfo.dwFlags = StartfUseStdHandles;
+            var si = NewStartupInfo(attrList, desktop);
 
             var cmd = new StringBuilder(commandLine);
             if (!CreateProcessW(null, cmd, IntPtr.Zero, IntPtr.Zero, false,
@@ -115,6 +117,17 @@ public sealed class ConPtyProcess : IDisposable
         }
     }
 
+    /// <summary>The STARTUPINFOEX the process is created with: the attribute list, no std handles, and the desktop.</summary>
+    internal static StartupInfoEx NewStartupInfo(IntPtr attrList, string? desktop)
+    {
+        var si = new StartupInfoEx { StartupInfo = { cb = Marshal.SizeOf<StartupInfoEx>() }, lpAttributeList = attrList };
+        // Explicitly no std handles: without this the child can inherit the core's own redirected stdio instead of
+        // the pseudo console (the core runs with piped stdio under the Electron shell).
+        si.StartupInfo.dwFlags = StartfUseStdHandles;
+        si.StartupInfo.lpDesktop = desktop;
+        return si;
+    }
+
     /// <summary>Exit code once the process has ended; null while it runs.</summary>
     public int? TryGetExitCode()
     {
@@ -142,11 +155,65 @@ public sealed class ConPtyProcess : IDisposable
         _input.Dispose();
         // ClosePseudoConsole can wait for its output to drain on some builds: never on the caller's thread for long.
         var pc = _pseudoConsole;
-        var closed = Task.Run(() => ClosePseudoConsole(pc));
-        closed.Wait(TimeSpan.FromSeconds(2));
+        CloseWithin(() => ClosePseudoConsole(pc), CloseWait, Id, _consoleHostPid, Log);
         _output.Dispose();
         _job.Dispose();
         _process.Dispose();
+    }
+
+    /// <summary>How long Dispose waits for ClosePseudoConsole before it logs and goes on.</summary>
+    internal static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>Where the core's log lines go (its stderr).</summary>
+    internal static Action<string> Log { get; set; } = line => Console.Error.WriteLine(line);
+
+    /// <summary>
+    /// Runs <paramref name="close"/> off the caller's thread and waits up to <paramref name="wait"/>. When it has not
+    /// returned by then, writes one log line naming the run's process and the console host (when known), so a console
+    /// host left running is noticed; nothing is killed. True when it returned in time.
+    /// </summary>
+    internal static bool CloseWithin(Action close, TimeSpan wait, int runPid, int? hostPid, Action<string> log)
+    {
+        var closed = Task.Run(close);
+        try
+        {
+            if (closed.Wait(wait)) return true;
+        }
+        catch (AggregateException) { return true; }
+        var secs = wait.TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        log($"conpty: closing the pseudo console of run process {runPid} has not returned after {secs} s; "
+            + (hostPid is { } p ? $"its console host (pid {p}) may still be running" : "its console host's pid is not known"));
+        return false;
+    }
+
+    /// <summary>
+    /// The pid of the pseudo console's host process, or null. An HPCON points at the PseudoConsole struct
+    /// { hSignal, hPtyReference, hConPtyProcess } (Windows Terminal's conpty.h, which kernel32 ships); the third handle is
+    /// the console host. Read once right after creation, while the struct is certainly alive.
+    /// <para>That layout is undocumented, so the HPCON is never dereferenced: the handle is copied out with
+    /// ReadProcessMemory, which fails instead of faulting on an unreadable address. Anything unexpected is null.</para>
+    /// </summary>
+    internal static int? ConsoleHostPid(IntPtr pc)
+    {
+        try
+        {
+            if (ReadHostHandle(pc) is not { } host || host == IntPtr.Zero) return null;
+            var pid = GetProcessId(host);
+            return pid == 0 ? null : unchecked((int)pid);
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>
+    /// The third pointer-sized value at <paramref name="pc"/>, or null when it cannot be read (zero, unmapped or
+    /// protected memory, or a short read).
+    /// </summary>
+    internal static IntPtr? ReadHostHandle(IntPtr pc)
+    {
+        if (pc == IntPtr.Zero) return null;
+        var at = unchecked(pc + 2 * IntPtr.Size);
+        if (!ReadProcessMemory(GetCurrentProcess(), at, out var host, (nuint)IntPtr.Size, out var read)) return null;
+        return read < (nuint)IntPtr.Size ? null : host;
     }
 
     private bool JobIsEmpty()
@@ -171,7 +238,7 @@ public sealed class ConPtyProcess : IDisposable
     private const uint ExtendedStartupInfoPresent = 0x00080000;
     private const uint CreateSuspended = 0x00000004;
     private const uint CreateUnicodeEnvironment = 0x00000400;
-    private const int StartfUseStdHandles = 0x00000100;
+    internal const int StartfUseStdHandles = 0x00000100;
     private static readonly IntPtr ProcThreadAttributePseudoConsole = 0x00020016;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
 
@@ -183,7 +250,7 @@ public sealed class ConPtyProcess : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct StartupInfo
+    internal struct StartupInfo
     {
         public int cb;
         public string? lpReserved, lpDesktop, lpTitle;
@@ -193,7 +260,7 @@ public sealed class ConPtyProcess : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct StartupInfoEx
+    internal struct StartupInfoEx
     {
         public StartupInfo StartupInfo;
         public IntPtr lpAttributeList;
@@ -286,6 +353,15 @@ public sealed class ConPtyProcess : IDisposable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeProcessHandle process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint GetProcessId(IntPtr process);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool ReadProcessMemory(IntPtr process, IntPtr address, out IntPtr buffer, nuint size, out nuint read);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool TerminateJobObject(SafeFileHandle job, uint code);

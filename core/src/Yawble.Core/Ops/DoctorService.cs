@@ -18,8 +18,12 @@ public static class DoctorStatus
 /// </summary>
 public sealed record DoctorFix(string Id, string Label, string Kind, bool Confirm);
 
-/// <summary>One line of the health list. Detail never contains a secret value.</summary>
-public sealed record DoctorCheck(string Id, string Title, string Status, string Detail, IReadOnlyList<DoctorFix>? Fixes = null)
+/// <summary>
+/// One line of the health list. Detail never contains a secret value. <paramref name="Processes"/>: the leftover-run-processes
+/// check's processes, one per line of its detail (null for every other check).
+/// </summary>
+public sealed record DoctorCheck(string Id, string Title, string Status, string Detail, IReadOnlyList<DoctorFix>? Fixes = null,
+    IReadOnlyList<Launch.LeftoverRunProcess>? Processes = null)
 {
     /// <summary>The first fix (the "fix?" the check offers); <see cref="Fixes"/> has all of them.</summary>
     public DoctorFix? Fix => Fixes is { Count: > 0 } f ? f[0] : null;
@@ -29,7 +33,20 @@ public sealed record DoctorCheck(string Id, string Title, string Status, string 
 /// <paramref name="Targets"/>: what the fix acts on (the credential keys, the team), canonical order, never a value; a confirmed
 /// run is bound to it. <paramref name="Changed"/>: a confirmed run whose expected targets differ from now; nothing was done.
 /// </summary>
+/// <summary>A run of the whole list and when it finished.</summary>
+public sealed record DoctorResult(IReadOnlyList<DoctorCheck> Checks, DateTimeOffset CheckedAt);
+
 public sealed record DoctorFixResult(bool Done, bool NeedsConfirm, string Message, IReadOnlyList<string>? Targets = null, bool Changed = false);
+
+/// <summary>The processes member runs left behind, as the run marker knows them (Launch/RunProcesses.cs), and ending them.</summary>
+public interface ILeftoverRunProcesses
+{
+    /// <summary>Marked processes whose run is no longer going that still run as the same process (pid and creation time).</summary>
+    IReadOnlyList<Launch.LeftoverRunProcess> Leftovers();
+
+    /// <summary>Ends these, each only while it is still such a leftover; returns how many were ended.</summary>
+    int EndLeftovers(IReadOnlyCollection<Launch.LeftoverRunProcess> which);
+}
 
 public sealed class DoctorOptions
 {
@@ -47,19 +64,28 @@ public sealed class DoctorOptions
 public sealed class DoctorService(
     IDoctorSystem system, IBackupLister? backups, ICliDetector? agents, IConnectionSource? connections,
     ICredentialIndex? credentials, IDoctorTeams? teams, TimeProvider? clock = null, DoctorOptions? options = null,
-    IIssuedKeyLedger? ledger = null, Teams.GitService? git = null)
+    IIssuedKeyLedger? ledger = null, Teams.GitService? git = null, ILeftoverRunProcesses? runLeftovers = null)
 {
     public const string ConnectionPrefix = "connection/";
     public const string RemoveOrphansFix = "remove-orphan-credentials";
+    public const string LeftoverRunProcessesCheck = "leftover-run-processes";
+    public const string EndLeftoverRunProcessesFix = "end-leftover-run-processes";
     public const string ArchiveFixPrefix = "archive-team:";
     public const string SyncFixPrefix = "sync-team:";
     public const string OpenConnectionFixPrefix = "open-connection:";
     public const string InstallGitFix = "install-git";
+    /// <summary>"open" fix: the Deliverables page, filtered to the team whose id follows (0: every team).</summary>
+    public const string OpenDeliverablesFixPrefix = "open-deliverables:";
+    /// <summary>"open" fix: the Logs page with its Retention panel open.</summary>
+    public const string OpenLogsRetentionFix = "open-logs-retention";
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly DoctorOptions _o = options ?? new DoctorOptions();
 
-    public async Task<IReadOnlyList<DoctorCheck>> RunAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<DoctorCheck>> RunAsync(CancellationToken ct) => (await RunWithTimeAsync(ct).ConfigureAwait(false)).Checks;
+
+    /// <summary>Runs the list and answers it with the time it finished; it becomes <see cref="Last"/>.</summary>
+    public async Task<DoctorResult> RunWithTimeAsync(CancellationToken ct)
     {
         var list = new List<DoctorCheck>
         {
@@ -73,13 +99,23 @@ public sealed class DoctorService(
             await GuardAsync("teams", "Teams", Teams, ct),
             Guard("logs", "Logs", Logs),
         };
+        if (runLeftovers is not null) list.Add(Guard(LeftoverRunProcessesCheck, "Leftover run processes", LeftoverRunProcesses));
         var fails = list.Count(c => c.Status == DoctorStatus.Fail);
+        var result = new DoctorResult(list, _clock.GetUtcNow());
+        Volatile.Write(ref _last, result);
         if (Interlocked.Exchange(ref _lastFails, fails) != fails) FailCountChanged?.Invoke();
         Volatile.Write(ref _running, null);
-        return list;
+        return result;
     }
 
     private int _lastFails;
+    private DoctorResult? _last;
+
+    /// <summary>
+    /// The list from the latest run that finished and when it finished, or null before the first one. Kept in memory only:
+    /// a restart forgets it (the app's own run at start-up makes a new one).
+    /// </summary>
+    public DoctorResult? Last => Volatile.Read(ref _last);
 
     /// <summary>Called when a run of the list ends with another number of failing checks than the run before it. It answers at once.</summary>
     public Action? FailCountChanged { get; set; }
@@ -301,7 +337,10 @@ public sealed class DoctorService(
             if (t.UnattendedDeliverables > 0)
             {
                 status = DoctorStatus.Worst(status, DoctorStatus.Warn);
-                parts.Add($"{t.Name}: {t.UnattendedDeliverables} open deliverable(s) nobody is working");
+                var n = t.UnattendedDeliverables;
+                parts.Add($"{t.Name}: {n} open {(n == 1 ? "deliverable" : "deliverables")} nobody is working");
+                fixes.Add(new DoctorFix(OpenDeliverablesFixPrefix + t.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    $"Open {t.Name}'s deliverables", "open", false));
             }
             if (t.BehindBase > 0 && (t.BehindBase > _o.BehindWarnCommits || t.BehindAge > _o.BehindWarnAge))
             {
@@ -332,8 +371,31 @@ public sealed class DoctorService(
     private DoctorCheck Logs()
     {
         var bytes = system.LogBytes();
-        return new DoctorCheck("logs", "Logs", bytes > _o.LogWarnBytes ? DoctorStatus.Warn : DoctorStatus.Ok, $"{Size(bytes)} of logs");
+        if (bytes <= _o.LogWarnBytes) return new DoctorCheck("logs", "Logs", DoctorStatus.Ok, $"{Size(bytes)} of logs");
+        return new DoctorCheck("logs", "Logs", DoctorStatus.Warn,
+            $"{Size(bytes)} of logs, more than {Size(_o.LogWarnBytes)}: keep them for fewer days in Logs > Retention",
+            [new DoctorFix(OpenLogsRetentionFix, "Open log retention", "open", false)]);
     }
+
+    // ------------------------------------------------------------------ leftover run processes
+
+    /// <summary>
+    /// Processes a member run started that outlived it (its run is over, the process still runs as the same pid and
+    /// creation time): "none", or one line per process, with the fix that ends them after the person confirms.
+    /// </summary>
+    private DoctorCheck LeftoverRunProcesses()
+    {
+        var list = runLeftovers!.Leftovers();
+        if (list.Count == 0) return new DoctorCheck(LeftoverRunProcessesCheck, "Leftover run processes", DoctorStatus.Ok, "none", null, []);
+        var lines = list.Select(LeftoverLine);
+        return new DoctorCheck(LeftoverRunProcessesCheck, "Leftover run processes", DoctorStatus.Warn, string.Join("\n", lines),
+            [new DoctorFix(EndLeftoverRunProcessesFix, $"End {list.Count} leftover process(es)", "run", Confirm: true)], list);
+    }
+
+    /// <summary>One process as the check's detail says it: name, pid, memory, how long it runs, whose run it was.</summary>
+    public static string LeftoverLine(Launch.LeftoverRunProcess p) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{p.Name} (pid {p.Pid}, {p.MemoryMb:0.#} MB, running {p.RunningForSec} s) left by {p.Team}/{p.Member}");
 
     // ------------------------------------------------------------------ fixes
 
@@ -373,6 +435,21 @@ public sealed class DoctorService(
                 ledger!.Forget(k);
             }
             return new DoctorFixResult(true, false, $"removed {removed} unused credential(s)");
+        }
+        if (fix == EndLeftoverRunProcessesFix && runLeftovers is not null)
+        {
+            var list = runLeftovers.Leftovers();
+            if (list.Count == 0) return new DoctorFixResult(true, false, "no leftover run processes", []);
+            var targets = list.Select(p => p.Target).Order(StringComparer.Ordinal).ToList();
+            var ask = $"End {list.Count} process(es) that member runs left behind ({string.Join("; ", list.Select(LeftoverLine))})? " +
+                      "Their runs are over; anything they still do is lost.";
+            if (!confirmed) return new DoctorFixResult(false, true, ask, targets);
+            // The yes was given to a list. If the list now differs, that yes does not cover it: end nothing and show the new one.
+            if (expected is not null && !SameTargets(expected, targets))
+                return new DoctorFixResult(false, true, "The list changed since it was confirmed. " + ask, targets, Changed: true);
+            var ended = runLeftovers.EndLeftovers(list);
+            return new DoctorFixResult(true, false, $"ended {ended} leftover run process(es)" +
+                (ended < list.Count ? $"; {list.Count - ended} could not be ended (the log says why)" : ""));
         }
         if (fix.StartsWith(SyncFixPrefix, StringComparison.Ordinal) && teams is not null)
         {

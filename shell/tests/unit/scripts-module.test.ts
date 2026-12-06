@@ -112,6 +112,15 @@ describe('the Yawble module', () => {
     expect(calls[0]).toMatchObject({ method: 'output', params: { value: { logged: 3 } } });
   });
 
+  it('report sends one line of text, as a string', async () => {
+    calls.length = 0;
+    await yawble.report('Released 2026.12.05.1 for linux');
+    await yawble.report(42);
+    await yawble.report(undefined);
+    expect(calls.map((c) => c.params)).toEqual([{ text: 'Released 2026.12.05.1 for linux' }, { text: '42' }, { text: '' }]);
+    expect(calls.every((c) => c.method === 'report')).toBe(true);
+  });
+
   it('a tell that waits is asked about again until it is done, and returns the reply', async () => {
     calls.length = 0;
     let polls = 0;

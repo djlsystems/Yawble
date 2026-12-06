@@ -32,7 +32,8 @@
 //   6. uploads with gh release upload (never --clobber), and checks the release then lists each file at its size.
 // macOS also signs a scratch file first, with a time limit, so a keychain prompt for the Developer ID key fails the run
 // at once instead of hanging the build (answer it with Always Allow once, at the Mac).
-// One run at a time per platform (a lock in ~/.config/yawble-release). Nothing prompts: gh must already be signed in.
+// One run at a time per platform (a lock in ~/.config/yawble-release naming its owner process; a lock whose owner is
+// gone, as after a run killed mid-build, is taken over at once). Nothing prompts: gh must already be signed in.
 // The last line is "RESULT: ..." (the release watcher shows it). Exit 0: uploaded, or nothing to do. Else it failed.
 //
 // The secrets come first from environment variables (a host task binds each to a field of a Connection), then from the
@@ -44,7 +45,7 @@
 // are kept from every program that does not need them, and masked in everything this prints.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -319,9 +320,10 @@ function parseArgs(argv) {
 
 /**
  * The run. `cmd(program, args, { cwd, env, capture })` runs a program and returns { status, stdout }: the real one
- * spawns it; tests give a fake. `home` is where ~/.config/yawble-release and the default build folder are.
+ * spawns it; tests give a fake. `home` is where ~/.config/yawble-release and the default build folder are. `owner`
+ * ({ pid, alive(pid), startOf(pid) }) is this process and how the lock's owner is checked: tests give a fake.
  */
-export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null, tmp = os.tmpdir(), proc = process } = {}) {
+export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null, tmp = os.tmpdir(), proc = process, owner = realOwner } = {}) {
   const o = parseArgs(argv);
   const p = Platforms[o.platform];
   if (platform !== p.os) throw new Error(`the ${o.platform} files are built on ${p.os}; this is ${platform}`);
@@ -344,7 +346,7 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
   };
   const secrets = secretDir({ tmp, proc });
   try {
-    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, pinned, secrets, masked };
+    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, pinned, secrets, masked, owner };
     return o.checkSetup ? await checkSetup(ctx) : await release(ctx);
   } catch (e) {
     if (e instanceof Error) e.message = mask(e.message);
@@ -355,7 +357,7 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
 }
 
 /** A release run (not --check-setup): see the top of this file. */
-async function release({ o, p, cmd, home, config, env, childEnv, platform, exists, log, gh, secrets, masked }) {
+async function release({ o, p, cmd, home, config, env, childEnv, platform, exists, log, gh, secrets, masked, owner }) {
   // 1-2. Which release, and what it already has.
   let target;
   if (o.tag) target = { tag: o.tag, version: o.tag.slice(1) };
@@ -385,10 +387,8 @@ async function release({ o, p, cmd, home, config, env, childEnv, platform, exist
   // One run at a time per platform.
   mkdirSync(config, { recursive: true });
   const lock = path.join(config, `${o.platform}.lock`);
-  if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs < 3 * 3600_000) {
-    return result(log, 4, `another ${o.platform} release run holds ${lock} (since ${statSync(lock).mtime.toISOString()}): nothing was changed`);
-  }
-  writeFileSync(lock, `${target.tag} ${new Date().toISOString()}\n`);
+  const refused = takeLock(lock, o.platform, target.tag, owner, log);
+  if (refused) return result(log, 4, refused);
   try {
     // 3. Its own clone, at the tag, clean; the tag must be on origin/main.
     const dir = o.buildDir ?? path.join(home, 'yawble-release', `${o.platform}-build`);
@@ -452,7 +452,180 @@ async function release({ o, p, cmd, home, config, env, childEnv, platform, exist
     if (wrong.length) throw new Error(`after the upload the release does not list ${wrong.map((f) => path.basename(f)).join(', ')} at its size`);
     return result(log, 0, `uploaded ${want.join(', ')} to ${target.tag}`);
   } finally {
-    rmSync(lock, { force: true });
+    releaseLock(lock, owner);
+  }
+}
+
+// ---- the per-platform lock ----
+
+/** A lock younger than this is kept when its owner cannot be checked (no pid in it, or a start time that cannot be read). */
+const LockMaxAgeMs = 3 * 3600_000;
+
+/**
+ * A lock file's owner: { pid, start, tag, time } from its JSON line, or null when it names none (the older
+ * "<tag> <time>" line, an empty or half-written file, garbage, or a pid that is not a positive whole number).
+ */
+export function parseLock(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { return null; }
+  if (!j || typeof j !== 'object' || !Number.isSafeInteger(j.pid) || j.pid <= 0) return null;
+  const str = (v) => (typeof v === 'string' && v.trim() ? v : null);
+  return { pid: j.pid, start: str(j.start), tag: str(j.tag), time: str(j.time) };
+}
+
+/** When a process started, as `ps -o lstart=` says it (the same on Linux and macOS), or null when it cannot be read. */
+export function processStart(pid) {
+  const env = { ...process.env, LC_ALL: 'C', PATH: [process.env.PATH, '/bin', '/usr/bin'].filter(Boolean).join(path.delimiter) };
+  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
+  const s = (r.stdout ?? '').trim().replace(/\s+/g, ' ');
+  return r.status === 0 && s ? s : null;
+}
+
+/** This process, and how another one is checked: the real ones. Tests pass their own to run() as `owner`. */
+export const realOwner = { pid: process.pid, alive: pidAlive, startOf: processStart };
+
+/** A value read from a lock file, safe to print on one line. */
+const shown = (v) => String(v ?? 'unknown').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 80);
+
+/** A takeover guard younger than this is kept when its owner cannot be checked. A guard is held for milliseconds. */
+const GuardMaxAgeMs = 60_000;
+
+/** A start time as compared: runs of white space as one space, none at the ends ("Thu Dec  5" is "Thu Dec 5"). */
+const normalStart = (s) => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * A lock (or guard) file as read now, through one open file: its text, its mtime, and which file it is. A file that was
+ * replaced, even by one with the same text, has another `id`.
+ */
+function readHeld(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    return { text: readFileSync(fd, 'utf8'), mtime: fstatSync(fd).mtime, id: `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` };
+  } finally { closeSync(fd); }
+}
+
+/** Whether a guard file's owner is gone: its pid is not running or is now another process, or it is unreadable and old. */
+function guardStale(g, owner) {
+  const held = parseLock(g.text);
+  const young = Date.now() - g.mtime.getTime() < GuardMaxAgeMs;
+  if (!held) return !young;
+  if (!owner.alive(held.pid)) return true;
+  const start = owner.startOf(held.pid);
+  if (held.start && start) return normalStart(start) !== normalStart(held.start);
+  return !young;
+}
+
+/**
+ * Takes `<lock>.takeover`, the guard only whose holder may replace an existing lock: null when it is ours, else the
+ * refusal. `busy` is the refusal while another run holds the guard. A guard is never removed here: no check made before
+ * removing a file by its name can stop another run from putting its own live guard there in between. A guard whose owner
+ * is gone (a run that ended inside a takeover, which lasts milliseconds) is left for a person to delete, and this run
+ * refuses. A guard that vanished while it was read is tried once more.
+ */
+function takeGuard(guard, owner, log, busy) {
+  const line = JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), time: new Date().toISOString() }) + '\n';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { writeFileSync(guard, line, { flag: 'wx' }); return null; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    let g;
+    try { g = readHeld(guard); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+    if (!guardStale(g, owner)) {
+      log(`> another run is taking over the lock right now (${guard}, ${shown(g.text.trim())})`);
+      return busy;
+    }
+    const held = parseLock(g.text);
+    log(`> ${guard} was left by a run that ended during a takeover (pid ${shown(held?.pid)}, started ${shown(held?.start)}, since ${shown(held?.time ?? g.mtime.toISOString())})`);
+    return `another release run ended during a takeover and left ${guard}, which is safe to delete once no release is running on this machine: nothing was changed`;
+  }
+  return busy;
+}
+
+/** Removes `guard` only while it is still this run's. */
+function releaseGuard(guard, owner) {
+  let held;
+  try { held = parseLock(readFileSync(guard, 'utf8')); } catch { return; }
+  if (held?.pid === owner.pid) rmSync(guard, { force: true });
+}
+
+/**
+ * Takes `lock` for this run: null when it is ours, else the refusal (the RESULT text). The lock is one short JSON line
+ * { pid, start, tag, time }: a new lock is created exclusively ('wx') with the whole line in one write. A lock that
+ * cannot be read as an owner (empty, cut short) only ever counts as naming no owner, never as a live one. A lock that is
+ * there is kept when its owner still runs: its pid is alive and that process started when the lock says (the same pid
+ * used by a later process does not count). A lock whose owner is gone is taken over at once. A lock naming no owner (the
+ * older format, or unreadable), or whose owner's start time cannot be compared, is kept until it is 3 h old.
+ * A takeover replaces the lock only under the guard `<lock>.takeover` (created 'wx'), and only when the lock is still
+ * the very file, with the very text, that was inspected: a lock another run took or made meanwhile is inspected again
+ * (its owner normally runs, so this run refuses). After two such rounds it refuses. A guard left by a run that ended
+ * inside a takeover is never removed by this run: it refuses and names the file for a person to delete. The new line goes to a temp file
+ * that is renamed into place. Each take-over says so in one line.
+ */
+export function takeLock(lock, platform, tag, owner, log) {
+  const line = JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), tag, time: new Date().toISOString() }) + '\n';
+  const tmpFile = `${lock}.${owner.pid}.tmp`;
+  const guard = `${lock}.takeover`;
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { writeFileSync(lock, line, { flag: 'wx' }); return null; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+      let seen;
+      try { seen = readHeld(lock); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      const { text, mtime } = seen;
+      const refusal = `another ${platform} release run holds ${lock} (since ${mtime.toISOString()}): nothing was changed`;
+      const old = Date.now() - mtime.getTime() >= LockMaxAgeMs;
+      const held = parseLock(text);
+      let takeOver;
+      if (!held) {
+        if (!old) { log(`> ${lock} names no owner process (an older run's format, or unreadable): kept until it is 3 h old`); return refusal; }
+        takeOver = `it names no owner process (an older run's format, or unreadable) and is from ${mtime.toISOString()}, over 3 h ago`;
+      } else {
+        const who = `pid ${held.pid}, started ${shown(held.start)}, since ${shown(held.time ?? mtime.toISOString())}`;
+        const alive = owner.alive(held.pid);
+        const start = alive ? owner.startOf(held.pid) : null;
+        if (!alive) takeOver = `its owner (${who}) is no longer running`;
+        else if (held.start && start && normalStart(start) !== normalStart(held.start)) takeOver = `its owner (${who}) is gone; pid ${held.pid} is now another process (started ${shown(start)})`;
+        else if (!old) {
+          if (!held.start || !start) log(`> the start time of pid ${held.pid}, which holds ${lock}, cannot be compared: it is taken as still running`);
+          return refusal;
+        } else takeOver = `its owner (${who}) still runs, but the lock is over 3 h old`;
+      }
+      const guardRefusal = takeGuard(guard, owner, log, refusal);
+      if (guardRefusal) return guardRefusal;
+      try {
+        let now = null;
+        try { now = readHeld(lock); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        if (!now || now.id !== seen.id || now.text !== seen.text) {
+          log(`> ${lock} changed while its owner was checked: looking at it again`);
+          continue;
+        }
+        log(`> taking over ${lock}: ${takeOver}`);
+        writeFileSync(tmpFile, line);
+        renameSync(tmpFile, lock);
+        return null;
+      } finally {
+        releaseGuard(guard, owner);
+      }
+    }
+    return `another ${platform} release run keeps taking ${lock}: nothing was changed`;
+  } finally {
+    rmSync(tmpFile, { force: true });
+  }
+}
+
+/**
+ * Removes `lock` only while it is still this run's: a run that was taken over leaves its successor's lock alone. It
+ * does so under the takeover guard, so a takeover between its read and its removal cannot be undone. When another run
+ * holds the guard the lock is left: once this process has ended, its lock names a dead owner and is taken over at once.
+ */
+export function releaseLock(lock, owner) {
+  const guard = `${lock}.takeover`;
+  try { writeFileSync(guard, JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), time: new Date().toISOString() }) + '\n', { flag: 'wx' }); }
+  catch { return; }
+  try {
+    let held;
+    try { held = parseLock(readFileSync(lock, 'utf8')); } catch { return; }
+    if (held?.pid === owner.pid) rmSync(lock, { force: true });
+  } finally {
+    releaseGuard(guard, owner);
   }
 }
 

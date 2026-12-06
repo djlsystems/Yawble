@@ -9,14 +9,19 @@ import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { nextTick } from 'vue';
 import WorkChart from '../../src/renderer/src/charts/WorkChart.vue';
-import { defaultBucket, hoursText, niceScale, periodTitle, rememberBucket, rememberedBucket } from '../../src/renderer/src/charts/workChart';
+import { agentLine, defaultBucket, hoursText, niceScale, periodTitle, rememberBucket, rememberedBucket } from '../../src/renderer/src/charts/workChart';
 import type { WorkBucket } from '../../src/shared/workSeries';
 
 const H = 3_600_000;
 const day = (n: number) => new Date(Date.UTC(2026, 10, 1 + n)).toISOString();
 const b = (n: number, open: number, completed: number, closed: number, agentH: number, scriptH: number): WorkBucket =>
   ({ start: day(n), deliverables: { open, completed, closed }, agentMs: agentH * H, scriptMs: scriptH * H });
-const buckets: WorkBucket[] = [b(0, 2, 1, 0, 3, 0.5), b(1, 3, 0, 1, 12, 0), b(2, 0, 0, 0, 0, 0), b(3, 1, 4, 0, 1.5, 2)];
+/** A bucket as a core with busy hours and agent counts gives it. */
+const nb = (n: number, open: number, completed: number, closed: number, agentH: number, scriptH: number, busyH: number, agents: number, peakAgents: number): WorkBucket =>
+  ({ ...b(n, open, completed, closed, agentH, scriptH), busyMs: busyH * H, agents, peakAgents });
+const buckets: WorkBucket[] = [nb(0, 2, 1, 0, 3, 0.5, 2, 3, 2), nb(1, 3, 0, 1, 12, 0, 4.6, 8, 7), nb(2, 0, 0, 0, 0, 0, 0, 0, 0), nb(3, 1, 4, 0, 1.5, 2, 1.5, 1, 1)];
+/** The same periods from an older core: no busyMs, agents or peakAgents. */
+const older: WorkBucket[] = [b(0, 2, 1, 0, 3, 0.5), b(1, 3, 0, 1, 12, 0), b(2, 0, 0, 0, 0, 0), b(3, 1, 4, 0, 1.5, 2)];
 
 enableAutoUnmount(afterEach);
 beforeEach(() => localStorage.clear());
@@ -69,15 +74,22 @@ describe('the axes and the words', () => {
 const chart = (props: Record<string, unknown> = {}) => mount(WorkChart, { props: { buckets, bucket: 'day', ...props }, attachTo: document.body });
 
 describe('the chart', () => {
-  it('draws three lines told apart by dash and marker, not only colour', () => {
+  it('draws four lines told apart by dash and marker, not only colour', () => {
     const w = chart();
     const line = (id: string) => w.find(`[data-test=work-chart-line-${id}]`);
     expect(line('deliverables').find('.wc-line').attributes('data-dash')).toBe('solid');
     expect(line('agent').find('.wc-line').attributes('stroke-dasharray')).toBe('6 4');
+    expect(line('busy').find('.wc-line').attributes('stroke-dasharray')).toBe('10 3 2 3');
     expect(line('script').find('.wc-line').attributes('stroke-dasharray')).toBe('2 3');
     expect(line('deliverables').findAll('[data-marker=circle]')).toHaveLength(4);
     expect(line('agent').findAll('[data-marker=square]')).toHaveLength(4);
+    expect(line('busy').findAll('[data-marker=diamond]')).toHaveLength(4);
     expect(line('script').findAll('[data-marker=triangle]')).toHaveLength(4);
+    const dashes = ['agent', 'busy', 'script'].map((id) => line(id).find('.wc-line').attributes('stroke-dasharray'));
+    expect(new Set(dashes).size).toBe(3);
+    const labels = w.findAll('.wc-key').map((k) => k.text());
+    expect(labels).toEqual(['Deliverables', 'Agent hours (all agents added up)', 'Busy hours', 'Script run time']);
+    expect(w.text()).not.toContain('Agent work');
     // Every line has a point per period, the empty one at 0 (on the base line).
     expect(line('deliverables').find('.wc-line').attributes('d')!.split(/[ML]/).filter(Boolean)).toHaveLength(4);
     // The left axis counts, the right axis hours.
@@ -94,6 +106,11 @@ describe('the chart', () => {
     expect(w.find('[data-test=work-chart-line-agent]').exists()).toBe(false);
     expect(w.find('[data-test=work-chart-line-script]').exists()).toBe(true);
     await w.find('[data-test=work-chart-legend-script]').trigger('click');
+    expect(w.find('[data-test=work-chart-axis-right]').exists()).toBe(true); // Busy hours still on the hours axis
+    const busy = w.find('[data-test=work-chart-legend-busy]');
+    await busy.trigger('click');
+    expect(busy.attributes('aria-pressed')).toBe('false');
+    expect(w.find('[data-test=work-chart-line-busy]').exists()).toBe(false);
     expect(w.find('[data-test=work-chart-axis-right]').exists()).toBe(false); // no hours line: no hours axis
     await w.find('[data-test=work-chart-legend-deliverables]').trigger('click');
     expect(w.find('[data-test=work-chart-axis-left]').exists()).toBe(false);
@@ -107,11 +124,13 @@ describe('the chart', () => {
     await w.find('[data-test=work-chart-table-toggle]').trigger('click');
     expect(w.find('[data-test=work-chart-svg]').exists()).toBe(false);
     const rows = w.findAll('[data-test=work-chart-table-row]').map((r) => r.findAll('th,td').map((c) => c.text()));
+    expect(w.findAll('[data-test=work-chart-table] thead th').map((c) => c.text())).toEqual(
+      ['Period', 'Deliverables', 'Completed', 'Open', 'Closed', 'Agent hours', 'Busy hours', 'Agents', 'Peak', 'Script run time']);
     expect(rows).toEqual([
-      [periodTitle(day(0), 'day'), '3', '1', '2', '0', '3 h', '0.5 h'],
-      [periodTitle(day(1), 'day'), '4', '0', '3', '1', '12 h', '0 h'],
-      [periodTitle(day(2), 'day'), '0', '0', '0', '0', '0 h', '0 h'],
-      [periodTitle(day(3), 'day'), '5', '4', '1', '0', '1.5 h', '2 h'],
+      [periodTitle(day(0), 'day'), '3', '1', '2', '0', '3 h', '2 h', '3', '2', '0.5 h'],
+      [periodTitle(day(1), 'day'), '4', '0', '3', '1', '12 h', '4.6 h', '8', '7', '0 h'],
+      [periodTitle(day(2), 'day'), '0', '0', '0', '0', '0 h', '0 h', '0', '0', '0 h'],
+      [periodTitle(day(3), 'day'), '5', '4', '1', '0', '1.5 h', '1.5 h', '1', '1', '2 h'],
     ]);
     await w.find('[data-test=work-chart-table-toggle]').trigger('click');
     expect(w.find('[data-test=work-chart-svg]').exists()).toBe(true);
@@ -125,12 +144,92 @@ describe('the chart', () => {
     const tip = w.find('[data-test=work-chart-tooltip]');
     expect(tip.text()).toContain(periodTitle(day(1), 'day'));
     expect(tip.text()).toContain('4 deliverables: 0 completed, 3 open, 1 closed');
-    expect(tip.text()).toContain('Agent work: 12 h');
+    expect(tip.text()).toContain('Agent hours (all agents added up): 12 h');
+    expect(tip.find('[data-test=work-chart-tooltip-busy]').text()).toBe('Busy hours: 4.6 h');
+    expect(tip.find('[data-test=work-chart-tooltip-agents]').text()).toBe('Agents: 8, up to 7 at once, 2.6 on average while busy');
     const parts = tip.find('[data-test=work-chart-tooltip-breakdown]').findAll('li').map((l) => l.text().replace(/\s+/g, ' '));
     expect(parts).toEqual(['Desk PC: 1 deliverables, 2 h agent, 0 h script', 'Laptop: no data']);
     expect(w.find('[data-test=work-chart-footnote]').text()).toBe('2 of 3 computers');
     await svg.trigger('keydown', { key: 'Escape' });
     expect(w.find('[data-test=work-chart-tooltip]').exists()).toBe(false);
+  });
+
+  it('a period with no busy time says "no agent ran"', async () => {
+    const w = chart();
+    const svg = w.find('[data-test=work-chart-svg]');
+    for (let k = 0; k < 3; k++) await svg.trigger('keydown', { key: 'ArrowRight' });
+    const tip = w.find('[data-test=work-chart-tooltip]');
+    expect(tip.text()).toContain(periodTitle(day(2), 'day'));
+    expect(tip.find('[data-test=work-chart-tooltip-agents]').text()).toBe('no agent ran');
+    expect(tip.find('[data-test=work-chart-tooltip-busy]').text()).toBe('Busy hours: 0 h');
+  });
+
+  it('an older core without busyMs, agents and peakAgents: no Busy points, no agent line, dashes in the table, not 0', async () => {
+    const w = chart({ buckets: older });
+    expect(w.find('[data-test=work-chart-legend-busy]').exists()).toBe(true);
+    const busy = w.find('[data-test=work-chart-line-busy]');
+    expect(busy.findAll('[data-marker=diamond]')).toHaveLength(0);
+    expect(busy.find('.wc-line').attributes('d') ?? '').toBe('');
+    // The other lines are as before.
+    expect(w.find('[data-test=work-chart-line-agent]').findAll('[data-marker=square]')).toHaveLength(4);
+    const svg = w.find('[data-test=work-chart-svg]');
+    await svg.trigger('keydown', { key: 'ArrowRight' });
+    await svg.trigger('keydown', { key: 'ArrowRight' });
+    const tip = w.find('[data-test=work-chart-tooltip]');
+    expect(tip.text()).toContain('Agent hours (all agents added up): 12 h');
+    expect(tip.find('[data-test=work-chart-tooltip-agents]').exists()).toBe(false);
+    expect(tip.find('[data-test=work-chart-tooltip-busy]').exists()).toBe(false);
+    expect(tip.text()).not.toContain('no agent ran');
+    await w.find('[data-test=work-chart-table-toggle]').trigger('click');
+    const rows = w.findAll('[data-test=work-chart-table-row]').map((r) => r.findAll('th,td').map((c) => c.text()));
+    expect(rows[1]).toEqual([periodTitle(day(1), 'day'), '4', '0', '3', '1', '12 h', '—', '—', '—', '0 h']);
+    expect(rows[2].slice(6, 9)).toEqual(['—', '—', '—']);
+  });
+
+  it('a period without busy hours is a gap in the Busy line, not a drop to 0', () => {
+    const w = chart({ buckets: [buckets[0], older[1], buckets[2], buckets[3]] });
+    const busy = w.find('[data-test=work-chart-line-busy]');
+    expect(busy.findAll('[data-marker=diamond]')).toHaveLength(3);
+    const d = busy.find('.wc-line').attributes('d')!;
+    expect(d.match(/M/g)).toHaveLength(2);
+    expect(d.match(/L/g)).toHaveLength(1);
+  });
+
+  it('the agent line: agents, peak and the average while busy, each part only when given', () => {
+    expect(agentLine(nb(0, 0, 0, 0, 13, 0, 5, 8, 7))).toBe('Agents: 8, up to 7 at once, 2.6 on average while busy');
+    expect(agentLine(nb(0, 0, 0, 0, 2, 0, 2, 1, 1))).toBe('Agents: 1, up to 1 at once, 1.0 on average while busy');
+    expect(agentLine(nb(0, 0, 0, 0, 0, 0, 0, 0, 0))).toBe('no agent ran');
+    expect(agentLine(b(0, 0, 0, 0, 3, 0))).toBeNull();
+    expect(agentLine({ ...b(0, 0, 0, 0, 3, 0), busyMs: 2 * H })).toBe('1.5 on average while busy');
+    expect(agentLine({ ...b(0, 0, 0, 0, 3, 0), busyMs: 2 * H, peakAgents: 2 })).toBe('Up to 2 at once, 1.5 on average while busy');
+  });
+
+  it('every date shown is in local time: no ISO or UTC string in the axis, the tooltip or the table, at every period size', async () => {
+    // Starts that are not UTC midnight, as the core gives them for a zone west or east of UTC.
+    const starts = ['2026-11-02T05:00:00.000Z', '2026-11-03T05:00:00.000Z', '2026-11-03T23:00:00.000Z'];
+    const local = starts.map((s, i) => ({ ...buckets[i], start: s }));
+    const isoOrUtc = /\d{4}-\d{2}-\d{2}|T\d{2}:\d{2}|\bUTC\b|\bGMT\b|\d{2}:\d{2}(:\d{2})?(\.\d+)?Z\b/;
+    for (const bucket of ['day', 'week', 'month', 'quarter', 'year'] as const) {
+      const w = chart({ buckets: local, bucket });
+      const svg = w.find('[data-test=work-chart-svg]');
+      expect(w.find('.wc-axis-x').text()).not.toMatch(isoOrUtc);
+      for (let i = 0; i < local.length; i++) {
+        await svg.trigger('keydown', { key: 'ArrowRight' });
+        const tip = w.find('[data-test=work-chart-tooltip]').text();
+        expect(tip).not.toMatch(isoOrUtc);
+        expect(tip).toContain(periodTitle(local[i].start, bucket));
+      }
+      expect(svg.attributes('aria-label')).not.toMatch(isoOrUtc);
+      await w.find('[data-test=work-chart-table-toggle]').trigger('click');
+      const table = w.find('[data-test=work-chart-table]');
+      expect(table.text()).not.toMatch(isoOrUtc);
+      expect(table.findAll('[data-test=work-chart-table-row] th').map((c) => c.text())).toEqual(local.map((l) => periodTitle(l.start, bucket)));
+      w.unmount();
+    }
+    // The labels are the local calendar day, not the UTC one.
+    const d = new Date(starts[2]);
+    expect(periodTitle(starts[2], 'day')).toBe(d.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }));
+    expect(periodTitle(starts[2], 'year')).toBe(String(d.getFullYear()));
   });
 
   it('no periods: says so, no lines', () => {

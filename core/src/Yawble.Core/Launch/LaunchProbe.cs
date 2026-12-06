@@ -41,6 +41,9 @@ public interface ILaunchProbe
 
     /// <summary>Given the launch's standard output and standard error as they arrive; null: only the output at the end.</summary>
     Action<ReadOnlyMemory<byte>>? Output => null;
+
+    /// <summary>Given the launch's standard error apart as it arrives; null: standard error goes to <see cref="Output"/> too.</summary>
+    Action<ReadOnlyMemory<byte>>? ErrorOutput => null;
 }
 
 /// <summary>What the probe sees of the launch it rides on.</summary>

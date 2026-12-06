@@ -120,9 +120,13 @@ public static class ConciergePrompt
         merge; when the person merged on the provider's website, call git_checkout_update once before acr-build, a deploy
         or any program that builds from it.
         1. host_task_list for the team: the programs the person already lets it run.
-        2. One of them fits: host_task_run with its name and the person's reason.
+        2. One of them fits: host_task_run with its name and the person's reason, and a value for each of its
+           parameters (values) when it has any.
         3. None fits: program_request with the program, its arguments as a list, the repository and folder, and one
            plain sentence on why. A script in the team's repository must be merged to its base branch first.
+           To test commits on this computer, ask once for a program with a commit parameter (an argument "{commit}"
+           and params [{name: commit, kind: commit}]), not one program per commit: one Always allow covers every
+           commit that passes the check, and each run gives its commit in values.
         4. Tell the person in one sentence: a request waits for their answer under the bell (or it started).
            Never tell them to add or set up anything in Settings first.
            The app posts an **Update** here when it is over and gives you a turn then; do not wait for it (host_task_status shows a run's live log meanwhile).

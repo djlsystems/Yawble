@@ -3,6 +3,8 @@ import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { when } from '../api';
 import BusyLabel from './BusyLabel.vue';
+import InfoTip from './InfoTip.vue';
+import { linkTips } from '../settingsTips';
 import {
   DEVICES_CHANGED, SIGNING_LABEL, SIGNING_MODES, SIGNING_TEXT, deviceErrorText, devicesOf, review,
   type LinkDevices, type SigningMode,
@@ -52,7 +54,7 @@ onBeforeUnmount(() => off?.());
 
 <template>
   <section class="devices" data-test="link-devices">
-    <h4 class="head">Signed calls from the browser</h4>
+    <h4 class="head">Signed calls from the browser <InfoTip :text="linkTips.signing" label="Signed calls from the browser" test="tip-link-signing" /></h4>
     <p class="muted small">
       A browser you approve here signs each call it makes, so the site alone cannot act as you or raise anyone's access.
     </p>

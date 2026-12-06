@@ -213,6 +213,9 @@ public static class TaskPinning
         if (SecretPlaces(d) is { } places) node["env_from_connections"] = places;
         // Absent for a program that runs in a repository, so such a definition keeps the hash it was approved at.
         if (d.Folder is not null) node["folder"] = OperatingSystem.IsWindows() ? d.Folder.ToLowerInvariant() : d.Folder;
+        // Absent for a task without parameters, so such a definition keeps the hash it was approved at. The parameters
+        // (names, kinds, ranges, choices) are pinned; the values a run gives are not, so Always allow covers each value that passes.
+        if (d.Params.Count > 0) node["params"] = TaskParams.Json(d.Params);
         var json = node.ToJsonString();
         return (json, Sha256(json));
     }

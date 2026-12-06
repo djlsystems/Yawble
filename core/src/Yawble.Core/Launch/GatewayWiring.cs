@@ -69,6 +69,7 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
             // The compiled request's proxy URL carries the token exactly where the gateway asks for it on CONNECT.
             ConnectNeedsToken = SandboxRequestCompiler.ProxyCarriesToken(TargetOsExtensions.Host),
             ReadWeb = readWebSetting,
+            NeverConnect = AgentPresets.NeverConnectHosts(run.Credential),
         };
         IBusEndpoint bus = run.Tools ?? (run.Bus is null ? new NoBusEndpoint() : new McpBusServer(run.Bus));
         var since = host.Log.Now;
@@ -83,6 +84,8 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
         public int Port => gateway.Port;
 
         public string RunToken => gateway.Token.Value;
+
+        public string? ModelUsed => gateway.GrokModelUsed;
 
         /// <summary>
         /// The gateway was bound with the run's vhosts and allowlist before the compiler ran (it needs the port and
@@ -183,6 +186,8 @@ public sealed class ServiceCredentialModes(CredentialService credentials, GrokHo
             if (value is null) return null;
             return mode == ClaudeMode.Subscription ? CredentialMode.ClaudeSubscription : CredentialMode.ClaudeApiKey;
         }
+        // Grok 2.x runs only with the person's own xAI/Grok sign-in held by the gateway.
+        if (cli == AgentCli.GrokUnified) return File.Exists(grokHome.AuthFile) ? CredentialMode.GrokUnifiedGatewaySignIn : null;
         if (credentials.GrokMode == GrokMode.ApiKey)
             return credentials.Get(CredentialSlot.XaiApiKey) is null ? null : CredentialMode.GrokApiKey;
         // Login mode: a Grok login in the host Grok home (expired is fine: the gateway asks the keeper to refresh it).

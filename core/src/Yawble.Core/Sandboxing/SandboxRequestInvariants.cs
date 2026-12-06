@@ -407,6 +407,13 @@ public static class SandboxRequestInvariants
             yield return "macOS with Allow localhost keeps this run's gateway as the only proxy";
     }
 
+    /// <summary>
+    /// The variable is the team's own, as the compiler gives it: a name the team set, not reserved, with the team's value
+    /// unchanged (an app variable of the same name wins and is then not the team's).
+    /// </summary>
+    private static bool FromTeamEnv(string key, string value, RunSpec run) =>
+        run.TeamEnv is { } team && team.TryGetValue(key, out var given) && given == value && !Teams.TeamEnv.Reserved(key);
+
     /// <summary>No credential variable except the placeholder; never two Claude tiers; Grok's rules.</summary>
     public static IReadOnlyList<string> CheckCredentials(IReadOnlyDictionary<string, string> env, RunSpec run)
     {
@@ -421,10 +428,14 @@ public static class SandboxRequestInvariants
                 if (value != AgentPresets.GrokAuthPath(run.Layout)) problems.Add("GROK_AUTH_PROVIDER_COMMAND must be the bundled yawble-grok-auth");
                 continue;
             }
+            // A team's own variable (Team settings > Environment) may have any name the team chooses, PURELOVE_MCP_KEY or
+            // DB_PASSWORD included: it carries the team's value, never the run token. The name check below only guards the
+            // variables the app sets itself. The agents' credential variables are reserved names a team can never give.
+            var fromTeam = FromTeamEnv(key, value, run);
             var credentialLike = AgentPresets.CredentialVariables.Contains(key)
-                || key.Contains("TOKEN", StringComparison.OrdinalIgnoreCase) || key.Contains("SECRET", StringComparison.OrdinalIgnoreCase)
-                || key.Contains("PASSWORD", StringComparison.OrdinalIgnoreCase) || key.EndsWith("_KEY", StringComparison.OrdinalIgnoreCase)
-                || key.StartsWith("GROK_OIDC_", StringComparison.OrdinalIgnoreCase);
+                || key.StartsWith("GROK_OIDC_", StringComparison.OrdinalIgnoreCase)
+                || (!fromTeam && (key.Contains("TOKEN", StringComparison.OrdinalIgnoreCase) || key.Contains("SECRET", StringComparison.OrdinalIgnoreCase)
+                    || key.Contains("PASSWORD", StringComparison.OrdinalIgnoreCase) || key.EndsWith("_KEY", StringComparison.OrdinalIgnoreCase)));
             // The one exception (host sign-in for Copilot): its own token from the host's credential store, in its own
             // variable, on a Copilot run only. It must be the host's sign-in, never the run token or an empty value.
             // Gateway-held Copilot: the variable carries the run token, GitHub-shaped, and nothing else.
@@ -529,7 +540,7 @@ public static class SandboxRequestInvariants
             {
                 // checked above
             }
-            else if (mode is CredentialMode.GrokLogin or CredentialMode.GrokGatewaySignIn)
+            else if (AgentPresets.IsGrokAuthProvider(mode))
             {
                 if (!Has("GROK_AUTH_PROVIDER_COMMAND")) problems.Add("Grok login mode needs GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth");
                 if (Has("XAI_API_KEY")) problems.Add("Grok login mode never sets XAI_API_KEY");
@@ -538,6 +549,12 @@ public static class SandboxRequestInvariants
             {
                 if (!Has("XAI_API_KEY")) problems.Add("Grok API-key mode needs XAI_API_KEY=<run token>");
                 if (Has("GROK_AUTH_PROVIDER_COMMAND")) problems.Add("Grok API-key mode never sets GROK_AUTH_PROVIDER_COMMAND");
+            }
+            if (mode == CredentialMode.GrokUnifiedGatewaySignIn)
+            {
+                // Grok 2.x: no cloud agents, no Cursor relay login or sign-in chooser, no experiments.
+                foreach (var (k, v) in new[] { ("GROK_CLOUD_AGENTS", "0"), ("GROK_CURSOR_RELAY_LOGIN", "0"), ("GROK_SIGN_IN_CHOOSER", "0"), ("GROK_DISABLE_EXPERIMENTS", "1") })
+                    if (env.GetValueOrDefault(k) != v) problems.Add($"Grok 2.x needs {k}={v}");
             }
             if (env.GetValueOrDefault("GROK_DISABLE_AUTOUPDATER") != "1") problems.Add("GROK_DISABLE_AUTOUPDATER must be 1");
             if (env.GetValueOrDefault("GROK_AUTO_UPDATE") != "0") problems.Add("GROK_AUTO_UPDATE must be 0");

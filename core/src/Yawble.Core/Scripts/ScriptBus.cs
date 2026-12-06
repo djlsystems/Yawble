@@ -38,7 +38,8 @@ public interface IScriptCalls
 /// one request per POST. Who is calling is this run, never anything in the arguments.
 ///
 /// - <c>run.start</c>: the trigger, the settings, the saved values, whether it is a Test run, and the calls' version.
-/// - <c>saved.set</c>, <c>output</c>: stored at once.
+/// - <c>saved.set</c>, <c>output</c>, <c>report</c>: stored at once.
+/// - <c>run.end</c>: the script returned and Node.js is exiting on its own, with its exit code (<see cref="Returned"/>).
 /// - Any call <see cref="IScriptCalls"/> knows: answered <c>{ value }</c> when it ends at once, else <c>{ pending }</c>
 ///   with an id the module asks about again with <c>call.poll</c> (each poll waits a while), so no request is held
 ///   open for the hours a tell may take.
@@ -58,6 +59,15 @@ public sealed class ScriptBus(ScriptRunContext run, ScriptStore store, IScriptCa
 
     /// <summary>How long one call.poll waits for its call to end.</summary>
     public TimeSpan PollWait { get; init; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>Called after a <c>report</c> is kept, so the window shows it.</summary>
+    public Action? Reported { get; init; }
+
+    /// <summary>
+    /// Called on <c>run.end</c>: the script returned and Node.js is about to exit on its own, with this exit code (0, or
+    /// the process.exitCode the script set). Never called for a throw, an unhandled rejection or process.exit().
+    /// </summary>
+    public Action<int>? Returned { get; init; }
 
     private readonly ConcurrentDictionary<string, Task<JsonNode?>> _pending = new();
     private readonly ConcurrentDictionary<string, string> _pendingMethods = new();
@@ -130,6 +140,16 @@ public sealed class ScriptBus(ScriptRunContext run, ScriptStore store, IScriptCa
                 return new JsonObject();
             case "output":
                 store.SetResult(run.RunId, args["value"]?.DeepClone());
+                return new JsonObject();
+            case "run.end":
+            {
+                var code = args["exitCode"] is JsonValue c && c.TryGetValue<int>(out var n) ? n : 1;
+                Returned?.Invoke(code);
+                return new JsonObject();
+            }
+            case "report":
+                store.AddReport(run.Script.Id, run.RunId, Text(args, "text"), run.Test);
+                Reported?.Invoke();
                 return new JsonObject();
             case "call.poll":
             {

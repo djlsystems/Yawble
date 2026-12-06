@@ -55,7 +55,9 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
         new FilesystemPolicy(["~/src"], [], [],
             ["~/.ssh", "~/.aws", "~/.config/gh", "~/Desktop", "~/Documents", "~/Downloads", "~/Music", "~/OneDrive", "~/Pictures", "~/Videos"]),
         new NetworkPolicy([]),
-        new ComputePolicy(IdleTimeoutSec: 1800, WallTimeoutSec: 7200),
+        // A machine with no saved global policy caps each run at 90% CPU. Parse never fills this in: a saved
+        // policy without compute.cpuPercent keeps the field unset (the spawn default, RunLimits.DefaultCpuPercent, applies).
+        new ComputePolicy(IdleTimeoutSec: 1800, WallTimeoutSec: 7200, CpuPercent: 90),
         new UiPolicy("none"),
         new AppPolicy(MaxConcurrentAgents: 4, Backend: "default"));
 

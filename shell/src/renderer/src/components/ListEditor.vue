@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { addEntries } from '../listEntries';
 
 // A list of strings edited one entry at a time (Settings > Guardrails: hosts and folders): each entry a row with ×,
 // and an input that adds what is typed on Enter (or the Add button, or leaving the field). Entries are trimmed; a
 // paste of several (commas or new lines between them) adds each; one already in the list
 // is ignored. The typed text is also a v-model (`draft`), so the page can count it as a change and add it on Save.
-const props = defineProps<{ modelValue: string[]; draft?: string; placeholder?: string; mono?: boolean; addLabel?: string }>();
+// `sorted` shows the entries in alphabetical order (the hosts lists); the list itself keeps its order, so showing it
+// sorted is not a change to save.
+const props = defineProps<{ modelValue: string[]; draft?: string; placeholder?: string; mono?: boolean; addLabel?: string; sorted?: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string[]]; 'update:draft': [value: string] }>();
 
 const text = ref(props.draft ?? '');
@@ -19,17 +21,23 @@ function add() {
   if (next !== props.modelValue) emit('update:modelValue', next);
 }
 
-function remove(i: number) {
-  emit('update:modelValue', props.modelValue.filter((_, k) => k !== i));
+// A domain allow ("*.digicert.com") sorts by its domain, just after that domain's own host.
+const sortKey = (v: string) => v.replace(/^\*\./, '');
+const shown = computed(() => props.sorted
+  ? [...props.modelValue].sort((a, b) => sortKey(a).localeCompare(sortKey(b), 'en', { sensitivity: 'base' }) || a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
+  : props.modelValue);
+
+function remove(v: string) {
+  emit('update:modelValue', props.modelValue.filter((x) => x !== v));
 }
 </script>
 
 <template>
   <div class="list-editor" :class="{ mono }">
     <ul v-if="modelValue.length" class="entries">
-      <li v-for="(v, i) in modelValue" :key="v" class="entry" data-test="list-entry">
+      <li v-for="v in shown" :key="v" class="entry" data-test="list-entry">
         <span class="value" data-test="list-value">{{ v }}</span>
-        <button type="button" class="remove" :title="`Remove ${v}`" :aria-label="`Remove ${v}`" data-test="list-remove" @click="remove(i)">×</button>
+        <button type="button" class="remove" :title="`Remove ${v}`" :aria-label="`Remove ${v}`" data-test="list-remove" @click="remove(v)">×</button>
       </li>
     </ul>
     <p v-else class="none" data-test="list-none">None</p>

@@ -65,7 +65,9 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         foreach (var t in tasks)
         {
             var d = t.Def;
+            var queued = store.QueuedRunIds(t.Id);
             var state = store.RunningRun(t.Id) is { } running ? $"running (run {running.Id})"
+                : queued.Count > 0 ? $"queued (run {string.Join(", run ", queued)}), waiting for the run ahead to finish"
                 : store.PendingAsk(t.Id) is { } ask ? $"waiting for the person (request {ask.Id})" : "idle";
             var approval = await Service.ApprovalStateAsync(t, ct) switch
             {
@@ -75,6 +77,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             };
             sb.Append($"- {d.Name}: {d.Description ?? t.Reason ?? "(no description)"}\n");
             sb.Append($"  program: {HostTaskRpc.CommandLine(d)}; {(d.Folder is null ? $"repo {d.Repo}; folder {d.Workdir}" : $"folder {d.Folder}")}; time limit {d.TimeoutSeconds}s\n");
+            if (d.Params.Count > 0) sb.Append($"  parameters (give a value for each in values): {string.Join("; ", d.Params.Select(p => p.Shown))}\n");
             sb.Append($"  check after: {d.CheckAfter ?? "(none given)"}\n");
             sb.Append($"  approval: {approval}; state: {state}");
             if (store.Runs(t.Id, 1).FirstOrDefault() is { } last)
@@ -90,15 +93,15 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
     /// </summary>
     public async Task<string> RunAsync(long teamId, string team, JsonObject args, ConciergeTurn turn, CancellationToken ct)
     {
-        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "task" or "reason")) is { } extra)
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "task" or "reason" or "values")) is { } extra)
             throw new ArgumentException(extra == "args"
-                ? $"{RunTool} takes no arguments for the program: it runs an entry of the team's list exactly as the person allowed it. For other arguments ask with {RequestTool}"
-                : $"{RunTool} takes only 'team', 'task' and 'reason', not '{extra}': the program, its arguments and its environment are the ones the person allowed");
+                ? $"{RunTool} takes no arguments for the program: it runs an entry of the team's list exactly as the person allowed it, with a value for each of its parameters (values). For other arguments ask with {RequestTool}"
+                : $"{RunTool} takes only 'team', 'task', 'reason' and 'values', not '{extra}': the program, its arguments and its environment are the ones the person allowed");
         var a = new RpcArgs(args, ArgErrors.Tool);
         var name = a.Text("task", message: $"'task' is required (see {ListTool})");
         var reason = a.Text("reason", message: "'reason' is required: one line, shown to the person");
         var requester = Requester(turn, Actor.Current);
-        var result = await Service.RequestAsync(teamId, name, reason, requester, 0, 0, ct);
+        var result = await Service.RequestAsync(teamId, name, reason, requester, 0, 0, ct, values: TaskParams.ParseValues(args["values"]));
         var task = Service.Store.Task(teamId, name.Trim());
         var after = task?.Def.CheckAfter is { } check ? $" Check after: {check}." : "";
         var where = IsCompanion(requester)
@@ -107,6 +110,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         return result.Kind switch
         {
             RequestKind.Started => $"{result.Text.Replace(" You will be woken with the result.", "", StringComparison.Ordinal)} {where}{after}",
+            RequestKind.Queued => $"{result.Text.Replace(" You will be woken when it starts and with the result.", "", StringComparison.Ordinal)} {where}{after}",
             RequestKind.Asked => $"asked: task {task?.Def.Name ?? name} of {team} waits for the person's answer (Allow once / Always allow) under the bell and in Needs you (request {result.AskId}). Nothing runs until they allow it. {where}{after}",
             RequestKind.AlreadyWaiting => $"{result.Text} {where}",
             _ => result.Text,
@@ -156,6 +160,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         if (run.EndedAt is { } ended) sb.Append($", ended {ended}{(Duration(run) is { } d ? $" ({Seconds(d)})" : "")}");
         if (run.CommitSha is { } sha) sb.Append($"; at {TaskPinning.Short(sha)}");
         sb.Append('\n');
+        if (HostTaskService.ValuesLine(run) is { } values) sb.AppendLine(values);
         if (run.MissingEnv is { Length: > 0 } missing) sb.AppendLine($"Environment: {missing}");
         var log = Service.LogPathOf(run.Id);
         var tail = HostTaskService.ReadTail(log, TailLines);
@@ -201,10 +206,11 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             ("team", "string", "The team's name.", true));
         yield return Tool(RunTool, "Run one of the programs on a team's list (host_task_list) by its name, ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result (never on your own, never a release or deploy they did not ask for). " +
                                    "Unless the person chose Always allow, it waits for their answer on a request (the bell, Needs you). You name the entry and give a reason; " +
-                                   "you cannot give arguments or environment (for a program that is not on the list, use program_request). Answers at once (asked, started or refused); the result is posted in this chat as an Update when the run is over.",
+                                   "you cannot give arguments or environment, only a value for each of the entry's parameters (values; for a program that is not on the list, use program_request). Answers at once (asked, started or refused); the result is posted in this chat as an Update when the run is over.",
             ("team", "string", "The team's name.", true),
             ("task", "string", "The entry's name (host_task_list).", true),
-            ("reason", "string", "Why, in one line, in the person's words (shown to them with the request).", true));
+            ("reason", "string", "Why, in one line, in the person's words (shown to them with the request).", true),
+            HostTaskRpc.ValuesParam());
         yield return HostTaskRpc.RequestToolDefinition(RequestTool, forConcierge: true);
         yield return Tool(StatusTool, "Where a run of a team's program stands: running (with the live end of its log), its exit code and duration, the end of its output and how to check the result. " +
                                       "Give run, or team and task for that task's latest run (or its waiting request).",
@@ -216,16 +222,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
 
     // ------------------------------------------------------------------ plumbing
 
-    private static string RunOutcome(TaskRunRow r) => r.State switch
-    {
-        "running" => "running",
-        "refused" => "refused (nothing ran)",
-        "interrupted" => "cut off when the app closed",
-        _ when r.TimedOut => "timed out (process tree stopped)",
-        _ when r.KilledBy == "person" => "stopped by the person",
-        _ when r.ExitCode is { } x => $"exit {x}",
-        _ => "could not start",
-    };
+    private static string RunOutcome(TaskRunRow r) => HostTaskRunText.Outcome(r);
 
     private static TimeSpan? Duration(TaskRunRow r) =>
         r.EndedAt is { } e && DateTimeOffset.TryParse(e, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end)

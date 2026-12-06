@@ -12,6 +12,8 @@ import ListEditor from './ListEditor.vue';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import InfoTip from './InfoTip.vue';
+import { guardrailsTips } from '../settingsTips';
 
 // The global policy editor, including the one global run limit (app.maxConcurrentAgents).
 // One column of section cards (Limits, Network, Files and folders, Desktop, Sandbox, Guardrail check) and a footer
@@ -50,6 +52,8 @@ const snapshot = () => JSON.stringify({
 });
 const dirty = computed(() => doc.value !== null && (snapshot() !== pristine.value || LIST_KEYS.some((k) => hasEntries(pending[k]))));
 watch(dirty, (d) => { if (d) saved.value = false; });
+/** The save bar shows only with something to save, while a save runs, or with a save's error. */
+const showBar = computed(() => dirty.value || saving.value || !!error.value);
 
 /** The allowed hosts the core refuses (FloorRules.HostProblem), in its words: shown under the list before Save. */
 const hostProblems = useHostProblems(api, () => f.allowHosts);
@@ -153,17 +157,17 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         <h3>Limits</h3>
         <p class="lead">How many agents run at once, and how long a run may take.</p>
         <div class="prow">
-          <label class="plabel" for="gp-max">Global run limit
+          <label class="plabel" for="gp-max"><span class="ptitle">Global run limit <InfoTip :text="guardrailsTips.maxConcurrent" label="Global run limit" test="tip-guardrails-max-concurrent" /></span>
             <span class="hint">most sandboxes at once across all teams: member runs, Manager runs and interactive sessions</span></label>
           <div class="pctl"><input id="gp-max" v-model="f.maxConcurrentAgents" class="num" inputmode="numeric" data-test="global-maxConcurrentAgents" /></div>
         </div>
         <div class="prow">
-          <label class="plabel" for="gp-heavy">Heavy work at once
+          <label class="plabel" for="gp-heavy"><span class="ptitle">Heavy work at once <InfoTip :text="guardrailsTips.heavyWork" label="Heavy work at once" test="tip-guardrails-heavy-work" /></span>
             <span class="hint">how many agents may run a full test suite, a full build or an image build at the same time (1-8); the others wait their turn</span></label>
           <div class="pctl"><input id="gp-heavy" v-model="f.heavyWorkAtOnce" class="num" inputmode="numeric" data-test="global-heavyWorkAtOnce" /></div>
         </div>
         <div class="prow">
-          <label class="plabel" for="gp-wall">Wall-clock timeout
+          <label class="plabel" for="gp-wall"><span class="ptitle">Wall-clock timeout <InfoTip :text="guardrailsTips.wallTimeout" label="Wall-clock timeout" test="tip-guardrails-wall-timeout" /></span>
             <span class="hint">a run is stopped after this long</span></label>
           <div class="pctl">
             <input id="gp-wall" v-model="f.wallTimeout" class="num" inputmode="numeric" data-test="global-wallTimeoutSec" />
@@ -174,7 +178,7 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
           </div>
         </div>
         <div class="prow">
-          <label class="plabel" for="gp-idle">Idle timeout
+          <label class="plabel" for="gp-idle"><span class="ptitle">Idle timeout <InfoTip :text="guardrailsTips.idleTimeout" label="Idle timeout" test="tip-guardrails-idle-timeout" /></span>
             <span class="hint">a headless run with no progress for this long is stopped</span></label>
           <div class="pctl">
             <input id="gp-idle" v-model="f.idleTimeout" class="num" inputmode="numeric" data-test="global-idleTimeoutSec" />
@@ -190,10 +194,10 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         <h3>Network</h3>
         <p class="lead">The hosts every agent's sandbox may connect to (the CONNECT allowlist).</p>
         <div class="prow">
-          <div class="plabel">Allowed hosts
+          <div class="plabel"><span class="ptitle">Allowed hosts <InfoTip :text="guardrailsTips.allowHosts" label="Allowed hosts" test="tip-guardrails-allow-hosts" /></span>
             <span class="hint">beyond the model API and the team bus</span></div>
           <div class="pctl col">
-            <ListEditor v-model="f.allowHosts" v-model:draft="pending.allowHosts" placeholder="Add host, e.g. api.github.com or *.digicert.com" data-test="global-allowHosts" />
+            <ListEditor v-model="f.allowHosts" v-model:draft="pending.allowHosts" sorted placeholder="Add host, e.g. api.github.com or *.digicert.com" data-test="global-allowHosts" />
             <span class="hint">A host, or a domain allow: <code>*.digicert.com</code> is every subdomain of digicert.com (list digicert.com itself separately).</span>
             <p v-for="p in hostProblems" :key="p.host" class="problem" data-test="global-allowHosts-problem">{{ p.problem }}</p>
             <div class="presets">
@@ -209,20 +213,20 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         <h3>Files and folders</h3>
         <p class="lead">What every agent may read and write on this computer, on top of its team's own folders.</p>
         <div class="prow">
-          <div class="plabel">Folders agents may be granted
+          <div class="plabel"><span class="ptitle">Folders agents may be granted <InfoTip :text="guardrailsTips.grantableRoots" label="Folders agents may be granted" test="tip-guardrails-grantable-roots" /></span>
             <span class="hint">a team's settings can grant folders inside these</span></div>
           <div class="pctl col"><ListEditor v-model="f.grantableRoots" v-model:draft="pending.grantableRoots" mono placeholder="Add folder" data-test="global-grantableRoots" /></div>
         </div>
         <div class="prow">
-          <div class="plabel">Read-only for every agent</div>
+          <div class="plabel"><span class="ptitle">Read-only for every agent <InfoTip :text="guardrailsTips.readonly" label="Read-only for every agent" test="tip-guardrails-readonly" /></span></div>
           <div class="pctl col"><ListEditor v-model="f.readonly" v-model:draft="pending.readonly" mono placeholder="Add folder" data-test="global-readonly" /></div>
         </div>
         <div class="prow">
-          <div class="plabel">Read/write for every agent</div>
+          <div class="plabel"><span class="ptitle">Read/write for every agent <InfoTip :text="guardrailsTips.readwrite" label="Read/write for every agent" test="tip-guardrails-readwrite" /></span></div>
           <div class="pctl col"><ListEditor v-model="f.readwrite" v-model:draft="pending.readwrite" mono placeholder="Add folder" data-test="global-readwrite" /></div>
         </div>
         <div class="prow">
-          <div class="plabel">Denied for every agent</div>
+          <div class="plabel"><span class="ptitle">Denied for every agent <InfoTip :text="guardrailsTips.denied" label="Denied for every agent" test="tip-guardrails-denied" /></span></div>
           <div class="pctl col"><ListEditor v-model="f.denied" v-model:draft="pending.denied" mono placeholder="Add folder" data-test="global-denied" /></div>
         </div>
       </section>
@@ -231,7 +235,7 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         <h3>Desktop</h3>
         <p class="lead">What an agent's sandbox may share with your desktop session.</p>
         <div class="prow">
-          <label class="plabel" for="gp-clip">Clipboard
+          <label class="plabel" for="gp-clip"><span class="ptitle">Clipboard <InfoTip :text="guardrailsTips.clipboard" label="Clipboard" test="tip-guardrails-clipboard" /></span>
             <span class="hint">GUI access is always off in the MVP.</span></label>
           <div class="pctl">
             <select id="gp-clip" v-model="f.clipboard" data-test="global-clipboard"><option v-for="c in CLIPBOARD" :key="c">{{ c }}</option></select>
@@ -243,27 +247,29 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         <h3>Sandbox</h3>
         <p class="lead">How runs are isolated on this computer.</p>
         <div class="prow">
-          <div class="plabel">Backend</div>
+          <div class="plabel"><span class="ptitle">Backend <InfoTip :text="guardrailsTips.backend" label="Backend" test="tip-guardrails-backend" /></span></div>
           <div class="pctl"><span data-test="global-backend">{{ doc.app.backend }}: this OS's default sandbox backend (ProcessContainer, bubblewrap or Seatbelt).</span></div>
         </div>
       </section>
 
       <section class="card" data-test="global-guardrail">
-        <h3>Guardrail check</h3>
+        <h3>Guardrail check <InfoTip :text="guardrailsTips.guardrailCheck" label="Guardrail check" test="tip-guardrails-check" /></h3>
         <p class="lead">Runs the global policy alone as a synthetic agent.</p>
         <GuardrailPanel :api="api" :poll-ms="pollMs" run-label="Run check" />
       </section>
 
-      <footer class="savebar" data-test="global-savebar">
+      <!-- The save bar ends the page in its own place (never over a field), and only while there is something to save,
+           a save runs, or a save was refused. -->
+      <footer v-show="showBar" class="savebar" data-test="global-savebar">
         <span class="hint grow">Saving is refused if any rule breaks a floor (vendor hosts, IP literals, app folders) or the sandbox rejects the compiled request.</span>
         <span class="status">
           <span v-if="error" class="error" data-test="global-error">{{ error }}</span>
           <span v-else-if="dirty" class="hint" data-test="global-dirty">Unsaved changes</span>
-          <span v-else-if="saved" class="ok" data-test="global-saved"
-            title="The run limit applies to the next admission at once; other changes apply from each agent's next run.">Saved</span>
         </span>
         <button class="primary" data-test="save-global" :disabled="!dirty || saving" :aria-busy="saving" @click="save"><BusyLabel :busy="saving" text="Saving…">Save global policy</BusyLabel></button>
       </footer>
+      <p v-if="saved && !showBar" class="ok saved" data-test="global-saved"
+        title="The run limit applies to the next admission at once; other changes apply from each agent's next run.">Saved</p>
     </div>
   </Modal>
 </template>
@@ -277,6 +283,7 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
 .card h3 { margin: 0; font-size: 14px; }
 .lead { margin: 2px 0 6px; font-size: 12.5px; color: var(--muted); }
 .prow { display: grid; grid-template-columns: minmax(180px, 2fr) 3fr; gap: 6px 20px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.ptitle { display: inline-flex; align-items: center; gap: 5px; }
 .plabel { display: flex; flex-direction: column; gap: 2px; font-size: 13px; font-weight: 600; color: var(--ink); }
 .hint { font-size: 12px; font-weight: 400; color: var(--muted); }
 .problem { margin: 0; font-size: 12px; color: var(--bad); }
@@ -284,10 +291,11 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
 .pctl.col { flex-direction: column; align-items: stretch; }
 .num { width: 90px; }
 .presets { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.savebar { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 -4px 12px color-mix(in srgb, var(--ink) 8%, transparent); }
+/* In the page's flow after the last card: it never floats over a field. */
+.savebar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .savebar .status:empty { display: none; }
 .savebar .error { font-size: 12.5px; }
-.savebar .ok { font-weight: 600; font-size: 12.5px; }
+.saved { margin: 0; padding: 0 16px; font-weight: 600; font-size: 12.5px; color: var(--ok); }
 /* Narrow: the control drops below its label. */
 @container (max-width: 560px) {
   .prow { grid-template-columns: 1fr; }

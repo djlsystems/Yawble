@@ -2,6 +2,7 @@
 export const agentClis = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'grok', label: 'Grok (xAI)' },
+  { id: 'grok-unified', label: 'Grok (unified)' },
   { id: 'codex', label: 'Codex (OpenAI)' },
   { id: 'copilot', label: 'GitHub Copilot' },
   { id: 'antigravity', label: 'Antigravity (Google)' },
@@ -13,6 +14,26 @@ export type AgentCliId = (typeof agentClis)[number]['id'];
 export const installable: readonly string[] = ['claude', 'grok', 'codex', 'copilot'];
 
 export const cliLabel = (id: string): string => agentClis.find((c) => c.id === id)?.label ?? id;
+
+/**
+ * Which build of a CLI is installed, as agents.detect's variant names it (core: Agents/GrokDetector.cs): the 'grok' command
+ * is either the 1.0.x CLI ("Grok" agent) or the unified 2.x CLI ("Grok (unified)" agent). Null for no or an unknown variant.
+ */
+export function cliVariantLabel(variant: string | null | undefined): string | null {
+  if (variant === 'unified') return 'the unified Grok CLI (2.x)';
+  if (variant === 'legacy') return 'the Grok CLI 1.0.x';
+  return null;
+}
+
+/**
+ * The status chip of an agent whose CLI is installed in the other build (agents.detect's wrongAgent is set: Grok 1.0.x for
+ * "Grok (unified)", 2.x for "Grok"). Its runs stop before they start, so the tile says what it needs instead of "Found".
+ */
+export function wrongBuildLabel(cliId: string): string {
+  if (cliId === 'grok-unified') return 'Needs Grok 2.x';
+  if (cliId === 'grok') return 'Needs Grok 1.0.x';
+  return 'Cannot run this build';
+}
 
 /**
  * Where an agent's model sign-in is during its runs, as agents.commandLine's signInMode says it: "held" (the run's gateway

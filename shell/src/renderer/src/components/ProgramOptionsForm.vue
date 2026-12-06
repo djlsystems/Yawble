@@ -1,27 +1,70 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, useId } from 'vue';
 import type { Connection, EnvFromConnection, HostTaskDef, HostTaskInfo, TaskPreview } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { programNameFor } from '../programAsks';
 import BusyLabel from './BusyLabel.vue';
+import InfoTip from './InfoTip.vue';
 import OnlyOnComputer from './OnlyOnComputer.vue';
 import { cloudAllowed } from '../cloudAllows';
 import { vChange } from '../remoteAccess';
 
 /**
  * The options of one program agents may run (an entry's "Advanced"), and the same form empty for "Add a program
- * yourself": what runs (the program, its arguments, the repository and the folder inside it), its name, its time
- * limit, a secret from a Connection, what to check after it ran, and extra files whose change asks again. Saving an
- * entry that is always allowed asks again the next time. What an entry holds that the form does not offer (variables
- * of the person's passed on, asking again after every commit, its note) is kept as it is.
+ * yourself": what runs (the program, its arguments, and where: a repository and the folder inside it, or No repository
+ * and a folder of the team's), its name, its time limit, a secret from a Connection, what to check afterwards, and the
+ * files whose change asks again. Each field has an (i) that explains it with an example. Browse… picks the program or
+ * the folder with the computer's own file picker (not in a remote view, where the path is typed). Saving an entry that
+ * is always allowed asks again the next time. What an entry holds that the form does not offer (variables of the
+ * person's passed on, asking again after every commit, its note) is kept as it is.
  */
-const props = defineProps<{ api: YawbleApi; teamId: number; repos: string[]; entry: HostTaskInfo | null; busy?: boolean; saving?: boolean }>();
+// Shown in the program dialog (TasksPanel.vue); saveError: why its last Save or Ask me each time failed.
+const props = defineProps<{ api: YawbleApi; teamId: number; repos: string[]; entry: HostTaskInfo | null; busy?: boolean; saving?: boolean; saveError?: string | null }>();
 const emit = defineEmits<{ (e: 'save', def: HostTaskDef): void; (e: 'cancel'): void; (e: 'ask-each-time'): void }>();
 
 /** One "secret from a Connection" row: the variable, the Connection and which of its secret fields. */
 interface BindingRow { name: string; connectionId: number | null; field: string; connectionName: string }
-interface Form { name: string; repo: string; program: string; args: string; workdir: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string }
+/** repo NO_REPO: the program runs outside every repository, in `folder` (a full path), or the team's documents folder when it is empty. */
+interface Form { name: string; repo: string; program: string; args: string; workdir: string; folder: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string }
+const NO_REPO = '';
+/** Ties each label to its field. */
+const uid = `program-${useId()}`;
+
+/** The explanation behind each field's (i), with an example. */
+const tips = {
+  program: 'The program to run: a command on this computer such as az or npm, the full path of a program, or a script of a repository such as scripts/deploy.ps1.',
+  name: 'The name agents use to ask for it, e.g. deploy. Left empty, it is made from the command (npm test becomes npm-test).',
+  repo: 'The repository it runs in, for a script that lives in one, e.g. scripts/deploy.ps1 in main. Choose No repository for a program that does not need one, e.g. az or a tool in your own folder.',
+  workdir: 'The folder inside the repository it starts in, e.g. shell for the shell folder. A dot (.) is the repository itself.',
+  folder: 'Where it runs when it is in no repository: the full path of one of the team\'s folders, e.g. D:\\data\\reports. Empty: the team\'s documents folder.',
+  args: 'What follows the program on its command line, one per line, e.g. run and then test for npm run test.',
+  timeout: 'How long it may run before it is stopped, in seconds (10 to 7200), e.g. 600 for ten minutes.',
+  secret: 'A secret it needs, read from one of your Connections when it starts and given to it in a variable, e.g. DEPLOY_TOKEN from the Azure connection. The value is never shown and never reaches an agent.',
+  checkAfter: 'What to look at once it has run, to know it worked, e.g. a URL that must answer 200: https://example.org/health.',
+  watch: 'Files of the repository whose change makes Always allow ask you again, one per line, e.g. scripts/** for every file under scripts.',
+} as const;
+
+/** Whether a command runs a script of a repository: the program, or its first argument that is not an option, is a relative path or a script file. */
+const SCRIPT = /\.(ps1|psm1|sh|bash|py|js|mjs|cjs|ts|rb|pl|cmd|bat)$/i;
+/** A path that is not inside a repository: a drive or root path, UNC, ~, a URL, or one that starts with a variable. */
+const NOT_IN_A_REPO = /^([A-Za-z]:|[\\/]|~|%[^%]*%|\$)|:\/\//;
+/** The text without the spaces around it and one pair of matching quotes around it. */
+function unquoted(s: string): string {
+  const t = s.trim();
+  const m = /^(["'])(.*)\1$/s.exec(t);
+  return (m ? m[2] : t).trim();
+}
+function isRelativePath(text: string): boolean {
+  const p = unquoted(text);
+  if (!p || NOT_IN_A_REPO.test(p) || p.includes('=')) return false;
+  return /[\\/]/.test(p) || SCRIPT.test(p);
+}
+function runsARepositoryScript(program: string, args: string): boolean {
+  if (isRelativePath(program)) return true;
+  const first = lines(args).find((a) => !unquoted(a).startsWith('-'));
+  return first !== undefined && isRelativePath(first);
+}
 
 /** The core sends a binding's connectionId as a string ("7"); Connections have numeric ids. Normalised once, on load. */
 function connectionIdOf(v: number | string | null | undefined): number | null {
@@ -31,25 +74,73 @@ function connectionIdOf(v: number | string | null | undefined): number | null {
 }
 const kept = props.entry?.def ?? null;
 const form = ref<Form>(kept
-  ? { name: kept.name, repo: kept.repo, program: kept.program, args: kept.args.join('\n'), workdir: kept.workdir, timeoutSeconds: kept.timeoutSeconds, watch: kept.watch.join('\n'),
+  ? { name: kept.name, repo: kept.folder ? NO_REPO : kept.repo, program: kept.program, args: kept.args.join('\n'), workdir: kept.workdir, folder: kept.folder ?? '',
+    timeoutSeconds: kept.timeoutSeconds, watch: kept.watch.join('\n'),
     bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b.connectionId) })), checkAfter: kept.checkAfter ?? '' }
-  : { name: '', repo: props.repos[0] ?? 'main', program: '', args: '', workdir: '.', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '' });
+  : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '' });
 const preview = ref<TaskPreview | null>(null);
 const error = ref<string | null>(null);
+const noRepo = computed(() => form.value.repo === NO_REPO);
+/** The repositories offered: the team's, and an entry's own when the team no longer lists it. */
+const repoChoices = computed(() => (kept && !kept.folder && kept.repo && !props.repos.includes(kept.repo) ? [...props.repos, kept.repo] : props.repos));
+/**
+ * Until the person chooses in Repository (or for an entry that has its place already), the place follows the command:
+ * the team's first repository for a script of a repository, No repository otherwise.
+ */
+const repoChosen = ref(kept !== null);
+function followCommand() {
+  if (repoChosen.value) return;
+  form.value.repo = runsARepositoryScript(form.value.program, form.value.args) ? (props.repos[0] ?? 'main') : NO_REPO;
+}
+function onCommandInput() { followCommand(); void refreshPreview(); }
+function onRepoChange() { repoChosen.value = true; void refreshPreview(); }
 
 const lines = (s: string) => s.split(/\r?\n/).map((x) => x.trim()).filter((x) => x.length > 0);
 const oneLine = (s: string) => s.replace(/\s*\r?\n\s*/g, ' ').trim();
 const blankRow = (b: BindingRow) => !b.name.trim() && b.connectionId === null && !b.field;
-/** The entry as it is saved: the form's fields, a name made from the command when none is typed, and what the form does not offer kept. */
+/**
+ * The entry as it is saved: the form's fields, a name made from the command when none is typed, and what the form does
+ * not offer kept. With No repository it names no repository and no files to watch, is pinned by its files, and gives
+ * the folder when one is chosen (none: the core puts it in the team's documents folder).
+ */
 function defOf(f: Form): HostTaskDef {
   const args = lines(f.args);
   const checkAfter = oneLine(f.checkAfter);
+  const outside = f.repo === NO_REPO;
+  const folder = f.folder.trim();
   return {
-    name: f.name.trim() || programNameFor(f.program, args), repo: kept?.folder ? '' : f.repo, program: f.program.trim(), args, workdir: f.workdir.trim() || '.',
-    timeoutSeconds: Number(f.timeoutSeconds), envNames: kept?.envNames ?? [], watch: lines(f.watch), pinMode: kept?.pinMode ?? 'files', commandLineOnly: kept?.commandLineOnly ?? false,
+    name: f.name.trim() || programNameFor(f.program, args), repo: outside ? NO_REPO : f.repo, program: f.program.trim(), args, workdir: outside ? '.' : f.workdir.trim() || '.',
+    timeoutSeconds: Number(f.timeoutSeconds), envNames: kept?.envNames ?? [], watch: outside ? [] : lines(f.watch), pinMode: outside ? 'files' : kept?.pinMode ?? 'files',
+    commandLineOnly: kept?.commandLineOnly ?? false,
     envFromConnections: f.bindings.filter((b) => !blankRow(b)).map((b) => ({ name: b.name.trim(), connectionId: b.connectionId as number, field: b.field, connectionName: b.connectionName })),
-    ...(kept?.description ? { description: kept.description } : {}), ...(checkAfter ? { checkAfter } : {}), ...(kept?.folder ? { folder: kept.folder } : {}),
+    ...(kept?.params?.length ? { params: kept.params } : {}),
+    ...(kept?.description ? { description: kept.description } : {}), ...(checkAfter ? { checkAfter } : {}), ...(outside && folder ? { folder } : {}),
   };
+}
+
+/** The computer's own pickers: absent in a remote view (a browser cannot browse the computer), where the path is typed. */
+const canPickFile = typeof props.api.pickFile === 'function' && !props.api.remote;
+const canPickFolder = typeof props.api.pickFolder === 'function' && !props.api.remote;
+const picking = ref(false);
+/** Browse… for the program: the chosen file's full path fills Program; a cancelled pick leaves it as it was. */
+async function browseProgram() {
+  if (!props.api.pickFile || picking.value) return;
+  picking.value = true;
+  try {
+    const picked = await props.api.pickFile();
+    if (picked) { form.value.program = picked; onCommandInput(); }
+  } catch (e) { error.value = errorText(e); }
+  finally { picking.value = false; }
+}
+/** Browse… for the folder of a program in no repository; a cancelled pick leaves it as it was. */
+async function browseFolder() {
+  if (picking.value) return;
+  picking.value = true;
+  try {
+    const picked = await props.api.pickFolder();
+    if (picked) { form.value.folder = picked; void refreshPreview(); }
+  } catch (e) { error.value = errorText(e); }
+  finally { picking.value = false; }
 }
 
 /**
@@ -96,25 +187,55 @@ async function refreshPreview() {
 }
 function save() { emit('save', defOf(form.value)); }
 
-onMounted(() => { void loadConnections(); void refreshPreview(); });
+const programBox = ref<HTMLInputElement | null>(null);
+onMounted(() => { programBox.value?.focus(); void loadConnections(); void refreshPreview(); });
 </script>
 
 <template>
   <div class="form" data-test="task-form">
-    <h4>{{ entry ? 'Advanced' : 'Add a program yourself' }}</h4>
     <p v-if="!entry" class="muted small" data-test="task-form-intro">You only need this to set one up by hand. An agent that needs a program asks you, and it appears here once you allow it.</p>
     <p v-if="error" class="error small" data-test="task-form-error">{{ error }}</p>
     <div class="grid">
-      <label>Program <input v-model="form.program" class="mono" data-test="task-program" placeholder="az, npm, or scripts/deploy.ps1" @input="refreshPreview" /></label>
-      <label>Name (agents run it by this name)<input v-model="form.name" class="mono" :disabled="!!entry" data-test="task-name" placeholder="deploy" @input="refreshPreview" /></label>
-      <label v-if="!kept?.folder">Repository <select v-model="form.repo" data-test="task-repo" @change="refreshPreview"><option v-for="r in repos" :key="r" :value="r">{{ r }}</option></select></label>
-      <label v-if="!kept?.folder">Folder inside it <input v-model="form.workdir" class="mono" data-test="task-workdir" @input="refreshPreview" /></label>
-      <p v-if="kept?.folder" class="small wide" data-test="task-folder">Runs in <span class="mono">{{ kept.folder }}</span></p>
+      <div class="field">
+        <span class="head"><label :for="`${uid}-program`">Program</label><InfoTip :text="tips.program" label="Program" test="tip-program" /></span>
+        <span class="with-btn">
+          <input :id="`${uid}-program`" ref="programBox" v-model="form.program" class="mono" data-test="task-program" placeholder="az, npm, or scripts/deploy.ps1" @input="onCommandInput" />
+          <button v-if="canPickFile" type="button" data-test="task-program-browse" :disabled="picking" @click="browseProgram">Browse…</button>
+        </span>
+      </div>
+      <div class="field">
+        <span class="head"><label :for="`${uid}-name`">Name</label><InfoTip :text="tips.name" label="Name" test="tip-name" /></span>
+        <input :id="`${uid}-name`" v-model="form.name" class="mono" :disabled="!!entry" data-test="task-name" placeholder="deploy" @input="refreshPreview" />
+      </div>
+      <div class="field">
+        <span class="head"><label :for="`${uid}-repo`">Repository</label><InfoTip :text="tips.repo" label="Repository" test="tip-repo" /></span>
+        <select :id="`${uid}-repo`" v-model="form.repo" data-test="task-repo" @change="onRepoChange">
+          <option :value="NO_REPO" data-test="task-repo-none">No repository</option>
+          <option v-for="r in repoChoices" :key="r" :value="r">{{ r }}</option>
+        </select>
+      </div>
+      <div v-if="!noRepo" class="field">
+        <span class="head"><label :for="`${uid}-workdir`">Folder inside it</label><InfoTip :text="tips.workdir" label="Folder inside it" test="tip-workdir" /></span>
+        <input :id="`${uid}-workdir`" v-model="form.workdir" class="mono" data-test="task-workdir" @input="refreshPreview" />
+      </div>
+      <div v-else class="field">
+        <span class="head"><label :for="`${uid}-folder`">Folder (optional)</label><InfoTip :text="tips.folder" label="Folder" test="tip-folder" /></span>
+        <span class="with-btn">
+          <input :id="`${uid}-folder`" v-model="form.folder" class="mono" data-test="task-folder" placeholder="None: the team's documents folder" @change="refreshPreview" />
+          <button v-if="canPickFolder" type="button" data-test="task-folder-browse" :disabled="picking" @click="browseFolder">Browse…</button>
+        </span>
+      </div>
     </div>
-    <label class="block">Arguments, one per line<textarea v-model="form.args" rows="3" class="mono" data-test="task-args" @input="refreshPreview"></textarea></label>
-    <label class="block">Time limit, in seconds<input v-model.number="form.timeoutSeconds" type="number" min="10" max="7200" data-test="task-timeout" /></label>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-args`">Arguments</label><InfoTip :text="tips.args" label="Arguments" test="tip-args" /></span>
+      <textarea :id="`${uid}-args`" v-model="form.args" rows="3" class="mono" data-test="task-args" @input="onCommandInput"></textarea>
+    </div>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-timeout`">Time limit (seconds)</label><InfoTip :text="tips.timeout" label="Time limit" test="tip-timeout" /></span>
+      <input :id="`${uid}-timeout`" v-model.number="form.timeoutSeconds" type="number" min="10" max="7200" data-test="task-timeout" />
+    </div>
     <div class="block bindings" data-test="task-bindings">
-      <div class="label">A secret from a Connection</div>
+      <span class="head"><span class="label">Secret from a Connection</span><InfoTip :text="tips.secret" label="Secret from a Connection" test="tip-secret" /></span>
       <p class="muted small">The program gets it in a variable when it starts. The value is never shown, is hidden in the log, and never reaches an agent.</p>
       <template v-if="remote">
         <p v-for="b in form.bindings" :key="b.name" class="mono small" data-test="task-binding-text">{{ bindingText(b) }}</p>
@@ -143,10 +264,16 @@ onMounted(() => { void loadConnections(); void refreshPreview(); });
         <button class="small-btn" data-test="binding-add" @click="addBinding">+ Add a secret</button>
       </template>
     </div>
-    <label class="block">What to check after it ran (optional)<input v-model="form.checkAfter" data-test="task-check-after" placeholder="https://example.org/health answers 200" /></label>
-    <label v-if="!kept?.folder" class="block">Extra files whose change asks you again (optional, one per line)<textarea v-model="form.watch" rows="2" class="mono" data-test="task-watch" placeholder="scripts/**" @input="refreshPreview"></textarea></label>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-check`">Check afterwards (optional)</label><InfoTip :text="tips.checkAfter" label="Check afterwards" test="tip-check-after" /></span>
+      <input :id="`${uid}-check`" v-model="form.checkAfter" data-test="task-check-after" placeholder="https://example.org/health answers 200" />
+    </div>
+    <div v-if="!noRepo" class="field block">
+      <span class="head"><label :for="`${uid}-watch`">Ask me again if these files change (optional)</label><InfoTip :text="tips.watch" label="Ask me again if these files change" test="tip-watch" /></span>
+      <textarea :id="`${uid}-watch`" v-model="form.watch" rows="2" class="mono" data-test="task-watch" placeholder="scripts/**" @input="refreshPreview"></textarea>
+    </div>
     <p v-if="kept?.envNames.length" class="small" data-test="task-kept-env">It also gets these variables of yours: <span class="mono">{{ kept.envNames.join(', ') }}</span>.</p>
-    <p v-if="kept?.pinMode === 'commit'" class="small" data-test="task-kept-commit">You are asked again after every new commit on the base branch.</p>
+    <p v-if="kept?.pinMode === 'commit' && !noRepo" class="small" data-test="task-kept-commit">You are asked again after every new commit on the base branch.</p>
     <div v-if="preview" class="live" data-test="task-preview">
       <p v-if="preview.problem" class="error small" data-test="task-problem">{{ preview.problem }}</p>
       <template v-else>
@@ -158,7 +285,8 @@ onMounted(() => { void loadConnections(); void refreshPreview(); });
         <p v-for="w in preview.warnings" :key="w" class="small warn">{{ w }}</p>
       </template>
     </div>
-    <div class="row">
+    <p v-if="saveError" class="error" data-test="task-form-save-error">{{ saveError }}</p>
+    <div class="row foot">
       <OnlyOnComputer :api="api" group="hostPrograms" />
       <button class="primary" v-change :disabled="!maySave || busy || !form.program.trim() || bindingsProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
       <button :disabled="busy" data-test="task-cancel-edit" @click="emit('cancel')">Cancel</button>
@@ -168,12 +296,15 @@ onMounted(() => { void loadConnections(); void refreshPreview(); });
 </template>
 
 <style scoped>
-.form { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 10px 0; background: var(--surface); }
+.foot { margin-top: 10px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 .wide { grid-column: 1 / -1; }
-label { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
-label.block { margin-top: 8px; }
+.field { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; min-width: 0; }
+.field.block { margin-top: 8px; }
+.head { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; }
+.with-btn { display: flex; gap: 6px; align-items: center; }
+.with-btn input { flex: 1; min-width: 0; }
 input, select, textarea { font: inherit; font-size: 13px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; }
 .live { margin: 8px 0; padding: 6px 8px; background: var(--surface-sunken); border-radius: 6px; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
@@ -186,6 +317,5 @@ input, select, textarea { font: inherit; font-size: 13px; padding: 4px 7px; bord
 .bindings .label { font-size: 12.5px; }
 .binding { margin: 4px 0; }
 .small-btn { font-size: 12.5px; margin-top: 2px; }
-h4 { margin: 0 0 6px; font-size: 13px; }
 @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
 </style>

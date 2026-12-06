@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import type {
-  AgentProfileRow, AvailableBackend, CommandLines, CredentialStatus, MemberPolicyView, MemberRow, PolicyPatchDoc,
+  AgentModelList, AgentProfileRow, AvailableBackend, CommandLines, CredentialStatus, MemberPolicyView, MemberRow, PolicyPatchDoc,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi, when } from '../api';
@@ -11,7 +11,7 @@ import { confirmDialog } from '../confirm';
 import FolderAccess from './FolderAccess.vue';
 import { agentClis } from '../agentClis';
 import { agentDefaultLabel } from '../agentArgs';
-import { modelOptions, modelOptionText, type ModelOption } from '../modelOptions';
+import { isOffered, modelOptions, modelOptionText, notOfferedText, type ModelOption } from '../modelOptions';
 import GuardrailPanel from './GuardrailPanel.vue';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
 import Modal from './Modal.vue';
@@ -56,6 +56,9 @@ const modelOpts = ref<ModelOption[]>([]);
 const modelList = computed(() => modelOpts.value.map((o) => o.model));
 const cmdLines = ref<CommandLines | null>(null);
 const CUSTOM_MODEL = '__custom__';
+// A stored model the agent no longer offers: shown as "<name> (no longer offered)" until the person picks something.
+const STALE_MODEL = '__stale__';
+const modelAnswer = ref<AgentModelList | null>(null);
 const modelPick = ref('');
 const agentOptions = computed(() => agentChoices.value.length
   ? agentChoices.value.map((a) => ({ id: a.name, label: a.custom ? `${a.name} (my agent)` : (agentClis.find((c) => c.id === a.name)?.label ?? a.name) }))
@@ -64,13 +67,16 @@ const agentDefault = computed(() => agentChoices.value.find((a) => a.name === ge
 const baseCli = computed(() => agentChoices.value.find((a) => a.name === general.cli)?.baseCli ?? general.cli);
 
 function syncPick() {
-  modelPick.value = !general.model ? '' : modelList.value.includes(general.model) ? general.model : CUSTOM_MODEL;
+  modelPick.value = !general.model ? ''
+    : !isOffered(modelAnswer.value, general.model) ? STALE_MODEL
+    : modelList.value.includes(general.model) ? general.model : CUSTOM_MODEL;
 }
 async function refreshAgentInfo() {
   try {
     const l = await api.call('agents.models', { cli: baseCli.value });
+    modelAnswer.value = l;
     modelOpts.value = modelOptions(l);
-  } catch { modelOpts.value = []; }
+  } catch { modelAnswer.value = null; modelOpts.value = []; }
   syncPick();
   await refreshPreview();
 }
@@ -81,7 +87,7 @@ async function refreshPreview() {
 }
 function onModelPick() {
   if (modelPick.value !== CUSTOM_MODEL) general.model = modelPick.value;
-  else if (modelList.value.includes(general.model)) general.model = '';
+  else if (modelList.value.includes(general.model) || !isOffered(modelAnswer.value, general.model)) general.model = '';
   void refreshPreview();
 }
 async function onAgentChange() {
@@ -300,6 +306,7 @@ const loosenChanged = () => { preview.value = null; };
       </label>
       <label>Model
         <select v-model="modelPick" data-test="member-model-pick" @change="onModelPick">
+          <option v-if="modelPick === STALE_MODEL" :value="STALE_MODEL" disabled data-test="member-model-stale">{{ notOfferedText(general.model) }}</option>
           <option value="">{{ agentDefaultLabel(agentDefault) }}</option>
           <option v-for="o in modelOpts" :key="o.model" :value="o.model" :data-from="o.from || undefined">{{ modelOptionText(o) }}</option>
           <option :value="CUSTOM_MODEL">Custom…</option>

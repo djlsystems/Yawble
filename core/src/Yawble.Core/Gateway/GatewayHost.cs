@@ -237,9 +237,16 @@ public sealed record RunGatewaySpec(
     /// </summary>
     public ReadWebTeamSetting? ReadWeb { get; init; }
 
+    /// <summary>
+    /// Hosts this run never reaches by CONNECT, whatever <see cref="AllowHosts"/> or Read the web say (a floor for the run's
+    /// mode, <see cref="Sandboxing.AgentPresets.NeverConnectHosts"/>). Each entry is an exact host or "*.domain" for its
+    /// subdomains, matched case-insensitively and without trailing dots. Refused without a network ask.
+    /// </summary>
+    public IReadOnlyList<string> NeverConnect { get; init; } = [];
+
     public static IReadOnlySet<string> VhostsFor(string cli, GrokMode grokMode) => cli switch
     {
-        "grok" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { grokMode == GrokMode.ApiKey ? Vhosts.Xai : Vhosts.Grok },
+        "grok" or "grok-unified" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { grokMode == GrokMode.ApiKey ? Vhosts.Xai : Vhosts.Grok },
         // Codex, Copilot, Antigravity: their own hosts by CONNECT (AgentPresets.PassthroughHosts); no model vhost.
         "codex" or "copilot" or "antigravity" => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
         _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Vhosts.Model },
