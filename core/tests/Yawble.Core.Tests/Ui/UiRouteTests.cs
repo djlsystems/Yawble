@@ -100,6 +100,7 @@ public class UiRouteTests
         roles.list: read
         roles.remove: change
         roles.save: change
+        runs.processes: read
         skills.conciergeLessons: read
         skills.delete: change
         skills.list: read

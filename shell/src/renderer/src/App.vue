@@ -39,6 +39,7 @@ import { installCommitResolve } from './commitResolve';
 import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
+import HostRunsIndicator from './components/HostRunsIndicator.vue';
 import { alertCounts, alertsOf } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
@@ -446,6 +447,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <ThemeToggle v-if="!embed" />
         <!-- The bell sits between the theme switch and the gear, only while something waits for the person. -->
         <AlertBell :alerts="alerts" :sound="api.remote ? null : alertSoundOn" @open="openAlert" @sound="setAlertSound" />
+        <!-- Every team's host runs, right after the bell, only while one runs or waits; a row opens its live view. -->
+        <HostRunsIndicator />
         <!-- Settings is this gear at the top right, just right of the theme switch (desktop window, remote view, phone). -->
         <button class="ghost gear" :class="{ on: view === 'settings' }" type="button" data-testid="settings-gear" data-test="settings-gear" title="Settings" aria-label="Settings"
           :aria-current="view === 'settings' ? 'page' : undefined" @click="go('settings')"><Icon name="settings" :size="18" /></button>

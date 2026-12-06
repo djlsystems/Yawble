@@ -45,8 +45,11 @@ public sealed class ConPtyProcess : IDisposable
     /// <summary>
     /// Starts <paramref name="commandLine"/> (an exact Windows command line) on a new pseudo console.
     /// <paramref name="configureJob"/> sets the job's limits while the process is in the job and still suspended.
+    /// <paramref name="desktop"/> ("station\desktop", <see cref="RunDesktop.Name"/>) is the desktop it and everything it
+    /// starts open their windows on; null keeps the core's own.
     /// </summary>
-    public static ConPtyProcess Start(string commandLine, PtySize size, string? workingDirectory = null, Action<SafeFileHandle>? configureJob = null)
+    public static ConPtyProcess Start(string commandLine, PtySize size, string? workingDirectory = null, Action<SafeFileHandle>? configureJob = null,
+        string? desktop = null)
     {
         if (!CreatePipe(out var ptyInRead, out var inputWrite, IntPtr.Zero, 0)) throw new Win32Exception();
         if (!CreatePipe(out var outputRead, out var ptyOutWrite, IntPtr.Zero, 0)) throw new Win32Exception();
@@ -68,10 +71,7 @@ public sealed class ConPtyProcess : IDisposable
             if (!UpdateProcThreadAttribute(attrList, 0, ProcThreadAttributePseudoConsole, pc, IntPtr.Size, IntPtr.Zero, IntPtr.Zero))
                 throw new Win32Exception();
 
-            var si = new StartupInfoEx { StartupInfo = { cb = Marshal.SizeOf<StartupInfoEx>() }, lpAttributeList = attrList };
-            // Explicitly no std handles: without this the child can inherit the core's own redirected stdio instead of
-            // the pseudo console (the core runs with piped stdio under the Electron shell).
-            si.StartupInfo.dwFlags = StartfUseStdHandles;
+            var si = NewStartupInfo(attrList, desktop);
 
             var cmd = new StringBuilder(commandLine);
             if (!CreateProcessW(null, cmd, IntPtr.Zero, IntPtr.Zero, false,
@@ -113,6 +113,17 @@ public sealed class ConPtyProcess : IDisposable
                 Marshal.FreeHGlobal(attrList);
             }
         }
+    }
+
+    /// <summary>The STARTUPINFOEX the process is created with: the attribute list, no std handles, and the desktop.</summary>
+    internal static StartupInfoEx NewStartupInfo(IntPtr attrList, string? desktop)
+    {
+        var si = new StartupInfoEx { StartupInfo = { cb = Marshal.SizeOf<StartupInfoEx>() }, lpAttributeList = attrList };
+        // Explicitly no std handles: without this the child can inherit the core's own redirected stdio instead of
+        // the pseudo console (the core runs with piped stdio under the Electron shell).
+        si.StartupInfo.dwFlags = StartfUseStdHandles;
+        si.StartupInfo.lpDesktop = desktop;
+        return si;
     }
 
     /// <summary>Exit code once the process has ended; null while it runs.</summary>
@@ -171,7 +182,7 @@ public sealed class ConPtyProcess : IDisposable
     private const uint ExtendedStartupInfoPresent = 0x00080000;
     private const uint CreateSuspended = 0x00000004;
     private const uint CreateUnicodeEnvironment = 0x00000400;
-    private const int StartfUseStdHandles = 0x00000100;
+    internal const int StartfUseStdHandles = 0x00000100;
     private static readonly IntPtr ProcThreadAttributePseudoConsole = 0x00020016;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
 
@@ -183,7 +194,7 @@ public sealed class ConPtyProcess : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct StartupInfo
+    internal struct StartupInfo
     {
         public int cb;
         public string? lpReserved, lpDesktop, lpTitle;
@@ -193,7 +204,7 @@ public sealed class ConPtyProcess : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct StartupInfoEx
+    internal struct StartupInfoEx
     {
         public StartupInfo StartupInfo;
         public IntPtr lpAttributeList;

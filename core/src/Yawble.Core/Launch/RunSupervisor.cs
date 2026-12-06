@@ -34,7 +34,9 @@ public static class RunEnds
 /// <summary>
 /// What the supervisor observed. KillLatency: from the kill decision to the sandbox reported gone. Limit: the hard limit
 /// the run was stopped on (the backend's report, or the core's disk quota); such a run ends Failed, and its reason is
-/// <see cref="SandboxLimitHit.Reason"/>.
+/// <see cref="SandboxLimitHit.Reason"/>. WindowShown: a run ended at its timeout or idle limit while a window was shown on
+/// its hidden desktop: the line naming it (<see cref="ShownWindows.Line"/>), also in the run's output; the end reason
+/// carries it after its own (<see cref="ShownWindows.WithShown"/>).
 /// </summary>
 public sealed record SupervisedExit(
     RunEnd End,
@@ -46,7 +48,8 @@ public sealed record SupervisedExit(
     bool EndedAfterAnswer = false,
     int LeftBehind = 0,
     int TreeSignalled = 0,
-    SandboxLimitHit? Limit = null);
+    SandboxLimitHit? Limit = null,
+    string? WindowShown = null);
 
 public sealed class SupervisorOptions
 {
@@ -262,6 +265,8 @@ public sealed class RunSupervisor
 
     private SupervisedExit KillAndReap(RunEnd reason, long started)
     {
+        // A run stuck on a window (an error dialog no one can see): what it shows is read before the kill takes it away.
+        var shown = reason is RunEnd.Timeout or RunEnd.Idle ? WindowShown() : null;
         var killAt = Stopwatch.GetTimestamp();
         try
         {
@@ -284,7 +289,25 @@ public sealed class RunSupervisor
         // Past the bound: free the handle (which kills again) and record the gap rather than wait forever.
         if (exit is null) _process.Dispose();
         return new SupervisedExit(reason, exit?.TimedOut == true ? null : exit?.ExitCode, exit?.TimedOut == true,
-            _clock.GetElapsedTime(started), latency, exit is null);
+            _clock.GetElapsedTime(started), latency, exit is null, WindowShown: shown);
+    }
+
+    /// <summary>The line for the windows the run shows on its hidden desktop, written to its output too; null when none.</summary>
+    private string? WindowShown()
+    {
+        if (_process is not IShownWindows windows) return null;
+        string? line;
+        try
+        {
+            line = windows.WindowsShown();
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+        if (string.IsNullOrEmpty(line)) return null;
+        _output?.Write(System.Text.Encoding.UTF8.GetBytes("\r\n" + line + "\r\n"));
+        return line;
     }
 
     private static Task Pump(Stream stream, IRunOutput? sink) => Task.Factory.StartNew(() =>
