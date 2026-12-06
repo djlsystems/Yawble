@@ -2,7 +2,8 @@
 // The Scripts page: every script with the teams that use it, and the designer for one: its files as a tree, the open
 // file in the editor (script.json as a form), the run's output below, the code concierge on the right (a chat with an
 // agent that edits the script's files; it can be hidden), and in the header Run as (the team a run, the settings and
-// the list of runs are for, when more than one team uses the script), Run, Debug, Stop, History, Save and a menu with
+// the list of runs are for, when more than one team uses the script), Run, Debug, Stop, History, Explain (a chart and plain words
+// on what the script does: ScriptExplainDialog.vue), Save and a menu with
 // Settings, Teams…, Duplicate, Export and Delete. A script stands by itself: a team uses it once it is enabled on the
 // team, and a script no team uses (Unassigned) is edited, checked and saved but not run. A phone shows one pane at a time.
 // In the app's own window the editor's gutter sets breakpoints and Debug starts a run that stops at them: the paused
@@ -13,7 +14,7 @@
 // versions and chat; every button that changes something is marked v-change and the editor takes no typing.
 // The list is ScriptLibrary.vue, the editor ScriptEditorPane.vue and the output ScriptRunView.vue; the open file's
 // state is in scriptFileState.ts and the runs' and the Debug run's in scriptRunState.ts.
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -25,6 +26,7 @@ import BusyLabel from '../components/BusyLabel.vue';
 import Modal from '../components/Modal.vue';
 import ScriptFilesTree from './ScriptFilesTree.vue';
 import ScriptHistory from './ScriptHistory.vue';
+import ScriptExplainDialog from './ScriptExplainDialog.vue';
 import ScriptSettingsDialog from './ScriptSettingsDialog.vue';
 import ScriptCodePane from './ScriptCodePane.vue';
 import ScriptLibrary, { type LibraryForms } from './ScriptLibrary.vue';
@@ -191,7 +193,10 @@ async function closeScript() {
 
 // ---------------------------------------------------------------- save, history, settings, copy, export, delete
 
-const dialog = ref<'history' | 'settings' | 'duplicate' | 'teams' | 'breaks' | null>(null);
+const dialog = ref<'history' | 'settings' | 'duplicate' | 'teams' | 'breaks' | 'explain' | null>(null);
+/** Explain's button: focus goes back to it when its dialog closes. */
+const explainButton = ref<HTMLButtonElement | null>(null);
+function closeExplain() { dialog.value = null; void nextTick(() => explainButton.value?.focus()); }
 const menuOpen = ref(false);
 
 /** Opens a dialog on the script as it is now: what is typed is written and the script read again first. */
@@ -421,6 +426,7 @@ watch(scriptRequest, (r) => { if (r) void openScript(r.id, r.teamId); }, { immed
         <button v-change data-test="script-stop" :disabled="!going || busy.is('stop')" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
         <button v-if="!phone && !codeShown" data-test="script-code-show" title="Show this script's Concierge: a chat with an agent that edits this script's files" @click="showCode(true)">Concierge</button>
         <button data-test="script-history-open" title="The saved versions: when, who saved each and from where" @click="show('history')">History</button>
+        <button ref="explainButton" data-test="script-explain-open" title="What this script does, explained for someone new to it: a chart of its steps and plain words" @click="show('explain')">Explain</button>
         <button v-change class="primary" data-test="script-save" title="Save the files as a version: on every team that uses the script, triggers, tells and agents run the last saved version" :disabled="busy.is('save')" @click="save()"><BusyLabel :busy="busy.is('save', 'save')" text="Saving…">Save</BusyLabel></button>
         <div class="more">
           <button data-test="script-more" aria-haspopup="menu" :aria-expanded="menuOpen" aria-label="More" title="More" @click="menuOpen = !menuOpen" @keydown.esc="menuOpen = false">⋯</button>
@@ -474,6 +480,7 @@ watch(scriptRequest, (r) => { if (r) void openScript(r.id, r.teamId); }, { immed
         </div>
       </div>
 
+      <ScriptExplainDialog v-if="dialog === 'explain'" :api="api" :script="open" :file="file" :text="text" @close="closeExplain" />
       <ScriptHistory v-if="dialog === 'history'" :api="api" :script="open" @close="dialog = null" @restored="restored" />
       <ScriptSettingsDialog v-if="dialog === 'settings'" :api="api" :script="open" @close="dialog = null" @saved="settingsSaved" />
       <Modal v-if="dialog === 'duplicate'" :title="`Duplicate ${open.name}`" @close="dialog = null">

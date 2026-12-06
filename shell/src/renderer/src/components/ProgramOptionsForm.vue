@@ -113,6 +113,7 @@ function defOf(f: Form): HostTaskDef {
     timeoutSeconds: Number(f.timeoutSeconds), envNames: kept?.envNames ?? [], watch: outside ? [] : lines(f.watch), pinMode: outside ? 'files' : kept?.pinMode ?? 'files',
     commandLineOnly: kept?.commandLineOnly ?? false,
     envFromConnections: f.bindings.filter((b) => !blankRow(b)).map((b) => ({ name: b.name.trim(), connectionId: b.connectionId as number, field: b.field, connectionName: b.connectionName })),
+    ...(kept?.params?.length ? { params: kept.params } : {}),
     ...(kept?.description ? { description: kept.description } : {}), ...(checkAfter ? { checkAfter } : {}), ...(outside && folder ? { folder } : {}),
   };
 }

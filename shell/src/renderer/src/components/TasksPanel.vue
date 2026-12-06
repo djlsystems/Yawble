@@ -7,7 +7,7 @@ import type {
 import type { YawbleApi } from '../../../shared/ipc';
 import { readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
-import { agoWords, entryAskerWords } from '../programAsks';
+import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } from '../programAsks';
 import { requesterName } from '../requester';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -142,10 +142,13 @@ async function runNow(t: HostTaskInfo) {
   await act(async () => {
     const r = await api.call('tasks.runNow', { teamId: team(), name: t.def.name });
     if (r.kind === 'refused') throw new Error(r.text);
-    notice.value = 'Started. Its result appears under Recent runs.';
+    // Allowed, but it waits for another run to finish: the core's words say which.
+    notice.value = r.kind === 'queued' ? r.text : 'Started. Its result appears under Recent runs.';
   }, undefined, `run:${t.def.name}`);
 }
 const cancel = (runId: number) => act(() => api.call('tasks.cancel', { runId }), 'Stopping it, and everything it started. Whoever asked is told.', `stop:${runId}`);
+/** Cancel of a run that waits for another: it never starts. */
+const cancelQueued = (runId: number) => act(() => api.call('tasks.cancel', { runId }), 'Cancelled: it will not run.', `cancel:${runId}`);
 
 const answer = (a: IntegrationAsk, what: 'once' | 'always' | 'decline', note = '') => act(async () => {
   if (what === 'decline') {
@@ -157,6 +160,7 @@ const answer = (a: IntegrationAsk, what: 'once' | 'always' | 'decline', note = '
   // Nothing ran: it cannot run now (said in the core's words), or what would run changed while the request waited.
   if (r?.kind === 'refused') throw new Error(r.text ?? 'It could not run.');
   notice.value = r?.kind === 'asked' ? 'What would run changed while the request waited, so nothing ran. The request now shows what changed.'
+    : r?.kind === 'queued' ? r.text
     : what === 'always' ? 'Allowed always for this team. It runs now.' : 'Allowed once. It runs now.';
 }, undefined, `ask:${a.id}:${what}`);
 const pendingOf = (a: IntegrationAsk) => (['once', 'always', 'decline'] as const).find((w) => doing.value === `ask:${a.id}:${w}`) ?? null;
@@ -170,14 +174,40 @@ const whereText = (t: HostTaskInfo) => t.def.folder ? t.def.folder
 const askedText = (t: HostTaskInfo) => t.origin === 'request'
   ? `Asked by ${entryAskerWords(t.askedBy)}${t.reason ? `: ${t.reason}` : '.'}`
   : t.def.description ? `You set this up: ${t.def.description}` : 'You set this up.';
+/** The run a queued run waits for: "run 36 (test-ref-credits)", "run 36" without its name, "another run" when the core does not say. */
+const waitedRun = (r: TaskRun) => (r.waitsForRunId == null ? 'another run'
+  : `run ${r.waitsForRunId}${r.waitsForTaskName ? ` (${r.waitsForTaskName})` : ''}`);
 const runText = (r: TaskRun) =>
-  r.state === 'running' ? 'running' : r.state === 'interrupted' ? 'cut off when the app closed' : r.state === 'refused' ? 'did not start'
+  r.state === 'running' ? 'running' : r.state === 'queued' ? `waiting for ${waitedRun(r)}`
+    : r.state === 'not-run' ? (r.notRunReason ? `did not run: ${r.notRunReason}` : 'did not run')
+    : r.state === 'interrupted' ? 'cut off when the app closed' : r.state === 'refused' ? 'did not start'
     : r.timedOut ? 'stopped at its time limit' : r.killedBy === 'person' ? 'stopped by you' : r.exitCode === 0 ? 'ended well (exit 0)' : `failed (exit ${r.exitCode})`;
 const lastText = (t: HostTaskInfo) => {
   const r = t.lastRun;
   if (!r) return 'Has not run yet.';
+  if (r.state === 'queued') return 'Waiting to start.';
   const when = agoWords(r.endedAt ?? r.startedAt);
   return r.state === 'running' ? 'Running now.' : `Last run${when ? ` ${when}` : ''}: ${runText(r)}.`;
+};
+/** An entry's runs that wait for another run, first to start first (from tasks.list's queuedRunIds; the run row, when listed, names what it waits for). */
+const queuedOf = (t: HostTaskInfo) => (t.queuedRunIds ?? []).map((id) => ({ id, run: runs.value.find((r) => r.id === id) ?? null }));
+const queuedText = (run: TaskRun | null) => `Allowed: waits for ${run ? waitedRun(run) : 'another run'} to finish`;
+/** An entry's parameters (the definition's, else beside it); none for a program without them. */
+const paramsOfTask = (t: HostTaskInfo) => paramsOf(t.def.params ?? t.params);
+/** "commit (a commit of the repository), jobs (a whole number from 1 to 8)". */
+const takesText = (t: HostTaskInfo) => paramsOfTask(t).map((p) => `${p.name} (${paramKindWords(p)})`).join(', ');
+/** The last runs of an entry with parameters, newest first, each with the values it ran with. */
+const RUNS_PER_ENTRY = 5;
+const runsOf = (t: HostTaskInfo) => runs.value.filter((r) => r.task === t.def.name && r.state !== 'queued').slice(0, RUNS_PER_ENTRY);
+/** A run's values for a Recent runs row: those of its entry's parameters when the entry is listed. */
+const valuesOfRun = (r: TaskRun) => {
+  const t = tasks.value.find((x) => x.def.name === r.task);
+  return runValuesText(r.values, t ? paramsOfTask(t) : []);
+};
+const runLine = (r: TaskRun) => {
+  const values = valuesOfRun(r);
+  const when = r.state === 'running' ? '' : agoWords(r.endedAt ?? r.startedAt);
+  return [`Run ${r.id}`, values || null, runText(r), when || null].filter((x): x is string => !!x).join(' · ');
 };
 const durationOf = (r: TaskRun) => (r.endedAt ? `${Math.round((Date.parse(r.endedAt) - Date.parse(r.startedAt)) / 1000)} s` : '');
 
@@ -223,11 +253,19 @@ onMounted(load);
             <span class="muted"> · runs in {{ whereText(t) }} · named <span class="mono">{{ t.def.name }}</span></span>
           </div>
           <div class="small" data-test="task-asked">{{ askedText(t) }}</div>
+          <div v-if="paramsOfTask(t).length" class="small" data-test="task-params"><span class="muted">Takes:</span> {{ takesText(t) }}</div>
           <div class="small" data-test="task-last">{{ lastText(t) }}<template v-if="t.lastRun?.requestedBy"> Asked by {{ requesterName(t.lastRun.requestedBy) }}.</template></div>
+          <ul v-if="paramsOfTask(t).length && runsOf(t).length" class="small runs" data-test="task-param-runs">
+            <li v-for="r in runsOf(t)" :key="r.id" :data-test="`task-param-run-${r.id}`">{{ runLine(r) }}</li>
+          </ul>
           <div v-if="t.def.checkAfter" class="small" data-test="task-check-after-text"><span class="muted">Check after:</span> {{ t.def.checkAfter }}</div>
           <div v-for="b in t.def.envFromConnections ?? []" :key="b.name" class="small" data-test="task-binding-text">Gets the {{ b.field }} from your {{ b.connectionName }} connection (as <span class="mono">{{ b.name }}</span>).</div>
           <div v-if="t.pendingAskId" class="small warn" data-test="task-waiting">A request to run it waits for your answer.</div>
           <div v-if="t.problem" class="small warn" data-test="task-problem-text">It cannot run now: {{ t.problem }}</div>
+          <div v-for="q in queuedOf(t)" :key="q.id" class="small row" :data-test="`task-queued-${q.id}`">
+            <span data-test="task-queued-text">{{ queuedText(q.run) }}</span>
+            <button :disabled="busy" data-test="task-cancel" @click="cancelQueued(q.id)"><BusyLabel :busy="doing === `cancel:${q.id}`" text="Cancelling…">Cancel</BusyLabel></button>
+          </div>
         </div>
         <button v-if="t.runningRunId" :disabled="busy" data-test="task-stop" @click="cancel(t.runningRunId)"><BusyLabel :busy="doing === `stop:${t.runningRunId}`" text="Stopping…">Stop</BusyLabel></button>
         <button v-else :disabled="busy || (t.confirmed === false && !cloudAllowed(api, 'hostPrograms'))" data-test="task-run-now"
@@ -256,11 +294,14 @@ onMounted(load);
     <table v-else class="tbl" data-test="task-runs">
       <template v-for="r in runs" :key="r.id">
       <tr :data-test="`task-run-${r.id}`" @click="openRun = openRun === r.id ? null : r.id">
-        <td>#{{ r.id }}</td><td class="mono">{{ r.task }}</td>
-        <td :class="r.state === 'done' && r.exitCode === 0 ? 'ok' : r.state === 'running' ? 'muted' : 'warn'">{{ runText(r) }}</td>
+        <td>#{{ r.id }}</td><td class="mono">{{ r.task }}<span v-if="valuesOfRun(r)" class="muted" data-test="run-values"> ({{ valuesOfRun(r) }})</span></td>
+        <td :class="r.state === 'done' && r.exitCode === 0 ? 'ok' : r.state === 'running' || r.state === 'queued' ? 'muted' : 'warn'" data-test="run-state">{{ runText(r) }}</td>
         <td class="muted">{{ durationOf(r) }}</td>
         <td class="muted">{{ r.requestedBy ? requesterName(r.requestedBy) : 'you' }}</td>
-        <td><button v-if="r.state === 'running'" class="mini" data-test="run-stop" :disabled="busy" @click.stop="cancel(r.id)"><BusyLabel :busy="doing === `stop:${r.id}`" text="Stopping…">Stop</BusyLabel></button></td>
+        <td>
+          <button v-if="r.state === 'running'" class="mini" data-test="run-stop" :disabled="busy" @click.stop="cancel(r.id)"><BusyLabel :busy="doing === `stop:${r.id}`" text="Stopping…">Stop</BusyLabel></button>
+          <button v-else-if="r.state === 'queued'" class="mini" data-test="run-cancel" :disabled="busy" @click.stop="cancelQueued(r.id)"><BusyLabel :busy="doing === `cancel:${r.id}`" text="Cancelling…">Cancel</BusyLabel></button>
+        </td>
       </tr>
       <tr v-if="openRun === r.id"><td class="detail" colspan="6">
           <div class="small">Started {{ r.startedAt }}<template v-if="r.endedAt">, ended {{ r.endedAt }}</template></div>
@@ -298,5 +339,6 @@ select { font: inherit; font-size: 13px; padding: 4px 7px; border: 1px solid var
 .switch { font-size: 12.5px; white-space: nowrap; }
 .cover { margin: 6px 0 2px; padding: 6px 10px; background: var(--surface-2); border-radius: 6px; overflow-wrap: anywhere; }
 .cover ul { margin: 4px 0 6px; padding-left: 18px; }
+.runs { margin: 2px 0; padding-left: 18px; overflow-wrap: anywhere; }
 h4 { margin: 12px 0 4px; font-size: 13px; }
 </style>
