@@ -75,6 +75,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "monitor.readWeb", "teams.readWebSites",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
+        // The Teams page's view (tiles or details) as kept (app.setTeamsView is audited).
+        "app.teamsView",
         // Needs you's release setup checklists, polled (Check again and the checkout update are audited).
         "teams.releaseChecklists",
         // The Team page's bottleneck banner, polled beside teams.agents.
