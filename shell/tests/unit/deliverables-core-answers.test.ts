@@ -81,8 +81,8 @@ describe('the real core answers, as the page shows them', () => {
     expect(w.find('[data-test=deliverables-chip-needs-you] [data-test=deliverables-chip-count]').text()).toBe('1');
     expect(w.find('[data-test=deliverables-chip-closed] [data-test=deliverables-chip-count]').text()).toBe('2');
     expect(w.find('[data-test=deliverables-summary]').text()).toContain('4 open · 1 needs you · 1 completed today');
-    // The page asks only the contract's parameters.
-    for (const c of f0(w)) expect(Object.keys(c).every((k) => ['teamId', 'q', 'state', 'limit'].includes(k))).toBe(true);
+    // The page asks only the contract's parameters, which include tz (the page's zone for "completed today").
+    for (const c of f0(w)) expect(Object.keys(c).every((k) => ['teamId', 'q', 'state', 'limit', 'tz'].includes(k))).toBe(true);
   });
 
   it('the Status words and tooltips for the core\'s live states (lease, slot, needs-you with a run on it)', async () => {
