@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Yawble.Core.Launch;
 using Yawble.Core.Sandboxing;
@@ -109,4 +110,50 @@ public sealed class RunProcessSourceTests
         Assert.True(ConPtyProcess.CloseWithin(() => throw new InvalidOperationException(), TimeSpan.FromSeconds(5), 4200, 4300, log.Add));
         Assert.Empty(log);
     }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void AnUnreadableConsoleAddress_GivesNoHostPid_WithoutCrashing()
+    {
+        Assert.Null(ConPtyProcess.ReadHostHandle(IntPtr.Zero));
+        Assert.Null(ConPtyProcess.ConsoleHostPid(IntPtr.Zero));
+        Assert.Null(ConPtyProcess.ReadHostHandle(1));
+        Assert.Null(ConPtyProcess.ConsoleHostPid(1));
+
+        var freed = VirtualAlloc(IntPtr.Zero, 4096, MemCommit | MemReserve, PageReadWrite);
+        Assert.NotEqual(IntPtr.Zero, freed);
+        Assert.True(VirtualFree(freed, 0, MemRelease));
+        Assert.Null(ConPtyProcess.ReadHostHandle(freed));
+        Assert.Null(ConPtyProcess.ConsoleHostPid(freed));
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void AReadableHandle_ReachesGetProcessId()
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        var block = Marshal.AllocHGlobal(3 * IntPtr.Size);
+        try
+        {
+            Marshal.WriteIntPtr(block, 2 * IntPtr.Size, self.Handle);
+            Assert.Equal(self.Handle, ConPtyProcess.ReadHostHandle(block));
+            Assert.Equal(Environment.ProcessId, ConPtyProcess.ConsoleHostPid(block));
+
+            Marshal.WriteIntPtr(block, 2 * IntPtr.Size, IntPtr.Zero);
+            Assert.Null(ConPtyProcess.ConsoleHostPid(block));
+
+            // Not a handle: GetProcessId gives 0, which is "not known".
+            Marshal.WriteIntPtr(block, 2 * IntPtr.Size, 0x7FF0);
+            Assert.Null(ConPtyProcess.ConsoleHostPid(block));
+        }
+        finally { Marshal.FreeHGlobal(block); }
+    }
+
+    private const uint MemCommit = 0x1000, MemReserve = 0x2000, MemRelease = 0x8000, PageReadWrite = 0x04;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr VirtualAlloc(IntPtr address, nuint size, uint type, uint protect);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool VirtualFree(IntPtr address, nuint size, uint type);
 }
