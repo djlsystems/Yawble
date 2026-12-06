@@ -18,8 +18,11 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
 });
 const { default: MonitorView } = await import('../../src/renderer/src/monitor/MonitorView.vue');
 
+// The core's run ids are numbers: one per member name here, the same each time it is asked for.
+const ids = new Map<string, number>();
+const idOf = (member: string) => ids.get(member) ?? (ids.set(member, 7000 + ids.size), ids.get(member)!);
 const run = (member: string, memoryMb: number, processes = 3, team = 'payments'): RunUsage =>
-  ({ teamId: 1, team, member, runId: `r-${member}`, processes, memoryMb });
+  ({ teamId: 1, team, member, runId: idOf(member), processes, memoryMb });
 const answer = (runs: RunUsage[]) => ({ at: '2026-12-06T18:00:00Z', runs });
 
 describe('formatting', () => {
@@ -55,14 +58,36 @@ describe('reading the answer', () => {
     expect(readRunProcesses([])).toBeNull();
     expect(readRunProcesses({ at: 'x', runs: [] })).toEqual([]);
   });
+
+  it('keeps the run id as the core sends it (a number); null, missing or not a number: the team/member key', () => {
+    const got = readRunProcesses({ at: 'x', runs: [
+      { teamId: 4, team: 'payments', member: 'A', runId: 812, processes: 2, memoryMb: 10 },
+      { teamId: 0, team: 'concierge', member: 'Concierge', runId: null, processes: 1, memoryMb: 5 },
+      { team: 'payments', member: 'B', processes: 1, memoryMb: 5 },
+      { teamId: 4, team: 'payments', member: 'C', runId: '813', processes: 1, memoryMb: 5 },
+      { teamId: 4, team: 'payments', member: 'D', runId: Number.NaN, processes: 1, memoryMb: 5 },
+    ] });
+    expect(got?.map((r) => r.runId)).toEqual([812, 'concierge/Concierge', 'payments/B', 'payments/C', 'payments/D']);
+    expect(got?.map((r) => r.teamId)).toEqual([4, 0, 0, 4, 4]); // 0: not a team's run, or none sent
+  });
+
+  it('reads with runs.processes by its name and no parameters', async () => {
+    const calls: unknown[][] = [];
+    const api = { call: async (...args: unknown[]) => { calls.push(args); return answer([]); } } as unknown as YawbleApi;
+    const p = createRunUsagePoll(api, () => {}, () => true);
+    p.start();
+    await flushPromises();
+    p.stop();
+    expect(calls).toEqual([['runs.processes']]);
+  });
 });
 
 describe('the heavy mark', () => {
   it('marks a run at or over 2 GB, and the top run when several run', () => {
     expect([...heavyRuns([run('a', 2047)])]).toEqual([]); // alone and under 2 GB
-    expect([...heavyRuns([run('a', 2048)])]).toEqual(['r-a']);
-    expect([...heavyRuns([run('a', 300), run('b', 900), run('c', 100)])]).toEqual(['r-b']);
-    expect([...heavyRuns([run('a', 3000), run('b', 2500), run('c', 100)])].sort()).toEqual(['r-a', 'r-b']);
+    expect([...heavyRuns([run('a', 2048)])]).toEqual([idOf('a')]);
+    expect([...heavyRuns([run('a', 300), run('b', 900), run('c', 100)])]).toEqual([idOf('b')]);
+    expect(new Set(heavyRuns([run('a', 3000), run('b', 2500), run('c', 100)]))).toEqual(new Set([idOf('a'), idOf('b')]));
     expect([...heavyRuns([run('a', 500), run('b', 500)])]).toEqual([]); // a tie has no top
     expect([...heavyRuns([run('a', 0), run('b', 0)])]).toEqual([]);
     expect([...heavyRuns([])]).toEqual([]);

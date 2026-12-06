@@ -6,9 +6,12 @@ import { createPoll, type Poll } from '../usePoll';
  * read every few seconds while the Monitor is open and on screen and someone is running, formatted for the wall.
  */
 
-/** One run in the runs.processes answer. */
+/**
+ * One run in the runs.processes answer. `teamId` is 0 for a run that is not a team's. `runId` is the run's id as the
+ * core sends it (a number); a run the core sends without one (null) is found by its team and member ("team/member").
+ */
 export interface RunUsage {
-  teamId: number; team: string; member: string; runId: string; processes: number; memoryMb: number;
+  teamId: number; team: string; member: string; runId: number | string; processes: number; memoryMb: number;
 }
 
 /** How often the Monitor reads the runs' processes while it shows. */
@@ -21,13 +24,9 @@ export const RunUsageShown = 6;
 /** What the poll reads with: the window's api (only its call is used). */
 export type RunProcessesApi = Pick<YawbleApi, 'call'>;
 
-/**
- * One runs.processes read. The call goes by name (Reflect.apply), so this builds whether or not the shared method
- * map names runs.processes yet; its answer is checked by readRunProcesses, never trusted.
- */
+/** One runs.processes read. Its answer is still checked by readRunProcesses (an older core may not answer it). */
 export async function callRunProcesses(api: RunProcessesApi): Promise<unknown> {
-  const answer: unknown = await Reflect.apply(api.call, api, ['runs.processes']);
-  return answer;
+  return await api.call('runs.processes');
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -43,8 +42,9 @@ export function readRunProcesses(raw: unknown): RunUsage[] | null {
     const memoryMb = count(r.memoryMb);
     if (typeof r.team !== 'string' || typeof r.member !== 'string' || processes === null || memoryMb === null) continue;
     out.push({
-      teamId: typeof r.teamId === 'number' ? r.teamId : 0, team: r.team, member: r.member,
-      runId: typeof r.runId === 'string' ? r.runId : `${r.team}/${r.member}`, processes: Math.round(processes), memoryMb,
+      teamId: typeof r.teamId === 'number' && Number.isFinite(r.teamId) ? r.teamId : 0, team: r.team, member: r.member,
+      runId: typeof r.runId === 'number' && Number.isFinite(r.runId) ? r.runId : `${r.team}/${r.member}`,
+      processes: Math.round(processes), memoryMb,
     });
   }
   return out;
@@ -67,7 +67,7 @@ export function usageLine(u: Pick<RunUsage, 'processes' | 'memoryMb'>): string {
 export const usageKey = (team: string, member: string) => `${team.toLowerCase()}\n${member.toLowerCase()}`;
 
 /** The heavy runs: each at or over HeavyMemoryMb, and, when several run, the one holding the most memory. */
-export function heavyRuns(runs: readonly RunUsage[]): Set<string> {
+export function heavyRuns(runs: readonly RunUsage[]): Set<RunUsage['runId']> {
   const heavy = new Set(runs.filter((r) => r.memoryMb >= HeavyMemoryMb).map((r) => r.runId));
   if (runs.length > 1) {
     const top = runs.reduce((a, b) => (b.memoryMb > a.memoryMb ? b : a));

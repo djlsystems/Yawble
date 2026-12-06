@@ -26,14 +26,15 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
 }
 
 const end = { id: 'end-leftover-run-processes', label: 'End them', kind: 'run', confirm: true };
+// As the core writes the detail: one line per process, no heading, joined by "\n".
 const lines = [
-  'node.exe (pid 4120) · 640 MB · ran 2 h 10 m · payments · DeveloperMarlo',
-  'dotnet.exe (pid 5532) · 1.1 GB · ran 45 m · payments · TesterWren',
+  'node.exe (pid 4120, 640 MB, running 7800 s) left by payments/DeveloperMarlo',
+  'dotnet.exe (pid 5532, 1126.4 MB, running 2700 s) left by payments/TesterWren',
 ];
 const leftover = (status: 'ok' | 'warn', detail: string) => ({
   id: 'leftover-run-processes', title: 'Leftover run processes', status, detail, fix: status === 'warn' ? end : null, fixes: status === 'warn' ? [end] : [],
 });
-const targets = ['node.exe (pid 4120)', 'dotnet.exe (pid 5532)'];
+const targets = ['dotnet.exe pid 5532 started 2026-12-06T12:15:00.0000000Z', 'node.exe pid 4120 started 2026-12-06T10:50:00.0000000Z'];
 
 async function opened(api: YawbleApi) {
   const w = mount(HealthPanel, { props: { api } });
@@ -54,7 +55,17 @@ describe('Leftover run processes', () => {
     expect(row.find('[data-test=health-fix]').exists()).toBe(false);
   });
 
-  it('two processes left: a warning listing both, one line each, under the line that says what they are', async () => {
+  it('two processes left, as the core sends them: a warning listing both, one line each, no heading', async () => {
+    const { api } = fakeApi({ 'ops.doctor': () => ({ checks: [leftover('warn', lines.join('\n'))] }) });
+    const w = await opened(api);
+    const row = w.get('[data-test=health-check]');
+    expect(row.attributes('data-status')).toBe('warn');
+    expect(row.find('[data-test=health-detail]').exists()).toBe(false);
+    expect(row.findAll('[data-test=health-detail-line]').map((l) => l.text())).toEqual(lines);
+    expect(row.get('[data-test=health-fix]').attributes('data-fix')).toBe('end-leftover-run-processes');
+  });
+
+  it('a detail with a heading line ending in a colon: the heading above, the processes listed under it', async () => {
     const { api } = fakeApi({ 'ops.doctor': () => ({ checks: [leftover('warn', `2 processes outlived their runs:\n${lines.join('\n')}\n`)] }) });
     const w = await opened(api);
     const row = w.get('[data-test=health-check]');
@@ -64,7 +75,7 @@ describe('Leftover run processes', () => {
     expect(row.get('[data-test=health-fix]').attributes('data-fix')).toBe('end-leftover-run-processes');
   });
 
-  it('process lines with no heading line are all listed (Windows line ends too)', async () => {
+  it('the process lines are all listed with Windows line ends too', async () => {
     const { api } = fakeApi({ 'ops.doctor': () => ({ checks: [leftover('warn', lines.join('\r\n'))] }) });
     const w = await opened(api);
     expect(w.find('[data-test=health-detail]').exists()).toBe(false);
@@ -116,7 +127,7 @@ describe('Leftover run processes', () => {
   });
 
   it('the processes changed since the question: nothing is ended, the new list is shown to confirm again', async () => {
-    const moved = ['dotnet.exe (pid 5532)', 'node.exe (pid 7781)'];
+    const moved = ['dotnet.exe pid 5532 started 2026-12-06T12:15:00.0000000Z', 'node.exe pid 7781 started 2026-12-06T13:40:00.0000000Z'];
     const { api, calls } = fakeApi({
       'ops.doctor': () => ({ checks: [leftover('warn', lines.join('\n'))] }),
       'ops.doctorFix': (p) => {
