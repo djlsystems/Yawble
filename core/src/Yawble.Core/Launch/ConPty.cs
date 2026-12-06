@@ -190,14 +190,30 @@ public sealed class ConPtyProcess : IDisposable
     /// The pid of the pseudo console's host process, or null. An HPCON points at the PseudoConsole struct
     /// { hSignal, hPtyReference, hConPtyProcess } (Windows Terminal's conpty.h, which kernel32 ships); the third handle is
     /// the console host. Read once right after creation, while the struct is certainly alive.
+    /// <para>That layout is undocumented, so the HPCON is never dereferenced: the handle is copied out with
+    /// ReadProcessMemory, which fails instead of faulting on an unreadable address. Anything unexpected is null.</para>
     /// </summary>
-    private static int? ConsoleHostPid(IntPtr pc)
+    internal static int? ConsoleHostPid(IntPtr pc)
+    {
+        try
+        {
+            if (ReadHostHandle(pc) is not { } host || host == IntPtr.Zero) return null;
+            var pid = GetProcessId(host);
+            return pid == 0 ? null : unchecked((int)pid);
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>
+    /// The third pointer-sized value at <paramref name="pc"/>, or null when it cannot be read (zero, unmapped or
+    /// protected memory, or a short read).
+    /// </summary>
+    internal static IntPtr? ReadHostHandle(IntPtr pc)
     {
         if (pc == IntPtr.Zero) return null;
-        var host = Marshal.ReadIntPtr(pc, 2 * IntPtr.Size);
-        if (host == IntPtr.Zero) return null;
-        var pid = GetProcessId(host);
-        return pid == 0 ? null : unchecked((int)pid);
+        var at = unchecked(pc + 2 * IntPtr.Size);
+        if (!ReadProcessMemory(GetCurrentProcess(), at, out var host, (nuint)IntPtr.Size, out var read)) return null;
+        return read < (nuint)IntPtr.Size ? null : host;
     }
 
     private bool JobIsEmpty()
@@ -340,6 +356,12 @@ public sealed class ConPtyProcess : IDisposable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint GetProcessId(IntPtr process);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool ReadProcessMemory(IntPtr process, IntPtr address, out IntPtr buffer, nuint size, out nuint read);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool TerminateJobObject(SafeFileHandle job, uint code);
