@@ -54,16 +54,22 @@ public sealed class WindowsRunLimits : IDisposable
         return Hit;
     }
 
+    /// <summary>Every process in the run's job now; null when the job cannot be read.</summary>
+    public IReadOnlyList<int>? ProcessIds() => _job.ProcessIds();
+
     public void Dispose() => _job.Dispose();
 }
 
 /// <summary>
 /// A run with limits on its job: when the job reports a memory or process-count hit, the whole tree is killed and the
-/// exit carries the hit (<see cref="SandboxExit.Limit"/>).
+/// exit carries the hit (<see cref="SandboxExit.Limit"/>). The job also lists the run's processes for its marker
+/// (<see cref="IRunProcessSource"/>).
 /// </summary>
-public sealed class LimitedSandboxProcess(ISandboxProcess inner, WindowsRunLimits limits) : ISandboxProcess
+public sealed class LimitedSandboxProcess(ISandboxProcess inner, WindowsRunLimits limits) : ISandboxProcess, IRunProcessSource
 {
     private bool _killed;
+
+    public IReadOnlyList<int>? RunProcessIds() => limits.ProcessIds();
 
     public int Id => inner.Id;
     public Stream? Output => inner.Output;

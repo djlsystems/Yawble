@@ -17,6 +17,9 @@ public interface IComputeLimits : IDisposable
 
     /// <summary>Non-blocking: the next limit message the job has posted, or null when there is none now.</summary>
     JobLimitMessage? NextMessage();
+
+    /// <summary>Every process in the job now (nested jobs included); null when the job cannot be read.</summary>
+    IReadOnlyList<int>? ProcessIds() => null;
 }
 
 /// <summary>A job's limit notification (JOB_OBJECT_MSG_JOB_MEMORY_LIMIT, JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT).</summary>
