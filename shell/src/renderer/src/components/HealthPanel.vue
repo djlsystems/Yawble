@@ -127,6 +127,16 @@ async function yes() {
   } catch (e) { if (asking.value === a) asking.value = null; error.value = errorText(e); } finally { fixing.value = null; }
 }
 
+/**
+ * A check's detail as shown: one line as text; several (one per process left running, say) as a list, under the
+ * first line when that one ends with ":" (it says what the list is).
+ */
+function detailParts(detail: string | null | undefined): { lead: string | null; lines: string[] } {
+  const all = (detail ?? '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '');
+  if (all.length <= 1) return { lead: all[0] ?? null, lines: [] };
+  return all[0]!.endsWith(':') ? { lead: all[0]!, lines: all.slice(1) } : { lead: null, lines: all };
+}
+
 onMounted(readLast);
 </script>
 
@@ -147,7 +157,10 @@ onMounted(readLast);
         <span class="dot" :aria-label="c.status">{{ c.status === 'ok' ? '✓' : c.status === 'warn' ? '!' : '✕' }}</span>
         <span class="body">
           <b>{{ c.title }}</b>
-          <span class="muted">{{ c.detail }}</span>
+          <span v-if="detailParts(c.detail).lead" class="muted" data-test="health-detail">{{ detailParts(c.detail).lead }}</span>
+          <ul v-if="detailParts(c.detail).lines.length" class="muted detail-lines" data-test="health-detail-lines">
+            <li v-for="(l, i) in detailParts(c.detail).lines" :key="i" data-test="health-detail-line">{{ l }}</li>
+          </ul>
           <span v-if="(c.fixes ?? []).length" class="fixes">
             <button v-for="f in c.fixes" :key="f.id" data-test="health-fix" :data-fix="f.id" :class="{ link: f.kind === 'open' }" :disabled="(!!fixing || !mayFix) && f.kind !== 'open'" :aria-busy="fixing === f.id" @click="fix(f)"><BusyLabel :busy="fixing === f.id" text="Fixing…">{{ f.label }}</BusyLabel></button>
           </span>
@@ -172,7 +185,10 @@ onMounted(readLast);
 .when { margin: -6px 0 8px; font-size: 12.5px; }
 .checks { list-style: none; padding: 0; margin: 0; }
 .checks li { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); font-size: 13.5px; }
-.body { display: flex; flex-direction: column; gap: 4px; }
+.body { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+/* A detail of several lines (one per process left running): a short list, each line wrapping on a phone. */
+.checks .detail-lines { list-style: disc; margin: 0; padding-left: 18px; font-size: 12.5px; max-height: 200px; overflow-y: auto; }
+.checks .detail-lines li { display: list-item; padding: 1px 0; border: 0; font-size: 12.5px; }
 .dot { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: var(--on-accent); flex: none; }
 .ok .dot { background: var(--ok); }
 .warn .dot { background: var(--warn); }
@@ -184,5 +200,5 @@ onMounted(readLast);
 .error { color: var(--bad); }
 .confirm { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .confirm p { margin: 0; flex: 1 1 100%; }
-.targets { margin: 0; padding-left: 20px; flex: 1 1 100%; max-height: 160px; overflow-y: auto; font-size: 12.5px; }
+.targets { margin: 0; padding-left: 20px; flex: 1 1 100%; max-height: 160px; overflow-y: auto; font-size: 12.5px; overflow-wrap: anywhere; }
 </style>
