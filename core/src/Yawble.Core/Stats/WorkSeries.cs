@@ -127,6 +127,27 @@ public static class WorkSeries
         return new DateTimeOffset(local, offset).ToUniversalTime();
     }
 
+    /// <summary>The local day holding <paramref name="at"/> in the zone: [its local midnight, the next local midnight), as UTC instants.</summary>
+    public static (DateTimeOffset Start, DateTimeOffset End) DayOf(DateTimeOffset at, TimeZoneInfo zone)
+    {
+        var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime);
+        return (LocalMidnight(date, zone), LocalMidnight(date.AddDays(1), zone));
+    }
+
+    /// <summary>
+    /// Where an ended deliverable's end counts in the series: its span's end, else its end message's time, never before it
+    /// began (as <see cref="Sum"/> places it); null while open.
+    /// </summary>
+    public static DateTimeOffset? EndOf(DeliverableHead head) =>
+        !head.Ended ? null : (head.SpanEnd ?? head.EndAt) is { } e ? (e < head.First ? head.First : e) : null;
+
+    /// <summary>
+    /// A completed deliverable (<paramref name="status"/>) whose end (<see cref="EndOf"/>) falls in <paramref name="day"/>
+    /// (<see cref="DayOf"/>): what the series' Day bucket for that day counts as completed.
+    /// </summary>
+    public static bool CompletedIn(DeliverableHead head, string status, (DateTimeOffset Start, DateTimeOffset End) day) =>
+        status == DeliverableStatuses.Completed && EndOf(head) is { } end && end >= day.Start && end < day.End;
+
     /// <summary>
     /// The series: each deliverable in every bucket it was open in or ended in (in the bucket it ended in by its end state,
     /// in the buckets before as open), and the agent and script time in each bucket (a span crossing a boundary is split

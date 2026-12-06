@@ -197,9 +197,13 @@ public sealed partial class BusScreens
     public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit = DefaultPageLimit, CancellationToken ct = default) =>
         DeliverablesPageAsync(teamId, q, state, limit, include: null, ct);
 
-    /// <summary>The page, with or without the Managers' retrospectives (<paramref name="retros"/>; the other overloads include them).</summary>
-    public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit, Func<long, bool>? include, bool retros, CancellationToken ct) =>
-        ReadAsync((store, view) => _page.ReadPage(store, view, teamId, q, state, Math.Clamp(limit, 1, MaxPageLimit), only: null, include, retros), ct);
+    /// <summary>
+    /// The page, with or without the Managers' retrospectives (<paramref name="retros"/>; the other overloads include them).
+    /// <paramref name="zone"/>: whose local day counts["completedToday"] counts (null: this computer's zone).
+    /// </summary>
+    public Task<DeliverablesPage> DeliverablesPageAsync(long? teamId, string? q, string? state, int limit, Func<long, bool>? include, bool retros, CancellationToken ct,
+        TimeZoneInfo? zone = null) =>
+        ReadAsync((store, view) => _page.ReadPage(store, view, teamId, q, state, Math.Clamp(limit, 1, MaxPageLimit), only: null, include, retros, zone), ct);
 
     /// <summary>
     /// As above, keeping only the deliverables <paramref name="include"/> says yes to (the goal filter), before the counts:

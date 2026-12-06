@@ -25,10 +25,7 @@ internal sealed class StatsRoutes(BusEngine bus) : BusRoutes(bus)
     {
         if (p["filter"] is { } fv && fv is not JsonObject) throw new RpcException("bad_params", "filter must be an object (deliverables.list's filter)");
         if (p["bucket"] is { } bv && !(bv is JsonValue b && b.TryGetValue<string>(out _))) throw new RpcException("bad_params", "bucket must be text");
-        if (p["tz"] is { } tv && !(tv is JsonValue t && t.TryGetValue<string>(out _))) throw new RpcException("bad_params", "tz must be an IANA time zone id, like Europe/London");
-        var tzId = p.OptStr("tz");
-        var zone = tzId is null ? TimeZoneInfo.Local
-            : IanaZones.Find(tzId) ?? throw new RpcException("bad_params", $"tz '{Clip(tzId)}' is not an IANA time zone id this computer knows, like Europe/London");
+        var (zone, tzId) = ZoneOf(p);
         DateTimeOffset from, to;
         try
         {
@@ -59,6 +56,19 @@ internal sealed class StatsRoutes(BusEngine bus) : BusRoutes(bus)
             ["end"] = page.Buckets.Count > 0 ? WorkSeries.Wire(page.Buckets[^1].End) : null,
             ["now"] = page.Now.ToString("O", CultureInfo.InvariantCulture),
         };
+    }
+
+    /// <summary>
+    /// A call's tz {tz?}: an IANA zone id (<see cref="IanaZones.Find"/>), or missing for this computer's zone; anything else
+    /// is a bad_params error. The one reader of it, for stats.workSeries and deliverables.list alike. Id: the tz as given (null when missing).
+    /// </summary>
+    internal static (TimeZoneInfo Zone, string? Id) ZoneOf(RpcArgs p)
+    {
+        if (p["tz"] is { } tv && !(tv is JsonValue t && t.TryGetValue<string>(out _))) throw new RpcException("bad_params", "tz must be an IANA time zone id, like Europe/London");
+        var tzId = p.OptStr("tz");
+        var zone = tzId is null ? TimeZoneInfo.Local
+            : IanaZones.Find(tzId) ?? throw new RpcException("bad_params", $"tz '{Clip(tzId)}' is not an IANA time zone id this computer knows, like Europe/London");
+        return (zone, tzId);
     }
 
     /// <summary>from / to: text, or missing (refused by <see cref="WorkSeries.ParseBound"/>); anything else is refused here.</summary>

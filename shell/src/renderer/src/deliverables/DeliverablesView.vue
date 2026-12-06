@@ -78,6 +78,12 @@ const answer = ref<DeliverablesListAnswer | null>(null);
 const error = ref<string | null>(null);
 const Limit = 500;
 let asked = 0;
+/**
+ * This computer's IANA zone: the list's "completed today" and the work chart's buckets both count local days in it, so the
+ * header and the chart's today agree. Unknown: not sent, and the core uses its own zone. An older core ignores it.
+ */
+const localZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; } })();
+const zoneParam = localZone ? { tz: localZone } : {};
 /** What deliverables.list is asked to filter by (without its limit): the work chart asks stats.workSeries with the same object. */
 function listFilter(): Record<string, unknown> {
   const f = filters.value;
@@ -92,7 +98,7 @@ async function load() {
   const filter = listFilter();
   void loadChart(filter);
   try {
-    const a = await api.call(DELIVERABLES_LIST, { ...filter, limit: Limit });
+    const a = await api.call(DELIVERABLES_LIST, { ...filter, limit: Limit, ...zoneParam });
     if (n !== asked) return; // a newer filter asked meanwhile
     noteFresh(a.deliverables);
     answer.value = a;
@@ -131,7 +137,6 @@ const chartBucket = ref<WorkBucketSize>(rememberedBucket(ChartKey) ?? defaultBuc
 const series = ref<WorkBucket[] | null>(null);
 /** The bucket the shown series is in (the switch shows the chosen one at once; the lines change when the answer comes). */
 const seriesBucket = ref<WorkBucketSize>(chartBucket.value);
-const localZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; } })();
 let chartAsked = 0;
 let chartLast = '';
 let chartAt = 0;
@@ -149,7 +154,7 @@ async function loadChart(filter: Record<string, unknown> = listFilter()) {
   const bucket = chartBucket.value;
   const { from, to } = rangeOf(chartRange.value);
   try {
-    const a = await api.call('stats.workSeries', { filter, bucket, from: from.toISOString(), to: to.toISOString(), ...(localZone ? { tz: localZone } : {}) });
+    const a = await api.call('stats.workSeries', { filter, bucket, from: from.toISOString(), to: to.toISOString(), ...zoneParam });
     if (n !== chartAsked) return;
     series.value = Array.isArray(a?.buckets) ? a.buckets : null;
     seriesBucket.value = bucket;
