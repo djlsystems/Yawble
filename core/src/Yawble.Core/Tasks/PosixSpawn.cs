@@ -8,7 +8,8 @@ namespace Yawble.Core.Tasks;
 /// <summary>
 /// Starts a program on Linux or macOS as the leader of its own process group, with posix_spawn and
 /// POSIX_SPAWN_SETPGROUP (pgroup 0), so the whole tree can be signalled with kill(-pgid) without a setsid binary
-/// (macOS has none, and on Linux it is util-linux's). stdin is /dev/null; stdout and stderr share one pipe; the
+/// (macOS has none, and on Linux it is util-linux's). With <see cref="Start"/> stdin is /dev/null and stdout and stderr
+/// share one pipe; with <see cref="StartPiped"/> each of the three has its own pipe. The
 /// signals .NET ignores (SIGPIPE) are reset to their defaults and the signal mask is cleared, as an ordinary exec
 /// from a shell would leave them.
 /// </summary>
@@ -34,13 +35,19 @@ internal sealed class PosixSpawn : IDisposable
     private const int SigsetSize = 256;
 
     public int Pid { get; }
-    /// <summary>The read end of the child's stdout+stderr pipe.</summary>
+    /// <summary>The read end of the child's stdout pipe (stdout+stderr when started with <see cref="Start"/>).</summary>
     public Stream Output { get; }
+    /// <summary>The read end of the child's stderr pipe; null when stderr shares <see cref="Output"/>.</summary>
+    public Stream? Error { get; }
+    /// <summary>The write end of the child's stdin pipe; null when stdin is /dev/null.</summary>
+    public Stream? Input { get; }
 
-    private PosixSpawn(int pid, Stream output)
+    private PosixSpawn(int pid, Stream output, Stream? error = null, Stream? input = null)
     {
         Pid = pid;
         Output = output;
+        Error = error;
+        Input = input;
     }
 
     /// <summary>
@@ -48,19 +55,48 @@ internal sealed class PosixSpawn : IDisposable
     /// when this libc lacks what is needed (posix_spawn_file_actions_addchdir_np: glibc 2.29+, macOS 10.15+), so the
     /// caller can fall back, and <see cref="IOException"/> when the spawn itself fails.
     /// </summary>
-    public static PosixSpawn Start(string program, IReadOnlyList<string> args, string workingDirectory, IReadOnlyDictionary<string, string> environment)
+    public static PosixSpawn Start(string program, IReadOnlyList<string> args, string workingDirectory, IReadOnlyDictionary<string, string> environment) =>
+        Spawn(program, args, workingDirectory, environment, piped: false);
+
+    /// <summary>
+    /// As <see cref="Start"/>, with three pipes: <see cref="Input"/> is the child's stdin, <see cref="Output"/> its stdout and
+    /// <see cref="Error"/> its stderr.
+    /// </summary>
+    public static PosixSpawn StartPiped(string program, IReadOnlyList<string> args, string workingDirectory, IReadOnlyDictionary<string, string> environment) =>
+        Spawn(program, args, workingDirectory, environment, piped: true);
+
+    private static (int Read, int Write) Pipe()
     {
         var fds = new int[2];
         if (pipe(fds) != 0) throw new IOException($"pipe failed (errno {Marshal.GetLastPInvokeError()})");
-        var (readFd, writeFd) = (fds[0], fds[1]);
-        // Neither end leaks into the child's own descendants: the child gets the write end only as its 1 and 2. On Linux
-        // both ends are close-on-exec (fcntl; Linux passes its variadic argument in a register as P/Invoke does); macOS
-        // has no pipe2 and passes variadic arguments on the stack on arm64, so there POSIX_SPAWN_CLOEXEC_DEFAULT closes
-        // every descriptor but 0, 1 and 2 in the child instead.
-        if (!OperatingSystem.IsMacOS())
+        // Neither end leaks into the child's own descendants or into other children: the child gets its ends only as 0, 1
+        // and 2. On Linux both ends are close-on-exec (fcntl; Linux passes its variadic argument in a register as P/Invoke
+        // does); macOS passes variadic arguments on the stack on arm64, so there ioctl(FIOCLEX), which takes no argument,
+        // marks them, and POSIX_SPAWN_CLOEXEC_DEFAULT closes every descriptor but 0, 1 and 2 in the child besides.
+        foreach (var fd in fds)
         {
-            fcntl(readFd, F_SETFD, FD_CLOEXEC);
-            fcntl(writeFd, F_SETFD, FD_CLOEXEC);
+            if (OperatingSystem.IsMacOS()) ioctl(fd, FIOCLEX_MACOS);
+            else fcntl(fd, F_SETFD, FD_CLOEXEC);
+        }
+        return (fds[0], fds[1]);
+    }
+
+    private static PosixSpawn Spawn(string program, IReadOnlyList<string> args, string workingDirectory, IReadOnlyDictionary<string, string> environment, bool piped)
+    {
+        var (readFd, writeFd) = Pipe();
+        int errRead = -1, errWrite = -1, inRead = -1, inWrite = -1;
+        if (piped)
+        {
+            try
+            {
+                (errRead, errWrite) = Pipe();
+                (inRead, inWrite) = Pipe();
+            }
+            catch
+            {
+                foreach (var fd in new[] { readFd, writeFd, errRead, errWrite }) if (fd >= 0) close(fd);
+                throw;
+            }
         }
 
         var attr = Marshal.AllocHGlobal(OpaqueSize);
@@ -87,9 +123,10 @@ internal sealed class PosixSpawn : IDisposable
             var flags = (short)(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | (OperatingSystem.IsMacOS() ? POSIX_SPAWN_CLOEXEC_DEFAULT_MACOS : 0));
             Check(posix_spawnattr_setflags(attr, flags), "posix_spawnattr_setflags");
 
-            Check(posix_spawn_file_actions_addopen(actions, 0, "/dev/null", O_RDONLY, 0), "addopen /dev/null");
+            if (piped) Check(posix_spawn_file_actions_adddup2(actions, inRead, 0), "adddup2 stdin");
+            else Check(posix_spawn_file_actions_addopen(actions, 0, "/dev/null", O_RDONLY, 0), "addopen /dev/null");
             Check(posix_spawn_file_actions_adddup2(actions, writeFd, 1), "adddup2 stdout");
-            Check(posix_spawn_file_actions_adddup2(actions, writeFd, 2), "adddup2 stderr");
+            Check(posix_spawn_file_actions_adddup2(actions, piped ? errWrite : writeFd, 2), "adddup2 stderr");
             // Throws EntryPointNotFoundException on an old libc: the caller falls back.
             Check(posix_spawn_file_actions_addchdir_np(actions, workingDirectory), "addchdir");
 
@@ -102,7 +139,16 @@ internal sealed class PosixSpawn : IDisposable
             writeFd = -1;
             var stream = new FileStream(new SafeFileHandle(readFd, ownsHandle: true), FileAccess.Read, 1);
             readFd = -1;
-            return new PosixSpawn(pid, stream);
+            if (!piped) return new PosixSpawn(pid, stream);
+            close(errWrite);
+            errWrite = -1;
+            close(inRead);
+            inRead = -1;
+            var error = new FileStream(new SafeFileHandle(errRead, ownsHandle: true), FileAccess.Read, 1);
+            errRead = -1;
+            var input = new FileStream(new SafeFileHandle(inWrite, ownsHandle: true), FileAccess.Write, 1);
+            inWrite = -1;
+            return new PosixSpawn(pid, stream, error, input);
         }
         finally
         {
@@ -114,8 +160,7 @@ internal sealed class PosixSpawn : IDisposable
             Marshal.FreeHGlobal(sigmask);
             Free(argv);
             Free(envp);
-            if (writeFd >= 0) close(writeFd);
-            if (readFd >= 0) close(readFd);
+            foreach (var fd in new[] { writeFd, readFd, errWrite, errRead, inRead, inWrite }) if (fd >= 0) close(fd);
         }
     }
 
@@ -144,7 +189,12 @@ internal sealed class PosixSpawn : IDisposable
         if (pgid > 0) _ = kill(-pgid, signal);
     }
 
-    public void Dispose() => Output.Dispose();
+    public void Dispose()
+    {
+        Output.Dispose();
+        Error?.Dispose();
+        try { Input?.Dispose(); } catch (IOException) { } // EPIPE on the last flush: the child has gone
+    }
 
     private static void Check(int rc, string what)
     {
@@ -191,6 +241,12 @@ internal sealed class PosixSpawn : IDisposable
 
     [DllImport("libc", SetLastError = true)]
     private static extern int close(int fd);
+
+    // _IO('f', 1) in macOS's sys/filio.h.
+    private const ulong FIOCLEX_MACOS = 0x20006601;
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int ioctl(int fd, ulong request);
 
     [DllImport("libc", SetLastError = true)]
     private static extern int kill(int pid, int sig);
