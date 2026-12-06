@@ -361,6 +361,8 @@ export const CORE_METHODS = {
   // name is required (the core refuses an empty one); model null: the agent's default; originalName: the role renamed.
   'roles.save': m<{ name: string; job?: string; agent?: string; model?: string | null; originalName?: string | null }, RoleRow>(),
 
+  'runs.processes': m<None, { at: string; runs: { teamId: number; team: string; member: string; runId: number | null; processes: number; memoryMb: number }[] }>(),
+
   'scripts.appSettings': m<None, ScriptAppSettings>(),
   'scripts.breakpoints': m<{ id: number }, ScriptBreakpoint[]>(),
   'scripts.breakpointsSet': m<{ id: number; path: string; lines: number[] }, ScriptBreakpoint[]>(),
