@@ -1614,6 +1614,12 @@ export interface AgentTestStopped { stopped: boolean }
 
 /** app.teamTiles / app.setTeamTiles: the Teams list's tile size kept on this computer; null when none is kept. */
 export interface TeamTilesAnswer { size: { w: number; h: number } | null }
+/** A column the Teams page's table sorts by, as app.teamsSort / app.setTeamsSort name it (exactly these). */
+export type TeamsSortKey = 'name' | 'state' | 'running' | 'queued' | 'last';
+/** The Teams page's table sort kept on this computer: a column and a direction; null when none is chosen (the order given). */
+export type TeamsSort = { key: TeamsSortKey; dir: 'asc' | 'desc' } | null;
+/** app.teamsSort / app.setTeamsSort: the kept sort; null when none is kept. */
+export interface TeamsSortAnswer { sort: TeamsSort }
 
 // ---- backlog ----
 
