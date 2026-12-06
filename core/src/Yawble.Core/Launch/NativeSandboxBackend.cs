@@ -243,7 +243,7 @@ internal static class SpawnThread
     }
 }
 
-internal sealed class NativeSandboxProcess : ISandboxProcess
+internal sealed class NativeSandboxProcess : ISandboxProcess, IRunProcessSource
 {
     private readonly object _lock = new();
     private IntPtr _handle;
@@ -272,6 +272,14 @@ internal sealed class NativeSandboxProcess : ISandboxProcess
     public Stream? Output { get; }
     public Stream? Error { get; }
     public Stream? Input => _input;
+
+    /// <summary>
+    /// The run's processes from its Linux scope (cgroup.procs), so the run marker lists every process in the scope rather
+    /// than walking bwrap's descendants; null without a scope (macOS, no limits) or when the cgroup cannot be read.
+    /// </summary>
+    public IReadOnlyList<int>? RunProcessIds() => ProcessIdsOf(_limits);
+
+    internal static IReadOnlyList<int>? ProcessIdsOf(RunLimitSession limits) => (limits as ScopeSession)?.ProcessIds();
 
     internal void CloseInput()
     {
