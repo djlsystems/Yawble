@@ -78,6 +78,8 @@ async function page(f = fake(), props: Record<string, unknown> = {}) {
   return w;
 }
 const ids = (w: Awaited<ReturnType<typeof page>>) => w.findAll('[data-test=deliverables-row]').map((r) => Number(r.attributes('data-wf')));
+/** This computer's zone: deliverables.list is asked for its local day's "completed today". */
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const lastList = (f: Fake) => [...f.calls].reverse().find((c) => c.method === 'deliverables.list')!.params;
 
 enableAutoUnmount(afterEach);
@@ -168,7 +170,7 @@ describe('the Deliverables page', () => {
   it('opens on the Open chip (default order), with the chips counted and the summary line', async () => {
     const f = fake();
     const w = await page(f);
-    expect(lastList(f)).toEqual({ state: 'open', limit: 500 });
+    expect(lastList(f)).toEqual({ state: 'open', limit: 500, tz: ZONE });
     expect(ids(w)).toEqual([12, 11, 13]);
     expect(w.get('[data-test=deliverables-chip-open]').text()).toContain('3');
     expect(w.get('[data-test=deliverables-chip-needs-you]').text()).toContain('1');
@@ -221,7 +223,7 @@ describe('the Deliverables page', () => {
     history.replaceState(null, '', '/#deliverables?t=1&s=all&sel=11');
     const f = fake();
     const w = await page(f);
-    expect(lastList(f)).toEqual({ teamId: 1, state: 'all', limit: 500 });
+    expect(lastList(f)).toEqual({ teamId: 1, state: 'all', limit: 500, tz: ZONE });
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('11');
     w.unmount();
   });
@@ -229,7 +231,7 @@ describe('the Deliverables page', () => {
   it('a request opens it at a deliverable: its team, All and that deliverable selected', async () => {
     const f = fake();
     const w = await page(f, { request: { teamId: 1, deliverable: 14, seq: 1 } });
-    expect(lastList(f)).toEqual({ teamId: 1, state: 'all', limit: 500 });
+    expect(lastList(f)).toEqual({ teamId: 1, state: 'all', limit: 500, tz: ZONE });
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('14');
     w.unmount();
   });
@@ -472,7 +474,8 @@ describe('the Deliverables page', () => {
     const lists = f.calls.filter((c) => c.method === 'deliverables.list').map((c) => c.params);
     expect(lists.length).toBeGreaterThan(6);
     for (const p of lists) {
-      expect(Object.keys(p).every((k) => ['teamId', 'q', 'state', 'limit'].includes(k))).toBe(true);
+      expect(Object.keys(p).every((k) => ['teamId', 'q', 'state', 'limit', 'tz'].includes(k))).toBe(true);
+      expect(p.tz).toBe(ZONE);
       expect(['all', 'open', 'needs-you', 'done', 'closed']).toContain(p.state);
       expect(Number.isInteger(p.limit) && p.limit >= 1 && p.limit <= 1000).toBe(true);
       if ('teamId' in p) expect(typeof p.teamId).toBe('number');
@@ -501,7 +504,7 @@ describe('the Deliverables page', () => {
       return call(m, p);
     }) as YawbleApi['call'];
     const w = await page(f);
-    expect(lastList(f)).toEqual({ state: 'open', limit: 500 });
+    expect(lastList(f)).toEqual({ state: 'open', limit: 500, tz: ZONE });
     expect(ids(w)).toEqual([12, 11, 13]);
     expect(w.find('[data-test=deliverables-error]').exists()).toBe(false);
     w.unmount();
