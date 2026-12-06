@@ -9,9 +9,35 @@ export interface HostTask {
   runId: number;
   startedAt: string;
   script: string | null;
+  /** running, or queued behind another run (an older core lists only running ones). */
+  state: 'running' | 'queued';
+  /** The value of each parameter it runs with; null for none (or an older core). */
+  values: Record<string, string> | null;
+  /** Who asked for the run (a member's name), when known. */
+  requestedBy: string | null;
+  /** queued: the run it waits for, when known. */
+  waitsFor: number | null;
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+
+const runIdOf = (v: unknown): number | null => {
+  if (typeof v === 'number' && Number.isInteger(v) && v > 0) return v;
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim()) || null;
+  if (v && typeof v === 'object') return runIdOf((v as { runId?: unknown }).runId);
+  return null;
+};
+
+const valuesOf = (v: unknown): Record<string, string> | null => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out: Record<string, string> = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (!k.trim()) continue;
+    if (typeof x === 'string') out[k] = x;
+    else if (typeof x === 'number' || typeof x === 'boolean') out[k] = String(x);
+  }
+  return Object.keys(out).length ? out : null;
+};
 
 /**
  * The overview's host tasks, oldest first; null when the core says it could not read them (hostTasks: null), so a
@@ -34,9 +60,60 @@ export function hostTasksOf(overview: unknown): HostTask[] | null {
       runId: typeof r.runId === 'number' ? r.runId : 0,
       startedAt: typeof r.startedAt === 'string' ? r.startedAt : '',
       script: text(r.script),
+      state: r.state === 'queued' ? 'queued' : 'running',
+      values: valuesOf(r.values),
+      requestedBy: text(r.requestedBy),
+      waitsFor: r.state === 'queued' ? runIdOf(r.waitsFor) : null,
     });
   }
   return out;
+}
+
+/** "6m", "1h 5m", "under a minute"; '' when the start is unknown or in the future by more than a minute. */
+export function elapsedWords(startedAt: string, now: number): string {
+  const t = Date.parse(startedAt);
+  if (!startedAt || Number.isNaN(t)) return '';
+  const ms = now - t;
+  if (ms < -60_000) return '';
+  const m = Math.floor(Math.max(0, ms) / 60_000);
+  if (m < 1) return 'under a minute';
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+}
+
+const VALUE_MAX = 16;
+/** A parameter value as a line shows it: at most 16 characters, a longer one cut with "…". */
+const shortValue = (v: string): string => (v.length > VALUE_MAX ? `${v.slice(0, VALUE_MAX - 1)}…` : v);
+
+/**
+ * One run as the quit or restart question lists it: "Run 59, Yawble Ops, test-ref, running 6m: quitting stops it";
+ * queued: "Run 60, Yawble Ops, test-ref, queued behind run 59: quitting cancels it". Values follow the task name
+ * ("test-ref (commit <the commit>)"); a team that is gone, or an unknown start, is left out.
+ */
+export function hostRunLine(t: HostTask, now: number, kind: 'quit' | 'restart' = 'quit'): string {
+  const values = t.values ? Object.entries(t.values).map(([k, v]) => `${k} ${shortValue(v)}`).join(', ') : '';
+  const what = values ? `${t.task} (${values})` : t.task;
+  let where: string;
+  if (t.state === 'queued') where = t.waitsFor ? `queued behind run ${t.waitsFor}` : 'queued';
+  else {
+    const took = elapsedWords(t.startedAt, now);
+    where = took ? `running ${took}` : 'running';
+  }
+  const verb = kind === 'restart' ? 'restarting' : 'quitting';
+  const head = t.runId > 0 ? `Run ${t.runId}` : 'A run';
+  return `${[head, t.team, what, where].filter((x): x is string => !!x).join(', ')}: ${verb} ${t.state === 'queued' ? 'cancels' : 'stops'} it`;
+}
+
+/** "1 host run is running", "2 host runs are running and 1 is queued", "1 host run is queued". */
+export function hostRunsCount(tasks: HostTask[]): string {
+  const queued = tasks.filter((t) => t.state === 'queued').length;
+  const running = tasks.length - queued;
+  const runs = (n: number) => `${n} host run${n === 1 ? '' : 's'}`;
+  const is = (n: number) => (n === 1 ? 'is' : 'are');
+  if (running === 0) return `${runs(queued)} ${is(queued)} queued`;
+  if (queued === 0) return `${runs(running)} ${is(running)} running`;
+  return `${runs(running)} ${is(running)} running and ${queued} ${is(queued)} queued`;
 }
 
 /** "a", "a and b", "a, b and c". */
@@ -46,16 +123,19 @@ export function andList(items: string[]): string {
 }
 
 /** One task as the person reads it: "release-mac (Deploy)", "release-mac (Deploy, started by the script release-watcher)". */
-export function hostTaskWords(t: HostTask): string {
-  const about = [t.team, t.script ? `started by the script ${t.script}` : null].filter((x): x is string => !!x);
+export function hostTaskWords(t: HostTask, markQueued = false): string {
+  const about = [t.team, t.script ? `started by the script ${t.script}` : null, markQueued && t.state === 'queued' ? 'queued' : null].filter((x): x is string => !!x);
   return about.length ? `${t.task} (${about.join(', ')})` : t.task;
 }
 
 /** "release-mac (Deploy) is running on this computer", "a (X) and b (Y) are running on this computer"; '' for none. */
 export function hostTasksRunning(tasks: HostTask[]): string {
   if (tasks.length === 0) return '';
-  const words = tasks.map(hostTaskWords);
-  return `${andList(words)} ${tasks.length === 1 ? 'is' : 'are'} running on this computer`;
+  const queued = tasks.filter((t) => t.state === 'queued').length;
+  const mixed = queued > 0 && queued < tasks.length;
+  const words = tasks.map((t) => hostTaskWords(t, mixed));
+  const how = queued === 0 ? 'running' : mixed ? 'running or queued' : 'queued';
+  return `${andList(words)} ${tasks.length === 1 ? 'is' : 'are'} ${how} on this computer`;
 }
 
 /** The tasks' names only, for "Restarts when release-mac ends". */

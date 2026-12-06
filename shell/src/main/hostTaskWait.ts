@@ -1,4 +1,4 @@
-import { HOST_TASKS_UNREAD, hostTaskNames, hostTasksOf, hostTasksRunning, whenTheyEnd, type HostTask } from '../shared/hostTasks';
+import { HOST_TASKS_UNREAD, hostRunLine, hostRunsCount, hostTaskNames, hostTasksOf, type HostTask } from '../shared/hostTasks';
 import { runningWords } from '../shared/uiText';
 
 /**
@@ -203,41 +203,122 @@ export function beforeQuit(quitting: boolean, ready: boolean): 'quit' | 'ask' {
   return quitting || !ready ? 'quit' : 'ask';
 }
 
-/** The question before quitting, or null when nothing would be stopped (quit at once). */
+/** The question before quitting (or restarting to update), or null when nothing would be stopped (go on at once). */
 export interface QuitQuestion {
   message: string;
   detail: string;
   buttons: string[];
   defaultId: number;
   cancelId: number;
+  /** What each button answers, by its index. */
+  answers: QuitAnswer[];
+  /** The host runs the question lists (the ones Stop them stops); empty when none or they could not be read. */
+  runs: HostTask[];
 }
-export type QuitAnswer = 'wait' | 'now' | 'keep';
+/** wait: until the host runs finish; stop: stop each, then go on; now: go on (the runs are interrupted); keep: cancel. */
+export type QuitAnswer = 'wait' | 'stop' | 'now' | 'keep';
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
- * Asks while agents or scripts run, or a task runs on this computer itself (even with no agent running), or the host
- * tasks could not be read (tasks null: one may be running).
+ * Asks while agents or scripts run, or a host run is running or queued on this computer (even with no agent running),
+ * or the host runs could not be read (tasks null: one may be running). Each host run gets its own line; the answers are
+ * Wait until they finish (the default), Stop them and quit, and Cancel. kind 'restart' (restart to update) asks only
+ * about host runs, in restart words; agents are asked about where the restart was chosen. now: for each run's elapsed
+ * time.
  */
-export function quitQuestion(running: number, scripts: number, tasks: HostTask[] | null): QuitQuestion | null {
-  if (running <= 0 && tasks !== null && tasks.length === 0) return null;
-  const lines: string[] = [];
-  if (running > 0) lines.push(`${runningWords(running, scripts)}.`);
-  if (tasks === null) lines.push(`${HOST_TASKS_UNREAD}.`);
-  else if (tasks.length > 0) lines.push(`${hostTasksRunning(tasks)}.`);
-  const message = lines.join(' ');
+export function quitQuestion(running: number, scripts: number, tasks: HostTask[] | null, opts: { kind?: WaitKind; now?: number } = {}): QuitQuestion | null {
+  const kind = opts.kind ?? 'quit';
+  const now = opts.now ?? Date.now();
+  const agents = kind === 'quit' && running > 0;
+  if (!agents && tasks !== null && tasks.length === 0) return null;
+  const agentsLine = agents ? `${runningWords(running, scripts)}. ` : '';
   if (tasks !== null && tasks.length === 0) {
-    return { message, detail: 'Quitting stops them now; their runs are recorded as interrupted.', buttons: ['Quit', 'Keep running'], defaultId: 1, cancelId: 1 };
+    return {
+      message: agentsLine.trim(), detail: 'Quitting stops them now; their runs are recorded as interrupted.',
+      buttons: ['Quit', 'Keep running'], defaultId: 1, cancelId: 1, answers: ['now', 'keep'], runs: [],
+    };
   }
-  const agentsToo = running > 0 ? ' (agents still working then are stopped)' : '';
-  const detail = tasks === null
-    ? `Quitting now stops ${running > 0 ? 'them and ' : ''}any task running on this computer; the runs are recorded as interrupted. `
-      + `Wait, then quit: Yawble quits by itself once the tasks can be read and none is running${agentsToo}.`
-    : `${tasks.length === 1 && running <= 0 ? 'Quitting now stops it; its run is recorded' : 'Quitting now stops them; their runs are recorded'} as interrupted. `
-      + `Wait, then quit: Yawble quits by itself when ${whenTheyEnd(hostTaskNames(tasks))}${agentsToo}.`;
-  return { message, detail, buttons: ['Wait, then quit', 'Quit now', 'Keep running'], defaultId: 0, cancelId: 2 };
+  const agentsToo = agents ? ' (agents still working then are stopped)' : '';
+  const goes = kind === 'restart' ? 'restarts to update' : 'quits';
+  const verb = kind === 'restart' ? 'restart' : 'quit';
+  if (tasks === null) {
+    return {
+      message: `${agentsLine}${HOST_TASKS_UNREAD}.`,
+      detail: `${kind === 'restart' ? 'Restarting' : 'Quitting'} now stops ${agents ? 'them and ' : ''}any task running on this computer; the runs are recorded as interrupted.\n`
+        + `Wait until they finish: Yawble ${goes} by itself once the host runs can be read and none is running or queued${agentsToo}.\n`
+        + `Cancel: Yawble ${kind === 'restart' ? 'does not restart' : 'keeps running'}.`,
+      buttons: ['Wait until they finish', `${capital(verb)} now`, 'Cancel'], defaultId: 0, cancelId: 2, answers: ['wait', 'now', 'keep'], runs: [],
+    };
+  }
+  const them = tasks.length === 1 ? 'it' : 'them';
+  return {
+    message: `${agentsLine}${capital(hostRunsCount(tasks))} on this computer.`,
+    detail: `${tasks.map((t) => hostRunLine(t, now, kind)).join('\n')}\n\n`
+      + `Wait until they finish: Yawble ${goes} by itself when the last one ends${agentsToo}.\n`
+      + `Stop them and ${verb}: Yawble stops ${them} (recorded as stopped), then ${goes}.\n`
+      + `Cancel: Yawble and the runs keep going.`,
+    buttons: ['Wait until they finish', `Stop them and ${verb}`, 'Cancel'], defaultId: 0, cancelId: 2, answers: ['wait', 'stop', 'keep'], runs: [...tasks],
+  };
 }
 
-/** Which button of the question was pressed. */
+/** Which button of the question was pressed; an unknown one is Cancel. */
 export function quitAnswer(q: QuitQuestion, response: number): QuitAnswer {
-  if (q.buttons.length === 3) return response === 0 ? 'wait' : response === 1 ? 'now' : 'keep';
-  return response === 0 ? 'now' : 'keep';
+  return q.answers[response] ?? 'keep';
+}
+
+/** The core's answer to tasks.stop for one run, or why there was none. */
+export interface StopResult {
+  runId: number;
+  task: string;
+  stopped: boolean;
+  text: string;
+}
+
+/** The core's tasks.stop waits up to 10 s for a running run's record: a little longer than that per run. */
+export const STOP_ANSWER_MS = 12_000;
+
+/**
+ * Stop them and quit: asks the core to stop each listed run (tasks.stop { runId }), the queued ones first (newest first,
+ * so none starts when the one ahead of it is stopped), then the running ones, one at a time. Each answer is waited for
+ * at most limitMs; a failed call, a late one or an answer it cannot read is a run that did not stop, with why.
+ */
+export async function stopHostRuns(
+  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+  runs: HostTask[],
+  limitMs = STOP_ANSWER_MS,
+  clock: WaitClock = realClock,
+): Promise<StopResult[]> {
+  const queued = runs.filter((t) => t.state === 'queued').sort((a, b) => b.runId - a.runId);
+  const order = [...queued, ...runs.filter((t) => t.state !== 'queued')];
+  const out: StopResult[] = [];
+  for (const t of order) {
+    if (!(t.runId > 0)) { out.push({ runId: t.runId, task: t.task, stopped: false, text: 'its run number is not known' }); continue; }
+    let timer: unknown = null;
+    const late = new Promise<{ late: true }>((r) => { timer = clock.set(() => r({ late: true }), limitMs); });
+    try {
+      const answer = await Promise.race([call('tasks.stop', { runId: t.runId }).then((a) => ({ a }), (e: unknown) => ({ e })), late]);
+      if ('late' in answer) out.push({ runId: t.runId, task: t.task, stopped: false, text: `no answer within ${Math.round(limitMs / 1000)} seconds` });
+      else if ('e' in answer) out.push({ runId: t.runId, task: t.task, stopped: false, text: answer.e instanceof Error ? answer.e.message : String(answer.e) });
+      else {
+        const a = answer.a;
+        const stopped = !!a && typeof a === 'object' ? Reflect.get(a, 'stopped') : undefined;
+        const text: unknown = !!a && typeof a === 'object' ? Reflect.get(a, 'text') : undefined;
+        if (typeof stopped !== 'boolean') out.push({ runId: t.runId, task: t.task, stopped: false, text: 'the answer could not be read' });
+        else out.push({ runId: t.runId, task: t.task, stopped, text: typeof text === 'string' && text.trim() ? text.trim() : stopped ? 'stopped' : 'not stopped' });
+      }
+    } finally {
+      clock.clear(timer);
+    }
+  }
+  return out;
+}
+
+/**
+ * The log line for one stop: "run 59 (test-ref) stopped: <text>"; one that did not stop says the app goes on anyway
+ * because the person chose Stop them and quit (or restart).
+ */
+export function stopLogLine(r: StopResult, kind: WaitKind = 'quit'): string {
+  if (r.stopped) return `run ${r.runId} (${r.task}) stopped: ${r.text}`;
+  return `run ${r.runId} (${r.task}) did not stop: ${r.text}; ${kind === 'restart' ? 'restarting' : 'quitting'} anyway, as the person chose Stop them and ${kind}`;
 }

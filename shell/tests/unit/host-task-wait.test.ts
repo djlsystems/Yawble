@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { beforeQuit, freshWork, HostTaskWait, quitAnswer, quitQuestion, type WaitClock, type WaitState } from '../../src/main/hostTaskWait';
-import { hostTasksLogText, hostTasksOf, hostTasksRunning, whenTheyEnd, whenWaitEnds, type HostTask } from '../../src/shared/hostTasks';
+import { beforeQuit, freshWork, HostTaskWait, quitAnswer, quitQuestion, stopHostRuns, stopLogLine, type WaitClock, type WaitState } from '../../src/main/hostTaskWait';
+import { elapsedWords, hostRunLine, hostRunsCount, hostTasksLogText, hostTasksOf, hostTasksRunning, whenTheyEnd, whenWaitEnds, type HostTask } from '../../src/shared/hostTasks';
 
-// Fakes only: a fake overview reader and a fake clock; nothing restarts, quits or runs.
+// Fakes only: a fake overview reader, a fake core client and a fake clock; nothing restarts, quits, stops or runs.
 const task = (name: string, extra: Partial<HostTask> = {}): HostTask => ({
-  task: name, team: 'Deploy', teamId: 3, runId: 41, startedAt: '2026-12-05T10:00:00Z', script: null, ...extra,
+  task: name, team: 'Deploy', teamId: 3, runId: 41, startedAt: '2026-12-05T10:00:00Z', script: null,
+  state: 'running', values: null, requestedBy: null, waitsFor: null, ...extra,
 });
+/** 10:06 on the day the tasks above started at 10:00. */
+const NOW = Date.parse('2026-12-05T10:06:30Z');
 const overview = (tasks?: HostTask[]) => ({ slots: { running: 0, limit: 4, queued: 0 }, teams: [], ...(tasks ? { hostTasks: tasks } : {}) });
 
 /** A clock whose timers run only when the test says so. */
@@ -285,40 +288,182 @@ describe('the quit question', () => {
     expect(quitAnswer(q, 1)).toBe('keep');
   });
 
-  it('only a host task (no agent running) still asks, names the task and team, and offers to wait', () => {
-    const q = quitQuestion(0, 0, [task('release-mac')])!;
-    expect(q).not.toBeNull();
-    expect(q.message).toBe('release-mac (Deploy) is running on this computer.');
-    expect(q.buttons).toEqual(['Wait, then quit', 'Quit now', 'Keep running']);
-    expect(q.detail).toContain('Quitting now stops it');
-    expect(q.detail).toContain('Yawble quits by itself when release-mac ends.');
+  it('one running host run (no agent running): its own line, and Wait until they finish / Stop them and quit / Cancel', () => {
+    const q = quitQuestion(0, 0, [task('test-ref', { runId: 59, team: 'Yawble Ops' })], { now: NOW })!;
+    expect(q.message).toBe('1 host run is running on this computer.');
+    expect(q.detail).toBe('Run 59, Yawble Ops, test-ref, running 6m: quitting stops it\n\n'
+      + 'Wait until they finish: Yawble quits by itself when the last one ends.\n'
+      + 'Stop them and quit: Yawble stops it (recorded as stopped), then quits.\n'
+      + 'Cancel: Yawble and the runs keep going.');
+    expect(q.buttons).toEqual(['Wait until they finish', 'Stop them and quit', 'Cancel']);
+    expect(q.defaultId).toBe(0);
     expect(q.cancelId).toBe(2);
-    expect([0, 1, 2].map((r) => quitAnswer(q, r))).toEqual(['wait', 'now', 'keep']);
+    expect([0, 1, 2, 7].map((r) => quitAnswer(q, r))).toEqual(['wait', 'stop', 'keep', 'keep']);
+    expect(q.runs.map((t) => t.runId)).toEqual([59]);
   });
 
-  it('agents, scripts and host tasks together are all named', () => {
-    const q = quitQuestion(3, 1, [task('release-mac', { script: 'release-watcher' }), task('release-linux', { team: null })])!;
-    expect(q.message).toBe('2 agents, 1 script running. release-mac (Deploy, started by the script release-watcher) and release-linux are running on this computer.');
-    expect(q.detail).toContain('when release-mac and release-linux end (agents still working then are stopped)');
+  it('a running and a queued run, with agents and values: each on its own line, all named', () => {
+    const runs = [
+      task('test-ref', { runId: 58, team: 'Yawble Ops', startedAt: '2026-12-05T08:55:00Z', values: { commit: '1a2b3c4d5e6f7a8b9c0d' } }),
+      task('test-ref', { runId: 59, team: 'Yawble Ops', state: 'queued', waitsFor: 58 }),
+    ];
+    const q = quitQuestion(3, 1, runs, { now: NOW })!;
+    expect(q.message).toBe('2 agents, 1 script running. 1 host run is running and 1 is queued on this computer.');
+    expect(q.detail).toBe('Run 58, Yawble Ops, test-ref (commit 1a2b3c4d5e6f7a8…), running 1h 11m: quitting stops it\n'
+      + 'Run 59, Yawble Ops, test-ref, queued behind run 58: quitting cancels it\n\n'
+      + 'Wait until they finish: Yawble quits by itself when the last one ends (agents still working then are stopped).\n'
+      + 'Stop them and quit: Yawble stops them (recorded as stopped), then quits.\n'
+      + 'Cancel: Yawble and the runs keep going.');
+    expect(q.runs.map((t) => t.runId)).toEqual([58, 59]);
   });
 
-  it('host tasks that could not be read (null) still ask, say so, and offer wait / now / keep', () => {
+  it('host runs that could not be read (null) still ask, say so, and offer Wait / Quit now / Cancel', () => {
     const q = quitQuestion(0, 0, null)!;
-    expect(q).not.toBeNull();
     expect(q.message).toBe('The tasks running on this computer could not be read, so one may be running.');
-    expect(q.buttons).toEqual(['Wait, then quit', 'Quit now', 'Keep running']);
-    expect(q.detail).toBe('Quitting now stops any task running on this computer; the runs are recorded as interrupted. '
-      + 'Wait, then quit: Yawble quits by itself once the tasks can be read and none is running.');
+    expect(q.detail).toBe('Quitting now stops any task running on this computer; the runs are recorded as interrupted.\n'
+      + 'Wait until they finish: Yawble quits by itself once the host runs can be read and none is running or queued.\n'
+      + 'Cancel: Yawble keeps running.');
+    expect(q.buttons).toEqual(['Wait until they finish', 'Quit now', 'Cancel']);
     expect(q.defaultId).toBe(0);
     expect(q.cancelId).toBe(2);
     expect([0, 1, 2].map((r) => quitAnswer(q, r))).toEqual(['wait', 'now', 'keep']);
+    expect(q.runs).toEqual([]);
   });
 
-  it('host tasks that could not be read, with agents working: both said', () => {
+  it('host runs that could not be read, with agents working: both said', () => {
     const q = quitQuestion(2, 0, null)!;
     expect(q.message).toBe('2 agents running. The tasks running on this computer could not be read, so one may be running.');
     expect(q.detail).toContain('Quitting now stops them and any task running on this computer');
-    expect(q.detail).toContain('none is running (agents still working then are stopped).');
+    expect(q.detail).toContain('none is running or queued (agents still working then are stopped).');
+  });
+
+  it('restart to update: the same question in restart words; agents alone do not ask (the banner asked)', () => {
+    const q = quitQuestion(2, 0, [task('test-ref', { runId: 59, team: 'Yawble Ops' })], { kind: 'restart', now: NOW })!;
+    expect(q.message).toBe('1 host run is running on this computer.');
+    expect(q.detail).toBe('Run 59, Yawble Ops, test-ref, running 6m: restarting stops it\n\n'
+      + 'Wait until they finish: Yawble restarts to update by itself when the last one ends.\n'
+      + 'Stop them and restart: Yawble stops it (recorded as stopped), then restarts to update.\n'
+      + 'Cancel: Yawble and the runs keep going.');
+    expect(q.buttons).toEqual(['Wait until they finish', 'Stop them and restart', 'Cancel']);
+    expect(q.defaultId).toBe(0); // waits by default
+    expect(quitQuestion(2, 1, [], { kind: 'restart' })).toBeNull();
+    const unread = quitQuestion(0, 0, null, { kind: 'restart' })!;
+    expect(unread.buttons).toEqual(['Wait until they finish', 'Restart now', 'Cancel']);
+    expect(unread.detail).toContain('Restarting now stops any task');
+    expect(unread.detail).toContain('Cancel: Yawble does not restart.');
+  });
+});
+
+describe('Stop them and quit', () => {
+  const runs = [
+    task('test-ref', { runId: 58 }),
+    task('test-ref', { runId: 59, state: 'queued', waitsFor: 58 }),
+    task('build', { runId: 60, state: 'queued', waitsFor: 59 }),
+  ];
+
+  it('calls tasks.stop for each listed run, queued ones first (newest first), and reports each answer', async () => {
+    const calls: unknown[] = [];
+    const got = await stopHostRuns(async (method, params) => {
+      calls.push([method, params]);
+      return { stopped: true, text: `run ${String(params.runId)} stopped` };
+    }, runs);
+    expect(calls).toEqual([['tasks.stop', { runId: 60 }], ['tasks.stop', { runId: 59 }], ['tasks.stop', { runId: 58 }]]);
+    expect(got).toEqual([
+      { runId: 60, task: 'build', stopped: true, text: 'run 60 stopped' },
+      { runId: 59, task: 'test-ref', stopped: true, text: 'run 59 stopped' },
+      { runId: 58, task: 'test-ref', stopped: true, text: 'run 58 stopped' },
+    ]);
+    expect(stopLogLine(got[2])).toBe('run 58 (test-ref) stopped: run 58 stopped');
+  });
+
+  it('a refused, failed, unreadable or late stop is reported and the others still go; the log says it quits anyway', async () => {
+    const c = fakeClock();
+    const four = [task('a', { runId: 1 }), task('b', { runId: 2 }), task('c', { runId: 3 }), task('d', { runId: 4 }), task('e', { runId: 0 })];
+    const answers: Record<number, () => Promise<unknown>> = {
+      1: async () => ({ stopped: false, text: 'it had already ended' }),
+      2: async () => { throw new Error('the core is not running'); },
+      3: async () => 'garbage',
+      4: () => new Promise(() => {}),
+    };
+    const done = stopHostRuns((_m, p) => answers[p.runId as number](), four, 5000, c.clock);
+    for (let i = 0; i < 5; i++) await settle();
+    expect(c.pending()).toBe(1); // run 4 waits for its answer
+    await c.tick();
+    const got = await done;
+    expect(got.map((r) => [r.runId, r.stopped, r.text])).toEqual([
+      [1, false, 'it had already ended'],
+      [2, false, 'the core is not running'],
+      [3, false, 'the answer could not be read'],
+      [4, false, 'no answer within 5 seconds'],
+      [0, false, 'its run number is not known'],
+    ]);
+    expect(c.pending()).toBe(0);
+    expect(stopLogLine(got[0])).toBe('run 1 (a) did not stop: it had already ended; quitting anyway, as the person chose Stop them and quit');
+    expect(stopLogLine(got[1], 'restart')).toBe('run 2 (b) did not stop: the core is not running; restarting anyway, as the person chose Stop them and restart');
+  });
+
+  it('waits longer than the core does for a stop (10 s) before calling it late', async () => {
+    const c = fakeClock();
+    let ms = 0;
+    const clock: WaitClock = { set: (fn, t) => { ms = t; return c.clock.set(fn, t); }, clear: c.clock.clear };
+    const done = stopHostRuns(() => new Promise(() => {}), [task('a', { runId: 1 })], undefined, clock);
+    await settle();
+    expect(ms).toBe(12_000);
+    await c.tick();
+    expect((await done)[0].text).toBe('no answer within 12 seconds');
+  });
+
+  it('no runs: no call', async () => {
+    let calls = 0;
+    expect(await stopHostRuns(async () => { calls++; return {}; }, [])).toEqual([]);
+    expect(calls).toBe(0);
+  });
+});
+
+describe('what each answer does (the quit flow with fakes)', () => {
+  /** The quit flow as index.ts runs it, with a fake core, a fake app and the answer given. */
+  async function quitFlow(answer: number, overviews: unknown[]) {
+    const c = fakeClock();
+    const f = { c, log: [] as string[], stops: [] as number[], quits: 0, wait: new HostTaskWait(reader(overviews).read, { clock: c.clock }) };
+    const tasks = hostTasksOf(overviews[0]);
+    const q = quitQuestion(0, 0, tasks, { now: NOW })!;
+    const quit = () => { f.quits++; };
+    const a = quitAnswer(q, answer);
+    if (a === 'stop') {
+      for (const s of await stopHostRuns(async (_m, p) => { f.stops.push(p.runId as number); return { stopped: true, text: 'stopped' }; }, q.runs, 5000, c.clock)) f.log.push(stopLogLine(s));
+    }
+    if (a === 'keep') return f;
+    if (a === 'wait') { f.wait.start('quit', quit, tasks); await settle(); return f; }
+    quit();
+    return f;
+  }
+
+  it('Wait until they finish quits when the last one ends (queued too), not before', async () => {
+    const both = { ...overview(), hostTasks: [task('test-ref', { runId: 58 }), task('test-ref', { runId: 59, state: 'queued', waitsFor: 58 })] };
+    const last = { ...overview(), hostTasks: [task('test-ref', { runId: 59 })] };
+    const f = await quitFlow(0, [both, both, last, overview([])]);
+    expect(f.quits).toBe(0);
+    await f.c.tick();
+    await f.c.tick();
+    expect(f.quits).toBe(0); // run 59 still going
+    await f.c.tick();
+    expect(f.quits).toBe(1);
+    expect(f.stops).toEqual([]);
+  });
+
+  it('Stop them and quit stops each listed run, then quits', async () => {
+    const f = await quitFlow(1, [{ ...overview(), hostTasks: [task('test-ref', { runId: 58 }), task('test-ref', { runId: 59, state: 'queued' })] }]);
+    expect(f.stops).toEqual([59, 58]);
+    expect(f.log).toEqual(['run 59 (test-ref) stopped: stopped', 'run 58 (test-ref) stopped: stopped']);
+    expect(f.quits).toBe(1);
+  });
+
+  it('Cancel leaves the app and the runs going: no stop, no quit, no wait', async () => {
+    const f = await quitFlow(2, [overview([task('test-ref', { runId: 58 })])]);
+    expect(f.stops).toEqual([]);
+    expect(f.quits).toBe(0);
+    expect(f.wait.state().kind).toBeNull();
+    expect(f.c.pending()).toBe(0);
   });
 });
 
@@ -336,7 +481,7 @@ describe('a quit reads the work fresh', () => {
     expect(now.running).toBe(1);
     expect(now.scripts).toBe(1);
     expect(now.tasks?.map((t) => t.task)).toEqual(['release-mac']);
-    expect(quitQuestion(now.running, now.scripts, now.tasks)?.buttons).toEqual(['Wait, then quit', 'Quit now', 'Keep running']);
+    expect(quitQuestion(now.running, now.scripts, now.tasks)?.buttons).toEqual(['Wait until they finish', 'Stop them and quit', 'Cancel']);
   });
 
   it('a fresh overview whose host tasks could not be read gives null, and the question says so', async () => {
@@ -386,6 +531,38 @@ describe('host tasks in app.overview', () => {
     const got = hostTasksOf({ hostTasks: [{ task: ' release-mac ', team: 5, teamId: 'x', runId: 9, startedAt: '2026-12-05T10:00:00Z', script: '' }, task('release-linux')] });
     expect(got?.map((t) => t.task)).toEqual(['release-mac', 'release-linux']);
     expect(got?.[0]).toMatchObject({ team: null, teamId: null, script: null, runId: 9 });
+  });
+
+  it('reads state, values, requestedBy and waitsFor; an older core: running, no values', () => {
+    const [old, queued, odd] = hostTasksOf({ hostTasks: [
+      { task: 'release-mac', runId: 9, startedAt: '2026-12-05T10:00:00Z' },
+      { task: 'test-ref', runId: 59, state: 'queued', values: { commit: '1a2b3c4', n: 3, bad: {} }, requestedBy: ' Manager ', waitsFor: 58 },
+      { task: 'x', runId: 60, state: 'stopping', values: [1], waitsFor: 58, requestedBy: 7 },
+    ] })!;
+    expect(old).toMatchObject({ state: 'running', values: null, requestedBy: null, waitsFor: null });
+    expect(queued).toMatchObject({ state: 'queued', values: { commit: '1a2b3c4', n: '3' }, requestedBy: 'Manager', waitsFor: 58 });
+    expect(odd).toMatchObject({ state: 'running', values: null, requestedBy: null, waitsFor: null }); // waitsFor only for a queued run
+    const w = (v: unknown) => hostTasksOf({ hostTasks: [{ task: 't', state: 'queued', waitsFor: v }] })![0].waitsFor;
+    expect([w({ runId: 58 }), w('58'), w(0), w(-1), w(1.5), w('x'), w(null)]).toEqual([58, 58, null, null, null, null, null]);
+    expect(hostTasksOf({ hostTasks: [{ task: 't', values: {} }] })![0].values).toBeNull();
+  });
+
+  it('elapsed words and the run line edge cases', () => {
+    const at = '2026-12-05T10:00:00Z';
+    const t0 = Date.parse(at);
+    expect(elapsedWords(at, t0 + 30_000)).toBe('under a minute');
+    expect(elapsedWords(at, t0 - 30_000)).toBe('under a minute'); // a clock a little behind
+    expect(elapsedWords(at, t0 - 120_000)).toBe('');
+    expect(elapsedWords(at, t0 + 59 * 60_000)).toBe('59m');
+    expect(elapsedWords(at, t0 + 120 * 60_000)).toBe('2h');
+    expect(elapsedWords('', t0)).toBe('');
+    expect(elapsedWords('not a date', t0)).toBe('');
+    expect(hostRunLine(task('t', { runId: 0, team: null, startedAt: '' }), NOW)).toBe('A run, t, running: quitting stops it');
+    expect(hostRunLine(task('t', { state: 'queued' }), NOW, 'restart')).toBe('Run 41, Deploy, t, queued: restarting cancels it');
+    expect(hostRunsCount([task('a', { state: 'queued' }), task('b', { state: 'queued' })])).toBe('2 host runs are queued');
+    expect(hostRunsCount([task('a'), task('b')])).toBe('2 host runs are running');
+    expect(hostTasksRunning([task('a', { state: 'queued' })])).toBe('a (Deploy) is queued on this computer');
+    expect(hostTasksRunning([task('a'), task('b', { state: 'queued' })])).toBe('a (Deploy) and b (Deploy, queued) are running or queued on this computer');
   });
 
   it('reads plainly', () => {
