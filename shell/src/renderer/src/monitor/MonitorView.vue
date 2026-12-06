@@ -7,7 +7,7 @@ import { openDeliverablesPage, deliverableItems } from '../deliverables/page';
 import { FOLDER_ASKS_CHANGED } from '../folderAsks';
 import { resolveApi } from '../api';
 import { readReadWebGroup } from '../readWeb';
-import { MonitorModel, teamKey, type ActivityRow, type NeedYouItem, type TeamSnapshot } from './model';
+import { MonitorModel, spaced, teamKey, type ActivityRow, type NeedYouItem, type TeamSnapshot } from './model';
 import { openCommit } from '../commitView';
 import { MonitorScene, type SceneHover } from './scene';
 import { stateColor } from './palette';
@@ -29,6 +29,7 @@ import ActivityList from './ActivityList.vue';
 import MonitorSettings from './MonitorSettings.vue';
 import HostRunChips from '../components/HostRunChips.vue';
 import { hostTasksOf, type HostTask } from '../../../shared/hostTasks';
+import { byMemory, createRunUsagePoll, heavyRuns, RunUsageShown, usageKey, usageLine, type RunUsage } from './runUsage';
 
 /**
  * The Monitor: every team and its members live on one dark wall (scene.ts), with the counts, the legend, the timeline
@@ -195,6 +196,18 @@ const heavy = ref<string | null>(null);
 /** The host runs going now, read with the same overview as the counts. */
 const hostRuns = shallowRef<HostTask[]>([]);
 const hover = ref<SceneHover | null>(null);
+// Each running member's run: its processes and memory (runs.processes), read every 5 s while the Monitor shows and
+// someone runs; listed under the counts (most memory first, the heavy ones marked) and on a member's hover panel.
+const runUsage = shallowRef<RunUsage[]>([]);
+const usageRuns = computed(() => byMemory(runUsage.value));
+const usageHeavy = computed(() => heavyRuns(runUsage.value));
+const usageOf = computed(() => new Map(runUsage.value.map((r) => [usageKey(r.team, r.member), r])));
+const hoverUsage = computed(() => {
+  const h = hover.value;
+  const u = h?.kind === 'member' && h.team ? usageOf.value.get(usageKey(h.team, h.name)) : undefined;
+  return u ? { line: usageLine(u), heavy: usageHeavy.value.has(u.runId) } : null;
+});
+const usagePoll = createRunUsagePoll(api, (runs) => { runUsage.value = runs; }, () => live.counts().running > 0);
 // A deliverable node's panel names the backlog item it came from. Looked up (deliverables.list) when a deliverable
 // is first hovered, once per deliverable; an older core without deliverables.list names none.
 const itemOf = shallowRef(new Map<number, DeliverableItem | null>());
@@ -405,12 +418,14 @@ onMounted(async () => {
   if (gone) return;
   wallPoll.start();
   asksPoll.start();
+  usagePoll.start();
   clockTimer = setInterval(() => { clock.value = new Date().toLocaleTimeString(); now.value = Date.now(); }, 1000);
   clock.value = new Date().toLocaleTimeString();
   startFrames();
 });
 onBeforeUnmount(() => {
   gone = true;
+  usagePoll.stop();
   if (clockTimer) clearInterval(clockTimer);
   offAsks?.();
   stopFrames();
@@ -439,6 +454,15 @@ onBeforeUnmount(() => {
           <div v-if="heavy" class="heavy" data-test="monitor-heavy" title="The heavy-work lease: a full test suite, build or image build runs a few at a time">{{ heavy }}</div>
           <!-- The host runs going now (every team's), each a chip that opens its live view. -->
           <div v-if="hostRuns.length" class="host-runs-line" data-test="monitor-host-runs"><HostRunChips :runs="hostRuns" with-team /></div>
+          <!-- Each running member's run on this computer: its processes and memory, most memory first. -->
+          <ul v-if="usageRuns.length" class="usage" aria-label="Processes and memory of each run" data-test="monitor-run-usage">
+            <li v-for="u in usageRuns.slice(0, RunUsageShown)" :key="u.runId" :class="{ 'heavy-run': usageHeavy.has(u.runId) }"
+              data-test="monitor-run-usage-row" :data-heavy="usageHeavy.has(u.runId) ? 'true' : undefined"
+              :title="usageHeavy.has(u.runId) ? 'Heavy: 2 GB or more, or the most memory of the runs now' : undefined">
+              <span class="who">{{ spaced(u.member) }} · {{ u.team }}</span> <span class="what">{{ usageLine(u) }}</span><b v-if="usageHeavy.has(u.runId)" class="mark"> heavy</b>
+            </li>
+            <li v-if="usageRuns.length > RunUsageShown" class="more" data-test="monitor-run-usage-more">+{{ usageRuns.length - RunUsageShown }} more</li>
+          </ul>
           <div v-if="focus" class="focus-chip" data-test="monitor-focus">
             <span class="focus-name">Focused on <b>{{ focus.name }}</b></span>
             <button class="ctl" type="button" data-test="monitor-focus-leave" :title="phone ? 'Show every team' : 'Show every team (Esc, or click the empty wall)'"
@@ -494,7 +518,7 @@ onBeforeUnmount(() => {
           </template>
         </ul>
         <YouTip v-if="youShown" :items="needYou" :open="youOpen" :place="youTipStyle" @open-needs-you="openNeedsYouFromTip" />
-        <HoverTip v-if="hover && hover.kind !== 'you'" :hover="hover" :item="hoverItem" />
+        <HoverTip v-if="hover && hover.kind !== 'you'" :hover="hover" :item="hoverItem" :usage="hoverUsage" />
         <div v-if="!loaded" class="empty" data-test="monitor-loading"><LoadingNote text="Loading the Monitor (teams, deliverables and the last hour)…" /></div>
         <div v-if="loaded && !error && !teams.length" class="empty">No teams yet. Create one from Teams, and its members appear here as they work.</div>
         <div v-if="error" class="empty err">{{ error }}</div>
@@ -545,6 +569,13 @@ onBeforeUnmount(() => {
 .sound.on { color: #e0f2fe; border-color: #38bdf8; background: rgba(56, 189, 248, .18); }
 /* The focused team's chip under the counts: its × shows every team again. */
 .host-runs-line { pointer-events: auto; margin-top: 4px; max-width: 520px; }
+/* Each run's processes and memory: one short line per running member; a heavy run in the theme's warning amber. */
+.usage { list-style: none; margin: 4px 0 0; padding: 0; max-width: 520px; font-size: 11px; color: #cbd5e1; }
+.usage li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.usage .who { color: #94a3b8; }
+.usage li.heavy-run .what, .usage .mark { color: var(--warn-chip); }
+.usage .mark { font-weight: 700; }
+.usage .more { color: #64748b; }
 /* The host-run chips in the wall's light ink. */
 .host-runs-line :deep(.host-run) { color: #e2e8f0; border-color: rgba(226, 232, 240, .35); background: rgba(15, 23, 42, .55); }
 .focus-chip { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; max-width: 100%;
@@ -590,6 +621,7 @@ onBeforeUnmount(() => {
   .figures { gap: 10px; flex-wrap: wrap; }
   .figures b { font-size: 16px; }
   .heavy { max-width: 100%; }
+  .usage { max-width: 100%; }
   .controls { top: auto; bottom: 8px; left: 8px; right: 8px; justify-content: space-between; z-index: 2; }
   .controls .ctl { min-height: 44px; padding: 0 12px; font-size: 12px; }
   .controls .legend-toggle { position: static; }
