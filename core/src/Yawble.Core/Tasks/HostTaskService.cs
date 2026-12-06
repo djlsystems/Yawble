@@ -147,7 +147,9 @@ public sealed class HostTaskService
     public int Recover()
     {
         _store.DeleteUnansweredLeftOver();
+        var cut = _store.RunningRunRows();
         var interrupted = _store.MarkInterrupted();
+        _leftInterrupted = [.. cut.Select(r => _store.Run(r.Id) ?? r)];
         var left = new List<TaskRunRow>();
         foreach (var run in _store.QueuedRuns())
             if (_store.EndQueued(run.Id, "not-run", RestartedReason) && _store.Run(run.Id) is { } ended)
@@ -749,6 +751,62 @@ public sealed class HostTaskService
         return CancelQueued(runId, CancelledByPerson);
     }
 
+    /// <summary>How long <see cref="StopAsync"/> waits for a stopped run's record before it answers.</summary>
+    internal TimeSpan StopWait { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// tasks.stop: a running run's whole process tree is killed and it is recorded 'stopped' (killed by the person), its
+    /// asker woken once with the result; a queued run leaves the queue as <see cref="Cancel"/> takes it. Anything else
+    /// stops nothing. Throws <see cref="ArgumentException"/> for a run that does not exist.
+    /// </summary>
+    public async Task<(bool Stopped, string Text)> StopAsync(long runId)
+    {
+        var run = _store.Run(runId) ?? throw new ArgumentException($"there is no task run {runId}");
+        if (_active.TryGetValue(runId, out var a))
+        {
+            a.Cts.Cancel();
+            // The record is written when the process tree is gone: wait for it a little, so the answer says what happened.
+            var over = await Task.WhenAny(a.Done, Task.Delay(StopWait)) == a.Done;
+            return (true, over
+                ? $"stopped: run {runId} ({run.TaskName}) was stopped; its whole process tree was killed."
+                : $"stopping: run {runId} ({run.TaskName}) is being stopped; its whole process tree is being killed.");
+        }
+        if (CancelQueued(runId, CancelledByPerson))
+            return (true, $"cancelled: run {runId} ({run.TaskName}) was taken out of the queue and will not run.");
+        var now = _store.Run(runId) ?? run;
+        return (false, $"run {runId} ({now.TaskName}) is not running or queued (it is {HostTaskRunText.Outcome(now)}); nothing was stopped.");
+    }
+
+    /// <summary>How many log lines the live view shows, and how much of the log's end it reads for failures.</summary>
+    public const int ViewLines = 200;
+    public const int FailureScanBytes = 4 * 1024 * 1024;
+
+    /// <summary>tasks.run: one run as the live view shows it: its state, times, the end of its log and its failures so far.</summary>
+    public JsonObject View(long runId)
+    {
+        var run = _store.Run(runId) ?? throw new ArgumentException($"there is no task run {runId}");
+        var log = LogPathOf(runId);
+        var lines = ReadTail(log, ViewLines, 256 * 1024);
+        var started = HostTaskRunText.ParseTime(run.StartedAt);
+        var ended = HostTaskRunText.ParseTime(run.EndedAt);
+        var elapsed = started is { } s ? ((ended ?? _clock.GetUtcNow()) - s).TotalMilliseconds : 0;
+        return new JsonObject
+        {
+            ["runId"] = run.Id, ["task"] = run.TaskName, ["teamId"] = run.TeamId, ["team"] = _store.TeamName(run.TeamId),
+            ["state"] = run.State, ["text"] = HostTaskRunText.Outcome(run),
+            ["startedAt"] = Utc(run.StartedAt), ["endedAt"] = run.EndedAt is { } e ? Utc(e) : null,
+            ["elapsedMs"] = (long)Math.Max(0, elapsed),
+            ["exitCode"] = run.ExitCode, ["killedBy"] = run.KilledBy, ["timedOut"] = run.TimedOut,
+            ["values"] = HostTaskRpc.ValuesNode(run.ParamValues), ["requestedBy"] = run.RequestedBy,
+            ["deliverable"] = run.Deliverable is > 0 ? run.Deliverable : null, ["waitsFor"] = run.WaitsForRunId,
+            ["logPath"] = log,
+            ["lines"] = new JsonArray([.. (lines.Length == 0 ? [] : lines.Split('\n')).Select(l => (JsonNode?)l)]),
+            ["failures"] = new JsonArray([.. HostTaskRunText.Failures(ReadTail(log, int.MaxValue, FailureScanBytes)).Select(l => (JsonNode?)l)]),
+        };
+    }
+
+    private static string Utc(string at) => HostTaskRunText.ParseTime(at) is { } t ? t.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) : at;
+
     /// <summary>
     /// Completes when the run is over and its record and wake-up are written (for tests and for a caller that must wait). A
     /// queued run is over once it ran to its end, was refused when its turn came, or left the queue.
@@ -1054,6 +1112,9 @@ public sealed class HostTaskService
     /// <summary>Queued runs the last start found left over (the app closed before they could start): their askers are told by <see cref="WakeLeftQueuedAsync"/>.</summary>
     private List<TaskRunRow> _leftQueued = [];
 
+    /// <summary>Runs the last start found left running (now 'interrupted'): their askers are told once by <see cref="WakeLeftQueuedAsync"/>.</summary>
+    private List<TaskRunRow> _leftInterrupted = [];
+
     /// <summary>Why a queued run the app found at its start did not run.</summary>
     public const string RestartedReason = "the app restarted before it could start";
     public const string CancelledByPerson = "cancelled by the person";
@@ -1246,6 +1307,14 @@ public sealed class HostTaskService
     /// </summary>
     public async Task WakeLeftQueuedAsync()
     {
+        // A run cut off when the app or the computer stopped: the member that asked is told once (the list is taken).
+        // A person's own run (no requester) wakes nobody.
+        foreach (var run in Interlocked.Exchange(ref _leftInterrupted, []))
+        {
+            if (run.RequestedBy is not { Length: > 0 } member) continue;
+            await WakeAsync(new TaskWake(run.TeamId, member, run.Deliverable ?? 0, run.CausationSeq ?? 0,
+                $"task {run.TaskName}: run {run.Id} was {HostTaskRunText.Interrupted} while it ran; it did not finish. Ask again if it is still needed.") { Run = run });
+        }
         var left = Interlocked.Exchange(ref _leftQueued, []);
         foreach (var run in left)
         {
@@ -1358,7 +1427,8 @@ public sealed class HostTaskService
             bool? dirtyAfter = eval.InRepo
                 ? await SafeAsync(async () => (bool?)((await eval.Git.ChangesAsync(CancellationToken.None)).Stdout.Length > 0))
                 : null;
-            _store.FinishRun(runId, "done", result?.ExitCode, result?.TimedOut ?? false, result?.KilledBy, result?.OutputBytes, result?.Truncated ?? false,
+            // A run the person stopped is recorded as stopped, not done.
+            _store.FinishRun(runId, result?.KilledBy == "person" ? "stopped" : "done", result?.ExitCode, result?.TimedOut ?? false, result?.KilledBy, result?.OutputBytes, result?.Truncated ?? false,
                 result is null ? null : options.LogPath, result?.LogSha256, headAfter, dirtyAfter);
             var run = _store.Run(runId)!;
             _store.Call(task, member, deliverable, decision, null, run, who);

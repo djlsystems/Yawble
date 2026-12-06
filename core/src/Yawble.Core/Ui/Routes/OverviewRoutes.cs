@@ -95,9 +95,10 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
                 ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
                 : null,
-            // The host tasks running now, oldest first: { task, team, teamId, runId, startedAt, script }. Restart, update
-            // and Quit would cut them off, so the window names them first. [] with no host tasks on this computer; null
-            // (the key still sent) when they could not be read.
+            // The host tasks running (oldest first) and then queued (in queue order): { task, team, teamId, runId, startedAt,
+            // script, state, values, requestedBy, member, deliverable, waitsFor }. Restart, update and Quit would cut them
+            // off, so the window names them first. [] with no host tasks on this computer; null (the key still sent) when
+            // they could not be read.
             ["hostTasks"] = HostTasksRunning(),
         };
         // This core tells the screens when to read again (teams.changed, overview.changed).
@@ -112,7 +113,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
     private JsonArray? HostTasksRunning()
     {
         IReadOnlyList<Tasks.RunningTaskRun> running;
-        try { running = bus.Integrations?.HostTasks?.Service.Store.RunningRuns() ?? []; }
+        try { running = bus.Integrations?.HostTasks?.Service.Store.ActiveRuns() ?? []; }
         catch (Microsoft.Data.Sqlite.SqliteException) { return null; }
         return new JsonArray([.. running.Select(r => (JsonNode)new JsonObject
         {
@@ -122,6 +123,13 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["runId"] = r.RunId,
             ["startedAt"] = Utc(r.StartedAt),
             ["script"] = r.Script,
+            // running | queued; a queued run's startedAt is when it was queued and waitsFor the run ahead of it.
+            ["state"] = r.State,
+            ["values"] = Tasks.HostTaskRpc.ValuesNode(r.Values),
+            ["requestedBy"] = r.RequestedBy,
+            ["member"] = r.Member,
+            ["deliverable"] = r.Deliverable,
+            ["waitsFor"] = r.WaitsFor,
         })]);
     }
 
