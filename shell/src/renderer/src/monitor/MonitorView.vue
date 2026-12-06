@@ -438,7 +438,7 @@ onBeforeUnmount(() => {
           <div class="sub">{{ teams.length }} team{{ teams.length === 1 ? '' : 's' }} · {{ counts.members }} member{{ counts.members === 1 ? '' : 's' }}<template v-if="mode === 'replay'"> · the counts are now; the wall is the replay</template></div>
           <div v-if="heavy" class="heavy" data-test="monitor-heavy" title="The heavy-work lease: a full test suite, build or image build runs a few at a time">{{ heavy }}</div>
           <!-- The host runs going now (every team's), each a chip that opens its live view. -->
-          <div v-if="hostRuns.length" class="host-runs-line" data-test="monitor-host-runs"><HostRunChips :runs="hostRuns" dark with-team /></div>
+          <div v-if="hostRuns.length" class="host-runs-line" data-test="monitor-host-runs"><HostRunChips :runs="hostRuns" with-team /></div>
           <div v-if="focus" class="focus-chip" data-test="monitor-focus">
             <span class="focus-name">Focused on <b>{{ focus.name }}</b></span>
             <button class="ctl" type="button" data-test="monitor-focus-leave" :title="phone ? 'Show every team' : 'Show every team (Esc, or click the empty wall)'"
@@ -545,6 +545,8 @@ onBeforeUnmount(() => {
 .sound.on { color: #e0f2fe; border-color: #38bdf8; background: rgba(56, 189, 248, .18); }
 /* The focused team's chip under the counts: its × shows every team again. */
 .host-runs-line { pointer-events: auto; margin-top: 4px; max-width: 520px; }
+/* The host-run chips in the wall's light ink. */
+.host-runs-line :deep(.host-run) { color: #e2e8f0; border-color: rgba(226, 232, 240, .35); background: rgba(15, 23, 42, .55); }
 .focus-chip { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; max-width: 100%;
   background: rgba(56, 189, 248, .12); border: 1px solid #38bdf8; border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; color: #e0f2fe; }
 .focus-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
