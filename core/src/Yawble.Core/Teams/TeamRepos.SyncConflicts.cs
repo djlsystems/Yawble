@@ -8,8 +8,8 @@ namespace Yawble.Core.Teams;
 /// A member's fetched work that does not merge cleanly with its synced branch (parked at the staging ref). <c>Repo</c>:
 /// the extra repository's name, null for the team's main one. <c>Since</c>: when this conflict was first seen.
 /// <c>Escalated</c> with <c>Reason</c> <c>stale</c> (unresolved longer than <see cref="TeamRepos.StaleAfter"/>) or
-/// <c>idle</c> (the member has no run going or queued and no instruction waiting): the person is then asked too.
-/// <c>Line</c>: what the team is told.
+/// <c>idle</c> (at least <see cref="TeamRepos.IdleGrace"/> old and the member has no run going or queued and no
+/// instruction waiting): the person is then asked too. <c>Line</c>: what the team is told.
 /// </summary>
 public sealed record MemberSyncConflict(string Member, string Branch, string? Repo, IReadOnlyList<string> Files,
     DateTimeOffset Since, bool Escalated, string? Reason, string Line);
@@ -17,8 +17,9 @@ public sealed record MemberSyncConflict(string Member, string Branch, string? Re
 /// <summary>
 /// A team's sync as teams.syncToBase shows it. <c>Note</c>: only what the person must act on (the team branch's conflict,
 /// a fetch-back that failed, an escalated member conflict), null when nothing. <c>Members</c>: every unresolved member conflict.
+/// <c>Error</c>: why git could not be read this time (the note and members are then what is stored), null when it could.
 /// </summary>
-public sealed record TeamSyncState(string? Note, IReadOnlyList<MemberSyncConflict> Members);
+public sealed record TeamSyncState(string? Note, IReadOnlyList<MemberSyncConflict> Members, string? Error = null);
 
 /// <summary>A team whose sync needs the person: one Needs You item. <c>At</c>: when it came to need the person (the bell's time).</summary>
 public sealed record TeamSyncAttention(long TeamId, string Team, string Note, DateTimeOffset At);
@@ -29,7 +30,8 @@ internal sealed record ParkedConflict(string Branch, string Member, IReadOnlyLis
 /// <summary>
 /// Member-branch conflicts the team handles. A member whose new work does not merge with its synced branch is the
 /// member's to resolve: the team is told (the run's sync note carries every line), and Needs You counts it only when it
-/// is escalated: unresolved longer than <see cref="StaleAfter"/>, or nobody is working it (the member is idle). The team
+/// is escalated: unresolved longer than <see cref="StaleAfter"/>, or nobody is working it (the member is idle) once it is
+/// <see cref="IdleGrace"/> old, so a conflict a run's fetch-back finds gives the Manager a wake to act first. The team
 /// branch's own conflict and a fetch-back that failed for another reason are the person's at once (teams.sync_note).
 /// Each conflict is kept with the time it was first seen (team_sync_conflicts, 0089), so a restart or a later sync that
 /// sees it again does not restart its clock; it goes as soon as the branch contains the parked work.
@@ -38,6 +40,9 @@ public sealed partial class TeamRepos
 {
     /// <summary>How long a member's conflict may stay unresolved before the person is asked about it.</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(120);
+
+    /// <summary>How old a member's conflict must be before an idle member makes it the person's.</summary>
+    public static readonly TimeSpan IdleGrace = TimeSpan.FromMinutes(10);
 
     public const string ReasonStale = "stale", ReasonIdle = "idle";
 
@@ -112,22 +117,25 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// The parked work of the team's repositories as git shows it now, by repository ("" the main one). Read-only, in
-    /// the host repositories. A repository git could not read is left out, so what is kept for it is not dropped.
+    /// the host repositories. A repository git could not read is left out, so what is kept for it is not dropped; why
+    /// it could not be read is in <c>Error</c> (one line each, an extra repository's after its name), null when all were.
     /// </summary>
-    private async Task<Dictionary<string, IReadOnlyList<ParkedConflict>>> ParkedByRepoAsync(long teamId, string mainPath, CancellationToken ct)
+    private async Task<(Dictionary<string, IReadOnlyList<ParkedConflict>> Parked, string? Error)> ParkedByRepoAsync(long teamId, string mainPath, CancellationToken ct)
     {
         var byRepo = new Dictionary<string, IReadOnlyList<ParkedConflict>>(StringComparer.Ordinal);
+        var errors = new List<string>();
         async Task Read(string name, string path)
         {
             try { byRepo[name] = await ParkedNotesAsync(teamId, path, ct); }
             catch (Exception e) when (e is GitException or IOException or InvalidOperationException)
             {
                 _log?.Invoke($"team {teamId}: could not read the parked work in {path}: {e.Message}");
+                errors.Add(name.Length == 0 ? e.Message : $"{name}: {e.Message}");
             }
         }
         await Read("", mainPath);
         foreach (var extra in ExtrasOf(teamId).Where(e => e.Writable && Directory.Exists(e.Path))) await Read(extra.Name, extra.Path);
-        return byRepo;
+        return (byRepo, errors.Count == 0 ? null : string.Join('\n', errors));
     }
 
     /// <summary>
@@ -165,17 +173,31 @@ public sealed partial class TeamRepos
     /// <summary>
     /// teams.syncToBase's sync state. Every read looks at git again (read-only, as a sync does): a member's entry goes as
     /// soon as its branch contains the parked work, without a sync. With the team's setting on, parked work git shows that
-    /// is not kept yet is kept from now.
+    /// is not kept yet is kept from now. A git read that fails never fails the answer: what is stored is shown, with
+    /// git's message in <see cref="TeamSyncState.Error"/>.
     /// </summary>
     public async Task<TeamSyncState> SyncStateAsync(long teamId, CancellationToken ct = default)
     {
         var snapshot = ConflictRows(teamId);
         var on = SyncsToBase(teamId);
+        string? error = null;
         if (RepoOf(teamId) is { } repo && (snapshot.Count > 0 || on) && Directory.Exists(repo.Path))
-            ReconcileConflicts(teamId, snapshot, await ParkedByRepoAsync(teamId, repo.Path, ct), add: on);
+        {
+            try
+            {
+                var (parked, failed) = await ParkedByRepoAsync(teamId, repo.Path, ct);
+                error = failed;
+                ReconcileConflicts(teamId, snapshot, parked, add: on);
+            }
+            catch (GitException e)
+            {
+                _log?.Invoke($"team {teamId}: could not read the parked work: {e.Message}");
+                error = e.Message;
+            }
+        }
         var (note, members, _) = await EvaluateAsync(teamId, SyncNote(teamId), null, ConflictRows(teamId), ct);
         ArmStaleTimer();
-        return new TeamSyncState(note, members);
+        return new TeamSyncState(note, members, error);
     }
 
     /// <summary>
@@ -222,12 +244,12 @@ public sealed partial class TeamRepos
         foreach (var r in rows)
         {
             var reason = now - r.Since > StaleAfter ? ReasonStale
-                : busy is not null && !busy.Contains(r.Member) ? ReasonIdle
+                : r.Since + IdleGrace <= now && busy is not null && !busy.Contains(r.Member) ? ReasonIdle
                 : null;
             members.Add(new MemberSyncConflict(r.Member, r.Branch, r.Repo.Length == 0 ? null : r.Repo, r.Files, r.Since, reason is not null, reason, r.Line));
             if (reason is null) continue;
             lines.Add(r.Line + " " + ReasonText(reason, r.Member));
-            var since = reason == ReasonStale ? r.Since + StaleAfter : r.Since;
+            var since = r.Since + (reason == ReasonStale ? StaleAfter : IdleGrace);
             if (at is null || since > at) at = since;
         }
         return (lines.Count == 0 ? null : string.Join('\n', lines), members, at);
@@ -264,7 +286,8 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// Looks again at what Needs You counts for the teams' syncs; fires <see cref="SyncNotesChanged"/> when it differs from
-    /// the last look (a conflict passed <see cref="StaleAfter"/>, or its member went idle or came back). Returns whether it fired.
+    /// the last look (a conflict passed <see cref="IdleGrace"/> or <see cref="StaleAfter"/>, or its member went idle or came
+    /// back). Returns whether it fired.
     /// </summary>
     public async Task<bool> CheckEscalationsAsync(CancellationToken ct = default)
     {
@@ -325,23 +348,27 @@ public sealed partial class TeamRepos
         return n;
     }
 
-    /// <summary>When the next kept conflict passes <see cref="StaleAfter"/> (null when none is still under it).</summary>
-    public DateTimeOffset? NextStaleAt()
+    /// <summary>
+    /// When the next kept conflict passes <see cref="IdleGrace"/> (an idle member's may then escalate) or
+    /// <see cref="StaleAfter"/> (null when none is still under either).
+    /// </summary>
+    public DateTimeOffset? NextEscalationAt()
     {
         var now = _clock.GetUtcNow();
         List<string> sinces;
         using (var c = Open()) sinces = c.Query("SELECT since FROM team_sync_conflicts;", r => r.GetString(0));
-        return sinces.Select(s => TimeOf(s) + StaleAfter).Where(d => d >= now).Order().Select(d => (DateTimeOffset?)d).FirstOrDefault();
+        return sinces.Select(TimeOf).SelectMany(s => new[] { s + IdleGrace, s + StaleAfter })
+            .Where(d => d >= now).Order().Select(d => (DateTimeOffset?)d).FirstOrDefault();
     }
 
     /// <summary>
-    /// A timer on this TeamRepos' clock for the next conflict to pass <see cref="StaleAfter"/>: it looks again then, so
-    /// the counts change without a sync or a read.
+    /// A timer on this TeamRepos' clock for the next conflict to pass <see cref="IdleGrace"/> or <see cref="StaleAfter"/>:
+    /// it looks again then, so the counts change without a sync or a read.
     /// </summary>
     private void ArmStaleTimer()
     {
         DateTimeOffset? due;
-        try { due = NextStaleAt(); }
+        try { due = NextEscalationAt(); }
         catch (Microsoft.Data.Sqlite.SqliteException) { return; }
         lock (_staleLock)
         {
