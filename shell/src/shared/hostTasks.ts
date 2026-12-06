@@ -17,6 +17,10 @@ export interface HostTask {
   requestedBy: string | null;
   /** queued: the run it waits for, when known. */
   waitsFor: number | null;
+  /** The member's name when a member of the run's team asked for it; null otherwise (or an older core). */
+  member?: string | null;
+  /** The deliverable it was asked in; null for the person's own run (or an older core). */
+  deliverable?: number | null;
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -64,6 +68,8 @@ export function hostTasksOf(overview: unknown): HostTask[] | null {
       values: valuesOf(r.values),
       requestedBy: text(r.requestedBy),
       waitsFor: r.state === 'queued' ? runIdOf(r.waitsFor) : null,
+      member: text(r.member),
+      deliverable: runIdOf(r.deliverable),
     });
   }
   return out;

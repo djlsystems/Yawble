@@ -30,6 +30,9 @@ import GitBanner from './components/GitBanner.vue';
 import UpdateBanner from './components/UpdateBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
+import HostRunDialog from './components/HostRunDialog.vue';
+import { closeHostRun, openRunId, setHostRuns } from './hostRuns';
+import { hostTasksOf } from '../../shared/hostTasks';
 import { commitTarget, commitTeams, gitRequest, installCommitLinks, teamsFor } from './commitView';
 import { timelineTarget } from './timeline/time';
 import { installCommitResolve } from './commitResolve';
@@ -161,6 +164,7 @@ async function refresh() {
     // A cloud viewer's overview says which Cloud Link groups the person at the computer allows (cloudAllows.ts).
     if (api.remote) applyCloudAllows(next);
     setIfChanged(overview, next); // the same answer again draws nothing
+    setHostRuns(hostTasksOf(next)); // the host runs every page shows; null (unread) keeps what shows
     error.value = null;
     if (selected.value !== null && !next.teams.some((t) => t.id === selected.value)) selected.value = null;
   } catch (e) {
@@ -503,6 +507,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
     <TimelineDialog v-if="timelineTarget" :api="api" />
     <!-- Any commit ID clicked anywhere opens here, over whatever dialog showed it. -->
     <CommitDialog v-if="commitTarget" :api="api" />
+    <!-- A host run's live view, opened by a click on the run anywhere (team page, Monitor, Board, a member waiting on it). -->
+    <HostRunDialog v-if="openRunId !== null" :key="openRunId" :api="api" :run-id="openRunId" @close="closeHostRun" />
     <CommitChooser />
     <ConfirmDialog />
     <EmbedRenameDialog v-if="embedRename" :title="embedRename.title" @done="embedRename.resolve($event)" />

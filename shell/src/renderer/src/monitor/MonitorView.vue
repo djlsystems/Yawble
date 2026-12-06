@@ -27,6 +27,8 @@ import HoverTip from './HoverTip.vue';
 import MonitorLegend from './MonitorLegend.vue';
 import ActivityList from './ActivityList.vue';
 import MonitorSettings from './MonitorSettings.vue';
+import HostRunChips from '../components/HostRunChips.vue';
+import { hostTasksOf, type HostTask } from '../../../shared/hostTasks';
 
 /**
  * The Monitor: every team and its members live on one dark wall (scene.ts), with the counts, the legend, the timeline
@@ -190,6 +192,8 @@ function publishCounts(): void {
 }
 /** The heavy-work lease line under the counts (null: hidden, the lease is free and nobody waits). */
 const heavy = ref<string | null>(null);
+/** The host runs going now, read with the same overview as the counts. */
+const hostRuns = shallowRef<HostTask[]>([]);
 const hover = ref<SceneHover | null>(null);
 // A deliverable node's panel names the backlog item it came from. Looked up (deliverables.list) when a deliverable
 // is first hovered, once per deliverable; an older core without deliverables.list names none.
@@ -236,6 +240,8 @@ async function snapshot() {
   noteChangeEvents(api, overview);
   agentsBusy = typeof overview.slots?.running !== 'number' || overview.slots.running > 0;
   heavy.value = heavyLine(overview.heavy);
+  const runs = hostTasksOf(overview); // null: the core could not read them, so the chips stay as they were
+  if (runs && JSON.stringify(runs) !== JSON.stringify(hostRuns.value)) hostRuns.value = runs;
   const next: TeamSnapshot[] = await readMembers(overview.teams);
   live.reconcile(next, performance.now());
   setIfChanged(teams, next); // the same teams and members again draw nothing
@@ -431,6 +437,8 @@ onBeforeUnmount(() => {
           </div>
           <div class="sub">{{ teams.length }} team{{ teams.length === 1 ? '' : 's' }} · {{ counts.members }} member{{ counts.members === 1 ? '' : 's' }}<template v-if="mode === 'replay'"> · the counts are now; the wall is the replay</template></div>
           <div v-if="heavy" class="heavy" data-test="monitor-heavy" title="The heavy-work lease: a full test suite, build or image build runs a few at a time">{{ heavy }}</div>
+          <!-- The host runs going now (every team's), each a chip that opens its live view. -->
+          <div v-if="hostRuns.length" class="host-runs-line" data-test="monitor-host-runs"><HostRunChips :runs="hostRuns" dark with-team /></div>
           <div v-if="focus" class="focus-chip" data-test="monitor-focus">
             <span class="focus-name">Focused on <b>{{ focus.name }}</b></span>
             <button class="ctl" type="button" data-test="monitor-focus-leave" :title="phone ? 'Show every team' : 'Show every team (Esc, or click the empty wall)'"
@@ -536,6 +544,7 @@ onBeforeUnmount(() => {
 .sound svg { width: 15px; height: 15px; }
 .sound.on { color: #e0f2fe; border-color: #38bdf8; background: rgba(56, 189, 248, .18); }
 /* The focused team's chip under the counts: its × shows every team again. */
+.host-runs-line { pointer-events: auto; margin-top: 4px; max-width: 520px; }
 .focus-chip { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; max-width: 100%;
   background: rgba(56, 189, 248, .12); border: 1px solid #38bdf8; border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; color: #e0f2fe; }
 .focus-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

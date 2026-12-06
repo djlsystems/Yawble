@@ -1,0 +1,165 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { TASKS_RUN, TASKS_STOP, type HostRunView } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { errorText, resolveApi } from '../api';
+import { confirmDialog } from '../confirm';
+import { readOnly } from '../remoteAccess';
+import { runValuesText } from '../programAsks';
+import { askedByWords, runTone } from '../taskRuns';
+import { formatDuration, useNow } from '../timeline/time';
+import Modal from './Modal.vue';
+import BusyLabel from './BusyLabel.vue';
+
+/**
+ * One host run, live: its state in the core's words, the time it has taken (ticking while it runs or waits), the
+ * failures the core recognises in its log as they appear, and the end of its log. It reads tasks.run every ~2 s while
+ * the run is running or queued, and stops reading when the run ends or the view closes. Stop (the person's level only:
+ * a read-only remote view has none) asks first, then calls tasks.stop. The log and the failures are the program's own
+ * text: shown as plain text, never as markup.
+ */
+const props = withDefaults(defineProps<{ runId: number; api?: YawbleApi; pollMs?: number }>(), { pollMs: 2000 });
+const emit = defineEmits<{ close: [] }>();
+const api = resolveApi(props.api);
+
+const view = ref<HostRunView | null>(null);
+/** When the last answer arrived (Date.now()): a run still going counts on from its elapsedMs then. */
+const receivedAt = ref(0);
+const error = ref<string | null>(null);
+const notice = ref<string | null>(null);
+const stopping = ref(false);
+const now = useNow();
+
+const going = (v: HostRunView | null) => !!v && (v.state === 'running' || v.state === 'queued');
+const live = computed(() => going(view.value));
+
+let timer: ReturnType<typeof setTimeout> | null = null;
+let closed = false;
+let reading = false;
+function clearTimer() { if (timer !== null) { clearTimeout(timer); timer = null; } }
+/** The next read, only while the run goes and the view is open. */
+function schedule() {
+  clearTimer();
+  if (closed || !live.value) return;
+  timer = setTimeout(() => { timer = null; void read(); }, props.pollMs);
+}
+
+const logEl = ref<HTMLElement | null>(null);
+/** The log follows its end while the person has not scrolled up in it. */
+function atEnd(): boolean {
+  const el = logEl.value;
+  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+}
+
+async function read(): Promise<void> {
+  if (closed || reading) return;
+  reading = true;
+  const runId = props.runId;
+  try {
+    const got = await api.call(TASKS_RUN, { runId });
+    if (closed || runId !== props.runId) return;
+    const follow = atEnd();
+    view.value = got;
+    receivedAt.value = Date.now();
+    error.value = null;
+    if (follow) { await nextTick(); if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight; }
+  } catch (e) {
+    if (closed || runId !== props.runId) return;
+    error.value = errorText(e);
+  } finally {
+    reading = false;
+    if (runId === props.runId) schedule();
+  }
+}
+
+watch(() => props.runId, () => { clearTimer(); view.value = null; notice.value = null; error.value = null; void read(); }, { immediate: true });
+onBeforeUnmount(() => { closed = true; clearTimer(); });
+
+const elapsed = computed(() => {
+  const v = view.value;
+  if (!v) return '';
+  const extra = going(v) && receivedAt.value ? Math.max(0, now.value - receivedAt.value) : 0;
+  return formatDuration(v.elapsedMs + extra);
+});
+const values = computed(() => runValuesText(view.value?.values ?? null, []));
+const title = computed(() => (view.value ? `Run ${view.value.runId} · ${view.value.task}` : `Run ${props.runId}`));
+const logText = computed(() => (view.value?.lines ?? []).join('\n'));
+
+/** "Stop run 59 (test-ref)? Its run is recorded as stopped."; a queued run is taken out of the queue instead. */
+const stopQuestion = (v: HostRunView) => (v.state === 'queued'
+  ? `Cancel run ${v.runId} (${v.task})? It is taken out of the queue and will not run.`
+  : `Stop run ${v.runId} (${v.task})? Its run is recorded as stopped.`);
+
+async function stop(): Promise<void> {
+  const v = view.value;
+  if (!v || !going(v) || stopping.value || readOnly.value) return;
+  if (!(await confirmDialog({ message: stopQuestion(v), okLabel: v.state === 'queued' ? 'Cancel the run' : 'Stop', danger: true }))) return;
+  stopping.value = true;
+  error.value = null;
+  notice.value = null;
+  try {
+    const r = await api.call(TASKS_STOP, { runId: v.runId });
+    notice.value = r.text;
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    stopping.value = false;
+  }
+  if (!closed) { clearTimer(); await read(); }
+}
+
+/** Escape, the close button and the backdrop do nothing while a Stop is on its way: its answer shows here. */
+function close() { if (!stopping.value) emit('close'); }
+</script>
+
+<template>
+  <Modal :title="title" wide @close="close">
+    <div class="hrv" data-test="host-run-view" :data-state="view?.state ?? 'loading'">
+      <p v-if="!view && !error" class="muted small" data-test="host-run-loading">Reading the run…</p>
+      <template v-if="view">
+        <div class="head">
+          <span class="state" :class="runTone(view)" data-test="host-run-state">{{ view.text }}</span>
+          <span class="muted" data-test="host-run-elapsed">{{ view.state === 'queued' ? 'waiting' : live ? 'running for' : 'took' }} {{ elapsed }}</span>
+          <span class="grow" />
+          <button v-if="live && !readOnly" class="danger" data-test="host-run-stop" :disabled="stopping" :aria-busy="stopping" @click="stop">
+            <BusyLabel :busy="stopping" :text="view.state === 'queued' ? 'Cancelling…' : 'Stopping…'">{{ view.state === 'queued' ? 'Cancel' : 'Stop' }}</BusyLabel></button>
+        </div>
+        <p class="small muted" data-test="host-run-about">
+          <template v-if="view.team">{{ view.team }} · </template>asked by {{ askedByWords(view.requestedBy) }}<template v-if="view.deliverable"> in deliverable {{ view.deliverable }}</template><template v-if="values"> · {{ values }}</template><template v-if="view.state === 'queued' && view.waitsFor"> · waits for run {{ view.waitsFor }}</template>
+        </p>
+      </template>
+      <p v-if="notice" class="ok small" role="status" data-test="host-run-notice">{{ notice }}</p>
+      <p v-if="error" class="error small" data-test="host-run-error">{{ error }}</p>
+      <template v-if="view">
+        <section v-if="view.failures.length" class="failures" data-test="host-run-failures">
+          <h3>Failures so far ({{ view.failures.length }})</h3>
+          <ul><li v-for="(f, i) in view.failures" :key="i" class="mono" data-test="host-run-failure">{{ f }}</li></ul>
+        </section>
+        <h3>{{ live ? 'The end of its log, as it is written' : 'The end of its log' }}</h3>
+        <pre v-if="view.lines.length" ref="logEl" class="log mono" data-test="host-run-log">{{ logText }}</pre>
+        <p v-else class="muted small" data-test="host-run-log-empty">{{ view.state === 'queued' ? 'It has not started yet.' : 'Nothing written yet.' }}</p>
+        <p v-if="view.logPath" class="small muted">Log: <span class="mono" data-test="host-run-log-path">{{ view.logPath }}</span></p>
+      </template>
+    </div>
+  </Modal>
+</template>
+
+<style scoped>
+.hrv { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.state { font-weight: 600; }
+.grow { flex: 1; }
+h3 { font-size: 13px; margin: 8px 0 2px; }
+.log { margin: 0; max-height: 50vh; overflow: auto; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px;
+  font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.failures ul { margin: 2px 0; padding-left: 18px; font-size: 12px; color: var(--bad); overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, Consolas, monospace; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; margin: 2px 0; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); }
+.danger { color: var(--bad); }
+@media (max-width: 759.98px) {
+  .head button { min-height: 44px; }
+  .log { max-height: none; }
+}
+</style>

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import HostRunChips from '../components/HostRunChips.vue';
+import { hostTasksOf, type HostTask } from '../../../shared/hostTasks';
 import { usePoll } from '../usePoll';
 import type { BoardCard, BoardList, ConnectionAttention } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -135,10 +137,17 @@ function openDeliverables() { openDeliverablesPage({ teamId: board.value?.teams.
 /** The global run limit, shown with In Progress's count ("3 of 8"); its number opens a small dialog to change it. */
 const runLimit = ref<number | null>(null);
 const editLimit = ref(false);
+/** The host runs going now (read with the run limit): In Progress shows those of the team and member filtered to. */
+const hostRuns = shallowRef<HostTask[]>([]);
 async function loadLimit() {
-  try { runLimit.value = (await api.call('app.overview')).slots.limit; }
-  catch { /* keeps what it showed */ }
+  try {
+    const o = await api.call('app.overview');
+    runLimit.value = o.slots.limit;
+    const runs = hostTasksOf(o); // null: the core could not read them; the chips stay as they were
+    if (runs && JSON.stringify(runs) !== JSON.stringify(hostRuns.value)) hostRuns.value = runs;
+  } catch { /* keeps what it showed */ }
 }
+const shownRuns = computed(() => hostRuns.value.filter((r) => (!team.value || r.team === team.value) && (!member.value || r.member === member.value)));
 
 /** A lane's count: its cards shown, and in Needs You what else needs the person. */
 const laneCount = (id: string) => inLane(shown.value, id).length + (id === 'blocked' ? reconnect.value.length + networkAsks.value + toolAsks.value + folderAsks.value + programAsks.value + expiryAsks.value : 0);
@@ -208,6 +217,11 @@ onBeforeUnmount(() => { off?.(); });
               <span class="small">{{ c.where }}</span>
             </button>
           </div>
+          <!-- In Progress: the host runs going now (running or queued), each opening its live view. -->
+          <div v-if="l.id === 'in-progress' && shownRuns.length" class="host-runs-box" data-test="board-host-runs">
+            <span class="small muted">Host runs on this computer</span>
+            <HostRunChips :runs="shownRuns" :with-team="!team" />
+          </div>
           <ProgramAsks v-if="l.id === 'blocked' && api" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" :member="member" @count="programAsks = $event" />
           <NetworkAsks v-if="l.id === 'blocked'" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" :member="member" @count="networkAsks = $event" />
           <ToolAsks v-if="l.id === 'blocked'" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" :member="member" @count="toolAsks = $event" />
@@ -266,6 +280,7 @@ onBeforeUnmount(() => { off?.(); });
 .cleared-card > :first-child { opacity: .55; align-self: stretch; }
 .cleared-card > :first-child:hover { opacity: .85; }
 .reconnect { overflow: visible; }
+.host-runs-box { display: flex; flex-direction: column; gap: 4px; padding: 0 10px 10px; }
 .reconnect-card { display: flex; flex-direction: column; gap: 3px; text-align: left; font: inherit; font-size: 12.5px; padding: 8px 10px; border: 1px solid var(--warn-edge-soft); border-left: 3px solid var(--warn-edge); border-radius: 10px; background: var(--surface); cursor: pointer; }
 .hint { max-width: 640px; font-size: 13px; }
 .muted { color: var(--muted); }
