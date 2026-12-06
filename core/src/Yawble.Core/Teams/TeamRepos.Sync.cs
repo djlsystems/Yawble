@@ -162,7 +162,7 @@ public sealed partial class TeamRepos
         // team, until the member merges and the next fetch-back lands it. It is kept apart from the person's note: the
         // person is asked only when it is escalated (see TeamRepos.SyncConflicts.cs).
         var snapshot = ConflictRows(repo.TeamId);
-        var parkedByRepo = await ParkedByRepoAsync(repo.TeamId, path, ct);
+        var (parkedByRepo, _) = await ParkedByRepoAsync(repo.TeamId, path, ct);
         ReconcileConflicts(repo.TeamId, snapshot, parkedByRepo, add: true);
         var parked = parkedByRepo.Values.SelectMany(p => p.Select(c => c.Line)).ToList();
         string? Joined(string? first) => string.Join('\n', new[] { first }.Concat(parked).Where(n => n is not null)) is { Length: > 0 } j ? j : null;
