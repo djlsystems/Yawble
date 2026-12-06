@@ -555,18 +555,23 @@ public sealed partial class BusEngine : IAsyncDisposable
         _lease.TidyLease(_store.Clock.GetUtcNow());
         var members = _store.TeamMembers(teamId);
         var asking = members.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(_store, members[0].Team);
+        IReadOnlyList<HostRunNow> hostRuns = members.Count == 0 ? [] : [.. _store.HostRunsNow().Where(r => r.TeamId == teamId)];
+        var now = _store.Clock.GetUtcNow();
         return members.Select(m =>
         {
             var position = RunScheduler.PositionOf(queue, q => q.MemberId == m.Id);
             var state = _active.Values.Any(a => a.Context.Member.Id == m.Id) ? "running"
                 : _sessions.ContainsKey(m.Id) ? "session" : position is not null ? "queued" : "idle";
+            // A run of its own going on this computer while it does not run: it waits on it, it is not idle.
+            var hostWait = state is "running" or "session" ? null : HostRunWait.Of(hostRuns, m.Qualified);
+            if (hostWait is not null && state == "idle") state = MemberStatus.WaitingOnHostRunState;
             var mine = unstarted.Where(p => string.Equals(p.Subscriber, m.Qualified, StringComparison.OrdinalIgnoreCase)).ToList();
             var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held, LiveRuns);
             var decision = asking.GetValueOrDefault(m.Qualified);
             return new MemberStatus(m.Name, m.Role == MemberRole.Manager ? "manager" : "member", state, position, mine.Count,
                 decision is not null ? WaitingLine(decision) : _statusLines.GetValueOrDefault(m.Id),
                 _lease.LeaseOf(m.Id) is { } l ? (l.State == "holding" ? $"holds the heavy-work lease for \"{l.What}\"" : $"waiting for the heavy-work lease (position {l.Position})") : null,
-                decision?.Seq, waitState, waitsFor);
+                decision?.Seq, waitState, waitsFor) { WaitingOnHostRun = hostWait?.Line(now) };
         }).ToArray();
     }
 

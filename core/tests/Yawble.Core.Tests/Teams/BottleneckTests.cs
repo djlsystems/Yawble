@@ -166,11 +166,13 @@ public class BottleneckTests
         const string line = "TesterYuki has 2 cards queued; 1 developer idle: hire a tester?";
         var (saw, page) = await RunAsync(queued: 2);
 
-        // The status tool: the roster, then the top-level bottleneck beside the run-slot line (which stays last).
+        // The status tool: the roster, then the top-level bottleneck, then the team's host runs, then the run-slot line (which
+        // stays last).
         var lines = saw.Status.Split(Environment.NewLine);
-        Assert.Equal(3, lines.Length);
+        Assert.Equal(4, lines.Length);
         Assert.Equal(line, JsonNode.Parse(lines[1])!["bottleneck"]!.GetValue<string>());
-        Assert.StartsWith("Run slots:", lines[2]);
+        Assert.Equal("Host runs of your team: none.", lines[2]);
+        Assert.StartsWith("Run slots:", lines[3]);
         // The Team page's banner, and the Manager's wake prompt: the same line, once.
         Assert.Equal(line, page!["bottleneck"]!.GetValue<string>());
         Assert.Equal(1, CountOf(saw.Prompt, line));

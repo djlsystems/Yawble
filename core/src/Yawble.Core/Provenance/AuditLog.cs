@@ -86,6 +86,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // Integrations read-outs: recent calls and task runs, a pasted MCP config parsed, the configs found on this
         // computer, and a server's tools listed (a check that saves nothing).
         "integrations.calls", "integrations.taskRuns", "integrations.mcpParse", "integrations.mcpImportScan", "integrations.mcpCheck",
+        // A host run's live view, polled while it is open (stopping a run, tasks.stop, is audited).
+        "tasks.run",
         // A mailbox's send policy for a team as shown (integrations.emailPolicySet is audited).
         "integrations.emailPolicy",
         // Which model a member's run would use, and whether an agent CLI has a newer version (installing one is audited).

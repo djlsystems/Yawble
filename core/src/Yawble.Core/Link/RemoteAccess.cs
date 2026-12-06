@@ -141,6 +141,8 @@ public static class RemoteAccess
             "integrations.connections", "integrations.discoverStatus", "integrations.mcpList", "integrations.apiList", "integrations.watches",
             "integrations.taskRuns", "integrations.mcpParse", "integrations.emailList", "integrations.emailPolicy",
             "tasks.list", "tasks.asks", "tasks.runs",
+            // One host run's live view: its state, the end of its log and the failures it shows (a phone opens it too).
+            "tasks.run",
             "ops.backups", "ops.restoreStatus", "ops.keepDaily",
             // Health as Settings shows it, run now or the last run kept (ShapeResult leaves out what stays on the computer).
             "ops.doctor", "ops.doctorLast",
@@ -213,6 +215,8 @@ public static class RemoteAccess
             "integrations.websiteSignInDone",
             // A preview evaluates the definition against the checkout: part of editing a task, which a reader cannot save.
             "tasks.preview", "tasks.approve", "tasks.cancel", "tasks.decline", "tasks.delete", "tasks.revoke", "tasks.runNow", "tasks.save",
+            // Stopping a running host run (its process tree is killed) or taking a queued one out: the person's level only.
+            "tasks.stop",
             // An entry's Always allow switch, what it covers included: a full viewer only (a Visitor is not shown the switch).
             "tasks.alwaysAllow",
             "network.answer",

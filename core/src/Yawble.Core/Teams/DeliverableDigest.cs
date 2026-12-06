@@ -31,7 +31,11 @@ public sealed record DigestLease(string Member, string What, DateTimeOffset Aske
 public sealed record DigestInput(
     long Deliverable, string Team, string State, IReadOnlyList<Message> Thread, IReadOnlyList<DigestRun> Runs,
     IReadOnlyList<DigestAsk> Asks, IReadOnlyList<DigestLease> Leases, IReadOnlySet<string> Testers, DateTimeOffset Now, string Manager = "Manager",
-    WaitedOn? MostWaitedOn = null, IReadOnlySet<long>? Cards = null);
+    WaitedOn? MostWaitedOn = null, IReadOnlySet<long>? Cards = null)
+{
+    /// <summary>From the same time split: the host run it waited on longest; null when it never waited on one.</summary>
+    public HostRunWaited? HostRunWait { get; init; }
+}
 
 /// <summary>The digest's own counts: what <see cref="Eventful"/> decides on, and what its first lines say.</summary>
 /// <param name="Cards">Pieces of work: each (member, card) a member other than the Manager was told about; a tell without a card is one piece per member.</param>
@@ -138,6 +142,8 @@ public static partial class DeliverableDigest
         };
         // Who the deliverable's Waiting on a teammate time was spent waiting on most; absent when it never waited.
         if (input.MostWaitedOn is { } mostWaitedOn) lines.Add(mostWaitedOn.Text);
+        // The time it waited on a program run on this computer (not blocked, not idle), and on which run; absent when none.
+        if (input.HostRunWait is { } hostRun) lines.Add($"Time {hostRun.Text}: {WaitedOn.Span(hostRun.Ms)}");
 
         // The testers' verdicts, each on the card the completion check records it on, with the hand-back it came from.
         var verdicts = TesterVerdicts.Recorded(thread, input.Team, input.Testers, input.Cards ?? TesterVerdicts.CardsOf([], thread));

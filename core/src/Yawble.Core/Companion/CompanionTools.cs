@@ -19,7 +19,7 @@ public static class CompanionTools
     [
         "team_list", "team_status", "team_activity", "team_deliverables", "documents_list", "documents_read", "team_repos",
         "backlog_list", "backlog_item", "board_list", "board_card", "system_status", "team_git", "git_tidy_plan", "integrations_status", "usage", "doctor",
-        "backups_list", "request_status", "request_cancel", "host_task_list", "host_task_status", NetworkList,
+        "backups_list", "request_status", "request_cancel", "host_task_list", "host_task_status", NetworkList, ConciergeReadTools.RestartCheck,
         GoalTools.GoalsList,
         .. ScriptChatTools.Reads,
     ];

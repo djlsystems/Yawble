@@ -67,7 +67,7 @@ public sealed class BoardTimeline(BoardStore store)
         if (thread.Count == 0) return null;
         var stored = store.RunsOf(deliverable);
         var cards = store.CardsOfDeliverable(deliverable).OrderBy(c => c.Id).Select(c => OfCard(c, live, now, stored)).ToList();
-        return OfDeliverable(deliverable, thread, WithQueued(stored, deliverable, live, now), cards, store.LooseTimeline(deliverable), live, now);
+        return OfDeliverable(deliverable, thread, WithQueued(stored, deliverable, live, now), cards, store.LooseTimeline(deliverable), live, now, store.HostRunsOf(deliverable));
     }
 
     /// <summary>
@@ -82,19 +82,20 @@ public sealed class BoardTimeline(BoardStore store)
         var lines = store.TimelinesOfDeliverables(ids); // rebuilds the old cards first, so the cards read next are current
         var cards = store.CardsOfDeliverables(ids).Where(c => c.Deliverable is not null).GroupBy(c => c.Deliverable!.Value).ToDictionary(g => g.Key, g => g.OrderBy(c => c.Id).ToList());
         var runs = store.RunsOfDeliverables(ids);
+        var hostRuns = store.HostRunsOfDeliverables(ids);
         var cardLines = lines.Where(l => l.CardId is not null).GroupBy(l => l.CardId!.Value).ToDictionary(g => g.Key, g => (IReadOnlyList<TimelineLine>)[.. g]);
         var loose = lines.Where(l => l.CardId is null && l.Deliverable is not null).GroupBy(l => l.Deliverable!.Value).ToDictionary(g => g.Key, g => (IReadOnlyList<TimelineLine>)[.. g]);
         foreach (var w in ids)
         {
             var wfRuns = WithQueued(runs.GetValueOrDefault(w) ?? [], w, live, now);
             var cardTimes = (cards.GetValueOrDefault(w) ?? []).Select(c => OfCard(c, cardLines.GetValueOrDefault(c.Id) ?? [], live, now, wfRuns)).ToList();
-            result[w] = OfDeliverable(w, threads[w], wfRuns, cardTimes, loose.GetValueOrDefault(w) ?? [], live, now).Time;
+            result[w] = OfDeliverable(w, threads[w], wfRuns, cardTimes, loose.GetValueOrDefault(w) ?? [], live, now, hostRuns.GetValueOrDefault(w) ?? []).Time;
         }
         return result;
     }
 
     private static DeliverableTimeline OfDeliverable(long deliverable, IReadOnlyList<Message> thread, IReadOnlyList<RunSpan> runs, IReadOnlyList<CardTimeline> cards,
-        IReadOnlyList<TimelineLine> looseLines, IReadOnlyList<LiveRunActivity> live, DateTimeOffset now)
+        IReadOnlyList<TimelineLine> looseLines, IReadOnlyList<LiveRunActivity> live, DateTimeOffset now, IReadOnlyList<HostRunSpan> hostRuns)
     {
         var ends = Ends(thread);
         var withCards = cards.Where(c => c.Member is not null).Select(c => c.Member!).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -104,7 +105,7 @@ public sealed class BoardTimeline(BoardStore store)
             .Where(n => !withCards.Contains(n))
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
         var loose = names.Select(n => Loose(n, deliverable, thread, runs, looseLines, live, now)).ToList();
-        return TimelineCalculator.Deliverable(new DeliverableTimelineInput(deliverable, thread[0].OccurredAt, ends, cards, loose), now);
+        return TimelineCalculator.Deliverable(new DeliverableTimelineInput(deliverable, thread[0].OccurredAt, ends, cards, loose, hostRuns), now);
     }
 
     /// <summary>
@@ -217,6 +218,7 @@ public sealed class BoardTimeline(BoardStore store)
         $"{Duration(t.OverallMs)}{(t.Open ? " so far, open" : $", {t.EndedHow}")}" +
         (t.Breakdown.Count == 0 ? "" : $" ({string.Join(", ", t.Breakdown.Select(b => $"{b.Category} {Duration(b.Ms)}"))})") +
         (t.MostWaitedOn is { } w ? $"; {w.Text}" : "") +
+        (t.HostRunWait is { } h ? $"; {h.Text} ({Duration(h.Ms)})" : "") +
         (t.Rebuilt ? " [rebuilt from history]" : "");
 
     // ---------------------------------------------------------------- plumbing
