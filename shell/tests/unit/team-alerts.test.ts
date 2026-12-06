@@ -36,6 +36,7 @@ describe('what waits for the person, by team', () => {
   it('says each kind and the count in plain words', () => {
     expect(['question', 'approval', 'host', 'tool', 'folder', 'new-kind'].map(alertKindSays))
       .toEqual(['Question', 'Approval', 'Network access', 'Tool to install', 'Folder access', 'Needs you']);
+    expect(alertKindSays('sync')).toBe('Team sync');
     expect([alertsSay(1), alertsSay(3)]).toEqual(['1 thing needs you', '3 things need you']);
   });
 });
