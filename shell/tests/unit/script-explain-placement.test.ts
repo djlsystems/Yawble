@@ -41,22 +41,26 @@ const script = {
   manifest: { name: 'Hello', description: '', main: 'main.js', triggers: [], settings: [], integrations: [] },
   files: [{ path: 'main.js', size: CODE.length, folder: false }],
 } as unknown as ScriptDetail;
-const api = {
+const apiFor = (explained: ScriptExplainAnswer) => ({
   call: async (method: string) => {
-    if (method === 'scripts.explain') return answer;
+    if (method === 'scripts.explain') return explained;
     if (method === 'scripts.read') return { path: 'main.js', text: CODE, hash: 'h' };
     return null;
   },
   onEvent: () => () => {},
-} as unknown as YawbleApi;
+} as unknown as YawbleApi);
+const api = apiFor(answer);
 
 const wrappers: VueWrapper[] = [];
 afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); vi.unstubAllGlobals(); document.body.innerHTML = ''; });
 
-async function open(width: number) {
+async function open(width: number, opened: { script?: ScriptDetail; api?: YawbleApi; text?: string } = {}) {
   screen(width);
   const closes: number[] = [];
-  const w = mount(ScriptExplainDialog, { props: { api, script, file: 'main.js', text: CODE, onClose: () => closes.push(1) }, attachTo: document.body });
+  const w = mount(ScriptExplainDialog, {
+    props: { api: opened.api ?? api, script: opened.script ?? script, file: 'main.js', text: opened.text ?? CODE, onClose: () => closes.push(1) },
+    attachTo: document.body,
+  });
   wrappers.push(w);
   await flushPromises();
   return { w, closes };
@@ -147,6 +151,69 @@ describe('the header on a narrow window', () => {
       expect(value(width, w.get('h2').element, 'white-space')).toBeUndefined();
     });
   }
+});
+
+describe('the chart pane with a note above the chart', () => {
+  // Saved, with words, and typing not saved yet: the unsaved note. Words whose saved version has no main.js: the
+  // words-off-chart note. Either way the note keeps its own height and the chart takes only what is left, so the pane
+  // itself has nothing to scroll and the chart's zoom control (bottom right) stays in view.
+  const unsavedTyping = { script: { ...script, unsaved: true } as ScriptDetail, text: `${CODE}// typed, not saved\n` };
+  const wordsOff = { api: apiFor({ ...answer, savedCode: { 'old.js': CODE } } as unknown as ScriptExplainAnswer) };
+  const cases = [
+    { name: 'unsaved changes', opened: unsavedTyping, note: 'explain-unsaved', other: 'explain-words-off-chart' },
+    { name: 'words off the chart', opened: wordsOff, note: 'explain-words-off-chart', other: 'explain-unsaved' },
+  ];
+  for (const width of [Desktop, Phone]) {
+    for (const c of cases) {
+      it(`${c.name} at ${width} px: the pane is a flex column, the note flex: none, the chart grows into the rest`, async () => {
+        const { w } = await open(width, c.opened);
+        const pane = w.get('[data-test=explain-chart-pane]').element;
+        const note = w.get(`[data-test=${c.note}]`).element;
+        expect(w.find(`[data-test=${c.other}]`).exists()).toBe(false);
+        expect(note.parentElement).toBe(pane);
+        expect(pane.firstElementChild).toBe(note);
+        // The chart is drawn (no error, no "Reading the code…") and is the pane's other child.
+        const chart = w.get('[data-test=explain-chart]').element;
+        const child = pane.lastElementChild!;
+        expect(child).not.toBe(note);
+        expect(child === chart || child.contains(chart)).toBe(true);
+        expect(pane.children.length).toBe(2);
+
+        expect(value(width, pane, 'display')).toBe('flex');
+        expect(value(width, pane, 'flex-direction')).toBe('column');
+        expect(value(width, pane, 'min-height')).toBe('0');
+        expect(value(width, note, 'flex')).toBe('none');
+        expect(value(width, child, 'flex')).toBe('1 1 auto');
+        expect(value(width, child, 'flex')?.split(/\s+/)[0]).toBe('1');
+        expect(value(width, child, 'min-height')).toBe('0');
+        // The note's grow rule is not the chart's: a note never stretches.
+        expect(value(width, note, 'min-height')).toBeUndefined();
+      });
+    }
+  }
+
+  it('lets the chart draw the only dotted canvas: the pane has no background image of its own, theme colours only', async () => {
+    const { w } = await open(Desktop, unsavedTyping);
+    const pane = w.get('[data-test=explain-chart-pane]').element;
+    expect(value(Desktop, pane, 'background-image')).toBeUndefined();
+    expect(value(Desktop, pane, 'background-size')).toBeUndefined();
+    expect(value(Desktop, pane, 'background') ?? '').not.toMatch(/gradient|url\(/);
+    expect(value(Phone, pane, 'background-image')).toBeUndefined();
+    expect(value(Desktop, pane, 'background-color')).toMatch(/^var\(--[\w-]+\)$/);
+    for (const r of rules(style)) {
+      if (!r.sels.some((s) => s.startsWith('.chart'))) continue;
+      for (const v of Object.values(r.decls)) expect(v).not.toMatch(/gradient|#[0-9a-f]{3,8}\b|rgba?\(/i);
+    }
+  });
+
+  it('keeps an error in the pane at its own height (it does not grow into a tall box)', async () => {
+    const broken = { api: apiFor({ ...answer, savedCode: { 'main.js': 'function (' } } as unknown as ScriptExplainAnswer) };
+    const { w } = await open(Desktop, broken);
+    const err = w.get('[data-test=explain-parse-error]').element;
+    expect(err.parentElement).toBe(w.get('[data-test=explain-chart-pane]').element);
+    expect(value(Desktop, err, 'flex')).toBeUndefined();
+    expect(value(Desktop, err, 'min-height')).toBeUndefined();
+  });
 });
 
 describe('the Explain dialog on a phone', () => {

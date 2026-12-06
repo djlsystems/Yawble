@@ -427,8 +427,12 @@ h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 .chip.on { background: var(--selected); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
 .main { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); }
-.chart { min-width: 0; min-height: 0; overflow: auto; padding: 8px;
-  background-color: var(--bg); background-image: radial-gradient(var(--line-strong) 1px, transparent 1.2px); background-size: 18px 18px; }
+/* The chart pane: a note (unsaved typing, words off the chart) on top at its own height, the chart below in the space
+   left, so the pane itself never scrolls and the chart's zoom control stays in view. The chart draws its own dotted
+   canvas, which moves with it; the pane has none of its own. */
+.chart { min-width: 0; min-height: 0; overflow: auto; padding: 8px; display: flex; flex-direction: column; background-color: var(--bg); }
+.chart > .note { flex: none; }
+.chart > :not(.note):not(.error):not(.parse-error):not(.muted) { flex: 1 1 auto; min-height: 0; }
 .parse-error { margin: 16px; padding: 10px 12px; border-radius: 8px; background: var(--bad-bg); color: var(--bad-ink); border: 1px solid var(--bad-line-soft); display: flex; flex-direction: column; gap: 4px; }
 
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); }
